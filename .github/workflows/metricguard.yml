@@ -1,0 +1,21 @@
+name: MetricGuard CI
+
+on:
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Required for diff scanning to work
+
+      - name: Run MetricGuard Scan
+        uses: ./  # Use the action.yml at the root of this repo
+        with:
+          diff-base: ${{ github.event.pull_request.base.sha }}
+          format: table
+          fail-on: high
