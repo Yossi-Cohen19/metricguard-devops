@@ -44,7 +44,7 @@ db:
   host: ""
   port: "5432"
   name: metricguard
-  sslMode: require
+  sslMode: disable
 
 # Integration secrets — managed via K8s secrets (ESO in prod)
 integrations:

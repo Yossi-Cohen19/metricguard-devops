@@ -2,5 +2,5 @@
 locals {
   environment    = "staging"
   aws_region     = "us-east-1"
-  aws_account_id = "REPLACE_WITH_STAGING_ACCOUNT_ID"
+  aws_account_id = "123456789012"
 }
