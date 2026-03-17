@@ -1,0 +1,6 @@
+apiVersion: v2
+name: metricguard-api
+description: MetricGuard v3 SaaS API — License Management & SARIF Ingestion
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

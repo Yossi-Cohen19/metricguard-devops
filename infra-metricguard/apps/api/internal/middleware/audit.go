@@ -1,0 +1,86 @@
+package middleware
+
+import (
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	chimw "github.com/go-chi/chi/v5/middleware"
+
+	"github.com/metricguard/api/internal/handler"
+)
+
+// auditedPaths defines which routes produce audit log entries.
+var auditedPaths = map[string]string{
+	"POST /api/v1/license/validate": "license.validate",
+	"POST /api/v1/sarif/upload":     "sarif.upload",
+	"POST /api/v1/billing/checkout": "billing.checkout",
+	"POST /api/v1/billing/portal":   "billing.portal",
+	"POST /api/v1/webhooks/stripe":  "billing.webhook",
+}
+
+// AuditLog is middleware that emits structured audit log entries for
+// security-sensitive and admin actions. Designed for SOC2 compliance.
+func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+
+			// Check if this path is audited
+			routeKey := r.Method + " " + r.URL.Path
+			action, audited := matchAuditPath(routeKey)
+			if !audited {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			// Wrap response writer to capture status code
+			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
+
+			next.ServeHTTP(ww, r)
+
+			duration := time.Since(start)
+			status := ww.Status()
+
+			// Extract org context if available
+			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
+
+			log.Info("audit",
+				slog.Group("event",
+					slog.String("action", action),
+					slog.String("method", r.Method),
+					slog.String("path", r.URL.Path),
+					slog.Int("status", status),
+					slog.Duration("duration", duration),
+				),
+				slog.Group("actor",
+					slog.String("ip", r.RemoteAddr),
+					slog.String("user_agent", r.UserAgent()),
+					slog.String("org_id", orgID),
+					slog.String("license_key_prefix", safeKeyPrefix(r.Header.Get("X-License-Key"))),
+				),
+				slog.Group("request",
+					slog.String("request_id", chimw.GetReqID(r.Context())),
+					slog.Int64("response_bytes", int64(ww.BytesWritten())),
+				),
+			)
+		})
+	}
+}
+
+func matchAuditPath(routeKey string) (string, bool) {
+	for pattern, action := range auditedPaths {
+		if strings.HasPrefix(routeKey, pattern) {
+			return action, true
+		}
+	}
+	return "", false
+}
+
+func safeKeyPrefix(key string) string {
+	if len(key) <= 8 {
+		return ""
+	}
+	return key[:8] + "..."
+}

@@ -1,0 +1,17 @@
+# direnv config — copy to .envrc and customize
+# Usage: cp .envrc.example .envrc && direnv allow
+
+# Environment: local | staging | production
+export MG_ENV="local"
+
+# AWS (real credentials for staging/prod — leave defaults for local)
+export AWS_REGION="us-east-1"
+# export AWS_PROFILE="metricguard-staging"
+
+# LocalStack
+export LOCALSTACK_ENDPOINT="http://localhost:4566"
+export AWS_ACCESS_KEY_ID="test"
+export AWS_SECRET_ACCESS_KEY="test"
+
+# Local registry
+export LOCAL_REGISTRY="localhost:5050"

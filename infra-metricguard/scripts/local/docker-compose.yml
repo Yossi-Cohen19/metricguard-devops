@@ -1,0 +1,53 @@
+# ============================================================================
+# Local Dev Services — PostgreSQL, LocalStack
+# ============================================================================
+services:
+  postgres:
+    image: postgres:16-alpine
+    platform: linux/arm64
+    container_name: metricguard-postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: metricguard
+      POSTGRES_USER: mgadmin
+      POSTGRES_PASSWORD: localdevpassword
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ../../apps/api/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
+      - ../../apps/api/migrations/002_billing.sql:/docker-entrypoint-initdb.d/002_billing.sql:ro
+      - ../../apps/api/migrations/003_v3_scorecard.sql:/docker-entrypoint-initdb.d/003_v3_scorecard.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mgadmin -d metricguard"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+
+  localstack:
+    image: localstack/localstack:4.1
+    platform: linux/arm64
+    container_name: metricguard-localstack
+    ports:
+      - "4566:4566"
+      - "4510-4559:4510-4559"
+    environment:
+      - SERVICES=s3,secretsmanager
+      - DEBUG=0
+      - PERSISTENCE=1
+      - DOCKER_HOST=unix:///var/run/docker.sock
+    volumes:
+      - localstack-data:/var/lib/localstack
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+volumes:
+  postgres-data:
+    driver: local
+  localstack-data:
+    driver: local

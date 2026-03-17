@@ -1,0 +1,38 @@
+# ============================================================================
+# ArgoCD Application — MetricGuard API
+# ============================================================================
+# Syncs the metricguard-api Helm chart to the metricguard namespace.
+# Managed by the App-of-Apps root Application.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metricguard-api
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
+    targetRevision: main
+    path: deploy/charts/metricguard-api
+    helm:
+      releaseName: metricguard-api
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: metricguard
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

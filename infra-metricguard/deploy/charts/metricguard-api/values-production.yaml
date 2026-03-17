@@ -1,0 +1,40 @@
+# Production overrides for metricguard-api
+replicaCount: 3
+
+image:
+  repository: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/metricguard-api
+  tag: latest
+  pullPolicy: Always
+
+ingress:
+  host: api.metricguard.io
+  className: alb
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: REPLACE_WITH_ACM_CERT_ARN
+  tls:
+    enabled: true
+    secretName: api-metricguard-tls
+
+environment: production
+
+aws:
+  region: us-east-1
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+db:
+  sslMode: require
+
+integrations:
+  frontendURL: https://dashboard.metricguard.io

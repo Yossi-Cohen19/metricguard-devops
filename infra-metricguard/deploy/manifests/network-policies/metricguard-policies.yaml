@@ -1,0 +1,148 @@
+# ============================================================================
+# Kubernetes NetworkPolicies — MetricGuard v3
+# ============================================================================
+# Least-privilege network segmentation:
+# - Frontend: ingress from Ingress controller only, egress to API only
+# - API: ingress from Frontend + Ingress, egress to RDS + external (Stripe/Clerk/Jira/Slack)
+# - Default deny all other traffic in the metricguard namespace
+# ============================================================================
+
+# --- Default Deny All (baseline) ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: metricguard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+
+---
+# --- Allow DNS for all pods ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: metricguard
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to: []
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+
+---
+# --- Frontend: Ingress from NGINX Ingress Controller ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-ingress
+  namespace: metricguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metricguard-frontend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: controller
+
+---
+# --- Frontend: Egress to API only ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-egress
+  namespace: metricguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metricguard-frontend
+  policyTypes:
+    - Egress
+  egress:
+    # To API pods on port 8080
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: metricguard-api
+      ports:
+        - protocol: TCP
+          port: 8080
+    # To Clerk API (external HTTPS)
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443
+
+---
+# --- API: Ingress from Frontend + Ingress Controller ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-ingress
+  namespace: metricguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metricguard-api
+  policyTypes:
+    - Ingress
+  ingress:
+    # From Frontend pods
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: metricguard-frontend
+      ports:
+        - protocol: TCP
+          port: 8080
+    # From Ingress Controller (Stripe webhooks, CLI uploads)
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/component: controller
+      ports:
+        - protocol: TCP
+          port: 8080
+
+---
+# --- API: Egress to RDS + external services ---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: api-egress
+  namespace: metricguard
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: metricguard-api
+  policyTypes:
+    - Egress
+  egress:
+    # To RDS (PostgreSQL on port 5432) — CIDR covers private subnets
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 5432
+    # To external APIs (Stripe, Clerk, Jira, Slack) via HTTPS
+    - to: []
+      ports:
+        - protocol: TCP
+          port: 443

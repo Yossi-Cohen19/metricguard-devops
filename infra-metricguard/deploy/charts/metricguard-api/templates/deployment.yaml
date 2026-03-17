@@ -1,0 +1,133 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "metricguard-api.fullname" . }}
+  labels:
+    {{- include "metricguard-api.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "metricguard-api.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "metricguard-api.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "metricguard-api.fullname" . }}
+      containers:
+        - name: api
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+              protocol: TCP
+          env:
+            - name: MG_PORT
+              value: {{ .Values.service.port | quote }}
+            - name: MG_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: host
+            - name: MG_DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: port
+            - name: MG_DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: dbname
+            - name: MG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: username
+            - name: MG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: password
+            - name: MG_DB_SSLMODE
+              value: {{ .Values.db.sslMode }}
+            # -- Integrations (optional — keys may not exist in local dev) --
+            - name: FRONTEND_URL
+              value: {{ .Values.integrations.frontendURL }}
+            - name: STRIPE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-secret-key
+                  optional: true
+            - name: STRIPE_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-webhook-secret
+                  optional: true
+            - name: STRIPE_PRO_PRICE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-price-id
+                  optional: true
+            - name: CLERK_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: clerk-secret-key
+                  optional: true
+            - name: JIRA_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jira-base-url
+                  optional: true
+            - name: JIRA_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jira-email
+                  optional: true
+            - name: JIRA_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jira-api-token
+                  optional: true
+            - name: JIRA_PROJECT_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jira-project-key
+                  optional: true
+            - name: SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: slack-webhook-url
+                  optional: true
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.health.livenessPath }}
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.health.readinessPath }}
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "metricguard-api.selectorLabels" . | nindent 14 }}

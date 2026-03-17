@@ -1,0 +1,6 @@
+apiVersion: v2
+name: metricguard-frontend
+description: MetricGuard v3 Dashboard — Next.js Frontend
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

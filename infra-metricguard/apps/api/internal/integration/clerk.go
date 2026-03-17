@@ -1,0 +1,60 @@
+package integration
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
+
+// ClerkClient interacts with the Clerk Backend API.
+type ClerkClient struct {
+	secretKey string
+	baseURL   string
+	client    *http.Client
+}
+
+// NewClerkClient creates a new ClerkClient.
+func NewClerkClient(secretKey string) *ClerkClient {
+	return &ClerkClient{
+		secretKey: secretKey,
+		baseURL:   "https://api.clerk.com/v1",
+		client:    &http.Client{},
+	}
+}
+
+// UpdateOrgTier updates the organization's public_metadata with the tier and Stripe customer ID.
+func (c *ClerkClient) UpdateOrgTier(orgID, tier, stripeCustomerID string) error {
+	metadata := map[string]any{
+		"public_metadata": map[string]any{
+			"tier":               tier,
+			"stripe_customer_id": stripeCustomerID,
+		},
+	}
+
+	body, err := json.Marshal(metadata)
+	if err != nil {
+		return fmt.Errorf("marshal metadata: %w", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPatch,
+		fmt.Sprintf("%s/organizations/%s", c.baseURL, orgID), bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+c.secretKey)
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("clerk API call: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return fmt.Errorf("clerk API error: status %d", resp.StatusCode)
+	}
+
+	return nil
+}

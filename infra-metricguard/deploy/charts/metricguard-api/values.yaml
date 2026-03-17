@@ -1,0 +1,62 @@
+# Default values for metricguard-api
+replicaCount: 2
+
+image:
+  repository: localhost:5050/metricguard-api
+  tag: dev
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 8080
+
+ingress:
+  enabled: true
+  className: nginx
+  host: api.metricguard.local
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+    # For cert-manager: set annotations and secretName
+    # annotations:
+    #   cert-manager.io/cluster-issuer: letsencrypt-prod
+    # secretName: api-metricguard-tls
+
+# Environment: local, staging, production (controls ESO template rendering)
+environment: local
+
+# AWS region (used by ClusterSecretStore)
+aws:
+  region: us-east-1
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Database connection — populated by ESO ExternalSecret
+db:
+  externalSecretName: metricguard-db-credentials
+  host: ""
+  port: "5432"
+  name: metricguard
+  sslMode: require
+
+# Integration secrets — managed via K8s secrets (ESO in prod)
+integrations:
+  secretName: metricguard-integrations
+  frontendURL: http://dashboard.metricguard.local
+
+# Health check
+health:
+  livenessPath: /healthz
+  readinessPath: /readyz
+
+# Pod disruption budget
+pdb:
+  enabled: true
+  minAvailable: 1

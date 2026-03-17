@@ -1,0 +1,135 @@
+{
+  "repository": "billing-service",
+  "commit_sha": "a1b2c3d4e5f6",
+  "branch": "main",
+  "tool_name": "metricguard-v3",
+  "report": {
+    "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+    "version": "2.1.0",
+    "runs": [
+      {
+        "tool": {
+          "driver": {
+            "name": "metricguard-v3",
+            "version": "3.2.1",
+            "informationUri": "https://metricguard.io",
+            "rules": [
+              {
+                "id": "MG-001",
+                "name": "high-cardinality-metric",
+                "shortDescription": { "text": "Prometheus metric uses unbounded label creating infinite cardinality" },
+                "defaultConfiguration": { "level": "error" },
+                "properties": {
+                  "tags": ["cardinality", "prometheus", "finops"],
+                  "precision": "high"
+                }
+              },
+              {
+                "id": "MG-002",
+                "name": "unused-metric-export",
+                "shortDescription": { "text": "Metric is registered but never observed/incremented" },
+                "defaultConfiguration": { "level": "warning" },
+                "properties": {
+                  "tags": ["waste", "prometheus"],
+                  "precision": "high"
+                }
+              },
+              {
+                "id": "MG-003",
+                "name": "unbounded-trace-attribute",
+                "shortDescription": { "text": "OpenTelemetry span attribute uses unbounded value" },
+                "defaultConfiguration": { "level": "error" },
+                "properties": {
+                  "tags": ["cardinality", "otel", "tracing"],
+                  "precision": "high"
+                }
+              }
+            ]
+          }
+        },
+        "results": [
+          {
+            "ruleId": "MG-001",
+            "level": "error",
+            "message": { "text": "Prometheus metric 'http_requests_total' uses unbounded label 'user_id' creating ~2.4M unique label combinations. This causes memory exhaustion in Prometheus/Thanos and excessive costs in Grafana Cloud." },
+            "locations": [
+              {
+                "physicalLocation": {
+                  "artifactLocation": { "uri": "internal/metrics/prometheus.go" },
+                  "region": { "startLine": 42, "endLine": 48 }
+                }
+              }
+            ],
+            "properties": {
+              "metricguard": {
+                "confidence": 0.94,
+                "engine": "dfa-v3",
+                "estimated_monthly_cost": 1420.00,
+                "metric_cardinality": 2400000,
+                "dfa_trace": {
+                  "states": ["S0:MetricInit", "S1:LabelDef", "S2:CardinalityCheck", "S3:ALERT"],
+                  "transitions": [
+                    { "from": "S0", "to": "S1", "trigger": "NewCounterVec call" },
+                    { "from": "S1", "to": "S2", "trigger": "label 'user_id' detected" },
+                    { "from": "S2", "to": "S3", "trigger": "unbounded cardinality > 100k threshold" }
+                  ]
+                },
+                "code_before": "var httpRequestsTotal = prometheus.NewCounterVec(\n    prometheus.CounterOpts{\n        Name: \"http_requests_total\",\n        Help: \"Total HTTP requests\",\n    },\n    []string{\"method\", \"status\", \"path\", \"user_id\"},\n)",
+                "code_after": "var httpRequestsTotal = prometheus.NewCounterVec(\n    prometheus.CounterOpts{\n        Name: \"http_requests_total\",\n        Help: \"Total HTTP requests\",\n    },\n    []string{\"method\", \"status\", \"path\"},\n)",
+                "remediation_hint": "Replace the high-cardinality 'user_id' label with a bounded bucket label or remove it. Per-user tracking should use logs or traces, not metrics."
+              }
+            }
+          },
+          {
+            "ruleId": "MG-002",
+            "level": "warning",
+            "message": { "text": "Metric 'payment_processing_duration' is registered with 5 labels but never observed. This creates a stale metric definition consuming memory in the Prometheus registry." },
+            "locations": [
+              {
+                "physicalLocation": {
+                  "artifactLocation": { "uri": "internal/metrics/payment.go" },
+                  "region": { "startLine": 15, "endLine": 22 }
+                }
+              }
+            ],
+            "properties": {
+              "metricguard": {
+                "confidence": 0.91,
+                "engine": "ssa-v3",
+                "estimated_monthly_cost": 340.00,
+                "metric_cardinality": 0,
+                "code_before": "var paymentDuration = prometheus.NewHistogramVec(\n    prometheus.HistogramOpts{\n        Name:    \"payment_processing_duration\",\n        Help:    \"Payment processing time\",\n        Buckets: prometheus.DefBuckets,\n    },\n    []string{\"method\", \"provider\", \"currency\", \"region\", \"tier\"},\n)",
+                "code_after": "// Removed: metric was never observed.\n// If needed, re-add with only essential labels:\n// var paymentDuration = prometheus.NewHistogramVec(\n//     prometheus.HistogramOpts{Name: \"payment_processing_duration\"},\n//     []string{\"method\", \"provider\"},\n// )",
+                "remediation_hint": "Remove the unused metric registration or add Observe() calls. If the metric is planned for future use, reduce label cardinality to essential dimensions only."
+              }
+            }
+          },
+          {
+            "ruleId": "MG-003",
+            "level": "error",
+            "message": { "text": "OpenTelemetry span attribute 'db.statement' contains raw SQL queries with variable parameters, creating unbounded trace attribute cardinality in your tracing backend." },
+            "locations": [
+              {
+                "physicalLocation": {
+                  "artifactLocation": { "uri": "internal/db/tracing.go" },
+                  "region": { "startLine": 67, "endLine": 72 }
+                }
+              }
+            ],
+            "properties": {
+              "metricguard": {
+                "confidence": 0.89,
+                "engine": "dfa-v3",
+                "estimated_monthly_cost": 890.00,
+                "metric_cardinality": 150000,
+                "code_before": "span.SetAttributes(\n    attribute.String(\"db.statement\", query),\n    attribute.String(\"db.user\", username),\n)",
+                "code_after": "span.SetAttributes(\n    attribute.String(\"db.operation\", extractOperation(query)),\n    attribute.String(\"db.table\", extractTable(query)),\n)",
+                "remediation_hint": "Replace raw SQL in 'db.statement' with the parameterized operation name and table. This follows OpenTelemetry semantic conventions and keeps cardinality bounded."
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,38 @@
+# Default values for metricguard-frontend
+replicaCount: 2
+
+image:
+  repository: localhost:5050/metricguard-frontend
+  tag: dev
+  pullPolicy: IfNotPresent
+
+service:
+  type: ClusterIP
+  port: 3000
+
+ingress:
+  enabled: true
+  className: nginx
+  host: dashboard.metricguard.local
+  annotations: {}
+  tls:
+    enabled: false
+    secretName: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+# Clerk secrets — injected via ESO or K8s secret
+clerkSecretName: metricguard-clerk-credentials
+
+# Backend API URL (internal cluster DNS)
+apiUrl: http://metricguard-api-metricguard-api:8080
+
+health:
+  livenessPath: /api/health
+  readinessPath: /api/health

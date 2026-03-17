@@ -1,0 +1,31 @@
+# ============================================================================
+# ArgoCD App-of-Apps — MetricGuard v3
+# ============================================================================
+# This is the root Application that manages all other Applications.
+# ArgoCD watches the deploy/argocd/apps/ directory for child Application specs.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metricguard-apps
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # Points to the directory containing individual Application manifests
+    repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
+    targetRevision: main
+    path: deploy/argocd/apps
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
