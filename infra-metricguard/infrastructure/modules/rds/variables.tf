@@ -28,6 +28,11 @@ variable "eks_node_security_group_id" {
   type        = string
 }
 
+variable "eks_cluster_security_group_id" {
+  description = "EKS cluster primary security group ID (pods use this SG via VPC CNI)"
+  type        = string
+}
+
 # --- Engine ---
 variable "engine_version" {
   description = "PostgreSQL engine version"

@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 )
 
@@ -76,7 +77,7 @@ func Load() (*Config, error) {
 func (c *Config) DSN() string {
 	return fmt.Sprintf(
 		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
-		c.DBUser, c.DBPass, c.DBHost, c.DBPort, c.DBName, c.DBSSLMode,
+		c.DBUser, url.QueryEscape(c.DBPass), c.DBHost, c.DBPort, c.DBName, c.DBSSLMode,
 	)
 }
 

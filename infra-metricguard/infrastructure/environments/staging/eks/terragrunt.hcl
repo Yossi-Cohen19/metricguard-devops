@@ -47,4 +47,12 @@ inputs = {
   node_desired_size   = 2
   node_min_size       = 1
   node_max_size       = 5
+
+  access_entries = {
+    "localadmin" = {
+      principal_arn = "arn:aws:iam::123456789012:user/localadmin"
+      policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+      access_scope  = "cluster"
+    }
+  }
 }

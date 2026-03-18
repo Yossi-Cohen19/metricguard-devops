@@ -1,0 +1,40 @@
+# Staging values for metricguard-frontend
+replicaCount: 2
+
+image:
+  repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-frontend
+  tag: v0.1.0
+  pullPolicy: Always
+
+environment: staging
+
+ingress:
+  enabled: true
+  className: alb
+  host: dashboard.metricguard.io
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80,"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
+    alb.ingress.kubernetes.io/group.name: metricguard-staging
+  tls:
+    enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+clerkSecretName: metricguard-clerk-credentials
+
+apiUrl: http://metricguard-api-metricguard-api:8080
+
+pdb:
+  enabled: true
+  minAvailable: 1

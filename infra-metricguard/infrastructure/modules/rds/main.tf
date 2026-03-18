@@ -25,7 +25,7 @@ resource "aws_db_subnet_group" "this" {
 # ----------------------------------------------------------------------------
 resource "aws_security_group" "this" {
   name_prefix = "${local.db_name}-"
-  description = "RDS PostgreSQL — access from EKS nodes only"
+  description = "RDS PostgreSQL - access from EKS nodes only"
   vpc_id      = var.vpc_id
 
   tags = { Name = "${local.db_name}-sg" }
@@ -44,6 +44,15 @@ resource "aws_vpc_security_group_ingress_rule" "from_eks" {
   referenced_security_group_id = var.eks_node_security_group_id
 }
 
+resource "aws_vpc_security_group_ingress_rule" "from_eks_cluster" {
+  security_group_id            = aws_security_group.this.id
+  description                  = "PostgreSQL from EKS pods (cluster primary SG)"
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
+  referenced_security_group_id = var.eks_cluster_security_group_id
+}
+
 # No egress rules — RDS initiated connections not needed
 
 # ----------------------------------------------------------------------------
@@ -54,10 +63,11 @@ resource "aws_db_parameter_group" "this" {
   family      = "postgres16"
   description = "MetricGuard PostgreSQL 16 parameters"
 
-  # Force SSL connections
+  # Force SSL connections (dynamic parameter, but AWS returns pending-reboot in state)
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot"
   }
 
   # Log slow queries (> 1s)
@@ -68,8 +78,9 @@ resource "aws_db_parameter_group" "this" {
 
   # Enable pg_stat_statements for query performance analysis
   parameter {
-    name  = "shared_preload_libraries"
-    value = "pg_stat_statements"
+    name         = "shared_preload_libraries"
+    value        = "pg_stat_statements"
+    apply_method = "pending-reboot"
   }
 
   parameter {
@@ -147,7 +158,5 @@ resource "aws_db_instance" "this" {
     Environment = var.environment
   }
 
-  lifecycle {
-    ignore_changes = [master_user_secret]
-  }
+  # master_user_secret is provider-managed; no ignore_changes needed
 }

@@ -1,0 +1,51 @@
+# Staging values for metricguard-api
+replicaCount: 2
+
+image:
+  repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-api
+  tag: v0.1.1
+  pullPolicy: Always
+
+environment: staging
+
+aws:
+  region: us-east-1
+
+ingress:
+  enabled: true
+  className: alb
+  host: api.metricguard.io
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    alb.ingress.kubernetes.io/target-type: ip
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80,"HTTPS":443}]'
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
+    alb.ingress.kubernetes.io/healthcheck-path: /healthz
+    alb.ingress.kubernetes.io/group.name: metricguard-staging
+  tls:
+    enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+db:
+  externalSecretName: metricguard-db-credentials
+  sslMode: require
+
+integrations:
+  secretName: metricguard-integrations
+  frontendURL: https://dashboard.metricguard.io
+
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/metricguard-staging-irsa-api"
+
+pdb:
+  enabled: true
+  minAvailable: 1

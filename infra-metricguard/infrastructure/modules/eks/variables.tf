@@ -106,3 +106,14 @@ variable "cluster_endpoint_public_access_cidrs" {
   type        = list(string)
   default     = ["0.0.0.0/0"]
 }
+
+# --- Access Entries ---
+variable "access_entries" {
+  description = "Map of IAM principals to grant EKS API access"
+  type = map(object({
+    principal_arn = string
+    policy_arn    = string
+    access_scope  = string
+  }))
+  default = {}
+}

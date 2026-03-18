@@ -56,6 +56,10 @@ health:
   livenessPath: /healthz
   readinessPath: /readyz
 
+# Service account
+serviceAccount:
+  annotations: {}
+
 # Pod disruption budget
 pdb:
   enabled: true

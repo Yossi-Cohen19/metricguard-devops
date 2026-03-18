@@ -220,3 +220,27 @@ resource "aws_eks_addon" "coredns" {
 
   depends_on = [aws_eks_node_group.baseline]
 }
+
+# ----------------------------------------------------------------------------
+# EKS Access Entries (API-based auth for IAM principals)
+# ----------------------------------------------------------------------------
+resource "aws_eks_access_entry" "this" {
+  for_each = var.access_entries
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+}
+
+resource "aws_eks_access_policy_association" "this" {
+  for_each = var.access_entries
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value.principal_arn
+  policy_arn    = each.value.policy_arn
+
+  access_scope {
+    type = each.value.access_scope
+  }
+
+  depends_on = [aws_eks_access_entry.this]
+}
