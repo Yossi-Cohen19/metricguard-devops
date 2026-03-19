@@ -60,6 +60,10 @@ health:
 serviceAccount:
   annotations: {}
 
+# DB migrations (Helm pre-install/pre-upgrade hook)
+migrations:
+  enabled: false
+
 # Pod disruption budget
 pdb:
   enabled: true

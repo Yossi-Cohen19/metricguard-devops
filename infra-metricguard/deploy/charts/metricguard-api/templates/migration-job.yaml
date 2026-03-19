@@ -1,0 +1,63 @@
+{{- if .Values.migrations.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "metricguard-api.fullname" . }}-migrate-{{ .Release.Revision }}
+  labels:
+    {{- include "metricguard-api.labels" . | nindent 4 }}
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "0"
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: migration
+        {{- include "metricguard-api.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "metricguard-api.fullname" . }}
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/metricguard-api", "--migrate"]
+          env:
+            - name: MG_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: host
+            - name: MG_DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: port
+            - name: MG_DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: dbname
+            - name: MG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: username
+            - name: MG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: password
+            - name: MG_DB_SSLMODE
+              value: {{ .Values.db.sslMode }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+{{- end }}

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"sort"
 	"syscall"
 	"time"
 
@@ -45,6 +47,16 @@ func main() {
 		os.Exit(1)
 	}
 	log.Info("database connected", "host", cfg.DBHost, "db", cfg.DBName)
+
+	// --migrate: run SQL migrations and exit
+	if len(os.Args) > 1 && os.Args[1] == "--migrate" {
+		if err := runMigrations(ctx, pool, log); err != nil {
+			log.Error("migration failed", "error", err)
+			os.Exit(1)
+		}
+		log.Info("migrations completed successfully")
+		os.Exit(0)
+	}
 
 	// Integration clients
 	clerkClient := integration.NewClerkClient(cfg.ClerkSecretKey)
@@ -152,4 +164,146 @@ func main() {
 	}
 
 	log.Info("server stopped")
+}
+
+// runMigrations reads SQL files from /migrations/ (baked into the Docker image)
+// and executes them in alphabetical order. Each migration runs in its own transaction.
+// Uses a simple tracking table to ensure idempotency.
+//
+// Baseline detection: if the tracking table is new but the database already has
+// tables from prior manual migrations (Sprint 17), we mark those migrations as
+// already applied so they are skipped.
+func runMigrations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	// Create tracking table if it doesn't exist
+	_, err := pool.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			filename TEXT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)
+	`)
+	if err != nil {
+		return fmt.Errorf("creating schema_migrations table: %w", err)
+	}
+
+	// Baseline detection: if the tracking table is empty but the database
+	// already has tables from manually-applied migrations, record them as
+	// already applied to prevent "relation already exists" errors.
+	if err := detectBaseline(ctx, pool, log); err != nil {
+		return fmt.Errorf("baseline detection: %w", err)
+	}
+
+	migrationsDir := "/migrations"
+	if dir := os.Getenv("MG_MIGRATIONS_DIR"); dir != "" {
+		migrationsDir = dir
+	}
+
+	files, err := filepath.Glob(filepath.Join(migrationsDir, "*.sql"))
+	if err != nil {
+		return fmt.Errorf("listing migration files: %w", err)
+	}
+	sort.Strings(files)
+
+	if len(files) == 0 {
+		log.Warn("no migration files found", "dir", migrationsDir)
+		return nil
+	}
+
+	for _, f := range files {
+		name := filepath.Base(f)
+
+		// Check if already applied
+		var exists bool
+		err := pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE filename = $1)", name).Scan(&exists)
+		if err != nil {
+			return fmt.Errorf("checking migration %s: %w", name, err)
+		}
+		if exists {
+			log.Info("migration already applied, skipping", "file", name)
+			continue
+		}
+
+		sql, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("reading %s: %w", name, err)
+		}
+
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return fmt.Errorf("begin tx for %s: %w", name, err)
+		}
+
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			tx.Rollback(ctx)
+			return fmt.Errorf("executing %s: %w", name, err)
+		}
+
+		if _, err := tx.Exec(ctx, "INSERT INTO schema_migrations (filename) VALUES ($1)", name); err != nil {
+			tx.Rollback(ctx)
+			return fmt.Errorf("recording %s: %w", name, err)
+		}
+
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit %s: %w", name, err)
+		}
+
+		log.Info("migration applied", "file", name)
+	}
+
+	return nil
+}
+
+// detectBaseline checks if the database has tables from manually-applied migrations
+// (Sprint 17) but no records in schema_migrations. If so, it marks those migrations
+// as already applied. This is a one-time operation that bridges the gap between
+// the manual migration era and the automated Helm hook era.
+//
+// Detection logic: each migration is mapped to a "sentinel" table it creates.
+// If the sentinel table exists AND the migration is not in schema_migrations,
+// we insert a record to mark it as applied.
+func detectBaseline(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) error {
+	// Check if tracking table has any records — if it does, baseline was already set
+	var count int
+	if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
+		return fmt.Errorf("counting schema_migrations: %w", err)
+	}
+	if count > 0 {
+		return nil // baseline already established
+	}
+
+	// Migration → sentinel table mapping
+	// Each migration file creates at least one table we can check for existence
+	baseline := []struct {
+		filename string
+		sentinel string // table created by this migration
+	}{
+		{"001_init.sql", "licenses"},
+		{"002_billing.sql", "integration_configs"},
+		{"003_v3_scorecard.sql", "findings"},
+	}
+
+	for _, b := range baseline {
+		var tableExists bool
+		err := pool.QueryRow(ctx, `
+			SELECT EXISTS (
+				SELECT 1 FROM information_schema.tables
+				WHERE table_schema = 'public' AND table_name = $1
+			)
+		`, b.sentinel).Scan(&tableExists)
+		if err != nil {
+			return fmt.Errorf("checking sentinel table %s: %w", b.sentinel, err)
+		}
+
+		if tableExists {
+			_, err := pool.Exec(ctx,
+				"INSERT INTO schema_migrations (filename) VALUES ($1) ON CONFLICT DO NOTHING",
+				b.filename,
+			)
+			if err != nil {
+				return fmt.Errorf("recording baseline %s: %w", b.filename, err)
+			}
+			log.Info("baseline: marked as already applied (table exists)", "file", b.filename, "sentinel", b.sentinel)
+		}
+	}
+
+	return nil
 }
