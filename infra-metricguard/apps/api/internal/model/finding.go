@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Finding represents an enriched finding parsed from SARIF + v3 engine output.
 type Finding struct {
@@ -23,8 +26,8 @@ type Finding struct {
 	DFATrace             any        `json:"dfa_trace,omitempty"`
 
 	// Remediation
-	CodeBefore           string     `json:"code_before"`
-	CodeAfter            string     `json:"code_after"`
+	CodeBefore           []string   `json:"code_before"`
+	CodeAfter            []string   `json:"code_after"`
 	RemediationHint      string     `json:"remediation_hint"`
 
 	// FinOps
@@ -37,6 +40,15 @@ type Finding struct {
 
 	CreatedAt            time.Time  `json:"created_at"`
 	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`
+}
+
+// SplitLines splits a multi-line string by newlines into a string slice.
+// Use this when populating CodeBefore/CodeAfter from a database text column.
+func SplitLines(s string) []string {
+	if s == "" {
+		return []string{}
+	}
+	return strings.Split(s, "\n")
 }
 
 // FindingSummary is a lightweight projection for list views.

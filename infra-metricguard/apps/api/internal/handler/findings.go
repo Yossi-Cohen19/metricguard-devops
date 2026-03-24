@@ -98,6 +98,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var f model.Finding
+	var rawCodeBefore, rawCodeAfter string
 	err := h.db.QueryRow(ctx,
 		`SELECT id, report_id, org_id, rule_id, severity, message, repository, file_path,
 		        start_line, end_line, confidence, is_true_positive, engine_name, engine_version,
@@ -110,10 +111,12 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.ID, &f.ReportID, &f.OrgID, &f.RuleID, &f.Severity, &f.Message,
 		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine,
 		&f.Confidence, &f.IsTruePositive, &f.EngineName, &f.EngineVersion,
-		&f.DFATrace, &f.CodeBefore, &f.CodeAfter, &f.RemediationHint,
+		&f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
 		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.Status, &f.JiraIssueKey,
 		&f.CreatedAt, &f.ResolvedAt,
 	)
+	f.CodeBefore = model.SplitLines(rawCodeBefore)
+	f.CodeAfter = model.SplitLines(rawCodeAfter)
 
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
