@@ -38,10 +38,12 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # ── Stage 2: Runtime ─────────────────────────────────────────────────────────
 FROM python:3.11-alpine AS runtime
 
+ARG MG_VERSION=dev
+
 # Metadata labels (OCI standard)
 LABEL org.opencontainers.image.title="MetricGuard"
 LABEL org.opencontainers.image.description="Shift-Left FinOps static analysis for cardinality explosion prevention"
-LABEL org.opencontainers.image.version="2.0.0"
+LABEL org.opencontainers.image.version="${MG_VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/Yossi-Cohen19/MetricGuard"
 LABEL org.opencontainers.image.licenses="MIT"
 
