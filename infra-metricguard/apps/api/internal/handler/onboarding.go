@@ -42,7 +42,11 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 
 	// Check if license already exists for this org
 	var exists bool
-	h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM licenses WHERE org_id = $1)`, req.OrgID).Scan(&exists)
+	if err := h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM licenses WHERE org_id = $1)`, req.OrgID).Scan(&exists); err != nil {
+		h.log.Error("failed to check license existence", "error", err, "org_id", req.OrgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
+		return
+	}
 
 	if exists {
 		// Backfill: ensure the license key is in Clerk metadata (may be missing for pre-fix orgs)
