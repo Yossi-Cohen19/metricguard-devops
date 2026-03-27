@@ -17,7 +17,7 @@ spec:
     # Points to the directory containing individual Application manifests
     repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
     targetRevision: main
-    path: deploy/argocd/apps
+    path: infra-metricguard/deploy/argocd/apps
     directory:
       recurse: false
   destination:

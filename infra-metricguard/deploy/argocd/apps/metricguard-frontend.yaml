@@ -10,11 +10,11 @@ spec:
   source:
     repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
     targetRevision: main
-    path: deploy/charts/metricguard-frontend
+    path: infra-metricguard/deploy/charts/metricguard-frontend
     helm:
       releaseName: metricguard-frontend
       valueFiles:
-        - values.yaml
+        - values-staging.yaml
   destination:
     server: https://kubernetes.default.svc
     namespace: metricguard
