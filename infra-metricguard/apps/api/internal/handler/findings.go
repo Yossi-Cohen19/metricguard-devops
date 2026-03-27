@@ -132,13 +132,13 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.Status, &f.JiraIssueKey,
 		&f.CreatedAt, &f.ResolvedAt,
 	)
-	f.CodeBefore = model.SplitLines(rawCodeBefore)
-	f.CodeAfter = model.SplitLines(rawCodeAfter)
-
 	if err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
 		return
 	}
+
+	f.CodeBefore = model.SplitLines(rawCodeBefore)
+	f.CodeAfter = model.SplitLines(rawCodeAfter)
 
 	writeJSON(w, http.StatusOK, f)
 }

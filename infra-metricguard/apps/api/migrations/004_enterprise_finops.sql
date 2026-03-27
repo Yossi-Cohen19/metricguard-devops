@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS teams (
     UNIQUE(org_id, name)
 );
 
-CREATE INDEX idx_teams_org ON teams (org_id);
+CREATE INDEX IF NOT EXISTS idx_teams_org ON teams (org_id);
 
 -- Baselines table (fingerprint snapshots for suppression)
 CREATE TABLE IF NOT EXISTS baselines (
@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS baselines (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_baselines_org_repo ON baselines (org_id, repository, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_baselines_org_repo ON baselines (org_id, repository, created_at DESC);
 
 -- Policy evaluation results (per-scan)
 CREATE TABLE IF NOT EXISTS policy_results (
@@ -37,8 +37,8 @@ CREATE TABLE IF NOT EXISTS policy_results (
     evaluated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE INDEX idx_policy_results_org ON policy_results (org_id, evaluated_at DESC);
-CREATE INDEX idx_policy_results_report ON policy_results (report_id);
+CREATE INDEX IF NOT EXISTS idx_policy_results_org ON policy_results (org_id, evaluated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_policy_results_report ON policy_results (report_id);
 
 -- Enrich findings table with enterprise fields
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS fingerprint TEXT DEFAULT '';

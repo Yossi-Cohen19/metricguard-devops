@@ -87,22 +87,32 @@ type sarifProperties struct {
 }
 
 type metricGuardProps struct {
-	Confidence         float64         `json:"confidence"`
-	Engine             string          `json:"engine"`
-	EstimatedMonthlyCost float64       `json:"estimated_monthly_cost"`
-	MetricCardinality  int             `json:"metric_cardinality"`
-	DFATrace           json.RawMessage `json:"dfa_trace,omitempty"`
-	CodeBefore         string          `json:"code_before"`
-	CodeAfter          string          `json:"code_after"`
-	RemediationHint    string          `json:"remediation_hint"`
-	Fingerprint        string          `json:"fingerprint,omitempty"`
-	Owner              string          `json:"owner,omitempty"`
-	MetricName         string          `json:"metric_name,omitempty"`
-	LabelName          string          `json:"label_name,omitempty"`
-	ScanTier           string          `json:"scan_tier,omitempty"`
-	Category           string          `json:"category,omitempty"`
-	IsSuppressed       bool            `json:"is_suppressed,omitempty"`
-	SuppressionReason  string          `json:"suppression_reason,omitempty"`
+	Confidence      float64         `json:"confidence"`
+	Engine          string          `json:"engine"`
+	EngineVersion   string          `json:"engine_version"`
+	EconomicImpact  *economicImpact `json:"economic_impact,omitempty"`
+	DFATrace        json.RawMessage `json:"dfa_trace,omitempty"`
+	Remediation     *remediation    `json:"remediation,omitempty"`
+	RemediationHint string          `json:"remediation_hint"`
+	Fingerprint     string          `json:"fingerprint,omitempty"`
+	Owner           string          `json:"owner,omitempty"`
+	MetricName      string          `json:"metric_name,omitempty"`
+	LabelName       string          `json:"label_name,omitempty"`
+	ScanTier        string          `json:"scan_tier,omitempty"`
+	Category        string          `json:"category,omitempty"`
+	IsSuppressed    bool            `json:"is_suppressed,omitempty"`
+	SuppressionReason string        `json:"suppression_reason,omitempty"`
+}
+
+type economicImpact struct {
+	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
+	MetricCardinality    int     `json:"metric_cardinality"`
+}
+
+type remediation struct {
+	Description string `json:"description"`
+	CodeBefore  string `json:"code_before"`
+	CodeAfter   string `json:"code_after"`
 }
 
 // sarifRunProperties holds run-level MetricGuard extensions (policy results, etc.)
@@ -232,12 +242,20 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	// MetricGuard-specific properties
 	if mg := r.Properties.MetricGuard; mg != nil {
 		f.Confidence = mg.Confidence
-		f.EstimatedMonthlyCost = mg.EstimatedMonthlyCost
-		f.MetricCardinality = mg.MetricCardinality
+		if mg.EconomicImpact != nil {
+			f.EstimatedMonthlyCost = mg.EconomicImpact.EstimatedMonthlyCost
+			f.MetricCardinality = mg.EconomicImpact.MetricCardinality
+		}
 		f.DFATrace = mg.DFATrace
-		f.CodeBefore = mg.CodeBefore
-		f.CodeAfter = mg.CodeAfter
-		f.RemediationHint = mg.RemediationHint
+		if mg.Remediation != nil {
+			f.CodeBefore = mg.Remediation.CodeBefore
+			f.CodeAfter = mg.Remediation.CodeAfter
+			f.RemediationHint = mg.Remediation.Description
+		}
+		// Top-level hint takes precedence if present
+		if mg.RemediationHint != "" {
+			f.RemediationHint = mg.RemediationHint
+		}
 		f.Fingerprint = mg.Fingerprint
 		f.Owner = mg.Owner
 		f.MetricName = mg.MetricName
@@ -326,10 +344,16 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 }
 
 func (p *SARIFParser) upsertTeam(ctx context.Context, tx pgx.Tx, orgID, owner string) error {
-	// Generate a display name by removing the @ prefix and title-casing
+	// Generate a display name by removing the @ prefix and capitalizing words
 	displayName := strings.TrimPrefix(owner, "@")
 	displayName = strings.ReplaceAll(displayName, "-", " ")
-	displayName = strings.Title(displayName)
+	words := strings.Fields(displayName)
+	for i, w := range words {
+		if len(w) > 0 {
+			words[i] = strings.ToUpper(w[:1]) + w[1:]
+		}
+	}
+	displayName = strings.Join(words, " ")
 
 	_, err := tx.Exec(ctx, `
 		INSERT INTO teams (org_id, name, display_name)
