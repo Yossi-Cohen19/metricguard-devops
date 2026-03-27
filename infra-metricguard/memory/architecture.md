@@ -48,15 +48,20 @@ infra-metricguard/
 │   │   ├── Dockerfile          # Multi-stage, ARM64
 │   │   ├── go.mod / go.sum
 │   │   └── ...
-│   ├── frontend/               # Next.js dashboard
+│   ├── frontend/               # Next.js dashboard + marketing site
 │   │   ├── src/
 │   │   │   ├── app/            # App Router pages
+│   │   │   │   ├── page.tsx    # PUBLIC marketing landing page (Server Component, SEO)
+│   │   │   │   ├── error.tsx   # Root error boundary
 │   │   │   │   ├── (auth)/     # sign-in, sign-up (Clerk)
-│   │   │   │   ├── (dashboard)/ # overview, teams, policies, findings, findings/[id], settings (each with loading.tsx skeletons)
-│   │   │   │   └── api/        # health + proxy routes (jira, integrations)
+│   │   │   │   ├── (dashboard)/ # overview, teams, policies, findings, findings/[id], settings
+│   │   │   │   │   ├── error.tsx   # Dashboard error boundary
+│   │   │   │   │   └── settings/error.tsx  # Settings error boundary
+│   │   │   │   └── api/proxy/  # health + proxy routes (integrations, billing, license-key-check, tier-check)
 │   │   │   ├── components/
 │   │   │   │   ├── ui/         # shadcn: badge, button, card, tooltip, table, skeleton, tabs, checkbox, switch, progress
-│   │   │   │   └── dashboard/  # sidebar, charts, enhanced-findings-table, team-leaderboard-chart, empty-state, jira-button
+│   │   │   │   ├── dashboard/  # sidebar, charts, enhanced-findings-table, billing-section, license-key-manager, integrations-section
+│   │   │   │   └── landing/    # hero-terminal, scroll-reveal, mobile-nav (Sprint 22)
 │   │   │   └── lib/            # utils, roles, auth-helper, api client, server actions
 │   │   ├── Dockerfile          # Multi-stage, standalone output
 │   │   └── ...
@@ -102,21 +107,43 @@ Browser → Next.js Server Component (safeAuth for RBAC)
   → OR client component → /api/proxy/* route → Go API
 ```
 
-### Auth Flow
+### Auth & Onboarding Flow (Sprint 22)
 ```
-Browser → Clerk (SSO/SAML) → JWT Session
-  → Next.js reads orgId + orgRole from Clerk
-  → Server-side calls to Go API use X-License-Key (stored in Clerk org metadata)
-  → API validates license key → scopes all data by org_id
+Browser → Clerk Sign-Up → Create Organization
+  → Clerk webhook → POST /api/v1/orgs/provision
+    → Generate mg_free_* license key → INSERT INTO licenses (DB)
+    → ClerkClient.UpdateOrgLicenseKey() → PATCH org public_metadata.metricguard_license_key
+  → Frontend Settings page reads key via getOrgLicenseKey() (Clerk Backend API)
+  → JWT staleness: LicenseKeyManager polls /api/proxy/license-key-check with exponential backoff
+  → All API calls use X-License-Key header → LicenseAuth middleware validates → scopes by org_id
 ```
 
-### Billing Flow
+### Billing Flow (Sprint 22)
 ```
 Settings page → "Upgrade to PRO" button
-  → POST /api/v1/billing/checkout → Stripe Checkout Session
-  → Stripe redirects to success URL
-  → Stripe webhook (checkout.session.completed) → API updates Clerk org metadata (tier=pro)
-  → Subscription deleted webhook → downgrades to free
+  → /api/proxy/billing/checkout → POST /api/v1/billing/checkout → Stripe Checkout Session
+  → User completes payment on Stripe
+  → Stripe webhook (checkout.session.completed):
+    → Idempotent UPDATE licenses SET tier='pro', scan_limit=0, stripe_customer_id
+    → ClerkClient.UpdateOrgTier(orgID, "pro", stripeCustomerID)
+  → Stripe redirects to /settings?billing=success
+    → BillingSection detects query param → polls /api/proxy/billing/tier-check
+    → Shows "Confirming your upgrade..." until tier reads "pro"
+    → Cleans URL, shows PRO badge + success toast
+  → Subscription deleted webhook → downgrades to free (DB + Clerk)
+```
+
+### Frontend Proxy Routes (Sprint 22)
+```
+Client components cannot call Go API directly (need license key from Clerk server-side).
+All proxied via Next.js Route Handlers:
+  /api/proxy/integrations         → GET  /api/v1/integrations
+  /api/proxy/integrations/[prov]  → PUT  /api/v1/integrations/{provider}
+  /api/proxy/billing/checkout     → POST /api/v1/billing/checkout
+  /api/proxy/billing/portal       → POST /api/v1/billing/portal
+  /api/proxy/billing/tier-check   → Clerk org metadata (fresh tier)
+  /api/proxy/license-key-check    → Clerk org metadata (license key)
+Each proxy route: getOrgLicenseKey() → inject X-License-Key → forward status codes
 ```
 
 ## Database Schema (4 migrations)
