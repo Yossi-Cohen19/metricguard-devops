@@ -1,0 +1,20 @@
+"use server";
+
+import { bulkUpdateFindings, getOrgLicenseKey } from "@/lib/api";
+
+export async function bulkUpdateFindingsAction(
+  ids: string[],
+  status: "suppressed" | "resolved" | "open"
+): Promise<{ success: boolean; updated: number; error?: string }> {
+  try {
+    const licenseKey = await getOrgLicenseKey();
+    const result = await bulkUpdateFindings(licenseKey, ids, status);
+    return { success: true, updated: result.updated };
+  } catch (err) {
+    return {
+      success: false,
+      updated: 0,
+      error: err instanceof Error ? err.message : "Failed to update findings",
+    };
+  }
+}

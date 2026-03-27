@@ -10,21 +10,30 @@ import {
   ResponsiveContainer,
   Legend,
 } from "recharts";
+import type { TimelinePoint } from "@/lib/api";
 
-const data = [
-  { day: "Mar 1", waste: 3200, resolved: 800, projected: 4100 },
-  { day: "Mar 5", waste: 3450, resolved: 920, projected: 4300 },
-  { day: "Mar 8", waste: 3800, resolved: 1100, projected: 4600 },
-  { day: "Mar 10", waste: 3600, resolved: 1300, projected: 4400 },
-  { day: "Mar 12", waste: 4100, resolved: 1450, projected: 5000 },
-  { day: "Mar 14", waste: 4280, resolved: 1620, projected: 5200 },
-  { day: "Mar 17", waste: 4280, resolved: 1740, projected: 5100 },
+interface Props {
+  data?: TimelinePoint[];
+}
+
+const DEMO_DATA = [
+  { date: "Mar 1", total_cost: 3200, open_findings: 18, resolved_findings: 5, suppressed_count: 2 },
+  { date: "Mar 5", total_cost: 3450, open_findings: 21, resolved_findings: 8, suppressed_count: 3 },
+  { date: "Mar 8", total_cost: 3800, open_findings: 24, resolved_findings: 12, suppressed_count: 4 },
+  { date: "Mar 10", total_cost: 3600, open_findings: 22, resolved_findings: 16, suppressed_count: 5 },
+  { date: "Mar 12", total_cost: 4100, open_findings: 26, resolved_findings: 20, suppressed_count: 5 },
+  { date: "Mar 14", total_cost: 4280, open_findings: 25, resolved_findings: 24, suppressed_count: 6 },
+  { date: "Mar 17", total_cost: 4280, open_findings: 23, resolved_findings: 28, suppressed_count: 6 },
 ];
 
-export function CostImpactChart() {
+export function CostImpactChart({ data }: Props) {
+  const chartData = data && data.length > 0
+    ? data.map(d => ({ ...d, date: d.date.slice(5) })) // "2026-03-27" → "03-27"
+    : DEMO_DATA;
+
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <AreaChart data={data}>
+      <AreaChart data={chartData}>
         <defs>
           <linearGradient id="wasteGrad" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
@@ -34,13 +43,9 @@ export function CostImpactChart() {
             <stop offset="5%" stopColor="#22c55e" stopOpacity={0.25} />
             <stop offset="95%" stopColor="#22c55e" stopOpacity={0} />
           </linearGradient>
-          <linearGradient id="projectedGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#6366f1" stopOpacity={0.15} />
-            <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-          </linearGradient>
         </defs>
         <CartesianGrid strokeDasharray="3 3" stroke="hsl(230, 30%, 14%)" />
-        <XAxis dataKey="day" stroke="hsl(217, 20%, 52%)" fontSize={11} tickLine={false} />
+        <XAxis dataKey="date" stroke="hsl(217, 20%, 52%)" fontSize={11} tickLine={false} />
         <YAxis
           stroke="hsl(217, 20%, 52%)"
           fontSize={11}
@@ -56,8 +61,8 @@ export function CostImpactChart() {
             boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
           }}
           formatter={(value: number, name: string) => [
-            `$${value.toLocaleString()}/mo`,
-            name === "waste" ? "Active Waste" : name === "resolved" ? "Savings" : "Projected",
+            name === "total_cost" ? `$${value.toLocaleString()}/mo` : `${value}`,
+            name === "total_cost" ? "Active Waste" : name === "resolved_findings" ? "Resolved" : "Open",
           ]}
         />
         <Legend
@@ -65,16 +70,14 @@ export function CostImpactChart() {
           height={36}
           formatter={(value: string) => {
             const labels: Record<string, string> = {
-              waste: "Active Waste",
-              resolved: "Savings Achieved",
-              projected: "Projected (no action)",
+              total_cost: "Active Waste",
+              resolved_findings: "Resolved Findings",
             };
             return <span style={{ color: "hsl(217, 20%, 52%)", fontSize: "11px" }}>{labels[value] || value}</span>;
           }}
         />
-        <Area type="monotone" dataKey="projected" stroke="#6366f1" fill="url(#projectedGrad)" strokeWidth={1.5} strokeDasharray="4 4" />
-        <Area type="monotone" dataKey="waste" stroke="#ef4444" fill="url(#wasteGrad)" strokeWidth={2} />
-        <Area type="monotone" dataKey="resolved" stroke="#22c55e" fill="url(#resolvedGrad)" strokeWidth={2} />
+        <Area type="monotone" dataKey="total_cost" stroke="#ef4444" fill="url(#wasteGrad)" strokeWidth={2} />
+        <Area type="monotone" dataKey="resolved_findings" stroke="#22c55e" fill="url(#resolvedGrad)" strokeWidth={2} />
       </AreaChart>
     </ResponsiveContainer>
   );

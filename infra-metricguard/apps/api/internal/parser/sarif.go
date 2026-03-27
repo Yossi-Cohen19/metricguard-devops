@@ -1,0 +1,390 @@
+package parser
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// SARIFParser extracts findings from raw SARIF JSON and stores them in the database.
+type SARIFParser struct {
+	db  *pgxpool.Pool
+	log *slog.Logger
+}
+
+// NewSARIFParser creates a new parser.
+func NewSARIFParser(db *pgxpool.Pool, log *slog.Logger) *SARIFParser {
+	return &SARIFParser{db: db, log: log}
+}
+
+// ParseResult contains the outcome of a SARIF parsing operation.
+type ParseResult struct {
+	FindingsInserted int
+	TeamsUpserted    int
+	Suppressed       int
+	PolicyPassed     *bool // nil if no policy in SARIF
+}
+
+// sarifReport is the top-level SARIF 2.1.0 structure (subset we care about).
+type sarifReport struct {
+	Runs []sarifRun `json:"runs"`
+}
+
+type sarifRun struct {
+	Tool    sarifTool     `json:"tool"`
+	Results []sarifResult `json:"results"`
+	Properties json.RawMessage `json:"properties,omitempty"`
+}
+
+type sarifTool struct {
+	Driver sarifDriver `json:"driver"`
+}
+
+type sarifDriver struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+type sarifResult struct {
+	RuleID     string           `json:"ruleId"`
+	Level      string           `json:"level"`
+	Message    sarifMessage     `json:"message"`
+	Locations  []sarifLocation  `json:"locations"`
+	Properties sarifProperties  `json:"properties"`
+}
+
+type sarifMessage struct {
+	Text string `json:"text"`
+}
+
+type sarifLocation struct {
+	PhysicalLocation sarifPhysicalLocation `json:"physicalLocation"`
+}
+
+type sarifPhysicalLocation struct {
+	ArtifactLocation sarifArtifact `json:"artifactLocation"`
+	Region           sarifRegion   `json:"region"`
+}
+
+type sarifArtifact struct {
+	URI string `json:"uri"`
+}
+
+type sarifRegion struct {
+	StartLine int `json:"startLine"`
+	EndLine   int `json:"endLine"`
+}
+
+type sarifProperties struct {
+	MetricGuard *metricGuardProps `json:"metricguard,omitempty"`
+}
+
+type metricGuardProps struct {
+	Confidence         float64         `json:"confidence"`
+	Engine             string          `json:"engine"`
+	EstimatedMonthlyCost float64       `json:"estimated_monthly_cost"`
+	MetricCardinality  int             `json:"metric_cardinality"`
+	DFATrace           json.RawMessage `json:"dfa_trace,omitempty"`
+	CodeBefore         string          `json:"code_before"`
+	CodeAfter          string          `json:"code_after"`
+	RemediationHint    string          `json:"remediation_hint"`
+	Fingerprint        string          `json:"fingerprint,omitempty"`
+	Owner              string          `json:"owner,omitempty"`
+	MetricName         string          `json:"metric_name,omitempty"`
+	LabelName          string          `json:"label_name,omitempty"`
+	ScanTier           string          `json:"scan_tier,omitempty"`
+	Category           string          `json:"category,omitempty"`
+	IsSuppressed       bool            `json:"is_suppressed,omitempty"`
+	SuppressionReason  string          `json:"suppression_reason,omitempty"`
+}
+
+// sarifRunProperties holds run-level MetricGuard extensions (policy results, etc.)
+type sarifRunProperties struct {
+	MetricGuard *runMetricGuardProps `json:"metricguard,omitempty"`
+}
+
+type runMetricGuardProps struct {
+	PolicyResult *policyResultProps `json:"policy_result,omitempty"`
+	Edition      string             `json:"edition,omitempty"`
+}
+
+type policyResultProps struct {
+	Passed     bool              `json:"passed"`
+	PolicyHash string            `json:"policy_hash"`
+	Violations []json.RawMessage `json:"violations"`
+}
+
+// Parse extracts findings from raw SARIF JSON and inserts them into the DB.
+// Everything runs in a single transaction — if any step fails, the whole upload is rolled back.
+func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository string, rawReport []byte) (*ParseResult, error) {
+	var report sarifReport
+	if err := json.Unmarshal(rawReport, &report); err != nil {
+		return nil, fmt.Errorf("parsing SARIF JSON: %w", err)
+	}
+
+	tx, err := p.db.Begin(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("beginning transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	result := &ParseResult{}
+
+	// Load baseline fingerprints for this repo (if any)
+	baselineFingerprints := p.loadBaseline(ctx, orgID, repository)
+
+	for _, run := range report.Runs {
+		engineName := run.Tool.Driver.Name
+		engineVersion := run.Tool.Driver.Version
+
+		// Parse run-level properties (policy results)
+		if run.Properties != nil {
+			p.parseRunProperties(ctx, tx, reportID, orgID, run.Properties, result)
+		}
+
+		for _, r := range run.Results {
+			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, baselineFingerprints)
+			if err != nil {
+				p.log.Warn("skipping malformed result", "rule_id", r.RuleID, "error", err)
+				continue
+			}
+
+			if err := p.insertFinding(ctx, tx, finding); err != nil {
+				return nil, fmt.Errorf("inserting finding %s: %w", finding.RuleID, err)
+			}
+			result.FindingsInserted++
+
+			if finding.Status == "suppressed" {
+				result.Suppressed++
+			}
+
+			// Auto-upsert team from owner
+			if finding.Owner != "" {
+				if err := p.upsertTeam(ctx, tx, orgID, finding.Owner); err != nil {
+					p.log.Warn("failed to upsert team", "owner", finding.Owner, "error", err)
+				} else {
+					result.TeamsUpserted++
+				}
+			}
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, fmt.Errorf("committing transaction: %w", err)
+	}
+
+	p.log.Info("SARIF parsed",
+		"report_id", reportID,
+		"findings", result.FindingsInserted,
+		"suppressed", result.Suppressed,
+		"teams", result.TeamsUpserted,
+	)
+
+	return result, nil
+}
+
+// levelToSeverity maps SARIF levels to MetricGuard severity values.
+func levelToSeverity(level string) string {
+	switch strings.ToLower(level) {
+	case "error":
+		return "critical"
+	case "warning":
+		return "high"
+	case "note":
+		return "medium"
+	case "none":
+		return "low"
+	default:
+		return "medium"
+	}
+}
+
+func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
+	f := &findingRow{
+		ID:           uuid.New().String(),
+		ReportID:     reportID,
+		OrgID:        orgID,
+		RuleID:       r.RuleID,
+		Severity:     levelToSeverity(r.Level),
+		Message:      r.Message.Text,
+		Repository:   repository,
+		EngineName:   engineName,
+		EngineVersion: engineVersion,
+		Status:       "open",
+		CreatedAt:    time.Now().UTC(),
+	}
+
+	// Location
+	if len(r.Locations) > 0 {
+		loc := r.Locations[0].PhysicalLocation
+		f.FilePath = loc.ArtifactLocation.URI
+		f.StartLine = loc.Region.StartLine
+		f.EndLine = loc.Region.EndLine
+	}
+
+	// MetricGuard-specific properties
+	if mg := r.Properties.MetricGuard; mg != nil {
+		f.Confidence = mg.Confidence
+		f.EstimatedMonthlyCost = mg.EstimatedMonthlyCost
+		f.MetricCardinality = mg.MetricCardinality
+		f.DFATrace = mg.DFATrace
+		f.CodeBefore = mg.CodeBefore
+		f.CodeAfter = mg.CodeAfter
+		f.RemediationHint = mg.RemediationHint
+		f.Fingerprint = mg.Fingerprint
+		f.Owner = mg.Owner
+		f.MetricName = mg.MetricName
+		f.LabelName = mg.LabelName
+		f.ScanTier = mg.ScanTier
+		f.Category = mg.Category
+
+		// Override engine if specified
+		if mg.Engine != "" {
+			f.EngineName = mg.Engine
+		}
+
+		// Handle CLI-side suppression
+		if mg.IsSuppressed {
+			f.Status = "suppressed"
+			f.SuppressionReason = mg.SuppressionReason
+		}
+	}
+
+	// Baseline suppression: if fingerprint matches baseline, mark as suppressed
+	if f.Fingerprint != "" && baselineFingerprints[f.Fingerprint] && f.Status != "suppressed" {
+		f.Status = "suppressed"
+		f.SuppressionReason = "baseline match"
+	}
+
+	return f, nil
+}
+
+// findingRow holds all DB columns for a findings INSERT.
+type findingRow struct {
+	ID                   string
+	ReportID             string
+	OrgID                string
+	RuleID               string
+	Severity             string
+	Message              string
+	Repository           string
+	FilePath             string
+	StartLine            int
+	EndLine              int
+	Confidence           float64
+	EngineName           string
+	EngineVersion        string
+	DFATrace             json.RawMessage
+	CodeBefore           string
+	CodeAfter            string
+	RemediationHint      string
+	EstimatedMonthlyCost float64
+	MetricCardinality    int
+	Status               string
+	Fingerprint          string
+	Owner                string
+	SuppressionReason    string
+	LabelName            string
+	MetricName           string
+	ScanTier             string
+	Category             string
+	CreatedAt            time.Time
+}
+
+func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {
+	_, err := tx.Exec(ctx, `
+		INSERT INTO findings (
+			id, report_id, org_id, rule_id, severity, message, repository, file_path,
+			start_line, end_line, confidence, engine_name, engine_version, dfa_trace,
+			code_before, code_after, remediation_hint,
+			estimated_monthly_cost, metric_cardinality, status,
+			fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
+			created_at
+		) VALUES (
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12, $13, $14,
+			$15, $16, $17,
+			$18, $19, $20,
+			$21, $22, $23, $24, $25, $26, $27,
+			$28
+		)`,
+		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
+		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
+		f.CodeBefore, f.CodeAfter, f.RemediationHint,
+		f.EstimatedMonthlyCost, f.MetricCardinality, f.Status,
+		f.Fingerprint, f.Owner, f.SuppressionReason, f.LabelName, f.MetricName, f.ScanTier, f.Category,
+		f.CreatedAt,
+	)
+	return err
+}
+
+func (p *SARIFParser) upsertTeam(ctx context.Context, tx pgx.Tx, orgID, owner string) error {
+	// Generate a display name by removing the @ prefix and title-casing
+	displayName := strings.TrimPrefix(owner, "@")
+	displayName = strings.ReplaceAll(displayName, "-", " ")
+	displayName = strings.Title(displayName)
+
+	_, err := tx.Exec(ctx, `
+		INSERT INTO teams (org_id, name, display_name)
+		VALUES ($1, $2, $3)
+		ON CONFLICT (org_id, name) DO NOTHING`,
+		orgID, owner, displayName,
+	)
+	return err
+}
+
+func (p *SARIFParser) loadBaseline(ctx context.Context, orgID, repository string) map[string]bool {
+	fingerprints := make(map[string]bool)
+
+	var fps []string
+	err := p.db.QueryRow(ctx, `
+		SELECT fingerprints FROM baselines
+		WHERE org_id = $1 AND repository = $2
+		ORDER BY created_at DESC LIMIT 1`,
+		orgID, repository,
+	).Scan(&fps)
+	if err != nil {
+		return fingerprints // empty map — no baseline
+	}
+
+	for _, fp := range fps {
+		fingerprints[fp] = true
+	}
+	return fingerprints
+}
+
+func (p *SARIFParser) parseRunProperties(ctx context.Context, tx pgx.Tx, reportID, orgID string, raw json.RawMessage, result *ParseResult) {
+	var props sarifRunProperties
+	if err := json.Unmarshal(raw, &props); err != nil {
+		return
+	}
+
+	if props.MetricGuard == nil || props.MetricGuard.PolicyResult == nil {
+		return
+	}
+
+	pr := props.MetricGuard.PolicyResult
+	passed := pr.Passed
+	result.PolicyPassed = &passed
+
+	violationsJSON, err := json.Marshal(pr.Violations)
+	if err != nil {
+		violationsJSON = []byte("[]")
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO policy_results (report_id, org_id, policy_hash, passed, violations)
+		VALUES ($1, $2, $3, $4, $5)`,
+		reportID, orgID, pr.PolicyHash, pr.Passed, violationsJSON,
+	)
+	if err != nil {
+		p.log.Warn("failed to store policy result", "error", err)
+	}
+}

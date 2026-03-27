@@ -17,7 +17,7 @@ A FinOps & Observability scanner that detects cardinality explosions, unused met
 | **Charts** | Recharts (AreaChart, BarChart) | FinOps savings, hotspot viz |
 | **Auth** | Clerk (SSO/SAML, org-based RBAC) | `safeAuth()` wrapper for local dev without Clerk keys |
 | **API** | Go 1.24, chi router, pgx v5 | `apps/api/` |
-| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | 3 migrations: init, billing, v3 scorecard |
+| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | 4 migrations: init, billing, v3 scorecard, enterprise finops |
 | **IaC** | OpenTofu + Terragrunt | `infrastructure/modules/` (vpc, eks, rds, iam, kms, waf) |
 | **K8s** | EKS 1.31 (AWS) / Kind (local) | Graviton ARM64, AL2023 AMI |
 | **GitOps** | ArgoCD App-of-Apps | `deploy/argocd/` |
@@ -38,11 +38,12 @@ infra-metricguard/
 │   │   ├── cmd/server/main.go  # Entry point, DI wiring, route registration
 │   │   ├── internal/
 │   │   │   ├── config/         # Env-based config loader
-│   │   │   ├── handler/        # HTTP handlers (health, license, sarif, findings, billing, integrations, onboarding)
+│   │   │   ├── handler/        # HTTP handlers (health, license, sarif, findings, billing, integrations, onboarding, baseline, policy)
 │   │   │   ├── integration/    # Jira, Slack, Clerk clients + Notifier dispatcher
 │   │   │   ├── middleware/     # LicenseAuth, ProGuard, CheckScanLimit, AuditLog
-│   │   │   └── model/         # DB models (Finding, License, SARIF, etc.)
-│   │   ├── migrations/         # SQL migrations (001-003)
+│   │   │   ├── model/         # DB models (Finding, License, SARIF, Team, Baseline, PolicyResult, etc.)
+│   │   │   └── parser/        # SARIF parser (extracts findings from raw SARIF into DB)
+│   │   ├── migrations/         # SQL migrations (001-004)
 │   │   ├── testdata/           # test-sarif.json with 3 v3 findings
 │   │   ├── Dockerfile          # Multi-stage, ARM64
 │   │   ├── go.mod / go.sum
@@ -51,12 +52,12 @@ infra-metricguard/
 │   │   ├── src/
 │   │   │   ├── app/            # App Router pages
 │   │   │   │   ├── (auth)/     # sign-in, sign-up (Clerk)
-│   │   │   │   ├── (dashboard)/ # overview, findings, findings/[id], settings
+│   │   │   │   ├── (dashboard)/ # overview, teams, policies, findings, findings/[id], settings (each with loading.tsx skeletons)
 │   │   │   │   └── api/        # health + proxy routes (jira, integrations)
 │   │   │   ├── components/
-│   │   │   │   ├── ui/         # shadcn components (badge, button, card, tooltip, etc.)
-│   │   │   │   └── dashboard/  # domain components (sidebar, stat-card, charts, jira-button, etc.)
-│   │   │   └── lib/            # utils, roles, auth-helper, api client
+│   │   │   │   ├── ui/         # shadcn: badge, button, card, tooltip, table, skeleton, tabs, checkbox, switch, progress
+│   │   │   │   └── dashboard/  # sidebar, charts, enhanced-findings-table, team-leaderboard-chart, empty-state, jira-button
+│   │   │   └── lib/            # utils, roles, auth-helper, api client, server actions
 │   │   ├── Dockerfile          # Multi-stage, standalone output
 │   │   └── ...
 │   └── cli/                    # Scanner CLI (placeholder for engine integration)
@@ -82,9 +83,15 @@ infra-metricguard/
 CLI scans repo → generates SARIF report
   → POST /api/v1/sarif/upload (X-License-Key header)
     → LicenseAuth middleware validates key, injects org_id
-    → ProGuard middleware injects tier context
+    → ProGuard middleware injects tier context (50MB limit for PRO, 10MB free)
     → CheckScanLimit rejects if free tier exceeded
     → SARIFHandler stores raw report in sarif_reports table
+    → SARIFParser extracts findings from runs[].results[] (single DB transaction):
+      - Maps result.properties.metricguard → findings table columns
+      - Auto-upserts teams from finding.owner (CODEOWNERS)
+      - Matches fingerprints against baselines → marks suppressed
+      - Stores policy evaluation results
+      - Increments scan_count on license
     → If jira auto-create enabled for org: Notifier fires for critical findings
 ```
 
@@ -112,7 +119,7 @@ Settings page → "Upgrade to PRO" button
   → Subscription deleted webhook → downgrades to free
 ```
 
-## Database Schema (3 migrations)
+## Database Schema (4 migrations)
 
 ### 001_init.sql
 - `licenses` — key, org_id, tier, expires_at, active
@@ -124,6 +131,13 @@ Settings page → "Upgrade to PRO" button
 
 ### 003_v3_scorecard.sql
 - `findings` — enriched from SARIF: rule_id, severity, confidence, DFA trace, code_before/after, remediation_hint, estimated_monthly_cost, metric_cardinality, jira_issue_key
+
+### 004_enterprise_finops.sql
+- `teams` — org_id, name (CODEOWNERS handle), display_name. Auto-upserted during SARIF parsing.
+- `baselines` — org_id, repository, branch, fingerprints JSONB. For baseline suppression.
+- `policy_results` — report_id FK, org_id, policy_hash, passed, violations JSONB. Per-scan policy evaluation.
+- ALTER findings: adds fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category
+- Indexes on fingerprint, owner, report_id+org_id
 
 ## API Route Map
 
@@ -143,7 +157,14 @@ Settings page → "Upgrade to PRO" button
 | POST | /api/v1/findings/{id}/jira | License | Free+PRO | FindingsHandler.CreateJiraIssue |
 | GET | /api/v1/integrations | License | Free+PRO | IntegrationsHandler.List |
 | PUT | /api/v1/integrations/{provider} | License | Free+PRO | IntegrationsHandler.Toggle |
+| GET | /api/v1/findings/timeline | License | Free+PRO | FindingsHandler.Timeline (cost aggregates by scan date) |
+| GET | /api/v1/findings/by-owner | License | Free+PRO | FindingsHandler.ByOwner (CODEOWNERS leaderboard) |
+| GET | /api/v1/findings/by-repository | License | Free+PRO | FindingsHandler.ByRepository (cost breakdown) |
+| PATCH | /api/v1/findings/bulk | License | Free+PRO | FindingsHandler.BulkUpdate (suppress/resolve) |
 | GET | /api/v1/findings/hotspots | License | PRO-only | FindingsHandler.Hotspots (402 for free) |
+| GET | /api/v1/baselines | License | Free+PRO | BaselineHandler.List |
+| POST | /api/v1/baselines | License | Free+PRO | BaselineHandler.Upload |
+| GET | /api/v1/policies/results | License | Free+PRO | PolicyHandler.Results |
 
 ## Kubernetes Architecture (Production Target)
 

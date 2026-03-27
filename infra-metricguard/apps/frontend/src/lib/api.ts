@@ -79,6 +79,116 @@ export interface SARIFSummary {
   created_at: string;
 }
 
+export interface FindingSummary {
+  id: string;
+  rule_id: string;
+  severity: string;
+  message: string;
+  repository: string;
+  file_path: string;
+  confidence: number;
+  estimated_monthly_cost: number;
+  status: string;
+  owner: string;
+  fingerprint: string;
+  category: string;
+  created_at: string;
+}
+
+export interface FindingDetail {
+  id: string;
+  report_id: string;
+  org_id: string;
+  rule_id: string;
+  severity: string;
+  message: string;
+  repository: string;
+  file_path: string;
+  start_line: number;
+  end_line: number;
+  confidence: number;
+  is_true_positive: boolean | null;
+  engine_name: string;
+  engine_version: string;
+  dfa_trace: unknown;
+  code_before: string[];
+  code_after: string[];
+  remediation_hint: string;
+  estimated_monthly_cost: number;
+  metric_cardinality: number;
+  status: string;
+  jira_issue_key: string;
+  fingerprint: string;
+  owner: string;
+  label_name: string;
+  metric_name: string;
+  scan_tier: string;
+  category: string;
+  created_at: string;
+  resolved_at: string | null;
+}
+
+export interface FinOpsOverview {
+  total_estimated_cost: number;
+  potential_savings: number;
+  resolved_savings: number;
+  open_findings_count: number;
+  resolved_findings_count: number;
+  suppressed_count: number;
+  total_scans: number;
+  team_count: number;
+  policy_pass_rate: number;
+  baseline_coverage: number;
+}
+
+export interface TimelinePoint {
+  date: string;
+  total_cost: number;
+  open_findings: number;
+  resolved_findings: number;
+  suppressed_count: number;
+}
+
+export interface TeamSummary {
+  name: string;
+  display_name: string;
+  total_findings: number;
+  critical_count: number;
+  high_count: number;
+  estimated_cost: number;
+  top_repository: string;
+}
+
+export interface RepositoryCost {
+  repository: string;
+  total_cost: number;
+  finding_count: number;
+  critical_count: number;
+  high_count: number;
+}
+
+export interface CardinalityHotspot {
+  repository: string;
+  total_findings: number;
+  critical_count: number;
+  high_count: number;
+  estimated_cost: number;
+  top_cardinality: number;
+}
+
+export interface PolicyResult {
+  id: string;
+  report_id: string;
+  org_id: string;
+  policy_hash: string;
+  passed: boolean;
+  violations: unknown[];
+  evaluated_at: string;
+  repository: string;
+}
+
+// --- License ---
+
 export async function validateLicense(licenseKey: string): Promise<LicenseValidation> {
   return apiCall("/api/v1/license/validate", {
     method: "POST",
@@ -87,8 +197,76 @@ export async function validateLicense(licenseKey: string): Promise<LicenseValida
   });
 }
 
-export async function fetchFindings(licenseKey: string): Promise<SARIFSummary[]> {
-  return apiCall("/api/v1/sarif/reports", {
+// --- Findings ---
+
+export async function fetchFindingsList(licenseKey: string, params?: {
+  severity?: string;
+  status?: string;
+  owner?: string;
+  repository?: string;
+  suppressed?: boolean;
+}): Promise<FindingSummary[]> {
+  const query = new URLSearchParams();
+  if (params?.severity) query.set("severity", params.severity);
+  if (params?.status) query.set("status", params.status);
+  if (params?.owner) query.set("owner", params.owner);
+  if (params?.repository) query.set("repository", params.repository);
+  if (params?.suppressed) query.set("suppressed", "true");
+  const qs = query.toString();
+  return apiCall(`/api/v1/findings${qs ? `?${qs}` : ""}`, { licenseKey });
+}
+
+export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {
+  return apiCall(`/api/v1/findings/${id}`, { licenseKey });
+}
+
+export async function fetchOverview(licenseKey: string): Promise<FinOpsOverview> {
+  return apiCall("/api/v1/findings/overview", { licenseKey });
+}
+
+export async function fetchTimeline(licenseKey: string, days: number = 30): Promise<TimelinePoint[]> {
+  return apiCall(`/api/v1/findings/timeline?days=${days}`, { licenseKey });
+}
+
+export async function fetchByOwner(licenseKey: string): Promise<TeamSummary[]> {
+  return apiCall("/api/v1/findings/by-owner", { licenseKey });
+}
+
+export async function fetchByRepository(licenseKey: string): Promise<RepositoryCost[]> {
+  return apiCall("/api/v1/findings/by-repository", { licenseKey });
+}
+
+export async function fetchHotspots(licenseKey: string): Promise<CardinalityHotspot[]> {
+  return apiCall("/api/v1/findings/hotspots", { licenseKey });
+}
+
+// --- Policies ---
+
+export async function fetchPolicyResults(licenseKey: string): Promise<PolicyResult[]> {
+  return apiCall("/api/v1/policies/results", { licenseKey });
+}
+
+// --- Bulk ---
+
+export async function bulkUpdateFindings(licenseKey: string, findingIds: string[], status: string, reason?: string): Promise<{ updated: number }> {
+  return apiCall("/api/v1/findings/bulk", {
+    method: "PATCH",
+    body: { finding_ids: findingIds, status, reason },
     licenseKey,
   });
+}
+
+// --- Jira ---
+
+export async function createJiraIssue(licenseKey: string, findingId: string): Promise<{ jira_issue_key: string }> {
+  return apiCall(`/api/v1/findings/${findingId}/jira`, {
+    method: "POST",
+    licenseKey,
+  });
+}
+
+// --- Legacy ---
+
+export async function fetchFindings(licenseKey: string): Promise<SARIFSummary[]> {
+  return apiCall("/api/v1/sarif/reports", { licenseKey });
 }

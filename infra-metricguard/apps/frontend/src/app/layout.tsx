@@ -4,6 +4,7 @@ import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
+import { Toaster } from "sonner";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,6 +31,7 @@ export default function RootLayout({
         >
           <TooltipProvider delayDuration={0}>
             {children}
+            <Toaster theme="dark" richColors closeButton />
           </TooltipProvider>
         </ThemeProvider>
       </body>

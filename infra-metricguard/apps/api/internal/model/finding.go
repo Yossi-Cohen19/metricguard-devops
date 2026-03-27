@@ -38,6 +38,15 @@ type Finding struct {
 	Status               string     `json:"status"`
 	JiraIssueKey         string     `json:"jira_issue_key,omitempty"`
 
+	// Enterprise fields
+	Fingerprint          string     `json:"fingerprint,omitempty"`
+	Owner                string     `json:"owner,omitempty"`
+	SuppressionReason    string     `json:"suppression_reason,omitempty"`
+	LabelName            string     `json:"label_name,omitempty"`
+	MetricName           string     `json:"metric_name,omitempty"`
+	ScanTier             string     `json:"scan_tier,omitempty"`
+	Category             string     `json:"category,omitempty"`
+
 	CreatedAt            time.Time  `json:"created_at"`
 	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`
 }
@@ -62,7 +71,35 @@ type FindingSummary struct {
 	Confidence           float64   `json:"confidence"`
 	EstimatedMonthlyCost float64   `json:"estimated_monthly_cost"`
 	Status               string    `json:"status"`
+	Owner                string    `json:"owner,omitempty"`
+	Fingerprint          string    `json:"fingerprint,omitempty"`
+	Category             string    `json:"category,omitempty"`
 	CreatedAt            time.Time `json:"created_at"`
+}
+
+// TimelinePoint represents a data point for the FinOps debt timeline chart.
+type TimelinePoint struct {
+	Date              string  `json:"date"`                // "2026-03-27"
+	TotalCost         float64 `json:"total_cost"`
+	OpenFindings      int     `json:"open_findings"`
+	ResolvedFindings  int     `json:"resolved_findings"`
+	SuppressedCount   int     `json:"suppressed_count"`
+}
+
+// RepositoryCost aggregates cost data per repository.
+type RepositoryCost struct {
+	Repository       string  `json:"repository"`
+	TotalCost        float64 `json:"total_cost"`
+	FindingCount     int     `json:"finding_count"`
+	CriticalCount    int     `json:"critical_count"`
+	HighCount        int     `json:"high_count"`
+}
+
+// BulkUpdateRequest is the payload for bulk status updates.
+type BulkUpdateRequest struct {
+	FindingIDs []string `json:"finding_ids"`
+	Status     string   `json:"status"`
+	Reason     string   `json:"reason,omitempty"` // for suppressions
 }
 
 // CardinalityHotspot aggregates cardinality risk by repository.
@@ -82,5 +119,9 @@ type FinOpsOverview struct {
 	ResolvedSavings       float64 `json:"resolved_savings"`
 	OpenFindingsCount     int     `json:"open_findings_count"`
 	ResolvedFindingsCount int     `json:"resolved_findings_count"`
+	SuppressedCount       int     `json:"suppressed_count"`
 	TotalScans            int     `json:"total_scans"`
+	TeamCount             int     `json:"team_count"`
+	PolicyPassRate        float64 `json:"policy_pass_rate"`    // 0.0-1.0
+	BaselineCoverage      int     `json:"baseline_coverage"`   // repos with baselines
 }

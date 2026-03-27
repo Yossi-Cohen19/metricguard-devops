@@ -8,22 +8,29 @@ interface SeverityData {
   color: string;
 }
 
-const SEVERITY_DATA: SeverityData[] = [
-  { name: "Critical", value: 8, color: "#ef4444" },
-  { name: "High", value: 15, color: "#f97316" },
-  { name: "Medium", value: 12, color: "#eab308" },
-  { name: "Low", value: 6, color: "#3b82f6" },
-];
+interface Props {
+  critical?: number;
+  high?: number;
+  medium?: number;
+  low?: number;
+}
 
-export function SeverityDonut() {
-  const total = SEVERITY_DATA.reduce((sum, d) => sum + d.value, 0);
+export function SeverityDonut({ critical = 8, high = 15, medium = 12, low = 6 }: Props) {
+  const data: SeverityData[] = [
+    { name: "Critical", value: critical, color: "#ef4444" },
+    { name: "High", value: high, color: "#f97316" },
+    { name: "Medium", value: medium, color: "#eab308" },
+    { name: "Low", value: low, color: "#3b82f6" },
+  ].filter(d => d.value > 0);
+
+  const total = data.reduce((sum, d) => sum + d.value, 0);
 
   return (
     <div className="relative">
       <ResponsiveContainer width="100%" height={260}>
         <PieChart>
           <Pie
-            data={SEVERITY_DATA}
+            data={data}
             cx="50%"
             cy="50%"
             innerRadius={70}
@@ -32,7 +39,7 @@ export function SeverityDonut() {
             dataKey="value"
             strokeWidth={0}
           >
-            {SEVERITY_DATA.map((entry) => (
+            {data.map((entry) => (
               <Cell key={entry.name} fill={entry.color} />
             ))}
           </Pie>
@@ -55,7 +62,6 @@ export function SeverityDonut() {
           />
         </PieChart>
       </ResponsiveContainer>
-      {/* Center label */}
       <div className="absolute inset-0 flex items-center justify-center" style={{ marginBottom: 36 }}>
         <div className="text-center">
           <p className="text-3xl font-bold">{total}</p>

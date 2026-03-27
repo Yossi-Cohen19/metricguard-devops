@@ -9,7 +9,9 @@ import {
   LayoutDashboard,
   Settings,
   Shield,
+  ShieldCheck,
   User,
+  Users,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -27,11 +29,31 @@ try {
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
 
-const navItems = [
-  { href: "/overview", label: "Overview", icon: LayoutDashboard },
-  { href: "/findings", label: "Findings", icon: FileSearch },
-  { href: "/settings", label: "Settings", icon: Settings },
+const navSections = [
+  {
+    title: "FinOps",
+    items: [
+      { href: "/overview", label: "Overview", icon: LayoutDashboard },
+      { href: "/teams", label: "Teams", icon: Users },
+    ],
+  },
+  {
+    title: "Governance",
+    items: [
+      { href: "/policies", label: "Policies", icon: ShieldCheck },
+      { href: "/findings", label: "Findings", icon: FileSearch },
+    ],
+  },
+  {
+    title: "System",
+    items: [
+      { href: "/settings", label: "Settings", icon: Settings },
+    ],
+  },
 ];
+
+// Flat list for iteration compatibility
+const navItems = navSections.flatMap(s => s.items);
 
 interface SidebarProps {
   collapsed: boolean;
@@ -77,37 +99,48 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       <Separator />
 
       {/* Nav */}
-      <nav className="flex-1 space-y-1 p-2">
-        {navItems.map((item) => {
-          const active = pathname.startsWith(item.href);
-          const link = (
-            <Link
-              key={item.href}
-              href={item.href}
-              className={cn(
-                "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                active
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                collapsed && "justify-center px-0"
-              )}
-            >
-              <item.icon className="h-4 w-4 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
-            </Link>
-          );
+      <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
+        {navSections.map((section) => (
+          <div key={section.title}>
+            {!collapsed && (
+              <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+                {section.title}
+              </p>
+            )}
+            <div className="space-y-1">
+              {section.items.map((item) => {
+                const active = pathname.startsWith(item.href);
+                const link = (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={cn(
+                      "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                      active
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                      collapsed && "justify-center px-0"
+                    )}
+                  >
+                    <item.icon className="h-4 w-4 shrink-0" />
+                    {!collapsed && <span>{item.label}</span>}
+                  </Link>
+                );
 
-          if (collapsed) {
-            return (
-              <Tooltip key={item.href}>
-                <TooltipTrigger asChild>{link}</TooltipTrigger>
-                <TooltipContent side="right">{item.label}</TooltipContent>
-              </Tooltip>
-            );
-          }
+                if (collapsed) {
+                  return (
+                    <Tooltip key={item.href}>
+                      <TooltipTrigger asChild>{link}</TooltipTrigger>
+                      <TooltipContent side="right">{item.label}</TooltipContent>
+                    </Tooltip>
+                  );
+                }
 
-          return link;
-        })}
+                return <div key={item.href}>{link}</div>;
+              })}
+            </div>
+          </div>
+        ))}
       </nav>
 
       <Separator />

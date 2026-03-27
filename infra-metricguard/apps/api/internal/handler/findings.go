@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -35,27 +36,42 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	severity := r.URL.Query().Get("severity")
 	status := r.URL.Query().Get("status")
+	owner := r.URL.Query().Get("owner")
+	repo := r.URL.Query().Get("repository")
+	showSuppressed := r.URL.Query().Get("suppressed") == "true"
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
-	                 confidence, estimated_monthly_cost, status, created_at
+	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at
 	          FROM findings WHERE org_id = $1`
 	args := []any{orgID}
 	argIdx := 2
 
 	if severity != "" {
-		query += ` AND severity = $` + itoa(argIdx)
+		query += fmt.Sprintf(` AND severity = $%d`, argIdx)
 		args = append(args, severity)
 		argIdx++
 	}
 	if status != "" {
-		query += ` AND status = $` + itoa(argIdx)
+		query += fmt.Sprintf(` AND status = $%d`, argIdx)
 		args = append(args, status)
 		argIdx++
+	} else if !showSuppressed {
+		query += ` AND status != 'suppressed'`
 	}
-	query += ` ORDER BY created_at DESC LIMIT 100`
+	if owner != "" {
+		query += fmt.Sprintf(` AND owner = $%d`, argIdx)
+		args = append(args, owner)
+		argIdx++
+	}
+	if repo != "" {
+		query += fmt.Sprintf(` AND repository = $%d`, argIdx)
+		args = append(args, repo)
+		argIdx++
+	}
+	query += ` ORDER BY created_at DESC LIMIT 200`
 
 	rows, err := h.db.Query(ctx, query, args...)
 	if err != nil {
@@ -69,7 +85,8 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var f model.FindingSummary
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
-			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status, &f.CreatedAt); err != nil {
+			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
+			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt); err != nil {
 			h.log.Error("failed to scan finding", "error", err)
 			continue
 		}
@@ -196,11 +213,12 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'resolved'), 0),
 			COUNT(*) FILTER (WHERE status = 'open'),
-			COUNT(*) FILTER (WHERE status = 'resolved')
+			COUNT(*) FILTER (WHERE status = 'resolved'),
+			COUNT(*) FILTER (WHERE status = 'suppressed')
 		FROM findings WHERE org_id = $1`,
 		orgID,
 	).Scan(&ov.TotalEstimatedCost, &ov.PotentialSavings, &ov.ResolvedSavings,
-		&ov.OpenFindingsCount, &ov.ResolvedFindingsCount)
+		&ov.OpenFindingsCount, &ov.ResolvedFindingsCount, &ov.SuppressedCount)
 
 	if err != nil {
 		h.log.Error("failed to query overview", "error", err)
@@ -208,8 +226,23 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Total scans from sarif_reports
-	h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, orgID).Scan(&ov.TotalScans)
+	// Total scans
+	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, orgID).Scan(&ov.TotalScans)
+
+	// Team count
+	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM teams WHERE org_id = $1`, orgID).Scan(&ov.TeamCount)
+
+	// Policy pass rate
+	var totalPolicies, passedPolicies int
+	_ = h.db.QueryRow(ctx, `
+		SELECT COUNT(*), COUNT(*) FILTER (WHERE passed = true)
+		FROM policy_results WHERE org_id = $1`, orgID).Scan(&totalPolicies, &passedPolicies)
+	if totalPolicies > 0 {
+		ov.PolicyPassRate = float64(passedPolicies) / float64(totalPolicies)
+	}
+
+	// Baseline coverage (repos with at least one baseline)
+	_ = h.db.QueryRow(ctx, `SELECT COUNT(DISTINCT repository) FROM baselines WHERE org_id = $1`, orgID).Scan(&ov.BaselineCoverage)
 
 	writeJSON(w, http.StatusOK, ov)
 }
@@ -287,6 +320,219 @@ func (h *FindingsHandler) CreateJiraIssue(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// Timeline returns cost aggregates grouped by scan date for the FinOps debt chart.
+// GET /api/v1/findings/timeline?days=30
+func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	days := 30
+	if d := r.URL.Query().Get("days"); d == "60" {
+		days = 60
+	} else if d == "90" {
+		days = 90
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx, `
+		SELECT
+			TO_CHAR(sr.created_at::date, 'YYYY-MM-DD') AS scan_date,
+			COALESCE(SUM(f.estimated_monthly_cost) FILTER (WHERE f.status = 'open'), 0) AS total_cost,
+			COUNT(*) FILTER (WHERE f.status = 'open') AS open_findings,
+			COUNT(*) FILTER (WHERE f.status = 'resolved') AS resolved_findings,
+			COUNT(*) FILTER (WHERE f.status = 'suppressed') AS suppressed_count
+		FROM sarif_reports sr
+		LEFT JOIN findings f ON f.report_id = sr.id
+		WHERE sr.org_id = $1 AND sr.created_at >= NOW() - ($2 || ' days')::interval
+		GROUP BY sr.created_at::date
+		ORDER BY scan_date`,
+		orgID, itoa(days),
+	)
+	if err != nil {
+		h.log.Error("failed to query timeline", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	var points []model.TimelinePoint
+	for rows.Next() {
+		var p model.TimelinePoint
+		if err := rows.Scan(&p.Date, &p.TotalCost, &p.OpenFindings, &p.ResolvedFindings, &p.SuppressedCount); err != nil {
+			continue
+		}
+		points = append(points, p)
+	}
+
+	if points == nil {
+		points = []model.TimelinePoint{}
+	}
+
+	writeJSON(w, http.StatusOK, points)
+}
+
+// ByOwner returns findings grouped by CODEOWNERS team for the leaderboard.
+// GET /api/v1/findings/by-owner
+func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(f.owner, ''), 'unassigned') AS team,
+			COALESCE(t.display_name, COALESCE(NULLIF(f.owner, ''), 'Unassigned')) AS display_name,
+			COUNT(*) AS total_findings,
+			COUNT(*) FILTER (WHERE f.severity = 'critical') AS critical_count,
+			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
+			COALESCE(SUM(f.estimated_monthly_cost), 0) AS estimated_cost,
+			(SELECT f2.repository FROM findings f2
+			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner AND f2.status = 'open'
+			 GROUP BY f2.repository ORDER BY SUM(f2.estimated_monthly_cost) DESC LIMIT 1
+			) AS top_repository
+		FROM findings f
+		LEFT JOIN teams t ON t.org_id = f.org_id AND t.name = f.owner
+		WHERE f.org_id = $1 AND f.status = 'open'
+		GROUP BY f.owner, f.org_id, t.display_name
+		ORDER BY estimated_cost DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to query by-owner", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	var teams []model.TeamSummary
+	for rows.Next() {
+		var t model.TeamSummary
+		var topRepo *string
+		if err := rows.Scan(&t.Name, &t.DisplayName, &t.TotalFindings, &t.CriticalCount,
+			&t.HighCount, &t.EstimatedCost, &topRepo); err != nil {
+			continue
+		}
+		if topRepo != nil {
+			t.TopRepository = *topRepo
+		}
+		teams = append(teams, t)
+	}
+
+	if teams == nil {
+		teams = []model.TeamSummary{}
+	}
+
+	writeJSON(w, http.StatusOK, teams)
+}
+
+// ByRepository returns cost breakdown by repository.
+// GET /api/v1/findings/by-repository
+func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx, `
+		SELECT
+			repository,
+			COALESCE(SUM(estimated_monthly_cost), 0) AS total_cost,
+			COUNT(*) AS finding_count,
+			COUNT(*) FILTER (WHERE severity = 'critical') AS critical_count,
+			COUNT(*) FILTER (WHERE severity = 'high') AS high_count
+		FROM findings
+		WHERE org_id = $1 AND status = 'open'
+		GROUP BY repository
+		ORDER BY total_cost DESC
+		LIMIT 20`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to query by-repository", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	var repos []model.RepositoryCost
+	for rows.Next() {
+		var rc model.RepositoryCost
+		if err := rows.Scan(&rc.Repository, &rc.TotalCost, &rc.FindingCount, &rc.CriticalCount, &rc.HighCount); err != nil {
+			continue
+		}
+		repos = append(repos, rc)
+	}
+
+	if repos == nil {
+		repos = []model.RepositoryCost{}
+	}
+
+	writeJSON(w, http.StatusOK, repos)
+}
+
+// BulkUpdate updates the status of multiple findings at once.
+// PATCH /api/v1/findings/bulk
+func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	var req model.BulkUpdateRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	if len(req.FindingIDs) == 0 || req.Status == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_ids and status required"})
+		return
+	}
+
+	// Validate status
+	validStatuses := map[string]bool{"open": true, "resolved": true, "suppressed": true, "false_positive": true}
+	if !validStatuses[req.Status] {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid status"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	query := `UPDATE findings SET status = $1, suppression_reason = $2`
+	if req.Status == "resolved" {
+		query += `, resolved_at = NOW()`
+	}
+	query += ` WHERE org_id = $3 AND id = ANY($4)`
+
+	tag, err := h.db.Exec(ctx, query, req.Status, req.Reason, orgID, req.FindingIDs)
+	if err != nil {
+		h.log.Error("failed to bulk update findings", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "update failed"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"updated": tag.RowsAffected(),
+		"status":  req.Status,
+	})
+}
+
 func itoa(n int) string {
-	return string(rune('0' + n))
+	return fmt.Sprintf("%d", n)
 }

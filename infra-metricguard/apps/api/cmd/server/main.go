@@ -72,6 +72,8 @@ func main() {
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(pool, log)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
+	baselineH := handler.NewBaselineHandler(pool, log)
+	policyH := handler.NewPolicyHandler(pool, log)
 
 	// Log integration status
 	log.Info("integrations configured",
@@ -120,8 +122,19 @@ func main() {
 			// Free + PRO: basic findings access
 			r.Get("/findings", findingsH.List)
 			r.Get("/findings/overview", findingsH.Overview)
+			r.Get("/findings/timeline", findingsH.Timeline)
+			r.Get("/findings/by-owner", findingsH.ByOwner)
+			r.Get("/findings/by-repository", findingsH.ByRepository)
+			r.Patch("/findings/bulk", findingsH.BulkUpdate)
 			r.Get("/findings/{id}", findingsH.GetByID)
 			r.Post("/findings/{id}/jira", findingsH.CreateJiraIssue)
+
+			// Baselines
+			r.Get("/baselines", baselineH.List)
+			r.Post("/baselines", baselineH.Upload)
+
+			// Policies
+			r.Get("/policies/results", policyH.Results)
 
 			// Integration config (admin toggles)
 			r.Get("/integrations", integrationsH.List)
