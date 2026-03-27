@@ -3,7 +3,9 @@ package handler
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"encoding/hex"
+	"io"
 	"log/slog"
 	"net/http"
 	"time"
@@ -26,13 +28,59 @@ func NewOnboardingHandler(db *pgxpool.Pool, log *slog.Logger, clerk *integration
 
 // ProvisionOrg creates a free-tier license for a new organization.
 // POST /api/v1/orgs/provision
+//
+// Accepts two payload formats:
+//  1. Direct: {"org_id": "org_...", "org_name": "..."}
+//  2. Clerk webhook: {"type": "organization.created", "data": {"id": "org_...", "name": "..."}}
 func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		OrgID   string `json:"org_id"`
-		OrgName string `json:"org_name"`
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 65536))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
+		return
 	}
 
-	if err := decodeJSON(r, &req); err != nil || req.OrgID == "" {
+	var orgID, orgName string
+
+	// Try to detect Clerk webhook format vs direct format
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(body, &raw); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON"})
+		return
+	}
+
+	if _, hasType := raw["type"]; hasType {
+		// Clerk webhook format: {"type": "organization.created", "data": {"id": "org_...", "name": "..."}}
+		var webhook struct {
+			Type string `json:"type"`
+			Data struct {
+				ID   string `json:"id"`
+				Name string `json:"name"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &webhook); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid webhook payload"})
+			return
+		}
+		orgID = webhook.Data.ID
+		orgName = webhook.Data.Name
+		h.log.Info("received Clerk webhook", "type", webhook.Type, "org_id", orgID)
+	} else {
+		// Direct format: {"org_id": "org_...", "org_name": "..."}
+		var direct struct {
+			OrgID   string `json:"org_id"`
+			OrgName string `json:"org_name"`
+		}
+		if err := json.Unmarshal(body, &direct); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+			return
+		}
+		orgID = direct.OrgID
+		orgName = direct.OrgName
+	}
+
+	_ = orgName // orgName reserved for future use
+
+	if orgID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "org_id is required"})
 		return
 	}
@@ -42,8 +90,8 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 
 	// Check if license already exists for this org
 	var exists bool
-	if err := h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM licenses WHERE org_id = $1)`, req.OrgID).Scan(&exists); err != nil {
-		h.log.Error("failed to check license existence", "error", err, "org_id", req.OrgID)
+	if err := h.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM licenses WHERE org_id = $1)`, orgID).Scan(&exists); err != nil {
+		h.log.Error("failed to check license existence", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "database error"})
 		return
 	}
@@ -51,9 +99,9 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	if exists {
 		// Backfill: ensure the license key is in Clerk metadata (may be missing for pre-fix orgs)
 		var existingKey string
-		if err := h.db.QueryRow(ctx, `SELECT key FROM licenses WHERE org_id = $1`, req.OrgID).Scan(&existingKey); err == nil {
-			if err := h.clerk.UpdateOrgLicenseKey(req.OrgID, existingKey); err != nil {
-				h.log.Warn("failed to backfill license key to Clerk metadata", "error", err, "org_id", req.OrgID)
+		if err := h.db.QueryRow(ctx, `SELECT key FROM licenses WHERE org_id = $1`, orgID).Scan(&existingKey); err == nil {
+			if err := h.clerk.UpdateOrgLicenseKey(orgID, existingKey); err != nil {
+				h.log.Warn("failed to backfill license key to Clerk metadata", "error", err, "org_id", orgID)
 			}
 		}
 		writeJSON(w, http.StatusOK, map[string]string{
@@ -75,20 +123,20 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	_, err = h.db.Exec(ctx,
 		`INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count)
 		 VALUES ($1, $2, 'free', $3, true, 10, 0)`,
-		licenseKey, req.OrgID, time.Now().AddDate(100, 0, 0),
+		licenseKey, orgID, time.Now().AddDate(100, 0, 0),
 	)
 	if err != nil {
-		h.log.Error("failed to provision org", "error", err, "org_id", req.OrgID)
+		h.log.Error("failed to provision org", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
 		return
 	}
 
 	// Store the license key in Clerk org metadata so the frontend can read it
-	if err := h.clerk.UpdateOrgLicenseKey(req.OrgID, licenseKey); err != nil {
-		h.log.Warn("failed to write license key to Clerk metadata (DB is source of truth)", "error", err, "org_id", req.OrgID)
+	if err := h.clerk.UpdateOrgLicenseKey(orgID, licenseKey); err != nil {
+		h.log.Warn("failed to write license key to Clerk metadata (DB is source of truth)", "error", err, "org_id", orgID)
 	}
 
-	h.log.Info("org provisioned with free tier", "org_id", req.OrgID)
+	h.log.Info("org provisioned with free tier", "org_id", orgID)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":      "provisioned",
