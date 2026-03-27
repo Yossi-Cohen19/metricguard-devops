@@ -210,7 +210,7 @@ export default async function FindingDetailPage({
 
       {/* DFA Trace — Terminal View */}
       <DFATerminal
-        trace={finding.dfa_trace}
+        trace={finding.dfa_trace as { states: string[]; transitions: { from: string; to: string; trigger: string }[] }}
         engineName={finding.engine_name}
         engineVersion={finding.engine_version}
       />
