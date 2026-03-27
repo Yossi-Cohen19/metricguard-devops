@@ -47,6 +47,10 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
+        with:
+          driver: docker-container
+          driver-opts: |
+            image=public.ecr.aws/docker/library/moby/buildkit:buildx-stable-1
 
       - name: Build and push ARM64 image
         uses: docker/build-push-action@v6
