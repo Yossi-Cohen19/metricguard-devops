@@ -86,5 +86,10 @@ jobs:
 
           Triggered by commit ${GITHUB_SHA::8} on main.
           ArgoCD will auto-sync this change to staging."
-            git push
+            # Retry push with rebase to handle concurrent pushes (API + Frontend workflows)
+            for i in 1 2 3; do
+              git pull --rebase origin main && git push && break
+              echo "Push attempt $i failed, retrying..."
+              sleep 2
+            done
           fi
