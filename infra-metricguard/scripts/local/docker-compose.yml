@@ -17,6 +17,7 @@ services:
       - ../../apps/api/migrations/001_init.sql:/docker-entrypoint-initdb.d/001_init.sql:ro
       - ../../apps/api/migrations/002_billing.sql:/docker-entrypoint-initdb.d/002_billing.sql:ro
       - ../../apps/api/migrations/003_v3_scorecard.sql:/docker-entrypoint-initdb.d/003_v3_scorecard.sql:ro
+      - ../../apps/api/migrations/004_enterprise_finops.sql:/docker-entrypoint-initdb.d/004_enterprise_finops.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mgadmin -d metricguard"]
       interval: 5s
