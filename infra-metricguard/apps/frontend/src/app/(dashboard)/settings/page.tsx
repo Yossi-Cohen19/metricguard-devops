@@ -10,6 +10,30 @@ export default async function SettingsPage() {
   const { orgRole, orgId } = await safeAuth();
   const isAdmin = orgRole ? hasPermission(orgRole, "license:manage") : false;
 
+  // Fetch org metadata from Clerk (license key + tier) server-side
+  let licenseKey: string | null = null;
+  let tier: string = "free";
+  let stripeCustomerId: string | null = null;
+  try {
+    const { auth } = await import("@clerk/nextjs/server");
+    const session = await auth();
+    if (session.orgId) {
+      const clerkApiKey = process.env.CLERK_SECRET_KEY;
+      const res = await fetch(`https://api.clerk.com/v1/organizations/${session.orgId}`, {
+        headers: { Authorization: `Bearer ${clerkApiKey}` },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const org = await res.json();
+        licenseKey = org.public_metadata?.metricguard_license_key || null;
+        tier = org.public_metadata?.tier || "free";
+        stripeCustomerId = org.public_metadata?.stripe_customer_id || null;
+      }
+    }
+  } catch {
+    // Falls back to defaults above
+  }
+
   return (
     <div className="space-y-8">
       <div>
@@ -27,12 +51,12 @@ export default async function SettingsPage() {
           Add it to your CI/CD pipeline as <code className="rounded bg-[hsl(var(--muted))] px-1.5 py-0.5 font-mono text-xs">METRICGUARD_LICENSE_KEY</code>.
         </p>
         <div className="mt-4">
-          <LicenseKeyManager isAdmin={isAdmin} orgId={orgId || ""} />
+          <LicenseKeyManager isAdmin={isAdmin} orgId={orgId || ""} licenseKey={licenseKey} />
         </div>
       </div>
 
       {/* Billing Section */}
-      <BillingSection isAdmin={isAdmin} />
+      <BillingSection isAdmin={isAdmin} tier={tier} stripeCustomerId={stripeCustomerId} />
 
       {/* Integrations Section */}
       <IntegrationsSection isAdmin={isAdmin} />

@@ -23,13 +23,10 @@ func NewClerkClient(secretKey string) *ClerkClient {
 	}
 }
 
-// UpdateOrgTier updates the organization's public_metadata with the tier and Stripe customer ID.
-func (c *ClerkClient) UpdateOrgTier(orgID, tier, stripeCustomerID string) error {
+// patchOrgMetadata sends a PATCH to Clerk to merge fields into public_metadata.
+func (c *ClerkClient) patchOrgMetadata(orgID string, fields map[string]any) error {
 	metadata := map[string]any{
-		"public_metadata": map[string]any{
-			"tier":               tier,
-			"stripe_customer_id": stripeCustomerID,
-		},
+		"public_metadata": fields,
 	}
 
 	body, err := json.Marshal(metadata)
@@ -57,4 +54,20 @@ func (c *ClerkClient) UpdateOrgTier(orgID, tier, stripeCustomerID string) error 
 	}
 
 	return nil
+}
+
+// UpdateOrgTier updates the organization's public_metadata with the tier and Stripe customer ID.
+func (c *ClerkClient) UpdateOrgTier(orgID, tier, stripeCustomerID string) error {
+	return c.patchOrgMetadata(orgID, map[string]any{
+		"tier":               tier,
+		"stripe_customer_id": stripeCustomerID,
+	})
+}
+
+// UpdateOrgLicenseKey stores the license key in the organization's public_metadata
+// so the frontend can read it via getOrgLicenseKey().
+func (c *ClerkClient) UpdateOrgLicenseKey(orgID, licenseKey string) error {
+	return c.patchOrgMetadata(orgID, map[string]any{
+		"metricguard_license_key": licenseKey,
+	})
 }

@@ -36,21 +36,40 @@ export function IntegrationsSection({ isAdmin }: Props) {
     { id: "slack", ...INTEGRATIONS_META.slack, enabled: false, saving: false },
   ]);
   const [loaded, setLoaded] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Load current toggle states from the API
   useEffect(() => {
-    fetch("/api/proxy/integrations")
-      .then((r) => r.json())
+    const controller = new AbortController();
+
+    fetch("/api/proxy/integrations", { signal: controller.signal })
+      .then((r) => {
+        if (r.status === 401) {
+          throw new Error("License key not configured. Complete onboarding to enable integrations.");
+        }
+        if (!r.ok) {
+          throw new Error(`Failed to load integrations (HTTP ${r.status})`);
+        }
+        return r.json();
+      })
       .then((configs: { provider: string; enabled: boolean }[]) => {
-        setIntegrations((prev) =>
-          prev.map((i) => {
-            const remote = configs.find((c) => c.provider === i.id);
-            return remote ? { ...i, enabled: remote.enabled } : i;
-          })
-        );
+        if (Array.isArray(configs)) {
+          setIntegrations((prev) =>
+            prev.map((i) => {
+              const remote = configs.find((c) => c.provider === i.id);
+              return remote ? { ...i, enabled: remote.enabled } : i;
+            })
+          );
+        }
         setLoaded(true);
       })
-      .catch(() => setLoaded(true));
+      .catch((err: Error) => {
+        if (err.name === "AbortError") return;
+        setFetchError(err.message);
+        setLoaded(true);
+      });
+
+    return () => controller.abort();
   }, []);
 
   const handleToggle = async (id: string) => {
@@ -100,6 +119,11 @@ export function IntegrationsSection({ isAdmin }: Props) {
         </p>
       </CardHeader>
       <CardContent className="space-y-3">
+        {fetchError && (
+          <div className="rounded-lg border border-[hsl(var(--destructive)/0.3)] bg-[hsl(var(--destructive)/0.05)] p-3 text-sm text-[hsl(var(--destructive))]">
+            {fetchError}
+          </div>
+        )}
         {integrations.map((integration) => (
           <div
             key={integration.id}

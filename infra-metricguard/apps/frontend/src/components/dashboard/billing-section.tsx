@@ -1,20 +1,149 @@
 "use client";
 
-import { CreditCard, ExternalLink } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
+import { CreditCard, ExternalLink, Loader2, CheckCircle2 } from "lucide-react";
+import { toast } from "sonner";
 
 interface Props {
   isAdmin: boolean;
+  tier: string;
+  stripeCustomerId: string | null;
 }
 
-export function BillingSection({ isAdmin }: Props) {
+export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: initialCustomerId }: Props) {
+  const [upgrading, setUpgrading] = useState(false);
+  const [portalLoading, setPortalLoading] = useState(false);
+  const [tier, setTier] = useState(initialTier);
+  const [stripeCustomerId, setStripeCustomerId] = useState(initialCustomerId);
+  const [confirmingUpgrade, setConfirmingUpgrade] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+  const searchParams = useSearchParams();
+  const router = useRouter();
+
+  const isPro = tier === "pro" || tier === "enterprise";
+
+  // Post-checkout JWT staleness: when Stripe redirects back with ?billing=success,
+  // the webhook may not have fired yet. Poll Clerk metadata until tier reads "pro".
+  useEffect(() => {
+    const billingStatus = searchParams.get("billing");
+    if (billingStatus !== "success" || isPro) return;
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setConfirmingUpgrade(true);
+
+    (async () => {
+      for (let attempt = 0; attempt < 10; attempt++) {
+        if (controller.signal.aborted) return;
+        await new Promise((r) => setTimeout(r, 2000 * (attempt < 3 ? 1 : 2)));
+        if (controller.signal.aborted) return;
+
+        try {
+          const res = await fetch("/api/proxy/billing/tier-check", {
+            signal: controller.signal,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.tier === "pro" || data.tier === "enterprise") {
+              setTier(data.tier);
+              setStripeCustomerId(data.stripe_customer_id);
+              setConfirmingUpgrade(false);
+              toast.success("Welcome to MetricGuard PRO!");
+              // Clean up the URL query param
+              router.replace("/settings", { scroll: false });
+              return;
+            }
+          }
+        } catch (err) {
+          if (err instanceof DOMException && err.name === "AbortError") return;
+        }
+      }
+
+      // After all retries, stop polling and show current state
+      setConfirmingUpgrade(false);
+      toast.info("Upgrade is processing. Please refresh the page in a moment.");
+      router.replace("/settings", { scroll: false });
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [searchParams, isPro, router]);
+
+  // Show confirming state while polling for webhook completion
+  if (confirmingUpgrade) {
+    return (
+      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-6">
+        <div className="flex items-center gap-2">
+          <CreditCard className="h-5 w-5 text-brand-500" />
+          <h2 className="text-lg font-semibold">Billing</h2>
+        </div>
+        <div className="mt-4 flex items-center gap-3 rounded-lg border border-[hsl(var(--primary)/0.3)] bg-[hsl(var(--primary)/0.05)] px-4 py-4">
+          <Loader2 className="h-5 w-5 animate-spin text-[hsl(var(--primary))]" />
+          <div>
+            <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+              Confirming your upgrade...
+            </p>
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              Payment received. Activating your PRO subscription now.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const handleUpgrade = async () => {
-    // In production, calls POST /api/v1/billing/checkout via server action
-    // and redirects to the Stripe Checkout URL
-    alert("Stripe Checkout would open here (configure STRIPE_SECRET_KEY to enable)");
+    setUpgrading(true);
+    try {
+      const res = await fetch("/api/proxy/billing/checkout", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Unknown error" }));
+        toast.error(err.error || `Failed to start checkout (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        toast.error("No checkout URL returned");
+      }
+    } catch {
+      toast.error("Failed to connect to billing service");
+    } finally {
+      setUpgrading(false);
+    }
   };
 
   const handlePortal = async () => {
-    alert("Stripe Customer Portal would open here");
+    if (!stripeCustomerId) {
+      toast.error("No billing account found. Upgrade to PRO first.");
+      return;
+    }
+    setPortalLoading(true);
+    try {
+      const res = await fetch("/api/proxy/billing/portal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ customer_id: stripeCustomerId }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Unknown error" }));
+        toast.error(err.error || `Failed to open portal (HTTP ${res.status})`);
+        return;
+      }
+      const data = await res.json();
+      if (data.url) {
+        window.location.href = data.url;
+      } else {
+        toast.error("No portal URL returned");
+      }
+    } catch {
+      toast.error("Failed to connect to billing service");
+    } finally {
+      setPortalLoading(false);
+    }
   };
 
   return (
@@ -31,36 +160,67 @@ export function BillingSection({ isAdmin }: Props) {
         <div className="flex items-center justify-between">
           <div>
             <p className="font-medium">Current Plan</p>
-            <p className="text-2xl font-bold text-brand-500">Free</p>
+            <div className="flex items-center gap-2">
+              <p className="text-2xl font-bold text-brand-500">
+                {isPro ? "PRO" : "Free"}
+              </p>
+              {isPro && (
+                <CheckCircle2 className="h-5 w-5 text-[hsl(var(--success))]" />
+              )}
+            </div>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              10 scans/month &middot; Basic SARIF reports
+              {isPro
+                ? "Unlimited scans \u00B7 DFA engines \u00B7 Economic Impact"
+                : "10 scans/month \u00B7 Basic SARIF reports"}
             </p>
           </div>
-          <div className="text-right">
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">PRO Plan</p>
-            <p className="text-xl font-bold">$999<span className="text-sm font-normal text-[hsl(var(--muted-foreground))]">/mo</span></p>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Unlimited scans &middot; DFA engines &middot; Economic Impact
-            </p>
-          </div>
+          {!isPro && (
+            <div className="text-right">
+              <p className="text-sm text-[hsl(var(--muted-foreground))]">PRO Plan</p>
+              <p className="text-xl font-bold">
+                $999
+                <span className="text-sm font-normal text-[hsl(var(--muted-foreground))]">
+                  /mo
+                </span>
+              </p>
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                Unlimited scans &middot; DFA engines &middot; Economic Impact
+              </p>
+            </div>
+          )}
         </div>
       </div>
 
       {isAdmin && (
         <div className="mt-4 flex gap-3">
-          <button
-            onClick={handleUpgrade}
-            className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700"
-          >
-            Upgrade to PRO
-            <ExternalLink className="h-3.5 w-3.5" />
-          </button>
-          <button
-            onClick={handlePortal}
-            className="flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] px-4 py-2 text-sm font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))]"
-          >
-            Manage Billing
-          </button>
+          {!isPro && (
+            <button
+              onClick={handleUpgrade}
+              disabled={upgrading}
+              className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700 disabled:opacity-50"
+            >
+              {upgrading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ExternalLink className="h-3.5 w-3.5" />
+              )}
+              {upgrading ? "Redirecting to Stripe..." : "Upgrade to PRO"}
+            </button>
+          )}
+          {isPro && stripeCustomerId && (
+            <button
+              onClick={handlePortal}
+              disabled={portalLoading}
+              className="flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] px-4 py-2 text-sm font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] disabled:opacity-50"
+            >
+              {portalLoading ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <CreditCard className="h-3.5 w-3.5" />
+              )}
+              {portalLoading ? "Opening portal..." : "Manage Billing"}
+            </button>
+          )}
         </div>
       )}
 

@@ -1,12 +1,15 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stripe/stripe-go/v82"
 	portalsession "github.com/stripe/stripe-go/v82/billingportal/session"
 	checkoutsession "github.com/stripe/stripe-go/v82/checkout/session"
@@ -19,14 +22,15 @@ import (
 // BillingHandler manages Stripe checkout, portal, and webhook events.
 type BillingHandler struct {
 	cfg   *config.Config
+	db    *pgxpool.Pool
 	log   *slog.Logger
 	clerk *integration.ClerkClient
 }
 
 // NewBillingHandler creates a new BillingHandler.
-func NewBillingHandler(cfg *config.Config, log *slog.Logger, clerk *integration.ClerkClient) *BillingHandler {
+func NewBillingHandler(cfg *config.Config, db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient) *BillingHandler {
 	stripe.Key = cfg.StripeSecretKey
-	return &BillingHandler{cfg: cfg, log: log, clerk: clerk}
+	return &BillingHandler{cfg: cfg, db: db, log: log, clerk: clerk}
 }
 
 // CreateCheckout creates a Stripe Checkout session for PRO upgrade.
@@ -128,12 +132,33 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 		return
 	}
 
-	if err := h.clerk.UpdateOrgTier(orgID, "pro", cs.Customer.ID); err != nil {
+	customerID := ""
+	if cs.Customer != nil {
+		customerID = cs.Customer.ID
+	}
+
+	// Idempotent DB update: setting tier=pro + unlimited scans is safe to replay.
+	// scan_limit=0 means unlimited for PRO tier (checked in tier middleware).
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := h.db.Exec(ctx,
+		`UPDATE licenses
+		 SET tier = 'pro', scan_limit = 0, stripe_customer_id = $1
+		 WHERE org_id = $2`,
+		customerID, orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to update license tier in DB", "error", err, "org_id", orgID)
+		// Continue to update Clerk even if DB fails — next webhook retry will fix DB
+	}
+
+	if err := h.clerk.UpdateOrgTier(orgID, "pro", customerID); err != nil {
 		h.log.Error("failed to update org tier in Clerk", "error", err, "org_id", orgID)
 		return
 	}
 
-	h.log.Info("org upgraded to PRO", "org_id", orgID, "stripe_customer", cs.Customer.ID)
+	h.log.Info("org upgraded to PRO", "org_id", orgID, "stripe_customer", customerID)
 }
 
 func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
@@ -147,6 +172,20 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
 	if orgID == "" {
 		h.log.Error("subscription missing org_id metadata")
 		return
+	}
+
+	// Idempotent DB update: downgrade to free tier with 10-scan limit.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	_, err := h.db.Exec(ctx,
+		`UPDATE licenses
+		 SET tier = 'free', scan_limit = 10
+		 WHERE org_id = $1`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to downgrade license tier in DB", "error", err, "org_id", orgID)
 	}
 
 	if err := h.clerk.UpdateOrgTier(orgID, "free", ""); err != nil {
