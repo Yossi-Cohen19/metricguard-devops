@@ -15,11 +15,23 @@ locals {
   # EKS OIDC provider (populated after cluster creation, stable for cluster lifetime)
   eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000001"
   eks_oidc_provider_url = "oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000001"
+
+  # AWS account
+  aws_account_id = "123456789012"
+  aws_region     = "us-east-1"
 }
 
 inputs = {
   eks_oidc_provider_arn = local.eks_oidc_provider_arn
   eks_oidc_provider_url = local.eks_oidc_provider_url
+
+  # GitHub Actions OIDC — CI/CD role for ECR push (NO EKS access)
+  github_oidc_enabled = true
+  github_repo         = "Yossi-Cohen19/MetricGuard"
+  github_ci_ecr_arns  = [
+    "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-api",
+    "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-frontend",
+  ]
 
   irsa_roles = {
     "eso" = {

@@ -34,3 +34,24 @@ variable "irsa_roles" {
   }))
   default = {}
 }
+
+# ----------------------------------------------------------------------------
+# GitHub Actions OIDC (CI/CD)
+# ----------------------------------------------------------------------------
+variable "github_oidc_enabled" {
+  description = "Whether to create the GitHub Actions OIDC provider and CI role"
+  type        = bool
+  default     = false
+}
+
+variable "github_repo" {
+  description = "GitHub repository in 'owner/repo' format for OIDC trust policy"
+  type        = string
+  default     = ""
+}
+
+variable "github_ci_ecr_arns" {
+  description = "List of ECR repository ARNs the CI role can push to"
+  type        = list(string)
+  default     = []
+}
