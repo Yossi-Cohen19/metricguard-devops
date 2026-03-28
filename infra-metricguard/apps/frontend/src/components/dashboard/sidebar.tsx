@@ -2,6 +2,7 @@
 
 import React from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import {
   ChevronLeft,
@@ -19,32 +20,17 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-// React Error Boundary to catch Clerk render errors (e.g. missing ClerkProvider)
-class ClerkSafeBoundary extends React.Component<
-  { fallback: React.ReactNode; children: React.ReactNode },
-  { hasError: boolean }
-> {
-  constructor(props: { fallback: React.ReactNode; children: React.ReactNode }) {
-    super(props);
-    this.state = { hasError: false };
-  }
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-  render() {
-    if (this.state.hasError) return this.props.fallback;
-    return this.props.children;
-  }
-}
+// Dynamically import Clerk components with ssr: false to avoid hydration issues.
+// Clerk components need ClerkProvider context which is only available on the client.
+const OrganizationSwitcher = dynamic(
+  () => import("@clerk/nextjs").then((mod) => mod.OrganizationSwitcher),
+  { ssr: false }
+);
 
-// Clerk components — loaded via require to handle missing package gracefully
-let OrganizationSwitcher: React.ComponentType<any> | null = null;
-let UserButton: React.ComponentType<any> | null = null;
-try {
-  const clerk = require("@clerk/nextjs");
-  OrganizationSwitcher = clerk.OrganizationSwitcher;
-  UserButton = clerk.UserButton;
-} catch {}
+const UserButton = dynamic(
+  () => import("@clerk/nextjs").then((mod) => mod.UserButton),
+  { ssr: false }
+);
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
@@ -109,17 +95,15 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Org Switcher */}
       {!collapsed && (
         <div className="px-3 pb-3">
-          {isClerkConfigured && OrganizationSwitcher ? (
-            <ClerkSafeBoundary fallback={orgFallback}>
-              <OrganizationSwitcher
-                appearance={{
-                  elements: {
-                    rootBox: "w-full",
-                    organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
-                  },
-                }}
-              />
-            </ClerkSafeBoundary>
+          {isClerkConfigured ? (
+            <OrganizationSwitcher
+              appearance={{
+                elements: {
+                  rootBox: "w-full",
+                  organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                },
+              }}
+            />
           ) : (
             orgFallback
           )}
@@ -177,10 +161,8 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       {/* Footer */}
       <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
-        {isClerkConfigured && UserButton ? (
-          <ClerkSafeBoundary fallback={userFallback}>
-            <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
-          </ClerkSafeBoundary>
+        {isClerkConfigured ? (
+          <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
         ) : (
           userFallback
         )}
