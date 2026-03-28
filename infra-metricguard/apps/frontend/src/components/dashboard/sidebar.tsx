@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -18,24 +19,32 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-// Lazy-load Clerk components to avoid crashes when ClerkProvider isn't ready
-function ClerkOrgSwitcher(props: any) {
-  try {
-    const { OrganizationSwitcher } = require("@clerk/nextjs");
-    return <OrganizationSwitcher {...props} />;
-  } catch {
-    return null;
+// React Error Boundary to catch Clerk render errors (e.g. missing ClerkProvider)
+class ClerkSafeBoundary extends React.Component<
+  { fallback: React.ReactNode; children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { fallback: React.ReactNode; children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
   }
 }
 
-function ClerkUserButton(props: any) {
-  try {
-    const { UserButton } = require("@clerk/nextjs");
-    return <UserButton {...props} />;
-  } catch {
-    return null;
-  }
-}
+// Clerk components — loaded via require to handle missing package gracefully
+let OrganizationSwitcher: React.ComponentType<any> | null = null;
+let UserButton: React.ComponentType<any> | null = null;
+try {
+  const clerk = require("@clerk/nextjs");
+  OrganizationSwitcher = clerk.OrganizationSwitcher;
+  UserButton = clerk.UserButton;
+} catch {}
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
@@ -63,9 +72,6 @@ const navSections = [
   },
 ];
 
-// Flat list for iteration compatibility
-const navItems = navSections.flatMap(s => s.items);
-
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
@@ -73,6 +79,19 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
+
+  const orgFallback = (
+    <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
+      Local Dev Org
+    </div>
+  );
+
+  const userFallback = (
+    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+      <User className="h-5 w-5 shrink-0" />
+      {!collapsed && <span>Dev User</span>}
+    </div>
+  );
 
   return (
     <aside
@@ -90,19 +109,19 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Org Switcher */}
       {!collapsed && (
         <div className="px-3 pb-3">
-          {isClerkConfigured ? (
-            <ClerkOrgSwitcher
-              appearance={{
-                elements: {
-                  rootBox: "w-full",
-                  organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
-                },
-              }}
-            />
+          {isClerkConfigured && OrganizationSwitcher ? (
+            <ClerkSafeBoundary fallback={orgFallback}>
+              <OrganizationSwitcher
+                appearance={{
+                  elements: {
+                    rootBox: "w-full",
+                    organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                  },
+                }}
+              />
+            </ClerkSafeBoundary>
           ) : (
-            <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
-              Local Dev Org
-            </div>
+            orgFallback
           )}
         </div>
       )}
@@ -158,13 +177,12 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       {/* Footer */}
       <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
-        {isClerkConfigured ? (
-          <ClerkUserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+        {isClerkConfigured && UserButton ? (
+          <ClerkSafeBoundary fallback={userFallback}>
+            <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+          </ClerkSafeBoundary>
         ) : (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <User className="h-5 w-5 shrink-0" />
-            {!collapsed && <span>Dev User</span>}
-          </div>
+          userFallback
         )}
         <Button variant="ghost" size="icon" onClick={onToggle} className="h-8 w-8">
           {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
