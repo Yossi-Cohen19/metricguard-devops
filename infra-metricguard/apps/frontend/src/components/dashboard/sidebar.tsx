@@ -18,13 +18,24 @@ import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-let OrganizationSwitcher: React.ComponentType<any> | null = null;
-let UserButton: React.ComponentType<any> | null = null;
-try {
-  const clerk = require("@clerk/nextjs");
-  OrganizationSwitcher = clerk.OrganizationSwitcher;
-  UserButton = clerk.UserButton;
-} catch {}
+// Lazy-load Clerk components to avoid crashes when ClerkProvider isn't ready
+function ClerkOrgSwitcher(props: any) {
+  try {
+    const { OrganizationSwitcher } = require("@clerk/nextjs");
+    return <OrganizationSwitcher {...props} />;
+  } catch {
+    return null;
+  }
+}
+
+function ClerkUserButton(props: any) {
+  try {
+    const { UserButton } = require("@clerk/nextjs");
+    return <UserButton {...props} />;
+  } catch {
+    return null;
+  }
+}
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
@@ -79,8 +90,8 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       {/* Org Switcher */}
       {!collapsed && (
         <div className="px-3 pb-3">
-          {isClerkConfigured && OrganizationSwitcher ? (
-            <OrganizationSwitcher
+          {isClerkConfigured ? (
+            <ClerkOrgSwitcher
               appearance={{
                 elements: {
                   rootBox: "w-full",
@@ -147,8 +158,8 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       {/* Footer */}
       <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
-        {isClerkConfigured && UserButton ? (
-          <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+        {isClerkConfigured ? (
+          <ClerkUserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
         ) : (
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <User className="h-5 w-5 shrink-0" />

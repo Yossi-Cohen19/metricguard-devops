@@ -42,5 +42,5 @@ export default function RootLayout({
     return content;
   }
 
-  return <ClerkProvider dynamic>{content}</ClerkProvider>;
+  return <ClerkProvider publishableKey={clerkKey} dynamic>{content}</ClerkProvider>;
 }
