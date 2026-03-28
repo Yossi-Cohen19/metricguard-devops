@@ -20,27 +20,39 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const content = (
+  const body = isClerkConfigured ? (
+    <ClerkProvider publishableKey={clerkKey} dynamic>
+      <ThemeProvider
+        attribute="class"
+        defaultTheme="dark"
+        enableSystem
+        disableTransitionOnChange
+      >
+        <TooltipProvider delayDuration={0}>
+          {children}
+          <Toaster theme="dark" richColors closeButton />
+        </TooltipProvider>
+      </ThemeProvider>
+    </ClerkProvider>
+  ) : (
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="dark"
+      enableSystem
+      disableTransitionOnChange
+    >
+      <TooltipProvider delayDuration={0}>
+        {children}
+        <Toaster theme="dark" richColors closeButton />
+      </TooltipProvider>
+    </ThemeProvider>
+  );
+
+  return (
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen font-sans antialiased">
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="dark"
-          enableSystem
-          disableTransitionOnChange
-        >
-          <TooltipProvider delayDuration={0}>
-            {children}
-            <Toaster theme="dark" richColors closeButton />
-          </TooltipProvider>
-        </ThemeProvider>
+        {body}
       </body>
     </html>
   );
-
-  if (!isClerkConfigured) {
-    return content;
-  }
-
-  return <ClerkProvider publishableKey={clerkKey} dynamic>{content}</ClerkProvider>;
 }
