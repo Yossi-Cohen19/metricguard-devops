@@ -208,15 +208,21 @@ export default async function FindingDetailPage({
         )}
       </div>
 
-      {/* DFA Trace — Terminal View */}
-      <DFATerminal
-        trace={finding.dfa_trace as { states: string[]; transitions: { from: string; to: string; trigger: string }[] }}
-        engineName={finding.engine_name}
-        engineVersion={finding.engine_version}
-      />
+      {/* DFA Trace — Terminal View (only if trace data exists) */}
+      {(() => {
+        const trace = finding.dfa_trace as any;
+        if (!trace || !Array.isArray(trace?.states) || trace.states.length === 0) return null;
+        return (
+          <DFATerminal
+            trace={trace}
+            engineName={finding.engine_name}
+            engineVersion={finding.engine_version}
+          />
+        );
+      })()}
 
       {/* Code Diff */}
-      {finding.code_before.length > 0 && finding.code_after.length > 0 && (
+      {finding.code_before?.length > 0 && finding.code_after?.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Remediation</CardTitle>
