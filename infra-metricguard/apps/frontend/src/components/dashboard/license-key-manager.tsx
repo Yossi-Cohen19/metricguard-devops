@@ -17,8 +17,8 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
   const [retrying, setRetrying] = useState(!initialKey);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Clerk JWT staleness: if the key is null (just-provisioned org, stale token),
-  // poll until the server-side token refresh picks up the new Clerk metadata.
+  // If no key on first load, ensure provisioning happened (fallback for missed webhooks),
+  // then poll until the server-side Clerk metadata refresh picks up the key.
   useEffect(() => {
     if (initialKey) return;
 
@@ -27,6 +27,19 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
 
     (async () => {
       setRetrying(true);
+
+      // Step 1: Trigger provisioning (idempotent — safe to call multiple times)
+      try {
+        await fetch("/api/proxy/provision", {
+          method: "POST",
+          signal: controller.signal,
+        });
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        // Continue to polling even if provision call fails
+      }
+
+      // Step 2: Poll for the key to appear in Clerk metadata
       for (let attempt = 0; attempt < 5; attempt++) {
         if (controller.signal.aborted) return;
         await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
