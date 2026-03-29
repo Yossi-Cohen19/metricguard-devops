@@ -162,13 +162,9 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 		// Continue to update Clerk even if DB fails — next webhook retry will fix DB
 	}
 
-	if err := h.clerk.UpdateOrgTier(orgID, "pro", customerID); err != nil {
-		h.log.Error("failed to update org tier in Clerk", "error", err, "org_id", orgID)
-	}
-
-	// Update the license key in Clerk metadata so the frontend shows the new PRO key
-	if err := h.clerk.UpdateOrgLicenseKey(orgID, proKey); err != nil {
-		h.log.Error("failed to update license key in Clerk", "error", err, "org_id", orgID)
+	// Single atomic PATCH to Clerk — avoids sequential PATCHes overwriting each other
+	if err := h.clerk.UpdateOrgOnUpgrade(orgID, "pro", customerID, proKey); err != nil {
+		h.log.Error("failed to update org metadata in Clerk", "error", err, "org_id", orgID)
 	}
 
 	h.log.Info("org upgraded to PRO", "org_id", orgID, "stripe_customer", customerID)
@@ -208,12 +204,9 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
 		h.log.Error("failed to downgrade license tier in DB", "error", err, "org_id", orgID)
 	}
 
-	if err := h.clerk.UpdateOrgTier(orgID, "free", ""); err != nil {
-		h.log.Error("failed to downgrade org in Clerk", "error", err, "org_id", orgID)
-	}
-
-	if err := h.clerk.UpdateOrgLicenseKey(orgID, freeKey); err != nil {
-		h.log.Error("failed to update license key in Clerk", "error", err, "org_id", orgID)
+	// Single atomic PATCH to Clerk
+	if err := h.clerk.UpdateOrgOnUpgrade(orgID, "free", "", freeKey); err != nil {
+		h.log.Error("failed to update org metadata in Clerk", "error", err, "org_id", orgID)
 	}
 
 	h.log.Info("org downgraded to free", "org_id", orgID)

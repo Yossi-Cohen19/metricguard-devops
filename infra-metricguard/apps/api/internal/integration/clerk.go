@@ -71,3 +71,12 @@ func (c *ClerkClient) UpdateOrgLicenseKey(orgID, licenseKey string) error {
 		"metricguard_license_key": licenseKey,
 	})
 }
+
+// UpdateOrgOnUpgrade atomically sets tier, Stripe customer, and license key in a single PATCH.
+func (c *ClerkClient) UpdateOrgOnUpgrade(orgID, tier, stripeCustomerID, licenseKey string) error {
+	return c.patchOrgMetadata(orgID, map[string]any{
+		"tier":                    tier,
+		"stripe_customer_id":     stripeCustomerID,
+		"metricguard_license_key": licenseKey,
+	})
+}
