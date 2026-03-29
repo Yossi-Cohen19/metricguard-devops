@@ -6,7 +6,7 @@ require (
 	github.com/go-chi/chi/v5 v5.2.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.7.4
-	github.com/stripe/stripe-go/v82 v82.1.0
+	github.com/stripe/stripe-go/v82 v82.5.1
 )
 
 require (
