@@ -112,7 +112,7 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	}
 
 	// Generate a unique license key
-	licenseKey, err := generateLicenseKey()
+	licenseKey, err := generateLicenseKey("mg_free_")
 	if err != nil {
 		h.log.Error("failed to generate license key", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
@@ -146,10 +146,10 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	})
 }
 
-func generateLicenseKey() (string, error) {
+func generateLicenseKey(prefix string) (string, error) {
 	b := make([]byte, 20)
 	if _, err := rand.Read(b); err != nil {
 		return "", err
 	}
-	return "mg_free_" + hex.EncodeToString(b), nil
+	return prefix + hex.EncodeToString(b), nil
 }

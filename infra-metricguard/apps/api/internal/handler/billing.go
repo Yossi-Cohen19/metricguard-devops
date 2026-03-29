@@ -144,11 +144,18 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := h.db.Exec(ctx,
+	// Generate a new PRO-prefixed license key
+	proKey, err := generateLicenseKey("mg_pro_")
+	if err != nil {
+		h.log.Error("failed to generate PRO license key", "error", err, "org_id", orgID)
+		return
+	}
+
+	_, err = h.db.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'pro', scan_limit = 0, stripe_customer_id = $1
+		 SET tier = 'pro', scan_limit = 0, stripe_customer_id = $1, key = $3
 		 WHERE org_id = $2`,
-		customerID, orgID,
+		customerID, orgID, proKey,
 	)
 	if err != nil {
 		h.log.Error("failed to update license tier in DB", "error", err, "org_id", orgID)
@@ -157,7 +164,11 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 
 	if err := h.clerk.UpdateOrgTier(orgID, "pro", customerID); err != nil {
 		h.log.Error("failed to update org tier in Clerk", "error", err, "org_id", orgID)
-		return
+	}
+
+	// Update the license key in Clerk metadata so the frontend shows the new PRO key
+	if err := h.clerk.UpdateOrgLicenseKey(orgID, proKey); err != nil {
+		h.log.Error("failed to update license key in Clerk", "error", err, "org_id", orgID)
 	}
 
 	h.log.Info("org upgraded to PRO", "org_id", orgID, "stripe_customer", customerID)
@@ -180,11 +191,18 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	_, err := h.db.Exec(ctx,
+	// Generate a new free-prefixed license key
+	freeKey, err := generateLicenseKey("mg_free_")
+	if err != nil {
+		h.log.Error("failed to generate free license key", "error", err, "org_id", orgID)
+		return
+	}
+
+	_, err = h.db.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'free', scan_limit = 10
+		 SET tier = 'free', scan_limit = 10, key = $2
 		 WHERE org_id = $1`,
-		orgID,
+		orgID, freeKey,
 	)
 	if err != nil {
 		h.log.Error("failed to downgrade license tier in DB", "error", err, "org_id", orgID)
@@ -192,7 +210,10 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
 
 	if err := h.clerk.UpdateOrgTier(orgID, "free", ""); err != nil {
 		h.log.Error("failed to downgrade org in Clerk", "error", err, "org_id", orgID)
-		return
+	}
+
+	if err := h.clerk.UpdateOrgLicenseKey(orgID, freeKey); err != nil {
+		h.log.Error("failed to update license key in Clerk", "error", err, "org_id", orgID)
 	}
 
 	h.log.Info("org downgraded to free", "org_id", orgID)
