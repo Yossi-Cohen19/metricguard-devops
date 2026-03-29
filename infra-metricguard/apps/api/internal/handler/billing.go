@@ -100,7 +100,9 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	event, err := stripewebhook.ConstructEvent(body, r.Header.Get("Stripe-Signature"), h.cfg.StripeWebhookSecret)
+	event, err := stripewebhook.ConstructEventWithOptions(body, r.Header.Get("Stripe-Signature"), h.cfg.StripeWebhookSecret, stripewebhook.ConstructEventOptions{
+		IgnoreAPIVersionMismatch: true,
+	})
 	if err != nil {
 		h.log.Warn("stripe webhook signature verification failed", "error", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid signature"})
