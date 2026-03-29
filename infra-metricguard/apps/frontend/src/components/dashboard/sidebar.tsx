@@ -87,10 +87,10 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
       )}
     >
       {/* Brand */}
-      <div className={cn("flex items-center gap-2 px-4 py-4", collapsed && "justify-center px-2")}>
+      <Link href="/overview" className={cn("flex items-center gap-2 px-4 py-4 transition-opacity hover:opacity-80", collapsed && "justify-center px-2")}>
         <Shield className="h-7 w-7 shrink-0 text-primary" />
         {!collapsed && <span className="text-lg font-bold tracking-tight">MetricGuard</span>}
-      </div>
+      </Link>
 
       {/* Org Switcher */}
       {!collapsed && (
