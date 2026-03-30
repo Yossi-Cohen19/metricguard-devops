@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2 } from "lucide-react";
+import { Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
@@ -30,10 +30,14 @@ export default async function TeamsPage() {
   const licenseKey = await getLicenseKey();
 
   let teams: TeamSummary[] = DEMO_TEAMS;
+  let isDemo = true;
   if (licenseKey) {
     try {
       const result = await fetchByOwner(licenseKey);
-      if (result.length > 0) teams = result;
+      if (result.length > 0) {
+        teams = result;
+        isDemo = false;
+      }
     } catch { /* use demo data */ }
   }
 
@@ -53,6 +57,13 @@ export default async function TeamsPage() {
           FinOps debt by team, ranked by estimated monthly waste.
         </p>
       </div>
+
+      {isDemo && (
+        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
+          <Info className="h-4 w-4 shrink-0" />
+          <p><span className="font-medium">Example data.</span> Upload a scan to see your real team leaderboard.</p>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

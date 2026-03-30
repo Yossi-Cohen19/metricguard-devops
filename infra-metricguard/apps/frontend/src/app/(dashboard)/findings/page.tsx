@@ -1,5 +1,6 @@
 export const dynamic = "force-dynamic";
 
+import { Info } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingsList, type FindingSummary } from "@/lib/api";
 import { EnhancedFindingsTable } from "@/components/dashboard/enhanced-findings-table";
@@ -29,10 +30,14 @@ export default async function FindingsPage() {
   const licenseKey = await getLicenseKey();
 
   let findings: FindingSummary[] = DEMO_FINDINGS;
+  let isDemo = true;
   if (licenseKey) {
     try {
       const result = await fetchFindingsList(licenseKey, { suppressed: true });
-      if (result.length > 0) findings = result;
+      if (result.length > 0) {
+        findings = result;
+        isDemo = false;
+      }
     } catch { /* use demo data */ }
   }
 
@@ -44,6 +49,16 @@ export default async function FindingsPage() {
           SARIF findings enriched with DFA engine confidence and FinOps impact scores.
         </p>
       </div>
+
+      {isDemo && (
+        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
+          <Info className="h-4 w-4 shrink-0" />
+          <p>
+            <span className="font-medium">Example data.</span>{" "}
+            Upload a scan to see your real findings.
+          </p>
+        </div>
+      )}
 
       <EnhancedFindingsTable data={findings} />
     </div>

@@ -8,6 +8,7 @@ import {
   DollarSign,
   Download,
   GitBranch,
+  Info,
   Shield,
   ShieldCheck,
   Users,
@@ -73,6 +74,8 @@ export default async function OverviewPage() {
   await safeAuth();
   const licenseKey = await getLicenseKey();
   const data = await loadData(licenseKey);
+
+  const isDemo = !data;
 
   const overview: FinOpsOverview = data?.overview ?? {
     total_estimated_cost: 4280,
@@ -154,6 +157,23 @@ export default async function OverviewPage() {
             </Button>
           </div>
         </AnimateSection>
+
+        {/* Demo banner */}
+        {isDemo && (
+          <AnimateSection delay={0.04}>
+            <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
+              <Info className="h-4 w-4 shrink-0" />
+              <p>
+                <span className="font-medium">Example data.</span>{" "}
+                Run{" "}
+                <code className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-xs">
+                  metricguard scan . --upload --license-key $KEY
+                </code>{" "}
+                to see your real findings here.
+              </p>
+            </div>
+          </AnimateSection>
+        )}
 
         {/* Hero: Risk Score + FinOps Impact */}
         <AnimateSection delay={0.08}>

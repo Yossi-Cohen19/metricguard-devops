@@ -1,6 +1,6 @@
 export const dynamic = "force-dynamic";
 
-import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock } from "lucide-react";
+import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
@@ -48,10 +48,14 @@ export default async function PoliciesPage() {
   const licenseKey = await getLicenseKey();
 
   let results: PolicyResult[] = DEMO_RESULTS;
+  let isDemo = true;
   if (licenseKey) {
     try {
       const r = await fetchPolicyResults(licenseKey);
-      if (r.length > 0) results = r;
+      if (r.length > 0) {
+        results = r;
+        isDemo = false;
+      }
     } catch { /* use demo data */ }
   }
 
@@ -72,6 +76,13 @@ export default async function PoliciesPage() {
           Policy-as-Code evaluation results from <code className="text-xs bg-muted px-1 py-0.5 rounded">metricguard-policy.yml</code>
         </p>
       </div>
+
+      {isDemo && (
+        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
+          <Info className="h-4 w-4 shrink-0" />
+          <p><span className="font-medium">Example data.</span> Upload a scan with <code className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-xs">--policy metricguard-policy.yml</code> to see real results.</p>
+        </div>
+      )}
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
