@@ -33,7 +33,9 @@ type Config struct {
 	ClerkSecretKey string
 
 	// App
-	FrontendURL string
+	FrontendURL          string
+	AdminUserID          string
+	FounderSlackWebhook  string
 }
 
 // Load reads configuration from environment variables.
@@ -61,6 +63,8 @@ func Load() (*Config, error) {
 		ClerkSecretKey: os.Getenv("CLERK_SECRET_KEY"),
 
 		FrontendURL: envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
+		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
+		FounderSlackWebhook: os.Getenv("FOUNDER_SLACK_WEBHOOK_URL"),
 	}
 
 	if c.DBHost == "" {

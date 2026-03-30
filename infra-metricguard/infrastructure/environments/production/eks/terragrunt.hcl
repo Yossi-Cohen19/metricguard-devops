@@ -50,5 +50,5 @@ inputs = {
   node_min_size                    = 2
   node_max_size                    = 10
   cluster_endpoint_public_access   = true
-  cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]  # Tighten in Sprint 7
+  cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]  # TODO: Restrict to office/CI runner IPs before production launch
 }

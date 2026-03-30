@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // ClerkClient interacts with the Clerk Backend API.
@@ -19,7 +20,7 @@ func NewClerkClient(secretKey string) *ClerkClient {
 	return &ClerkClient{
 		secretKey: secretKey,
 		baseURL:   "https://api.clerk.com/v1",
-		client:    &http.Client{},
+		client:    &http.Client{Timeout: 10 * time.Second},
 	}
 }
 

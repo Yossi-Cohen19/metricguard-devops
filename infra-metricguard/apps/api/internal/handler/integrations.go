@@ -58,6 +58,9 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		configs = append(configs, c)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in integrations List", "error", err)
+	}
 
 	writeJSON(w, http.StatusOK, configs)
 }

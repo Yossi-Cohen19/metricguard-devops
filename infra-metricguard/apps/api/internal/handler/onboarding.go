@@ -16,14 +16,15 @@ import (
 
 // OnboardingHandler manages first-login provisioning.
 type OnboardingHandler struct {
-	db    *pgxpool.Pool
-	log   *slog.Logger
-	clerk *integration.ClerkClient
+	db      *pgxpool.Pool
+	log     *slog.Logger
+	clerk   *integration.ClerkClient
+	founder *integration.FounderAlerts
 }
 
 // NewOnboardingHandler creates a new OnboardingHandler.
-func NewOnboardingHandler(db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient) *OnboardingHandler {
-	return &OnboardingHandler{db: db, log: log, clerk: clerk}
+func NewOnboardingHandler(db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts) *OnboardingHandler {
+	return &OnboardingHandler{db: db, log: log, clerk: clerk, founder: founder}
 }
 
 // ProvisionOrg creates a free-tier license for a new organization.
@@ -119,11 +120,11 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Create free-tier license (expires in 100 years — effectively permanent until upgraded)
+	// Create free-tier license (expires in 1 year, renewed on login)
 	_, err = h.db.Exec(ctx,
 		`INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count)
 		 VALUES ($1, $2, 'free', $3, true, 10, 0)`,
-		licenseKey, orgID, time.Now().AddDate(100, 0, 0),
+		licenseKey, orgID, time.Now().AddDate(1, 0, 0),
 	)
 	if err != nil {
 		h.log.Error("failed to provision org", "error", err, "org_id", orgID)
@@ -137,6 +138,8 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	}
 
 	h.log.Info("org provisioned with free tier", "org_id", orgID)
+
+	go h.founder.NotifyNewOrg(orgID)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":      "provisioned",

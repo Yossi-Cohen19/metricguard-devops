@@ -2,24 +2,53 @@ import { NextRequest, NextResponse } from "next/server";
 
 const API_URL = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
 
-// For local dev without Clerk, use a hardcoded license key.
-// In production this would come from Clerk org metadata.
-const LICENSE_KEY = process.env.MG_LICENSE_KEY || "mg_pro_k8s7x9m2p4q6r1w3y5z0a8b";
+async function getLicenseKey(): Promise<string | null> {
+  try {
+    const { getOrgLicenseKey } = await import("@/lib/api");
+    return await getOrgLicenseKey();
+  } catch {
+    return null;
+  }
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await params;
+  try {
+    const { id } = await params;
 
-  const res = await fetch(`${API_URL}/api/v1/findings/${id}/jira`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-License-Key": LICENSE_KEY,
-    },
-  });
+    if (!UUID_REGEX.test(id)) {
+      return NextResponse.json(
+        { error: "invalid finding id" },
+        { status: 400 }
+      );
+    }
 
-  const data = await res.json();
-  return NextResponse.json(data, { status: res.status });
+    const licenseKey = await getLicenseKey();
+    if (!licenseKey) {
+      return NextResponse.json(
+        { error: "Unauthorized" },
+        { status: 401 }
+      );
+    }
+
+    const res = await fetch(`${API_URL}/api/v1/findings/${id}/jira`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-License-Key": licenseKey,
+      },
+    });
+
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.status });
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to reach API" },
+      { status: 502 }
+    );
+  }
 }

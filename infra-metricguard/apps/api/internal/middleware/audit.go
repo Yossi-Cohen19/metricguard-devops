@@ -58,7 +58,7 @@ func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
 					slog.String("ip", r.RemoteAddr),
 					slog.String("user_agent", r.UserAgent()),
 					slog.String("org_id", orgID),
-					slog.String("license_key_prefix", safeKeyPrefix(r.Header.Get("X-License-Key"))),
+					slog.String("license_key_prefix", SafePrefix(r.Header.Get("X-License-Key"))),
 				),
 				slog.Group("request",
 					slog.String("request_id", chimw.GetReqID(r.Context())),
@@ -78,9 +78,3 @@ func matchAuditPath(routeKey string) (string, bool) {
 	return "", false
 }
 
-func safeKeyPrefix(key string) string {
-	if len(key) <= 8 {
-		return ""
-	}
-	return key[:8] + "..."
-}

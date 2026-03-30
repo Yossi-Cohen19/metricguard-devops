@@ -95,7 +95,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	h.log.Info("SARIF report stored", "id", reportID, "org_id", orgID, "repo", req.Repository)
 
 	// Parse SARIF → extract findings into the findings table
-	parseCtx, parseCancel := context.WithTimeout(context.Background(), 60*time.Second)
+	parseCtx, parseCancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer parseCancel()
 
 	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
@@ -117,11 +117,25 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	)
 
 	// Increment scan_count on the license
-	_, _ = h.db.Exec(ctx, `UPDATE licenses SET scan_count = scan_count + 1 WHERE org_id = $1 AND active = true`, orgID)
+	if _, err := h.db.Exec(ctx, `UPDATE licenses SET scan_count = scan_count + 1 WHERE org_id = $1 AND active = true`, orgID); err != nil {
+		h.log.Error("failed to increment scan count", "error", err, "org_id", orgID)
+	}
 
 	// Auto-create Jira issues for critical findings if the org has it enabled
 	if h.notifier != nil && parseResult.FindingsInserted > 0 && IsAutoCreateEnabled(h.db, ctx, orgID) {
 		go h.autoCreateJiraForCriticals(orgID, reportID, req.Repository)
+	}
+
+	// Scan summary alert: notify Slack/Jira if critical findings exist or cost > 0
+	if h.notifier != nil && (parseResult.CriticalCount > 0 || parseResult.TotalCost > 0) {
+		summary := integration.ScanSummary{
+			Repository:    req.Repository,
+			TotalFindings: parseResult.FindingsInserted,
+			CriticalCount: parseResult.CriticalCount,
+			TotalCostUSD:  parseResult.TotalCost,
+			DashboardURL:  "https://dashboard.metricguard.io/overview",
+		}
+		go h.notifier.NotifyScanSummary(summary)
 	}
 
 	writeJSON(w, http.StatusCreated, model.SARIFUploadResponse{
@@ -160,5 +174,8 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 			FilePath:   filePath,
 			Message:    message,
 		})
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in autoCreateJiraForCriticals", "error", err)
 	}
 }

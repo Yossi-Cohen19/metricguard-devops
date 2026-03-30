@@ -55,6 +55,9 @@ func (h *BaselineHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		baselines = append(baselines, b)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in baseline List", "error", err)
+	}
 
 	if baselines == nil {
 		baselines = []model.Baseline{}

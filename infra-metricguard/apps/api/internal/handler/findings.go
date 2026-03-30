@@ -92,6 +92,9 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		findings = append(findings, f)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in List", "error", err)
+	}
 
 	if findings == nil {
 		findings = []model.FindingSummary{}
@@ -178,12 +181,15 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 
 	var hotspots []model.CardinalityHotspot
 	for rows.Next() {
-		var h model.CardinalityHotspot
-		if err := rows.Scan(&h.Repository, &h.TotalFindings, &h.CriticalCount,
-			&h.HighCount, &h.EstimatedCost, &h.TopCardinality); err != nil {
+		var hs model.CardinalityHotspot
+		if err := rows.Scan(&hs.Repository, &hs.TotalFindings, &hs.CriticalCount,
+			&hs.HighCount, &hs.EstimatedCost, &hs.TopCardinality); err != nil {
 			continue
 		}
-		hotspots = append(hotspots, h)
+		hotspots = append(hotspots, hs)
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in Hotspots", "error", err)
 	}
 
 	if hotspots == nil {
@@ -209,7 +215,7 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 
 	err := h.db.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
+			COALESCE(SUM(estimated_monthly_cost), 0),
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'resolved'), 0),
 			COUNT(*) FILTER (WHERE status = 'open'),
@@ -227,22 +233,30 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Total scans
-	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, orgID).Scan(&ov.TotalScans)
+	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, orgID).Scan(&ov.TotalScans); err != nil {
+		h.log.Warn("failed to query total scans", "error", err)
+	}
 
 	// Team count
-	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM teams WHERE org_id = $1`, orgID).Scan(&ov.TeamCount)
+	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM teams WHERE org_id = $1`, orgID).Scan(&ov.TeamCount); err != nil {
+		h.log.Warn("failed to query team count", "error", err)
+	}
 
 	// Policy pass rate
 	var totalPolicies, passedPolicies int
-	_ = h.db.QueryRow(ctx, `
+	if err := h.db.QueryRow(ctx, `
 		SELECT COUNT(*), COUNT(*) FILTER (WHERE passed = true)
-		FROM policy_results WHERE org_id = $1`, orgID).Scan(&totalPolicies, &passedPolicies)
+		FROM policy_results WHERE org_id = $1`, orgID).Scan(&totalPolicies, &passedPolicies); err != nil {
+		h.log.Warn("failed to query policy pass rate", "error", err)
+	}
 	if totalPolicies > 0 {
 		ov.PolicyPassRate = float64(passedPolicies) / float64(totalPolicies)
 	}
 
 	// Baseline coverage (repos with at least one baseline)
-	_ = h.db.QueryRow(ctx, `SELECT COUNT(DISTINCT repository) FROM baselines WHERE org_id = $1`, orgID).Scan(&ov.BaselineCoverage)
+	if err := h.db.QueryRow(ctx, `SELECT COUNT(DISTINCT repository) FROM baselines WHERE org_id = $1`, orgID).Scan(&ov.BaselineCoverage); err != nil {
+		h.log.Warn("failed to query baseline coverage", "error", err)
+	}
 
 	writeJSON(w, http.StatusOK, ov)
 }
@@ -348,10 +362,10 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) FILTER (WHERE f.status = 'suppressed') AS suppressed_count
 		FROM sarif_reports sr
 		LEFT JOIN findings f ON f.report_id = sr.id
-		WHERE sr.org_id = $1 AND sr.created_at >= NOW() - ($2 || ' days')::interval
+		WHERE sr.org_id = $1 AND sr.created_at >= NOW() - INTERVAL '1 day' * $2
 		GROUP BY sr.created_at::date
 		ORDER BY scan_date`,
-		orgID, itoa(days),
+		orgID, days,
 	)
 	if err != nil {
 		h.log.Error("failed to query timeline", "error", err)
@@ -367,6 +381,9 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		points = append(points, p)
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in Timeline", "error", err)
 	}
 
 	if points == nil {
@@ -427,6 +444,9 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 		}
 		teams = append(teams, t)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in ByOwner", "error", err)
+	}
 
 	if teams == nil {
 		teams = []model.TeamSummary{}
@@ -476,6 +496,9 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 		}
 		repos = append(repos, rc)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in ByRepository", "error", err)
+	}
 
 	if repos == nil {
 		repos = []model.RepositoryCost{}
@@ -501,6 +524,11 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 
 	if len(req.FindingIDs) == 0 || req.Status == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_ids and status required"})
+		return
+	}
+
+	if len(req.FindingIDs) > 1000 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "max 1000 finding IDs per request"})
 		return
 	}
 
@@ -533,6 +561,3 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func itoa(n int) string {
-	return fmt.Sprintf("%d", n)
-}

@@ -1,0 +1,113 @@
+package middleware
+
+import (
+	"context"
+	"log/slog"
+	"regexp"
+	"strings"
+)
+
+// Patterns that match sensitive values in log attributes.
+var sensitivePatterns = []*regexp.Regexp{
+	regexp.MustCompile(`mg_(free|pro|enterprise)_[a-zA-Z0-9]+`), // license keys
+	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                      // Stripe customer IDs
+	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),           // Stripe secret keys
+	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                    // Stripe webhook secrets
+	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                      // Stripe subscription IDs
+}
+
+// sensitiveKeys are attribute keys whose values should always be masked.
+var sensitiveKeys = map[string]bool{
+	"stripe_customer":    true,
+	"stripe_customer_id": true,
+	"license_key":        true,
+	"secret_key":         true,
+}
+
+// MaskingHandler wraps an slog.Handler to redact sensitive values from log output.
+// It acts as a defense-in-depth layer — even if code accidentally logs a full
+// license key or Stripe ID, the masking handler truncates it before it reaches stdout.
+type MaskingHandler struct {
+	inner slog.Handler
+}
+
+// NewMaskingHandler wraps an existing slog.Handler with sensitive value masking.
+func NewMaskingHandler(inner slog.Handler) *MaskingHandler {
+	return &MaskingHandler{inner: inner}
+}
+
+func (h *MaskingHandler) Enabled(ctx context.Context, level slog.Level) bool {
+	return h.inner.Enabled(ctx, level)
+}
+
+func (h *MaskingHandler) Handle(ctx context.Context, r slog.Record) error {
+	// Clone the record with masked attributes
+	masked := slog.NewRecord(r.Time, r.Level, maskString(r.Message), r.PC)
+	r.Attrs(func(a slog.Attr) bool {
+		masked.AddAttrs(maskAttr(a))
+		return true
+	})
+	return h.inner.Handle(ctx, masked)
+}
+
+func (h *MaskingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	maskedAttrs := make([]slog.Attr, len(attrs))
+	for i, a := range attrs {
+		maskedAttrs[i] = maskAttr(a)
+	}
+	return &MaskingHandler{inner: h.inner.WithAttrs(maskedAttrs)}
+}
+
+func (h *MaskingHandler) WithGroup(name string) slog.Handler {
+	return &MaskingHandler{inner: h.inner.WithGroup(name)}
+}
+
+// maskAttr recursively masks sensitive values in slog attributes.
+func maskAttr(a slog.Attr) slog.Attr {
+	// Handle groups recursively
+	if a.Value.Kind() == slog.KindGroup {
+		attrs := a.Value.Group()
+		masked := make([]slog.Attr, len(attrs))
+		for i, ga := range attrs {
+			masked[i] = maskAttr(ga)
+		}
+		return slog.Attr{Key: a.Key, Value: slog.GroupValue(masked...)}
+	}
+
+	// Check if the key itself is sensitive
+	if sensitiveKeys[strings.ToLower(a.Key)] {
+		if s := a.Value.String(); len(s) > 8 {
+			return slog.String(a.Key, s[:8]+"***")
+		}
+		return slog.String(a.Key, "***")
+	}
+
+	// Check string values against sensitive patterns
+	if a.Value.Kind() == slog.KindString {
+		return slog.String(a.Key, maskString(a.Value.String()))
+	}
+
+	return a
+}
+
+// maskString replaces any sensitive patterns found in a string.
+func maskString(s string) string {
+	for _, pat := range sensitivePatterns {
+		s = pat.ReplaceAllStringFunc(s, func(match string) string {
+			if len(match) > 8 {
+				return match[:8] + "***"
+			}
+			return "***"
+		})
+	}
+	return s
+}
+
+// SafePrefix returns the first 8 chars of a sensitive string for logging.
+// Use this for explicit masking at call sites (defense in depth alongside MaskingHandler).
+func SafePrefix(key string) string {
+	if len(key) <= 8 {
+		return "***"
+	}
+	return key[:8] + "..."
+}

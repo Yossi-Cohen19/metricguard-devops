@@ -23,13 +23,19 @@ async function getClerkMiddleware() {
 }
 
 export default async function middleware(request: NextRequest) {
-  // When Clerk is not configured (local dev), pass through all requests
+  // When Clerk is not configured: fail-closed in production, pass-through in dev
   if (!isClerkConfigured) {
+    if (process.env.NODE_ENV === "production") {
+      return NextResponse.json(
+        { error: "Auth not configured" },
+        { status: 503 }
+      );
+    }
     return NextResponse.next();
   }
 
   const handler = await getClerkMiddleware();
-  return handler(request, {} as any);
+  return handler(request, {} as Record<string, never>);
 }
 
 export const config = {

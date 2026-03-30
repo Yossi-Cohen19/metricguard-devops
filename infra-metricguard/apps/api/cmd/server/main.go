@@ -23,7 +23,8 @@ import (
 )
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
+	log := slog.New(middleware.NewMaskingHandler(jsonHandler))
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -35,7 +36,17 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, cfg.DSN())
+	poolConfig, err := pgxpool.ParseConfig(cfg.DSN())
+	if err != nil {
+		log.Error("failed to parse database config", "error", err)
+		os.Exit(1)
+	}
+	poolConfig.MaxConns = 25
+	poolConfig.MinConns = 5
+	poolConfig.MaxConnLifetime = 30 * time.Minute
+	poolConfig.MaxConnIdleTime = 5 * time.Minute
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		log.Error("failed to connect to database", "error", err)
 		os.Exit(1)
@@ -63,17 +74,19 @@ func main() {
 	jiraClient := integration.NewJiraClient(cfg.JiraBaseURL, cfg.JiraEmail, cfg.JiraToken, cfg.JiraProject)
 	slackClient := integration.NewSlackClient(cfg.SlackWebhook)
 	notifier := integration.NewNotifier(jiraClient, slackClient, log)
+	founderAlerts := integration.NewFounderAlerts(cfg.FounderSlackWebhook, log)
 
 	// Handlers
 	healthH := handler.NewHealthHandler(pool)
 	licenseH := handler.NewLicenseHandler(pool, log)
 	sarifH := handler.NewSARIFHandler(pool, log, notifier)
-	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient)
+	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
-	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient)
+	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
 	baselineH := handler.NewBaselineHandler(pool, log)
 	policyH := handler.NewPolicyHandler(pool, log)
+	adminH := handler.NewAdminHandler(pool, log)
 
 	// Log integration status
 	log.Info("integrations configured",
@@ -90,6 +103,19 @@ func main() {
 	r.Use(chimw.RealIP)
 	r.Use(chimw.Recoverer)
 	r.Use(chimw.Timeout(30 * time.Second))
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Access-Control-Allow-Origin", cfg.FrontendURL)
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID")
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			if r.Method == "OPTIONS" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
 	r.Use(middleware.AuditLog(log))
 
 	// Health endpoints (unauthenticated)
@@ -112,8 +138,8 @@ func main() {
 			r.Use(middleware.LicenseAuth(pool, log))
 			r.Use(middleware.ProGuard(pool, log))
 
-			// Free + PRO: basic scan upload (rate-limited for free tier)
-			r.With(middleware.CheckScanLimit).Post("/sarif/upload", sarifH.Upload)
+			// PRO only: SARIF upload (dashboard analytics require PRO license)
+			r.With(middleware.RequirePro).Post("/sarif/upload", sarifH.Upload)
 
 			// Free + PRO: billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
@@ -143,6 +169,9 @@ func main() {
 			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces)
 			r.With(middleware.RequirePro).Get("/findings/hotspots", findingsH.Hotspots)
 		})
+
+		// Admin-only: super admin metrics (protected by ADMIN_USER_ID check)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/metrics", adminH.Metrics)
 	})
 
 	// Server

@@ -36,3 +36,16 @@ apiUrl: http://metricguard-api-metricguard-api:8080
 health:
   livenessPath: /api/health
   readinessPath: /api/health
+
+# Pod disruption budget
+pdb:
+  enabled: true
+  minAvailable: 1
+
+# Horizontal pod autoscaler
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 8
+  targetCPUUtilizationPercentage: 70
+  targetMemoryUtilizationPercentage: 80

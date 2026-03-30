@@ -6,9 +6,9 @@ async function getLicenseKey(): Promise<string | null> {
   try {
     const { getOrgLicenseKey } = await import("@/lib/api");
     return await getOrgLicenseKey();
-  } catch {
-    // Fallback for local dev or when Clerk is not configured
-    return process.env.MG_LICENSE_KEY || null;
+  } catch (err) {
+    console.warn("[integrations] Failed to get org license key:", err);
+    return null;
   }
 }
 
@@ -17,7 +17,7 @@ export async function GET() {
     const licenseKey = await getLicenseKey();
     if (!licenseKey) {
       return NextResponse.json(
-        { error: "No license key available" },
+        { error: "Unauthorized" },
         { status: 401 }
       );
     }

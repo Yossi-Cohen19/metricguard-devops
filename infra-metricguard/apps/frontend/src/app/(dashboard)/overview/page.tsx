@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { SavingsCard } from "@/components/dashboard/savings-card";
 import { SecurityScore } from "@/components/dashboard/security-score";
 import { CostImpactChart } from "@/components/dashboard/cost-impact-chart";
+import { ScanTrendChart } from "@/components/dashboard/scan-trend-chart";
 import { HotspotChart } from "@/components/dashboard/hotspot-chart";
 import { SeverityDonut } from "@/components/dashboard/severity-donut";
 import { LiveActivity } from "@/components/dashboard/live-activity";
@@ -250,10 +251,34 @@ export default async function OverviewPage() {
           </div>
         </AnimateSection>
 
-        {/* Bottom Row */}
+        {/* Scan Trends Row */}
         <AnimateSection delay={0.32}>
-          <div className="grid gap-6 lg:grid-cols-3">
-            <Card className="lg:col-span-2">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Findings Trend (30d)</CardTitle>
+                <p className="text-xs text-muted-foreground">Open vs resolved findings over time</p>
+              </CardHeader>
+              <CardContent>
+                <ScanTrendChart
+                  data={timeline.length > 0
+                    ? timeline.map(t => ({
+                        date: t.date.slice(5),
+                        issues: t.open_findings,
+                        resolved: t.resolved_findings,
+                      }))
+                    : [
+                        { date: "03-01", issues: 28, resolved: 4 },
+                        { date: "03-08", issues: 24, resolved: 8 },
+                        { date: "03-15", issues: 19, resolved: 13 },
+                        { date: "03-22", issues: 15, resolved: 18 },
+                        { date: "03-29", issues: 12, resolved: 22 },
+                      ]
+                  }
+                />
+              </CardContent>
+            </Card>
+            <Card>
               <CardHeader>
                 <CardTitle className="text-base">Cost by Repository</CardTitle>
                 <p className="text-xs text-muted-foreground">Repositories with highest estimated monthly waste</p>
@@ -262,12 +287,16 @@ export default async function OverviewPage() {
                 <HotspotChart data={hotspotData} />
               </CardContent>
             </Card>
-            <Card className="glass">
-              <CardContent className="pt-6">
-                <LiveActivity />
-              </CardContent>
-            </Card>
           </div>
+        </AnimateSection>
+
+        {/* Activity */}
+        <AnimateSection delay={0.40}>
+          <Card className="glass">
+            <CardContent className="pt-6">
+              <LiveActivity />
+            </CardContent>
+          </Card>
         </AnimateSection>
       </div>
     </OverviewAnimations>

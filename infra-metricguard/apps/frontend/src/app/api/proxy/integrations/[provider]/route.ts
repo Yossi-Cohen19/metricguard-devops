@@ -7,7 +7,7 @@ async function getLicenseKey(): Promise<string | null> {
     const { getOrgLicenseKey } = await import("@/lib/api");
     return await getOrgLicenseKey();
   } catch {
-    return process.env.MG_LICENSE_KEY || null;
+    return null;
   }
 }
 
@@ -19,7 +19,7 @@ export async function PUT(
     const licenseKey = await getLicenseKey();
     if (!licenseKey) {
       return NextResponse.json(
-        { error: "No license key available" },
+        { error: "Unauthorized" },
         { status: 401 }
       );
     }

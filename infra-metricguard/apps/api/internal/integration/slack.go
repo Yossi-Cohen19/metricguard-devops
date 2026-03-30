@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // SlackClient sends alert notifications to a Slack channel via webhook.
@@ -17,7 +18,7 @@ type SlackClient struct {
 func NewSlackClient(webhookURL string) *SlackClient {
 	return &SlackClient{
 		webhookURL: webhookURL,
-		client:     &http.Client{},
+		client:     &http.Client{Timeout: 10 * time.Second},
 	}
 }
 
@@ -60,6 +61,84 @@ func (s *SlackClient) SendCardinalityAlert(finding CriticalFinding) error {
 				"type": "context",
 				"elements": []map[string]string{
 					{"type": "mrkdwn", "text": "Sent by *MetricGuard v3* | FinOps & Observability Scanner"},
+				},
+			},
+		},
+	}
+
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal slack payload: %w", err)
+	}
+
+	resp, err := s.client.Post(s.webhookURL, "application/json", bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("slack webhook call: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("slack webhook error: status %d", resp.StatusCode)
+	}
+
+	return nil
+}
+
+// ScanSummary holds aggregated scan data for summary notifications.
+type ScanSummary struct {
+	Repository    string
+	TotalFindings int
+	CriticalCount int
+	TotalCostUSD  float64
+	DashboardURL  string
+}
+
+// SendScanSummary sends a rich Slack summary after a SARIF upload.
+func (s *SlackClient) SendScanSummary(summary ScanSummary) error {
+	costStr := fmt.Sprintf("$%.2f/mo", summary.TotalCostUSD)
+	emoji := "📊"
+	if summary.CriticalCount > 0 {
+		emoji = "🚨"
+	}
+
+	payload := map[string]any{
+		"blocks": []any{
+			map[string]any{
+				"type": "header",
+				"text": map[string]string{
+					"type": "plain_text",
+					"text": fmt.Sprintf("%s MetricGuard Scan Complete", emoji),
+				},
+			},
+			map[string]any{
+				"type": "section",
+				"fields": []map[string]string{
+					{"type": "mrkdwn", "text": fmt.Sprintf("*Repository:*\n%s", summary.Repository)},
+					{"type": "mrkdwn", "text": fmt.Sprintf("*Total Findings:*\n%d", summary.TotalFindings)},
+					{"type": "mrkdwn", "text": fmt.Sprintf("*Critical:*\n%d", summary.CriticalCount)},
+					{"type": "mrkdwn", "text": fmt.Sprintf("*Economic Impact:*\n%s", costStr)},
+				},
+			},
+			map[string]any{
+				"type": "actions",
+				"elements": []any{
+					map[string]any{
+						"type": "button",
+						"text": map[string]string{
+							"type": "plain_text",
+							"text": "View Dashboard",
+						},
+						"url": summary.DashboardURL,
+					},
+				},
+			},
+			map[string]any{
+				"type": "divider",
+			},
+			map[string]any{
+				"type": "context",
+				"elements": []map[string]string{
+					{"type": "mrkdwn", "text": "Sent by *MetricGuard* | FinOps & Observability Scanner"},
 				},
 			},
 		},

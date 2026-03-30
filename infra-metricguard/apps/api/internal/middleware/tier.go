@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -63,7 +64,7 @@ func RequirePro(next http.Handler) http.Handler {
 		if tier != "pro" && tier != "enterprise" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusPaymentRequired)
-			w.Write([]byte(`{"error":"PRO subscription required","upgrade_url":"/settings"}`))
+			w.Write([]byte(`{"error":"SaaS Dashboard and advanced analytics are available for PRO users only.","upgrade_url":"https://metricguard.io/pricing"}`))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -85,7 +86,7 @@ func CheckScanLimit(next http.Handler) http.Handler {
 		if count >= limit {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusTooManyRequests)
-			w.Write([]byte(`{"error":"monthly scan limit reached","limit":` + itoa(limit) + `,"used":` + itoa(count) + `,"upgrade_url":"/settings"}`))
+			w.Write([]byte(`{"error":"monthly scan limit reached","limit":` + strconv.Itoa(limit) + `,"used":` + strconv.Itoa(count) + `,"upgrade_url":"/settings"}`))
 			return
 		}
 
@@ -93,14 +94,3 @@ func CheckScanLimit(next http.Handler) http.Handler {
 	})
 }
 
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	buf := make([]byte, 0, 10)
-	for n > 0 {
-		buf = append([]byte{byte('0' + n%10)}, buf...)
-		n /= 10
-	}
-	return string(buf)
-}

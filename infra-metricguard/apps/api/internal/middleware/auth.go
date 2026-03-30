@@ -34,7 +34,7 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			).Scan(&orgID, &active, &expiresAt)
 
 			if err != nil {
-				log.Info("auth: license not found", "key_prefix", safePrefix(key))
+				log.Info("auth: license not found", "key_prefix", SafePrefix(key))
 				http.Error(w, `{"error":"invalid license key"}`, http.StatusUnauthorized)
 				return
 			}
@@ -51,9 +51,3 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 	}
 }
 
-func safePrefix(key string) string {
-	if len(key) <= 8 {
-		return "***"
-	}
-	return key[:8] + "..."
-}

@@ -8,6 +8,9 @@ export async function bulkUpdateFindingsAction(
 ): Promise<{ success: boolean; updated: number; error?: string }> {
   try {
     const licenseKey = await getOrgLicenseKey();
+    if (!licenseKey) {
+      return { success: false, updated: 0, error: "No license key configured" };
+    }
     const result = await bulkUpdateFindings(licenseKey, ids, status);
     return { success: true, updated: result.updated };
   } catch (err) {

@@ -29,6 +29,8 @@ type ParseResult struct {
 	FindingsInserted int
 	TeamsUpserted    int
 	Suppressed       int
+	CriticalCount    int
+	TotalCost        float64
 	PolicyPassed     *bool // nil if no policy in SARIF
 }
 
@@ -170,6 +172,11 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 				return nil, fmt.Errorf("inserting finding %s: %w", finding.RuleID, err)
 			}
 			result.FindingsInserted++
+			result.TotalCost += finding.EstimatedMonthlyCost
+
+			if finding.Severity == "critical" {
+				result.CriticalCount++
+			}
 
 			if finding.Status == "suppressed" {
 				result.Suppressed++

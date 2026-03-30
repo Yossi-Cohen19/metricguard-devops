@@ -15,8 +15,19 @@ spec:
         {{- include "metricguard-api.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "metricguard-api.fullname" . }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: api
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
@@ -110,18 +121,28 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: slack-webhook-url
                   optional: true
+          startupProbe:
+            httpGet:
+              path: {{ .Values.health.livenessPath }}
+              port: http
+            failureThreshold: 30
+            periodSeconds: 10
           livenessProbe:
             httpGet:
               path: {{ .Values.health.livenessPath }}
               port: http
             initialDelaySeconds: 5
             periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
           readinessProbe:
             httpGet:
               path: {{ .Values.health.readinessPath }}
               port: http
             initialDelaySeconds: 3
             periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       topologySpreadConstraints:

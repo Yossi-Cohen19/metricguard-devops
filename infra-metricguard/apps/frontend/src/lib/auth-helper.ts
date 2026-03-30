@@ -14,7 +14,7 @@ interface AuthResult {
  */
 export async function safeAuth(): Promise<AuthResult> {
   if (!isClerkConfigured) {
-    return { orgId: "org_local_dev", orgRole: ROLES.ADMIN };
+    return { orgId: "org_local_dev", orgRole: ROLES.VIEWER };
   }
 
   const { auth } = await import("@clerk/nextjs/server");

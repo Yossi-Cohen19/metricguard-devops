@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"time"
 )
 
 // JiraClient creates issues in Jira when critical findings are detected.
@@ -23,7 +24,7 @@ func NewJiraClient(baseURL, email, token, projectKey string) *JiraClient {
 		email:      email,
 		token:      token,
 		projectKey: projectKey,
-		client:     &http.Client{},
+		client:     &http.Client{Timeout: 10 * time.Second},
 	}
 }
 

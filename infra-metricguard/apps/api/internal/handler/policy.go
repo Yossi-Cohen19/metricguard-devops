@@ -64,6 +64,9 @@ func (h *PolicyHandler) Results(w http.ResponseWriter, r *http.Request) {
 		}
 		results = append(results, r)
 	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("rows iteration error in policy Results", "error", err)
+	}
 
 	if results == nil {
 		results = []PolicyResultWithRepo{}

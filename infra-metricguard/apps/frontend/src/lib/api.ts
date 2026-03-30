@@ -40,7 +40,7 @@ async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
  * This is set by an Admin in the Settings page and stored server-side
  * in Clerk's organization publicMetadata — never exposed to the client.
  */
-export async function getOrgLicenseKey(): Promise<string> {
+export async function getOrgLicenseKey(): Promise<string | null> {
   const { orgId } = await auth();
   if (!orgId) throw new Error("No organization context");
 
@@ -57,8 +57,7 @@ export async function getOrgLicenseKey(): Promise<string> {
   const org = await res.json();
   const licenseKey = org.public_metadata?.metricguard_license_key;
 
-  if (!licenseKey) throw new Error("No license key configured for this organization");
-  return licenseKey;
+  return licenseKey || null;
 }
 
 // --- Typed API methods ---
@@ -263,6 +262,35 @@ export async function createJiraIssue(licenseKey: string, findingId: string): Pr
     method: "POST",
     licenseKey,
   });
+}
+
+// --- Admin ---
+
+export interface AdminMetrics {
+  total_orgs: number;
+  total_scans: number;
+  top_orgs: Array<{
+    org_id: string;
+    tier: string;
+    scan_count: number;
+    total_cost: number;
+  }>;
+}
+
+export async function fetchAdminMetrics(userId: string): Promise<AdminMetrics> {
+  const res = await fetch(`${API_URL}/api/v1/admin/metrics`, {
+    headers: {
+      "Content-Type": "application/json",
+      "X-Admin-User-ID": userId,
+    },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    throw new Error(`Admin API error: ${res.status}`);
+  }
+
+  return res.json();
 }
 
 // --- Legacy ---

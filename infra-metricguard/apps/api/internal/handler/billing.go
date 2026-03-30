@@ -21,16 +21,17 @@ import (
 
 // BillingHandler manages Stripe checkout, portal, and webhook events.
 type BillingHandler struct {
-	cfg   *config.Config
-	db    *pgxpool.Pool
-	log   *slog.Logger
-	clerk *integration.ClerkClient
+	cfg     *config.Config
+	db      *pgxpool.Pool
+	log     *slog.Logger
+	clerk   *integration.ClerkClient
+	founder *integration.FounderAlerts
 }
 
 // NewBillingHandler creates a new BillingHandler.
-func NewBillingHandler(cfg *config.Config, db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient) *BillingHandler {
+func NewBillingHandler(cfg *config.Config, db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts) *BillingHandler {
 	stripe.Key = cfg.StripeSecretKey
-	return &BillingHandler{cfg: cfg, db: db, log: log, clerk: clerk}
+	return &BillingHandler{cfg: cfg, db: db, log: log, clerk: clerk, founder: founder}
 }
 
 // CreateCheckout creates a Stripe Checkout session for PRO upgrade.
@@ -139,10 +140,15 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 		customerID = cs.Customer.ID
 	}
 
-	// Idempotent DB update: setting tier=pro + unlimited scans is safe to replay.
-	// scan_limit=0 means unlimited for PRO tier (checked in tier middleware).
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Idempotency: skip if org is already PRO (Stripe may retry webhooks)
+	var currentTier string
+	if err := h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "pro" {
+		h.log.Info("org already pro, skipping duplicate webhook", "org_id", orgID)
+		return
+	}
 
 	// Generate a new PRO-prefixed license key
 	proKey, err := generateLicenseKey("mg_pro_")
@@ -168,6 +174,8 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 	}
 
 	h.log.Info("org upgraded to PRO", "org_id", orgID, "stripe_customer", customerID)
+
+	go h.founder.NotifyProUpgrade(orgID)
 }
 
 func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
@@ -183,9 +191,15 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) {
 		return
 	}
 
-	// Idempotent DB update: downgrade to free tier with 10-scan limit.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Idempotency: skip if org is already free (Stripe may retry webhooks)
+	var currentTier string
+	if err := h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "free" {
+		h.log.Info("org already free, skipping duplicate webhook", "org_id", orgID)
+		return
+	}
 
 	// Generate a new free-prefixed license key
 	freeKey, err := generateLicenseKey("mg_free_")
