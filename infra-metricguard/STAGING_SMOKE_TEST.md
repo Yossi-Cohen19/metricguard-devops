@@ -57,7 +57,7 @@ Use the license key from Step 3 to upload a dummy SARIF report to the live API.
 
 ```bash
 # Replace <YOUR_LICENSE_KEY> with the key copied from Settings
-export MG_KEY="<YOUR_LICENSE_KEY>"
+export MG_KEY="mg_free_e0f555641cd3c1482bd9a47b43becee9d585fc9b"
 
 curl -s -X POST https://api.metricguard.io/api/v1/sarif/upload \
   -H "Content-Type: application/json" \
