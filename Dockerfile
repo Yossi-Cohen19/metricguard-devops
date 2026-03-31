@@ -12,7 +12,7 @@
 #   - No build tools or compilers in the final image.
 #   - Minimal Alpine base minimizes attack surface.
 #
-# Image size target: < 80MB (Python 3.11-alpine + pydantic + pyyaml).
+# Image size: ~300MB (Python 3.11-alpine + pydantic + pyyaml + semgrep).
 # ════════════════════════════════════════════════════════════════════════════
 
 # ── Stage 1: Builder ─────────────────────────────────────────────────────────
@@ -33,7 +33,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 # Copy and install dependencies first (Docker layer cache optimization)
 COPY requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r /tmp/requirements.txt
+    pip install --no-cache-dir -r /tmp/requirements.txt && \
+    pip install --no-cache-dir semgrep>=1.60.0
 
 # ── Stage 2: Runtime ─────────────────────────────────────────────────────────
 FROM python:3.11-alpine AS runtime
