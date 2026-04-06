@@ -110,13 +110,9 @@ const COMMUNITY_FEATURES = [
   "1,910+ Semgrep rules across 22 languages",
   "Semantic Import Gate (96.3% FP suppression)",
   "YAML, JSON, TOML infra scanners",
-  "SARIF, JSON, table, and JUnit XML output",
+  "JSON and table output",
   "Baseline suppression for legacy debt",
-  "GitHub Action with PR comments",
   "FinOps cost estimates (static pricing)",
-  "Policy-as-Code governance",
-  "CODEOWNERS integration",
-  "Compliance attestation (SOC 2 / ISO 27001)",
 ];
 
 const PRO_EXTRAS = [
@@ -128,6 +124,11 @@ const PRO_EXTRAS = [
   "AWS / GCP / Azure cloud SDK scanners",
   "Signal Quality Analysis (97.9% accuracy)",
   "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
+  "SARIF output + GitHub Action with PR comments",
+  "JUnit XML for Jenkins / GitLab / Azure DevOps",
+  "Policy-as-Code governance",
+  "CODEOWNERS integration & cost attribution",
+  "Compliance attestation (SOC 2 / ISO 27001)",
   "Enterprise Impact Calculator (live API)",
   "Priority support & SLA",
 ];
