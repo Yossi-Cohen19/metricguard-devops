@@ -26,11 +26,11 @@ import { MobileNav } from "@/components/landing/mobile-nav";
 export const metadata: Metadata = {
   title: "MetricGuard \u2014 Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 610+ rules, 15 DFA engines, 94.42% success rate. Free and open source.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,910+ Semgrep rules, 22 DFA + 5 SSA engines, 96% success rate. Free and open source.",
   openGraph: {
     title: "MetricGuard \u2014 Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 610+ rules, $0 to start.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 1,910+ rules, $0 to start.",
   },
 };
 
@@ -40,9 +40,9 @@ export const metadata: Metadata = {
 
 const STATS = [
   { value: "22", label: "Languages" },
-  { value: "610+", label: "Semgrep Rules" },
-  { value: "15", label: "DFA Engines" },
-  { value: "94.4%", label: "Success Rate" },
+  { value: "1,910+", label: "Semgrep Rules" },
+  { value: "22+5", label: "DFA + SSA Engines" },
+  { value: "96%", label: "Success Rate" },
   { value: "248", label: "OSS Repos Validated" },
 ];
 
@@ -76,9 +76,9 @@ const FEATURES = [
   },
   {
     icon: Target,
-    title: "DFA Precision",
+    title: "DFA + SSA Precision",
     description:
-      "15 tree-sitter backward-tracing engines prove values are bounded (enums, switch/case, const arrays) to suppress false positives.",
+      "22 DFA backward-tracing engines + 5 inter-procedural SSA taint analyzers (Go, TypeScript, C#, Java, Python) prove values are bounded to suppress false positives.",
   },
   {
     icon: DollarSign,
@@ -107,24 +107,27 @@ const FEATURES = [
 ];
 
 const COMMUNITY_FEATURES = [
-  "610+ Semgrep rules across 22 languages",
-  "Semantic Import Gate (88.8% FP suppression)",
+  "1,910+ Semgrep rules across 22 languages",
+  "Semantic Import Gate (96.3% FP suppression)",
   "YAML, JSON, TOML infra scanners",
-  "AWS / GCP / Azure cloud SDK scanners",
   "SARIF, JSON, table, and JUnit XML output",
   "Baseline suppression for legacy debt",
   "GitHub Action with PR comments",
   "FinOps cost estimates (static pricing)",
   "Policy-as-Code governance",
   "CODEOWNERS integration",
+  "Compliance attestation (SOC 2 / ISO 27001)",
 ];
 
 const PRO_EXTRAS = [
-  "15 DFA engines (tree-sitter backward tracing)",
+  "22 DFA engines (tree-sitter backward tracing)",
+  "5 SSA taint engines (Go, TS, C#, Java, Python)",
   "Go SSA deep taint analysis (98.7% recall)",
-  "TypeScript Compiler API type resolution",
+  "TypeScript SSA (80+ sinks, async/await, ORM schema)",
+  "C# Roslyn + Java JDT inter-procedural analysis",
+  "AWS / GCP / Azure cloud SDK scanners",
   "Signal Quality Analysis (97.9% accuracy)",
-  "ORM & Schema Awareness (Prisma, GORM, JPA)",
+  "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
   "Enterprise Impact Calculator (live API)",
   "Priority support & SLA",
 ];
@@ -140,6 +143,10 @@ const PLATFORMS = [
   "InfluxDB",
   "Telegraf",
   "Micrometer",
+  "New Relic",
+  "Dynatrace",
+  "Splunk",
+  "Honeycomb",
 ];
 
 // ---------------------------------------------------------------------------
@@ -497,7 +504,7 @@ export default function LandingPage() {
                     <span className="text-[hsl(var(--muted-foreground))]"> / month</span>
                   </div>
                   <CardDescription className="mt-2">
-                    DFA engines, Go SSA, Signal Quality. Enterprise precision that pays for itself.
+                    22 DFA + 5 SSA engines, Signal Quality, Cloud SDK scanners. Enterprise precision that pays for itself.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>

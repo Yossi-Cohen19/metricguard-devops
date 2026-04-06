@@ -11,10 +11,10 @@ interface TerminalLine {
 
 const SCAN_LINES: TerminalLine[] = [
   { text: "$ pip install metricguard", type: "cmd" },
-  { text: "Successfully installed metricguard-2.4.0", type: "info" },
+  { text: "Successfully installed metricguard-1.0.0", type: "info" },
   { text: "", type: "blank" },
   { text: "$ metricguard scan .", type: "cmd" },
-  { text: "[scan] Loaded 610 rules for 22 languages", type: "info" },
+  { text: "[scan] Loaded 1,910 rules for 22 languages", type: "info" },
   { text: "[scan] Scanning 1,247 files across 3 services...", type: "info" },
   { text: "", type: "blank" },
   { text: "  CRITICAL  src/billing/track.go:18 \u2014 MG-GO-003", type: "error" },
