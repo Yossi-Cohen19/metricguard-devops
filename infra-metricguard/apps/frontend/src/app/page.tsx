@@ -38,11 +38,17 @@ export const metadata: Metadata = {
 // Data
 // ---------------------------------------------------------------------------
 
-const STATS = [
+const STATS_ROW1 = [
   { value: "22", label: "Languages" },
   { value: "1,910+", label: "Semgrep Rules" },
-  { value: "22+5", label: "DFA + SSA Engines" },
-  { value: "96%", label: "Success Rate" },
+  { value: "25,000+", label: "Real Cardinality Explosion Cases" },
+  { value: "96%", label: "Precision" },
+  { value: "96.3%", label: "FP Suppression Rate" },
+];
+
+const STATS_ROW2 = [
+  { value: "22", label: "DFA Engines" },
+  { value: "5", label: "SSA Deep Taint Analyzers" },
   { value: "248", label: "OSS Repos Validated" },
 ];
 
@@ -323,7 +329,7 @@ export default function LandingPage() {
           <ScrollReveal>
             <div className="glass rounded-2xl p-6 md:p-8">
               <div className="grid grid-cols-2 gap-6 md:grid-cols-5">
-                {STATS.map((stat) => (
+                {STATS_ROW1.map((stat) => (
                   <div key={stat.label} className="text-center">
                     <p className="text-3xl font-bold text-[hsl(var(--primary))] md:text-4xl">
                       {stat.value}
@@ -331,6 +337,21 @@ export default function LandingPage() {
                     <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">{stat.label}</p>
                   </div>
                 ))}
+              </div>
+              <div className="mt-6 border-t border-[hsl(var(--border))]/30 pt-6">
+                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-[hsl(var(--muted-foreground))]/60">
+                  Deep Scan Analysis (PRO)
+                </p>
+                <div className="grid grid-cols-3 gap-6">
+                  {STATS_ROW2.map((stat) => (
+                    <div key={stat.label} className="text-center">
+                      <p className="text-2xl font-bold text-[hsl(var(--primary))] md:text-3xl">
+                        {stat.value}
+                      </p>
+                      <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">{stat.label}</p>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </ScrollReveal>
