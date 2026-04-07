@@ -62,9 +62,10 @@ const SCAN_LINES: TerminalLine[] = [
   { text: "\u2500\u2500 Active Engines \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
   { text: "  \u25CF Semgrep AST       1,910 rules, 22 langs", type: "green-dot" },
   { text: "  \u25CF YAML / JSON / TOML  20+ platforms", type: "green-dot" },
-  { text: "  \u25CF Cloud SDK          AWS, GCP, Azure     PRO", type: "pro-badge" },
-  { text: "  \u25CF SSA Taint (5)      Go, TS/JS, C#, Java, Python  PRO", type: "pro-badge" },
-  { text: "  \u25CF DFA Engines (22)   Tree-sitter bounded proof  PRO", type: "pro-badge" },
+  { text: "  \u25CF DFA Engines (22)   Tree-sitter bounded proof", type: "green-dot" },
+  { text: "  \u25CF Python SSA         Cross-module taint", type: "green-dot" },
+  { text: "  \u25CF Cloud SDK          AWS, GCP, Azure", type: "green-dot" },
+  { text: "  \u25CF SSA Taint (4)      Go, TS/JS, C#, Java  ENTERPRISE", type: "pro-badge" },
   { text: "", type: "blank", delay: 100 },
 
   // --- Scan Progress ---
@@ -73,7 +74,7 @@ const SCAN_LINES: TerminalLine[] = [
   { text: "", type: "blank", delay: 200 },
 
   // --- Scan Complete ---
-  { text: "\u2500\u2500 MetricGuard PRO \u2014 Scan Complete \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
+  { text: "\u2500\u2500 MetricGuard Enterprise \u2014 Scan Complete \u2500\u2500\u2500\u2500", type: "cyan" },
   { text: "", type: "blank", delay: 80 },
   { text: "  Files scanned      2,037", type: "info" },
   { text: "  Scan duration    353.37s", type: "info" },

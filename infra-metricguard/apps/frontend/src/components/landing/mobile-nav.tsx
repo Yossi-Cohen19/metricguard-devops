@@ -50,7 +50,7 @@ export function MobileNav() {
                   <Link href="/sign-in">Log In</Link>
                 </Button>
                 <Button asChild>
-                  <Link href="/sign-up">Get Started Free</Link>
+                  <Link href="/sign-up">Get Started</Link>
                 </Button>
               </div>
             </div>

@@ -21,13 +21,13 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const isPro = tier === "pro" || tier === "enterprise";
+  const isEnterprise = tier === "pro" || tier === "enterprise";
 
   // Post-checkout JWT staleness: when Stripe redirects back with ?billing=success,
   // the webhook may not have fired yet. Poll Clerk metadata until tier reads "pro".
   useEffect(() => {
     const billingStatus = searchParams.get("billing");
-    if (billingStatus !== "success" || isPro) return;
+    if (billingStatus !== "success" || isEnterprise) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -49,7 +49,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
               setTier(data.tier);
               setStripeCustomerId(data.stripe_customer_id);
               setConfirmingUpgrade(false);
-              toast.success("Welcome to MetricGuard PRO!");
+              toast.success("Welcome to MetricGuard Enterprise!");
               // Clean up the URL query param
               router.replace("/settings", { scroll: false });
               return;
@@ -69,7 +69,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
     return () => {
       controller.abort();
     };
-  }, [searchParams, isPro, router]);
+  }, [searchParams, isEnterprise, router]);
 
   // Show confirming state while polling for webhook completion
   if (confirmingUpgrade) {
@@ -86,7 +86,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
               Confirming your upgrade...
             </p>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              Payment received. Activating your PRO subscription now.
+              Payment received. Activating your Enterprise subscription now.
             </p>
           </div>
         </div>
@@ -118,7 +118,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
 
   const handlePortal = async () => {
     if (!stripeCustomerId) {
-      toast.error("No billing account found. Upgrade to PRO first.");
+      toast.error("No billing account found. Upgrade to Enterprise first.");
       return;
     }
     setPortalLoading(true);
@@ -162,21 +162,21 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
             <p className="font-medium">Current Plan</p>
             <div className="flex items-center gap-2">
               <p className="text-2xl font-bold text-brand-500">
-                {isPro ? "PRO" : "Free"}
+                {isEnterprise ? "Enterprise" : "Basic"}
               </p>
-              {isPro && (
+              {isEnterprise && (
                 <CheckCircle2 className="h-5 w-5 text-[hsl(var(--success))]" />
               )}
             </div>
             <p className="text-xs text-[hsl(var(--muted-foreground))]">
-              {isPro
-                ? "Unlimited scans \u00B7 DFA engines \u00B7 Economic Impact"
-                : "10 scans/month \u00B7 Basic SARIF reports"}
+              {isEnterprise
+                ? "Unlimited files \u00B7 All SSA engines \u00B7 Air-gap support"
+                : "500 files/scan \u00B7 DFA + Python SSA \u00B7 1 monthly Deep Scan"}
             </p>
           </div>
-          {!isPro && (
+          {!isEnterprise && (
             <div className="text-right">
-              <p className="text-sm text-[hsl(var(--muted-foreground))]">PRO Plan</p>
+              <p className="text-sm text-[hsl(var(--muted-foreground))]">Enterprise Plan</p>
               <p className="text-xl font-bold">
                 $999
                 <span className="text-sm font-normal text-[hsl(var(--muted-foreground))]">
@@ -184,7 +184,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
                 </span>
               </p>
               <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Unlimited scans &middot; DFA engines &middot; Economic Impact
+                Unlimited files &middot; All SSA engines &middot; Air-gap support
               </p>
             </div>
           )}
@@ -193,7 +193,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
 
       {isAdmin && (
         <div className="mt-4 flex gap-3">
-          {!isPro && (
+          {!isEnterprise && (
             <button
               onClick={handleUpgrade}
               disabled={upgrading}
@@ -204,10 +204,10 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
               ) : (
                 <ExternalLink className="h-3.5 w-3.5" />
               )}
-              {upgrading ? "Redirecting to Stripe..." : "Upgrade to PRO"}
+              {upgrading ? "Redirecting to Stripe..." : "Upgrade to Enterprise"}
             </button>
           )}
-          {isPro && stripeCustomerId && (
+          {isEnterprise && stripeCustomerId && (
             <button
               onClick={handlePortal}
               disabled={portalLoading}

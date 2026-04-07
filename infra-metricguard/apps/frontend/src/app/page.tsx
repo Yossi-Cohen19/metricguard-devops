@@ -112,30 +112,37 @@ const FEATURES = [
   },
 ];
 
-const COMMUNITY_FEATURES = [
+const BASIC_FEATURES = [
   "1,910+ Semgrep rules across 22 languages",
+  "22 DFA engines (tree-sitter backward tracing)",
+  "Python SSA cross-module taint analysis",
+  "Signal Quality Analysis (97.9% accuracy)",
   "Semantic Import Gate (96.3% FP suppression)",
   "YAML, JSON, TOML infra scanners",
-  "JSON and table output",
-  "Baseline suppression for legacy debt",
-  "FinOps cost estimates (static pricing)",
-];
-
-const PRO_EXTRAS = [
-  "22 DFA engines (tree-sitter backward tracing)",
-  "5 SSA taint engines (Go, TS, C#, Java, Python)",
-  "Go SSA deep taint analysis (98.7% recall)",
-  "TypeScript SSA (80+ sinks, async/await, ORM schema)",
-  "C# Roslyn + Java JDT inter-procedural analysis",
   "AWS / GCP / Azure cloud SDK scanners",
-  "Signal Quality Analysis (97.9% accuracy)",
   "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
   "SARIF output + GitHub Action with PR comments",
   "JUnit XML for Jenkins / GitLab / Azure DevOps",
+  "Baseline suppression for legacy debt",
+  "FinOps cost estimates (static pricing)",
   "Policy-as-Code governance",
   "CODEOWNERS integration & cost attribution",
-  "Compliance attestation (SOC 2 / ISO 27001)",
+  "500 files per scan (soft limit)",
+  "1 monthly Deep Scan (Golden Token)",
+];
+
+const ENTERPRISE_EXTRAS = [
+  "Unlimited files per scan",
+  "Go SSA deep taint analysis (98.7% recall)",
+  "TypeScript SSA (80+ sinks, async/await, ORM schema)",
+  "C# Roslyn inter-procedural analysis (99% precision)",
+  "Java JDT inter-procedural analysis (300+ sinks)",
+  "Deep Scan engines always on (no token needed)",
+  "SaaS dashboard with findings upload",
+  "Jira / Slack scan alerting",
+  "Air-gap support (30-day offline JWT)",
   "Enterprise Impact Calculator (live API)",
+  "Compliance attestation (SOC 2 / ISO 27001)",
   "Priority support & SLA",
 ];
 
@@ -197,7 +204,7 @@ export default function LandingPage() {
             </Button>
             <Button size="sm" asChild>
               <Link href="/sign-up">
-                Get Started Free
+                Get Started
                 <ArrowRight className="ml-1 h-3.5 w-3.5" />
               </Link>
             </Button>
@@ -234,7 +241,7 @@ export default function LandingPage() {
           <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
             <Button size="lg" asChild>
               <Link href="/sign-up">
-                Get Started Free
+                Get Started
                 <ArrowRight className="ml-1 h-4 w-4" />
               </Link>
             </Button>
@@ -465,53 +472,45 @@ export default function LandingPage() {
             <div className="mb-12 text-center">
               <h2 className="text-3xl font-bold md:text-4xl">Simple, Transparent Pricing</h2>
               <p className="mt-3 text-[hsl(var(--muted-foreground))]">
-                Start free. Upgrade when you need enterprise precision.
+                Every feature included in both tiers. Upgrade for unlimited files and always-on Deep Scan.
               </p>
             </div>
           </ScrollReveal>
 
           <div className="grid gap-8 md:grid-cols-2">
-            {/* Community */}
+            {/* Basic */}
             <ScrollReveal>
               <Card className="glass h-full">
                 <CardHeader>
-                  <CardTitle className="text-xl">Community</CardTitle>
+                  <CardTitle className="text-xl">Basic</CardTitle>
                   <div className="mt-2">
-                    <span className="text-4xl font-bold">$0</span>
-                    <span className="text-[hsl(var(--muted-foreground))]"> / forever</span>
+                    <span className="text-4xl font-bold">$99</span>
+                    <span className="text-[hsl(var(--muted-foreground))]"> / month</span>
                   </div>
                   <CardDescription className="mt-2">
-                    Open source. Full Semgrep coverage. Perfect for getting started.
+                    Full precision scanning with DFA engines, Python SSA, and Signal Quality. 93%+ precision out of the box.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <ul className="space-y-2.5">
-                    {COMMUNITY_FEATURES.map((f) => (
+                    {BASIC_FEATURES.map((f) => (
                       <li key={f} className="flex items-start gap-2 text-sm">
                         <Check className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--success))]" />
                         <span className="text-[hsl(var(--muted-foreground))]">{f}</span>
                       </li>
                     ))}
                   </ul>
-                  <div className="mt-6">
-                    <code className="block rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-[hsl(var(--muted-foreground))]">
-                      pip install metricguard
-                    </code>
-                  </div>
-                  <Button variant="outline" size="lg" className="mt-4 w-full" asChild>
-                    <a
-                      href="https://pypi.org/project/metricguard/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                    >
-                      Install Free
-                    </a>
+                  <Button variant="outline" size="lg" className="mt-6 w-full" asChild>
+                    <Link href="/sign-up">
+                      Start Basic Trial
+                      <ChevronRight className="ml-1 h-4 w-4" />
+                    </Link>
                   </Button>
                 </CardContent>
               </Card>
             </ScrollReveal>
 
-            {/* PRO */}
+            {/* Enterprise */}
             <ScrollReveal delay={0.1}>
               <Card className="relative h-full border-[hsl(var(--primary))]/50 glow-md">
                 <div className="absolute -top-3 right-6">
@@ -520,21 +519,21 @@ export default function LandingPage() {
                   </Badge>
                 </div>
                 <CardHeader>
-                  <CardTitle className="text-xl">PRO</CardTitle>
+                  <CardTitle className="text-xl">Enterprise</CardTitle>
                   <div className="mt-2">
                     <span className="text-4xl font-bold">$999</span>
                     <span className="text-[hsl(var(--muted-foreground))]"> / month</span>
                   </div>
                   <CardDescription className="mt-2">
-                    22 DFA + 5 SSA engines, Signal Quality, Cloud SDK scanners. Enterprise precision that pays for itself.
+                    Unlimited files. 5 SSA taint engines always on. Air-gap compatible. Enterprise precision that pays for itself.
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
                   <p className="mb-3 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                    Everything in Community, plus:
+                    Everything in Basic, plus:
                   </p>
                   <ul className="space-y-2.5">
-                    {PRO_EXTRAS.map((f) => (
+                    {ENTERPRISE_EXTRAS.map((f) => (
                       <li key={f} className="flex items-start gap-2 text-sm">
                         <Check className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--primary))]" />
                         <span className="text-[hsl(var(--foreground))]">{f}</span>
@@ -543,7 +542,7 @@ export default function LandingPage() {
                   </ul>
                   <Button size="lg" className="mt-6 w-full" asChild>
                     <Link href="/sign-up">
-                      Start PRO Trial
+                      Start Enterprise Trial
                       <ChevronRight className="ml-1 h-4 w-4" />
                     </Link>
                   </Button>
@@ -593,7 +592,7 @@ export default function LandingPage() {
             <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
               <Button size="lg" asChild>
                 <Link href="/sign-up">
-                  Get Started Free
+                  Get Started
                   <ArrowRight className="ml-1 h-4 w-4" />
                 </Link>
               </Button>
