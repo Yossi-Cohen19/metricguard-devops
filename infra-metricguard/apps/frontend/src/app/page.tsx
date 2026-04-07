@@ -127,6 +127,7 @@ const BASIC_FEATURES = [
   "FinOps cost estimates (static pricing)",
   "Policy-as-Code governance",
   "CODEOWNERS integration & cost attribution",
+  "Compliance attestation (SOC 2 / ISO 27001)",
   "500 files per scan (soft limit)",
   "1 monthly Deep Scan (Golden Token)",
 ];
@@ -134,7 +135,7 @@ const BASIC_FEATURES = [
 const ENTERPRISE_EXTRAS = [
   "Unlimited files per scan",
   "Go SSA deep taint analysis (98.7% recall)",
-  "TypeScript SSA (80+ sinks, async/await, ORM schema)",
+  "TypeScript SSA (74 sinks, async/await, ORM schema)",
   "C# Roslyn inter-procedural analysis (99% precision)",
   "Java JDT inter-procedural analysis (300+ sinks)",
   "Deep Scan engines always on (no token needed)",
@@ -142,7 +143,6 @@ const ENTERPRISE_EXTRAS = [
   "Jira / Slack scan alerting",
   "Air-gap support (30-day offline JWT)",
   "Enterprise Impact Calculator (live API)",
-  "Compliance attestation (SOC 2 / ISO 27001)",
   "Priority support & SLA",
 ];
 
