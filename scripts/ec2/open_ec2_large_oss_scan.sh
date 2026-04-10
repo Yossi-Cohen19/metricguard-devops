@@ -18,44 +18,43 @@ SCAN_TIMEOUT=7200              # 2 hours per repo (large repos need time)
 DISK_SIZE=300                  # 300GB — large repos need more disk
 
 # ──────────────────────────────────────────────────────────────────
-# Large repos: >2,000 scannable files OR >500s scan time in R13
-# R16 LPT-balanced: 24 heaviest repos across 8 shards (~45min each)
+# Large repos: top 24 by R18 scan time
+# LPT-balanced from R18 actual timings (248 repos, wordpress removed)
 # 1000 vCPU spot budget: 512 (large) + 384 (medium) = 896
-# LPT-balanced from R17 actual timings
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── L1: 2 repos, ~53min ──
-  "https://github.com/grafana/grafana.git"
-  "https://github.com/microsoft/vscode.git"
-  # ── L2: 3 repos, ~61min ──
-  "https://github.com/DataDog/datadog-agent.git"
-  "https://github.com/dotnet/roslyn.git"
-  "https://github.com/supabase/supabase.git"
-  # ── L3: 3 repos, ~57min ──
-  "https://github.com/vercel/next.js.git"
-  "https://github.com/apache/hadoop.git"
-  "https://github.com/llvm/llvm-project.git"
-  # ── L4: 3 repos, ~53min ──
-  "https://github.com/apache/flink.git"
+  # ── L1: 3 repos, ~56min ──
   "https://github.com/pulumi/pulumi.git"
-  "https://github.com/JetBrains/kotlin.git"
-  # ── L5: 4 repos, ~62min ──
-  "https://github.com/dotnet/runtime.git"
-  "https://github.com/swc-project/swc.git"
-  "https://github.com/keycloak/keycloak.git"
-  "https://github.com/trinodb/trino.git"
-  # ── L6: 3 repos, ~53min ──
-  "https://github.com/kubernetes-sigs/kustomize.git"
-  "https://github.com/mongodb/mongo.git"
-  "https://github.com/hashicorp/boundary.git"
-  # ── L7: 3 repos, ~53min ──
-  "https://github.com/elastic/elasticsearch.git"
-  "https://github.com/gradle/gradle.git"
-  "https://github.com/gitlabhq/gitlabhq.git"
-  # ── L8: 3 repos, ~53min ──
+  "https://github.com/microsoft/vscode.git"
+  "https://github.com/getsentry/sentry.git"
+  # ── L2: 3 repos, ~56min ──
+  "https://github.com/vercel/next.js.git"
+  "https://github.com/dotnet/roslyn.git"
+  "https://github.com/grafana/grafana.git"
+  # ── L3: 3 repos, ~57min ──
+  "https://github.com/DataDog/datadog-agent.git"
   "https://github.com/cockroachdb/cockroach.git"
+  "https://github.com/hashicorp/terraform-provider-aws.git"
+  # ── L4: 3 repos, ~51min ──
+  "https://github.com/dotnet/runtime.git"
+  "https://github.com/apache/hadoop.git"
+  "https://github.com/kubernetes/kubernetes.git"
+  # ── L5: 3 repos, ~52min ──
+  "https://github.com/apache/flink.git"
+  "https://github.com/swc-project/swc.git"
+  "https://github.com/JetBrains/kotlin.git"
+  # ── L6: 3 repos, ~49min ──
+  "https://github.com/elastic/elasticsearch.git"
   "https://github.com/mui/material-ui.git"
   "https://github.com/dotnet/aspnetcore.git"
+  # ── L7: 3 repos, ~49min ──
+  "https://github.com/kubernetes-sigs/kustomize.git"
+  "https://github.com/gitlabhq/gitlabhq.git"
+  "https://github.com/keycloak/keycloak.git"
+  # ── L8: 3 repos, ~48min ──
+  "https://github.com/gradle/gradle.git"
+  "https://github.com/mongodb/mongo.git"
+  "https://github.com/mattermost/mattermost.git"
 )
 
 TOTAL_REPOS=${#REPOS[@]}
@@ -167,9 +166,21 @@ echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 echo "Arch: \$(uname -m)"
 
-# Install deps (AL2023 ARM64)
-dnf install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+# Install deps (AL2023 ARM64) — golang removed, installed manually below
+dnf install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+yum install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+
+# R20: Install Go 1.26.1 manually (AL2023 ships 1.25.8 which is too old for
+# kubernetes, grafana, etcd, argo-cd, consul, external-secrets, pomerium, terragrunt).
+GO_VERSION="1.26.1"
+ARCH=\$(uname -m)
+if [ "\$ARCH" = "aarch64" ]; then GO_ARCH="arm64"; else GO_ARCH="amd64"; fi
+curl -sSL "https://go.dev/dl/go\${GO_VERSION}.linux-\${GO_ARCH}.tar.gz" -o /tmp/go.tar.gz
+rm -rf /usr/local/go && tar -C /usr/local -xzf /tmp/go.tar.gz
+ln -sf /usr/local/go/bin/go /usr/local/bin/go
+ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+rm -f /tmp/go.tar.gz
+echo "Go version: \$(go version)"
 
 # Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
@@ -220,6 +231,16 @@ cd /opt/MetricGuard
 
 export FORCE_COLOR=1
 export MG_FORCE_ENTERPRISE=1
+# R23: Disable Semgrep telemetry/metrics — prevents network-related hangs on EC2
+export SEMGREP_SEND_METRICS=off
+
+# R23: Verify Semgrep is installed and rules exist
+echo "=== Semgrep check: \$(semgrep --version 2>/dev/null || echo 'NOT INSTALLED') ==="
+echo "=== Rule files: \$(ls /opt/MetricGuard/metricguard/rules/*.yml 2>/dev/null | wc -l) YAML rules ==="
+# Quick smoke test: run semgrep on a small file to verify it works
+echo 'func test() { fmt.Sprintf("test") }' > /tmp/test_semgrep.go
+semgrep --config /opt/MetricGuard/metricguard/rules/go_metrics.yml --json --quiet /tmp/test_semgrep.go 2>&1 | python3 -c "import json,sys; d=json.load(sys.stdin); print(f'Semgrep smoke test: {len(d.get(\"results\",[]))} results')" 2>/dev/null || echo "WARN: Semgrep smoke test FAILED"
+rm -f /tmp/test_semgrep.go
 
 echo "=== Engine ready: \$(metricguard --version) ==="
 
@@ -248,7 +269,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting LARGE shard L${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} bash scripts/oss_scan_simple.sh ${WORKERS}"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache GONOSUMCHECK=* GONOSUMDB=* PATH=/usr/local/go/bin:\$PATH && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} bash scripts/oss_scan_simple.sh ${WORKERS}"
 SCAN_EXIT=\$?
 echo "=== Scan exit code: \${SCAN_EXIT} ==="
 
@@ -367,45 +388,15 @@ TMUX_SCRIPT="#!/bin/bash
 tmux kill-session -t mg-large 2>/dev/null
 tmux new-session -d -s mg-large 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[0]} \"sudo tail -f /var/log/metricguard-shard-L1.log\"'"
 
-# Build a grid layout: split into columns first, then rows
-# For 4 shards: 2x2 grid. For 6: 3x2. For others: vertical splits.
-if [ $NUM_SHARDS -ge 2 ]; then
+# Add each shard as a split, re-tiling after each to ensure space for the next
+for i in $(seq 1 $((NUM_SHARDS - 1))); do
+  SHARD_NUM=$((i + 1))
   TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux split-window -h 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[1]} \"sudo tail -f /var/log/metricguard-shard-L2.log\"'"
-fi
-if [ $NUM_SHARDS -ge 3 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 0
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[2]} \"sudo tail -f /var/log/metricguard-shard-L3.log\"'"
-fi
-if [ $NUM_SHARDS -ge 4 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 1
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[3]} \"sudo tail -f /var/log/metricguard-shard-L4.log\"'"
-fi
-if [ $NUM_SHARDS -ge 5 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 0
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[4]} \"sudo tail -f /var/log/metricguard-shard-L5.log\"'"
-fi
-if [ $NUM_SHARDS -ge 6 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 3
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[5]} \"sudo tail -f /var/log/metricguard-shard-L6.log\"'"
-fi
-if [ $NUM_SHARDS -ge 7 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 2
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[6]} \"sudo tail -f /var/log/metricguard-shard-L7.log\"'"
-fi
-if [ $NUM_SHARDS -ge 8 ]; then
-  TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-pane -t 5
-tmux split-window -v 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[7]} \"sudo tail -f /var/log/metricguard-shard-L8.log\"'"
-fi
+tmux split-window -t mg-large 'ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-L${SHARD_NUM}.log\"'
+tmux select-layout -t mg-large tiled"
+done
 
 TMUX_SCRIPT="${TMUX_SCRIPT}
-tmux select-layout tiled
 tmux attach-session -t mg-large"
 
 # Write to a runnable script
