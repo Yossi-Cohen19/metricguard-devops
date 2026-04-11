@@ -24,7 +24,6 @@ DISK_SIZE=300                  # 300GB — 28 repos per shard need more disk
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
   # ── M1: 28 repos, ~51min ──
-  "https://github.com/supabase/supabase.git"
   "https://github.com/apache/maven.git"
   "https://github.com/ory/kratos.git"
   "https://github.com/AvaloniaUI/Avalonia.git"
@@ -53,7 +52,6 @@ REPOS=(
   "https://github.com/nim-lang/Nim.git"
   "https://github.com/openssl/openssl.git"
   # ── M2: 29 repos, ~51min ──
-  "https://github.com/angular/angular.git"
   "https://github.com/rapid7/metasploit-framework.git"
   "https://github.com/pulumi/pulumi.git"
   "https://github.com/golang/go.git"
@@ -83,7 +81,6 @@ REPOS=(
   "https://github.com/bats-core/bats-core.git"
   "https://github.com/nvm-sh/nvm.git"
   # ── M3: 29 repos, ~51min ──
-  "https://github.com/tensorflow/tensorflow.git"
   "https://github.com/apache/spark.git"
   "https://github.com/hashicorp/vault.git"
   "https://github.com/freebsd/freebsd-src.git"
@@ -113,7 +110,6 @@ REPOS=(
   "https://github.com/curl/curl.git"
   "https://github.com/docker-library/official-images.git"
   # ── M4: 29 repos, ~51min ──
-  "https://github.com/trinodb/trino.git"
   "https://github.com/cockroachdb/cockroach.git"
   "https://github.com/nodejs/node.git"
   "https://github.com/apache/superset.git"
@@ -143,7 +139,6 @@ REPOS=(
   "https://github.com/ohmyzsh/ohmyzsh.git"
   "https://github.com/apache/guacamole-server.git"
   # ── M5: 28 repos, ~51min ──
-  "https://github.com/dart-lang/sdk.git"
   "https://github.com/discourse/discourse.git"
   "https://github.com/bitwarden/server.git"
   "https://github.com/provectus/kafka-ui.git"

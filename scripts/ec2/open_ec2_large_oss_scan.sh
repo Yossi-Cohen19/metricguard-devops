@@ -10,7 +10,7 @@ INSTANCE_TYPE="c7g.16xlarge"   # 64 vCPU, 128GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=8                   # 8 × 64 = 512 vCPU (spot)
+NUM_SHARDS=8                   # 8 shards for 24 repos (3 per shard, LPT-balanced)
 WORKERS=60                     # 64 cores, 60 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-round24}"
@@ -26,30 +26,35 @@ REPOS=(
   # ── L1: 2 repos, ~44min — next.js (32m), keycloak (12m) ──
   "https://github.com/vercel/next.js.git"
   "https://github.com/keycloak/keycloak.git"
-  # ── L2: 2 repos, ~36min — runtime (24m), gitlabhq (12m) ──
+  # ── L2: 3 repos, ~45min — runtime (24m), aspnetcore (12m), tensorflow (9m) ──
   "https://github.com/dotnet/runtime.git"
-  "https://github.com/gitlabhq/gitlabhq.git"
-  # ── L3: 2 repos, ~36min — flink (24m), aspnetcore (12m) ──
-  "https://github.com/apache/flink.git"
   "https://github.com/dotnet/aspnetcore.git"
-  # ── L4: 2 repos, ~34min — elasticsearch (21m), vscode (14m) ──
+  "https://github.com/tensorflow/tensorflow.git"
+  # ── L3: 3 repos, ~45min — flink (24m), gitlabhq (12m), trino (9m) ──
+  "https://github.com/apache/flink.git"
+  "https://github.com/gitlabhq/gitlabhq.git"
+  "https://github.com/trinodb/trino.git"
+  # ── L4: 3 repos, ~44min — elasticsearch (21m), vscode (14m), angular (9m) ──
   "https://github.com/elastic/elasticsearch.git"
   "https://github.com/microsoft/vscode.git"
-  # ── L5: 3 repos, ~42min — gradle (18m), roslyn (14m), datadog-agent (10m) ──
+  "https://github.com/angular/angular.git"
+  # ── L5: 3 repos, ~43min — gradle (18m), kubernetes (16m), supabase (9m) ──
   "https://github.com/gradle/gradle.git"
-  "https://github.com/dotnet/roslyn.git"
-  "https://github.com/DataDog/datadog-agent.git"
-  # ── L6: 2 repos, ~33min — mongo (18m), kubernetes (16m) ──
-  "https://github.com/mongodb/mongo.git"
   "https://github.com/kubernetes/kubernetes.git"
-  # ── L7: 3 repos, ~44min — material-ui (16m), hadoop (16m), kotlin (12m) ──
-  "https://github.com/mui/material-ui.git"
-  "https://github.com/apache/hadoop.git"
+  "https://github.com/supabase/supabase.git"
+  # ── L6: 3 repos, ~44min — mongo (18m), roslyn (14m), kotlin (12m) ──
+  "https://github.com/mongodb/mongo.git"
+  "https://github.com/dotnet/roslyn.git"
   "https://github.com/JetBrains/kotlin.git"
-  # ── L8: 3 repos, ~43min — swc (16m), grafana (16m), sentry (11m) ──
-  "https://github.com/swc-project/swc.git"
+  # ── L7: 3 repos, ~43min — material-ui (16m), grafana (16m), sentry (11m) ──
+  "https://github.com/mui/material-ui.git"
   "https://github.com/grafana/grafana.git"
   "https://github.com/getsentry/sentry.git"
+  # ── L8: 4 repos, ~50min — swc (16m), hadoop (16m), datadog-agent (10m), sdk (9m) ──
+  "https://github.com/swc-project/swc.git"
+  "https://github.com/apache/hadoop.git"
+  "https://github.com/DataDog/datadog-agent.git"
+  "https://github.com/dart-lang/sdk.git"
 )
 
 TOTAL_REPOS=${#REPOS[@]}
