@@ -353,6 +353,12 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
   fi
   SHARD_COUNT=$(( END_IDX - START_IDX ))
 
+  # Skip empty shards (more shards than repos)
+  if [ $SHARD_COUNT -le 0 ]; then
+    echo "Shard M${SHARD}: SKIPPED (no repos)"
+    continue
+  fi
+
   SHARD_REPO_LIST=""
   for i in $(seq $START_IDX $((END_IDX - 1))); do
     SHARD_REPO_LIST="${SHARD_REPO_LIST}  \"${REPOS[$i]}\""$'\n'
