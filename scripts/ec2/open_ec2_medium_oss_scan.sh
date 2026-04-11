@@ -13,7 +13,7 @@ REGION="us-east-1"
 NUM_SHARDS=8                   # 8 × 48 = 384 vCPU (spot)
 WORKERS=45                     # 48 cores, 45 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-round16}"
+ROUND="${1:-round24}"
 SCAN_TIMEOUT=3600              # 1 hour per repo (plenty for medium repos)
 DISK_SIZE=300                  # 300GB — 28 repos per shard need more disk
 
@@ -29,12 +29,10 @@ REPOS=(
   "https://github.com/crossplane/crossplane.git"
   "https://github.com/milvus-io/milvus.git"
   "https://github.com/microsoft/TypeScript.git"
-  "https://github.com/pulumi/pulumi.git"
   "https://github.com/tiangolo/fastapi.git"
   "https://github.com/open-telemetry/opentelemetry-java.git"
   "https://github.com/godotengine/godot.git"
   "https://github.com/preactjs/preact.git"
-  "https://github.com/mui/material-ui.git"
   "https://github.com/provectus/kafka-ui.git"
   "https://github.com/denoland/deno.git"
   "https://github.com/haiku/haiku.git"
@@ -69,7 +67,6 @@ REPOS=(
   "https://github.com/jellyfin/jellyfin.git"
   "https://github.com/hashicorp/vault.git"
   "https://github.com/eslint/eslint.git"
-  "https://github.com/DataDog/datadog-agent.git"
   "https://github.com/ReactiveX/RxSwift.git"
   "https://github.com/strapi/strapi.git"
   "https://github.com/sbt/sbt.git"
@@ -101,7 +98,6 @@ REPOS=(
   "https://github.com/jqlang/jq.git"
   # ── M3 ──
   "https://github.com/facebook/react-native.git"
-  "https://github.com/kubernetes-sigs/kustomize.git"
   "https://github.com/apache/maven.git"
   "https://github.com/bitwarden/server.git"
   "https://github.com/spring-projects/spring-framework.git"
@@ -182,7 +178,6 @@ REPOS=(
   "https://github.com/discourse/discourse.git"
   "https://github.com/jenkinsci/job-dsl-plugin.git"
   "https://github.com/cilium/cilium.git"
-  "https://github.com/hashicorp/boundary.git"
   "https://github.com/microsoft/playwright.git"
   "https://github.com/aws/aws-cli.git"
   "https://github.com/spring-projects/spring-boot.git"
@@ -223,7 +218,6 @@ REPOS=(
   "https://github.com/ory/kratos.git"
   "https://github.com/apple/swift.git"
   "https://github.com/nestjs/nest.git"
-  "https://github.com/llvm/llvm-project.git"
   "https://github.com/Kong/kong.git"
   "https://github.com/microsoft/garnet.git"
   "https://github.com/square/retrofit.git"
@@ -253,6 +247,13 @@ REPOS=(
   "https://github.com/dbt-labs/dbt-core.git"
   "https://github.com/curl/curl.git"
   "https://github.com/pallets/flask.git"
+  # Previously in large script, moved here (not heavy enough for dedicated large shard)
+  "https://github.com/symfony/symfony.git"
+  "https://github.com/kubernetes/kubernetes.git"
+  "https://github.com/tensorflow/tensorflow.git"
+  "https://github.com/hashicorp/terraform-provider-aws.git"
+  "https://github.com/getsentry/sentry.git"
+  "https://github.com/angular/angular.git"
 )
 
 TOTAL_REPOS=${#REPOS[@]}
@@ -365,8 +366,14 @@ echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 echo "Arch: \$(uname -m)"
 
 # Install deps (AL2023 ARM64)
-dnf install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+dnf install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+yum install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+
+# Install Go 1.26.1 (AL2023 ships 1.25.x which can't scan repos requiring >=1.25.9)
+curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
+ln -sf /usr/local/go/bin/go /usr/local/bin/go
+ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+echo "Go version: \$(go version)"
 
 # Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
@@ -529,7 +536,7 @@ for i in $(seq 0 $((NUM_SHARDS - 1))); do
     --output text 2>/dev/null || echo "pending")
   echo ""
   echo "  Shard M${SHARD}: ${IID} — ${PUBLIC_IP}"
-  echo "    SSH: ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
+  echo "    SSH: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
   echo "    Log: sudo tail -f /var/log/metricguard-shard-M${SHARD}.log"
 done
 
@@ -547,7 +554,7 @@ echo ""
 echo "Tail live logs:"
 for i in $(seq 0 $((NUM_SHARDS - 1))); do
   SHARD=$((i + 1))
-  echo "  Shard M${SHARD}: ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-M${SHARD}.log\""
+  echo "  Shard M${SHARD}: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-M${SHARD}.log\""
 done
 
 echo ""

@@ -13,7 +13,7 @@ REGION="us-east-1"
 NUM_SHARDS=8                   # 8 × 64 = 512 vCPU (spot)
 WORKERS=60                     # 64 cores, 60 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-round16}"
+ROUND="${1:-round24}"
 SCAN_TIMEOUT=7200              # 2 hours per repo (large repos need time)
 DISK_SIZE=300                  # 300GB — large repos need more disk
 
@@ -168,8 +168,14 @@ echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 echo "Arch: \$(uname -m)"
 
 # Install deps (AL2023 ARM64)
-dnf install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git golang jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+dnf install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+yum install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+
+# Install Go 1.26.1 (AL2023 ships 1.25.x which can't scan repos requiring >=1.25.9)
+curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
+ln -sf /usr/local/go/bin/go /usr/local/bin/go
+ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
+echo "Go version: \$(go version)"
 
 # Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
@@ -331,7 +337,7 @@ for i in $(seq 0 $((NUM_SHARDS - 1))); do
     --output text 2>/dev/null || echo "pending")
   echo ""
   echo "  Shard L${SHARD}: ${IID} — ${PUBLIC_IP}"
-  echo "    SSH: ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
+  echo "    SSH: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
   echo "    Log: sudo tail -f /var/log/metricguard-shard-L${SHARD}.log"
 done
 
@@ -349,7 +355,7 @@ echo ""
 echo "Tail live logs:"
 for i in $(seq 0 $((NUM_SHARDS - 1))); do
   SHARD=$((i + 1))
-  echo "  Shard L${SHARD}: ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-L${SHARD}.log\""
+  echo "  Shard L${SHARD}: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-L${SHARD}.log\""
 done
 
 echo ""
