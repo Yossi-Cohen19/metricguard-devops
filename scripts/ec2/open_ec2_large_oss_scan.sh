@@ -18,44 +18,38 @@ SCAN_TIMEOUT=7200              # 2 hours per repo (large repos need time)
 DISK_SIZE=300                  # 300GB — large repos need more disk
 
 # ──────────────────────────────────────────────────────────────────
-# Large repos: >2,000 scannable files OR >500s scan time in R13
-# R16 LPT-balanced: 24 heaviest repos across 8 shards (~45min each)
-# 1000 vCPU spot budget: 512 (large) + 384 (medium) = 896
-# LPT-balanced from R17 actual timings
+# Large repos: >10 min scan time in R25
+# R26 LPT-balanced: 19 heaviest repos across 8 shards (~33-44min each)
+# IMPORTANT: Every repo here must NOT appear in open_ec2_medium_oss_scan.sh
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── L1: 2 repos, ~53min ──
-  "https://github.com/grafana/grafana.git"
-  "https://github.com/microsoft/vscode.git"
-  # ── L2: 3 repos, ~61min ──
-  "https://github.com/DataDog/datadog-agent.git"
-  "https://github.com/dotnet/roslyn.git"
-  "https://github.com/supabase/supabase.git"
-  # ── L3: 3 repos, ~57min ──
+  # ── L1: 2 repos, ~44min — next.js (32m), keycloak (12m) ──
   "https://github.com/vercel/next.js.git"
-  "https://github.com/apache/hadoop.git"
-  "https://github.com/llvm/llvm-project.git"
-  # ── L4: 3 repos, ~53min ──
-  "https://github.com/apache/flink.git"
-  "https://github.com/pulumi/pulumi.git"
-  "https://github.com/JetBrains/kotlin.git"
-  # ── L5: 4 repos, ~62min ──
-  "https://github.com/dotnet/runtime.git"
-  "https://github.com/swc-project/swc.git"
   "https://github.com/keycloak/keycloak.git"
-  "https://github.com/trinodb/trino.git"
-  # ── L6: 3 repos, ~53min ──
-  "https://github.com/kubernetes-sigs/kustomize.git"
-  "https://github.com/mongodb/mongo.git"
-  "https://github.com/hashicorp/boundary.git"
-  # ── L7: 3 repos, ~53min ──
-  "https://github.com/elastic/elasticsearch.git"
-  "https://github.com/gradle/gradle.git"
+  # ── L2: 2 repos, ~36min — runtime (24m), gitlabhq (12m) ──
+  "https://github.com/dotnet/runtime.git"
   "https://github.com/gitlabhq/gitlabhq.git"
-  # ── L8: 3 repos, ~53min ──
-  "https://github.com/cockroachdb/cockroach.git"
-  "https://github.com/mui/material-ui.git"
+  # ── L3: 2 repos, ~36min — flink (24m), aspnetcore (12m) ──
+  "https://github.com/apache/flink.git"
   "https://github.com/dotnet/aspnetcore.git"
+  # ── L4: 2 repos, ~34min — elasticsearch (21m), vscode (14m) ──
+  "https://github.com/elastic/elasticsearch.git"
+  "https://github.com/microsoft/vscode.git"
+  # ── L5: 3 repos, ~42min — gradle (18m), roslyn (14m), datadog-agent (10m) ──
+  "https://github.com/gradle/gradle.git"
+  "https://github.com/dotnet/roslyn.git"
+  "https://github.com/DataDog/datadog-agent.git"
+  # ── L6: 2 repos, ~33min — mongo (18m), kubernetes (16m) ──
+  "https://github.com/mongodb/mongo.git"
+  "https://github.com/kubernetes/kubernetes.git"
+  # ── L7: 3 repos, ~44min — material-ui (16m), hadoop (16m), kotlin (12m) ──
+  "https://github.com/mui/material-ui.git"
+  "https://github.com/apache/hadoop.git"
+  "https://github.com/JetBrains/kotlin.git"
+  # ── L8: 3 repos, ~43min — swc (16m), grafana (16m), sentry (11m) ──
+  "https://github.com/swc-project/swc.git"
+  "https://github.com/grafana/grafana.git"
+  "https://github.com/getsentry/sentry.git"
 )
 
 TOTAL_REPOS=${#REPOS[@]}
