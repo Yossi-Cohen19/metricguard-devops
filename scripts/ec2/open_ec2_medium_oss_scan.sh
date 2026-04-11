@@ -384,6 +384,10 @@ REGION="us-east-1"
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && echo "ERROR: No GitHub token" && exit 1
 
+# Configure git to use token for ALL GitHub HTTPS requests (go mod download, etc.)
+git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+export GONOSUMCHECK=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
+
 cd /opt
 git clone --depth 1 "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
 cd MetricGuard
