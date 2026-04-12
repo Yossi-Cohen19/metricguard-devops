@@ -26,17 +26,17 @@ REPOS=(
   # ── L1: 2 repos, ~44min — next.js (32m), keycloak (12m) ──
   "https://github.com/vercel/next.js.git"
   "https://github.com/keycloak/keycloak.git"
-  # ── L2: 3 repos, ~45min — runtime (24m), aspnetcore (12m), tensorflow (9m) ──
-  "https://github.com/dotnet/runtime.git"
+  # ── L2: 3 repos, ~45min — vscode (14m), aspnetcore (12m), tensorflow (9m) ──
+  "https://github.com/microsoft/vscode.git"
   "https://github.com/dotnet/aspnetcore.git"
   "https://github.com/tensorflow/tensorflow.git"
   # ── L3: 3 repos, ~45min — flink (24m), gitlabhq (12m), trino (9m) ──
   "https://github.com/apache/flink.git"
   "https://github.com/gitlabhq/gitlabhq.git"
   "https://github.com/trinodb/trino.git"
-  # ── L4: 3 repos, ~44min — elasticsearch (21m), vscode (14m), angular (9m) ──
+  # ── L4: 3 repos, ~54min — elasticsearch (21m), runtime (24m), angular (9m) ──
   "https://github.com/elastic/elasticsearch.git"
-  "https://github.com/microsoft/vscode.git"
+  "https://github.com/dotnet/runtime.git"
   "https://github.com/angular/angular.git"
   # ── L5: 3 repos, ~43min — gradle (18m), kubernetes (16m), supabase (9m) ──
   "https://github.com/gradle/gradle.git"
