@@ -357,7 +357,9 @@ echo "  Instance: ${INSTANCE_TYPE} (48 vCPU, 96GB RAM, ARM64 Graviton3)"
 echo "  Cost: ~\$0.45/hr each (spot) = ~\$$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.45" | bc))/hr total"
 echo "================================================================"
 
-for i in $(seq 0 $((NUM_SHARDS - 1))); do
+ACTUAL_SHARDS=${#INSTANCE_IDS[@]}
+
+for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
   SHARD=$((i + 1))
   IID="${INSTANCE_IDS[$i]}"
   PUBLIC_IP=$(aws ec2 describe-instances \
@@ -373,7 +375,7 @@ done
 
 # ── Collect IPs for tmux ──────────────────────────────────────────
 declare -a SHARD_IPS
-for i in $(seq 0 $((NUM_SHARDS - 1))); do
+for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
   SHARD_IPS[$i]=$(aws ec2 describe-instances \
     --region "$REGION" \
     --instance-ids "${INSTANCE_IDS[$i]}" \
@@ -383,7 +385,7 @@ done
 
 echo ""
 echo "Tail live logs:"
-for i in $(seq 0 $((NUM_SHARDS - 1))); do
+for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
   SHARD=$((i + 1))
   echo "  Shard A${SHARD}: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-A${SHARD}.log\""
 done
