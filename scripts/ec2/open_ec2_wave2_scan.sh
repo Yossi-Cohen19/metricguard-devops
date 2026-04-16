@@ -5,7 +5,7 @@
 # Uses 20x c7g.12xlarge (48 vCPU, 96GB RAM) — ~15 repos per shard
 # Usage: bash scripts/ec2/open_ec2_wave2_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
-set -euo pipefail
+set -uo pipefail
 
 INSTANCE_TYPE="c7g.12xlarge"   # 48 vCPU, 96GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
@@ -452,6 +452,7 @@ echo ""
 # Launch shards
 # ──────────────────────────────────────────────────────────────────
 declare -a INSTANCE_IDS
+declare -a FAILED_SHARDS
 
 for SHARD in $(seq 1 $NUM_SHARDS); do
   START_IDX=$(( (SHARD - 1) * SHARD_SIZE ))
@@ -639,13 +640,24 @@ USERDATA_EOF
     --block-device-mappings "[{\"DeviceName\":\"/dev/xvda\",\"Ebs\":{\"VolumeSize\":${DISK_SIZE},\"VolumeType\":\"gp3\",\"Iops\":6000,\"Throughput\":400}}]" \
     --user-data "$USER_DATA" \
     --instance-initiated-shutdown-behavior terminate \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-wave2-W${SHARD}}]" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-wave2-W${SHARD}},{Key=Round,Value=${ROUND}}]" \
     --query 'Instances[0].InstanceId' \
-    --output text)
+    --output text 2>&1)
 
-  INSTANCE_IDS+=("$INSTANCE_ID")
-  echo "  Launched: $INSTANCE_ID"
+  if echo "$INSTANCE_ID" | grep -q "^i-"; then
+    INSTANCE_IDS+=("$INSTANCE_ID")
+    echo "  Launched: $INSTANCE_ID"
+  else
+    echo "  FAILED W${SHARD}: $INSTANCE_ID"
+    FAILED_SHARDS+=("$SHARD")
+  fi
 done
+
+if [ ${#FAILED_SHARDS[@]} -gt 0 ]; then
+  echo ""
+  echo "WARNING: ${#FAILED_SHARDS[@]} shards failed to launch: ${FAILED_SHARDS[*]}"
+  echo "Retry them individually once spot capacity frees up."
+fi
 
 echo ""
 echo "All ${NUM_SHARDS} WAVE 2 instances launched. Waiting for public IPs..."
