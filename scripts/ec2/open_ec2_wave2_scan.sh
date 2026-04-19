@@ -207,8 +207,12 @@ COLLISION_NAMES="server cli core kit"
 TOTAL_REPOS=${#REPOS[@]}
 SHARD_SIZE=$(( (TOTAL_REPOS + NUM_SHARDS - 1) / NUM_SHARDS ))
 
+GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
+GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
+
 echo "================================================================"
 echo "  MetricGuard WAVE 2 Scan Launcher"
+echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "  ${TOTAL_REPOS} new repos across ${NUM_SHARDS} shards (~${SHARD_SIZE} each)"
 echo "  Instance: ${INSTANCE_TYPE} (48 vCPU, 96GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo"
@@ -315,6 +319,7 @@ exec > /var/log/metricguard-shard-W${SHARD}.log 2>&1
 set -x
 
 echo "=== MetricGuard ${ROUND} — WAVE 2 Shard W${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
+echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 echo "Arch: \$(uname -m)"
@@ -448,11 +453,11 @@ echo "=== Reports: \${REPORT_COUNT} in \${REPORT_DIR} ==="
 if [ "\${REPORT_COUNT}" -gt 0 ]; then
   echo "=== Uploading \${REPORT_COUNT} reports to S3 ==="
   aws s3 sync \${REPORT_DIR}/ ${S3_BUCKET}/${ROUND}-wave2/shard-W${SHARD}/ --exclude "oss_round*/*" --region ${REGION}
-  echo "SHARD_W${SHARD}_COMPLETE reports=\${REPORT_COUNT}" > /tmp/shard_done
+  echo "SHARD_W${SHARD}_COMPLETE reports=\${REPORT_COUNT} commit=${GIT_COMMIT}" > /tmp/shard_done
 else
   echo "=== WARNING: No reports found! ==="
   ls -la /opt/MetricGuard/Reports/ 2>/dev/null
-  echo "SHARD_W${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT}" > /tmp/shard_done
+  echo "SHARD_W${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT} commit=${GIT_COMMIT}" > /tmp/shard_done
 fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}-wave2/shard-W${SHARD}/_DONE --region ${REGION}
 
