@@ -22,10 +22,10 @@ DISK_SIZE=400                  # 400GB — many large repos
 # Wave 2: 308 new repos (Gemini picks + Claude picks)
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # LPT-balanced for R52: W1=kibana (~90K files), W2=azure-sdk-for-net (~50K),
-  # W3-W20 balanced at ~33K files each (1.007x ratio)
+  # LPT-balanced for R53: heavy repos at positions 0/16/32 → land in W1/W2/W3 separately
+  # W1=kibana (~90K files), W2=azure-sdk-for-net (~50K), W3=aws-sdk-net (~50K)
+  # W4-W20 each ~33K files
   "https://github.com/elastic/kibana.git"
-  "https://github.com/Azure/azure-sdk-for-net.git"
   "https://github.com/apache/doris.git"
   "https://github.com/dotnet/core.git"
   "https://github.com/apache/dubbo.git"
@@ -41,6 +41,7 @@ REPOS=(
   "https://github.com/boto/boto3.git"
   "https://github.com/kedro-org/kedro.git"
   "https://github.com/magento/magento2.git"
+  "https://github.com/Azure/azure-sdk-for-net.git"
   "https://github.com/DataDog/dd-trace-py.git"
   "https://github.com/go-kit/kit.git"
   "https://github.com/zulip/zulip.git"
@@ -56,6 +57,7 @@ REPOS=(
   "https://github.com/google/cadvisor.git"
   "https://github.com/encode/django-rest-framework.git"
   "https://github.com/supabase/supavisor.git"
+  "https://github.com/aws/aws-sdk-net.git"
   "https://github.com/quarkusio/quarkus.git"
   "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"
   "https://github.com/home-assistant/core.git"
@@ -76,7 +78,6 @@ REPOS=(
   "https://github.com/posthog/posthog.git"
   "https://github.com/payloadcms/payload.git"
   "https://github.com/apache/iceberg.git"
-  "https://github.com/aws/aws-sdk-net.git"
   "https://github.com/vendure-ecommerce/vendure.git"
   "https://github.com/surrealdb/surrealdb.git"
   "https://github.com/files-community/Files.git"
