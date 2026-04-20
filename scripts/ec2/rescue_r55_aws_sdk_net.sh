@@ -10,7 +10,7 @@ ROUND="${1:-round55}"
 REGION="us-east-1"
 INSTANCE_TYPE="c8g.48xlarge"   # 192 vCPU, 384GB RAM, ARM64 Graviton4 — max spot ARM64
 KEY_NAME="metricguard-benchmark"
-SUBNET_ID="subnet-REDACTED00000001"
+SUBNET_ID="subnet-REDACTED00000002"   # us-east-1b — c8g.48xlarge has capacity here
 WORKERS=150                    # 192 vCPU → 150 workers (~4,500s est. for 162K C# files)
 SCAN_TIMEOUT=9000
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
@@ -22,7 +22,7 @@ GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 echo "================================================================"
 echo "  MetricGuard R55 Wave 2 — aws-sdk-net RESCUE"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  Instance: ${INSTANCE_TYPE} (64 vCPU) — 60 workers"
+echo "  Instance: ${INSTANCE_TYPE} (192 vCPU) — ${WORKERS} workers"
 echo "  Reason:  timed out at 90.6% with 45 workers on c7g.12xlarge"
 echo "  S3: ${S3_BUCKET}/${ROUND}-wave2/shard-R3/"
 echo "================================================================"
@@ -60,7 +60,7 @@ set -x
 
 echo "=== MetricGuard ${ROUND} — aws-sdk-net RESCUE (R3) ==="
 echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "Instance: c7g.16xlarge (64 vCPU) — ${WORKERS} workers"
+echo "Instance: ${INSTANCE_TYPE} (192 vCPU) — ${WORKERS} workers"
 echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 
