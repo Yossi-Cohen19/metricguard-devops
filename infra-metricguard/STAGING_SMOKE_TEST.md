@@ -196,18 +196,18 @@ curl -s -X POST https://api.metricguard.io/api/v1/license/validate \
 
 ## Result Summary
 
-| Test | Status |
-|------|--------|
-| Landing page renders publicly | |
-| Sign-up → Org creation flow | |
-| License key auto-generated | |
-| SARIF upload via curl | |
-| Finding appears in dashboard | |
-| FinOps cost estimate visible | |
-| Stripe checkout redirect | |
-| PRO upgrade confirmation | |
-| Error boundaries catch crashes | |
-| All dashboard pages load | |
+| Test                           | Status |
+| ------------------------------ | ------ |
+| Landing page renders publicly  |        |
+| Sign-up → Org creation flow    |        |
+| License key auto-generated     |        |
+| SARIF upload via curl          |        |
+| Finding appears in dashboard   |        |
+| FinOps cost estimate visible   |        |
+| Stripe checkout redirect       |        |
+| PRO upgrade confirmation       |        |
+| Error boundaries catch crashes |        |
+| All dashboard pages load       |        |
 
 **Tested by:** _______________
 **Date:** _______________
