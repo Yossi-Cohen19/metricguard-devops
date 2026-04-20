@@ -170,38 +170,32 @@ launch_instance() {
 }
 
 # ── Launch 4 instances ─────────────────────────────────────────────
-declare -A INSTANCES
+echo "Launching RA (tidb)..."
+UD_RA=$(make_userdata "RA" "https://github.com/pingcap/tidb.git" "tidb")
+IID_RA=$(launch_instance "RA" "$UD_RA")
+echo "$IID_RA" | grep -q "^i-" && echo "  RA launched: $IID_RA ✓" || { echo "  RA FAILED: $IID_RA"; exit 1; }
 
-for entry in \
-  "RA:https://github.com/pingcap/tidb.git:tidb" \
-  "RB:https://github.com/grafana/tempo.git:tempo" \
-  "RC:https://github.com/cortexproject/cortex.git:cortex" \
-  "RD:https://github.com/grafana/mimir.git:mimir"
-do
-  SNAME="${entry%%:*}"
-  REST="${entry#*:}"
-  URL="${REST%%:*}"
-  RNAME="${REST##*:}"
+echo "Launching RB (tempo)..."
+UD_RB=$(make_userdata "RB" "https://github.com/grafana/tempo.git" "tempo")
+IID_RB=$(launch_instance "RB" "$UD_RB")
+echo "$IID_RB" | grep -q "^i-" && echo "  RB launched: $IID_RB ✓" || { echo "  RB FAILED: $IID_RB"; exit 1; }
 
-  echo "Launching ${SNAME} (${RNAME})..."
-  UD=$(make_userdata "$SNAME" "$URL" "$RNAME")
-  IID=$(launch_instance "$SNAME" "$UD")
+echo "Launching RC (cortex)..."
+UD_RC=$(make_userdata "RC" "https://github.com/cortexproject/cortex.git" "cortex")
+IID_RC=$(launch_instance "RC" "$UD_RC")
+echo "$IID_RC" | grep -q "^i-" && echo "  RC launched: $IID_RC ✓" || { echo "  RC FAILED: $IID_RC"; exit 1; }
 
-  if echo "$IID" | grep -q "^i-"; then
-    INSTANCES[$SNAME]="$IID"
-    echo "  ${SNAME} launched: ${IID} ✓"
-  else
-    echo "  ${SNAME} FAILED: ${IID}"
-  fi
-done
+echo "Launching RD (mimir)..."
+UD_RD=$(make_userdata "RD" "https://github.com/grafana/mimir.git" "mimir")
+IID_RD=$(launch_instance "RD" "$UD_RD")
+echo "$IID_RD" | grep -q "^i-" && echo "  RD launched: $IID_RD ✓" || { echo "  RD FAILED: $IID_RD"; exit 1; }
 
 echo ""
 sleep 15
 
 echo ""
-for SNAME in RA RB RC RD; do
-  IID="${INSTANCES[$SNAME]:-}"
-  [ -z "$IID" ] && continue
+for pair in "RA:$IID_RA" "RB:$IID_RB" "RC:$IID_RC" "RD:$IID_RD"; do
+  SNAME="${pair%%:*}"; IID="${pair##*:}"
   IP=$(aws ec2 describe-instances --region "$REGION" --instance-ids "$IID" \
     --query 'Reservations[0].Instances[0].PublicIpAddress' --output text 2>/dev/null || echo "pending")
   echo "  Rescue ${SNAME}: ${IID} — ${IP}"
