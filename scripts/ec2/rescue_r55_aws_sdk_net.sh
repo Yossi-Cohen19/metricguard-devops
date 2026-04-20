@@ -8,10 +8,10 @@ set -uo pipefail
 
 ROUND="${1:-round55}"
 REGION="us-east-1"
-INSTANCE_TYPE="c7g.16xlarge"   # 64 vCPU, 128GB RAM — needed for 162K C# files
+INSTANCE_TYPE="c8g.48xlarge"   # 192 vCPU, 384GB RAM, ARM64 Graviton4 — max spot ARM64
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"
-WORKERS=100                    # Over-subscribed (64 vCPU) — semgrep workers are I/O-bound, not CPU-bound
+WORKERS=150                    # 192 vCPU → 150 workers (~4,500s est. for 162K C# files)
 SCAN_TIMEOUT=9000
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 DISK_SIZE=300
