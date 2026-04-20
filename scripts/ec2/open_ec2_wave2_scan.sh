@@ -14,7 +14,7 @@ REGION="us-east-1"
 NUM_SHARDS=20                  # 20 shards for 308 repos (~15-16 each)
 WORKERS=45                     # 48 cores, 45 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-round47}"
+ROUND="${1:-round55}"
 SCAN_TIMEOUT=6000              # 100 min per repo — kibana/azure-sdk-for-net need ~4,600s
 DISK_SIZE=400                  # 400GB — many large repos
 
