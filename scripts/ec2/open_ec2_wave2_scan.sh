@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Launch EC2 for WAVE 2 repos (174 active repos)
+# MetricGuard — Launch EC2 for WAVE 2 repos (170 active repos)
 # 25x c7g.12xlarge (48 vCPU, 96GB RAM) — 1200 vCPU total
 # LPT-balanced: azure/aws-sdk→W1/W2 (up to 9000s), backstage→W3, kibana→W4, camel→W5
 # W6-W25: ~23min each (1200-1460s). Max wall time ≈ 150min (azure/aws timeout).
@@ -23,7 +23,7 @@ DISK_SIZE=400                  # 400GB — many large repos
 # Wave 2: 308 new repos (Gemini picks + Claude picks)
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # 174 repos — LPT-balanced across 25 shards (R54 timing data)
+  # 170 repos — LPT-balanced across 25 shards (R54 timing data; spring-cloud-gateway/orleans/SpecFlow/keda removed — clone fails)
   # W1-W2: azure/aws-sdk-for-net (up to 9000s timeout each) + tiny filler
   # W3-W5: backstage(4769s), kibana(4430s), camel(3977s) + tiny filler
   # W6-W7: posthog(1886s), quarkus(1694s) ≈ 32-35min
@@ -96,7 +96,6 @@ REPOS=(
   # W9: 1462s (24min)
   "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"
   "https://github.com/k3s-io/k3s.git"
-  "https://github.com/spring-projects/spring-cloud-gateway.git"
   "https://github.com/tektoncd/pipeline.git"
   "https://github.com/cert-manager/cert-manager.git"
   "https://github.com/spiffe/spire.git"
@@ -175,7 +174,6 @@ REPOS=(
   "https://github.com/typeorm/typeorm.git"
   # W19: 1409s (23min)
   "https://github.com/apache/dubbo.git"
-  "https://github.com/microsoft/orleans.git"
   "https://github.com/highlight/highlight.git"
   "https://github.com/grafana/alloy.git"
   "https://github.com/gradio-app/gradio.git"
@@ -212,7 +210,6 @@ REPOS=(
   "https://github.com/apache/rocketmq.git"
   "https://github.com/sveltejs/kit.git"
   "https://github.com/freeCodeCamp/freeCodeCamp.git"
-  "https://github.com/SpecFlowOSS/SpecFlow.git"
   # W24: 1413s (23min)
   "https://github.com/bitwarden/clients.git"
   "https://github.com/thingsboard/thingsboard.git"
@@ -227,7 +224,6 @@ REPOS=(
   "https://github.com/vercel/turborepo.git"
   "https://github.com/weaviate/weaviate.git"
   "https://github.com/AppMetrics/AppMetrics.git"
-  "https://github.com/keda-io/keda.git"
 )
 
 # Basenames that appear more than once and need org-prefix to avoid collisions
