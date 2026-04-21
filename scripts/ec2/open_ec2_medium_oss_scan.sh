@@ -564,7 +564,7 @@ echo ""
 echo "Tail live logs:"
 for i in $(seq 0 $((NUM_SHARDS - 1))); do
   SHARD=$((i + 1))
-  echo "  Shard M${SHARD}: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-M${SHARD}.log\""
+  echo "  Shard M${SHARD}: ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -o ServerAliveCountMax=10 -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-M${SHARD}.log\""
 done
 
 echo ""
