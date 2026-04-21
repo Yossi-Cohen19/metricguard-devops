@@ -1,18 +1,18 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Launch EC2 for LARGE repos (23 repos)
+# MetricGuard — Launch EC2 for LARGE repos (22 repos)
 # Combined from active-findings + wave2 large repos
 # Uses c7g.16xlarge (64 vCPU, 128GB RAM) — extra headroom for massive codebases
 # LPT-balanced shards (times estimated on 64 vCPU):
-#   L1: azure-sdk-for-net (~6750s) + spring-boot + maui        ≈ 8625s (bottleneck)
-#   L2: backstage (~3577s) + aspnetcore + posthog               ≈ 6477s
-#   L3: kibana (~3323s) + flink + cassandra                     ≈ 5573s
-#   L4: camel (~2983s) + spring-framework + quarkus             ≈ 5254s
-#   L5: kubernetes (~3000s) + kafka + grafana                   ≈ 5625s
-#   L6: dotnet/runtime (~2625s) + elasticsearch + hadoop        ≈ 6375s
-#   L7: vscode (~2250s) + tensorflow + ray                      ≈ 6375s
-#   L8: gitlabhq (~1875s) + cockroach (~1500s)                 ≈ 3375s  (2 repos, last shard)
-# Max wall time ≈ 145min (L1, azure-sdk-for-net dominates)
+#   L1: backstage (~3577s) + aspnetcore + spring-boot           ≈ 5827s
+#   L2: kibana (~3323s) + flink + cassandra                     ≈ 5573s
+#   L3: kubernetes (~3000s) + kafka + grafana                   ≈ 5625s
+#   L4: camel (~2983s) + spring-framework + quarkus             ≈ 5379s
+#   L5: dotnet/runtime (~2625s) + elasticsearch + maui          ≈ 5625s
+#   L6: vscode (~2250s) + tensorflow + posthog                  ≈ 5915s (bottleneck)
+#   L7: ray (~1875s) + gitlabhq + cockroach                     ≈ 5250s
+#   L8: hadoop (~1875s)                                         ≈ 1875s  (1 repo, last shard)
+# Max wall time ≈ 99min (L6, vscode+tensorflow+posthog)
 # Usage: bash scripts/ec2/open_ec2_large_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
@@ -33,37 +33,36 @@ DISK_SIZE=500                  # 500GB — azure-sdk + vscode + runtime are mass
 # Each group of 3 repos forms one shard (8 shards × 3 repos ≈ 24, last shard ≈ 2)
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # L1: ~8625s on 64vCPU — azure-sdk-for-net dominates, padded with smallest large repos
-  "https://github.com/Azure/azure-sdk-for-net.git"           # ~6750s on 64vCPU
-  "https://github.com/spring-projects/spring-boot.git"       # ~750s
-  "https://github.com/dotnet/maui.git"                       # ~1125s
-  # L2: ~6477s — backstage (heaviest after azure) + two medium repos
+  # L1: ~5827s on 64vCPU — backstage dominates, padded with aspnetcore + spring-boot
   "https://github.com/backstage/backstage.git"               # ~3577s
   "https://github.com/dotnet/aspnetcore.git"                 # ~1500s
-  "https://github.com/posthog/posthog.git"                   # ~1415s (wave2 W6)
-  # L3: ~5573s — kibana (4th heaviest) + two medium repos
+  "https://github.com/spring-projects/spring-boot.git"       # ~750s
+  # L2: ~5573s — kibana + flink + cassandra
   "https://github.com/elastic/kibana.git"                    # ~3323s
   "https://github.com/apache/flink.git"                      # ~1125s
   "https://github.com/apache/cassandra.git"                  # ~1125s
-  # L4: ~5254s — camel (5th heaviest) + spring-framework + quarkus
-  "https://github.com/apache/camel.git"                      # ~2983s
-  "https://github.com/spring-projects/spring-framework.git"  # ~1125s
-  "https://github.com/quarkusio/quarkus.git"                 # ~1271s (wave2 W7)
-  # L5: ~5625s — kubernetes + kafka + grafana
+  # L3: ~5625s — kubernetes + kafka + grafana
   "https://github.com/kubernetes/kubernetes.git"             # ~3000s
   "https://github.com/apache/kafka.git"                      # ~1125s
   "https://github.com/grafana/grafana.git"                   # ~1500s
-  # L6: ~6375s — runtime + elasticsearch + hadoop (3 repos, SHARD_SIZE=3)
+  # L4: ~5379s — camel + spring-framework + quarkus
+  "https://github.com/apache/camel.git"                      # ~2983s
+  "https://github.com/spring-projects/spring-framework.git"  # ~1125s
+  "https://github.com/quarkusio/quarkus.git"                 # ~1271s (wave2 W7)
+  # L5: ~5625s — runtime + elasticsearch + maui
   "https://github.com/dotnet/runtime.git"                    # ~2625s
   "https://github.com/elastic/elasticsearch.git"             # ~1875s
-  "https://github.com/apache/hadoop.git"                     # ~1875s
-  # L7: ~6375s — vscode + tensorflow + ray
+  "https://github.com/dotnet/maui.git"                       # ~1125s
+  # L6: ~5915s — vscode + tensorflow + posthog (bottleneck)
   "https://github.com/microsoft/vscode.git"                  # ~2250s
   "https://github.com/tensorflow/tensorflow.git"             # ~2250s
+  "https://github.com/posthog/posthog.git"                   # ~1415s (wave2 W6)
+  # L7: ~5250s — ray + gitlabhq + cockroach
   "https://github.com/ray-project/ray.git"                   # ~1875s
-  # L8: ~3375s — gitlabhq + cockroach (2 repos, last shard)
   "https://github.com/gitlabhq/gitlabhq.git"                 # ~1875s
   "https://github.com/cockroachdb/cockroach.git"             # ~1500s
+  # L8: ~1875s — hadoop (1 repo, last shard)
+  "https://github.com/apache/hadoop.git"                     # ~1875s
 )
 
 # Basenames that appear more than once and need org-prefix to avoid collisions
@@ -82,7 +81,7 @@ echo "  ${TOTAL_REPOS} large repos across ${NUM_SHARDS} shards (~${SHARD_SIZE} e
 echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}-large/"
-echo "  Est. wall time: ~145min (azure-sdk-for-net bottleneck)"
+echo "  Est. wall time: ~99min (L6 bottleneck: vscode+tensorflow+posthog)"
 echo "================================================================"
 echo ""
 
