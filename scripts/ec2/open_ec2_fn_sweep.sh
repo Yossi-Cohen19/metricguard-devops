@@ -21,7 +21,7 @@ REGION="us-east-1"
 NUM_SHARDS=20                  # 20 shards for 234 repos (~12 each)
 WORKERS=45                     # 48 cores, 45 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-round57_fn}"
+ROUND="${1:-${MG_SCAN_ROUND:-round63}}"
 SCAN_TIMEOUT=3600              # 1 hour per repo
 DISK_SIZE=400                  # 400GB
 
