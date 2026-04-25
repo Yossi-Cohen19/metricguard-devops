@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -35,6 +36,8 @@ export default function CreditsPage() {
       const data = await resp.json();
       if (data.url) {
         window.location.href = data.url;
+      } else {
+        toast.error((data as { error?: string }).error ?? "Purchase failed. Please try again.");
       }
     } finally {
       setLoading(false);
