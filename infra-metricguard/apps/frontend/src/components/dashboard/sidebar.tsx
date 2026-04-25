@@ -7,6 +7,7 @@ import { usePathname } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   FileSearch,
   LayoutDashboard,
   Settings,
@@ -53,6 +54,7 @@ const navSections = [
   {
     title: "System",
     items: [
+      { href: "/credits", label: "Credits", icon: CreditCard },
       { href: "/settings", label: "Settings", icon: Settings },
     ],
   },
