@@ -81,6 +81,7 @@ func main() {
 	licenseH := handler.NewLicenseHandler(pool, log)
 	sarifH := handler.NewSARIFHandler(pool, log, notifier)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts)
+	creditsH := handler.NewCreditsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
@@ -144,6 +145,12 @@ func main() {
 			// Free + PRO: billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
 			r.Post("/billing/portal", billingH.CreatePortal)
+			r.Post("/billing/credits/checkout", billingH.CreateCreditCheckout)
+
+			// Credits wallet
+			r.Get("/credits/balance", creditsH.Balance)
+			r.Post("/credits/reserve", creditsH.Reserve)
+			r.Post("/credits/complete", creditsH.Complete)
 
 			// Free + PRO: basic findings access
 			r.Get("/findings", findingsH.List)
@@ -195,6 +202,20 @@ func main() {
 		}
 	}()
 
+	// Background: expire stale scan reservations every 15 minutes
+	go func() {
+		ticker := time.NewTicker(15 * time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				expireReservations(context.Background(), pool, log)
+			case <-done:
+				return
+			}
+		}
+	}()
+
 	<-done
 	log.Info("shutting down...")
 
@@ -206,6 +227,51 @@ func main() {
 	}
 
 	log.Info("server stopped")
+}
+
+// expireReservations releases held credits for scan_reservations that never completed.
+// Run on a 15-minute ticker. Safe to call concurrently.
+func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	rows, err := pool.Query(ctx,
+		`UPDATE scan_reservations
+		 SET status = 'expired'
+		 WHERE status = 'pending' AND expires_at < NOW()
+		 RETURNING org_id`,
+	)
+	if err != nil {
+		log.Error("failed to expire reservations", "error", err)
+		return
+	}
+	defer rows.Close()
+
+	// Count expired per org
+	counts := map[string]int{}
+	for rows.Next() {
+		var orgID string
+		if err := rows.Scan(&orgID); err == nil {
+			counts[orgID]++
+		}
+	}
+	if len(counts) == 0 {
+		return
+	}
+
+	for orgID, n := range counts {
+		_, err := pool.Exec(ctx,
+			`UPDATE licenses
+			 SET reserved_credits = GREATEST(0, reserved_credits - $1)
+			 WHERE org_id = $2`,
+			n, orgID,
+		)
+		if err != nil {
+			log.Error("failed to release reserved credits", "error", err, "org_id", orgID)
+		}
+	}
+
+	log.Info("expired stale reservations", "orgs_affected", len(counts))
 }
 
 // runMigrations reads SQL files from /migrations/ (baked into the Docker image)
