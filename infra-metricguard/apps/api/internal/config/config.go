@@ -22,6 +22,13 @@ type Config struct {
 	StripePriceID       string
 	StripePortalEnabled bool
 
+	// Credit bundle price IDs (one-time payments, set up in Stripe Dashboard)
+	StripeCreditPrice1  string // 1  credit  = $25
+	StripeCreditPrice5  string // 5  credits = $100
+	StripeCreditPrice10 string // 10 credits = $200
+	StripeCreditPrice25 string // 25 credits = $400
+	StripeCreditPrice50 string // 50 credits = $800
+
 	// Integrations
 	JiraBaseURL  string
 	JiraEmail    string
@@ -53,6 +60,12 @@ func Load() (*Config, error) {
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripePriceID:       os.Getenv("STRIPE_PRO_PRICE_ID"),
 		StripePortalEnabled: os.Getenv("STRIPE_PORTAL_ENABLED") == "true",
+
+		StripeCreditPrice1:  os.Getenv("STRIPE_CREDIT_PRICE_1"),
+		StripeCreditPrice5:  os.Getenv("STRIPE_CREDIT_PRICE_5"),
+		StripeCreditPrice10: os.Getenv("STRIPE_CREDIT_PRICE_10"),
+		StripeCreditPrice25: os.Getenv("STRIPE_CREDIT_PRICE_25"),
+		StripeCreditPrice50: os.Getenv("STRIPE_CREDIT_PRICE_50"),
 
 		JiraBaseURL: os.Getenv("JIRA_BASE_URL"),
 		JiraEmail:   os.Getenv("JIRA_EMAIL"),
@@ -91,3 +104,25 @@ func envOrDefault(key, fallback string) string {
 	}
 	return fallback
 }
+
+// CreditBundlePriceID returns the Stripe price ID for a bundle size.
+// Returns "" if the bundle size is invalid or the price ID is not configured.
+func (c *Config) CreditBundlePriceID(bundle int) string {
+	switch bundle {
+	case 1:
+		return c.StripeCreditPrice1
+	case 5:
+		return c.StripeCreditPrice5
+	case 10:
+		return c.StripeCreditPrice10
+	case 25:
+		return c.StripeCreditPrice25
+	case 50:
+		return c.StripeCreditPrice50
+	default:
+		return ""
+	}
+}
+
+// ValidCreditBundles lists all supported bundle sizes.
+var ValidCreditBundles = []int{1, 5, 10, 25, 50}

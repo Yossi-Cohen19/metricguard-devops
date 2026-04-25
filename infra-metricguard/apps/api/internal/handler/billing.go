@@ -92,6 +92,57 @@ func (h *BillingHandler) CreatePortal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"url": s.URL})
 }
 
+// CreateCreditCheckout creates a Stripe Checkout session for a credit bundle purchase.
+// POST /api/v1/billing/credits/checkout
+// Body: {"bundle": 10}
+func (h *BillingHandler) CreateCreditCheckout(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	var req struct {
+		Bundle int `json:"bundle"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+
+	priceID := h.cfg.CreditBundlePriceID(req.Bundle)
+	if priceID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("invalid bundle size %d; valid: 1, 5, 10, 25, 50", req.Bundle),
+		})
+		return
+	}
+
+	params := &stripe.CheckoutSessionParams{
+		Mode: stripe.String(string(stripe.CheckoutSessionModePayment)),
+		LineItems: []*stripe.CheckoutSessionLineItemParams{
+			{
+				Price:    stripe.String(priceID),
+				Quantity: stripe.Int64(1),
+			},
+		},
+		SuccessURL: stripe.String(fmt.Sprintf("%s/credits?purchase=success", h.cfg.FrontendURL)),
+		CancelURL:  stripe.String(fmt.Sprintf("%s/credits?purchase=cancelled", h.cfg.FrontendURL)),
+	}
+	params.AddMetadata("org_id", orgID)
+	params.AddMetadata("purchase_type", "credits")
+	params.AddMetadata("bundle", fmt.Sprintf("%d", req.Bundle))
+
+	s, err := checkoutsession.New(params)
+	if err != nil {
+		h.log.Error("stripe credit checkout creation failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create checkout session"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"url": s.URL})
+}
+
 // Webhook handles Stripe webhook events.
 // POST /api/v1/webhooks/stripe
 func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
@@ -135,6 +186,76 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) {
 		return
 	}
 
+	// Route by purchase type
+	if cs.Metadata["purchase_type"] == "credits" {
+		h.handleCreditPurchase(orgID, cs)
+		return
+	}
+
+	// Existing subscription upgrade flow
+	h.handleSubscriptionUpgrade(orgID, cs)
+}
+
+func (h *BillingHandler) handleCreditPurchase(orgID string, cs stripe.CheckoutSession) {
+	bundleStr := cs.Metadata["bundle"]
+	var bundle int
+	if _, err := fmt.Sscanf(bundleStr, "%d", &bundle); err != nil || bundle <= 0 {
+		h.log.Error("invalid bundle in credit purchase metadata", "bundle", bundleStr, "org_id", orgID)
+		return
+	}
+
+	// Idempotency: skip if this checkout session was already processed
+	var existingID string
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	err := h.db.QueryRow(ctx,
+		`SELECT id FROM credit_purchases WHERE stripe_checkout_session = $1`,
+		cs.ID,
+	).Scan(&existingID)
+	if err == nil {
+		h.log.Info("credit purchase already processed, skipping", "session", cs.ID)
+		return
+	}
+
+	// Add credits to wallet and log the purchase in a transaction
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("failed to begin tx for credit purchase", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	_, err = tx.Exec(ctx,
+		`UPDATE licenses SET credits = credits + $1 WHERE org_id = $2`,
+		bundle, orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to add credits to wallet", "error", err, "org_id", orgID)
+		return
+	}
+
+	amountCents := int(cs.AmountTotal)
+	_, err = tx.Exec(ctx,
+		`INSERT INTO credit_purchases (org_id, credits, amount_cents, stripe_checkout_session)
+		 VALUES ($1, $2, $3, $4)`,
+		orgID, bundle, amountCents, cs.ID,
+	)
+	if err != nil {
+		h.log.Error("failed to log credit purchase", "error", err)
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("failed to commit credit purchase", "error", err)
+		return
+	}
+
+	h.log.Info("credits added", "org_id", orgID, "bundle", bundle, "amount_cents", amountCents)
+}
+
+// handleSubscriptionUpgrade is the original handleCheckoutCompleted logic, renamed.
+func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.CheckoutSession) {
 	customerID := ""
 	if cs.Customer != nil {
 		customerID = cs.Customer.ID
