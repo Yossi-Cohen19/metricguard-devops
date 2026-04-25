@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-const API_BASE = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
+const API_URL = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -18,11 +18,17 @@ export async function GET() {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const resp = await fetch(`${API_BASE}/api/v1/credits/balance`, {
+  const resp = await fetch(`${API_URL}/api/v1/credits/balance`, {
     headers: { "X-License-Key": licenseKey },
     cache: "no-store",
   });
 
-  const data = await resp.json();
+  let data: unknown;
+  const contentType = resp.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    data = await resp.json();
+  } else {
+    data = { error: await resp.text() };
+  }
   return NextResponse.json(data, { status: resp.status });
 }
