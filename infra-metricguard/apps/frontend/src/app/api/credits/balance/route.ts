@@ -1,0 +1,28 @@
+import { NextResponse } from "next/server";
+
+const API_BASE = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
+
+async function getLicenseKey(): Promise<string | null> {
+  try {
+    const { getOrgLicenseKey } = await import("@/lib/api");
+    return await getOrgLicenseKey();
+  } catch (err) {
+    console.warn("[credits/balance] Failed to get org license key:", err);
+    return null;
+  }
+}
+
+export async function GET() {
+  const licenseKey = await getLicenseKey();
+  if (!licenseKey) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const resp = await fetch(`${API_BASE}/api/v1/credits/balance`, {
+    headers: { "X-License-Key": licenseKey },
+    cache: "no-store",
+  });
+
+  const data = await resp.json();
+  return NextResponse.json(data, { status: resp.status });
+}
