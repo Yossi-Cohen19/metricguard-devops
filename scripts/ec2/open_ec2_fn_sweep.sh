@@ -26,259 +26,254 @@ SCAN_TIMEOUT=3600              # 1 hour per repo
 DISK_SIZE=400                  # 400GB
 
 # ──────────────────────────────────────────────────────────────────
-# 234 repos: 164 existing (from open_ec2_small_scan.sh) + 70 new
-# Sharding: sequential split, ~12 repos per shard
-# New repos are appended at the end (S15-S20)
+# 195 repos: LPT-balanced across 20 shards (by R62 finding count)
+# Max shard: 2458 findings | Min shard: 2374 findings | Ratio: 1.04x
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── EXISTING 164 repos (from open_ec2_small_scan.sh) ─────────────
-
-  # S1 (existing heaviest)
-  "https://github.com/apache/airflow.git"
-  "https://github.com/getsentry/sentry.git"
-  "https://github.com/vllm-project/vllm.git"
-  "https://github.com/prometheus/client_golang.git"
-  "https://github.com/phoenixframework/phoenix_live_view.git"
-  "https://github.com/wagtail/wagtail.git"
-  "https://github.com/caddyserver/caddy.git"
-  "https://github.com/DataDog/dd-trace-py.git"
-  "https://github.com/dragonflyoss/Dragonfly2.git"
-
-  # S2
-  "https://github.com/vercel/next.js.git"
-  "https://github.com/apache/pulsar.git"
-  "https://github.com/mattermost/mattermost.git"
-  "https://github.com/supabase/supavisor.git"
-  "https://github.com/distribution/distribution.git"
-  "https://github.com/App-vNext/Polly.git"
-  "https://github.com/prometheus-net/prometheus-net.git"
-  "https://github.com/argoproj/argo-events.git"
-  "https://github.com/frappe/frappe.git"
-  "https://github.com/grafana/tempo.git"
-  "https://github.com/metallb/metallb.git"
-
-  # S3
-  "https://github.com/DataDog/datadog-agent.git"
-  "https://github.com/keycloak/keycloak.git"
-  "https://github.com/milvus-io/milvus.git"
-  "https://github.com/reactor/reactor-core.git"
-  "https://github.com/rook/rook.git"
-  "https://github.com/envoyproxy/ratelimit.git"
-  "https://github.com/great-expectations/great_expectations.git"
-  "https://github.com/hashicorp/serf.git"
-  "https://github.com/dashbitco/broadway.git"
-
-  # S4
-  "https://github.com/cilium/cilium.git"
-  "https://github.com/rancher/rancher.git"
-  "https://github.com/istio/istio.git"
-  "https://github.com/apache/shardingsphere.git"
-  "https://github.com/influxdata/telegraf.git"
-  "https://github.com/PrefectHQ/prefect.git"
-  "https://github.com/cloudnative-pg/cloudnative-pg.git"
-  "https://github.com/open-telemetry/opentelemetry-dotnet.git"
-  "https://github.com/DataDog/integrations-core.git"
-  "https://github.com/minio/mc.git"
-  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"
-  "https://github.com/k3s-io/k3s.git"
-
-  # S5
-  "https://github.com/supabase/supabase.git"
-  "https://github.com/TryGhost/Ghost.git"
-  "https://github.com/cert-manager/cert-manager.git"
-  "https://github.com/spiffe/spire.git"
-  "https://github.com/wildfly/wildfly.git"
-  "https://github.com/neondatabase/neon.git"
-  "https://github.com/aptos-labs/aptos-core.git"
-  "https://github.com/grafana/loki.git"
-  "https://github.com/electric-sql/electric.git"
-  "https://github.com/feast-dev/feast.git"
-  "https://github.com/cortexproject/cortex.git"
-
-  # S6
-  "https://github.com/grafana/k6.git"
-  "https://github.com/hashicorp/vault.git"
-  "https://github.com/hashicorp/nomad.git"
-  "https://github.com/medusajs/medusa.git"
-  "https://github.com/line/armeria.git"
-  "https://github.com/microsoft/semantic-kernel.git"
-  "https://github.com/mlflow/mlflow.git"
-  "https://github.com/dropwizard/dropwizard.git"
-  "https://github.com/volcano-sh/volcano.git"
-  "https://github.com/zulip/zulip.git"
-  "https://github.com/appsmithorg/appsmith.git"
-  "https://github.com/dagster-io/dagster.git"
-
-  # S7
-  "https://github.com/hashicorp/consul.git"
-  "https://github.com/apache/samza.git"
-  "https://github.com/linkerd/linkerd2.git"
-  "https://github.com/paritytech/polkadot-sdk.git"
-  "https://github.com/getsentry/sentry-javascript.git"
-  "https://github.com/micrometer-metrics/micrometer.git"
-  "https://github.com/home-assistant/core.git"
-  "https://github.com/openrewrite/rewrite.git"
-  "https://github.com/siderolabs/talos.git"
-  "https://github.com/argoproj/argo-workflows.git"
-  "https://github.com/Azure/azure-functions-host.git"
-  "https://github.com/SeldonIO/seldon-core.git"
-
-  # S8
-  "https://github.com/argoproj/argo-cd.git"
-  "https://github.com/etcd-io/etcd.git"
-  "https://github.com/prometheus/prometheus.git"
-  "https://github.com/projectcalico/calico.git"
-  "https://github.com/grpc/grpc-java.git"
-  "https://github.com/alibaba/nacos.git"
-  "https://github.com/prestodb/presto.git"
-  "https://github.com/gitea/gitea.git"
-  "https://github.com/Netflix/zuul.git"
-  "https://github.com/vectordotdev/vector.git"
-  "https://github.com/apache/beam.git"
-
-  # S9
-  "https://github.com/crossplane/crossplane.git"
-  "https://github.com/containerd/containerd.git"
-  "https://github.com/goharbor/harbor.git"
-  "https://github.com/kata-containers/kata-containers.git"
-  "https://github.com/jaegertracing/jaeger.git"
-  "https://github.com/NuGet/NuGetGallery.git"
-  "https://github.com/zeromicro/go-zero.git"
+  # S1 (1 repo, 2458 findings)
   "https://github.com/apache/doris.git"
-  "https://github.com/Odoo/odoo.git"
-  "https://github.com/thanos-io/thanos.git"
-  "https://github.com/Budibase/budibase.git"
-  "https://github.com/cilium/tetragon.git"
 
-  # S10
-  "https://github.com/traefik/traefik.git"
-  "https://github.com/external-secrets/external-secrets.git"
+  # S2 (5 repos)
+  "https://github.com/facebook/rocksdb.git"
+  "https://github.com/zeromicro/go-zero.git"
+  "https://github.com/rancher/rancher.git"
   "https://github.com/ansible/awx.git"
-  "https://github.com/Quartznet/quartznet.git"
-  "https://github.com/dotnet/aspire.git"
-  "https://github.com/apache/ozone.git"
-  "https://github.com/dapr/dapr.git"
-  "https://github.com/open-telemetry/opentelemetry-collector.git"
-  "https://github.com/hoppscotch/hoppscotch.git"
-  "https://github.com/apache/dubbo.git"
-  "https://github.com/highlight/highlight.git"
-  "https://github.com/grafana/alloy.git"
+  "https://github.com/surrealdb/surrealdb.git"
 
-  # S11
-  "https://github.com/argoproj/argo-rollouts.git"
-  "https://github.com/hashicorp/boundary.git"
-  "https://github.com/resilience4j/resilience4j.git"
-  "https://github.com/Unleash/unleash.git"
-  "https://github.com/apache/iceberg.git"
-  "https://github.com/pingcap/tidb.git"
-  "https://github.com/angular/angular-cli.git"
-  "https://github.com/newrelic/node-newrelic.git"
-  "https://github.com/OpenFeign/feign.git"
-  "https://github.com/RocketChat/Rocket.Chat.git"
-  "https://github.com/payloadcms/payload.git"
-  "https://github.com/mage-ai/mage-ai.git"
-
-  # S12
-  "https://github.com/pomerium/pomerium.git"
-  "https://github.com/dexidp/dex.git"
-  "https://github.com/MaterializeInc/materialize.git"
-  "https://github.com/influxdata/kapacitor.git"
-  "https://github.com/open-policy-agent/opa.git"
-  "https://github.com/apache/pinot.git"
-  "https://github.com/risingwavelabs/risingwave.git"
-  "https://github.com/apache/nifi.git"
-  "https://github.com/vitessio/vitess.git"
-  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"
-  "https://github.com/loft-sh/vcluster.git"
-  "https://github.com/SonarSource/sonarqube.git"
-
-  # S13
-  "https://github.com/minio/minio.git"
-  "https://github.com/meilisearch/meilisearch.git"
-  "https://github.com/apache/hive.git"
-  "https://github.com/apache/solr.git"
-  "https://github.com/apache/rocketmq.git"
-  "https://github.com/freeCodeCamp/freeCodeCamp.git"
-  "https://github.com/bitwarden/clients.git"
-  "https://github.com/thingsboard/thingsboard.git"
-  "https://github.com/n8n-io/n8n.git"
-  "https://github.com/redwoodjs/redwood.git"
+  # S3 (8 repos)
+  "https://github.com/milvus-io/milvus.git"
+  "https://github.com/istio/istio.git"
   "https://github.com/m3db/m3.git"
-  "https://github.com/grafana/mimir.git"
+  "https://github.com/mastodon/mastodon.git"
+  "https://github.com/apache/dubbo.git"
+  "https://github.com/traefik/traefik.git"
+  "https://github.com/cert-manager/cert-manager.git"
+  "https://github.com/cri-o/cri-o.git"
 
-  # S14
-  "https://github.com/coredns/coredns.git"
+  # S4 (9 repos)
+  "https://github.com/akka/akka.git"
+  "https://github.com/Kong/kong.git"
+  "https://github.com/alibaba/nacos.git"
+  "https://github.com/SonarSource/sonarqube.git"
+  "https://github.com/frappe/frappe.git"
+  "https://github.com/spiffe/spire.git"
+  "https://github.com/argoproj/argo-events.git"
+  "https://github.com/influxdata/kapacitor.git"
+  "https://github.com/symfony/symfony.git"
+
+  # S5 (10 repos)
+  "https://github.com/Odoo/odoo.git"
+  "https://github.com/grafana/loki.git"
+  "https://github.com/pulumi/pulumi.git"
+  "https://github.com/apache/pulsar.git"
+  "https://github.com/volcano-sh/volcano.git"
+  "https://github.com/apache/solr.git"
+  "https://github.com/external-secrets/external-secrets.git"
+  "https://github.com/reactor/reactor-core.git"
+  "https://github.com/loft-sh/vcluster.git"
+  "https://github.com/kedro-org/kedro.git"
+
+  # S6 (10 repos)
+  "https://github.com/apache/spark.git"
+  "https://github.com/TryGhost/Ghost.git"
+  "https://github.com/keda-io/keda.git"
+  "https://github.com/apache/airflow.git"
+  "https://github.com/openrewrite/rewrite.git"
+  "https://github.com/resilience4j/resilience4j.git"
+  "https://github.com/apache/samza.git"
+  "https://github.com/wagtail/wagtail.git"
+  "https://github.com/OpenFeign/feign.git"
+  "https://github.com/apache/groovy.git"
+
+  # S7 (10 repos)
+  "https://github.com/vercel/next.js.git"
+  "https://github.com/PrefectHQ/prefect.git"
+  "https://github.com/apache/pinot.git"
+  "https://github.com/magento/magento2.git"
+  "https://github.com/dragonflyoss/Dragonfly2.git"
+  "https://github.com/minio/minio.git"
+  "https://github.com/phoenixframework/phoenix.git"
+  "https://github.com/matomo-org/matomo.git"
+  "https://github.com/containerd/containerd.git"
+  "https://github.com/apache/calcite.git"
+
+  # S8 (10 repos)
+  "https://github.com/n8n-io/n8n.git"
+  "https://github.com/DataDog/dd-trace-py.git"
+  "https://github.com/feast-dev/feast.git"
+  "https://github.com/provectus/kafka-ui.git"
+  "https://github.com/falcosecurity/falco.git"
+  "https://github.com/line/armeria.git"
+  "https://github.com/goharbor/harbor.git"
+  "https://github.com/open-policy-agent/opa.git"
+  "https://github.com/grpc/grpc-java.git"
+  "https://github.com/alibaba/spring-cloud-alibaba.git"
+
+  # S9 (10 repos)
+  "https://github.com/grafana/mimir.git"
+  "https://github.com/micrometer-metrics/micrometer.git"
+  "https://github.com/open-telemetry/opentelemetry-dotnet.git"
   "https://github.com/syncthing/syncthing.git"
+  "https://github.com/trinodb/trino.git"
+  "https://github.com/apache/ozone.git"
+  "https://github.com/gradle/gradle.git"
+  "https://github.com/newrelic/node-newrelic.git"
+  "https://github.com/rook/rook.git"
+  "https://github.com/meilisearch/meilisearch.git"
+
+  # S10 (11 repos)
+  "https://github.com/getsentry/sentry.git"
+  "https://github.com/hashicorp/nomad.git"
+  "https://github.com/cloudnative-pg/cloudnative-pg.git"
+  "https://github.com/apache/nifi.git"
+  "https://github.com/zulip/zulip.git"
+  "https://github.com/projectcalico/calico.git"
+  "https://github.com/linkerd/linkerd2.git"
+  "https://github.com/kata-containers/kata-containers.git"
+  "https://github.com/argoproj/argo-rollouts.git"
+  "https://github.com/dapr/dapr.git"
+  "https://github.com/rails/rails.git"
+
+  # S11 (11 repos)
+  "https://github.com/cortexproject/cortex.git"
+  "https://github.com/hashicorp/consul.git"
+  "https://github.com/envoyproxy/ratelimit.git"
+  "https://github.com/mage-ai/mage-ai.git"
   "https://github.com/tikv/tikv.git"
+  "https://github.com/hoppscotch/hoppscotch.git"
+  "https://github.com/mlflow/mlflow.git"
+  "https://github.com/minio/mc.git"
+  "https://github.com/open-telemetry/opentelemetry-java.git"
+  "https://github.com/crossplane/crossplane.git"
+  "https://github.com/debezium/debezium.git"
+
+  # S12 (11 repos)
   "https://github.com/EventStore/EventStore.git"
+  "https://github.com/thanos-io/thanos.git"
+  "https://github.com/prometheus-net/prometheus-net.git"
+  "https://github.com/angular/angular-cli.git"
+  "https://github.com/risingwavelabs/risingwave.git"
+  "https://github.com/shopware/shopware.git"
+  "https://github.com/dagster-io/dagster.git"
+  "https://github.com/Unleash/unleash.git"
+  "https://github.com/home-assistant/core.git"
+  "https://github.com/apache/shardingsphere.git"
+  "https://github.com/helm/helm.git"
+
+  # S13 (11 repos)
+  "https://github.com/medusajs/medusa.git"
+  "https://github.com/vectordotdev/vector.git"
+  "https://github.com/mattermost/mattermost.git"
+  "https://github.com/apache/iceberg.git"
+  "https://github.com/grafana/alloy.git"
+  "https://github.com/phoenixframework/phoenix_live_view.git"
+  "https://github.com/distribution/distribution.git"
+  "https://github.com/hibernate/hibernate-orm.git"
+  "https://github.com/twitter/finagle.git"
+  "https://github.com/great-expectations/great_expectations.git"
+  "https://github.com/apache/rocketmq.git"
+
+  # S14 (11 repos)
+  "https://github.com/discourse/discourse.git"
+  "https://github.com/cilium/cilium.git"
+  "https://github.com/DataDog/datadog-agent.git"
+  "https://github.com/RocketChat/Rocket.Chat.git"
+  "https://github.com/MaterializeInc/materialize.git"
+  "https://github.com/hashicorp/boundary.git"
+  "https://github.com/metallb/metallb.git"
+  "https://github.com/argoproj/argo-workflows.git"
+  "https://github.com/open-telemetry/opentelemetry-collector.git"
+  "https://github.com/hashicorp/serf.git"
+  "https://github.com/freeCodeCamp/freeCodeCamp.git"
+
+  # S15 (12 repos)
   "https://github.com/weaviate/weaviate.git"
+  "https://github.com/NuGet/NuGetGallery.git"
+  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"
+  "https://github.com/highlight/highlight.git"
+  "https://github.com/dotnet/aspire.git"
+  "https://github.com/neondatabase/neon.git"
+  "https://github.com/etcd-io/etcd.git"
+  "https://github.com/SeldonIO/seldon-core.git"
+  "https://github.com/caddyserver/caddy.git"
+  "https://github.com/App-vNext/Polly.git"
+  "https://github.com/dexidp/dex.git"
+  "https://github.com/kubeedge/kubeedge.git"
+
+  # S16 (11 repos)
+  "https://github.com/grafana/tempo.git"
+  "https://github.com/elixir-ecto/ecto_sql.git"
+  "https://github.com/apache/beam.git"
+  "https://github.com/gitea/gitea.git"
+  "https://github.com/supabase/supabase.git"
+  "https://github.com/vitessio/vitess.git"
+  "https://github.com/influxdata/telegraf.git"
+  "https://github.com/spring-projects/spring-security.git"
+  "https://github.com/camunda/camunda-bpm-platform.git"
+  "https://github.com/dropwizard/dropwizard.git"
+  "https://github.com/open-telemetry/opentelemetry-go.git"
+
+  # S17 (11 repos)
+  "https://github.com/electric-sql/electric.git"
+  "https://github.com/Budibase/budibase.git"
+  "https://github.com/prometheus/client_golang.git"
+  "https://github.com/hashicorp/vault.git"
+  "https://github.com/eclipse/jetty.project.git"
+  "https://github.com/argoproj/argo-cd.git"
+  "https://github.com/hashicorp/terraform.git"
+  "https://github.com/jaegertracing/jaeger.git"
+  "https://github.com/grafana/k6.git"
+  "https://github.com/dashbitco/broadway.git"
   "https://github.com/AppMetrics/AppMetrics.git"
 
-  # ── NEW 70 repos (not in active scan, high TP probability) ────────
+  # S18 (11 repos)
+  "https://github.com/appsmithorg/appsmith.git"
+  "https://github.com/thingsboard/thingsboard.git"
+  "https://github.com/keycloak/keycloak.git"
+  "https://github.com/Quartznet/quartznet.git"
+  "https://github.com/microsoft/semantic-kernel.git"
+  "https://github.com/prometheus/prometheus.git"
+  "https://github.com/apache/hive.git"
+  "https://github.com/coredns/coredns.git"
+  "https://github.com/vllm-project/vllm.git"
+  "https://github.com/k3s-io/k3s.git"
+  "https://github.com/containers/podman.git"
 
-  # S14 continued / S15: Go — infra/metrics-heavy
-  "https://github.com/keda-io/keda.git"              # event-driven autoscaling, custom metrics
+  # S19 (11 repos)
+  "https://github.com/aptos-labs/aptos-core.git"
+  "https://github.com/pingcap/tidb.git"
+  "https://github.com/DataDog/integrations-core.git"
+  "https://github.com/Azure/azure-functions-host.git"
+  "https://github.com/firefly-iii/firefly-iii.git"
+  "https://github.com/payloadcms/payload.git"
+  "https://github.com/playframework/playframework.git"
+  "https://github.com/supabase/supavisor.git"
+  "https://github.com/wildfly/wildfly.git"
+  "https://github.com/siderolabs/talos.git"
+  "https://github.com/questdb/questdb.git"
 
-  # S15: Go continued
-  "https://github.com/helm/helm.git"                 # Kubernetes package manager
-  "https://github.com/hashicorp/terraform.git"       # IaC, provider metrics
-  "https://github.com/pulumi/pulumi.git"             # IaC + Go/TS metrics
-  "https://github.com/containers/podman.git"         # container runtime
-  "https://github.com/cri-o/cri-o.git"              # container runtime interface
-  "https://github.com/open-telemetry/opentelemetry-go.git"   # OTel Go SDK examples
-
-  # S16: Java/Scala — metrics-heavy frameworks
-  "https://github.com/apache/spark.git"              # distributed compute, Spark metrics
-  "https://github.com/trinodb/trino.git"             # distributed SQL, JMX metrics
-  "https://github.com/akka/akka.git"                 # actor framework, Akka metrics
-  "https://github.com/twitter/finagle.git"           # microservice, Finagle stats
-  "https://github.com/spring-projects/spring-security.git"  # auth, Spring metrics
-  "https://github.com/questdb/questdb.git"           # time-series DB, metrics
-  "https://github.com/playframework/playframework.git" # Scala/Java web, Play metrics
-  "https://github.com/open-telemetry/opentelemetry-java.git"  # OTel Java SDK
-  "https://github.com/gradle/gradle.git"             # build tool, Gradle metrics
-  "https://github.com/provectus/kafka-ui.git"        # Kafka UI, Java metrics
-
-  "https://github.com/camunda/camunda-bpm-platform.git"  # BPM, Camunda metrics
-
-  # S17: Java continued + TypeScript/JavaScript
-  "https://github.com/alibaba/spring-cloud-alibaba.git"  # Spring Cloud, metrics
-  "https://github.com/debezium/debezium.git"         # CDC, Debezium metrics
-  "https://github.com/eclipse/jetty.project.git"    # HTTP server, Jetty metrics
-  "https://github.com/hibernate/hibernate-orm.git"  # ORM, Hibernate statistics
-  "https://github.com/apache/calcite.git"           # SQL framework, metrics
-  "https://github.com/Kong/kong.git"                # API gateway, Kong metrics
-
-  # S18: Python + C# + Rust
-  "https://github.com/open-telemetry/opentelemetry-python.git"  # OTel Python SDK
-
-  # S19: Rust + C/C++ + Ruby + Groovy
-  "https://github.com/surrealdb/surrealdb.git"      # multi-model DB, metrics
-  "https://github.com/facebook/rocksdb.git"         # C++ storage engine, stats
-  "https://github.com/falcosecurity/falco.git"      # C/C++ security, metrics
-  "https://github.com/rails/rails.git"              # Ruby web framework
-  "https://github.com/discourse/discourse.git"      # Ruby forum, Discourse metrics
-  "https://github.com/mastodon/mastodon.git"        # Ruby social, Sidekiq metrics
-  "https://github.com/apache/groovy.git"            # Groovy language, build metrics
-  "https://github.com/kubeedge/kubeedge.git"        # Go edge K8s, metrics
-  "https://github.com/buildbot/buildbot.git"        # Python CI, build metrics
-
-  # S20: PHP + Elixir + misc
-  "https://github.com/symfony/symfony.git"          # PHP framework, metrics
-  "https://github.com/matomo-org/matomo.git"        # PHP analytics, custom dims
-  "https://github.com/shopware/shopware.git"        # PHP e-commerce, metrics
-  "https://github.com/phoenixframework/phoenix.git" # Elixir web, telemetry
-  "https://github.com/elixir-ecto/ecto_sql.git"    # Elixir DB, telemetry events
-  "https://github.com/kedro-org/kedro.git"          # Python ML pipeline, metrics
-  "https://github.com/magento/magento2.git"         # PHP e-commerce, metrics
-  "https://github.com/firefly-iii/firefly-iii.git"  # PHP finance, metrics
+  # S20 (11 repos)
+  "https://github.com/bitwarden/clients.git"
+  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"
+  "https://github.com/prestodb/presto.git"
+  "https://github.com/getsentry/sentry-javascript.git"
+  "https://github.com/buildbot/buildbot.git"
+  "https://github.com/paritytech/polkadot-sdk.git"
+  "https://github.com/pomerium/pomerium.git"
+  "https://github.com/redwoodjs/redwood.git"
+  "https://github.com/Netflix/zuul.git"
+  "https://github.com/cilium/tetragon.git"
+  "https://github.com/open-telemetry/opentelemetry-python.git"
 )
 
 # Basenames that appear more than once and need org-prefix to avoid collisions
 COLLISION_NAMES="server cli core kit sdk analytics"
 
 TOTAL_REPOS=${#REPOS[@]}
-SHARD_SIZE=$(( (TOTAL_REPOS + NUM_SHARDS - 1) / NUM_SHARDS ))
+# LPT-balanced shard sizes (by R62 finding count, 1.04x max/min ratio)
+SHARD_SIZES=(1 5 8 9 10 10 10 10 10 11 11 11 11 11 12 11 11 11 11 11)
+# Cumulative start indices for each shard
+SHARD_STARTS=(0 1 6 14 23 33 43 53 63 73 84 95 106 117 128 140 151 162 173 184)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -286,7 +281,7 @@ GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 echo "================================================================"
 echo "  MetricGuard FN SWEEP Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (~${SHARD_SIZE} each)"
+echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced, 1-12 repos/shard)"
 echo "  Instance: ${INSTANCE_TYPE} (48 vCPU, 96GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
@@ -367,12 +362,10 @@ declare -a INSTANCE_IDS
 declare -a FAILED_SHARDS
 
 for SHARD in $(seq 1 $NUM_SHARDS); do
-  START_IDX=$(( (SHARD - 1) * SHARD_SIZE ))
-  END_IDX=$(( START_IDX + SHARD_SIZE ))
-  if [ $END_IDX -gt $TOTAL_REPOS ]; then
-    END_IDX=$TOTAL_REPOS
-  fi
-  SHARD_COUNT=$(( END_IDX - START_IDX ))
+  idx=$(( SHARD - 1 ))
+  START_IDX=${SHARD_STARTS[$idx]}
+  END_IDX=$(( START_IDX + SHARD_SIZES[$idx] ))
+  SHARD_COUNT=${SHARD_SIZES[$idx]}
 
   if [ $SHARD_COUNT -le 0 ]; then
     echo "Shard S${SHARD}: SKIPPED (no repos)"
