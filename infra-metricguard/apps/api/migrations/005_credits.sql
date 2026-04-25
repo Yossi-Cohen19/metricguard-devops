@@ -1,8 +1,8 @@
 -- 005_credits.sql
 -- Credit wallet columns on licenses
 ALTER TABLE licenses
-    ADD COLUMN IF NOT EXISTS credits INTEGER NOT NULL DEFAULT 0,
-    ADD COLUMN IF NOT EXISTS reserved_credits INTEGER NOT NULL DEFAULT 0;
+    ADD COLUMN IF NOT EXISTS credits INTEGER NOT NULL DEFAULT 0 CHECK (credits >= 0),
+    ADD COLUMN IF NOT EXISTS reserved_credits INTEGER NOT NULL DEFAULT 0 CHECK (reserved_credits >= 0);
 
 -- Extend the tier constraint to include 'credits'
 ALTER TABLE licenses DROP CONSTRAINT IF EXISTS licenses_tier_check;
@@ -29,8 +29,8 @@ CREATE INDEX IF NOT EXISTS idx_scan_reservations_expire
 CREATE TABLE IF NOT EXISTS credit_purchases (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     org_id                  TEXT NOT NULL,
-    credits                 INTEGER NOT NULL,
-    amount_cents            INTEGER NOT NULL,
+    credits                 INTEGER NOT NULL CHECK (credits > 0),
+    amount_cents            INTEGER NOT NULL CHECK (amount_cents > 0),
     stripe_checkout_session TEXT,
     created_at              TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
