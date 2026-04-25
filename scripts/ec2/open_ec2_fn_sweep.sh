@@ -37,13 +37,10 @@ REPOS=(
   "https://github.com/apache/airflow.git"
   "https://github.com/getsentry/sentry.git"
   "https://github.com/vllm-project/vllm.git"
-  "https://github.com/go-kit/kit.git"
-  "https://github.com/prometheus/client_python.git"
   "https://github.com/prometheus/client_golang.git"
   "https://github.com/phoenixframework/phoenix_live_view.git"
   "https://github.com/wagtail/wagtail.git"
   "https://github.com/caddyserver/caddy.git"
-  "https://github.com/saltstack/salt.git"
   "https://github.com/DataDog/dd-trace-py.git"
   "https://github.com/dragonflyoss/Dragonfly2.git"
 
@@ -59,7 +56,6 @@ REPOS=(
   "https://github.com/frappe/frappe.git"
   "https://github.com/grafana/tempo.git"
   "https://github.com/metallb/metallb.git"
-  "https://github.com/wandb/wandb.git"
 
   # S3
   "https://github.com/DataDog/datadog-agent.git"
@@ -67,12 +63,9 @@ REPOS=(
   "https://github.com/milvus-io/milvus.git"
   "https://github.com/reactor/reactor-core.git"
   "https://github.com/rook/rook.git"
-  "https://github.com/bentoml/BentoML.git"
   "https://github.com/envoyproxy/ratelimit.git"
-  "https://github.com/elixir-nx/nx.git"
   "https://github.com/great-expectations/great_expectations.git"
   "https://github.com/hashicorp/serf.git"
-  "https://github.com/certbot/certbot.git"
   "https://github.com/dashbitco/broadway.git"
 
   # S4
@@ -90,7 +83,6 @@ REPOS=(
   "https://github.com/k3s-io/k3s.git"
 
   # S5
-  "https://github.com/directus/directus.git"
   "https://github.com/supabase/supabase.git"
   "https://github.com/TryGhost/Ghost.git"
   "https://github.com/cert-manager/cert-manager.git"
@@ -135,7 +127,6 @@ REPOS=(
   "https://github.com/argoproj/argo-cd.git"
   "https://github.com/etcd-io/etcd.git"
   "https://github.com/prometheus/prometheus.git"
-  "https://github.com/MassTransit/MassTransit.git"
   "https://github.com/projectcalico/calico.git"
   "https://github.com/grpc/grpc-java.git"
   "https://github.com/alibaba/nacos.git"
@@ -219,7 +210,6 @@ REPOS=(
   "https://github.com/coredns/coredns.git"
   "https://github.com/syncthing/syncthing.git"
   "https://github.com/tikv/tikv.git"
-  "https://github.com/ToolJet/ToolJet.git"
   "https://github.com/EventStore/EventStore.git"
   "https://github.com/weaviate/weaviate.git"
   "https://github.com/AppMetrics/AppMetrics.git"
@@ -228,10 +218,6 @@ REPOS=(
 
   # S14 continued / S15: Go — infra/metrics-heavy
   "https://github.com/keda-io/keda.git"              # event-driven autoscaling, custom metrics
-  "https://github.com/knative/serving.git"           # serverless, Knative metrics
-  "https://github.com/fluxcd/flux2.git"              # GitOps, Flux metrics
-  "https://github.com/tektoncd/pipeline.git"         # CI/CD, Tekton metrics
-  "https://github.com/moby/moby.git"                 # Docker engine, runtime metrics
 
   # S15: Go continued
   "https://github.com/helm/helm.git"                 # Kubernetes package manager
@@ -240,7 +226,6 @@ REPOS=(
   "https://github.com/containers/podman.git"         # container runtime
   "https://github.com/cri-o/cri-o.git"              # container runtime interface
   "https://github.com/open-telemetry/opentelemetry-go.git"   # OTel Go SDK examples
-  "https://github.com/gruntwork-io/terragrunt.git"   # Terraform wrapper
 
   # S16: Java/Scala — metrics-heavy frameworks
   "https://github.com/apache/spark.git"              # distributed compute, Spark metrics
@@ -249,11 +234,11 @@ REPOS=(
   "https://github.com/twitter/finagle.git"           # microservice, Finagle stats
   "https://github.com/spring-projects/spring-security.git"  # auth, Spring metrics
   "https://github.com/questdb/questdb.git"           # time-series DB, metrics
-  "https://github.com/elastic/logstash.git"          # log pipeline, JMX metrics
   "https://github.com/playframework/playframework.git" # Scala/Java web, Play metrics
   "https://github.com/open-telemetry/opentelemetry-java.git"  # OTel Java SDK
   "https://github.com/gradle/gradle.git"             # build tool, Gradle metrics
   "https://github.com/provectus/kafka-ui.git"        # Kafka UI, Java metrics
+
   "https://github.com/camunda/camunda-bpm-platform.git"  # BPM, Camunda metrics
 
   # S17: Java continued + TypeScript/JavaScript
@@ -262,33 +247,13 @@ REPOS=(
   "https://github.com/eclipse/jetty.project.git"    # HTTP server, Jetty metrics
   "https://github.com/hibernate/hibernate-orm.git"  # ORM, Hibernate statistics
   "https://github.com/apache/calcite.git"           # SQL framework, metrics
-  "https://github.com/apache/maven.git"             # build tool, Maven metrics
-  "https://github.com/nestjs/nest.git"              # Node.js framework, metrics
-  "https://github.com/open-telemetry/opentelemetry-js.git"    # OTel JS SDK
-  "https://github.com/open-telemetry/opentelemetry-js-contrib.git"  # OTel JS contrib
-  "https://github.com/elastic/apm-agent-nodejs.git" # APM agent, metric labels
-  "https://github.com/timescale/timescaledb.git"    # time-series DB extension
   "https://github.com/Kong/kong.git"                # API gateway, Kong metrics
 
   # S18: Python + C# + Rust
-  "https://github.com/celery/celery.git"            # task queue, Celery metrics
   "https://github.com/open-telemetry/opentelemetry-python.git"  # OTel Python SDK
-  "https://github.com/Netflix/metaflow.git"         # ML platform, metadata
-  "https://github.com/Netflix/dispatch.git"         # incident mgmt, Python metrics
-  "https://github.com/Lightning-AI/pytorch-lightning.git"  # ML, trainer metrics
-  "https://github.com/huggingface/transformers.git" # ML, training metrics
-  "https://github.com/bitwarden/server.git"         # C# backend, metrics
-  "https://github.com/dotnet/efcore.git"            # C# ORM, diagnostics
-  "https://github.com/jellyfin/jellyfin.git"        # C# media server, metrics
-  "https://github.com/StackExchange/StackExchange.Redis.git"  # C# Redis client
-  "https://github.com/microsoft/garnet.git"         # C# cache server, metrics
-  "https://github.com/dotnet/diagnostics.git"       # .NET diagnostics tools
 
   # S19: Rust + C/C++ + Ruby + Groovy
-  "https://github.com/qdrant/qdrant.git"            # vector DB, Rust metrics
-  "https://github.com/quickwit-oss/quickwit.git"    # search engine, metrics
   "https://github.com/surrealdb/surrealdb.git"      # multi-model DB, metrics
-  "https://github.com/cloudflare/pingora.git"       # Rust proxy, metrics
   "https://github.com/facebook/rocksdb.git"         # C++ storage engine, stats
   "https://github.com/falcosecurity/falco.git"      # C/C++ security, metrics
   "https://github.com/rails/rails.git"              # Ruby web framework
@@ -299,12 +264,10 @@ REPOS=(
   "https://github.com/buildbot/buildbot.git"        # Python CI, build metrics
 
   # S20: PHP + Elixir + misc
-  "https://github.com/nextcloud/server.git"         # PHP cloud, metrics
   "https://github.com/symfony/symfony.git"          # PHP framework, metrics
   "https://github.com/matomo-org/matomo.git"        # PHP analytics, custom dims
   "https://github.com/shopware/shopware.git"        # PHP e-commerce, metrics
   "https://github.com/phoenixframework/phoenix.git" # Elixir web, telemetry
-  "https://github.com/plausible/analytics.git"      # Elixir analytics, metrics
   "https://github.com/elixir-ecto/ecto_sql.git"    # Elixir DB, telemetry events
   "https://github.com/kedro-org/kedro.git"          # Python ML pipeline, metrics
   "https://github.com/magento/magento2.git"         # PHP e-commerce, metrics
