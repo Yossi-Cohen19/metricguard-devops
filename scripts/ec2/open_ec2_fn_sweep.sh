@@ -18,7 +18,7 @@ INSTANCE_TYPE="c7g.12xlarge"   # 48 vCPU, 96GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=20                  # 20 shards for 234 repos (~12 each)
+NUM_SHARDS=21                  # 21 shards (20 LPT-balanced + 1 recovery shard)
 WORKERS=45                     # 48 cores, 45 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-${MG_SCAN_ROUND:-round63}}"
@@ -26,15 +26,14 @@ SCAN_TIMEOUT=3600              # 1 hour per repo
 DISK_SIZE=400                  # 400GB
 
 # ──────────────────────────────────────────────────────────────────
-# 195 repos: LPT-balanced across 20 shards (by R62 finding count)
-# Max shard: 2458 findings | Min shard: 2374 findings | Ratio: 1.04x
+# 197 repos: 191 LPT-balanced across 20 shards + S21 recovery (6 restored)
+# Removed: next.js, kong, playframework, rocksdb (0 TD+NR R58-R62)
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
   # S1 (1 repo, 2458 findings)
   "https://github.com/apache/doris.git"
 
-  # S2 (5 repos)
-  "https://github.com/facebook/rocksdb.git"
+  # S2 (4 repos)
   "https://github.com/zeromicro/go-zero.git"
   "https://github.com/rancher/rancher.git"
   "https://github.com/ansible/awx.git"
@@ -50,9 +49,8 @@ REPOS=(
   "https://github.com/cert-manager/cert-manager.git"
   "https://github.com/cri-o/cri-o.git"
 
-  # S4 (9 repos)
+  # S4 (8 repos)
   "https://github.com/akka/akka.git"
-  "https://github.com/Kong/kong.git"
   "https://github.com/alibaba/nacos.git"
   "https://github.com/SonarSource/sonarqube.git"
   "https://github.com/frappe/frappe.git"
@@ -85,8 +83,7 @@ REPOS=(
   "https://github.com/OpenFeign/feign.git"
   "https://github.com/apache/groovy.git"
 
-  # S7 (10 repos)
-  "https://github.com/vercel/next.js.git"
+  # S7 (9 repos) — next.js removed (0 TD+NR in R58-R62)
   "https://github.com/PrefectHQ/prefect.git"
   "https://github.com/apache/pinot.git"
   "https://github.com/magento/magento2.git"
@@ -239,14 +236,13 @@ REPOS=(
   "https://github.com/k3s-io/k3s.git"
   "https://github.com/containers/podman.git"
 
-  # S19 (11 repos)
+  # S19 (10 repos) — playframework removed (0 TD+NR in R58-R62)
   "https://github.com/aptos-labs/aptos-core.git"
   "https://github.com/pingcap/tidb.git"
   "https://github.com/DataDog/integrations-core.git"
   "https://github.com/Azure/azure-functions-host.git"
   "https://github.com/firefly-iii/firefly-iii.git"
   "https://github.com/payloadcms/payload.git"
-  "https://github.com/playframework/playframework.git"
   "https://github.com/supabase/supavisor.git"
   "https://github.com/wildfly/wildfly.git"
   "https://github.com/siderolabs/talos.git"
@@ -264,16 +260,25 @@ REPOS=(
   "https://github.com/Netflix/zuul.git"
   "https://github.com/cilium/tetragon.git"
   "https://github.com/open-telemetry/opentelemetry-python.git"
+
+  # ── Restored repos (wrongly removed in R63) ───────────────────────
+  "https://github.com/MassTransit/MassTransit.git"
+  "https://github.com/ToolJet/ToolJet.git"
+  "https://github.com/certbot/certbot.git"
+  "https://github.com/gruntwork-io/terragrunt.git"
+  "https://github.com/plausible/analytics.git"
+  "https://github.com/saltstack/salt.git"
 )
 
 # Basenames that appear more than once and need org-prefix to avoid collisions
 COLLISION_NAMES="server cli core kit sdk analytics"
 
 TOTAL_REPOS=${#REPOS[@]}
-# LPT-balanced shard sizes (by R62 finding count, 1.04x max/min ratio)
-SHARD_SIZES=(1 5 8 9 10 10 10 10 10 11 11 11 11 11 12 11 11 11 11 11)
+# LPT-balanced shard sizes (S1-S20) + S21 recovery shard (6 restored repos)
+# S2: 4 (rocksdb removed), S4: 8 (kong removed), S7: 9 (next.js removed), S19: 10 (playframework removed)
+SHARD_SIZES=(1 4 8 8 10 10 9 10 10 11 11 11 11 11 12 11 11 11 10 11 6)
 # Cumulative start indices for each shard
-SHARD_STARTS=(0 1 6 14 23 33 43 53 63 73 84 95 106 117 128 140 151 162 173 184)
+SHARD_STARTS=(0 1 5 13 21 31 41 50 60 70 81 92 103 114 125 137 148 159 170 180 191)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -281,7 +286,7 @@ GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 echo "================================================================"
 echo "  MetricGuard FN SWEEP Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced, 1-12 repos/shard)"
+echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (20 LPT-balanced + S21 recovery)"
 echo "  Instance: ${INSTANCE_TYPE} (48 vCPU, 96GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
