@@ -231,11 +231,20 @@ func main() {
 
 // expireReservations releases held credits for scan_reservations that never completed.
 // Run on a 15-minute ticker. Safe to call concurrently.
+// Both the row expiry and the reserved_credits decrement are wrapped in a single
+// transaction so a mid-flight crash cannot leave reserved_credits permanently inflated.
 func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	rows, err := pool.Query(ctx,
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		log.Error("failed to begin expiry transaction", "error", err)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	rows, err := tx.Query(ctx,
 		`UPDATE scan_reservations
 		 SET status = 'expired'
 		 WHERE status = 'pending' AND expires_at < NOW()
@@ -255,12 +264,16 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 			counts[orgID]++
 		}
 	}
+	// Must close rows before issuing further queries on the same transaction.
+	rows.Close()
+
 	if len(counts) == 0 {
+		tx.Rollback(ctx)
 		return
 	}
 
 	for orgID, n := range counts {
-		_, err := pool.Exec(ctx,
+		_, err := tx.Exec(ctx,
 			`UPDATE licenses
 			 SET reserved_credits = GREATEST(0, reserved_credits - $1)
 			 WHERE org_id = $2`,
@@ -268,7 +281,13 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 		)
 		if err != nil {
 			log.Error("failed to release reserved credits", "error", err, "org_id", orgID)
+			return
 		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		log.Error("failed to commit expiry transaction", "error", err)
+		return
 	}
 
 	log.Info("expired stale reservations", "orgs_affected", len(counts))
