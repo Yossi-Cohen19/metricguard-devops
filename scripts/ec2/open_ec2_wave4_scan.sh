@@ -5,21 +5,30 @@
 # Languages: Go, Java, C#, Python, TypeScript, Rust, Ruby, PHP,
 #            Elixir, Kotlin, Scala, HCL
 # Uses c7g.12xlarge (48 vCPU, 96GB RAM) — ARM64 Graviton3
-# 11 shards × 48 vCPU = 528 vCPU total
+# 20 shards × 48 vCPU = 960 vCPU total
 # Workers: 45 per shard
 # Est. wall time: ~1-2hr (small-medium repos, no heavy C++)
-# Shard layout:
-#   S1  (17): Go cloud SDKs + microservices
-#   S2  (17): Go infra tooling + API SDKs + FP-test linters
-#   S3  (17): Go FP-test + Go APM SDKs (4B)
-#   S4  (17): Go small libs + Python ML serving + observability
-#   S5  (17): Python LLM/vector + async DB + Python AI 4B + Java CDC
-#   S6  (17): Java FP-test + Java APM (4B) + C# enterprise
-#   S7  (17): C# data + logging + TS APM
-#   S8  (17): TS APM + TS platforms
-#   S9  (17): TS FP-test + TS/JS 4B analytics/auth
-#   S10 (17): TS FP + Rust + Mixed streaming/CDC
-#   S11 (16): Ruby + PHP + Elixir + Kotlin/Scala + HCL
+# Shard layout (10/10/10/10/10/10/9×14 = 186 repos):
+#   S1  (10): Go cloud SDKs + messaging
+#   S2  (10): Go infra libs + schedulers + API SDKs start
+#   S3  (10): Go tooling + payment/API SDKs
+#   S4  (10): Go comms SDKs + FP linters + APM start
+#   S5  (10): Go APM SDKs + infra
+#   S6  (10): Go misc + Python ML serving start
+#   S7   (9): Python LLM/AI observability
+#   S8   (9): Python LLM/vector + async DB + Java CDC start
+#   S9   (9): Java CDC/cache + enterprise frameworks
+#   S10  (9): Java FP-test + APM SDKs
+#   S11  (9): Java APM end + C# enterprise start
+#   S12  (9): C# logging + architecture + data persistence
+#   S13  (9): C# console/CLI + TS APM start
+#   S14  (9): TS large platforms
+#   S15  (9): TS ORM + FP-test UI frameworks start
+#   S16  (9): TS FP-test UI + analytics/auth
+#   S17  (9): TS auth FP-test + Rust async start
+#   S18  (9): Rust web/async + mixed streaming/CDC
+#   S19  (9): Mixed CDC + Ruby + PHP start
+#   S20  (9): PHP + Elixir + Kotlin/Scala + HCL
 # Usage: bash scripts/ec2/open_ec2_wave4_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
@@ -28,7 +37,7 @@ INSTANCE_TYPE="c7g.12xlarge"   # 48 vCPU, 96GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=11  # 11 shards × 48 vCPU = 528 vCPU
+NUM_SHARDS=20  # 20 shards × 48 vCPU = 960 vCPU
 WORKERS=45                     # 48 cores, 45 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-${MG_SCAN_ROUND:-round68}}"
@@ -40,7 +49,7 @@ DISK_SIZE=300                  # 300GB
 # Sources: more_repos_4.txt (NEW_REPOS_GO_4 through NEW_REPOS_LANG_4B)
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # S1 (17 repos) — Go: cloud SDKs + microservices/messaging start
+  # S1 (10 repos) — Go: cloud SDKs + messaging
   "https://github.com/aws/aws-sdk-go.git"
   "https://github.com/aws/aws-sdk-go-v2.git"
   "https://github.com/go-kratos/kratos.git"
@@ -51,6 +60,8 @@ REPOS=(
   "https://github.com/bufbuild/connect-go.git"
   "https://github.com/Shopify/sarama.git"
   "https://github.com/confluentinc/confluent-kafka-go.git"
+
+  # S2 (10 repos) — Go: infra libs + schedulers + API SDKs start
   "https://github.com/go-redis/redis.git"
   "https://github.com/apache/dubbo-go.git"
   "https://github.com/apache/rocketmq-client-go.git"
@@ -58,11 +69,11 @@ REPOS=(
   "https://github.com/google/go-cloud.git"
   "https://github.com/hashicorp/go-plugin.git"
   "https://github.com/oapi-codegen/oapi-codegen.git"
-
-  # S2 (17 repos) — Go: infra tooling + API/payment SDKs + FP-test linters
   "https://github.com/steebchen/prisma-client-go.git"
   "https://github.com/uber-go/ratelimit.git"
   "https://github.com/reugn/go-quartz.git"
+
+  # S3 (10 repos) — Go: tooling + payment/API SDKs
   "https://github.com/panjf2000/ants.git"
   "https://github.com/robfig/cron.git"
   "https://github.com/knadh/koanf.git"
@@ -73,18 +84,20 @@ REPOS=(
   "https://github.com/google/cel-go.git"
   "https://github.com/emicklei/go-restful.git"
   "https://github.com/stripe/stripe-go.git"
+
+  # S4 (10 repos) — Go: comms SDKs + FP linters + APM start
   "https://github.com/twilio/twilio-go.git"
   "https://github.com/slack-go/slack.git"
   "https://github.com/bwmarrin/discordgo.git"
   "https://github.com/securego/gosec.git"
-
-  # S3 (17 repos) — Go: FP-test + APM/error-tracking SDKs (4B)
   "https://github.com/dominikh/go-tools.git"
   "https://github.com/google/wire.git"
   "https://github.com/go-task/task.git"
   "https://github.com/getsentry/sentry-go.git"
   "https://github.com/newrelic/go-agent.git"
   "https://github.com/honeycombio/beeline-go.git"
+
+  # S5 (10 repos) — Go: APM SDKs + infra
   "https://github.com/elastic/apm-agent-go.git"
   "https://github.com/elastic/go-elasticsearch.git"
   "https://github.com/signalfx/signalfx-go-tracing.git"
@@ -95,9 +108,9 @@ REPOS=(
   "https://github.com/cloudflare/cloudflared.git"
   "https://github.com/riverqueue/river.git"
   "https://github.com/thanos-io/objstore.git"
-  "https://github.com/charmbracelet/log.git"
 
-  # S4 (17 repos) — Go: small focused libs + Python ML serving + LLM observability
+  # S6 (10 repos) — Go: misc + Python ML serving start
+  "https://github.com/charmbracelet/log.git"
   "https://github.com/alexliesenfeld/health.git"
   "https://github.com/kube-logging/logging-operator.git"
   "https://github.com/palantir/conjure-go.git"
@@ -107,6 +120,8 @@ REPOS=(
   "https://github.com/langchain-ai/langchain-experimental.git"
   "https://github.com/pytorch/serve.git"
   "https://github.com/bentoml/BentoML.git"
+
+  # S7 (9 repos) — Python: LLM/AI observability
   "https://github.com/honeycombio/beeline-python.git"
   "https://github.com/confident-ai/deepeval.git"
   "https://github.com/giskard-ai/giskard.git"
@@ -115,9 +130,9 @@ REPOS=(
   "https://github.com/traceloop/openllmetry.git"
   "https://github.com/stanfordnlp/dspy.git"
   "https://github.com/marqo-ai/marqo.git"
-
-  # S5 (17 repos) — Python: LLM/vector retrieval + async DB + AI 4B + Java CDC/cache
   "https://github.com/vespa-engine/pyvespa.git"
+
+  # S8 (9 repos) — Python: LLM/vector + async DB + Java CDC start
   "https://github.com/unstructured-io/unstructured.git"
   "https://github.com/mongodb/motor.git"
   "https://github.com/roman-right/beanie.git"
@@ -127,6 +142,8 @@ REPOS=(
   "https://github.com/mem0ai/mem0.git"
   "https://github.com/cossacklabs/acra.git"
   "https://github.com/alibaba/canal.git"
+
+  # S9 (9 repos) — Java: CDC/cache + enterprise frameworks
   "https://github.com/apache/curator.git"
   "https://github.com/ben-manes/caffeine.git"
   "https://github.com/eclipse-vertx/vert.x.git"
@@ -134,10 +151,10 @@ REPOS=(
   "https://github.com/grafana/jfr-parser.git"
   "https://github.com/graphql-java/graphql-java.git"
   "https://github.com/graphql-java/graphql-java-spring.git"
-
-  # S6 (17 repos) — Java: CDC/cache/FP-test + APM SDKs (4B) + C# enterprise
   "https://github.com/alibaba/fastjson.git"
   "https://github.com/google/guice.git"
+
+  # S10 (9 repos) — Java: FP-test + APM SDKs
   "https://github.com/apache/commons-pool.git"
   "https://github.com/javaparser/javaparser.git"
   "https://github.com/google/truth.git"
@@ -147,17 +164,19 @@ REPOS=(
   "https://github.com/signalfx/signalfx-java.git"
   "https://github.com/eclipse/microprofile-metrics.git"
   "https://github.com/jeremylong/DependencyCheck.git"
+
+  # S11 (9 repos) — Java APM end + C# enterprise start
   "https://github.com/dotnet-architecture/eShopOnContainers.git"
   "https://github.com/Cysharp/MagicOnion.git"
   "https://github.com/NServiceBus/NServiceBus.git"
   "https://github.com/microsoft/ApplicationInsights-dotnet.git"
   "https://github.com/SteeltoeOSS/Steeltoe.git"
   "https://github.com/SQLStreamStore/SqlStreamStore.git"
-
-  # S7 (17 repos) — C#: data/persistence + logging + TS APM
   "https://github.com/elastic/elasticsearch-net.git"
   "https://github.com/neo4j/neo4j-dotnet-driver.git"
   "https://github.com/StackExchange/Dapper.git"
+
+  # S12 (9 repos) — C#: logging + architecture + data persistence
   "https://github.com/serilog/serilog-sinks-console.git"
   "https://github.com/serilog/serilog-settings-configuration.git"
   "https://github.com/ardalis/CleanArchitecture.git"
@@ -167,17 +186,19 @@ REPOS=(
   "https://github.com/Polly-Contrib/WaitAndRetry.git"
   "https://github.com/JasperFx/marten.git"
   "https://github.com/dotnet/SqlClient.git"
+
+  # S13 (9 repos) — C#: console/CLI + TS APM start
   "https://github.com/spectreconsole/spectre.console.git"
   "https://github.com/mayuki/Cocona.git"
   "https://github.com/mcollina/pino.git"
   "https://github.com/getsentry/sentry-javascript.git"
   "https://github.com/highlight/highlight.git"
-
-  # S8 (17 repos) — TypeScript: APM + large platforms
   "https://github.com/grafana/grafana-foundation-sdk.git"
   "https://github.com/socketio/engine.io.git"
   "https://github.com/fastify/under-pressure.git"
   "https://github.com/metriport/metriport.git"
+
+  # S14 (9 repos) — TS: large platforms
   "https://github.com/windmill-labs/windmill.git"
   "https://github.com/activepieces/activepieces.git"
   "https://github.com/Infisical/infisical.git"
@@ -187,17 +208,19 @@ REPOS=(
   "https://github.com/sst/sst.git"
   "https://github.com/elysiajs/elysia.git"
   "https://github.com/nhost/nhost.git"
+
+  # S15 (9 repos) — TS: ORM + FP-test UI frameworks start
   "https://github.com/mikro-orm/mikro-orm.git"
   "https://github.com/nestjs/throttler.git"
   "https://github.com/clerk/javascript.git"
   "https://github.com/meilisearch/meilisearch-js.git"
-
-  # S9 (17 repos) — TypeScript: FP-test UI/FP + TS/JS 4B analytics/auth
   "https://github.com/Effect-TS/effect.git"
   "https://github.com/colinhacks/zod.git"
   "https://github.com/reduxjs/redux.git"
   "https://github.com/mrdoob/three.js.git"
   "https://github.com/TanStack/router.git"
+
+  # S16 (9 repos) — TS: FP-test UI + analytics/auth
   "https://github.com/shadcn-ui/ui.git"
   "https://github.com/visionmedia/debug.git"
   "https://github.com/facebook/draft-js.git"
@@ -207,17 +230,19 @@ REPOS=(
   "https://github.com/aptabase/aptabase.git"
   "https://github.com/logto-io/logto.git"
   "https://github.com/baptisteArno/typebot.io.git"
+
+  # S17 (9 repos) — TS: auth FP-test + Rust async start
   "https://github.com/cerbos/cerbos-sdk-node.git"
   "https://github.com/tremorlabs/tremor.git"
   "https://github.com/emilkowalski/sonner.git"
-
-  # S10 (17 repos) — TS FP + Rust async/networking + Mixed streaming/CDC
   "https://github.com/tinyhttp/tinyhttp.git"
   "https://github.com/tokio-rs/tokio-metrics.git"
   "https://github.com/async-graphql/async-graphql.git"
   "https://github.com/metrics-rs/metrics.git"
   "https://github.com/shuttle-hq/shuttle.git"
   "https://github.com/loco-rs/loco.git"
+
+  # S18 (9 repos) — Rust: web/async + mixed streaming/CDC
   "https://github.com/poem-web/poem.git"
   "https://github.com/seanmonstar/warp.git"
   "https://github.com/nickel-lang/nickel.git"
@@ -227,10 +252,10 @@ REPOS=(
   "https://github.com/redpanda-data/connect.git"
   "https://github.com/apache/pekko-http.git"
   "https://github.com/emitter-io/emitter.git"
+
+  # S19 (9 repos) — Mixed CDC + Ruby + PHP start
   "https://github.com/open-feature/open-feature-operator.git"
   "https://github.com/dry-rb/dry-monitor.git"
-
-  # S11 (16 repos) — Ruby + PHP + Elixir + Kotlin/Scala + HCL
   "https://github.com/trailblazer/trailblazer.git"
   "https://github.com/ankane/ahoy.git"
   "https://github.com/ankane/blazer.git"
@@ -238,6 +263,8 @@ REPOS=(
   "https://github.com/php-enqueue/enqueue-dev.git"
   "https://github.com/symfony/messenger.git"
   "https://github.com/spatie/laravel-health.git"
+
+  # S20 (9 repos) — PHP + Elixir + Kotlin/Scala + HCL
   "https://github.com/spiral/roadrunner-laravel.git"
   "https://github.com/surface-ui/surface.git"
   "https://github.com/cloudposse/terraform-aws-eks-cluster.git"
@@ -253,8 +280,8 @@ REPOS=(
 COLLISION_NAMES="health log connect serve surface messenger sdk framework"
 
 TOTAL_REPOS=${#REPOS[@]}
-SHARD_SIZES=(17 17 17 17 17 17 17 17 17 17 16)
-SHARD_STARTS=(0 17 34 51 68 85 102 119 136 153 170)
+SHARD_SIZES=(10 10 10 10 10 10 9 9 9 9 9 9 9 9 9 9 9 9 9 9)
+SHARD_STARTS=(0 10 20 30 40 50 60 69 78 87 96 105 114 123 132 141 150 159 168 177)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
