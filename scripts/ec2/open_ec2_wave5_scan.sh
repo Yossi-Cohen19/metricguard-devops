@@ -67,9 +67,9 @@ REPOS=(
   "https://github.com/prometheus-community/postgres_exporter.git"
   "https://github.com/prometheus-community/json_exporter.git"
   "https://github.com/prometheus-community/elasticsearch_exporter.git"
-  "https://github.com/prometheus-community/kafka_exporter.git"
+  "https://github.com/danielqsj/kafka_exporter.git"
   "https://github.com/prometheus-community/windows_exporter.git"
-  "https://github.com/prometheus-community/collectd_exporter.git"
+  "https://github.com/prometheus/collectd_exporter.git"
   "https://github.com/kubernetes/kube-state-metrics.git"
   "https://github.com/kubernetes-sigs/prometheus-adapter.git"
 
@@ -111,14 +111,14 @@ REPOS=(
 
   # S6 (10 repos) — Cloud monitoring AWS/Azure/GCP
   "https://github.com/aws-observability/aws-otel-collector.git"
-  "https://github.com/aws-observability/aws-for-fluent-bit.git"
+  "https://github.com/aws/aws-for-fluent-bit.git"
   "https://github.com/aws-observability/observability-best-practices.git"
   "https://github.com/Azure/prometheus-collector.git"
   "https://github.com/Azure/azure-monitor-baseline-alerts.git"
   "https://github.com/GoogleCloudPlatform/monitoring-dashboard-samples.git"
   "https://github.com/GoogleCloudPlatform/prometheus-engine.git"
   "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"
-  "https://github.com/cloudposse/terraform-aws-cloudwatch-alarms.git"
+  "https://github.com/cloudposse/terraform-aws-sns-cloudwatch-alarms.git"
   "https://github.com/terraform-aws-modules/terraform-aws-cloudwatch.git"
 
   # S7 (10 repos) — K8s operators: DataDog + Elastic + NR + Argo + Jaeger
@@ -128,7 +128,7 @@ REPOS=(
   "https://github.com/elastic/cloud-on-k8s.git"
   "https://github.com/newrelic/k8s-agents-operator.git"
   "https://github.com/newrelic/helm-charts.git"
-  "https://github.com/argoproj-labs/argo-helm.git"
+  "https://github.com/argoproj/argo-helm.git"
   "https://github.com/jaegertracing/helm-charts.git"
   "https://github.com/bitnami/charts.git"
   "https://github.com/longhorn/charts.git"
@@ -147,7 +147,7 @@ REPOS=(
 
   # S9 (10 repos) — Monitoring platforms end + new observability platforms
   "https://github.com/fluent/fluent-bit.git"
-  "https://github.com/pganalyze/pganalyze-collector.git"
+  "https://github.com/pganalyze/collector.git"
   "https://github.com/chaos-mesh/chaos-mesh.git"
   "https://github.com/falcosecurity/falcosidekick.git"
   "https://github.com/signoz/signoz.git"
@@ -179,7 +179,7 @@ REPOS=(
   "https://github.com/rcrowley/go-metrics.git"
   "https://github.com/prometheus/common.git"
   "https://github.com/cilium/hubble.git"
-  "https://github.com/influxdata/influxdb_iox.git"
+  "https://github.com/influxdata/influxdb.git"
 
   # S12 (10 repos) — Rust databases/streaming + Ruby metrics/queue start
   "https://github.com/readysettech/readyset.git"
@@ -238,7 +238,7 @@ REPOS=(
   "https://github.com/sogou/workflow.git"
   "https://github.com/google/benchmark.git"
   "https://github.com/catchorg/Catch2.git"
-  "https://github.com/micrometer-metrics/micrometer-tracing.git"
+  "https://github.com/micrometer-metrics/tracing.git"
   "https://github.com/micronaut-projects/micronaut-micrometer.git"
 
   # S17 (10 repos) — Java tracing/Micrometer + Swift
@@ -249,7 +249,7 @@ REPOS=(
   "https://github.com/lucko/spark.git"
   "https://github.com/openzipkin/zipkin.git"
   "https://github.com/swift-server/swift-prometheus.git"
-  "https://github.com/swift-server/swift-statsd-client.git"
+  "https://github.com/apple/swift-statsd-client.git"
   "https://github.com/Kitura/Kitura.git"
   "https://github.com/nicklockwood/SwiftFormat.git"
 
@@ -261,7 +261,7 @@ REPOS=(
   "https://github.com/hashicorp/terraform-provider-azuread.git"
   "https://github.com/cloudskiff/driftctl.git"
   "https://github.com/hashicorp/terraform-provider-random.git"
-  "https://github.com/trigger-dev/trigger.dev.git"
+  "https://github.com/triggerdotdev/trigger.dev.git"
   "https://github.com/inngest/inngest.git"
   "https://github.com/unkeyed/unkey.git"
 
@@ -274,19 +274,19 @@ REPOS=(
   "https://github.com/mixpanel/mixpanel-js.git"
   "https://github.com/amplitude/Amplitude-JavaScript.git"
   "https://github.com/DataDog/browser-sdk.git"
-  "https://github.com/microsoft/durabletask.git"
+  "https://github.com/Azure/durabletask.git"
   "https://github.com/Azure/azure-signalr.git"
 
   # S20 (10 repos) — C# end + Dart + Python AI/obs + Lua
   "https://github.com/dotnet/dotnet-monitor.git"
   "https://github.com/microsoft/kiota.git"
-  "https://github.com/open-telemetry/opentelemetry-dart.git"
+  "https://github.com/open-telemetry/opentelemetry-swift.git"
   "https://github.com/dart-lang/http.git"
   "https://github.com/huggingface/accelerate.git"
   "https://github.com/Arize-ai/phoenix.git"
   "https://github.com/open-telemetry/opentelemetry-python-contrib.git"
   "https://github.com/pydantic/pydantic-settings.git"
-  "https://github.com/keplerproject/luasocket.git"
+  "https://github.com/lunarmodules/luasocket.git"
   "https://github.com/luvit/luvit.git"
 )
 

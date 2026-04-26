@@ -26,9 +26,9 @@ REPOS=(
   "https://github.com/prometheus-community/postgres_exporter.git"
   "https://github.com/prometheus-community/json_exporter.git"
   "https://github.com/prometheus-community/elasticsearch_exporter.git"
-  "https://github.com/prometheus-community/kafka_exporter.git"
+  "https://github.com/danielqsj/kafka_exporter.git"
   "https://github.com/prometheus-community/windows_exporter.git"
-  "https://github.com/prometheus-community/collectd_exporter.git"
+  "https://github.com/prometheus/collectd_exporter.git"
 
   # === Kubernetes metrics infrastructure (yaml_scanner HIGH TP) ===
   "https://github.com/kubernetes/kube-state-metrics.git"
@@ -76,7 +76,7 @@ REPOS=(
   # === Cloud monitoring (json_scanner + yaml_scanner HIGH TP) ===
   "https://github.com/aws/amazon-cloudwatch-agent.git"
   "https://github.com/aws-observability/aws-otel-collector.git"
-  "https://github.com/aws-observability/aws-for-fluent-bit.git"
+  "https://github.com/aws/aws-for-fluent-bit.git"
   "https://github.com/aws-observability/observability-best-practices.git"
   "https://github.com/Azure/prometheus-collector.git"
   "https://github.com/Azure/azure-monitor-baseline-alerts.git"
@@ -85,7 +85,7 @@ REPOS=(
   "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"
 
   # === Terraform monitoring modules (hcl_scanner HIGH TP) ===
-  "https://github.com/cloudposse/terraform-aws-cloudwatch-alarms.git"
+  "https://github.com/cloudposse/terraform-aws-sns-cloudwatch-alarms.git"
   "https://github.com/terraform-aws-modules/terraform-aws-cloudwatch.git"
 
   # === Kubernetes operator Helm charts (yaml_scanner) ===
@@ -95,7 +95,7 @@ REPOS=(
   "https://github.com/elastic/cloud-on-k8s.git"
   "https://github.com/newrelic/k8s-agents-operator.git"
   "https://github.com/newrelic/helm-charts.git"
-  "https://github.com/argoproj-labs/argo-helm.git"
+  "https://github.com/argoproj/argo-helm.git"
   "https://github.com/jaegertracing/helm-charts.git"
   "https://github.com/bitnami/charts.git"
   "https://github.com/longhorn/charts.git"
@@ -112,7 +112,7 @@ REPOS=(
   "https://github.com/turbot/steampipe-mod-aws-compliance.git"
   "https://github.com/google/mtail.git"
   "https://github.com/fluent/fluent-bit.git"
-  "https://github.com/pganalyze/pganalyze-collector.git"
+  "https://github.com/pganalyze/collector.git"
 
   # === Emerging observability platforms (yaml_scanner + json_scanner) ===
   "https://github.com/chaos-mesh/chaos-mesh.git"
@@ -150,7 +150,7 @@ REPOS=(
   "https://github.com/cilium/hubble.git"
 
   # === Rust — databases / streaming / networking ===
-  "https://github.com/influxdata/influxdb_iox.git"
+  "https://github.com/influxdata/influxdb.git"
   "https://github.com/readysettech/readyset.git"
   "https://github.com/ArroyoSystems/arroyo.git"
   "https://github.com/CnosDB/cnosdb.git"
@@ -215,7 +215,7 @@ REPOS=(
   "https://github.com/catchorg/Catch2.git"
 
   # === Java — tracing / Micrometer (VERY HIGH TP) ===
-  "https://github.com/micrometer-metrics/micrometer-tracing.git"
+  "https://github.com/micrometer-metrics/tracing.git"
   "https://github.com/micronaut-projects/micronaut-micrometer.git"
   "https://github.com/OpenAPITools/openapi-generator.git"
   "https://github.com/google/gson.git"
@@ -226,7 +226,7 @@ REPOS=(
 
   # === Swift — server / metrics (HIGH TP) ===
   "https://github.com/swift-server/swift-prometheus.git"
-  "https://github.com/swift-server/swift-statsd-client.git"
+  "https://github.com/apple/swift-statsd-client.git"
   "https://github.com/Kitura/Kitura.git"
   "https://github.com/nicklockwood/SwiftFormat.git"
 
@@ -240,7 +240,7 @@ REPOS=(
   "https://github.com/hashicorp/terraform-provider-random.git"
 
   # === TypeScript — edge / serverless / state ===
-  "https://github.com/trigger-dev/trigger.dev.git"
+  "https://github.com/triggerdotdev/trigger.dev.git"
   "https://github.com/inngest/inngest.git"
   "https://github.com/unkeyed/unkey.git"
   "https://github.com/withastro/astro.git"
@@ -255,13 +255,13 @@ REPOS=(
   "https://github.com/DataDog/browser-sdk.git"
 
   # === C# — distributed / monitoring (HIGH TP) ===
-  "https://github.com/microsoft/durabletask.git"
+  "https://github.com/Azure/durabletask.git"
   "https://github.com/Azure/azure-signalr.git"
   "https://github.com/dotnet/dotnet-monitor.git"
   "https://github.com/microsoft/kiota.git"
 
   # === Dart — OTel / HTTP ===
-  "https://github.com/open-telemetry/opentelemetry-dart.git"
+  "https://github.com/open-telemetry/opentelemetry-swift.git"
   "https://github.com/dart-lang/http.git"
 
   # === Python — AI / observability (HIGH TP) ===
@@ -271,7 +271,7 @@ REPOS=(
   "https://github.com/pydantic/pydantic-settings.git"
 
   # === Lua — networking / runtime (FP tests) ===
-  "https://github.com/keplerproject/luasocket.git"
+  "https://github.com/lunarmodules/luasocket.git"
   "https://github.com/luvit/luvit.git"
 )
 
