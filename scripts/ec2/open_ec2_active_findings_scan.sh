@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (363 repos with confirmed TDs)
+# MetricGuard — Active Findings Scan (356 repos with confirmed TDs)
 # Sources: repos_with_active_findings/ (all A-Z subdirs)
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
@@ -33,7 +33,6 @@ DISK_SIZE=400                  # 400GB — large repos + clone depth
 REPOS=(
   # ── S1 (14) — ANCHOR: kubernetes/kubernetes + K8s ecosystem ────
   "https://github.com/kubernetes/kubernetes.git"
-  "https://github.com/kubernetes/autoscaler.git"
   "https://github.com/kubernetes/ingress-nginx.git"
   "https://github.com/kubernetes/apiserver.git"
   "https://github.com/kubernetes-sigs/cluster-api.git"
@@ -112,7 +111,6 @@ REPOS=(
 
   # ── S6 (14) — ANCHOR: elastic/elasticsearch + Java enterprise ───
   "https://github.com/elastic/elasticsearch.git"
-  "https://github.com/elastic/cloud-on-k8s.git"
   "https://github.com/elastic/go-elasticsearch.git"
   "https://github.com/prometheus-community/elasticsearch_exporter.git"
   "https://github.com/grpc/grpc-java.git"
@@ -178,7 +176,6 @@ REPOS=(
   "https://github.com/feast-dev/feast.git"
   "https://github.com/getsentry/sentry.git"
   "https://github.com/pyroscope-io/pyroscope.git"
-  "https://github.com/percona/pmm.git"
   "https://github.com/openobserve/openobserve.git"
   "https://github.com/signoz/signoz.git"
   "https://github.com/VictoriaMetrics/VictoriaMetrics.git"
@@ -279,7 +276,6 @@ REPOS=(
   # ── S17 (13) — ANCHOR: DataDog/integrations-core + Prometheus ───
   "https://github.com/DataDog/integrations-core.git"
   "https://github.com/prometheus/prometheus.git"
-  "https://github.com/prometheus/alertmanager.git"
   "https://github.com/prometheus/node_exporter.git"
   "https://github.com/prometheus/mysqld_exporter.git"
   "https://github.com/prometheus/snmp_exporter.git"
@@ -345,7 +341,6 @@ REPOS=(
   "https://github.com/trufflesecurity/trufflehog.git"
   "https://github.com/tsenart/vegeta.git"
   "https://github.com/cloudflare/cloudflared.git"
-  "https://github.com/cloudflare/pint.git"
 
   # ── S22 (13) — ANCHOR: kamon-io/kamon + Java APM / Netflix ──────
   "https://github.com/kamon-io/kamon.git"
@@ -385,7 +380,6 @@ REPOS=(
   "https://github.com/wundergraph/cosmo.git"
   "https://github.com/hatchet-dev/hatchet.git"
   "https://github.com/documenso/documenso.git"
-  "https://github.com/unkeyed/unkey.git"
   "https://github.com/mem0ai/mem0.git"
   "https://github.com/inngest/inngest.git"
   "https://github.com/Infisical/infisical.git"
@@ -401,7 +395,6 @@ REPOS=(
   "https://github.com/m3db/m3.git"
   "https://github.com/circonus-labs/circonus-unified-agent.git"
   "https://github.com/prometheus-net/prometheus-net.git"
-  "https://github.com/prometheus-operator/prometheus-operator.git"
   "https://github.com/jenkinsci/prometheus-plugin.git"
   "https://github.com/Azure/prometheus-collector.git"
   "https://github.com/open-telemetry/opentelemetry-cpp.git"
