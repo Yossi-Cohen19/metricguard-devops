@@ -674,6 +674,7 @@ if [ "\${REPORT_COUNT}" -gt 0 ]; then
 else
   echo "SHARD_S${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT} commit=${GIT_COMMIT}" > /tmp/shard_done
 fi
+aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
 echo "=== Active Findings Shard S${SHARD} COMPLETE — shutting down ==="
