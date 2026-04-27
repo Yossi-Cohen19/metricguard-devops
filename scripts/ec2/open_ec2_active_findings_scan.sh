@@ -31,7 +31,7 @@ DISK_SIZE=400                  # 400GB — large repos + clone depth
 # LPT-balanced: one very-heavy anchor per shard, lighter repos fill
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── S1 (14) — ANCHOR: kubernetes/kubernetes + K8s ecosystem ────
+  # ── S1 (13) — ANCHOR: kubernetes/kubernetes + K8s ecosystem ────
   "https://github.com/kubernetes/kubernetes.git"
   "https://github.com/kubernetes/ingress-nginx.git"
   "https://github.com/kubernetes/apiserver.git"
@@ -44,6 +44,7 @@ REPOS=(
   "https://github.com/kyverno/kyverno.git"
   "https://github.com/cert-manager/cert-manager.git"
   "https://github.com/kata-containers/kata-containers.git"
+  "https://github.com/apache/doris.git"
 
   # ── S2 (14) — ANCHOR: tensorflow/tensorflow + Python ML/AI ─────
   "https://github.com/tensorflow/tensorflow.git"
@@ -93,10 +94,8 @@ REPOS=(
   "https://github.com/open-telemetry/opentelemetry-python"
   "https://github.com/celery/kombu.git"
 
-  # ── S5 (14) — ANCHOR: apache/kafka + Apache Java big data ───────
-  "https://github.com/apache/kafka.git"
+  # ── S5 (12) — ANCHOR: apache/flink + Apache Java big data ──────
   "https://github.com/apache/flink.git"
-  "https://github.com/apache/hadoop.git"
   "https://github.com/apache/pulsar.git"
   "https://github.com/apache/hudi.git"
   "https://github.com/apache/iceberg.git"
@@ -124,8 +123,7 @@ REPOS=(
   "https://github.com/camunda/camunda.git"
   "https://github.com/camunda/zeebe.git"
 
-  # ── S7 (14) — ANCHOR: microsoft/vscode + TypeScript large apps ──
-  "https://github.com/microsoft/vscode.git"
+  # ── S7 (13) — ANCHOR: n8n-io/n8n + TypeScript large apps ────────
   "https://github.com/n8n-io/n8n.git"
   "https://github.com/windmill-labs/windmill.git"
   "https://github.com/appsmithorg/appsmith.git"
@@ -184,16 +182,13 @@ REPOS=(
   "https://github.com/uptrace/uptrace.git"
   "https://github.com/jina-ai/jina.git"
 
-  # ── S11 (13) — ANCHOR: apache/doris + C++ DB engines ───────────
-  "https://github.com/apache/doris.git"
-  "https://github.com/StarRocks/starrocks.git"
+  # ── S11 (10) — ANCHOR: yugabyte/yugabyte-db + C++ DB engines ───
   "https://github.com/CnosDB/cnosdb.git"
   "https://github.com/MaterializeInc/materialize.git"
   "https://github.com/readysettech/readyset.git"
   "https://github.com/risingwavelabs/risingwave.git"
   "https://github.com/surrealdb/surrealdb.git"
   "https://github.com/xtdb/xtdb.git"
-  "https://github.com/ydb-platform/ydb.git"
   "https://github.com/yugabyte/yugabyte-db.git"
   "https://github.com/neondatabase/neon.git"
   "https://github.com/apache/dubbo.git"
@@ -273,7 +268,7 @@ REPOS=(
   "https://github.com/grafana/alloy.git"
   "https://github.com/grafana/beyla.git"
 
-  # ── S17 (13) — ANCHOR: DataDog/integrations-core + Prometheus ───
+  # ── S17 (11) — ANCHOR: DataDog/integrations-core + Prometheus ───
   "https://github.com/DataDog/integrations-core.git"
   "https://github.com/prometheus/prometheus.git"
   "https://github.com/prometheus/node_exporter.git"
@@ -284,6 +279,7 @@ REPOS=(
   "https://github.com/prometheus-community/postgres_exporter.git"
   "https://github.com/prometheus-community/json_exporter.git"
   "https://github.com/prometheus-community/windows_exporter.git"
+  "https://github.com/ydb-platform/ydb.git"
 
   # ── S18 (13) — ANCHOR: grafana/grafana + metrics ecosystem ──────
   "https://github.com/grafana/grafana.git"
@@ -341,6 +337,7 @@ REPOS=(
   "https://github.com/trufflesecurity/trufflehog.git"
   "https://github.com/tsenart/vegeta.git"
   "https://github.com/cloudflare/cloudflared.git"
+  "https://github.com/StarRocks/starrocks.git"
 
   # ── S22 (13) — ANCHOR: kamon-io/kamon + Java APM / Netflix ──────
   "https://github.com/kamon-io/kamon.git"
@@ -357,7 +354,8 @@ REPOS=(
   "https://github.com/OpenFeign/feign.git"
   "https://github.com/reactor/reactor-core.git"
 
-  # ── S23 (13) — ANCHOR: phoenix_live_view + Elixir/Ruby/Swift ────
+  # ── S23 (14) — ANCHOR: microsoft/vscode + Elixir/Ruby/Swift ─────
+  "https://github.com/microsoft/vscode.git"
   "https://github.com/phoenixframework/phoenix_live_view.git"
   "https://github.com/dashbitco/broadway.git"
   "https://github.com/nerves-hub/nerves_hub_web.git"
@@ -386,7 +384,7 @@ REPOS=(
   "https://github.com/mattermost/mattermost.git"
   "https://github.com/bitwarden/clients.git"
 
-  # ── S25 (13) — ANCHOR: influxdata/telegraf + time-series stack ──
+  # ── S25 (12) — ANCHOR: influxdata/telegraf + time-series stack ──
   "https://github.com/influxdata/telegraf.git"
   "https://github.com/influxdata/kapacitor.git"
   "https://github.com/influxdata/chronograf.git"
@@ -398,6 +396,7 @@ REPOS=(
   "https://github.com/jenkinsci/prometheus-plugin.git"
   "https://github.com/Azure/prometheus-collector.git"
   "https://github.com/open-telemetry/opentelemetry-cpp.git"
+  "https://github.com/apache/kafka.git"
 
   # ── S26 (13) — ANCHOR: thingsboard + Java IoT / enterprise ──────
   "https://github.com/thingsboard/thingsboard.git"
@@ -427,6 +426,7 @@ REPOS=(
   "https://github.com/metallb/metallb.git"
   "https://github.com/rook/rook.git"
   "https://github.com/ory/oathkeeper.git"
+  "https://github.com/apache/hadoop.git"
 
   # ── S28 (13) — ANCHOR: netdata/netdata + remaining mixed ────────
   "https://github.com/netdata/netdata.git"
@@ -448,9 +448,9 @@ REPOS=(
 COLLISION_NAMES="flux"
 
 TOTAL_REPOS=${#REPOS[@]}
-# S1-S7: 14 repos, S8-S28: 13 repos (7×14 + 21×13 = 371)
-SHARD_SIZES=(12 14 14 14 14 13 14 13 13 12 13 12 13 13 13 13 10 11 13 13 12 13 13 12 11 13 12 13)
-SHARD_STARTS=(0 12 26 40 54 68 81 95 108 121 133 146 158 171 184 197 210 220 231 244 257 269 282 295 307 318 331 343)
+# Shard sizes vary after R901 rebalance: S1=13, S5=12, S7=13, S11=10, S17=11, S21-S23=13-14, S25=12, S27=13
+SHARD_SIZES=(13 14 14 14 12 13 13 13 13 12 10 12 13 13 13 13 11 11 13 13 13 13 14 12 12 13 13 13)
+SHARD_STARTS=(0 13 27 41 55 67 80 93 106 119 131 141 153 166 179 192 205 216 227 240 253 266 279 293 305 317 330 343)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
