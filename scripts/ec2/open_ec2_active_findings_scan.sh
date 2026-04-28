@@ -562,8 +562,9 @@ echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 
 # Install deps (AL2023 ARM64)
-dnf install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || true
+dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || \
+yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
+echo "=== dnf/yum install done ==="
 
 # Install Go 1.26.1
 curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
@@ -589,8 +590,9 @@ cd MetricGuard
 # Python venv + install
 python3.11 -m venv .venv
 source .venv/bin/activate
-pip install --no-cache-dir --upgrade pip
-pip install --no-cache-dir -e ".[pro]" || pip install --no-cache-dir -e ".[semgrep,rich]" || pip install --no-cache-dir -e .
+pip install -q --no-cache-dir --upgrade pip
+pip install -q --no-cache-dir -e ".[pro]" || pip install -q --no-cache-dir -e ".[semgrep,rich]" || pip install -q --no-cache-dir -e .
+echo "=== pip install done ==="
 
 # Build Go SSA binary for Linux ARM64
 export HOME=/root GOPATH=/opt/MetricGuard/.go GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache
@@ -599,8 +601,8 @@ cd /opt/MetricGuard
 
 # Build TS SSA engine
 cd /opt/MetricGuard/metricguard/scanners/deep_scan/typescript
-npm install typescript 2>&1 || echo "WARN: npm install failed"
-npx tsc --project tsconfig.json 2>&1 || echo "WARN: TS SSA build failed"
+npm install typescript --silent 2>/dev/null || echo "WARN: npm install failed"
+npx tsc --project tsconfig.json > /dev/null 2>&1 || echo "WARN: TS SSA build failed"
 cd /opt/MetricGuard
 
 # Build Java SSA engine
@@ -650,7 +652,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting Active Findings shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 TERM=xterm-256color && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} bash scripts/oss_scan_simple.sh ${WORKERS}"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache NO_COLOR=1 && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} bash scripts/oss_scan_simple.sh ${WORKERS}"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
