@@ -194,6 +194,22 @@ export default function LandingPage() {
               </a>
             </Button>
           </div>
+
+          <div className="mt-12">
+            <p className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+              Detects cardinality risks across
+            </p>
+            <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2">
+              {PLATFORMS.map((p) => (
+                <span
+                  key={p}
+                  className="rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
+                >
+                  {p}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
       </section>
 
@@ -514,26 +530,6 @@ export default function LandingPage() {
             <p className="mt-10 text-center text-xs text-muted-foreground">
               Validated on 20,000+ trap corpus &middot; 1,500+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
             </p>
-          </ScrollReveal>
-        </div>
-      </section>
-
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 py-12 md:px-6">
-          <ScrollReveal>
-            <p className="mb-6 text-center text-sm font-medium text-muted-foreground">
-              Works with every major observability platform
-            </p>
-            <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
-              {PLATFORMS.map((p) => (
-                <span
-                  key={p}
-                  className="text-sm font-medium text-muted-foreground/70 transition-colors hover:text-foreground"
-                >
-                  {p}
-                </span>
-              ))}
-            </div>
           </ScrollReveal>
         </div>
       </section>
