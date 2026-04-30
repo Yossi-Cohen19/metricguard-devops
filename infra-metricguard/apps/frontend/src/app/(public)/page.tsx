@@ -295,6 +295,50 @@ export default function LandingPage() {
                   <div className="text-foreground">).inc()</div>
                 </div>
               </div>
+
+              <div className="overflow-hidden rounded-xl border border-red-500/20">
+                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
+                  <div className="flex gap-1.5">
+                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
+                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
+                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
+                  </div>
+                  <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
+                </div>
+                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                  <div className="text-muted-foreground">// Go &mdash; Datadog</div>
+                  <div className="mt-2 text-foreground">
+                    statsd.Incr(&quot;api.requests&quot;,
+                  </div>
+                  <div className="text-red-400">
+                    {"    "}[]string&#123;&quot;user_id:&quot; + req.UserID&#125;,{"  "}
+                    <span className="text-red-400/60"># &larr; 1M users = 1M tag values</span>
+                  </div>
+                  <div className="text-foreground">{"    "}1)</div>
+                </div>
+              </div>
+
+              <div className="overflow-hidden rounded-xl border border-emerald-500/20">
+                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
+                  <div className="flex gap-1.5">
+                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
+                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
+                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
+                  </div>
+                  <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
+                </div>
+                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                  <div className="text-muted-foreground">// Go &mdash; Datadog</div>
+                  <div className="mt-2 text-foreground">
+                    statsd.Incr(&quot;api.requests&quot;,
+                  </div>
+                  <div className="text-emerald-400">
+                    {"    "}[]string&#123;&quot;region:&quot; + region&#125;,{"  "}
+                    <span className="text-emerald-400/60"># &larr; bounded enum (us-east, eu-west, &hellip;)</span>
+                  </div>
+                  <div className="text-foreground">{"    "}1)</div>
+                </div>
+              </div>
             </div>
           </ScrollReveal>
         </div>
