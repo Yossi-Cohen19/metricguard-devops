@@ -106,6 +106,7 @@ func main() {
 	sarifH := handler.NewSARIFHandler(pool, log, notifier)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer)
 	creditsH := handler.NewCreditsHandler(pool, log)
+	couponsH := handler.NewCouponsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts, signer)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
@@ -184,6 +185,10 @@ func main() {
 			// lives under the authenticated group.
 			r.Post("/license/regenerate", licenseH.Regenerate)
 
+			// Promotional coupon redemption — requires the user to be
+			// signed in (have an active license) before they can redeem.
+			r.Post("/coupons/redeem", couponsH.Redeem)
+
 			// Free + PRO: basic findings access
 			r.Get("/findings", findingsH.List)
 			r.Get("/findings/overview", findingsH.Overview)
@@ -212,6 +217,7 @@ func main() {
 
 		// Admin-only: super admin metrics (protected by ADMIN_USER_ID check)
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/metrics", adminH.Metrics)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/coupons/{code}/stats", couponsH.AdminStats)
 	})
 
 	// Server
