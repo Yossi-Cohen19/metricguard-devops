@@ -43,16 +43,17 @@ export default async function AdminPage() {
   const data = metrics ?? { total_orgs: 0, total_scans: 0, top_orgs: [] };
 
   const tierColors: Record<string, string> = {
-    pro: "bg-violet-500/20 text-violet-400 border-violet-500/30",
-    enterprise: "bg-amber-500/20 text-amber-400 border-amber-500/30",
-    free: "bg-zinc-500/20 text-zinc-400 border-zinc-500/30",
+    pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
+    enterprise: "bg-severity-medium/20 text-severity-medium border-severity-medium/30",
+    credits: "bg-primary/20 text-primary border-primary/30",
+    free: "bg-muted/50 text-muted-foreground border-border",
   };
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex items-center gap-3">
-        <Crown className="h-6 w-6 text-amber-400" />
+        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
           <p className="text-sm text-muted-foreground">
@@ -63,12 +64,12 @@ export default async function AdminPage() {
 
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="border-violet-500/20">
+        <Card className="border-severity-low/20">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               Total Organizations
             </CardTitle>
-            <Building2 className="h-4 w-4 text-violet-400" />
+            <Building2 aria-hidden="true" className="h-4 w-4 text-severity-low" />
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold">{data.total_orgs}</div>
@@ -78,12 +79,12 @@ export default async function AdminPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-blue-500/20">
+        <Card className="border-primary/20">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               Total Scans Processed
             </CardTitle>
-            <BarChart3 className="h-4 w-4 text-blue-400" />
+            <BarChart3 aria-hidden="true" className="h-4 w-4 text-primary" />
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold">
@@ -95,12 +96,12 @@ export default async function AdminPage() {
           </CardContent>
         </Card>
 
-        <Card className="border-green-500/20">
+        <Card className="border-severity-resolved/20">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
               Total FinOps Impact
             </CardTitle>
-            <DollarSign className="h-4 w-4 text-green-400" />
+            <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
           </CardHeader>
           <CardContent>
             <div className="text-3xl font-bold">
@@ -140,7 +141,7 @@ export default async function AdminPage() {
               {data.top_orgs.map((org, i) => (
                 <div
                   key={org.org_id}
-                  className="flex items-center justify-between rounded-lg border border-[hsl(var(--border))] p-4"
+                  className="flex items-center justify-between rounded-lg border border-border p-4"
                 >
                   <div className="flex items-center gap-4">
                     <span className="text-lg font-bold text-muted-foreground w-6">

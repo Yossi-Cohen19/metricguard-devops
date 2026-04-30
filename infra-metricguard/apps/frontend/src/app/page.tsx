@@ -26,11 +26,11 @@ import { MobileNav } from "@/components/landing/mobile-nav";
 export const metadata: Metadata = {
   title: "MetricGuard \u2014 Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,910+ Semgrep rules, 22 DFA + 5 SSA engines, 96% success rate. Free and open source.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,910+ Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
   openGraph: {
     title: "MetricGuard \u2014 Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 1,910+ rules, $0 to start.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 1,910+ rules, 93.69% precision. Enterprise-grade from $25/scan.",
   },
 };
 
@@ -42,8 +42,8 @@ const STATS_ROW1 = [
   { value: "22", label: "Languages" },
   { value: "1,910+", label: "Semgrep Rules" },
   { value: "25,000+", label: "Real Cardinality Explosion Cases" },
-  { value: "96%", label: "Precision" },
-  { value: "96.3%", label: "FP Suppression Rate" },
+  { value: "93.69%", label: "Precision" },
+  { value: "97.7%", label: "FP Suppression Rate" },
 ];
 
 const STATS_ROW2 = [
@@ -112,37 +112,32 @@ const FEATURES = [
   },
 ];
 
-const BASIC_FEATURES = [
+const CREDITS_FEATURES = [
   "1,910+ Semgrep rules across 22 languages",
   "22 DFA engines (tree-sitter backward tracing)",
-  "Python SSA cross-module taint analysis",
+  "5 SSA taint analyzers (Go, TypeScript, C#, Java, Python)",
   "Signal Quality Analysis (97.9% accuracy)",
-  "Semantic Import Gate (96.3% FP suppression)",
+  "Semantic Import Gate (97.7% FP suppression)",
   "YAML, JSON, TOML infra scanners",
   "AWS / GCP / Azure cloud SDK scanners",
   "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
-  "SARIF output + GitHub Action with PR comments",
-  "JUnit XML for Jenkins / GitLab / Azure DevOps",
+  "SARIF output with evidence + why_risky narrative",
   "Baseline suppression for legacy debt",
-  "FinOps cost estimates (static pricing)",
+  "FinOps cost estimates with fix_priority_score",
   "Policy-as-Code governance",
   "CODEOWNERS integration & cost attribution",
   "Compliance attestation (SOC 2 / ISO 27001)",
-  "500 files per scan (soft limit)",
-  "1 monthly Deep Scan (Golden Token)",
 ];
 
 const ENTERPRISE_EXTRAS = [
-  "Unlimited files per scan",
-  "Go SSA deep taint analysis (98.7% recall)",
-  "TypeScript SSA (74 sinks, async/await, ORM schema)",
-  "C# Roslyn inter-procedural analysis (99% precision)",
-  "Java JDT inter-procedural analysis (300+ sinks)",
-  "Deep Scan engines always on (no token needed)",
-  "SaaS dashboard with findings upload",
-  "Jira / Slack scan alerting",
-  "Air-gap support (30-day offline JWT)",
-  "Enterprise Impact Calculator (live API)",
+  "Unlimited scans — no credit counting",
+  "CI/CD: --upload, --staged, --diff-report, --pr-comment-file",
+  "GitHub Action with PR comments & SARIF upload",
+  "JUnit XML for Jenkins / GitLab / Azure DevOps",
+  "Jira / Slack scan alerting on critical findings",
+  "SaaS dashboard with findings upload & team leaderboard",
+  "30-day offline JWT + 7-day grace (air-gap compatible)",
+  "Enterprise Impact Calculator (live API pricing)",
   "Priority support & SLA",
 ];
 
@@ -169,30 +164,30 @@ const PLATFORMS = [
 
 export default function LandingPage() {
   return (
-    <div className="min-h-screen bg-[hsl(var(--background))] text-[hsl(var(--foreground))]">
+    <div className="min-h-screen bg-background text-foreground">
       {/* ----------------------------------------------------------------- */}
       {/* Navbar                                                             */}
       {/* ----------------------------------------------------------------- */}
-      <header className="sticky top-0 z-50 border-b border-[hsl(var(--border))]/50 bg-[hsl(var(--background))]/80 backdrop-blur-xl">
+      <header className="sticky top-0 z-50 border-b border-border/50 bg-background/80 backdrop-blur-xl">
         <nav className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 md:px-6">
           <Link href="/" className="flex items-center gap-2 font-semibold">
-            <Shield className="h-5 w-5 text-[hsl(var(--primary))]" />
+            <Shield className="h-5 w-5 text-primary" />
             <span className="text-lg">MetricGuard</span>
           </Link>
 
           {/* Desktop nav */}
           <div className="hidden items-center gap-6 md:flex">
-            <a href="#features" className="text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] transition-colors">
+            <a href="#features" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
               Features
             </a>
-            <a href="#pricing" className="text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] transition-colors">
+            <a href="#pricing" className="text-sm text-muted-foreground hover:text-foreground transition-colors">
               Pricing
             </a>
             <a
               href="https://github.com/Yossi-Cohen19/MetricGuard#readme"
               target="_blank"
               rel="noopener noreferrer"
-              className="text-sm text-[hsl(var(--muted-foreground))] hover:text-[hsl(var(--foreground))] transition-colors"
+              className="text-sm text-muted-foreground hover:text-foreground transition-colors"
             >
               Docs
             </a>
@@ -226,14 +221,14 @@ export default function LandingPage() {
 
           <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight md:text-5xl lg:text-6xl">
             Stop Metric Cardinality Explosions{" "}
-            <span className="bg-gradient-to-r from-[hsl(var(--primary))] to-[hsl(217,91%,75%)] bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-primary to-blue-300 bg-clip-text text-transparent">
               Before Production
             </span>
           </h1>
 
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-[hsl(var(--muted-foreground))] md:text-xl">
+          <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground md:text-xl">
             One unbounded label can cost{" "}
-            <span className="font-semibold text-[hsl(var(--foreground))]">$47,000/month</span>.
+            <span className="font-semibold text-foreground">$47,000/month</span>.
             MetricGuard catches Denial-of-Wallet issues in your CI pipeline &mdash;
             across Prometheus, Datadog, OTel, CloudWatch, and 10+ more platforms.
           </p>
@@ -261,7 +256,7 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Problem Statement                                                  */}
       {/* ----------------------------------------------------------------- */}
-      <section className="border-b border-[hsl(var(--border))]">
+      <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="text-center">
@@ -269,7 +264,7 @@ export default function LandingPage() {
                 One Line of Code.{" "}
                 <span className="text-red-400">$47,000/month.</span>
               </h2>
-              <p className="mx-auto mt-4 max-w-2xl text-[hsl(var(--muted-foreground))]">
+              <p className="mx-auto mt-4 max-w-2xl text-muted-foreground">
                 When a runtime value like a user ID, UUID, or request path leaks into a metric label,
                 it creates one time series per unique value. At scale, that is a cardinality explosion.
               </p>
@@ -280,7 +275,7 @@ export default function LandingPage() {
             <div className="mt-12 grid gap-6 md:grid-cols-2">
               {/* Dangerous code */}
               <div className="overflow-hidden rounded-xl border border-red-500/20">
-                <div className="flex items-center justify-between border-b border-[hsl(var(--border))]/50 bg-[#0d1117] px-4 py-2">
+                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
                   <div className="flex gap-1.5">
                     <div className="h-3 w-3 rounded-full bg-red-500/80" />
                     <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
@@ -289,21 +284,21 @@ export default function LandingPage() {
                   <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
                 </div>
                 <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-[hsl(var(--muted-foreground))]"># Python &mdash; Prometheus</div>
-                  <div className="mt-2 text-[hsl(var(--foreground))]">
+                  <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
+                  <div className="mt-2 text-foreground">
                     counter.labels(
                   </div>
                   <div className="text-red-400">
                     {"    "}user_id=request.user.id{"  "}
                     <span className="text-red-400/60"># &larr; 1M users = 1M series</span>
                   </div>
-                  <div className="text-[hsl(var(--foreground))]">).inc()</div>
+                  <div className="text-foreground">).inc()</div>
                 </div>
               </div>
 
               {/* Safe code */}
               <div className="overflow-hidden rounded-xl border border-emerald-500/20">
-                <div className="flex items-center justify-between border-b border-[hsl(var(--border))]/50 bg-[#0d1117] px-4 py-2">
+                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
                   <div className="flex gap-1.5">
                     <div className="h-3 w-3 rounded-full bg-red-500/80" />
                     <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
@@ -312,15 +307,15 @@ export default function LandingPage() {
                   <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
                 </div>
                 <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-[hsl(var(--muted-foreground))]"># Python &mdash; Prometheus</div>
-                  <div className="mt-2 text-[hsl(var(--foreground))]">
+                  <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
+                  <div className="mt-2 text-foreground">
                     counter.labels(
                   </div>
                   <div className="text-emerald-400">
                     {"    "}endpoint=&quot;/api/users&quot;{"  "}
                     <span className="text-emerald-400/60"># &larr; fixed, bounded value</span>
                   </div>
-                  <div className="text-[hsl(var(--foreground))]">).inc()</div>
+                  <div className="text-foreground">).inc()</div>
                 </div>
               </div>
             </div>
@@ -331,31 +326,31 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Stats Bar                                                          */}
       {/* ----------------------------------------------------------------- */}
-      <section className="border-b border-[hsl(var(--border))]">
+      <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
           <ScrollReveal>
             <div className="glass rounded-2xl p-6 md:p-8">
               <div className="grid grid-cols-2 gap-6 md:grid-cols-5">
                 {STATS_ROW1.map((stat) => (
                   <div key={stat.label} className="text-center">
-                    <p className="text-3xl font-bold text-[hsl(var(--primary))] md:text-4xl">
+                    <p className="text-3xl font-bold text-primary md:text-4xl">
                       {stat.value}
                     </p>
-                    <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">{stat.label}</p>
+                    <p className="mt-1 text-sm text-muted-foreground">{stat.label}</p>
                   </div>
                 ))}
               </div>
-              <div className="mt-6 border-t border-[hsl(var(--border))]/30 pt-6">
-                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-[hsl(var(--muted-foreground))]/60">
+              <div className="mt-6 border-t border-border/30 pt-6">
+                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
                   Deep Scan Analysis (PRO)
                 </p>
                 <div className="grid grid-cols-3 gap-6">
                   {STATS_ROW2.map((stat) => (
                     <div key={stat.label} className="text-center">
-                      <p className="text-2xl font-bold text-[hsl(var(--primary))] md:text-3xl">
+                      <p className="text-2xl font-bold text-primary md:text-3xl">
                         {stat.value}
                       </p>
-                      <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">{stat.label}</p>
+                      <p className="mt-1 text-sm text-muted-foreground">{stat.label}</p>
                     </div>
                   ))}
                 </div>
@@ -368,18 +363,18 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Terminal Demo                                                      */}
       {/* ----------------------------------------------------------------- */}
-      <section className="border-b border-[hsl(var(--border))]">
+      <section className="border-b border-border">
         <div className="mx-auto max-w-4xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-10 text-center">
               <h2 className="text-3xl font-bold md:text-4xl">See It in Action</h2>
-              <p className="mt-3 text-[hsl(var(--muted-foreground))]">
+              <p className="mt-3 text-muted-foreground">
                 Install in seconds. Get actionable findings with dollar-value impact estimates.
               </p>
             </div>
           </ScrollReveal>
           <ScrollReveal delay={0.1}>
-            <HeroTerminal className="shadow-2xl shadow-[hsl(var(--primary))]/5" />
+            <HeroTerminal className="shadow-2xl shadow-primary/5" />
           </ScrollReveal>
         </div>
       </section>
@@ -387,12 +382,12 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* How It Works                                                       */}
       {/* ----------------------------------------------------------------- */}
-      <section className="border-b border-[hsl(var(--border))]">
+      <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-12 text-center">
               <h2 className="text-3xl font-bold md:text-4xl">Three Steps to Zero Cardinality Debt</h2>
-              <p className="mt-3 text-[hsl(var(--muted-foreground))]">
+              <p className="mt-3 text-muted-foreground">
                 From install to production-safe in under five minutes.
               </p>
             </div>
@@ -403,19 +398,19 @@ export default function LandingPage() {
               <ScrollReveal key={step.title} delay={i * 0.1}>
                 <Card className="glass h-full">
                   <CardHeader>
-                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]">
+                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
                       <step.icon className="h-5 w-5" />
                     </div>
                     <CardTitle className="text-lg">
-                      <span className="mr-2 text-[hsl(var(--primary))]">{i + 1}.</span>
+                      <span className="mr-2 text-primary">{i + 1}.</span>
                       {step.title}
                     </CardTitle>
                   </CardHeader>
                   <CardContent>
-                    <code className="block rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-[hsl(var(--muted-foreground))]">
+                    <code className="block rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-muted-foreground">
                       {step.command}
                     </code>
-                    <p className="mt-3 text-sm text-[hsl(var(--muted-foreground))]">{step.description}</p>
+                    <p className="mt-3 text-sm text-muted-foreground">{step.description}</p>
                   </CardContent>
                 </Card>
               </ScrollReveal>
@@ -427,7 +422,7 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Features                                                           */}
       {/* ----------------------------------------------------------------- */}
-      <section id="features" className="border-b border-[hsl(var(--border))]">
+      <section id="features" className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-12 text-center">
@@ -435,7 +430,7 @@ export default function LandingPage() {
               <h2 className="text-3xl font-bold md:text-4xl">
                 Enterprise-Grade Detection
               </h2>
-              <p className="mt-3 text-[hsl(var(--muted-foreground))]">
+              <p className="mt-3 text-muted-foreground">
                 Multi-layer analysis that catches what linters and code review miss.
               </p>
             </div>
@@ -446,7 +441,7 @@ export default function LandingPage() {
               <ScrollReveal key={feature.title} delay={i * 0.06}>
                 <Card className="glass h-full transition-shadow hover:glow-sm">
                   <CardHeader>
-                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-[hsl(var(--primary))]/10 text-[hsl(var(--primary))]">
+                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
                       <feature.icon className="h-5 w-5" />
                     </div>
                     <CardTitle className="text-base">{feature.title}</CardTitle>
@@ -466,44 +461,49 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Pricing                                                            */}
       {/* ----------------------------------------------------------------- */}
-      <section id="pricing" className="border-b border-[hsl(var(--border))]">
+      <section id="pricing" className="border-b border-border">
         <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-12 text-center">
-              <h2 className="text-3xl font-bold md:text-4xl">Simple, Transparent Pricing</h2>
-              <p className="mt-3 text-[hsl(var(--muted-foreground))]">
-                Every feature included in both tiers. Upgrade for unlimited files and always-on Deep Scan.
+              <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">Simple, Transparent Pricing</h2>
+              <p className="mt-3 text-muted-foreground">
+                All paid tiers include every engine. Upgrade to Enterprise for unlimited scans and CI/CD integration.
               </p>
             </div>
           </ScrollReveal>
 
           <div className="grid gap-8 md:grid-cols-2">
-            {/* Basic */}
+            {/* Pay-as-you-Go Credits */}
             <ScrollReveal>
-              <Card className="glass h-full">
+              <Card className="glass h-full flex flex-col">
                 <CardHeader>
-                  <CardTitle className="text-xl">Basic</CardTitle>
-                  <div className="mt-2">
-                    <span className="text-4xl font-bold">$99</span>
-                    <span className="text-[hsl(var(--muted-foreground))]"> / month</span>
+                  <CardTitle className="text-xl">Pay-as-you-Go</CardTitle>
+                  <div className="mt-2 flex items-end gap-1">
+                    <span className="text-4xl font-bold tabular-nums">$25</span>
+                    <span className="text-muted-foreground mb-1"> / scan</span>
                   </div>
+                  <p className="text-xs text-muted-foreground mt-1.5">
+                    Bundles: 5 scans / $100 &nbsp;·&nbsp; 10 / $200 &nbsp;·&nbsp;
+                    <span className="text-primary font-medium">25 / $400</span> &nbsp;·&nbsp; 50 / $800
+                    &nbsp;—&nbsp; credits never expire.
+                  </p>
                   <CardDescription className="mt-2">
-                    Full precision scanning with DFA engines, Python SSA, and Signal Quality. 93%+ precision out of the box.
+                    Full precision scanning. All 22 DFA + 5 SSA engines included. No subscription required.
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
-                  <ul className="space-y-2.5">
-                    {BASIC_FEATURES.map((f) => (
+                <CardContent className="flex flex-col flex-1">
+                  <ul className="space-y-2.5 flex-1">
+                    {CREDITS_FEATURES.map((f) => (
                       <li key={f} className="flex items-start gap-2 text-sm">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--success))]" />
-                        <span className="text-[hsl(var(--muted-foreground))]">{f}</span>
+                        <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-success" />
+                        <span className="text-muted-foreground">{f}</span>
                       </li>
                     ))}
                   </ul>
-                  <Button variant="outline" size="lg" className="mt-6 w-full" asChild>
+                  <Button variant="outline" size="lg" className="mt-6 w-full cursor-pointer" asChild>
                     <Link href="/sign-up">
-                      Start Basic Trial
-                      <ChevronRight className="ml-1 h-4 w-4" />
+                      Start with $25
+                      <ChevronRight aria-hidden="true" className="ml-1 h-4 w-4" />
                     </Link>
                   </Button>
                 </CardContent>
@@ -512,61 +512,68 @@ export default function LandingPage() {
 
             {/* Enterprise */}
             <ScrollReveal delay={0.1}>
-              <Card className="relative h-full border-[hsl(var(--primary))]/50 glow-md">
+              <Card className="relative h-full flex flex-col border-primary/50 glow-md">
                 <div className="absolute -top-3 right-6">
-                  <Badge className="bg-[hsl(var(--primary))] px-3 py-1 text-xs font-semibold text-[hsl(var(--primary-foreground))]">
+                  <Badge className="bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
                     MOST POPULAR
                   </Badge>
                 </div>
                 <CardHeader>
                   <CardTitle className="text-xl">Enterprise</CardTitle>
-                  <div className="mt-2">
-                    <span className="text-4xl font-bold">$999</span>
-                    <span className="text-[hsl(var(--muted-foreground))]"> / month</span>
+                  <div className="mt-2 flex items-end gap-1">
+                    <span className="text-4xl font-bold tabular-nums">$800</span>
+                    <span className="text-muted-foreground mb-1"> / month</span>
                   </div>
                   <CardDescription className="mt-2">
-                    Unlimited files. 5 SSA taint engines always on. Air-gap compatible. Enterprise precision that pays for itself.
+                    Unlimited scans, all CI/CD features, 30-day offline JWT. Enterprise precision that pays for itself.
                   </CardDescription>
                 </CardHeader>
-                <CardContent>
-                  <p className="mb-3 text-xs font-medium text-[hsl(var(--muted-foreground))]">
-                    Everything in Basic, plus:
+                <CardContent className="flex flex-col flex-1">
+                  <p className="mb-3 text-xs font-medium text-muted-foreground">
+                    Everything in Pay-as-you-Go, plus:
                   </p>
-                  <ul className="space-y-2.5">
+                  <ul className="space-y-2.5 flex-1">
                     {ENTERPRISE_EXTRAS.map((f) => (
                       <li key={f} className="flex items-start gap-2 text-sm">
-                        <Check className="mt-0.5 h-4 w-4 shrink-0 text-[hsl(var(--primary))]" />
-                        <span className="text-[hsl(var(--foreground))]">{f}</span>
+                        <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                        <span className="text-foreground">{f}</span>
                       </li>
                     ))}
                   </ul>
-                  <Button size="lg" className="mt-6 w-full" asChild>
+                  <Button size="lg" className="mt-6 w-full cursor-pointer" asChild>
                     <Link href="/sign-up">
                       Start Enterprise Trial
-                      <ChevronRight className="ml-1 h-4 w-4" />
+                      <ChevronRight aria-hidden="true" className="ml-1 h-4 w-4" />
                     </Link>
                   </Button>
                 </CardContent>
               </Card>
             </ScrollReveal>
           </div>
+
+          {/* Trust footer */}
+          <ScrollReveal>
+            <p className="mt-10 text-center text-xs text-muted-foreground">
+              Validated on 12,081 trap corpus · R70 Wave 4: 183 OSS repos · 97.7% suppression · 93.69% precision · 96.53% recall
+            </p>
+          </ScrollReveal>
         </div>
       </section>
 
       {/* ----------------------------------------------------------------- */}
       {/* Platforms                                                          */}
       {/* ----------------------------------------------------------------- */}
-      <section className="border-b border-[hsl(var(--border))]">
+      <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-12 md:px-6">
           <ScrollReveal>
-            <p className="mb-6 text-center text-sm font-medium text-[hsl(var(--muted-foreground))]">
+            <p className="mb-6 text-center text-sm font-medium text-muted-foreground">
               Works with every major observability platform
             </p>
             <div className="flex flex-wrap items-center justify-center gap-x-8 gap-y-3">
               {PLATFORMS.map((p) => (
                 <span
                   key={p}
-                  className="text-sm font-medium text-[hsl(var(--muted-foreground))]/70 transition-colors hover:text-[hsl(var(--foreground))]"
+                  className="text-sm font-medium text-muted-foreground/70 transition-colors hover:text-foreground"
                 >
                   {p}
                 </span>
@@ -585,7 +592,7 @@ export default function LandingPage() {
             <h2 className="text-3xl font-bold md:text-4xl">
               Stop Paying for Metric Explosions
             </h2>
-            <p className="mx-auto mt-4 max-w-xl text-[hsl(var(--muted-foreground))] md:text-lg">
+            <p className="mx-auto mt-4 max-w-xl text-muted-foreground md:text-lg">
               Start scanning in 30 seconds. Catch cardinality bombs before they reach production
               and save your team from 3 AM pages and surprise invoices.
             </p>
@@ -607,21 +614,21 @@ export default function LandingPage() {
       {/* ----------------------------------------------------------------- */}
       {/* Footer                                                             */}
       {/* ----------------------------------------------------------------- */}
-      <footer className="border-t border-[hsl(var(--border))]">
+      <footer className="border-t border-border">
         <div className="mx-auto flex max-w-6xl flex-col items-center gap-6 px-4 py-10 md:flex-row md:justify-between md:px-6">
-          <div className="flex items-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
-            <Shield className="h-4 w-4 text-[hsl(var(--primary))]" />
-            <span className="font-medium text-[hsl(var(--foreground))]">MetricGuard</span>
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Shield className="h-4 w-4 text-primary" />
+            <span className="font-medium text-foreground">MetricGuard</span>
             <Separator orientation="vertical" className="mx-1 h-4" />
             <span>&copy; {new Date().getFullYear()}</span>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-[hsl(var(--muted-foreground))]">
+          <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
             <a
               href="https://github.com/Yossi-Cohen19/MetricGuard"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-[hsl(var(--foreground))] transition-colors"
+              className="hover:text-foreground transition-colors"
             >
               GitHub
             </a>
@@ -629,19 +636,19 @@ export default function LandingPage() {
               href="https://github.com/Yossi-Cohen19/MetricGuard#readme"
               target="_blank"
               rel="noopener noreferrer"
-              className="hover:text-[hsl(var(--foreground))] transition-colors"
+              className="hover:text-foreground transition-colors"
             >
               Documentation
             </a>
-            <a href="#pricing" className="hover:text-[hsl(var(--foreground))] transition-colors">
+            <a href="#pricing" className="hover:text-foreground transition-colors">
               Pricing
             </a>
-            <a href="mailto:sales@metricguard.io" className="hover:text-[hsl(var(--foreground))] transition-colors">
+            <a href="mailto:sales@metricguard.io" className="hover:text-foreground transition-colors">
               Contact
             </a>
           </div>
 
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+          <p className="text-xs text-muted-foreground">
             Built for platform engineers.
           </p>
         </div>

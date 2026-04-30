@@ -36,16 +36,16 @@ export function SecurityScore({ score, trend, label = "Global Security Score" }:
 
   // Color based on score
   const scoreColor =
-    score >= 80 ? "stroke-emerald-400" :
-    score >= 60 ? "stroke-yellow-400" :
-    score >= 40 ? "stroke-orange-400" :
-    "stroke-red-400";
+    score >= 80 ? "stroke-severity-resolved" :
+    score >= 60 ? "stroke-severity-medium" :
+    score >= 40 ? "stroke-severity-high" :
+    "stroke-severity-critical";
 
   const textColor =
-    score >= 80 ? "text-emerald-400" :
-    score >= 60 ? "text-yellow-400" :
-    score >= 40 ? "text-orange-400" :
-    "text-red-400";
+    score >= 80 ? "text-severity-resolved" :
+    score >= 60 ? "text-severity-medium" :
+    score >= 40 ? "text-severity-high" :
+    "text-severity-critical";
 
   const glowColor =
     score >= 80 ? "drop-shadow(0 0 20px rgba(52, 211, 153, 0.3))" :
@@ -124,8 +124,8 @@ export function SecurityScore({ score, trend, label = "Global Security Score" }:
             transition={{ delay: 1.2 }}
             className="flex items-center gap-1"
           >
-            <ArrowUpRight className={`h-4 w-4 ${trend > 0 ? "text-emerald-400" : "text-red-400 rotate-90"}`} />
-            <span className={`text-sm font-medium ${trend > 0 ? "text-emerald-400" : "text-red-400"}`}>
+            <ArrowUpRight aria-hidden="true" className={`h-4 w-4 ${trend > 0 ? "text-severity-resolved" : "text-severity-critical rotate-90"}`} />
+            <span className={`text-sm font-medium ${trend > 0 ? "text-severity-resolved" : "text-severity-critical"}`}>
               {trend > 0 ? "+" : ""}{trend}%
             </span>
             <span className="text-xs text-muted-foreground">since last scan</span>

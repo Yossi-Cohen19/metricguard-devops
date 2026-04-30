@@ -40,6 +40,8 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        success: "hsl(var(--success))",
+        warning: "hsl(var(--warning))",
         brand: {
           50: "#eef7ff",
           100: "#d9edff",
@@ -53,8 +55,15 @@ const config: Config = {
           900: "#193e8d",
           950: "#142756",
         },
-        success: "hsl(var(--success))",
-        warning: "hsl(var(--warning))",
+        /* Semantic severity tokens — theme-aware via CSS vars */
+        severity: {
+          critical: "hsl(var(--severity-critical))",
+          high: "hsl(var(--severity-high))",
+          medium: "hsl(var(--severity-medium))",
+          low: "hsl(var(--severity-low))",
+          info: "hsl(var(--severity-info))",
+          resolved: "hsl(var(--severity-resolved))",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -62,8 +71,9 @@ const config: Config = {
         sm: "calc(var(--radius) - 4px)",
       },
       fontFamily: {
-        sans: ["Inter", "system-ui", "sans-serif"],
-        mono: ["JetBrains Mono", "Menlo", "monospace"],
+        /* Use CSS vars set by next/font so the font is always loaded */
+        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        mono: ["var(--font-mono)", "Menlo", "monospace"],
       },
       keyframes: {
         "accordion-down": {

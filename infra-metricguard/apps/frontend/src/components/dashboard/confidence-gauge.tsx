@@ -12,9 +12,9 @@ export function ConfidenceGauge({ confidence, isTruePositive }: Props) {
   const offset = circumference - (confidence * circumference);
 
   const color =
-    pct >= 80 ? "text-green-400 stroke-green-400" :
-    pct >= 50 ? "text-yellow-400 stroke-yellow-400" :
-    "text-red-400 stroke-red-400";
+    pct >= 80 ? "text-severity-resolved stroke-severity-resolved" :
+    pct >= 50 ? "text-severity-medium stroke-severity-medium" :
+    "text-severity-critical stroke-severity-critical";
 
   return (
     <div className="flex items-center gap-4">
@@ -42,7 +42,7 @@ export function ConfidenceGauge({ confidence, isTruePositive }: Props) {
       </div>
       <div>
         <p className="text-sm font-medium">Engine Confidence</p>
-        <p className="text-xs text-[hsl(var(--muted-foreground))]">
+        <p className="text-xs text-muted-foreground">
           {isTruePositive === true && "Confirmed true positive"}
           {isTruePositive === false && "Marked false positive"}
           {isTruePositive === null && "Pending review"}

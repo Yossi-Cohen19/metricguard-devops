@@ -2,7 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { CreditCard, ExternalLink, Loader2, CheckCircle2 } from "lucide-react";
+import Link from "next/link";
+import { CreditCard, ExternalLink, Loader2, CheckCircle2, Coins } from "lucide-react";
 import { toast } from "sonner";
 
 interface Props {
@@ -22,6 +23,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
   const router = useRouter();
 
   const isEnterprise = tier === "pro" || tier === "enterprise";
+  const isCredits = tier === "credits";
 
   // Post-checkout JWT staleness: when Stripe redirects back with ?billing=success,
   // the webhook may not have fired yet. Poll Clerk metadata until tier reads "pro".
@@ -74,18 +76,18 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
   // Show confirming state while polling for webhook completion
   if (confirmingUpgrade) {
     return (
-      <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-6">
+      <div className="rounded-xl border border-border bg-background p-6">
         <div className="flex items-center gap-2">
           <CreditCard className="h-5 w-5 text-brand-500" />
           <h2 className="text-lg font-semibold">Billing</h2>
         </div>
-        <div className="mt-4 flex items-center gap-3 rounded-lg border border-[hsl(var(--primary)/0.3)] bg-[hsl(var(--primary)/0.05)] px-4 py-4">
-          <Loader2 className="h-5 w-5 animate-spin text-[hsl(var(--primary))]" />
+        <div className="mt-4 flex items-center gap-3 rounded-lg border border-primary/30 bg-primary/5 px-4 py-4">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
           <div>
-            <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+            <p className="text-sm font-medium text-foreground">
               Confirming your upgrade...
             </p>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            <p className="text-xs text-muted-foreground">
               Payment received. Activating your Enterprise subscription now.
             </p>
           </div>
@@ -147,85 +149,96 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
   };
 
   return (
-    <div className="rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--background))] p-6">
+    <div className="rounded-xl border border-border bg-background p-6">
       <div className="flex items-center gap-2">
         <CreditCard className="h-5 w-5 text-brand-500" />
         <h2 className="text-lg font-semibold">Billing</h2>
       </div>
-      <p className="mt-1 text-sm text-[hsl(var(--muted-foreground))]">
+      <p className="mt-1 text-sm text-muted-foreground">
         Manage your MetricGuard subscription and payment method.
       </p>
 
-      <div className="mt-4 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] p-4">
+      <div className="mt-4 rounded-lg border border-border bg-muted p-4">
         <div className="flex items-center justify-between">
           <div>
-            <p className="font-medium">Current Plan</p>
+            <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Current Plan</p>
             <div className="flex items-center gap-2">
-              <p className="text-2xl font-bold text-brand-500">
-                {isEnterprise ? "Enterprise" : "Basic"}
+              <p className="text-2xl font-bold text-primary">
+                {isEnterprise ? "Enterprise" : isCredits ? "Pay-as-you-Go Credits" : "Free"}
               </p>
               {isEnterprise && (
-                <CheckCircle2 className="h-5 w-5 text-[hsl(var(--success))]" />
+                <CheckCircle2 aria-hidden="true" className="h-5 w-5 text-severity-resolved" />
               )}
             </div>
-            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+            <p className="text-xs text-muted-foreground mt-0.5">
               {isEnterprise
-                ? "Unlimited files \u00B7 All SSA engines \u00B7 Air-gap support"
-                : "500 files/scan \u00B7 DFA + Python SSA \u00B7 1 monthly Deep Scan"}
+                ? "Unlimited scans \u00B7 All SSA engines \u00B7 CI/CD features \u00B7 Priority support"
+                : isCredits
+                ? "1 credit = 1 full scan \u00B7 All engines included \u00B7 Credits never expire"
+                : "No active plan \u00B7 Upload scans requires credits or Enterprise"}
             </p>
           </div>
-          {!isEnterprise && (
+          {isEnterprise && (
             <div className="text-right">
-              <p className="text-sm text-[hsl(var(--muted-foreground))]">Enterprise Plan</p>
-              <p className="text-xl font-bold">
-                $999
-                <span className="text-sm font-normal text-[hsl(var(--muted-foreground))]">
-                  /mo
-                </span>
-              </p>
-              <p className="text-xs text-[hsl(var(--muted-foreground))]">
-                Unlimited files &middot; All SSA engines &middot; Air-gap support
-              </p>
+              <p className="text-2xl font-bold tabular-nums">$800<span className="text-sm font-normal text-muted-foreground">/mo</span></p>
             </div>
+          )}
+          {isCredits && (
+            <Link
+              href="/credits"
+              className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              View balance \u2192
+            </Link>
           )}
         </div>
       </div>
 
-      {isAdmin && (
-        <div className="mt-4 flex gap-3">
-          {!isEnterprise && (
+      {/* Upgrade to Enterprise CTA (for credits or free tier) */}
+      {!isEnterprise && isAdmin && (
+        <div className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <p className="text-sm font-medium">Enterprise \u2014 $800<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Unlimited scans &middot; GitHub Action &middot; Jira/Slack alerts &middot; 30-day offline JWT &middot; Priority support
+              </p>
+            </div>
             <button
               onClick={handleUpgrade}
               disabled={upgrading}
-              className="flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-brand-700 disabled:opacity-50"
+              className="shrink-0 flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50 cursor-pointer"
             >
               {upgrading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalLink aria-hidden="true" className="h-3.5 w-3.5" />
               )}
-              {upgrading ? "Redirecting to Stripe..." : "Upgrade to Enterprise"}
+              {upgrading ? "Redirecting\u2026" : "Upgrade to Enterprise"}
             </button>
-          )}
-          {isEnterprise && stripeCustomerId && (
-            <button
-              onClick={handlePortal}
-              disabled={portalLoading}
-              className="flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] px-4 py-2 text-sm font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] disabled:opacity-50"
-            >
-              {portalLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <CreditCard className="h-3.5 w-3.5" />
-              )}
-              {portalLoading ? "Opening portal..." : "Manage Billing"}
-            </button>
-          )}
+          </div>
+        </div>
+      )}
+
+      {isEnterprise && isAdmin && stripeCustomerId && (
+        <div className="mt-4">
+          <button
+            onClick={handlePortal}
+            disabled={portalLoading}
+            className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted disabled:opacity-50 cursor-pointer"
+          >
+            {portalLoading ? (
+              <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <CreditCard aria-hidden="true" className="h-3.5 w-3.5" />
+            )}
+            {portalLoading ? "Opening portal\u2026" : "Manage Billing"}
+          </button>
         </div>
       )}
 
       {!isAdmin && (
-        <p className="mt-4 text-xs text-[hsl(var(--muted-foreground))]">
+        <p className="mt-4 text-xs text-muted-foreground">
           Contact your organization admin to manage billing.
         </p>
       )}

@@ -17,7 +17,7 @@ export default function DashboardLayout({
       <Sidebar collapsed={collapsed} onToggle={() => setCollapsed(!collapsed)} />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Header />
-        <main className="flex-1 overflow-y-auto p-6 mesh-gradient">{children}</main>
+        <main className="flex-1 overflow-y-auto p-6 mesh-bg">{children}</main>
       </div>
       <CommandPalette />
     </div>

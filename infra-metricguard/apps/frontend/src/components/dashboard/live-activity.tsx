@@ -24,8 +24,8 @@ const DEMO_ACTIVITIES: ActivityItem[] = [
 
 const typeConfig = {
   scan: { icon: Scan, color: "text-primary" },
-  finding: { icon: AlertTriangle, color: "text-orange-400" },
-  resolved: { icon: CheckCircle2, color: "text-emerald-400" },
+  finding: { icon: AlertTriangle, color: "text-severity-high" },
+  resolved: { icon: CheckCircle2, color: "text-severity-resolved" },
 };
 
 export function LiveActivity() {

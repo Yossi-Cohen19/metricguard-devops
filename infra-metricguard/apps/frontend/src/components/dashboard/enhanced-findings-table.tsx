@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useTransition } from "react";
+import Link from "next/link";
 import {
   useReactTable,
   getCoreRowModel,
@@ -100,6 +101,7 @@ export function EnhancedFindingsTable({ data }: Props) {
               setSelectedIds(new Set());
             }
           }}
+          aria-label="Select all rows"
         />
       ),
       cell: ({ row }) => (
@@ -111,6 +113,8 @@ export function EnhancedFindingsTable({ data }: Props) {
             else next.delete(row.original.id);
             setSelectedIds(next);
           }}
+          aria-label={`Select finding ${row.original.rule_id}`}
+          onClick={(e) => e.stopPropagation()}
         />
       ),
       size: 40,
@@ -121,13 +125,17 @@ export function EnhancedFindingsTable({ data }: Props) {
     }),
     columnHelper.accessor("severity", {
       header: ({ column }) => (
-        <button className="flex items-center gap-1" onClick={() => column.toggleSorting()}>
-          Severity <ArrowUpDown className="h-3 w-3" />
+        <button
+          className="flex items-center gap-1 cursor-pointer"
+          onClick={() => column.toggleSorting()}
+          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
+        >
+          Severity <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
       ),
       cell: (info) => {
         const val = info.getValue();
-        return <Badge variant={severityVariant[val] || "default"}>{val}</Badge>;
+        return <Badge variant={severityVariant[val] ?? "default"}>{val}</Badge>;
       },
       sortingFn: (a, b) => severityOrder[a.original.severity] - severityOrder[b.original.severity],
     }),
@@ -144,7 +152,7 @@ export function EnhancedFindingsTable({ data }: Props) {
       cell: (info) => {
         const val = info.getValue();
         return val ? (
-          <span className="text-xs font-mono text-blue-400">{val}</span>
+          <span className="text-xs font-mono text-primary">{val}</span>
         ) : (
           <span className="text-xs text-muted-foreground">—</span>
         );
@@ -152,27 +160,70 @@ export function EnhancedFindingsTable({ data }: Props) {
     }),
     columnHelper.accessor("estimated_monthly_cost", {
       header: ({ column }) => (
-        <button className="flex items-center gap-1" onClick={() => column.toggleSorting()}>
-          Est. Cost <ArrowUpDown className="h-3 w-3" />
+        <button
+          className="flex items-center gap-1 cursor-pointer"
+          onClick={() => column.toggleSorting()}
+          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
+        >
+          Est. Cost <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
       ),
       cell: (info) => (
-        <span className="font-mono text-sm text-red-400 font-medium">
+        <span className="font-mono text-sm text-severity-critical font-medium tabular-nums">
           ${info.getValue().toLocaleString()}
         </span>
       ),
     }),
     columnHelper.accessor("confidence", {
       header: ({ column }) => (
-        <button className="flex items-center gap-1" onClick={() => column.toggleSorting()}>
-          Confidence <ArrowUpDown className="h-3 w-3" />
+        <button
+          className="flex items-center gap-1 cursor-pointer"
+          onClick={() => column.toggleSorting()}
+          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
+        >
+          Confidence <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
+        </button>
+      ),
+      cell: (info) => {
+        const row = info.row.original;
+        const val = row.confidence_score ?? info.getValue();
+        const pct = Math.round(val * 100);
+        const color =
+          pct >= 90 ? "text-severity-resolved" :
+          pct >= 70 ? "text-severity-medium" :
+          "text-severity-critical";
+        return <span className={`text-sm font-medium tabular-nums ${color}`}>{pct}%</span>;
+      },
+    }),
+    columnHelper.accessor("fix_priority_score", {
+      header: ({ column }) => (
+        <button
+          className="flex items-center gap-1 cursor-pointer"
+          onClick={() => column.toggleSorting()}
+          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
+        >
+          Priority <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
       ),
       cell: (info) => {
         const val = info.getValue();
-        const pct = Math.round(val * 100);
-        const color = pct >= 90 ? "text-green-400" : pct >= 70 ? "text-yellow-400" : "text-red-400";
-        return <span className={`text-sm font-medium ${color}`}>{pct}%</span>;
+        if (val == null) return <span className="text-xs text-muted-foreground">—</span>;
+        const color = val >= 80 ? "text-severity-critical" : val >= 50 ? "text-severity-medium" : "text-muted-foreground";
+        return <span className={`text-sm font-bold tabular-nums ${color}`}>{val}</span>;
+      },
+    }),
+    columnHelper.accessor("fix_effort", {
+      header: "Effort",
+      cell: (info) => {
+        const val = info.getValue();
+        if (!val) return <span className="text-xs text-muted-foreground">—</span>;
+        const minutes = info.row.original.estimated_fix_minutes;
+        const color: Record<string, string> = { TRIVIAL: "text-severity-resolved", SIMPLE: "text-severity-low", MODERATE: "text-severity-medium", COMPLEX: "text-severity-critical" };
+        return (
+          <span className={`text-xs font-medium ${color[val] ?? "text-muted-foreground"}`}>
+            {val}{minutes ? ` ~${minutes}m` : ""}
+          </span>
+        );
       },
     }),
     columnHelper.accessor("status", {
@@ -205,7 +256,7 @@ export function EnhancedFindingsTable({ data }: Props) {
       {/* Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div className="flex items-center gap-2">
-          <Filter className="h-4 w-4 text-muted-foreground" />
+          <Filter aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           {["all", "critical", "high", "medium", "low"].map((sev) => (
             <Button
               key={sev}
@@ -213,6 +264,7 @@ export function EnhancedFindingsTable({ data }: Props) {
               size="sm"
               onClick={() => setSeverityFilter(sev)}
               className="h-7 text-xs capitalize"
+              aria-pressed={severityFilter === sev}
             >
               {sev}
             </Button>
@@ -225,9 +277,11 @@ export function EnhancedFindingsTable({ data }: Props) {
               variant="ghost"
               size="sm"
               onClick={() => setShowSuppressed(!showSuppressed)}
-              className="gap-1.5 text-xs"
+              className="gap-1.5 text-xs cursor-pointer"
             >
-              {showSuppressed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              {showSuppressed
+                ? <EyeOff aria-hidden="true" className="h-3.5 w-3.5" />
+                : <Eye aria-hidden="true" className="h-3.5 w-3.5" />}
               {showSuppressed ? "Hide" : "Show"} {suppressedCount} suppressed
             </Button>
           )}
@@ -238,29 +292,29 @@ export function EnhancedFindingsTable({ data }: Props) {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs"
+                className="h-7 text-xs cursor-pointer"
                 disabled={isPending}
                 onClick={() => handleBulkAction("suppressed")}
               >
-                {isPending ? "Updating..." : "Suppress"}
+                {isPending ? "Updating…" : "Suppress"}
               </Button>
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs"
+                className="h-7 text-xs cursor-pointer"
                 disabled={isPending}
                 onClick={() => handleBulkAction("resolved")}
               >
-                {isPending ? "Updating..." : "Resolve"}
+                {isPending ? "Updating…" : "Resolve"}
               </Button>
             </div>
           )}
         </div>
       </div>
 
-      {/* Table */}
+      {/* Table with horizontal scroll on small screens */}
       <Card>
-        <CardContent className="p-0">
+        <CardContent className="p-0 overflow-x-auto">
           <Table>
             <TableHeader>
               {table.getHeaderGroups().map((headerGroup) => (
@@ -284,18 +338,29 @@ export function EnhancedFindingsTable({ data }: Props) {
                 table.getRowModel().rows.map((row) => (
                   <TableRow
                     key={row.id}
-                    className={`cursor-pointer ${row.original.status === "suppressed" ? "opacity-50" : ""}`}
-                    onClick={(e) => {
-                      // Don't navigate when clicking checkbox
-                      if ((e.target as HTMLElement).closest('[role="checkbox"]')) return;
-                      router.push(`/findings/${row.original.id}`);
-                    }}
+                    className={row.original.status === "suppressed" ? "opacity-50" : ""}
                   >
-                    {row.getVisibleCells().map((cell) => (
-                      <TableCell key={cell.id}>
-                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                      </TableCell>
-                    ))}
+                    {row.getVisibleCells().map((cell) => {
+                      const isCheckbox = cell.column.id === "select";
+                      if (isCheckbox) {
+                        return (
+                          <TableCell key={cell.id}>
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </TableCell>
+                        );
+                      }
+                      return (
+                        <TableCell key={cell.id} className="p-0">
+                          <Link
+                            href={`/findings/${row.original.id}`}
+                            className="block px-4 py-3 hover:bg-accent/30 transition-colors duration-150"
+                            tabIndex={0}
+                          >
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </Link>
+                        </TableCell>
+                      );
+                    })}
                   </TableRow>
                 ))
               )}
@@ -313,6 +378,7 @@ export function EnhancedFindingsTable({ data }: Props) {
             size="sm"
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
+            className="cursor-pointer"
           >
             Previous
           </Button>
@@ -324,6 +390,7 @@ export function EnhancedFindingsTable({ data }: Props) {
             size="sm"
             onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}
+            className="cursor-pointer"
           >
             Next
           </Button>

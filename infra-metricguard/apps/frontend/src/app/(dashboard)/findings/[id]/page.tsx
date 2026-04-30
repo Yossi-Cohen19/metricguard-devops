@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield } from "lucide-react";
+import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield, AlertTriangle, ChevronDown, Layers, Clock, Hash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CodeDiff } from "@/components/dashboard/code-diff";
@@ -69,10 +69,34 @@ var httpRequestsByUserBucket = prometheus.NewHistogramVec(
   owner: "@platform-team",
   label_name: "user_id",
   metric_name: "http_requests_total",
-  scan_tier: "pro",
+  scan_tier: "enterprise",
   category: "DYNAMIC_LABEL_VALUE",
   created_at: "2026-03-15T14:23:00Z",
   resolved_at: null,
+  // R904 enrichment
+  scan_id: "mgs_ae2f58ba54f231",
+  confidence_score: 0.94,
+  fix_priority_score: 92,
+  fix_effort: "SIMPLE",
+  estimated_fix_minutes: 15,
+  false_positive_risk: "low",
+  cluster_size: 1,
+  cardinality_archetype: "user_id_like",
+  why_risky: "The label 'user_id' binds every unique user identifier directly into a Prometheus time series, causing the cardinality of 'http_requests_total' to grow linearly with your user base. At 2.4 M combinations this metric will exhaust Prometheus/Thanos memory and generate significant overages in cloud-hosted observability platforms.",
+  evidence: {
+    ssa_trace: [
+      "source: gin.Context.Query(\"user_id\") — untrusted HTTP query param",
+      "propagated via: labelVals := map[string]string{\"user_id\": userID}",
+      "sink: prometheus.CounterVec.With(labelVals).Inc()",
+    ],
+    dfa_reasoning: [
+      "Variable 'user_id' not in _KNOWN_BOUNDED_NAMES",
+      "No enum/switch/const guard detected in scope",
+      "Cardinality estimate > 100 k threshold (DFA state: S3:ALERT)",
+    ],
+    archetype_rationale: "Matches 'user_id_like' archetype: suffix _id + HTTP context source",
+  },
+  label_or_tag_name: "user_id",
 };
 
 async function getLicenseKey(): Promise<string | null> {
@@ -109,7 +133,7 @@ export default async function FindingDetailPage({
       {/* Back nav */}
       <Link
         href="/findings"
-        className="inline-flex items-center gap-1 text-sm text-[hsl(var(--muted-foreground))] transition-colors hover:text-[hsl(var(--foreground))]"
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to Findings
@@ -131,12 +155,24 @@ export default async function FindingDetailPage({
         <JiraButton findingId={finding.id} existingKey={finding.jira_issue_key} />
       </div>
 
+      {/* Why this is risky — narrative card */}
+      {finding.why_risky && (
+        <Card className="border-severity-critical/20 bg-severity-critical/5">
+          <CardContent className="pt-5 pb-4">
+            <div className="flex items-start gap-3">
+              <AlertTriangle aria-hidden="true" className="h-4 w-4 mt-0.5 shrink-0 text-severity-critical" />
+              <p className="text-sm leading-relaxed">{finding.why_risky}</p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Metadata grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 text-muted-foreground">
-              <GitBranch className="h-4 w-4" />
+              <GitBranch aria-hidden="true" className="h-4 w-4" />
               <span className="text-xs">Repository</span>
             </div>
             <p className="mt-1 font-medium">{finding.repository}</p>
@@ -149,10 +185,10 @@ export default async function FindingDetailPage({
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 text-muted-foreground">
-              <DollarSign className="h-4 w-4" />
+              <DollarSign aria-hidden="true" className="h-4 w-4" />
               <span className="text-xs">Estimated Monthly Cost</span>
             </div>
-            <p className="mt-1 text-2xl font-bold text-red-400">
+            <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">
               ${finding.estimated_monthly_cost.toLocaleString()}
             </p>
           </CardContent>
@@ -161,10 +197,10 @@ export default async function FindingDetailPage({
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 text-muted-foreground">
-              <Zap className="h-4 w-4" />
+              <Zap aria-hidden="true" className="h-4 w-4" />
               <span className="text-xs">Metric Cardinality</span>
             </div>
-            <p className="mt-1 text-2xl font-bold text-orange-400">
+            <p className="mt-1 text-2xl font-bold text-severity-high tabular-nums">
               {finding.metric_cardinality.toLocaleString()}
             </p>
             <p className="text-xs text-muted-foreground">unique label combinations</p>
@@ -174,44 +210,122 @@ export default async function FindingDetailPage({
         <Card>
           <CardContent className="pt-4">
             <ConfidenceGauge
-              confidence={finding.confidence}
+              confidence={finding.confidence_score ?? finding.confidence}
               isTruePositive={finding.is_true_positive}
             />
           </CardContent>
         </Card>
       </div>
 
-      {/* Finding metadata row */}
-      <div className="flex flex-wrap items-center gap-4 text-sm">
+      {/* R904 metadata row */}
+      <div className="flex flex-wrap items-center gap-3 text-sm">
         {finding.owner && (
           <div className="flex items-center gap-1.5 text-muted-foreground">
-            <User className="h-3.5 w-3.5" />
-            <span className="font-mono text-blue-400">{finding.owner}</span>
+            <User aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="font-mono text-primary">{finding.owner}</span>
+          </div>
+        )}
+        {finding.cardinality_archetype && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Tag aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded">{finding.cardinality_archetype}</span>
+          </div>
+        )}
+        {finding.fix_effort && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Clock aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="text-xs">{finding.fix_effort}{finding.estimated_fix_minutes ? ` (~${finding.estimated_fix_minutes}m)` : ""}</span>
+          </div>
+        )}
+        {finding.false_positive_risk && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Shield aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="text-xs">FP risk: <span className={
+              finding.false_positive_risk === "low" ? "text-severity-resolved" :
+              finding.false_positive_risk === "medium" ? "text-severity-medium" :
+              "text-severity-critical"
+            }>{finding.false_positive_risk}</span></span>
+          </div>
+        )}
+        {finding.cluster_size && finding.cluster_size > 1 && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Layers aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="text-xs">{finding.cluster_size} related findings</span>
+          </div>
+        )}
+        {finding.scan_id && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <Hash aria-hidden="true" className="h-3.5 w-3.5" />
+            <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{finding.scan_id}</code>
+          </div>
+        )}
+        {finding.fix_priority_score != null && (
+          <div className="flex items-center gap-1.5 text-muted-foreground">
+            <span className="text-xs">Priority score:</span>
+            <span className={`text-xs font-bold ${finding.fix_priority_score >= 80 ? "text-severity-critical" : finding.fix_priority_score >= 50 ? "text-severity-medium" : "text-severity-low"}`}>
+              {finding.fix_priority_score}
+            </span>
           </div>
         )}
         {finding.category && (
           <div className="flex items-center gap-1.5 text-muted-foreground">
-            <Tag className="h-3.5 w-3.5" />
-            <span>{finding.category}</span>
-          </div>
-        )}
-        {finding.scan_tier && (
-          <div className="flex items-center gap-1.5 text-muted-foreground">
-            <Shield className="h-3.5 w-3.5" />
-            <span className="capitalize">{finding.scan_tier}</span>
+            <Tag aria-hidden="true" className="h-3.5 w-3.5" />
+            <span className="text-xs">{finding.category}</span>
           </div>
         )}
         {finding.fingerprint && (
-          <div className="flex items-center gap-1.5 text-muted-foreground">
-            <code className="text-xs bg-muted px-1.5 py-0.5 rounded">{finding.fingerprint}</code>
-          </div>
+          <code className="text-xs bg-muted px-1.5 py-0.5 rounded text-muted-foreground">{finding.fingerprint.slice(0, 12)}</code>
         )}
       </div>
 
-      {/* DFA Trace — Terminal View (only if trace data exists) */}
-      {(() => {
-        const trace = finding.dfa_trace as any;
-        if (!trace || !Array.isArray(trace?.states) || trace.states.length === 0) return null;
+      {/* Evidence accordion — SSA trace + DFA reasoning */}
+      {finding.evidence && (finding.evidence.ssa_trace?.length || finding.evidence.dfa_reasoning?.length || finding.evidence.archetype_rationale) && (
+        <details className="group rounded-lg border border-border overflow-hidden">
+          <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none bg-card hover:bg-muted/50 transition-colors">
+            <span className="text-sm font-medium">Evidence &amp; Analysis Trace</span>
+            <ChevronDown aria-hidden="true" className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
+          </summary>
+          <div className="divide-y divide-border bg-card/50">
+            {finding.evidence.ssa_trace && finding.evidence.ssa_trace.length > 0 && (
+              <div className="px-4 py-3">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">SSA Taint Trace</p>
+                <ol className="space-y-1">
+                  {finding.evidence.ssa_trace.map((line, i) => (
+                    <li key={i} className="flex gap-2 text-xs font-mono">
+                      <span className="shrink-0 text-muted-foreground">{i + 1}.</span>
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+            {finding.evidence.dfa_reasoning && finding.evidence.dfa_reasoning.length > 0 && (
+              <div className="px-4 py-3">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">DFA Reasoning</p>
+                <ul className="space-y-1">
+                  {finding.evidence.dfa_reasoning.map((line, i) => (
+                    <li key={i} className="text-xs font-mono flex gap-2">
+                      <span className="text-severity-critical shrink-0">✗</span>
+                      <span>{line}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {finding.evidence.archetype_rationale && (
+              <div className="px-4 py-3">
+                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">Archetype</p>
+                <p className="text-xs font-mono">{finding.evidence.archetype_rationale}</p>
+              </div>
+            )}
+          </div>
+        </details>
+      )}
+
+      {/* DFA Trace — Terminal View (only if trace data exists, no evidence accordion) */}
+      {!finding.evidence && (() => {
+        const trace = finding.dfa_trace;
+        if (!trace || !Array.isArray(trace.states) || trace.states.length === 0) return null;
         return (
           <DFATerminal
             trace={trace}

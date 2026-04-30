@@ -92,6 +92,20 @@ export interface FindingSummary {
   fingerprint: string;
   category: string;
   created_at: string;
+  // R904 enrichment fields
+  confidence_score?: number;
+  fix_priority_score?: number;
+  fix_effort?: string;
+  estimated_fix_minutes?: number;
+  false_positive_risk?: string;
+  cluster_id?: string;
+  cluster_size?: number;
+  cardinality_archetype?: string;
+}
+
+export interface DFATrace {
+  states: string[];
+  transitions: { from: string; to: string; trigger: string }[];
 }
 
 export interface FindingDetail {
@@ -109,7 +123,7 @@ export interface FindingDetail {
   is_true_positive: boolean | null;
   engine_name: string;
   engine_version: string;
-  dfa_trace: unknown;
+  dfa_trace: DFATrace | null;
   code_before: string[];
   code_after: string[];
   remediation_hint: string;
@@ -125,6 +139,29 @@ export interface FindingDetail {
   category: string;
   created_at: string;
   resolved_at: string | null;
+  // R904 enrichment fields
+  scan_id?: string;
+  content_hash?: string;
+  confidence_score?: number;
+  fix_priority_score?: number;
+  fix_effort?: string;
+  estimated_fix_minutes?: number;
+  false_positive_risk?: string;
+  cluster_id?: string;
+  cluster_size?: number;
+  cardinality_archetype?: string;
+  why_risky?: string;
+  evidence?: {
+    ssa_trace?: string[];
+    dfa_reasoning?: string[];
+    archetype_rationale?: string;
+  };
+  label_or_tag_name?: string;
+  delta_vs_previous?: {
+    new_findings: number;
+    resolved_findings: number;
+    net_cost_delta: number;
+  };
 }
 
 export interface FinOpsOverview {

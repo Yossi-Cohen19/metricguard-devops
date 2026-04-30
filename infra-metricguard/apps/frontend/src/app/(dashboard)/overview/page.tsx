@@ -25,6 +25,7 @@ import { HotspotChart } from "@/components/dashboard/hotspot-chart";
 import { SeverityDonut } from "@/components/dashboard/severity-donut";
 import { LiveActivity } from "@/components/dashboard/live-activity";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
+import { QuickWins } from "@/components/dashboard/quick-wins";
 import { safeAuth } from "@/lib/auth-helper";
 import {
   fetchOverview,
@@ -136,7 +137,11 @@ export default async function OverviewPage() {
   ];
 
   const gradeColors: Record<string, string> = {
-    A: "text-green-400", B: "text-blue-400", C: "text-yellow-400", D: "text-orange-400", F: "text-red-400",
+    A: "text-severity-resolved",
+    B: "text-severity-low",
+    C: "text-severity-medium",
+    D: "text-severity-high",
+    F: "text-severity-critical",
   };
 
   return (
@@ -161,12 +166,12 @@ export default async function OverviewPage() {
         {/* Demo banner */}
         {isDemo && (
           <AnimateSection delay={0.04}>
-            <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
-              <Info className="h-4 w-4 shrink-0" />
+            <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
+              <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
               <p>
                 <span className="font-medium">Example data.</span>{" "}
                 Run{" "}
-                <code className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-xs">
+                <code className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-xs">
                   metricguard scan . --upload --license-key $KEY
                 </code>{" "}
                 to see your real findings here.
@@ -192,23 +197,23 @@ export default async function OverviewPage() {
 
             <div className="lg:col-span-3 space-y-4">
               {/* Hero waste metric */}
-              <Card className="border-red-500/20 bg-gradient-to-r from-red-950/30 to-transparent">
+              <Card className="border-severity-critical/20 bg-gradient-to-r from-severity-critical/10 to-transparent glow-md">
                 <CardContent className="py-6">
                   <div className="flex items-center justify-between">
                     <div>
                       <p className="text-sm text-muted-foreground flex items-center gap-2">
-                        <DollarSign className="h-4 w-4 text-red-400" />
+                        <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-critical" />
                         Monthly FinOps Debt
                       </p>
-                      <p className="text-4xl font-black text-red-400 mt-1 tracking-tight">
+                      <p className="text-4xl font-black text-severity-critical mt-1 tracking-tight tabular-nums">
                         ${overview.total_estimated_cost.toLocaleString()}
-                        <span className="text-lg font-normal text-red-400/60">/mo</span>
+                        <span className="text-lg font-normal text-severity-critical/60">/mo</span>
                       </p>
                     </div>
                     <div className="text-right">
                       {overview.resolved_savings > 0 && (
-                        <div className="flex items-center gap-1 text-green-400 text-sm">
-                          <ArrowDownRight className="h-4 w-4" />
+                        <div className="flex items-center gap-1 text-severity-resolved text-sm">
+                          <ArrowDownRight aria-hidden="true" className="h-4 w-4" />
                           <span>${overview.resolved_savings.toLocaleString()} saved</span>
                         </div>
                       )}
@@ -318,6 +323,23 @@ export default async function OverviewPage() {
             </CardContent>
           </Card>
         </AnimateSection>
+
+        {/* Quick Wins */}
+        {(findings.length > 0 || isDemo) && (
+          <AnimateSection delay={0.48}>
+            <Card className="glass">
+              <CardContent className="pt-6">
+                <QuickWins findings={findings.length > 0 ? findings : [
+                  { id: "d1", rule_id: "MG-GO-SSA-DB", severity: "critical", message: "", repository: "billing-service", file_path: "internal/metrics/prometheus.go", confidence: 0.94, estimated_monthly_cost: 1420, status: "open", owner: "@platform-team", fingerprint: "", category: "", created_at: "", fix_priority_score: 92, fix_effort: "SIMPLE", estimated_fix_minutes: 15 },
+                  { id: "d2", rule_id: "MG-PY-DFA-005", severity: "high", message: "", repository: "data-pipeline", file_path: "pipeline/metrics.py", confidence: 0.88, estimated_monthly_cost: 980, status: "open", owner: "@data-eng", fingerprint: "", category: "", created_at: "", fix_priority_score: 78, fix_effort: "MODERATE", estimated_fix_minutes: 45 },
+                  { id: "d3", rule_id: "MG-TS-SSA-HTTP", severity: "high", message: "", repository: "api-gateway", file_path: "src/observability/metrics.ts", confidence: 0.91, estimated_monthly_cost: 720, status: "open", owner: "@backend", fingerprint: "", category: "", created_at: "", fix_priority_score: 71, fix_effort: "TRIVIAL", estimated_fix_minutes: 5 },
+                  { id: "d4", rule_id: "MG-JAVA-SSA-HTTP", severity: "medium", message: "", repository: "user-service", file_path: "src/main/java/metrics/UserMetrics.java", confidence: 0.82, estimated_monthly_cost: 540, status: "open", owner: "@backend", fingerprint: "", category: "", created_at: "", fix_priority_score: 55, fix_effort: "SIMPLE", estimated_fix_minutes: 20 },
+                  { id: "d5", rule_id: "MG-GO-001", severity: "medium", message: "", repository: "order-service", file_path: "cmd/metrics/gauges.go", confidence: 0.76, estimated_monthly_cost: 380, status: "open", owner: "@platform-team", fingerprint: "", category: "", created_at: "", fix_priority_score: 42, fix_effort: "MODERATE", estimated_fix_minutes: 60 },
+                ]} />
+              </CardContent>
+            </Card>
+          </AnimateSection>
+        )}
       </div>
     </OverviewAnimations>
   );

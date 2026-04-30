@@ -14,24 +14,24 @@ export default function RootError({
   }, [error]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[hsl(var(--background))] p-6">
+    <div className="flex min-h-screen items-center justify-center bg-background p-6">
       <div className="max-w-md text-center">
         <div className="mb-4 text-4xl">&#x26A0;</div>
-        <h1 className="text-xl font-bold text-[hsl(var(--foreground))]">
+        <h1 className="text-xl font-bold text-foreground">
           Something went wrong
         </h1>
-        <p className="mt-2 text-sm text-[hsl(var(--muted-foreground))]">
+        <p className="mt-2 text-sm text-muted-foreground">
           An unexpected error occurred. Please try again or contact support if
           the problem persists.
         </p>
         {process.env.NODE_ENV === "development" && (
-          <pre className="mt-4 max-h-40 overflow-auto rounded-lg bg-[hsl(var(--muted))] p-3 text-left text-xs text-[hsl(var(--destructive))]">
+          <pre className="mt-4 max-h-40 overflow-auto rounded-lg bg-muted p-3 text-left text-xs text-destructive">
             {error.message}
           </pre>
         )}
         <button
           onClick={reset}
-          className="mt-6 rounded-lg bg-[hsl(var(--primary))] px-4 py-2 text-sm font-medium text-[hsl(var(--primary-foreground))] hover:opacity-90 transition-opacity"
+          className="mt-6 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:opacity-90 transition-opacity"
         >
           Try again
         </button>

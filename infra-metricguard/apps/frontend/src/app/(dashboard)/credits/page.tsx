@@ -53,17 +53,22 @@ export default function CreditsPage() {
         </CardHeader>
         <CardContent>
           {balance === null ? (
-            <p className="text-muted-foreground">Loading...</p>
+            <div className="flex gap-8 animate-pulse">
+              <div>
+                <div className="h-10 w-16 rounded bg-muted mb-2" />
+                <div className="h-3 w-16 rounded bg-muted" />
+              </div>
+            </div>
           ) : (
             <div className="flex gap-8">
               <div>
-                <p className="text-4xl font-bold">{balance.available}</p>
+                <p className="text-4xl font-bold tabular-nums">{balance.available}</p>
                 <p className="text-sm text-muted-foreground">available</p>
               </div>
               {balance.reserved > 0 && (
                 <div>
-                  <p className="text-4xl font-bold text-muted-foreground">{balance.reserved}</p>
-                  <p className="text-sm text-muted-foreground">reserved</p>
+                  <p className="text-4xl font-bold text-muted-foreground tabular-nums">{balance.reserved}</p>
+                  <p className="text-sm text-muted-foreground">reserved (in-flight scans)</p>
                 </div>
               )}
             </div>

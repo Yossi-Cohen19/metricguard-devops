@@ -19,7 +19,7 @@ function formatCurrency(val: number): string {
 
 export function SavingsCard({ totalCost, potentialSavings, resolvedSavings }: Props) {
   return (
-    <div className="rounded-xl border border-[hsl(var(--border))] bg-gradient-to-br from-brand-950 to-brand-900 p-6">
+    <div className="rounded-xl border border-border bg-gradient-to-br from-brand-950 to-brand-900 p-6">
       <div className="flex items-center gap-2 text-brand-300">
         <DollarSign className="h-5 w-5" />
         <h3 className="text-sm font-medium">FinOps Impact Calculator</h3>
@@ -28,27 +28,27 @@ export function SavingsCard({ totalCost, potentialSavings, resolvedSavings }: Pr
       <div className="mt-4 grid grid-cols-3 gap-4">
         <div>
           <p className="text-xs text-brand-400">Estimated Monthly Waste</p>
-          <p className="mt-1 text-2xl font-bold text-red-400">{formatCurrency(totalCost)}</p>
-          <div className="mt-1 flex items-center gap-1 text-xs text-red-400">
-            <TrendingUp className="h-3 w-3" />
+          <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">{formatCurrency(totalCost)}</p>
+          <div className="mt-1 flex items-center gap-1 text-xs text-severity-critical">
+            <TrendingUp aria-hidden="true" className="h-3 w-3" />
             <span>from open findings</span>
           </div>
         </div>
 
         <div>
           <p className="text-xs text-brand-400">Potential Savings</p>
-          <p className="mt-1 text-2xl font-bold text-yellow-400">{formatCurrency(potentialSavings)}</p>
-          <div className="mt-1 flex items-center gap-1 text-xs text-yellow-400">
-            <TrendingDown className="h-3 w-3" />
+          <p className="mt-1 text-2xl font-bold text-severity-medium tabular-nums">{formatCurrency(potentialSavings)}</p>
+          <div className="mt-1 flex items-center gap-1 text-xs text-severity-medium">
+            <TrendingDown aria-hidden="true" className="h-3 w-3" />
             <span>if all resolved</span>
           </div>
         </div>
 
         <div>
           <p className="text-xs text-brand-400">Already Saved</p>
-          <p className="mt-1 text-2xl font-bold text-green-400">{formatCurrency(resolvedSavings)}</p>
-          <div className="mt-1 flex items-center gap-1 text-xs text-green-400">
-            <TrendingDown className="h-3 w-3" />
+          <p className="mt-1 text-2xl font-bold text-severity-resolved tabular-nums">{formatCurrency(resolvedSavings)}</p>
+          <div className="mt-1 flex items-center gap-1 text-xs text-severity-resolved">
+            <TrendingDown aria-hidden="true" className="h-3 w-3" />
             <span>from resolved issues</span>
           </div>
         </div>

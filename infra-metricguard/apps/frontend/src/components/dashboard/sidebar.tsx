@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
@@ -67,6 +67,24 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname();
+  const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/proxy/billing/tier-check")
+      .then((r) => r.ok ? r.json() : null)
+      .then((d) => {
+        if (!d) return;
+        if (d.tier === "credits") {
+          fetch("/api/credits/balance")
+            .then((r) => r.ok ? r.json() : null)
+            .then((b) => setTierInfo({ tier: "credits", available: b?.available ?? 0 }))
+            .catch(() => setTierInfo({ tier: "credits" }));
+        } else {
+          setTierInfo({ tier: d.tier ?? "free" });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const orgFallback = (
     <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
@@ -126,10 +144,22 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             <div className="space-y-1">
               {section.items.map((item) => {
                 const active = pathname.startsWith(item.href);
+                const isCreditItem = item.href === "/credits";
+                const pill = !collapsed && isCreditItem && tierInfo ? (
+                  tierInfo.tier === "enterprise" || tierInfo.tier === "pro" ? (
+                    <span className="ml-auto text-[10px] font-semibold rounded-full bg-severity-medium/20 text-severity-medium px-1.5 py-0.5 leading-none">ENT</span>
+                  ) : tierInfo.tier === "credits" ? (
+                    <span className="ml-auto text-[10px] font-mono font-semibold rounded-full bg-primary/15 text-primary px-1.5 py-0.5 leading-none">
+                      {tierInfo.available ?? "—"}
+                    </span>
+                  ) : null
+                ) : null;
+
                 const link = (
                   <Link
                     key={item.href}
                     href={item.href}
+                    aria-current={active ? "page" : undefined}
                     className={cn(
                       "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
                       active
@@ -138,8 +168,9 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                       collapsed && "justify-center px-0"
                     )}
                   >
-                    <item.icon className="h-4 w-4 shrink-0" />
+                    <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
                     {!collapsed && <span>{item.label}</span>}
+                    {pill}
                   </Link>
                 );
 

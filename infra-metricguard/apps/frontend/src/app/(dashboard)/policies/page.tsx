@@ -64,23 +64,36 @@ export default async function PoliciesPage() {
   const failCount = totalEvals - passCount;
   const passRate = totalEvals > 0 ? Math.round((passCount / totalEvals) * 100) : 0;
 
+  const passRateColor =
+    passRate >= 80 ? "text-severity-resolved" :
+    passRate >= 50 ? "text-severity-medium" :
+    "text-severity-critical";
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <ShieldCheck className="h-6 w-6" />
+        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+          <ShieldCheck aria-hidden="true" className="h-6 w-6" />
           Policy Governance
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Policy-as-Code evaluation results from <code className="text-xs bg-muted px-1 py-0.5 rounded">metricguard-policy.yml</code>
+          Policy-as-Code evaluation results from{" "}
+          <code className="text-xs bg-muted px-1 py-0.5 rounded">metricguard-policy.yml</code>
         </p>
       </div>
 
       {isDemo && (
-        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
-          <Info className="h-4 w-4 shrink-0" />
-          <p><span className="font-medium">Example data.</span> Upload a scan with <code className="rounded bg-blue-500/10 px-1.5 py-0.5 font-mono text-xs">--policy metricguard-policy.yml</code> to see real results.</p>
+        <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
+          <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <p>
+            <span className="font-medium">Example data.</span>{" "}
+            Upload a scan with{" "}
+            <code className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-xs">
+              --policy metricguard-policy.yml
+            </code>{" "}
+            to see real results.
+          </p>
         </div>
       )}
 
@@ -89,42 +102,40 @@ export default async function PoliciesPage() {
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Pass Rate</CardTitle>
-            <ShieldCheck className="h-4 w-4 text-green-400" />
+            <ShieldCheck aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
           </CardHeader>
           <CardContent>
-            <div className={`text-3xl font-bold ${passRate >= 80 ? "text-green-400" : passRate >= 50 ? "text-yellow-400" : "text-red-400"}`}>
-              {passRate}%
-            </div>
+            <div className={`text-3xl font-bold tabular-nums ${passRateColor}`}>{passRate}%</div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Total Evaluations</CardTitle>
-            <Hash className="h-4 w-4 text-muted-foreground" />
+            <Hash aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{totalEvals}</div>
+            <div className="text-2xl font-bold tabular-nums">{totalEvals}</div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Passed</CardTitle>
-            <CheckCircle2 className="h-4 w-4 text-green-400" />
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-400">{passCount}</div>
+            <div className="text-2xl font-bold tabular-nums text-severity-resolved">{passCount}</div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Failed</CardTitle>
-            <XCircle className="h-4 w-4 text-red-400" />
+            <XCircle aria-hidden="true" className="h-4 w-4 text-severity-critical" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-400">{failCount}</div>
+            <div className="text-2xl font-bold tabular-nums text-severity-critical">{failCount}</div>
           </CardContent>
         </Card>
       </div>
@@ -142,19 +153,23 @@ export default async function PoliciesPage() {
               return (
                 <div
                   key={result.id}
-                  className={`rounded-lg border p-4 ${result.passed ? "border-green-500/20 bg-green-950/10" : "border-red-500/20 bg-red-950/10"}`}
+                  className={`rounded-lg border p-4 ${
+                    result.passed
+                      ? "border-severity-resolved/20 bg-severity-resolved/5"
+                      : "border-severity-critical/20 bg-severity-critical/5"
+                  }`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       {result.passed ? (
-                        <CheckCircle2 className="h-5 w-5 text-green-400" />
+                        <CheckCircle2 aria-hidden="true" className="h-5 w-5 text-severity-resolved" />
                       ) : (
-                        <ShieldAlert className="h-5 w-5 text-red-400" />
+                        <ShieldAlert aria-hidden="true" className="h-5 w-5 text-severity-critical" />
                       )}
                       <div>
                         <p className="font-medium font-mono text-sm">{result.repository}</p>
                         <div className="flex items-center gap-2 mt-0.5">
-                          <Clock className="h-3 w-3 text-muted-foreground" />
+                          <Clock aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
                           <span className="text-xs text-muted-foreground">
                             {new Date(result.evaluated_at).toLocaleString()}
                           </span>
@@ -177,15 +192,15 @@ export default async function PoliciesPage() {
                   {violations.length > 0 && (
                     <div className="mt-3 space-y-2 ml-8">
                       {violations.map((v, i) => (
-                        <div key={i} className="rounded border border-red-500/10 bg-red-950/20 p-2.5 text-sm">
+                        <div key={i} className="rounded border border-severity-critical/10 bg-severity-critical/5 p-2.5 text-sm">
                           <div className="flex items-center gap-2">
-                            <XCircle className="h-3.5 w-3.5 text-red-400 shrink-0" />
-                            <span className="text-red-300">{v.message}</span>
+                            <XCircle aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical shrink-0" />
+                            <span className="text-severity-critical">{v.message}</span>
                           </div>
-                          <div className="mt-1 ml-5.5 flex gap-3 text-xs text-muted-foreground">
+                          <div className="mt-1 ml-6 flex gap-3 text-xs text-muted-foreground">
                             <span>Rule: <code className="text-foreground">{v.rule}</code></span>
                             {v.threshold && <span>Limit: <code className="text-foreground">{v.threshold}</code></span>}
-                            {v.actual && <span>Actual: <code className="text-red-400">{v.actual}</code></span>}
+                            {v.actual && <span>Actual: <code className="text-severity-critical">{v.actual}</code></span>}
                           </div>
                         </div>
                       ))}

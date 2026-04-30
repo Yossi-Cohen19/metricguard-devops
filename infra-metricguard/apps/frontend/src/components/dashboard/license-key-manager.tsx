@@ -71,13 +71,13 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
 
   if (!licenseKey && retrying) {
     return (
-      <div className="flex items-center gap-3 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-4 py-3">
-        <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--primary))]" />
+      <div className="flex items-center gap-3 rounded-lg border border-border bg-muted px-4 py-3">
+        <Loader2 className="h-4 w-4 animate-spin text-primary" />
         <div>
-          <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+          <p className="text-sm font-medium text-foreground">
             Generating your license key...
           </p>
-          <p className="text-xs text-[hsl(var(--muted-foreground))]">
+          <p className="text-xs text-muted-foreground">
             This may take a few seconds after creating your organization.
           </p>
         </div>
@@ -87,17 +87,17 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
 
   if (!licenseKey) {
     return (
-      <div className="rounded-lg border border-[hsl(var(--warning)/0.3)] bg-[hsl(var(--warning)/0.05)] px-4 py-3">
-        <p className="text-sm font-medium text-[hsl(var(--foreground))]">
+      <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
+        <p className="text-sm font-medium text-foreground">
           No license key found
         </p>
-        <p className="mt-1 text-xs text-[hsl(var(--muted-foreground))]">
+        <p className="mt-1 text-xs text-muted-foreground">
           Your license key may still be provisioning. Try refreshing the page.
           If this persists, contact support.
         </p>
         <button
           onClick={() => window.location.reload()}
-          className="mt-2 flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] px-3 py-1.5 text-xs font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))]"
+          className="mt-2 flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted"
         >
           <RefreshCw className="h-3 w-3" />
           Refresh page
@@ -121,19 +121,19 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-2">
-        <div className="flex-1 rounded-lg border border-[hsl(var(--border))] bg-[hsl(var(--muted))] px-4 py-2.5 font-mono text-sm">
+        <div className="flex-1 rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-sm">
           {revealed ? licenseKey : maskedKey}
         </div>
         <button
           onClick={() => setRevealed(!revealed)}
-          className="rounded-lg border border-[hsl(var(--border))] p-2.5 text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))]"
+          className="rounded-lg border border-border p-2.5 text-muted-foreground transition-colors hover:bg-muted"
           title={revealed ? "Hide" : "Reveal"}
         >
           {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
         </button>
         <button
           onClick={handleCopy}
-          className="rounded-lg border border-[hsl(var(--border))] p-2.5 text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))]"
+          className="rounded-lg border border-border p-2.5 text-muted-foreground transition-colors hover:bg-muted"
           title="Copy to clipboard"
         >
           <Copy className="h-4 w-4" />
@@ -141,13 +141,13 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
       </div>
 
       {copied && (
-        <p className="text-xs text-[hsl(var(--success))]">Copied to clipboard</p>
+        <p className="text-xs text-success">Copied to clipboard</p>
       )}
 
       {isAdmin && (
         <button
           onClick={handleRegenerate}
-          className="flex items-center gap-2 rounded-lg border border-[hsl(var(--border))] px-4 py-2 text-sm font-medium text-[hsl(var(--muted-foreground))] transition-colors hover:bg-[hsl(var(--muted))] hover:text-[hsl(var(--foreground))]"
+          className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <RefreshCw className="h-3.5 w-3.5" />
           Regenerate Key
@@ -155,7 +155,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
       )}
 
       {!isAdmin && (
-        <p className="text-xs text-[hsl(var(--muted-foreground))]">
+        <p className="text-xs text-muted-foreground">
           Contact your organization admin to regenerate the license key.
         </p>
       )}

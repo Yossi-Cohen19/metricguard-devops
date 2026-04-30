@@ -120,7 +120,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
       </CardHeader>
       <CardContent className="space-y-3">
         {fetchError && (
-          <div className="rounded-lg border border-[hsl(var(--destructive)/0.3)] bg-[hsl(var(--destructive)/0.05)] p-3 text-sm text-[hsl(var(--destructive))]">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
             {fetchError}
           </div>
         )}

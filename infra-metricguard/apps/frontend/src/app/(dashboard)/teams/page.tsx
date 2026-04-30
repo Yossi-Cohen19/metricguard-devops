@@ -44,13 +44,14 @@ export default async function TeamsPage() {
   const totalWaste = teams.reduce((sum, t) => sum + t.estimated_cost, 0);
   const totalFindings = teams.reduce((sum, t) => sum + t.total_findings, 0);
   const cleanTeams = teams.filter(t => t.estimated_cost === 0).length;
+  const topTeamHasDebt = teams.length > 0 && teams[0].estimated_cost > 0;
 
   return (
     <div className="space-y-6">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-          <Users className="h-6 w-6" />
+        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+          <Users aria-hidden="true" className="h-6 w-6" />
           CODEOWNERS Leaderboard
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
@@ -59,9 +60,12 @@ export default async function TeamsPage() {
       </div>
 
       {isDemo && (
-        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
-          <Info className="h-4 w-4 shrink-0" />
-          <p><span className="font-medium">Example data.</span> Upload a scan to see your real team leaderboard.</p>
+        <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
+          <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
+          <p>
+            <span className="font-medium">Example data.</span>{" "}
+            Upload a scan to see your real team leaderboard.
+          </p>
         </div>
       )}
 
@@ -70,40 +74,42 @@ export default async function TeamsPage() {
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Total Team Debt</CardTitle>
-            <DollarSign className="h-4 w-4 text-red-400" />
+            <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-critical" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-red-400">${totalWaste.toLocaleString()}/mo</div>
+            <div className="text-2xl font-bold tabular-nums text-severity-critical">
+              ${totalWaste.toLocaleString()}/mo
+            </div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Teams Tracked</CardTitle>
-            <Users className="h-4 w-4 text-muted-foreground" />
+            <Users aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{teams.length}</div>
+            <div className="text-2xl font-bold tabular-nums">{teams.length}</div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Open Findings</CardTitle>
-            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
+            <AlertTriangle aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold">{totalFindings}</div>
+            <div className="text-2xl font-bold tabular-nums">{totalFindings}</div>
           </CardContent>
         </Card>
 
         <Card className="glass">
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">Clean Teams</CardTitle>
-            <CheckCircle2 className="h-4 w-4 text-green-400" />
+            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold text-green-400">{cleanTeams}</div>
+            <div className="text-2xl font-bold tabular-nums text-severity-resolved">{cleanTeams}</div>
           </CardContent>
         </Card>
       </div>
@@ -112,7 +118,7 @@ export default async function TeamsPage() {
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
-            <Trophy className="h-4 w-4 text-yellow-400" />
+            <Trophy aria-hidden="true" className="h-4 w-4 text-severity-medium" />
             Waste by Team
           </CardTitle>
           <CardDescription>Horizontal bars ranked by estimated monthly cost impact</CardDescription>
@@ -125,17 +131,17 @@ export default async function TeamsPage() {
       {/* Team Cards Grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {teams.map((team, i) => (
-          <Card key={team.name} className={team.estimated_cost === 0 ? "border-green-500/30" : ""}>
+          <Card key={team.name} className={team.estimated_cost === 0 ? "border-severity-resolved/30" : ""}>
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base font-semibold">{team.display_name}</CardTitle>
                 {team.estimated_cost === 0 ? (
                   <Badge variant="success" className="gap-1">
-                    <CheckCircle2 className="h-3 w-3" /> Clean
+                    <CheckCircle2 aria-hidden="true" className="h-3 w-3" /> Clean
                   </Badge>
-                ) : i === 0 ? (
+                ) : i === 0 && topTeamHasDebt ? (
                   <Badge variant="destructive" className="gap-1">
-                    <AlertTriangle className="h-3 w-3" /> #1 Debt
+                    <AlertTriangle aria-hidden="true" className="h-3 w-3" /> #1 Debt
                   </Badge>
                 ) : null}
               </div>
@@ -144,22 +150,25 @@ export default async function TeamsPage() {
             <CardContent>
               <div className="grid grid-cols-3 gap-3 text-center">
                 <div>
-                  <p className="text-lg font-bold text-red-400">${team.estimated_cost.toLocaleString()}</p>
+                  <p className="text-lg font-bold tabular-nums text-severity-critical">
+                    ${team.estimated_cost.toLocaleString()}
+                  </p>
                   <p className="text-[10px] text-muted-foreground">Monthly Waste</p>
                 </div>
                 <div>
-                  <p className="text-lg font-bold">{team.total_findings}</p>
+                  <p className="text-lg font-bold tabular-nums">{team.total_findings}</p>
                   <p className="text-[10px] text-muted-foreground">Findings</p>
                 </div>
                 <div>
-                  <p className="text-lg font-bold text-red-400">{team.critical_count}</p>
+                  <p className="text-lg font-bold tabular-nums text-severity-critical">{team.critical_count}</p>
                   <p className="text-[10px] text-muted-foreground">Critical</p>
                 </div>
               </div>
               {team.top_repository && (
                 <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <GitBranch className="h-3 w-3" />
-                  Top repo: <span className="font-mono text-foreground">{team.top_repository}</span>
+                  <GitBranch aria-hidden="true" className="h-3 w-3" />
+                  Top repo:{" "}
+                  <span className="font-mono text-foreground">{team.top_repository}</span>
                 </div>
               )}
             </CardContent>
