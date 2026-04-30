@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 )
@@ -42,8 +43,27 @@ type CriticalFinding struct {
 	Message    string
 }
 
-// CreateIssue creates a Jira issue for a critical finding.
+// CreateIssue creates a Jira issue for a critical finding. We try issue-type
+// "Task" first (universally available in modern Jira projects). If the project
+// only exposes "Bug", we retry once with that. We deliberately omit the
+// `priority` field — it's optional in Jira's REST API and frequently absent
+// from project create-screens, where setting it returns 400.
 func (j *JiraClient) CreateIssue(finding CriticalFinding) (string, error) {
+	for _, issueType := range []string{"Task", "Bug"} {
+		key, status, body, err := j.createIssueAttempt(finding, issueType)
+		if err == nil {
+			return key, nil
+		}
+		// Only retry on 400 — auth (401/403) or 404 won't fix on retry.
+		if status != 400 {
+			return "", fmt.Errorf("jira create failed (status %d): %s", status, truncate(body, 400))
+		}
+		// 400 + we still have alternates — fall through and retry.
+	}
+	return "", fmt.Errorf("jira create failed after retry: project may not have Task or Bug issue types")
+}
+
+func (j *JiraClient) createIssueAttempt(finding CriticalFinding, issueType string) (key string, status int, body string, err error) {
 	payload := map[string]any{
 		"fields": map[string]any{
 			"project": map[string]string{
@@ -67,45 +87,48 @@ func (j *JiraClient) CreateIssue(finding CriticalFinding) (string, error) {
 				},
 			},
 			"issuetype": map[string]string{
-				"name": "Bug",
-			},
-			"priority": map[string]string{
-				"name": "Highest",
+				"name": issueType,
 			},
 			"labels": []string{"metricguard", "cardinality-risk", "auto-created"},
 		},
 	}
 
-	body, err := json.Marshal(payload)
-	if err != nil {
-		return "", fmt.Errorf("marshal jira payload: %w", err)
+	reqBody, mErr := json.Marshal(payload)
+	if mErr != nil {
+		return "", 0, "", fmt.Errorf("marshal jira payload: %w", mErr)
 	}
 
-	req, err := http.NewRequest(http.MethodPost,
-		fmt.Sprintf("%s/rest/api/3/issue", j.baseURL), bytes.NewReader(body))
-	if err != nil {
-		return "", fmt.Errorf("create jira request: %w", err)
+	req, rErr := http.NewRequest(http.MethodPost,
+		fmt.Sprintf("%s/rest/api/3/issue", j.baseURL), bytes.NewReader(reqBody))
+	if rErr != nil {
+		return "", 0, "", fmt.Errorf("create jira request: %w", rErr)
 	}
-
 	req.Header.Set("Content-Type", "application/json")
 	req.SetBasicAuth(j.email, j.token)
 
-	resp, err := j.client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("jira API call: %w", err)
+	resp, dErr := j.client.Do(req)
+	if dErr != nil {
+		return "", 0, "", fmt.Errorf("jira API call: %w", dErr)
 	}
 	defer resp.Body.Close()
 
+	respBytes, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("jira API error: status %d", resp.StatusCode)
+		return "", resp.StatusCode, string(respBytes), fmt.Errorf("jira API error: status %d", resp.StatusCode)
 	}
 
 	var result struct {
 		Key string `json:"key"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return "", fmt.Errorf("decode jira response: %w", err)
+	if uErr := json.Unmarshal(respBytes, &result); uErr != nil {
+		return "", resp.StatusCode, string(respBytes), fmt.Errorf("decode jira response: %w", uErr)
 	}
+	return result.Key, resp.StatusCode, string(respBytes), nil
+}
 
-	return result.Key, nil
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
 }
