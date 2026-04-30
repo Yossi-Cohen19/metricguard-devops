@@ -145,9 +145,11 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Store the license key in Clerk org metadata so the frontend can read it
-	if err := h.clerk.UpdateOrgLicenseKey(orgID, licenseKey); err != nil {
-		h.log.Warn("failed to write license key to Clerk metadata (DB is source of truth)", "error", err, "org_id", orgID)
+	// Atomically sync tier="credits" + license key to Clerk metadata in a
+	// single PATCH. Without the tier field, the BillingSection falls back to
+	// "Free" — which doesn't exist in the v1.1+ business model.
+	if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", licenseKey); err != nil {
+		h.log.Warn("failed to write tier+license key to Clerk metadata (DB is source of truth)", "error", err, "org_id", orgID)
 	}
 
 	h.log.Info("org provisioned on credits tier", "org_id", orgID)
