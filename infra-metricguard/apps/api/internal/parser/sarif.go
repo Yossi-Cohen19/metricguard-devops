@@ -111,10 +111,45 @@ type economicImpact struct {
 	MetricCardinality    int     `json:"metric_cardinality"`
 }
 
+// flexString accepts either a JSON string or an array of strings, joining
+// the array with newlines on decode. The CLI's SARIF exporter emits
+// code_before/code_after as multi-line code blocks (array of lines), but
+// the original schema accepted only strings. Tolerate both shapes so the
+// parser doesn't fail on legitimate uploads.
+type flexString string
+
+func (s *flexString) UnmarshalJSON(data []byte) error {
+	if len(data) == 0 || string(data) == "null" {
+		*s = ""
+		return nil
+	}
+	switch data[0] {
+	case '"':
+		var v string
+		if err := json.Unmarshal(data, &v); err != nil {
+			return err
+		}
+		*s = flexString(v)
+		return nil
+	case '[':
+		var lines []string
+		if err := json.Unmarshal(data, &lines); err != nil {
+			return err
+		}
+		*s = flexString(strings.Join(lines, "\n"))
+		return nil
+	default:
+		// Numbers / booleans / objects fall through to "" — never panic on
+		// an unexpected shape, just drop the field.
+		*s = ""
+		return nil
+	}
+}
+
 type remediation struct {
-	Description string `json:"description"`
-	CodeBefore  string `json:"code_before"`
-	CodeAfter   string `json:"code_after"`
+	Description flexString `json:"description"`
+	CodeBefore  flexString `json:"code_before"`
+	CodeAfter   flexString `json:"code_after"`
 }
 
 // sarifRunProperties holds run-level MetricGuard extensions (policy results, etc.)
@@ -255,9 +290,9 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		}
 		f.DFATrace = mg.DFATrace
 		if mg.Remediation != nil {
-			f.CodeBefore = mg.Remediation.CodeBefore
-			f.CodeAfter = mg.Remediation.CodeAfter
-			f.RemediationHint = mg.Remediation.Description
+			f.CodeBefore = string(mg.Remediation.CodeBefore)
+			f.CodeAfter = string(mg.Remediation.CodeAfter)
+			f.RemediationHint = string(mg.Remediation.Description)
 		}
 		// Top-level hint takes precedence if present
 		if mg.RemediationHint != "" {
