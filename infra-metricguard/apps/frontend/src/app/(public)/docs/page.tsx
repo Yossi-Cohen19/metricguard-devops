@@ -28,6 +28,7 @@ export const metadata: Metadata = {
 const TOC: TocEntry[] = [
   { id: "quickstart", label: "Quickstart" },
   { id: "how-it-works", label: "How it works" },
+  { id: "platforms", label: "Supported platforms" },
   { id: "install", label: "Install & requirements" },
   { id: "cli-reference", label: "CLI reference" },
   { id: "scan-flags", label: "scan flag reference" },
@@ -39,6 +40,65 @@ const TOC: TocEntry[] = [
   { id: "env-vars", label: "Environment variables" },
   { id: "performance", label: "Performance & caching" },
   { id: "troubleshooting", label: "Troubleshooting" },
+];
+
+const PLATFORM_GROUPS: { title: string; description: string; items: string[] }[] = [
+  {
+    title: "Cloud-native monitoring",
+    description: "Hyperscaler metric / logging APIs and serverless instrumentation.",
+    items: [
+      "AWS CloudWatch",
+      "AWS X-Ray",
+      "AWS Lambda Powertools",
+      "Azure Monitor / Application Insights",
+      "GCP Cloud Monitoring",
+      "Cloudflare Analytics Engine",
+    ],
+  },
+  {
+    title: "Metric stores & TSDBs",
+    description: "Backend stores where time-series end up.",
+    items: ["Prometheus", "InfluxDB", "Graphite", "QuestDB", "Wavefront (Tanzu)"],
+  },
+  {
+    title: "APM & vendor observability",
+    description: "Commercial APM and observability platforms.",
+    items: [
+      "Datadog",
+      "New Relic",
+      "Dynatrace",
+      "Splunk / SignalFx",
+      "Honeycomb",
+      "AppDynamics",
+      "Instana",
+      "Elastic APM",
+      "Sentry",
+    ],
+  },
+  {
+    title: "Instrumentation libraries",
+    description: "SDKs and standards used inside application code.",
+    items: [
+      "OpenTelemetry",
+      "OpenCensus",
+      "OpenTracing",
+      "Micrometer",
+      "Dropwizard Metrics",
+      "MicroProfile Metrics",
+      "Kamon",
+    ],
+  },
+  {
+    title: "Protocols & agents",
+    description: "Wire-format protocols and metric forwarders.",
+    items: ["StatsD", "Telegraf"],
+  },
+  {
+    title: "Product analytics & event platforms",
+    description:
+      "Event-shaped sinks where high-cardinality user properties cause the same Denial-of-Wallet pattern.",
+    items: ["Mixpanel", "Amplitude", "Segment", "PostHog", "LaunchDarkly", "k6", "Axiom"],
+  },
 ];
 
 function CodeBlock({ children }: { children: React.ReactNode }) {
@@ -217,6 +277,56 @@ export default function DocsPage() {
                 Precision controls
               </a>{" "}
               for how to influence the engine&apos;s behavior.
+            </p>
+          </section>
+
+          <section>
+            <SectionHeading
+              id="platforms"
+              kicker="Coverage"
+              title="Supported platforms"
+            >
+              MetricGuard detects cardinality risks against the SDKs, protocols, and config
+              formats used by every major observability platform. Detection happens at the right
+              layer for each one — Semgrep + DFA for SDK call sites, SSA for cross-module wrapper
+              chains, infra scanners for YAML / JSON / TOML configs, and dedicated cloud
+              scanners for AWS / Azure / GCP.
+            </SectionHeading>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              {PLATFORM_GROUPS.map((group) => (
+                <Card key={group.title} className="glass">
+                  <CardHeader>
+                    <CardTitle className="text-base">{group.title}</CardTitle>
+                    <p className="mt-1 text-xs text-muted-foreground">{group.description}</p>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="flex flex-wrap gap-1.5">
+                      {group.items.map((item) => (
+                        <li
+                          key={item}
+                          className="rounded-full border border-border/60 bg-muted/30 px-2.5 py-1 text-xs text-muted-foreground"
+                        >
+                          {item}
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            <p className="mt-6 text-sm text-muted-foreground">
+              Don&apos;t see your platform? If it exposes any of the standard sink shapes
+              (Counter / Histogram / Gauge / Tag / Dimension / event property) the SSA engines
+              probably already cover it &mdash; run{" "}
+              <code className="font-mono text-xs">metricguard scan</code> with{" "}
+              <code className="font-mono text-xs">--verbose</code> to confirm. For internal
+              wrapper libraries see{" "}
+              <a href="#precision" className="text-primary underline-offset-2 hover:underline">
+                Precision controls
+              </a>
+              .
             </p>
           </section>
 

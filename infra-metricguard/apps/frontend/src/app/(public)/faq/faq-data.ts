@@ -31,7 +31,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Which observability platforms does it know about?",
-        a: "Prometheus, OpenTelemetry, Datadog, CloudWatch, Azure Monitor, GCP Cloud Monitoring, StatsD, InfluxDB, Telegraf, Micrometer, New Relic, Dynatrace, Splunk, and Honeycomb. The detectors are wired to the SDK call shapes, so adding a new platform is a small rules update — not a rewrite.",
+        a: "36 platforms across six categories. Cloud-native monitoring: AWS CloudWatch, AWS X-Ray, AWS Lambda Powertools, Azure Monitor / Application Insights, GCP Cloud Monitoring, Cloudflare Analytics Engine. Metric stores & TSDBs: Prometheus, InfluxDB, Graphite, QuestDB, Wavefront. APM & vendor observability: Datadog, New Relic, Dynatrace, Splunk / SignalFx, Honeycomb, AppDynamics, Instana, Elastic APM, Sentry. Instrumentation libraries: OpenTelemetry, OpenCensus, OpenTracing, Micrometer, Dropwizard Metrics, MicroProfile Metrics, Kamon. Protocols & agents: StatsD, Telegraf. Product analytics & event platforms: Mixpanel, Amplitude, Segment, PostHog, LaunchDarkly, k6, Axiom. Detection is wired to SDK call shapes, so adding a new platform is a small rules update — not a rewrite.",
       },
       {
         q: "Is MetricGuard open source?",

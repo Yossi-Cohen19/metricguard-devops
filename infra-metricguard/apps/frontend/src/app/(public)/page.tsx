@@ -149,6 +149,28 @@ const PLATFORMS = [
   "Dynatrace",
   "Splunk",
   "Honeycomb",
+  "Sentry",
+  "AppDynamics",
+  "Instana",
+  "Elastic APM",
+  "OpenCensus",
+  "OpenTracing",
+  "Dropwizard",
+  "MicroProfile Metrics",
+  "Kamon",
+  "Graphite",
+  "Wavefront",
+  "QuestDB",
+  "AWS X-Ray",
+  "AWS Lambda Powertools",
+  "Cloudflare Analytics Engine",
+  "Mixpanel",
+  "Amplitude",
+  "Segment",
+  "PostHog",
+  "LaunchDarkly",
+  "k6",
+  "Axiom",
 ];
 
 export default function LandingPage() {
@@ -171,7 +193,7 @@ export default function LandingPage() {
             MetricGuard catches Denial-of-Wallet issues{" "}
             <span className="font-semibold text-foreground">locally in your CLI</span>, and acts as a{" "}
             <span className="font-semibold text-foreground">bulletproof gate in your CI pipeline</span> &mdash;
-            across Prometheus, Datadog, OTel, CloudWatch, and 10+ more platforms.
+            across Prometheus, Datadog, OTel, CloudWatch, and 30+ more platforms.
           </p>
           <p className="mx-auto mt-4 max-w-2xl text-base text-muted-foreground/80 md:text-lg">
             The only FinOps static scanner that traces unbounded runtime values from source to sink.
