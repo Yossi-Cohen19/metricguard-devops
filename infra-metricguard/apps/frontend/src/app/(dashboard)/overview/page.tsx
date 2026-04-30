@@ -105,7 +105,7 @@ export default async function OverviewPage() {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState variant="no-scans" />
+        <EmptyState variant="no-scans" previewHref="/preview" />
       </div>
     );
   }

@@ -13,6 +13,8 @@ interface EmptyStateProps {
   description?: ReactNode;
   /** When true, swap the install CTA for a "your license is provisioning" message. */
   pending?: boolean;
+  /** Where the "View public demo" link points. Defaults to /preview (overview). */
+  previewHref?: string;
 }
 
 const DEFAULT_COPY: Record<Variant, { title: string; description: ReactNode }> = {
@@ -46,6 +48,7 @@ export function EmptyState({
   title,
   description,
   pending = false,
+  previewHref = "/preview",
 }: EmptyStateProps) {
   const copy = DEFAULT_COPY[variant];
   const heading = title ?? copy.title;
@@ -77,18 +80,21 @@ export function EmptyState({
                   <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
                 </Link>
               </Button>
-              <Button asChild variant="outline" size="sm" className="gap-2">
+              <Button asChild variant="outline" size="sm" className="gap-2 border-primary/40 text-primary hover:bg-primary/10">
+                <Link href={previewHref}>
+                  View public demo
+                  <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+                </Link>
+              </Button>
+              <Button asChild variant="ghost" size="sm" className="gap-2">
                 <a
                   href="https://github.com/Yossi-Cohen19/MetricGuard#github-action"
                   target="_blank"
                   rel="noopener noreferrer"
                 >
                   <Github aria-hidden="true" className="h-3.5 w-3.5" />
-                  Install GitHub Action
+                  GitHub Action
                 </a>
-              </Button>
-              <Button asChild variant="ghost" size="sm">
-                <Link href="/preview">View public demo →</Link>
               </Button>
             </div>
           </div>

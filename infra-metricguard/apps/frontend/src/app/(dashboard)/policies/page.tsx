@@ -55,7 +55,7 @@ export default async function PoliciesPage() {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState
+        <EmptyState previewHref="/preview/policies"
           variant="no-scans"
           title="No policy evaluations yet"
           description={

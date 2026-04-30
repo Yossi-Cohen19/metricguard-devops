@@ -48,7 +48,7 @@ export default async function FindingsPage() {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState variant="no-scans" />
+        <EmptyState variant="no-scans" previewHref="/preview/findings" />
       </div>
     );
   }

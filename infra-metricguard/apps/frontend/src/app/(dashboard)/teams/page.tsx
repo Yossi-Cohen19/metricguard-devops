@@ -55,7 +55,7 @@ export default async function TeamsPage() {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState
+        <EmptyState previewHref="/preview/teams"
           variant="no-scans"
           description={
             <>
