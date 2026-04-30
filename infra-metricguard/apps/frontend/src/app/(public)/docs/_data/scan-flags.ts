@@ -1,0 +1,243 @@
+export type FlagSpec = {
+  flag: string;
+  default?: string;
+  help: string;
+  enterpriseOnly?: boolean;
+};
+
+export type FlagGroup = {
+  id: string;
+  title: string;
+  description: string;
+  flags: FlagSpec[];
+};
+
+export const SCAN_FLAG_GROUPS: FlagGroup[] = [
+  {
+    id: "input-selection",
+    title: "Input selection",
+    description: "Choose what to scan and which config to load.",
+    flags: [
+      {
+        flag: "paths",
+        default: "(required)",
+        help:
+          "One or more files or directories to scan. Pass . to scan the entire repo.",
+      },
+      {
+        flag: "--config",
+        help:
+          "Path to a metricguard.yml config file (default: <first_scan_path>/metricguard.yml).",
+      },
+      {
+        flag: "--diff",
+        help:
+          "Only scan files changed vs. BASE_REF (e.g. origin/main, HEAD~1). Requires the scan path to be a Git repository.",
+      },
+      {
+        flag: "--staged",
+        help:
+          "Only scan files currently staged with git add. Ideal for pre-commit workflows. Mutually exclusive with --diff.",
+      },
+    ],
+  },
+  {
+    id: "baseline",
+    title: "Baseline & scan-over-scan trend",
+    description:
+      "Compare against historical state to suppress legacy debt and surface new findings only.",
+    flags: [
+      {
+        flag: "--baseline",
+        help:
+          "Path to a baseline JSON created with --create-baseline. Only findings NOT in the baseline are reported. Lets teams suppress pre-existing debt and fail only on new issues.",
+      },
+      {
+        flag: "--create-baseline",
+        help:
+          "Save current findings to the file specified by --baseline (or metricguard-baseline.json) and exit 0. Use this on the first run against a legacy codebase.",
+      },
+      {
+        flag: "--previous-scan",
+        help:
+          "Path to a previous MetricGuard JSON report. Computes a delta block (new/resolved findings, cost change, regressions) and adds a 'What's New Since Last Scan' section to the executive report.",
+      },
+      {
+        flag: "--diff-report",
+        help:
+          "Show a delta summary comparing findings in the current branch vs. the base ref (requires --diff). Lists new, resolved, and unchanged findings.",
+      },
+    ],
+  },
+  {
+    id: "outputs",
+    title: "Output formats & artifacts",
+    description: "Pick a renderer and optionally generate side artifacts.",
+    flags: [
+      {
+        flag: "--format",
+        default: "table",
+        help: "Output format: table (default), json, sarif, or junit.",
+      },
+      {
+        flag: "--output",
+        help:
+          "Write output to FILE instead of stdout. Required when piping --format sarif into CI tools.",
+      },
+      {
+        flag: "--pr-comment-file",
+        help:
+          "Generate a Markdown PR comment with executive summary, findings table, and one-click GitHub suggestion blocks. Use with: gh pr comment $PR --body-file <FILE>",
+      },
+      {
+        flag: "--report executive",
+        help:
+          "Generate a Cardinality Risk Report (Markdown) with risk grade, Quick Wins, Sprint Plan, per-finding TRUE DANGER + NEEDS REVIEW detail, hotspot map, team leaderboard, and engine transparency.",
+      },
+      {
+        flag: "--report-file",
+        help: "Write the --report output to FILE (default: stdout).",
+      },
+      {
+        flag: "--export-patch",
+        help:
+          "Export remediation suggestions as a unified diff .patch file. Review with git apply --check FILE; apply with git apply FILE.",
+      },
+      {
+        flag: "--evidence",
+        help:
+          "Generate a compliance attestation report (Markdown) with timestamps, policy hashes, and a finding inventory for SOC 2 / ISO 27001 audit trails.",
+      },
+    ],
+  },
+  {
+    id: "ci-gates",
+    title: "CI/CD gates",
+    description: "Fail builds on severity thresholds or policy violations.",
+    flags: [
+      {
+        flag: "--fail-on",
+        help:
+          "Minimum severity that produces a non-zero exit code (critical, high, medium, low, info). Overrides the value in metricguard.yml.",
+      },
+      {
+        flag: "--policy",
+        help:
+          "Path to a metricguard-policy.yml with FinOps cost budgets, severity gates, and per-team / per-directory scoped rules. Policy violations cause a non-zero exit code.",
+      },
+    ],
+  },
+  {
+    id: "perf",
+    title: "Performance & diagnostics",
+    description: "Tune parallelism, timeouts, and verbosity.",
+    flags: [
+      {
+        flag: "--workers",
+        default: "auto",
+        help:
+          "Number of parallel worker processes. Default is auto-tuned: min(CPU cores, (RAM × 0.75) / 3GB per worker), floor 2.",
+      },
+      {
+        flag: "--ssa-timeout",
+        default: "9000",
+        help:
+          "Timeout in seconds for the Go SSA analyzer per module (default 9000). Increase for massive monorepos like CockroachDB or datadog-agent.",
+      },
+      {
+        flag: "--verbose",
+        help: "Enable verbose / debug logging. Aliases: -v.",
+      },
+      {
+        flag: "--dry-run",
+        help: "Show file discovery, language breakdown, and ETA without scanning.",
+      },
+    ],
+  },
+  {
+    id: "saas",
+    title: "Enterprise SaaS integration",
+    description:
+      "Push results to dashboard.metricguard.io and authenticate the CLI.",
+    flags: [
+      {
+        flag: "--upload",
+        enterpriseOnly: true,
+        help:
+          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires an Enterprise license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Independent of --format — works with any output.",
+      },
+      {
+        flag: "--license-key",
+        help:
+          "License key for SaaS upload, policy gating webhooks, and credit-based billing. Overrides MG_LICENSE_KEY and METRICGUARD_LICENSE_KEY environment variables.",
+      },
+      {
+        flag: "--api-url",
+        default: "https://api.metricguard.io",
+        help:
+          "MetricGuard SaaS API URL. Overrides METRICGUARD_API_URL environment variable.",
+      },
+    ],
+  },
+];
+
+export type EnvVar = {
+  name: string;
+  purpose: string;
+};
+
+export const ENV_VARS: EnvVar[] = [
+  {
+    name: "MG_LICENSE_KEY",
+    purpose:
+      "License key for SaaS upload and Enterprise features. Higher priority than METRICGUARD_LICENSE_KEY.",
+  },
+  {
+    name: "METRICGUARD_LICENSE_KEY",
+    purpose: "Fallback license key for CI/CD systems that already use this name.",
+  },
+  {
+    name: "METRICGUARD_API_URL",
+    purpose:
+      "SaaS API endpoint for --upload and credit reservation. Default: https://api.metricguard.io.",
+  },
+  {
+    name: "MG_FORCE_ENTERPRISE",
+    purpose:
+      "Force-enable Enterprise tier features even without a license. For testing only.",
+  },
+  {
+    name: "MG_GO_SSA_BINARY",
+    purpose: "Override the path to the bundled mg-go-ssa binary.",
+  },
+  {
+    name: "MG_CS_SSA_BINARY",
+    purpose: "Override the path to the bundled mg-cs-ssa binary (C#).",
+  },
+  {
+    name: "MG_JAVA_SSA_BINARY",
+    purpose: "Override the path to the bundled mg-java-ssa.jar.",
+  },
+  {
+    name: "MG_JAVA_CLASSPATH",
+    purpose:
+      "Extra classpath entries appended when running the Java SSA engine in project mode.",
+  },
+  {
+    name: "MG_NO_DEEP_SCAN",
+    purpose: "Skip all DFA / SSA engines and run only Semgrep. Legacy override.",
+  },
+  {
+    name: "MG_PY_SSA_TIMEOUT",
+    purpose: "Per-file timeout for the Python SSA engine (seconds).",
+  },
+  {
+    name: "NO_COLOR",
+    purpose: "Disable ANSI color output. Set to any non-empty value.",
+  },
+  {
+    name: "CI / GITHUB_ACTIONS",
+    purpose:
+      "Auto-detected by the CLI to enable CI-friendly output (no spinners, plain rendering).",
+  },
+];

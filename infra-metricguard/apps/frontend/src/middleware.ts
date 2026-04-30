@@ -10,6 +10,8 @@ async function getClerkMiddleware() {
 
   const isPublicRoute = createRouteMatcher([
     "/",
+    "/docs",
+    "/faq",
     "/preview(.*)",
     "/sign-in(.*)",
     "/sign-up(.*)",

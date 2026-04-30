@@ -8,11 +8,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
 const BUNDLES = [
-  { size: 1,  price: 25,  label: "1 credit",   perScan: "$25.00" },
-  { size: 5,  price: 100, label: "5 credits",  perScan: "$20.00" },
-  { size: 10, price: 200, label: "10 credits", perScan: "$20.00" },
-  { size: 25, price: 400, label: "25 credits", perScan: "$16.00", popular: true },
-  { size: 50, price: 800, label: "50 credits", perScan: "$16.00" },
+  { size: 1,  price: 25,  label: "1 credit",   perScan: "$25.00", discount: null },
+  { size: 5,  price: 100, label: "5 credits",  perScan: "$20.00", discount: "Save 20%" },
+  { size: 10, price: 200, label: "10 credits", perScan: "$20.00", discount: "Save 20%" },
+  { size: 25, price: 400, label: "25 credits", perScan: "$16.00", discount: "Save 36%" },
+  { size: 50, price: 800, label: "50 credits", perScan: "$16.00", discount: "Save 36%" },
 ] as const;
 
 export default function CreditsPage() {
@@ -180,11 +180,13 @@ export default function CreditsPage() {
         <h2 className="text-xl font-semibold mb-4">Buy Credits</h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {BUNDLES.map((b) => (
-            <Card key={b.size} className={"popular" in b && b.popular ? "border-primary" : ""}>
+            <Card key={b.size}>
               <CardContent className="pt-6 space-y-3">
-                <div className="flex items-start justify-between">
+                <div className="flex items-start justify-between gap-2">
                   <p className="text-lg font-semibold">{b.label}</p>
-                  {"popular" in b && b.popular && <Badge>Most popular</Badge>}
+                  {b.discount && (
+                    <Badge variant="success" className="shrink-0">{b.discount}</Badge>
+                  )}
                 </div>
                 <p className="text-3xl font-bold">${b.price}</p>
                 <p className="text-sm text-muted-foreground">{b.perScan} per scan</p>
