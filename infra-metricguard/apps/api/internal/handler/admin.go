@@ -3,11 +3,15 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -255,6 +259,398 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 	m.TotalUsers = clerkTotalUsers(ctx, h.log)
 
 	writeJSON(w, http.StatusOK, m)
+}
+
+// RecentOrgs returns the N most-recently provisioned orgs for the founder
+// dashboard's "Latest signups" feed.
+//
+// GET /api/v1/admin/recent-orgs?limit=10
+func (h *AdminHandler) RecentOrgs(w http.ResponseWriter, r *http.Request) {
+	limit := 10
+	if v := r.URL.Query().Get("limit"); v != "" {
+		// gentle clamp
+		var n int
+		if _, err := json.Number(v).Int64(); err == nil {
+			_, _ = json.Number(v).Float64()
+		}
+		if parsed, err := json.Number(v).Int64(); err == nil {
+			n = int(parsed)
+		}
+		if n > 0 && n <= 50 {
+			limit = n
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx, `
+		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier, credits, created_at
+		FROM licenses WHERE active = true
+		ORDER BY created_at DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		h.log.Error("admin: recent orgs", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer rows.Close()
+
+	type recentOrg struct {
+		OrgID     string    `json:"org_id"`
+		OrgName   string    `json:"org_name"`
+		Tier      string    `json:"tier"`
+		Credits   int       `json:"credits"`
+		CreatedAt time.Time `json:"created_at"`
+	}
+	var out []recentOrg
+	for rows.Next() {
+		var o recentOrg
+		if err := rows.Scan(&o.OrgID, &o.OrgName, &o.Tier, &o.Credits, &o.CreatedAt); err != nil {
+			continue
+		}
+		out = append(out, o)
+	}
+	if out == nil {
+		out = []recentOrg{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// RecentScanErrors returns the latest scan-pipeline failures.
+// GET /api/v1/admin/scan-errors?limit=20
+func (h *AdminHandler) RecentScanErrors(w http.ResponseWriter, r *http.Request) {
+	limit := 20
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if parsed, err := json.Number(v).Int64(); err == nil {
+			n := int(parsed)
+			if n > 0 && n <= 100 {
+				limit = n
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx, `
+		SELECT id, org_id, repository, error_type, error_message, created_at
+		FROM scan_errors
+		ORDER BY created_at DESC
+		LIMIT $1
+	`, limit)
+	if err != nil {
+		// Table may not exist on a fresh staging that hasn't run migration 010.
+		// Return empty list so the dashboard still renders.
+		h.log.Warn("admin: scan_errors query (table missing?)", "error", err)
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	defer rows.Close()
+
+	type scanErr struct {
+		ID         string    `json:"id"`
+		OrgID      string    `json:"org_id"`
+		Repository string    `json:"repository"`
+		ErrorType  string    `json:"error_type"`
+		Message    string    `json:"error_message"`
+		CreatedAt  time.Time `json:"created_at"`
+	}
+	var out []scanErr
+	for rows.Next() {
+		var e scanErr
+		if err := rows.Scan(&e.ID, &e.OrgID, &e.Repository, &e.ErrorType, &e.Message, &e.CreatedAt); err != nil {
+			continue
+		}
+		out = append(out, e)
+	}
+	if out == nil {
+		out = []scanErr{}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// StripeDrift compares Stripe's notion of active subscriptions vs the DB's.
+// A non-zero drift means a webhook missed delivery or the DB row for an
+// active customer is wrong. Useful early-warning while we're small and one
+// drifted row is a real percentage.
+//
+// GET /api/v1/admin/stripe-drift
+func (h *AdminHandler) StripeDrift(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var dbActive int
+	if err := h.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM licenses WHERE active = true AND tier = 'enterprise'`,
+	).Scan(&dbActive); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	stripeActive, ok := stripeActiveSubscriptionCount(ctx, h.log)
+
+	out := map[string]any{
+		"db_active_enterprise":     dbActive,
+		"stripe_active_subscriptions": stripeActive, // -1 when Stripe unreachable
+		"stripe_reachable":         ok,
+	}
+	if ok {
+		out["drift"] = stripeActive - dbActive
+		out["in_sync"] = stripeActive == dbActive
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// OrgDetail returns the full picture for one org: license, recent scans,
+// findings counts, credit purchases, coupon redemptions.
+//
+// GET /api/v1/admin/orgs/{org_id}
+func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
+	orgID := chi.URLParam(r, "org_id")
+	if orgID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "org_id required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var lic struct {
+		OrgID       string     `json:"org_id"`
+		OrgName     string     `json:"org_name"`
+		Tier        string     `json:"tier"`
+		Key         string     `json:"key_masked"`
+		Credits     int        `json:"credits"`
+		Reserved    int        `json:"reserved_credits"`
+		Active      bool       `json:"active"`
+		LegacyKey   bool       `json:"legacy_key"`
+		PaymentStatus string   `json:"payment_status"`
+		ScanCount   int        `json:"scan_count"`
+		ExpiresAt   time.Time  `json:"expires_at"`
+		CreatedAt   time.Time  `json:"created_at"`
+		JWTExpires  *time.Time `json:"jwt_expires_at,omitempty"`
+	}
+	var rawKey string
+	err := h.db.QueryRow(ctx, `
+		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier, key,
+		       credits, reserved_credits, active, legacy_key, payment_status,
+		       scan_count, expires_at, created_at, jwt_expires_at
+		FROM licenses WHERE org_id = $1 AND active = true
+	`, orgID).Scan(
+		&lic.OrgID, &lic.OrgName, &lic.Tier, &rawKey,
+		&lic.Credits, &lic.Reserved, &lic.Active, &lic.LegacyKey, &lic.PaymentStatus,
+		&lic.ScanCount, &lic.ExpiresAt, &lic.CreatedAt, &lic.JWTExpires,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
+		return
+	}
+	if err != nil {
+		h.log.Error("admin: org detail license", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	// Mask the key — keep first 12 chars + last 4
+	if len(rawKey) > 16 {
+		lic.Key = rawKey[:12] + "…" + rawKey[len(rawKey)-4:]
+	} else {
+		lic.Key = "***"
+	}
+
+	// Recent scans (last 20)
+	type scanRow struct {
+		ID         string    `json:"id"`
+		Repository string    `json:"repository"`
+		Branch     string    `json:"branch"`
+		CommitSHA  string    `json:"commit_sha"`
+		CreatedAt  time.Time `json:"created_at"`
+	}
+	var scans []scanRow
+	if rows, qerr := h.db.Query(ctx, `
+		SELECT id, repository, COALESCE(branch, ''), COALESCE(commit_sha, ''), created_at
+		FROM sarif_reports WHERE org_id = $1
+		ORDER BY created_at DESC LIMIT 20
+	`, orgID); qerr == nil {
+		for rows.Next() {
+			var s scanRow
+			if err := rows.Scan(&s.ID, &s.Repository, &s.Branch, &s.CommitSHA, &s.CreatedAt); err == nil {
+				scans = append(scans, s)
+			}
+		}
+		rows.Close()
+	}
+
+	// Findings by severity
+	findingsBySeverity := map[string]int{}
+	if rows, qerr := h.db.Query(ctx, `
+		SELECT severity, COUNT(*) FROM findings WHERE org_id = $1 GROUP BY severity
+	`, orgID); qerr == nil {
+		for rows.Next() {
+			var sev string
+			var n int
+			if err := rows.Scan(&sev, &n); err == nil {
+				findingsBySeverity[sev] = n
+			}
+		}
+		rows.Close()
+	}
+
+	// Credit purchases
+	type purchase struct {
+		Credits      int       `json:"credits"`
+		AmountUSD    float64   `json:"amount_usd"`
+		StripeSession string   `json:"stripe_checkout_session"`
+		CreatedAt    time.Time `json:"created_at"`
+	}
+	var purchases []purchase
+	if rows, qerr := h.db.Query(ctx, `
+		SELECT credits, amount_cents, COALESCE(stripe_checkout_session, ''), created_at
+		FROM credit_purchases WHERE org_id = $1
+		ORDER BY created_at DESC
+	`, orgID); qerr == nil {
+		for rows.Next() {
+			var p purchase
+			var cents int
+			if err := rows.Scan(&p.Credits, &cents, &p.StripeSession, &p.CreatedAt); err == nil {
+				p.AmountUSD = float64(cents) / 100.0
+				purchases = append(purchases, p)
+			}
+		}
+		rows.Close()
+	}
+
+	// Coupon redemptions
+	type redemption struct {
+		Code       string    `json:"code"`
+		Credits    int       `json:"credits"`
+		RedeemedAt time.Time `json:"redeemed_at"`
+	}
+	var redemptions []redemption
+	if rows, qerr := h.db.Query(ctx, `
+		SELECT coupon_code, credits_granted, redeemed_at
+		FROM coupon_redemptions WHERE org_id = $1
+		ORDER BY redeemed_at DESC
+	`, orgID); qerr == nil {
+		for rows.Next() {
+			var rd redemption
+			if err := rows.Scan(&rd.Code, &rd.Credits, &rd.RedeemedAt); err == nil {
+				redemptions = append(redemptions, rd)
+			}
+		}
+		rows.Close()
+	}
+
+	if scans == nil {
+		scans = []scanRow{}
+	}
+	if purchases == nil {
+		purchases = []purchase{}
+	}
+	if redemptions == nil {
+		redemptions = []redemption{}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"license":              lic,
+		"recent_scans":         scans,
+		"findings_by_severity": findingsBySeverity,
+		"credit_purchases":     purchases,
+		"coupon_redemptions":   redemptions,
+	})
+}
+
+// RawReport streams the original SARIF JSON for a stored report. Useful for
+// debugging customer issues without asking them to re-run the scan.
+//
+// GET /api/v1/admin/reports/{report_id}/raw
+func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
+	reportID := chi.URLParam(r, "report_id")
+	if reportID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "report_id required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var raw []byte
+	var orgID, repo string
+	err := h.db.QueryRow(ctx,
+		`SELECT raw_report, org_id, repository FROM sarif_reports WHERE id = $1`,
+		reportID,
+	).Scan(&raw, &orgID, &repo)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "report not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	h.log.Info("admin: raw SARIF accessed",
+		"report_id", reportID, "org_id", orgID, "repository", repo,
+		"actor", r.Header.Get("X-Admin-User-ID"),
+	)
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition",
+		"inline; filename=\""+strings.ReplaceAll(repo, "/", "_")+"-"+reportID[:8]+".sarif.json\"")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(raw)
+}
+
+// stripeActiveSubscriptionCount counts active subscriptions in Stripe via the
+// REST list endpoint. Returns (count, true) on success or (-1, false) on any
+// failure. Does NOT use stripe-go to avoid coupling the admin handler to the
+// SDK; the call is read-only and the response shape is stable.
+func stripeActiveSubscriptionCount(ctx context.Context, log *slog.Logger) (int, bool) {
+	key := os.Getenv("STRIPE_SECRET_KEY")
+	if key == "" {
+		return -1, false
+	}
+
+	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+
+	count := 0
+	startingAfter := ""
+	for page := 0; page < 10; page++ {
+		url := "https://api.stripe.com/v1/subscriptions?limit=100&status=active"
+		if startingAfter != "" {
+			url += "&starting_after=" + startingAfter
+		}
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
+		if err != nil {
+			return -1, false
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			log.Debug("stripe drift: request failed", "error", err)
+			return -1, false
+		}
+		var body struct {
+			HasMore bool `json:"has_more"`
+			Data    []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		dec := json.NewDecoder(resp.Body)
+		if err := dec.Decode(&body); err != nil {
+			resp.Body.Close()
+			return -1, false
+		}
+		resp.Body.Close()
+		count += len(body.Data)
+		if !body.HasMore || len(body.Data) == 0 {
+			break
+		}
+		startingAfter = body.Data[len(body.Data)-1].ID
+	}
+	return count, true
 }
 
 // clerkTotalUsers asks Clerk for the total user count via /v1/users?limit=1.

@@ -135,9 +135,9 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 	}
 
 	_, err = h.db.Exec(ctx,
-		`INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count, credits, jwt_token, jwt_expires_at)
-		 VALUES ($1, $2, 'credits', $3, true, 0, 0, 0, $4, $5)`,
-		licenseKey, orgID, time.Now().AddDate(1, 0, 0), jwt, jwtExp,
+		`INSERT INTO licenses (key, org_id, org_name, tier, expires_at, active, scan_limit, scan_count, credits, jwt_token, jwt_expires_at)
+		 VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, 0, $5, $6)`,
+		licenseKey, orgID, orgName, time.Now().AddDate(1, 0, 0), jwt, jwtExp,
 	)
 	if err != nil {
 		h.log.Error("failed to provision org", "error", err, "org_id", orgID)

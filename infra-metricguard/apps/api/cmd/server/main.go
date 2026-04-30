@@ -217,6 +217,11 @@ func main() {
 
 		// Admin-only: super admin metrics (protected by ADMIN_USER_ID check)
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/metrics", adminH.Metrics)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/recent-orgs", adminH.RecentOrgs)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/scan-errors", adminH.RecentScanErrors)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/stripe-drift", adminH.StripeDrift)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/coupons/{code}/stats", couponsH.AdminStats)
 	})
 

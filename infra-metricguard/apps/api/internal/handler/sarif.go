@@ -60,6 +60,14 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	var req model.SARIFUploadRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(&req); err != nil {
+		// Record + return. http.MaxBytesReader's "too large" error message
+		// contains "http: request body too large", so we infer the kind.
+		kind := "decode"
+		if err.Error() == "http: request body too large" {
+			kind = "payload_too_large"
+		}
+		orgID, _ := r.Context().Value(orgIDKey).(string)
+		h.recordScanError(orgID, "", kind, err.Error())
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "invalid request body or payload too large",
 		})
@@ -67,6 +75,8 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Repository == "" || req.Report == nil {
+		orgID, _ := r.Context().Value(orgIDKey).(string)
+		h.recordScanError(orgID, req.Repository, "missing_fields", "repository or report missing")
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "repository and report fields are required",
 		})
@@ -101,6 +111,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	)
 	if err != nil {
 		h.log.Error("failed to store SARIF report", "error", err, "org_id", orgID)
+		h.recordScanError(orgID, req.Repository, "storage", err.Error())
 		writeJSON(w, http.StatusInternalServerError, model.SARIFUploadResponse{
 			Message: "failed to store report",
 		})
@@ -124,6 +135,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
 	if parseErr != nil {
 		h.log.Error("failed to parse SARIF findings", "error", parseErr, "report_id", reportID)
+		h.recordScanError(orgID, req.Repository, "parse", parseErr.Error())
 		// Report is stored but findings extraction failed — return partial success
 		writeJSON(w, http.StatusCreated, model.SARIFUploadResponse{
 			ID:      reportID,
@@ -165,6 +177,29 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		ID:      reportID,
 		Message: fmt.Sprintf("report stored, %d findings extracted (%d suppressed)", parseResult.FindingsInserted, parseResult.Suppressed),
 	})
+}
+
+// recordScanError persists a failed upload attempt to the scan_errors table
+// so the founder dashboard can surface recent breakage. All-async / fire-
+// and-forget — never blocks the user response. Best-effort: a failure here
+// is logged at WARN and otherwise silent.
+func (h *SARIFHandler) recordScanError(orgID, repository, errorType, message string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		// Cap message length to keep the table small even when the SDK
+		// returns a verbose stack trace.
+		if len(message) > 2000 {
+			message = message[:2000] + "…"
+		}
+		if _, err := h.db.Exec(ctx,
+			`INSERT INTO scan_errors (org_id, repository, error_type, error_message)
+			 VALUES ($1, $2, $3, $4)`,
+			orgID, repository, errorType, message,
+		); err != nil {
+			h.log.Warn("scan_errors insert failed", "error", err, "org_id", orgID)
+		}
+	}()
 }
 
 // completeReservation marks a credit reservation completed and deducts 1
