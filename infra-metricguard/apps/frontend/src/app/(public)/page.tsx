@@ -331,23 +331,16 @@ export default function LandingPage() {
               </div>
 
               <div className="mt-6 border-t border-border/30 pt-6">
-                <div className="mb-4 flex items-center justify-center gap-2">
-                  <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
-                    Detection Coverage
+                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
+                  Detection Coverage
+                </p>
+                <div className="text-center">
+                  <p className="text-2xl font-bold text-primary md:text-3xl">
+                    {PLATFORMS.length}
                   </p>
-                  <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-primary">
-                    {PLATFORMS.length} platforms
-                  </span>
-                </div>
-                <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-1.5">
-                  {PLATFORMS.map((p) => (
-                    <span
-                      key={p}
-                      className="rounded-full border border-border/60 bg-muted/30 px-2.5 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
-                    >
-                      {p}
-                    </span>
-                  ))}
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Observability platforms supported
+                  </p>
                 </div>
               </div>
             </div>
