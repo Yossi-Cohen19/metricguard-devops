@@ -156,13 +156,21 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("failed to increment scan count", "error", err, "org_id", orgID)
 	}
 
-	// Auto-create Jira issues for critical findings if the org has it enabled
-	if h.notifier != nil && parseResult.FindingsInserted > 0 && IsAutoCreateEnabled(h.db, ctx, orgID) {
-		go h.autoCreateJiraForCriticals(orgID, reportID, req.Repository)
+	// Per-tenant integration config — quiet by default. The founder's global
+	// SLACK_WEBHOOK_URL / JIRA_* env-vars are reserved for ops alerts
+	// (signups, upgrades) and are NOT used for customer scan output.
+	slackCfg := GetSlackConfig(h.db, ctx, orgID)
+	jiraCfg := GetJiraConfig(h.db, ctx, orgID)
+
+	// Auto-create Jira issues for critical findings — gated by per-tenant
+	// Jira credentials being present and the toggle being on.
+	if parseResult.FindingsInserted > 0 && jiraCfg.Enabled && jiraCfg.IsComplete() {
+		go h.autoCreateJiraForCriticals(orgID, reportID, req.Repository, slackCfg, jiraCfg)
 	}
 
-	// Scan summary alert: notify Slack/Jira if critical findings exist or cost > 0
-	if h.notifier != nil && (parseResult.CriticalCount > 0 || parseResult.TotalCost > 0) {
+	// Scan summary Slack alert — gated by per-tenant Slack toggle + URL.
+	if (parseResult.CriticalCount > 0 || parseResult.TotalCost > 0) &&
+		slackCfg.Enabled && slackCfg.WebhookURL != "" {
 		summary := integration.ScanSummary{
 			Repository:    req.Repository,
 			TotalFindings: parseResult.FindingsInserted,
@@ -170,7 +178,12 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 			TotalCostUSD:  parseResult.TotalCost,
 			DashboardURL:  "https://dashboard.metricguard.io/overview",
 		}
-		go h.notifier.NotifyScanSummary(summary)
+		go func(url string, s integration.ScanSummary) {
+			c := integration.NewSlackClient(url)
+			if err := c.SendScanSummary(s); err != nil {
+				h.log.Error("per-tenant slack scan summary failed", "error", err, "org_id", orgID)
+			}
+		}(slackCfg.WebhookURL, summary)
 	}
 
 	writeJSON(w, http.StatusCreated, model.SARIFUploadResponse{
@@ -307,7 +320,7 @@ func (h *SARIFHandler) releaseReservation(reservationID string) {
 //     issue key back to every row sharing that fingerprint.
 //   - Slack alerts fire once per row regardless (channel deduplication is the
 //     consumer's concern, not ours).
-func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository string) {
+func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository string, slackCfg SlackConfig, jiraCfg JiraConfig) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -338,18 +351,37 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 	}
 	rows.Close()
 
+	// Construct per-tenant clients once for the whole batch.
+	var slackC *integration.SlackClient
+	if slackCfg.Enabled && slackCfg.WebhookURL != "" {
+		slackC = integration.NewSlackClient(slackCfg.WebhookURL)
+	}
+	var jiraC *integration.JiraClient
+	if jiraCfg.Enabled && jiraCfg.IsComplete() {
+		jiraC = integration.NewJiraClient(jiraCfg.BaseURL, jiraCfg.Email, jiraCfg.APIToken, jiraCfg.ProjectKey)
+	}
+
 	// Cache fingerprint → Jira issue key resolution within this run, so two
 	// findings with the same fingerprint in the same scan only spawn one
 	// Jira call.
 	resolved := map[string]string{}
 
 	for _, p := range batch {
-		// Always fire Slack — alert fatigue is the operator's choice.
-		if h.notifier != nil {
-			h.notifier.NotifyCriticalSlackOnly(integration.CriticalFinding{
-				RuleID: p.ruleID, Severity: p.severity,
-				Repository: repository, FilePath: p.filePath, Message: p.message,
-			})
+		finding := integration.CriticalFinding{
+			RuleID: p.ruleID, Severity: p.severity,
+			Repository: repository, FilePath: p.filePath, Message: p.message,
+		}
+
+		// Per-finding Slack alert — only if the org has Slack configured.
+		if slackC != nil {
+			if err := slackC.SendCardinalityAlert(finding); err != nil {
+				h.log.Error("per-tenant slack alert failed", "error", err, "rule", p.ruleID, "org_id", orgID)
+			}
+		}
+
+		// Skip Jira creation entirely if the org hasn't configured it.
+		if jiraC == nil {
+			continue
 		}
 
 		key, ok := resolved[p.fingerprint]
@@ -366,12 +398,9 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 			}
 		}
 
-		if key == "" && h.notifier != nil {
+		if key == "" {
 			// First sighting of this fingerprint — create the issue.
-			created, cerr := h.notifier.CreateJiraIssue(integration.CriticalFinding{
-				RuleID: p.ruleID, Severity: p.severity,
-				Repository: repository, FilePath: p.filePath, Message: p.message,
-			})
+			created, cerr := jiraC.CreateIssue(finding)
 			if cerr != nil {
 				h.log.Error("auto-jira: create failed", "error", cerr, "fingerprint", p.fingerprint)
 				continue

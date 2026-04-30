@@ -2,8 +2,10 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -21,10 +23,29 @@ func NewIntegrationsHandler(db *pgxpool.Pool, log *slog.Logger) *IntegrationsHan
 	return &IntegrationsHandler{db: db, log: log}
 }
 
-// IntegrationConfigResponse is returned to the frontend.
+// IntegrationConfigResponse is returned to the frontend. Sensitive fields
+// (full webhook URLs, API tokens) are masked — the frontend only ever needs
+// to know that *something* is configured and whether the toggle is on.
 type IntegrationConfigResponse struct {
-	Provider string `json:"provider"`
-	Enabled  bool   `json:"enabled"`
+	Provider          string `json:"provider"`
+	Enabled           bool   `json:"enabled"`
+	SlackWebhookMask  string `json:"slack_webhook_url_mask,omitempty"`
+	JiraBaseURL       string `json:"jira_base_url,omitempty"`
+	JiraEmail         string `json:"jira_email,omitempty"`
+	JiraTokenMask     string `json:"jira_api_token_mask,omitempty"`
+	JiraProjectKey    string `json:"jira_project_key,omitempty"`
+}
+
+// maskSecret returns "abc***xyz" style mask for display, or "" for empty input.
+func maskSecret(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 8 {
+		return "***"
+	}
+	return s[:4] + "…" + s[len(s)-4:]
 }
 
 // List returns integration toggle states for the authenticated org.
@@ -40,7 +61,7 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	rows, err := h.db.Query(ctx,
-		`SELECT provider, enabled FROM integration_configs WHERE org_id = $1`,
+		`SELECT provider, enabled, COALESCE(config, '{}'::jsonb) FROM integration_configs WHERE org_id = $1`,
 		orgID,
 	)
 	if err != nil {
@@ -52,9 +73,25 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	configs := []IntegrationConfigResponse{}
 	for rows.Next() {
-		var c IntegrationConfigResponse
-		if err := rows.Scan(&c.Provider, &c.Enabled); err != nil {
+		var (
+			provider string
+			enabled  bool
+			rawCfg   []byte
+		)
+		if err := rows.Scan(&provider, &enabled, &rawCfg); err != nil {
 			continue
+		}
+		var cfg map[string]string
+		_ = json.Unmarshal(rawCfg, &cfg)
+		c := IntegrationConfigResponse{Provider: provider, Enabled: enabled}
+		if provider == "slack" {
+			c.SlackWebhookMask = maskSecret(cfg["webhook_url"])
+		}
+		if provider == "jira" {
+			c.JiraBaseURL = cfg["base_url"]
+			c.JiraEmail = cfg["email"]
+			c.JiraTokenMask = maskSecret(cfg["api_token"])
+			c.JiraProjectKey = cfg["project_key"]
 		}
 		configs = append(configs, c)
 	}
@@ -65,7 +102,13 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, configs)
 }
 
-// Toggle enables or disables an integration for the authenticated org.
+// Toggle enables/disables an integration and (optionally) updates per-tenant
+// credentials in the same call. Sensitive fields (slack webhook URL, Jira
+// API token) are write-only — the GET response masks them. Sending an empty
+// string for a field LEAVES the existing value untouched; sending an explicit
+// `null` (omitted in JSON) does the same. To clear a credential, send `""`
+// then re-enable.
+//
 // PUT /api/v1/integrations/{provider}
 func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
@@ -75,7 +118,12 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var req struct {
-		Enabled bool `json:"enabled"`
+		Enabled        bool    `json:"enabled"`
+		WebhookURL     *string `json:"webhook_url,omitempty"`
+		JiraBaseURL    *string `json:"jira_base_url,omitempty"`
+		JiraEmail      *string `json:"jira_email,omitempty"`
+		JiraAPIToken   *string `json:"jira_api_token,omitempty"`
+		JiraProjectKey *string `json:"jira_project_key,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
@@ -91,11 +139,64 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	// Load existing config so we can merge — caller only sends fields
+	// they want to change.
+	var existingRaw []byte
+	_ = h.db.QueryRow(ctx,
+		`SELECT config FROM integration_configs WHERE org_id = $1 AND provider = $2`,
+		orgID, provider,
+	).Scan(&existingRaw)
+	cfg := map[string]string{}
+	if len(existingRaw) > 0 {
+		_ = json.Unmarshal(existingRaw, &cfg)
+	}
+
+	if provider == "slack" && req.WebhookURL != nil && *req.WebhookURL != "" {
+		cfg["webhook_url"] = strings.TrimSpace(*req.WebhookURL)
+	}
+	if provider == "jira" {
+		if req.JiraBaseURL != nil && *req.JiraBaseURL != "" {
+			cfg["base_url"] = strings.TrimSpace(*req.JiraBaseURL)
+		}
+		if req.JiraEmail != nil && *req.JiraEmail != "" {
+			cfg["email"] = strings.TrimSpace(*req.JiraEmail)
+		}
+		if req.JiraAPIToken != nil && *req.JiraAPIToken != "" {
+			cfg["api_token"] = strings.TrimSpace(*req.JiraAPIToken)
+		}
+		if req.JiraProjectKey != nil && *req.JiraProjectKey != "" {
+			cfg["project_key"] = strings.TrimSpace(*req.JiraProjectKey)
+		}
+	}
+
+	// Refuse to enable Slack without a webhook URL — saves a confusing
+	// "toggled on but nothing fires" support ticket later. Same for Jira.
+	if req.Enabled {
+		switch provider {
+		case "slack":
+			if cfg["webhook_url"] == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "slack webhook URL is required to enable this integration",
+				})
+				return
+			}
+		case "jira":
+			if cfg["base_url"] == "" || cfg["email"] == "" || cfg["api_token"] == "" || cfg["project_key"] == "" {
+				writeJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "jira base_url, email, api_token, and project_key are required to enable this integration",
+				})
+				return
+			}
+		}
+	}
+
+	mergedCfg, _ := json.Marshal(cfg)
+
 	_, err := h.db.Exec(ctx,
-		`INSERT INTO integration_configs (org_id, provider, enabled, updated_at)
-		 VALUES ($1, $2, $3, NOW())
-		 ON CONFLICT (org_id, provider) DO UPDATE SET enabled = $3, updated_at = NOW()`,
-		orgID, provider, req.Enabled,
+		`INSERT INTO integration_configs (org_id, provider, enabled, config, updated_at)
+		 VALUES ($1, $2, $3, $4::jsonb, NOW())
+		 ON CONFLICT (org_id, provider) DO UPDATE SET enabled = $3, config = $4::jsonb, updated_at = NOW()`,
+		orgID, provider, req.Enabled, string(mergedCfg),
 	)
 	if err != nil {
 		h.log.Error("failed to toggle integration", "error", err, "provider", provider)
@@ -105,10 +206,17 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	h.log.Info("integration toggled", "org_id", orgID, "provider", provider, "enabled", req.Enabled)
 
-	writeJSON(w, http.StatusOK, IntegrationConfigResponse{
-		Provider: provider,
-		Enabled:  req.Enabled,
-	})
+	resp := IntegrationConfigResponse{Provider: provider, Enabled: req.Enabled}
+	if provider == "slack" {
+		resp.SlackWebhookMask = maskSecret(cfg["webhook_url"])
+	}
+	if provider == "jira" {
+		resp.JiraBaseURL = cfg["base_url"]
+		resp.JiraEmail = cfg["email"]
+		resp.JiraTokenMask = maskSecret(cfg["api_token"])
+		resp.JiraProjectKey = cfg["project_key"]
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // IsAutoCreateEnabled checks the DB for whether an org has Jira auto-create on.
@@ -122,4 +230,78 @@ func IsAutoCreateEnabled(db *pgxpool.Pool, ctx context.Context, orgID string) bo
 		return false
 	}
 	return enabled
+}
+
+// SlackConfig holds the per-tenant Slack alert configuration. webhookURL
+// empty means "fall back to global SLACK_WEBHOOK_URL"; enabled=false means
+// suppress entirely (the global env-var fallback is also off in that case).
+type SlackConfig struct {
+	Enabled    bool
+	WebhookURL string
+}
+
+// GetSlackConfig returns the per-tenant Slack settings for an org. Used by
+// the SARIF handler when deciding whether/where to fire the scan-summary
+// alert. Multi-tenant safe default: orgs that have not explicitly enabled
+// Slack get NO alerts (the founder's global SLACK_WEBHOOK_URL is reserved
+// for ops-level events like signups/upgrades, NOT customer scan output).
+func GetSlackConfig(db *pgxpool.Pool, ctx context.Context, orgID string) SlackConfig {
+	var (
+		enabled bool
+		rawCfg  []byte
+	)
+	err := db.QueryRow(ctx,
+		`SELECT enabled, COALESCE(config, '{}'::jsonb) FROM integration_configs
+		 WHERE org_id = $1 AND provider = 'slack'`,
+		orgID,
+	).Scan(&enabled, &rawCfg)
+	if err != nil {
+		// No row → not configured. Stay quiet.
+		return SlackConfig{Enabled: false}
+	}
+	cfg := map[string]string{}
+	_ = json.Unmarshal(rawCfg, &cfg)
+	return SlackConfig{Enabled: enabled, WebhookURL: cfg["webhook_url"]}
+}
+
+// JiraConfig holds the per-tenant Jira credentials.
+type JiraConfig struct {
+	Enabled    bool
+	BaseURL    string
+	Email      string
+	APIToken   string
+	ProjectKey string
+}
+
+// IsComplete reports whether all four credential fields are populated. Used
+// by the SARIF handler to decide whether to attempt a Jira call at all.
+func (j JiraConfig) IsComplete() bool {
+	return j.BaseURL != "" && j.Email != "" && j.APIToken != "" && j.ProjectKey != ""
+}
+
+// GetJiraConfig returns per-tenant Jira credentials for an org. Caller falls
+// back to the global JIRA_* env-vars only when Enabled is true and any
+// individual credential field is empty.
+func GetJiraConfig(db *pgxpool.Pool, ctx context.Context, orgID string) JiraConfig {
+	var (
+		enabled bool
+		rawCfg  []byte
+	)
+	err := db.QueryRow(ctx,
+		`SELECT enabled, COALESCE(config, '{}'::jsonb) FROM integration_configs
+		 WHERE org_id = $1 AND provider = 'jira'`,
+		orgID,
+	).Scan(&enabled, &rawCfg)
+	if err != nil {
+		return JiraConfig{Enabled: false}
+	}
+	cfg := map[string]string{}
+	_ = json.Unmarshal(rawCfg, &cfg)
+	return JiraConfig{
+		Enabled:    enabled,
+		BaseURL:    cfg["base_url"],
+		Email:      cfg["email"],
+		APIToken:   cfg["api_token"],
+		ProjectKey: cfg["project_key"],
+	}
 }
