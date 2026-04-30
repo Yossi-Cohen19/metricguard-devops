@@ -278,7 +278,7 @@ export default function LandingPage() {
               </div>
               <div className="mt-6 border-t border-border/30 pt-6">
                 <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
-                  Deep Scan Analysis (PRO)
+                  Deep Scan Analysis
                 </p>
                 <div className="grid grid-cols-3 gap-6">
                   {STATS_ROW2.map((stat) => (
