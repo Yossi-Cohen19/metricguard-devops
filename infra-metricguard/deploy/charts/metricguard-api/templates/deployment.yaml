@@ -93,6 +93,48 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: stripe-price-id
                   optional: true
+            # Credit-bundle price IDs — config.Validate() fails-fast at
+            # startup if Stripe is configured but any of these is empty.
+            - name: STRIPE_CREDIT_PRICE_1
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-credit-price-1
+                  optional: true
+            - name: STRIPE_CREDIT_PRICE_5
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-credit-price-5
+                  optional: true
+            - name: STRIPE_CREDIT_PRICE_10
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-credit-price-10
+                  optional: true
+            - name: STRIPE_CREDIT_PRICE_25
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-credit-price-25
+                  optional: true
+            - name: STRIPE_CREDIT_PRICE_50
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: stripe-credit-price-50
+                  optional: true
+            # Ed25519 private key for signing Enterprise license JWTs.
+            # Required when running the production binary — without it, the
+            # API generates an ephemeral dev keypair on each restart, which
+            # invalidates every previously-issued license.
+            - name: MG_JWT_PRIVATE_KEY_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jwt-private-key-pem
+                  optional: true
             - name: CLERK_SECRET_KEY
               valueFrom:
                 secretKeyRef:
