@@ -10,7 +10,7 @@ export default async function SettingsPage() {
   const { orgRole, orgId } = await safeAuth();
   const isAdmin = orgRole ? hasPermission(orgRole, "license:manage") : false;
 
-  // Fetch org metadata from Clerk (license key + tier) server-side
+  // Fetch org metadata from Clerk (license key + cached tier) server-side
   let licenseKey: string | null = null;
   let tier: string = "free";
   let stripeCustomerId: string | null = null;
@@ -32,6 +32,34 @@ export default async function SettingsPage() {
     }
   } catch {
     // Falls back to defaults above
+  }
+
+  // DB is the source of truth for tier + dates. Clerk metadata can lag
+  // (e.g. orgs provisioned before the tier-sync fix) so we trust the API
+  // when it's reachable and only fall back to Clerk on outage.
+  let purchasedAt: string | null = null;
+  let expiresAt: string | null = null;
+  let paymentStatus: string | null = null;
+  if (licenseKey) {
+    try {
+      const apiUrl =
+        process.env.NEXT_PUBLIC_API_URL ||
+        process.env.METRICGUARD_API_URL ||
+        "https://api.metricguard.io";
+      const res = await fetch(`${apiUrl}/api/v1/license/info`, {
+        headers: { "X-License-Key": licenseKey },
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const info = await res.json();
+        if (info.tier) tier = info.tier;
+        purchasedAt = info.purchased_at || null;
+        expiresAt = info.expires_at || null;
+        paymentStatus = info.payment_status || null;
+      }
+    } catch {
+      // Keep Clerk-derived tier if license/info is unreachable
+    }
   }
 
   return (
@@ -56,7 +84,14 @@ export default async function SettingsPage() {
       </div>
 
       {/* Billing Section */}
-      <BillingSection isAdmin={isAdmin} tier={tier} stripeCustomerId={stripeCustomerId} />
+      <BillingSection
+        isAdmin={isAdmin}
+        tier={tier}
+        stripeCustomerId={stripeCustomerId}
+        purchasedAt={purchasedAt}
+        expiresAt={expiresAt}
+        paymentStatus={paymentStatus}
+      />
 
       {/* Integrations Section */}
       <IntegrationsSection isAdmin={isAdmin} />

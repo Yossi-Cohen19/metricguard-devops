@@ -10,9 +10,26 @@ interface Props {
   isAdmin: boolean;
   tier: string;
   stripeCustomerId: string | null;
+  purchasedAt?: string | null;
+  expiresAt?: string | null;
+  paymentStatus?: string | null;
 }
 
-export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: initialCustomerId }: Props) {
+function formatDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return null;
+  return d.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+}
+
+export function BillingSection({
+  isAdmin,
+  tier: initialTier,
+  stripeCustomerId: initialCustomerId,
+  purchasedAt,
+  expiresAt,
+  paymentStatus,
+}: Props) {
   const [upgrading, setUpgrading] = useState(false);
   const [portalLoading, setPortalLoading] = useState(false);
   const [tier, setTier] = useState(initialTier);
@@ -177,6 +194,27 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
                 ? "1 credit = 1 full scan \u00B7 All engines included \u00B7 Credits never expire"
                 : "No active plan \u00B7 Upload scans requires credits or Enterprise"}
             </p>
+            {(purchasedAt || expiresAt || (paymentStatus && paymentStatus !== "active")) && (
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                {purchasedAt && formatDate(purchasedAt) && (
+                  <span>
+                    <span className="text-muted-foreground/70">{isEnterprise ? "Subscribed" : "Member since"}:</span>{" "}
+                    <span className="text-foreground/80 tabular-nums">{formatDate(purchasedAt)}</span>
+                  </span>
+                )}
+                {expiresAt && formatDate(expiresAt) && (
+                  <span>
+                    <span className="text-muted-foreground/70">{isEnterprise ? "Renews" : "License valid through"}:</span>{" "}
+                    <span className="text-foreground/80 tabular-nums">{formatDate(expiresAt)}</span>
+                  </span>
+                )}
+                {paymentStatus && paymentStatus !== "active" && (
+                  <span className="text-destructive font-medium">
+                    Payment: {paymentStatus.replace(/_/g, " ")}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           {isEnterprise && (
             <div className="text-right">
@@ -188,7 +226,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
               href="/credits"
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
-              View balance \u2192
+              {"View balance \u2192"}
             </Link>
           )}
         </div>
@@ -199,7 +237,7 @@ export function BillingSection({ isAdmin, tier: initialTier, stripeCustomerId: i
         <div className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-medium">Enterprise \u2014 $800<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
+              <p className="text-sm font-medium">{"Enterprise \u2014 $800"}<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Unlimited scans &middot; GitHub Action &middot; Jira/Slack alerts &middot; 30-day offline JWT &middot; Priority support
               </p>

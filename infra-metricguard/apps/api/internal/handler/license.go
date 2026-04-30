@@ -101,6 +101,75 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Info returns the active license summary for the org behind the X-License-Key
+// header. Used by the dashboard Settings page to render the Billing section
+// (tier label, purchase date, renewal date, payment status). DB is the source
+// of truth — Clerk metadata may lag.
+//
+// GET /api/v1/license/info  (auth: LicenseAuth)
+func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+
+	var (
+		tier            string
+		createdAt       time.Time
+		expiresAt       time.Time
+		jwtExpiresAt    *time.Time
+		paymentStatus   string
+		credits         int
+		reserved        int
+		scanCount       int
+		legacyKey       bool
+	)
+	err := h.db.QueryRow(ctx,
+		`SELECT tier, created_at, expires_at, jwt_expires_at, payment_status,
+		        credits, reserved_credits, scan_count, legacy_key
+		 FROM licenses
+		 WHERE org_id = $1 AND active = true
+		 ORDER BY created_at DESC LIMIT 1`,
+		orgID,
+	).Scan(&tier, &createdAt, &expiresAt, &jwtExpiresAt, &paymentStatus,
+		&credits, &reserved, &scanCount, &legacyKey)
+
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
+		return
+	}
+
+	// For Enterprise we surface jwt_expires_at as the renewal date (the JWT
+	// is re-issued by the customer.subscription.updated webhook each billing
+	// cycle, so it tracks the monthly renewal). For credits we surface the
+	// license row expires_at (a fixed 1-year horizon) since credits don't
+	// auto-renew.
+	displayExpires := expiresAt
+	if license.Tier(tier) == license.TierEnterprise && jwtExpiresAt != nil {
+		displayExpires = *jwtExpiresAt
+	}
+
+	resp := map[string]any{
+		"tier":              tier,
+		"purchased_at":      createdAt,
+		"expires_at":        displayExpires,
+		"license_expires":   expiresAt,
+		"payment_status":    paymentStatus,
+		"credits":           credits,
+		"reserved":          reserved,
+		"scan_count":        scanCount,
+		"legacy_key":        legacyKey,
+	}
+	if jwtExpiresAt != nil {
+		resp["jwt_expires_at"] = jwtExpiresAt
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // Refresh trades a current license key for a freshly signed JWT. The CLI
 // calls this when its cached ~/.metricguard/license.jwt is near or past
 // expiry. Body: {"license_key": "mg_basic_..."}.

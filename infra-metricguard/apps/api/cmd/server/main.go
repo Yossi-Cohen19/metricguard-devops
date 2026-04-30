@@ -185,6 +185,10 @@ func main() {
 			// lives under the authenticated group.
 			r.Post("/license/regenerate", licenseH.Regenerate)
 
+			// License summary for dashboard Settings (DB is source of truth;
+			// Clerk metadata may lag for older orgs).
+			r.Get("/license/info", licenseH.Info)
+
 			// Promotional coupon redemption — requires the user to be
 			// signed in (have an active license) before they can redeem.
 			r.Post("/coupons/redeem", couponsH.Redeem)
