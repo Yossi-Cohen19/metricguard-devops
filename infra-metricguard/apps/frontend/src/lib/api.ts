@@ -304,8 +304,54 @@ export async function createJiraIssue(licenseKey: string, findingId: string): Pr
 // --- Admin ---
 
 export interface AdminMetrics {
+  // Core
   total_orgs: number;
   total_scans: number;
+  total_users: number; // -1 when Clerk not configured
+
+  // Growth
+  new_orgs_7d: number;
+  new_orgs_30d: number;
+
+  // Tier breakdown
+  tier_enterprise: number;
+  tier_credits: number;
+  tier_free_legacy: number;
+  past_due: number;
+
+  // Revenue
+  mrr_usd: number;
+  arr_usd: number;
+  credit_revenue_all_time_usd: number;
+  credit_revenue_30d_usd: number;
+  total_credits_purchased: number;
+
+  // Scan engagement
+  scans_7d: number;
+  scans_30d: number;
+  active_orgs_30d: number;
+  total_findings: number;
+  open_findings: number;
+  critical_open: number;
+
+  // Coupons
+  total_coupon_redemptions: number;
+  credits_granted_by_coupons: number;
+  coupon_breakdown: Array<{
+    code: string;
+    credits_per_use: number;
+    redeemed: number;
+    active: boolean;
+    expires_at: string;
+    expired: boolean;
+    credits_granted: number;
+  }>;
+
+  // FinOps impact
+  total_estimated_waste_usd: number;
+  total_saved_usd: number;
+
+  // Top 5
   top_orgs: Array<{
     org_id: string;
     tier: string;
