@@ -46,12 +46,16 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       "The detection pipeline and the trade-offs that drive it.",
     entries: [
       {
-        q: "What's the three-layer architecture?",
-        a: "Layer 1 is Semgrep — fast pattern matching across all 22 languages, ~1,910+ rules. It's deliberately broad: catches every plausible candidate, including some false positives. Layer 2 is the Deep Scan: 22 DFA backward-tracers and 5 SSA inter-procedural taint analyzers that prove whether a value is actually unbounded. Layer 3 is the infrastructure scanners — YAML, JSON, TOML, and cloud SDK config (Prometheus rules, Telegraf, CloudWatch EMF). Layer 1 finds, Layer 2 proves, Layer 3 catches the config-side mistakes.",
+        q: "What's the five-layer architecture?",
+        a: "Layer 1 — Semgrep AST patterns: ~1,910+ rules across 22 languages doing fast forward-scan candidate detection. Deliberately broad. Layer 2 — DFA backward tracing: 22 tree-sitter engines that walk a variable's assignments backward inside a single file to prove it's bounded (enum, switch/case, const, known-bounded name). This is where most false positives die. Layer 3 — SSA inter-procedural taint analysis: 5 heavy engines (Go, TypeScript, C#, Java, Python) that build a call graph and trace taint across function and module boundaries. This is how cross-module wrappers get caught. Layer 4 — Infrastructure & cloud SDK scanners: YAML / JSON / TOML for Prometheus rules, OpenTelemetry config, Telegraf, CloudWatch EMF, plus proactive scanners for AWS / GCP / Azure metric SDKs. Layer 5 — Signal Quality classification & post-processing: 80+ heuristics sort findings into TRUE DANGER / NEEDS REVIEW / NOISE, the NR Source Resolver does cross-function variable tracing on borderline cases, and the FinOps calculator attaches a dollar impact estimate to every finding. Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports.",
       },
       {
         q: "What's the difference between DFA and SSA?",
-        a: "DFA (Data Flow Analysis) traces a variable backward through a single file using the tree-sitter AST. It's fast (~30 ms) and great at suppressing false positives — 'this variable is assigned from a switch over a known enum, mark SAFE'. SSA (Static Single Assignment) is heavier: it builds an inter-procedural call graph and traces taint across functions and modules. It's how we catch the case where a wrapper helper in package A passes user input through to a metric library in package B.",
+        a: "DFA (Data Flow Analysis) traces a variable backward through a single file using the tree-sitter AST. It's fast (~30 ms per file) and is the workhorse for false-positive suppression — 'this variable is assigned from a switch over a known enum, mark SAFE'. SSA (Static Single Assignment) is heavier: it builds an inter-procedural call graph in SSA form and traces taint across functions and modules. It's how we catch the case where a wrapper helper in package A passes user input through to a metric library in package B. DFA runs everywhere; SSA runs on Go, TypeScript, C#, Java, and Python.",
+      },
+      {
+        q: "Which languages have an SSA engine?",
+        a: "Five: Go SSA (built on `go/ssa`, 154+ sinks, 90.9% on benchmark v11), TypeScript SSA (built on the TypeScript Compiler API with full type resolution, ~113 sinks), C# SSA (Roslyn-based, ~120 sinks across the .NET observability ecosystem), Java SSA (Eclipse JDT, ~350 sinks covering Micrometer, OpenTelemetry, Dropwizard, etc.), and Python SSA (in-process AST-based cross-module taint, ~93%+ on real-world repos). All five run in parallel as a prescan before per-file workers start, and any finding 'validated_by' an SSA engine is held to a higher trust bar than DFA-only findings.",
       },
       {
         q: "What precision and recall does it actually achieve?",
@@ -81,6 +85,34 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: "Does it work on monorepos? Can it scan only changed files?",
         a: "Yes to both. Add --diff origin/main to scan only files changed against a base ref, or --staged to scan only what git add-ed for a pre-commit hook. The scanner uses ProcessPoolExecutor for true CPU parallelism and auto-tunes the worker pool from CPU + RAM (configurable via --workers).",
       },
+      {
+        q: "What do TRUE DANGER, NEEDS REVIEW, and NOISE actually mean?",
+        a: "Every finding is classified by the Signal Quality layer. TRUE DANGER means we have a high-confidence chain of evidence — the value is unbounded and reaches a metric sink. Fix these first; they cost money in production. NEEDS REVIEW means the chain is plausible but we couldn't fully prove it (e.g. a parameter we couldn't trace across a dynamic boundary) — a human should glance at it. NOISE means the value is provably bounded or the call site isn't actually a metric — these are suppressed from the report by default but visible with --verbose if you want to audit our reasoning.",
+      },
+      {
+        q: "How are cross-module 'metric wrapper' helpers detected?",
+        a: "Two paths. The SSA engines build an inter-procedural call graph and follow taint through function boundaries automatically. For pattern cases that don't need full SSA, a separate MG-WRAPPER-CALL heuristic flags any function call where the name contains a metric keyword and an argument is a dangerous variable. If you have an internal wrapper library, point the engine at it with go.extra_sink_packages, csharp.extra_sink_namespaces, or java.extra_sink_packages in metricguard.yml — the SSA engines will then treat your wrapper APIs as first-class metric sinks.",
+      },
+      {
+        q: "What's the ORM Schema Registry?",
+        a: "An optional layer that reads your data-model definitions — Prisma schema files, GORM struct tags, JPA `@Enumerated` annotations, EF Core model types — and uses them as a bounded-value source of truth. If your schema declares OrderStatus as an enum with five values, we suppress findings on `order.status` with a clear 'proven bounded by ORM schema' reason in the SARIF output. It's the single biggest reason our precision on schema-aware codebases is high.",
+      },
+      {
+        q: "What about cloud-provider metric SDKs?",
+        a: "Layer 4 includes proactive scanners for AWS CloudWatch (boto3 / Python and the AWS SDK), GCP Cloud Monitoring (Python and Go SDKs), and Azure App Insights (Python and C#). They scan even when there are zero Semgrep findings, because the SDK call shapes are stable enough to detect cardinality risks directly without needing pattern matching first.",
+      },
+      {
+        q: "Why is precision per-language different?",
+        a: "Static languages with strong type systems and explicit enums score highest — SQL hits 100%, Ruby and YAML are above 99%, Rust and HCL above 98%. Dynamic languages and TypeScript-with-`any` are the hardest because we have less ground truth to prove bounds. Current per-language scorecard runs from 84.8% (TypeScript) to 100% (SQL), and we ratchet weaker languages up every release with new DFA bounded-name patterns and SSA sinks.",
+      },
+      {
+        q: "What does the rule ID prefix tell me?",
+        a: "Each rule ID names its source layer. MG-PY-* / MG-GO-* / MG-TS-* / etc. are language-specific Semgrep rules. MG-PY-DFA-* are Python DFA findings. MG-GO-SSA-* / MG-TS-SSA-* / MG-CS-SSA-* / MG-JAVA-SSA-* are SSA-validated findings. MG-YAML-* / MG-JSON-EMF-* are infra scanners. MG-AWS-PY-* / MG-GCP-PY-* / MG-AZR-PY-* are cloud SDK scanners. MG-WRAPPER-CALL is the cross-module wrapper heuristic. Run `metricguard rules explain <ID>` for severity, archetype, and a before/after fix.",
+      },
+      {
+        q: "Will it scan generated code (proto, gRPC stubs, etc.)?",
+        a: "By default, no. The shipped .metricguardignore excludes node_modules, vendor, dist, build directories, OTel semconv files, and minified JS. You can extend it with extend_ignored_dirs in metricguard.yml or add `# metricguard:ignore-file` to a generated file. Auto-generated metrics inside `.pb.go` files specifically are downgraded by an MG-WRAPPER-CALL guard so they don't pollute your report.",
+      },
     ],
   },
   {
@@ -109,6 +141,26 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: "How do I suppress a finding?",
         a: "Three options, in increasing scope. Inline: add # metricguard:ignore or # noqa: MG-* on the flagged line. Baseline: snapshot today's findings into baseline.json with --create-baseline, then pass --baseline on every subsequent run — you'll only fail on new issues. Policy: define cost budgets and severity gates in metricguard-policy.yml.",
       },
+      {
+        q: "Can I run it inside Docker?",
+        a: "Yes. The official image is a multi-stage Alpine build with a non-root `appuser` and ships under 80 MB. Use it as a base for your CI image: `FROM metricguard/cli:latest` then `RUN metricguard scan /workspace --fail-on high`. For ARM64 (Graviton, Apple Silicon CI runners) the image is multi-arch — pull the same tag and Docker picks the right manifest.",
+      },
+      {
+        q: "Does the GitHub Action post PR comments automatically?",
+        a: "Yes — on Enterprise. Pass `--pr-comment-file pr.md` and the official action runs `gh pr comment` for you with an executive summary, top findings table, and one-click GitHub `suggestion` blocks for fixable issues. On Pay-as-you-Go you get the file (use it however you like) but the auto-comment integration is gated to Enterprise.",
+      },
+      {
+        q: "How do scan-over-scan deltas work?",
+        a: "Pass `--previous-scan last-report.json` and the report adds a 'What's New Since Last Scan' block: new findings, resolved findings, cost change, and per-team regressions. It's how the SaaS dashboard renders the trend timeline and how the executive report shows progress sprint over sprint.",
+      },
+      {
+        q: "Can I get Slack or Jira alerts on critical findings?",
+        a: "Yes — Enterprise. Wire your Slack webhook and Jira project from the dashboard's Integrations page; on every `--upload`, the API parses the SARIF, applies your minimum severity threshold, and posts a digest to Slack and/or auto-creates Jira tickets routed by CODEOWNERS team. Both have a per-tenant min_severity knob so noise stays out of your channel.",
+      },
+      {
+        q: "What does the SaaS dashboard give me?",
+        a: "A team leaderboard ranked by estimated monthly cost contribution, a trend chart of findings + cost over time, the full findings table with per-finding evidence and remediation, scan history, integrations (Slack, Jira), and the policy editor. The dashboard reads from the same SARIF you upload via `--upload`, so everything you see locally in the CLI is what shows up there.",
+      },
     ],
   },
   {
@@ -135,6 +187,18 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         q: "Can I upgrade from Pay-as-you-Go to Enterprise?",
         a: "Yes. From the dashboard you can move to Enterprise at $800/month at any time; unused credits stay on your wallet for emergency use even after you upgrade.",
+      },
+      {
+        q: "How are the dollar-cost estimates calculated?",
+        a: "Every finding gets an `EconomicImpact` block with estimated monthly cost based on real platform pricing — Datadog custom metrics tier, CloudWatch detailed-monitoring rates, Prometheus storage cost per active series, GCP Monitoring SKU. The calculator multiplies your estimated cardinality (10k / 100k / 1M depending on the tainted source) by the per-series cost on each platform. On Enterprise you can wire live API pricing so the numbers reflect your actual contract rather than list pricing.",
+      },
+      {
+        q: "What's the `fix_priority_score`?",
+        a: "A single number per finding combining estimated cost, blast radius, and effort. The executive report uses it to build the Quick Wins section (high impact + low effort) and the Sprint Plan (effort buckets, with cluster grouping so a wave of similar fixes lands in one PR). It's how teams decide what to fix this sprint vs. defer.",
+      },
+      {
+        q: "Can I trial Enterprise without paying?",
+        a: "Yes. Sign up, click Start Enterprise Trial, and you get a 14-day Enterprise JWT plus full access to the SaaS dashboard. No credit card up front. After day 14 the org reverts to Pay-as-you-Go (credits-based) unless you complete checkout.",
       },
     ],
   },
@@ -174,6 +238,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         q: "Can I route findings to specific teams?",
         a: "Yes. We parse your CODEOWNERS file and attach an owner field to every finding. Combined with the executive report, that gives a per-team leaderboard of cost contribution and a Sprint Plan grouped by owner — useful for both routing fixes and reporting up.",
+      },
+      {
+        q: "What logs are written and is anything sensitive masked?",
+        a: "All slog output passes through a MaskingHandler that redacts license keys, Stripe IDs, webhook secrets, and JWTs via regex before anything hits stdout, stderr, or a log file. We also use explicit `SafePrefix()` at known sensitive call sites as defense in depth. The CLI defaults to ERROR-level logging; per-engine warnings live in the JSON report's `ssa_engines.<engine>.errors[]` block, not on stderr — you only see noise if you ask for it with `--verbose`.",
+      },
+      {
+        q: "What's the support SLA on Enterprise?",
+        a: "Priority support with a 1-business-day first-response SLA, plus a private Slack Connect channel for live triage. We also commit to a 30-day SLA on rule fixes — if you report a precision regression, the fix lands in the next release.",
       },
     ],
   },

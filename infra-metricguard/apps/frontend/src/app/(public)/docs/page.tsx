@@ -1,6 +1,17 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowRight, Terminal, FileText, GitPullRequest, ShieldCheck } from "lucide-react";
+import {
+  ArrowRight,
+  Terminal,
+  FileText,
+  GitPullRequest,
+  ShieldCheck,
+  Layers,
+  Cpu,
+  Database,
+  Cloud,
+  Sparkles,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,14 +27,17 @@ export const metadata: Metadata = {
 
 const TOC: TocEntry[] = [
   { id: "quickstart", label: "Quickstart" },
+  { id: "how-it-works", label: "How it works" },
   { id: "install", label: "Install & requirements" },
   { id: "cli-reference", label: "CLI reference" },
   { id: "scan-flags", label: "scan flag reference" },
   { id: "output-formats", label: "Output formats" },
   { id: "ci-cd", label: "CI/CD integration" },
   { id: "suppression", label: "Suppression & baselines" },
+  { id: "precision", label: "Precision controls" },
   { id: "config", label: "Configuration file" },
   { id: "env-vars", label: "Environment variables" },
+  { id: "performance", label: "Performance & caching" },
   { id: "troubleshooting", label: "Troubleshooting" },
 ];
 
@@ -128,6 +142,82 @@ export default function DocsPage() {
                 </Card>
               ))}
             </div>
+          </section>
+
+          <section>
+            <SectionHeading id="how-it-works" kicker="Architecture" title="How MetricGuard works">
+              The scanner is a five-layer pipeline. Each layer narrows the funnel and adds a
+              different kind of evidence, so the report you get is the intersection of every
+              proof we can produce.
+            </SectionHeading>
+
+            <div className="space-y-4">
+              {[
+                {
+                  icon: FileText,
+                  badge: "Layer 1",
+                  title: "Semgrep AST patterns",
+                  body:
+                    "Forward-scan candidate detection across all 22 languages with ~1,910+ AST rules. Deliberately broad — catches anything that looks like a metric label assignment so the deeper layers have something to evaluate. Runs in parallel, ~1 second per 1,000 files.",
+                },
+                {
+                  icon: Layers,
+                  badge: "Layer 2",
+                  title: "DFA backward tracing",
+                  body:
+                    "22 tree-sitter engines walk each candidate variable backward through its file, looking for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, known-bounded names. This is where most false positives are killed. Pure local, no I/O, ~30 ms per file.",
+                },
+                {
+                  icon: Cpu,
+                  badge: "Layer 3",
+                  title: "SSA inter-procedural taint",
+                  body:
+                    "Five heavy engines build a call graph in SSA form and trace taint across function and module boundaries: Go (mg-go-ssa, 154+ sinks), TypeScript (TS Compiler API, ~113 sinks), C# (Roslyn, ~120 sinks), Java (Eclipse JDT, ~350 sinks), Python (in-process AST). All five run in parallel as a prescan; SSA-validated findings are held to a higher trust bar.",
+                },
+                {
+                  icon: Cloud,
+                  badge: "Layer 4",
+                  title: "Infrastructure & cloud SDK scanners",
+                  body:
+                    "YAML / JSON / TOML scanners for Prometheus rule files, OpenTelemetry config, Telegraf, CloudWatch EMF — plus proactive AWS / GCP / Azure SDK scanners that fire even with zero Semgrep findings, because the cloud SDK call shapes are stable enough to evaluate directly.",
+                },
+                {
+                  icon: Sparkles,
+                  badge: "Layer 5",
+                  title: "Signal Quality & post-processing",
+                  body:
+                    "80+ heuristics sort findings into TRUE DANGER / NEEDS REVIEW / NOISE; the NR Source Resolver does cross-function variable tracing on borderline cases; the FinOps calculator attaches a $/month estimate using real Datadog / CloudWatch / Prometheus / GCP pricing; CODEOWNERS routes each finding to a team; baseline suppression hides legacy debt. The report you see is the output of this layer.",
+                },
+              ].map((layer) => (
+                <Card key={layer.badge} className="glass">
+                  <CardHeader>
+                    <div className="flex items-start gap-4">
+                      <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                        <layer.icon className="h-5 w-5" />
+                      </div>
+                      <div className="flex-1">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-primary/80">
+                          {layer.badge}
+                        </p>
+                        <CardTitle className="mt-0.5 text-base">{layer.title}</CardTitle>
+                      </div>
+                    </div>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed text-muted-foreground">{layer.body}</p>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            <p className="mt-6 text-sm text-muted-foreground">
+              Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports. SSA-validated findings
+              are never silently downgraded by DFA — see{" "}
+              <a href="#precision" className="text-primary underline-offset-2 hover:underline">
+                Precision controls
+              </a>{" "}
+              for how to influence the engine&apos;s behavior.
+            </p>
           </section>
 
           <section>
@@ -440,6 +530,122 @@ scopes:
           </section>
 
           <section>
+            <SectionHeading id="precision" kicker="Tuning" title="Precision controls">
+              Three knobs to shape detection on your codebase: tell us about your wrapper
+              libraries, expose your data-model enums, and override the Signal Quality classifier
+              when you disagree.
+            </SectionHeading>
+
+            <div className="space-y-6">
+              <div>
+                <h3 className="mb-2 flex items-center gap-2 text-base font-semibold">
+                  <Database className="h-4 w-4 text-primary" /> Custom sinks for wrapper libraries
+                </h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  If your team has an internal wrapper around Prometheus / OpenTelemetry / Datadog,
+                  point the SSA engines at it. They&apos;ll then treat your wrapper APIs as
+                  first-class metric sinks and trace taint through them across module boundaries.
+                </p>
+                <CodeBlock>{`# metricguard.yml
+go:
+  extra_sink_packages:
+    - github.com/myorg/internal-metrics
+    - github.com/myorg/observability/wrapper
+
+csharp:
+  extra_sink_namespaces:
+    - MyOrg.Telemetry
+    - MyOrg.Observability
+
+java:
+  extra_sink_packages:
+    - com.myorg.metrics
+    - com.myorg.observability.wrapper`}</CodeBlock>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">ORM Schema Registry</h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  When MetricGuard finds a Prisma schema, GORM struct tags, JPA{" "}
+                  <code className="font-mono text-xs">@Enumerated</code> annotations, or EF Core
+                  model types, it loads them as a bounded-value source of truth. A finding on{" "}
+                  <code className="font-mono text-xs">order.status</code> is suppressed with a
+                  &ldquo;proven bounded by ORM schema&rdquo; reason if your schema declares it as
+                  an enum. No configuration required — drop your schema files anywhere in the
+                  scanned tree and the registry picks them up automatically.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Supported: Prisma (
+                  <code className="font-mono text-[11px]">schema.prisma</code>), GORM (Go struct
+                  tags), JPA (
+                  <code className="font-mono text-[11px]">@Enumerated</code>,{" "}
+                  <code className="font-mono text-[11px]">enum</code> classes), and EF Core (
+                  <code className="font-mono text-[11px]">DbContext</code> + enum properties).
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 flex items-center gap-2 text-base font-semibold">
+                  <Sparkles className="h-4 w-4 text-primary" /> Signal Quality
+                </h3>
+                <p className="mb-3 text-sm text-muted-foreground">
+                  Every finding is sorted into one of three buckets by the Signal Quality
+                  classifier. The bucket drives whether the report shows it, whether the executive
+                  Sprint Plan picks it up, and whether CI fails on it.
+                </p>
+                <div className="grid gap-3 md:grid-cols-3">
+                  <Card className="glass">
+                    <CardHeader>
+                      <Badge variant="critical" className="w-fit text-[10px]">
+                        TRUE DANGER
+                      </Badge>
+                      <CardTitle className="mt-2 text-sm">Fix this sprint</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <p className="text-xs text-muted-foreground">
+                        High-confidence chain of evidence: the value is unbounded and reaches a
+                        metric sink. Counts toward Quick Wins and the Sprint Plan; gates CI when{" "}
+                        <code className="font-mono text-[11px]">--fail-on high</code> is set.
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card className="glass">
+                    <CardHeader>
+                      <Badge variant="default" className="w-fit text-[10px]">
+                        NEEDS REVIEW
+                      </Badge>
+                      <CardTitle className="mt-2 text-sm">Human glance required</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <p className="text-xs text-muted-foreground">
+                        Plausible chain we couldn&apos;t fully prove (e.g. a parameter we
+                        couldn&apos;t trace across a dynamic boundary). Surfaced in the report
+                        with an explicit reason for the uncertainty.
+                      </p>
+                    </CardContent>
+                  </Card>
+                  <Card className="glass">
+                    <CardHeader>
+                      <Badge variant="success" className="w-fit text-[10px]">
+                        NOISE
+                      </Badge>
+                      <CardTitle className="mt-2 text-sm">Suppressed</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <p className="text-xs text-muted-foreground">
+                        Provably bounded or not actually a metric call. Hidden from the report by
+                        default. Audit them with{" "}
+                        <code className="font-mono text-[11px]">--verbose</code> if you want to
+                        review the engine&apos;s reasoning.
+                      </p>
+                    </CardContent>
+                  </Card>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section>
             <SectionHeading id="config" kicker="Config" title="Configuration file">
               Keep repo-level defaults in a checked-in <code className="font-mono text-xs">metricguard.yml</code>.
             </SectionHeading>
@@ -510,6 +716,80 @@ edition:
           </section>
 
           <section>
+            <SectionHeading id="performance" kicker="Speed" title="Performance & caching">
+              How the scanner stays fast on a million-line monorepo, and the knobs to push it
+              further.
+            </SectionHeading>
+
+            <div className="space-y-6">
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Worker auto-tuning</h3>
+                <p className="text-sm text-muted-foreground">
+                  Default workers ={" "}
+                  <code className="font-mono text-xs">
+                    max(2, min(CPU_cores, (RAM_GB &times; 0.75) / 3))
+                  </code>
+                  . On a 10-core 24 GB MacBook that&apos;s 6 workers with 25% headroom for the
+                  IDE / OS. Override with{" "}
+                  <code className="font-mono text-xs">--workers N</code> if you have a dedicated
+                  CI runner.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Parallel SSA prescan</h3>
+                <p className="text-sm text-muted-foreground">
+                  All five SSA engines (Go, TypeScript, C#, Java, Python) run concurrently in a{" "}
+                  <code className="font-mono text-xs">ThreadPoolExecutor(max_workers=3)</code>{" "}
+                  before the per-file worker pool starts. On a polyglot monorepo this overlaps
+                  the heaviest analyzers instead of running them serially.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">SSA module cache</h3>
+                <p className="text-sm text-muted-foreground">
+                  SSA prescans cache their findings + module summaries (v2 schema) at{" "}
+                  <code className="font-mono text-xs">~/.metricguard/cache/</code>, keyed by
+                  module fingerprint. On unchanged code the cache hit is instant; engine globals
+                  are deserialized so cache-hit and cache-miss output is identical.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Per-engine timeouts</h3>
+                <ul className="space-y-1.5 text-sm text-muted-foreground">
+                  <li>
+                    <span className="text-foreground">Semgrep:</span> 60s per file (hard).
+                  </li>
+                  <li>
+                    <span className="text-foreground">TypeScript type checker:</span> 15s per
+                    project.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Git diff:</span> 30s.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Go SSA:</span> 9000s per module by default
+                    (override with{" "}
+                    <code className="font-mono text-xs">--ssa-timeout</code>); internal
+                    sub-budgets cap individual trace operations at 10s.
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Memory budget</h3>
+                <p className="text-sm text-muted-foreground">
+                  Files larger than 1 MiB are skipped with an OOM-guard log line. Symlinks are
+                  not followed. Three-stage file discovery prunes excluded directories before
+                  they ever hit the worker pool.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section>
             <SectionHeading id="troubleshooting" kicker="Help" title="Troubleshooting">
               Common pitfalls and how to recover.
             </SectionHeading>
@@ -560,6 +840,61 @@ edition:
                   <code className="font-mono text-xs">--fail-on high</code> (or set{" "}
                   <code className="font-mono text-xs">fail_on_severity</code> in{" "}
                   <code className="font-mono text-xs">metricguard.yml</code>) to gate the pipeline.
+                </p>
+              </li>
+              <li>
+                <p className="font-medium text-foreground">
+                  TypeScript SSA reports &ldquo;tsconfig not found&rdquo;
+                </p>
+                <p className="mt-1">
+                  The TS SSA engine walks up from each scanned file looking for{" "}
+                  <code className="font-mono text-xs">package.json</code> or{" "}
+                  <code className="font-mono text-xs">tsconfig.json</code>. If your repo uses a
+                  non-standard layout, point it at the right root by passing the directory that
+                  contains the config to <code className="font-mono text-xs">metricguard scan</code>.
+                </p>
+              </li>
+              <li>
+                <p className="font-medium text-foreground">
+                  An internal wrapper library isn&apos;t getting flagged
+                </p>
+                <p className="mt-1">
+                  Add it to{" "}
+                  <code className="font-mono text-xs">go.extra_sink_packages</code> /{" "}
+                  <code className="font-mono text-xs">csharp.extra_sink_namespaces</code> /{" "}
+                  <code className="font-mono text-xs">java.extra_sink_packages</code> in{" "}
+                  <code className="font-mono text-xs">metricguard.yml</code>. See the{" "}
+                  <a
+                    href="#precision"
+                    className="text-primary underline-offset-2 hover:underline"
+                  >
+                    Precision controls
+                  </a>{" "}
+                  section.
+                </p>
+              </li>
+              <li>
+                <p className="font-medium text-foreground">
+                  License JWT expired and CI is offline
+                </p>
+                <p className="mt-1">
+                  Enterprise JWTs are valid 30 days with a 7-day grace period after expiry — the
+                  CLI keeps scanning during the grace window and only blocks after day 37.
+                  Refresh the token from the dashboard and the cache at{" "}
+                  <code className="font-mono text-xs">~/.metricguard/license.jwt</code>{" "}
+                  re-validates automatically.
+                </p>
+              </li>
+              <li>
+                <p className="font-medium text-foreground">
+                  Output JSON is missing the <code className="font-mono text-xs">ssa_engines</code> block on cache hit
+                </p>
+                <p className="mt-1">
+                  The v2 cache schema preserves engine summaries on hit, so this shouldn&apos;t
+                  happen on current builds. If you see it, run with{" "}
+                  <code className="font-mono text-xs">--verbose</code> and clear{" "}
+                  <code className="font-mono text-xs">~/.metricguard/cache/</code>; please file
+                  an issue with the verbose log.
                 </p>
               </li>
             </ul>
