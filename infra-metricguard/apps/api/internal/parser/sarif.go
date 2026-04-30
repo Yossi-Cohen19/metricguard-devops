@@ -30,6 +30,10 @@ type ParseResult struct {
 	TeamsUpserted    int
 	Suppressed       int
 	CriticalCount    int
+	HighCount        int
+	MediumCount      int
+	LowCount         int
+	InfoCount        int
 	TotalCost        float64
 	PolicyPassed     *bool // nil if no policy in SARIF
 }
@@ -209,8 +213,17 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 			result.FindingsInserted++
 			result.TotalCost += finding.EstimatedMonthlyCost
 
-			if finding.Severity == "critical" {
+			switch finding.Severity {
+			case "critical":
 				result.CriticalCount++
+			case "high":
+				result.HighCount++
+			case "medium":
+				result.MediumCount++
+			case "low":
+				result.LowCount++
+			case "info":
+				result.InfoCount++
 			}
 
 			if finding.Status == "suppressed" {

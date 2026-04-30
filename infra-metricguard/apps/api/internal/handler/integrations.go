@@ -27,13 +27,51 @@ func NewIntegrationsHandler(db *pgxpool.Pool, log *slog.Logger) *IntegrationsHan
 // (full webhook URLs, API tokens) are masked — the frontend only ever needs
 // to know that *something* is configured and whether the toggle is on.
 type IntegrationConfigResponse struct {
-	Provider          string `json:"provider"`
-	Enabled           bool   `json:"enabled"`
-	SlackWebhookMask  string `json:"slack_webhook_url_mask,omitempty"`
-	JiraBaseURL       string `json:"jira_base_url,omitempty"`
-	JiraEmail         string `json:"jira_email,omitempty"`
-	JiraTokenMask     string `json:"jira_api_token_mask,omitempty"`
-	JiraProjectKey    string `json:"jira_project_key,omitempty"`
+	Provider         string `json:"provider"`
+	Enabled          bool   `json:"enabled"`
+	MinSeverity      string `json:"min_severity"`
+	SlackWebhookMask string `json:"slack_webhook_url_mask,omitempty"`
+	JiraBaseURL      string `json:"jira_base_url,omitempty"`
+	JiraEmail        string `json:"jira_email,omitempty"`
+	JiraTokenMask    string `json:"jira_api_token_mask,omitempty"`
+	JiraProjectKey   string `json:"jira_project_key,omitempty"`
+}
+
+// validSeverities are the threshold values the UI can request. Order matters:
+// these are also the severities at-or-above each level (e.g. "high" → high,
+// critical fire). Critical is the safest default.
+var severityOrder = []string{"info", "low", "medium", "high", "critical"}
+
+// severityRank returns 0–4 where critical = 4 and info = 0. -1 for unknown.
+func severityRank(s string) int {
+	for i, v := range severityOrder {
+		if v == s {
+			return i
+		}
+	}
+	return -1
+}
+
+// SeveritiesAtOrAbove returns the list of severities that meet or exceed the
+// configured threshold. Used to filter findings before alerting.
+func SeveritiesAtOrAbove(threshold string) []string {
+	r := severityRank(threshold)
+	if r < 0 {
+		r = severityRank("critical") // safest fallback
+	}
+	out := make([]string, 0, len(severityOrder)-r)
+	for i := r; i < len(severityOrder); i++ {
+		out = append(out, severityOrder[i])
+	}
+	return out
+}
+
+func normalizeMinSeverity(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if severityRank(s) < 0 {
+		return "critical"
+	}
+	return s
 }
 
 // maskSecret returns "abc***xyz" style mask for display, or "" for empty input.
@@ -83,7 +121,11 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		var cfg map[string]string
 		_ = json.Unmarshal(rawCfg, &cfg)
-		c := IntegrationConfigResponse{Provider: provider, Enabled: enabled}
+		c := IntegrationConfigResponse{
+			Provider:    provider,
+			Enabled:     enabled,
+			MinSeverity: normalizeMinSeverity(cfg["min_severity"]),
+		}
 		if provider == "slack" {
 			c.SlackWebhookMask = maskSecret(cfg["webhook_url"])
 		}
@@ -119,6 +161,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Enabled        bool    `json:"enabled"`
+		MinSeverity    *string `json:"min_severity,omitempty"`
 		WebhookURL     *string `json:"webhook_url,omitempty"`
 		JiraBaseURL    *string `json:"jira_base_url,omitempty"`
 		JiraEmail      *string `json:"jira_email,omitempty"`
@@ -149,6 +192,12 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	cfg := map[string]string{}
 	if len(existingRaw) > 0 {
 		_ = json.Unmarshal(existingRaw, &cfg)
+	}
+
+	if req.MinSeverity != nil {
+		cfg["min_severity"] = normalizeMinSeverity(*req.MinSeverity)
+	} else if cfg["min_severity"] == "" {
+		cfg["min_severity"] = "critical"
 	}
 
 	if provider == "slack" && req.WebhookURL != nil && *req.WebhookURL != "" {
@@ -206,7 +255,11 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	h.log.Info("integration toggled", "org_id", orgID, "provider", provider, "enabled", req.Enabled)
 
-	resp := IntegrationConfigResponse{Provider: provider, Enabled: req.Enabled}
+	resp := IntegrationConfigResponse{
+		Provider:    provider,
+		Enabled:     req.Enabled,
+		MinSeverity: cfg["min_severity"],
+	}
 	if provider == "slack" {
 		resp.SlackWebhookMask = maskSecret(cfg["webhook_url"])
 	}
@@ -236,8 +289,9 @@ func IsAutoCreateEnabled(db *pgxpool.Pool, ctx context.Context, orgID string) bo
 // empty means "fall back to global SLACK_WEBHOOK_URL"; enabled=false means
 // suppress entirely (the global env-var fallback is also off in that case).
 type SlackConfig struct {
-	Enabled    bool
-	WebhookURL string
+	Enabled     bool
+	WebhookURL  string
+	MinSeverity string // "critical" (default), "high", "medium", "low", "info"
 }
 
 // GetSlackConfig returns the per-tenant Slack settings for an org. Used by
@@ -261,16 +315,21 @@ func GetSlackConfig(db *pgxpool.Pool, ctx context.Context, orgID string) SlackCo
 	}
 	cfg := map[string]string{}
 	_ = json.Unmarshal(rawCfg, &cfg)
-	return SlackConfig{Enabled: enabled, WebhookURL: cfg["webhook_url"]}
+	return SlackConfig{
+		Enabled:     enabled,
+		WebhookURL:  cfg["webhook_url"],
+		MinSeverity: normalizeMinSeverity(cfg["min_severity"]),
+	}
 }
 
 // JiraConfig holds the per-tenant Jira credentials.
 type JiraConfig struct {
-	Enabled    bool
-	BaseURL    string
-	Email      string
-	APIToken   string
-	ProjectKey string
+	Enabled     bool
+	BaseURL     string
+	Email       string
+	APIToken    string
+	ProjectKey  string
+	MinSeverity string // "critical" (default), "high", "medium", "low", "info"
 }
 
 // IsComplete reports whether all four credential fields are populated. Used
@@ -298,10 +357,11 @@ func GetJiraConfig(db *pgxpool.Pool, ctx context.Context, orgID string) JiraConf
 	cfg := map[string]string{}
 	_ = json.Unmarshal(rawCfg, &cfg)
 	return JiraConfig{
-		Enabled:    enabled,
-		BaseURL:    cfg["base_url"],
-		Email:      cfg["email"],
-		APIToken:   cfg["api_token"],
-		ProjectKey: cfg["project_key"],
+		Enabled:     enabled,
+		BaseURL:     cfg["base_url"],
+		Email:       cfg["email"],
+		APIToken:    cfg["api_token"],
+		ProjectKey:  cfg["project_key"],
+		MinSeverity: normalizeMinSeverity(cfg["min_severity"]),
 	}
 }

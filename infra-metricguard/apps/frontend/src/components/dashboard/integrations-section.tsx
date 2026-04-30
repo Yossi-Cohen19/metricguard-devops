@@ -9,9 +9,21 @@ interface Props {
   isAdmin: boolean;
 }
 
+type Severity = "critical" | "high" | "medium" | "low" | "info";
+
+const SEVERITY_LABELS: Record<Severity, string> = {
+  critical: "Critical only",
+  high: "High & above",
+  medium: "Medium & above",
+  low: "Low & above",
+  info: "All findings",
+};
+const SEVERITY_OPTIONS: Severity[] = ["critical", "high", "medium", "low", "info"];
+
 interface IntegrationState {
   enabled: boolean;
   saving: boolean;
+  minSeverity: Severity;
   // Slack:
   slackWebhookMask?: string;
   // Jira:
@@ -24,6 +36,7 @@ interface IntegrationState {
 interface RemoteConfig {
   provider: string;
   enabled: boolean;
+  min_severity?: string;
   slack_webhook_url_mask?: string;
   jira_base_url?: string;
   jira_email?: string;
@@ -31,9 +44,14 @@ interface RemoteConfig {
   jira_project_key?: string;
 }
 
+function asSeverity(s: string | undefined): Severity {
+  if (s === "high" || s === "medium" || s === "low" || s === "info" || s === "critical") return s;
+  return "critical";
+}
+
 export function IntegrationsSection({ isAdmin }: Props) {
-  const [slack, setSlack] = useState<IntegrationState>({ enabled: false, saving: false });
-  const [jira, setJira] = useState<IntegrationState>({ enabled: false, saving: false });
+  const [slack, setSlack] = useState<IntegrationState>({ enabled: false, saving: false, minSeverity: "critical" });
+  const [jira, setJira] = useState<IntegrationState>({ enabled: false, saving: false, minSeverity: "critical" });
   const [editingSlack, setEditingSlack] = useState(false);
   const [editingJira, setEditingJira] = useState(false);
   const [slackUrlInput, setSlackUrlInput] = useState("");
@@ -68,12 +86,18 @@ export function IntegrationsSection({ isAdmin }: Props) {
         if (Array.isArray(configs)) {
           for (const c of configs) {
             if (c.provider === "slack") {
-              setSlack({ enabled: c.enabled, saving: false, slackWebhookMask: c.slack_webhook_url_mask });
+              setSlack({
+                enabled: c.enabled,
+                saving: false,
+                minSeverity: asSeverity(c.min_severity),
+                slackWebhookMask: c.slack_webhook_url_mask,
+              });
             }
             if (c.provider === "jira") {
               setJira({
                 enabled: c.enabled,
                 saving: false,
+                minSeverity: asSeverity(c.min_severity),
                 jiraBaseURL: c.jira_base_url,
                 jiraEmail: c.jira_email,
                 jiraTokenMask: c.jira_api_token_mask,
@@ -98,12 +122,16 @@ export function IntegrationsSection({ isAdmin }: Props) {
   }, []);
 
   // Save Slack config — used both for enabling-with-URL and for editing the URL.
-  const saveSlack = async (enabled: boolean, webhookURL?: string) => {
+  const saveSlack = async (
+    enabled: boolean,
+    opts: { webhookURL?: string; minSeverity?: Severity } = {},
+  ) => {
     if (!isAdmin) return;
     setSlack((prev) => ({ ...prev, saving: true }));
 
-    const body: { enabled: boolean; webhook_url?: string } = { enabled };
-    if (webhookURL !== undefined) body.webhook_url = webhookURL;
+    const body: { enabled: boolean; webhook_url?: string; min_severity?: Severity } = { enabled };
+    if (opts.webhookURL !== undefined) body.webhook_url = opts.webhookURL;
+    if (opts.minSeverity !== undefined) body.min_severity = opts.minSeverity;
 
     try {
       const res = await fetch("/api/proxy/integrations/slack", {
@@ -121,6 +149,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
       setSlack({
         enabled: data.enabled,
         saving: false,
+        minSeverity: asSeverity(data.min_severity),
         slackWebhookMask: data.slack_webhook_url_mask,
       });
       setEditingSlack(false);
@@ -134,23 +163,28 @@ export function IntegrationsSection({ isAdmin }: Props) {
 
   const saveJira = async (
     enabled: boolean,
-    creds?: { baseURL: string; email: string; apiToken: string; projectKey: string },
+    opts: {
+      creds?: { baseURL: string; email: string; apiToken: string; projectKey: string };
+      minSeverity?: Severity;
+    } = {},
   ) => {
     if (!isAdmin) return;
     setJira((prev) => ({ ...prev, saving: true }));
 
     const body: {
       enabled: boolean;
+      min_severity?: Severity;
       jira_base_url?: string;
       jira_email?: string;
       jira_api_token?: string;
       jira_project_key?: string;
     } = { enabled };
-    if (creds) {
-      body.jira_base_url = creds.baseURL;
-      body.jira_email = creds.email;
-      body.jira_api_token = creds.apiToken;
-      body.jira_project_key = creds.projectKey;
+    if (opts.minSeverity !== undefined) body.min_severity = opts.minSeverity;
+    if (opts.creds) {
+      body.jira_base_url = opts.creds.baseURL;
+      body.jira_email = opts.creds.email;
+      body.jira_api_token = opts.creds.apiToken;
+      body.jira_project_key = opts.creds.projectKey;
     }
 
     try {
@@ -169,6 +203,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
       setJira({
         enabled: data.enabled,
         saving: false,
+        minSeverity: asSeverity(data.min_severity),
         jiraBaseURL: data.jira_base_url,
         jiraEmail: data.jira_email,
         jiraTokenMask: data.jira_api_token_mask,
@@ -262,6 +297,21 @@ export function IntegrationsSection({ isAdmin }: Props) {
                   Edit
                 </button>
               )}
+              {jira.enabled && (
+                <select
+                  value={jira.minSeverity}
+                  onChange={(e) => saveJira(true, { minSeverity: e.target.value as Severity })}
+                  disabled={!isAdmin || jira.saving}
+                  className="text-xs rounded-md border bg-background px-2 py-1 cursor-pointer disabled:opacity-50"
+                  title="Minimum severity that creates a Jira ticket"
+                >
+                  {SEVERITY_OPTIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {SEVERITY_LABELS[s]}
+                    </option>
+                  ))}
+                </select>
+              )}
               {jira.saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
               <button
                 onClick={onJiraToggle}
@@ -324,10 +374,12 @@ export function IntegrationsSection({ isAdmin }: Props) {
                 <button
                   onClick={() =>
                     saveJira(true, {
-                      baseURL: jiraInputs.baseURL.trim(),
-                      email: jiraInputs.email.trim(),
-                      apiToken: jiraInputs.apiToken.trim(),
-                      projectKey: jiraInputs.projectKey.trim().toUpperCase(),
+                      creds: {
+                        baseURL: jiraInputs.baseURL.trim(),
+                        email: jiraInputs.email.trim(),
+                        apiToken: jiraInputs.apiToken.trim(),
+                        projectKey: jiraInputs.projectKey.trim().toUpperCase(),
+                      },
                     })
                   }
                   disabled={
@@ -373,6 +425,21 @@ export function IntegrationsSection({ isAdmin }: Props) {
                   Edit
                 </button>
               )}
+              {slack.enabled && (
+                <select
+                  value={slack.minSeverity}
+                  onChange={(e) => saveSlack(true, { minSeverity: e.target.value as Severity })}
+                  disabled={!isAdmin || slack.saving}
+                  className="text-xs rounded-md border bg-background px-2 py-1 cursor-pointer disabled:opacity-50"
+                  title="Minimum severity that fires a Slack alert"
+                >
+                  {SEVERITY_OPTIONS.map((s) => (
+                    <option key={s} value={s}>
+                      {SEVERITY_LABELS[s]}
+                    </option>
+                  ))}
+                </select>
+              )}
               {slack.saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
               <button
                 onClick={onSlackToggle}
@@ -413,7 +480,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
                   <X className="h-3 w-3" /> Cancel
                 </button>
                 <button
-                  onClick={() => saveSlack(true, slackUrlInput.trim())}
+                  onClick={() => saveSlack(true, { webhookURL: slackUrlInput.trim() })}
                   disabled={!slackUrlInput.trim() || slack.saving}
                   className="text-xs inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-primary-foreground disabled:opacity-50 cursor-pointer"
                 >
