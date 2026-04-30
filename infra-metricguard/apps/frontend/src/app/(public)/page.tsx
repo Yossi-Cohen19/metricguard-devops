@@ -412,28 +412,43 @@ export default function LandingPage() {
                   <CardDescription className="mt-2">
                     Full precision scanning. All 22 DFA + 5 SSA engines included. No subscription required.
                   </CardDescription>
-                  <div className="mt-4 rounded-lg border border-border/60 bg-muted/30 p-3">
-                    <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground/80">
-                      Volume bundles &mdash; credits never expire
-                    </p>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-sm">
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-semibold tabular-nums text-foreground">5 / $100</span>
-                        <span className="text-xs text-muted-foreground">$20/scan</span>
-                      </div>
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-semibold tabular-nums text-foreground">10 / $200</span>
-                        <span className="text-xs text-muted-foreground">$20/scan</span>
-                      </div>
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-semibold tabular-nums text-foreground">25 / $400</span>
-                        <span className="text-xs text-muted-foreground">$16/scan</span>
-                      </div>
-                      <div className="flex items-baseline justify-between">
-                        <span className="font-semibold tabular-nums text-foreground">50 / $800</span>
-                        <span className="text-xs text-muted-foreground">$16/scan</span>
-                      </div>
+                  <div className="mt-4 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
+                    <div className="flex items-center justify-between border-b border-border/50 bg-muted/40 px-4 py-2">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Volume bundles
+                      </p>
+                      <p className="text-[10px] text-muted-foreground/70">
+                        Credits never expire
+                      </p>
                     </div>
+                    <ul className="divide-y divide-border/40">
+                      {[
+                        { credits: 5, price: 100, perScan: 20, save: "20%" },
+                        { credits: 10, price: 200, perScan: 20, save: "20%" },
+                        { credits: 25, price: 400, perScan: 16, save: "36%" },
+                        { credits: 50, price: 800, perScan: 16, save: "36%" },
+                      ].map((b) => (
+                        <li
+                          key={b.credits}
+                          className="grid grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-2.5 text-sm"
+                        >
+                          <span className="font-semibold tabular-nums text-foreground">
+                            {b.credits} credits
+                          </span>
+                          <span className="text-right tabular-nums text-muted-foreground">
+                            <span className="font-medium text-foreground">${b.price}</span>
+                            <span className="mx-1.5 text-muted-foreground/40">&middot;</span>
+                            ${b.perScan}/scan
+                          </span>
+                          <Badge
+                            variant="success"
+                            className="shrink-0 px-2 py-0 text-[10px] font-semibold tabular-nums"
+                          >
+                            Save {b.save}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
                   </div>
                 </CardHeader>
                 <CardContent className="flex flex-col flex-1">
