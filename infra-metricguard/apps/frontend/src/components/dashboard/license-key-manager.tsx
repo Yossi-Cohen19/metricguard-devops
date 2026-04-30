@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { Copy, Eye, EyeOff, Loader2, RefreshCw } from "lucide-react";
+import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-react";
 import { toast } from "sonner";
 
 interface Props {
@@ -15,6 +15,12 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
   const [copied, setCopied] = useState(false);
   const [licenseKey, setLicenseKey] = useState(initialKey);
   const [retrying, setRetrying] = useState(!initialKey);
+  const [regenState, setRegenState] = useState<
+    | { stage: "idle" }
+    | { stage: "confirming" }
+    | { stage: "rotating" }
+    | { stage: "shown"; key: string }
+  >({ stage: "idle" });
   const abortRef = useRef<AbortController | null>(null);
 
   // If no key on first load, ensure provisioning happened (fallback for missed webhooks),
@@ -89,11 +95,16 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
     return (
       <div className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3">
         <p className="text-sm font-medium text-foreground">
-          No license key found
+          Your license key isn&apos;t ready yet
         </p>
         <p className="mt-1 text-xs text-muted-foreground">
-          Your license key may still be provisioning. Try refreshing the page.
-          If this persists, contact support.
+          We&apos;ve provisioned your organisation, but Clerk hasn&apos;t synced the
+          metadata to your session yet — usually takes a few seconds. Refresh
+          the page to pick it up. If this persists more than a minute, email{" "}
+          <a href="mailto:support@metricguard.io" className="underline underline-offset-2">
+            support@metricguard.io
+          </a>
+          .
         </p>
         <button
           onClick={() => window.location.reload()}
@@ -114,8 +125,45 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleRegenerate = () => {
-    toast.info("Key regeneration is not yet available. Contact support.");
+  const handleRegenerate = () => setRegenState({ stage: "confirming" });
+
+  const performRegenerate = async () => {
+    setRegenState({ stage: "rotating" });
+    try {
+      const res = await fetch("/api/proxy/license/regenerate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        toast.error(body.error || "Failed to regenerate key");
+        setRegenState({ stage: "idle" });
+        return;
+      }
+      const data = await res.json();
+      if (typeof data.key !== "string") {
+        toast.error("Server response missing new key");
+        setRegenState({ stage: "idle" });
+        return;
+      }
+      setLicenseKey(data.key);
+      setRegenState({ stage: "shown", key: data.key });
+    } catch {
+      toast.error("Could not reach licensing API");
+      setRegenState({ stage: "idle" });
+    }
+  };
+
+  const cancelRegenerate = () => setRegenState({ stage: "idle" });
+
+  const acknowledgeRegenerate = () => {
+    setRegenState({ stage: "idle" });
+    toast.success("New license key in effect. Update your CI secrets.");
+  };
+
+  const copyNewKey = async (key: string) => {
+    await navigator.clipboard.writeText(key);
+    toast.success("Copied to clipboard");
   };
 
   return (
@@ -158,6 +206,87 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
         <p className="text-xs text-muted-foreground">
           Contact your organization admin to regenerate the license key.
         </p>
+      )}
+
+      {regenState.stage !== "idle" && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-2xl">
+            {regenState.stage === "confirming" && (
+              <>
+                <div className="flex items-start gap-3">
+                  <div className="rounded-full bg-warning/10 p-2">
+                    <Shield className="h-5 w-5 text-warning" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-lg font-semibold">Regenerate license key?</h2>
+                    <p className="text-sm text-muted-foreground">
+                      The current key will stop working <span className="text-foreground font-medium">immediately</span>.
+                      Update your CI/CD secrets, GitHub Action, and any local <code className="font-mono text-xs">~/.metricguard/license.jwt</code> to the new value.
+                    </p>
+                  </div>
+                </div>
+                <div className="mt-6 flex justify-end gap-2">
+                  <button
+                    onClick={cancelRegenerate}
+                    className="rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={performRegenerate}
+                    className="rounded-lg bg-warning px-4 py-2 text-sm font-medium text-warning-foreground transition-colors hover:bg-warning/90"
+                  >
+                    Regenerate
+                  </button>
+                </div>
+              </>
+            )}
+
+            {regenState.stage === "rotating" && (
+              <div className="flex items-center gap-3 py-4">
+                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <p className="text-sm">Rotating key…</p>
+              </div>
+            )}
+
+            {regenState.stage === "shown" && (
+              <>
+                <div className="flex items-start gap-3">
+                  <div className="rounded-full bg-success/10 p-2">
+                    <Check className="h-5 w-5 text-success" />
+                  </div>
+                  <div className="space-y-1">
+                    <h2 className="text-lg font-semibold">New license key</h2>
+                    <p className="text-sm text-muted-foreground">
+                      Copy this now — you will not see the full value again.
+                    </p>
+                  </div>
+                </div>
+                <pre className="mt-4 overflow-x-auto rounded-lg border border-border bg-muted px-3 py-3 text-xs font-mono">
+                  {regenState.key}
+                </pre>
+                <div className="mt-6 flex justify-end gap-2">
+                  <button
+                    onClick={() => copyNewKey(regenState.key)}
+                    className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted"
+                  >
+                    <Copy className="h-3.5 w-3.5" /> Copy
+                  </button>
+                  <button
+                    onClick={acknowledgeRegenerate}
+                    className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                  >
+                    I&apos;ve saved this key
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

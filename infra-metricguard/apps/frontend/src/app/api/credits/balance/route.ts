@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-const API_URL = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
 async function getLicenseKey(): Promise<string | null> {
   try {

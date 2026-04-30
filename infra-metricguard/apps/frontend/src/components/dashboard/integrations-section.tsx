@@ -36,19 +36,32 @@ export function IntegrationsSection({ isAdmin }: Props) {
     { id: "slack", ...INTEGRATIONS_META.slack, enabled: false, saving: false },
   ]);
   const [loaded, setLoaded] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  type FetchError = { kind: "missing-key" | "transient" | "unknown"; message: string };
+  const [fetchError, setFetchError] = useState<FetchError | null>(null);
 
-  // Load current toggle states from the API
+  // Load current toggle states from the API. Distinguishes:
+  //   - 401 → license key missing (user-actionable)
+  //   - 502/503/504 / network → upstream transient (try again)
+  //   - other 4xx/5xx → unknown (show raw status)
   useEffect(() => {
     const controller = new AbortController();
 
     fetch("/api/proxy/integrations", { signal: controller.signal })
-      .then((r) => {
+      .then(async (r) => {
         if (r.status === 401) {
-          throw new Error("License key not configured. Complete onboarding to enable integrations.");
+          throw Object.assign(new Error(
+            "Your license key isn't ready yet. Refresh the page or finish setting up your organisation to enable integrations."
+          ), { kind: "missing-key" as const });
+        }
+        if (r.status === 502 || r.status === 503 || r.status === 504) {
+          throw Object.assign(new Error(
+            "MetricGuard is temporarily unavailable. Try again in a moment."
+          ), { kind: "transient" as const });
         }
         if (!r.ok) {
-          throw new Error(`Failed to load integrations (HTTP ${r.status})`);
+          throw Object.assign(new Error(
+            `Couldn't load integrations (HTTP ${r.status}). Please contact support if this persists.`
+          ), { kind: "unknown" as const });
         }
         return r.json();
       })
@@ -63,9 +76,13 @@ export function IntegrationsSection({ isAdmin }: Props) {
         }
         setLoaded(true);
       })
-      .catch((err: Error) => {
+      .catch((err: Error & { kind?: FetchError["kind"] }) => {
         if (err.name === "AbortError") return;
-        setFetchError(err.message);
+        const kind: FetchError["kind"] = err.kind ?? "transient";
+        const message = err.kind
+          ? err.message
+          : "Couldn't reach MetricGuard. Check your network and try again.";
+        setFetchError({ kind, message });
         setLoaded(true);
       });
 
@@ -120,8 +137,16 @@ export function IntegrationsSection({ isAdmin }: Props) {
       </CardHeader>
       <CardContent className="space-y-3">
         {fetchError && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-            {fetchError}
+          <div
+            className={
+              fetchError.kind === "transient"
+                ? "rounded-lg border border-warning/30 bg-warning/5 p-3 text-sm text-warning"
+                : fetchError.kind === "missing-key"
+                ? "rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-primary"
+                : "rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive"
+            }
+          >
+            {fetchError.message}
           </div>
         )}
         {integrations.map((integration) => (

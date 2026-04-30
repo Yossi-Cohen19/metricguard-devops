@@ -1,39 +1,12 @@
 export const dynamic = "force-dynamic";
 
-import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock, Info } from "lucide-react";
+import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchPolicyResults, type PolicyResult } from "@/lib/api";
-
-const DEMO_RESULTS: PolicyResult[] = [
-  {
-    id: "1", report_id: "r1", org_id: "org1", policy_hash: "abc123",
-    passed: true, violations: [], evaluated_at: "2026-03-27T10:00:00Z", repository: "billing-service",
-  },
-  {
-    id: "2", report_id: "r2", org_id: "org1", policy_hash: "abc123",
-    passed: false,
-    violations: [
-      { rule: "max_cost_per_pr_usd", message: "PR exceeds $500/mo cost budget", threshold: "500", actual: "1420" },
-      { rule: "fail_on", message: "Critical findings detected", threshold: "high", actual: "critical" },
-    ],
-    evaluated_at: "2026-03-26T14:30:00Z", repository: "data-pipeline",
-  },
-  {
-    id: "3", report_id: "r3", org_id: "org1", policy_hash: "abc123",
-    passed: true, violations: [], evaluated_at: "2026-03-25T09:15:00Z", repository: "user-service",
-  },
-  {
-    id: "4", report_id: "r4", org_id: "org1", policy_hash: "def456",
-    passed: false,
-    violations: [
-      { rule: "max_new_findings", message: "PR introduces 8 new findings (limit: 5)", threshold: "5", actual: "8" },
-    ],
-    evaluated_at: "2026-03-24T16:45:00Z", repository: "api-gateway",
-  },
-];
+import { EmptyState } from "@/components/dashboard/empty-state";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -44,20 +17,59 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
+async function loadResults(licenseKey: string): Promise<PolicyResult[] | null> {
+  try {
+    return await fetchPolicyResults(licenseKey);
+  } catch {
+    return null;
+  }
+}
+
 export default async function PoliciesPage() {
   await safeAuth();
   const licenseKey = await getLicenseKey();
+  const results = licenseKey ? await loadResults(licenseKey) : null;
 
-  let results: PolicyResult[] = DEMO_RESULTS;
-  let isDemo = true;
-  if (licenseKey) {
-    try {
-      const r = await fetchPolicyResults(licenseKey);
-      if (r.length > 0) {
-        results = r;
-        isDemo = false;
-      }
-    } catch { /* use demo data */ }
+  const headerBlock = (
+    <div>
+      <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+        <ShieldCheck aria-hidden="true" className="h-6 w-6" />
+        Policy Governance
+      </h1>
+      <p className="text-sm text-muted-foreground mt-1">
+        Policy-as-Code evaluation results from{" "}
+        <code className="text-xs bg-muted px-1 py-0.5 rounded">metricguard-policy.yml</code>
+      </p>
+    </div>
+  );
+
+  if (!licenseKey) {
+    return (
+      <div className="space-y-6">
+        {headerBlock}
+        <EmptyState variant="no-license" pending />
+      </div>
+    );
+  }
+  if (!results || results.length === 0) {
+    return (
+      <div className="space-y-6">
+        {headerBlock}
+        <EmptyState
+          variant="no-scans"
+          title="No policy evaluations yet"
+          description={
+            <>
+              Run{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                metricguard scan . --policy metricguard-policy.yml --upload
+              </code>{" "}
+              to see your CI gates and cost-budget enforcement here.
+            </>
+          }
+        />
+      </div>
+    );
   }
 
   const totalEvals = results.length;
@@ -65,38 +77,9 @@ export default async function PoliciesPage() {
   const failCount = totalEvals - passCount;
   const passRate = totalEvals > 0 ? Math.round((passCount / totalEvals) * 100) : 0;
 
-  const passRateColor =
-    passRate >= 80 ? "text-severity-resolved" :
-    passRate >= 50 ? "text-severity-medium" :
-    "text-severity-critical";
-
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-          <ShieldCheck aria-hidden="true" className="h-6 w-6" />
-          Policy Governance
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          Policy-as-Code evaluation results from{" "}
-          <code className="text-xs bg-muted px-1 py-0.5 rounded">metricguard-policy.yml</code>
-        </p>
-      </div>
-
-      {isDemo && (
-        <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
-          <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
-          <p>
-            <span className="font-medium">Example data.</span>{" "}
-            Upload a scan with{" "}
-            <code className="rounded bg-primary/10 px-1.5 py-0.5 font-mono text-xs">
-              --policy metricguard-policy.yml
-            </code>{" "}
-            to see real results.
-          </p>
-        </div>
-      )}
+      {headerBlock}
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

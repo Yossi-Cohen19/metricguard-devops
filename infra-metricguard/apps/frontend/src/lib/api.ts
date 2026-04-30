@@ -8,7 +8,7 @@
 
 import { auth } from "@clerk/nextjs/server";
 
-const API_URL = process.env.METRICGUARD_API_URL || "http://api.metricguard.local";
+const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
 interface ApiOptions {
   method?: string;

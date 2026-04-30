@@ -1,21 +1,13 @@
 export const dynamic = "force-dynamic";
 
-import { Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2, Info } from "lucide-react";
+import { Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, type TeamSummary } from "@/lib/api";
 import { TeamLeaderboardChart } from "@/components/dashboard/team-leaderboard-chart";
-
-const DEMO_TEAMS: TeamSummary[] = [
-  { name: "@platform-team", display_name: "Platform Team", total_findings: 12, critical_count: 3, high_count: 5, estimated_cost: 2840, top_repository: "billing-service" },
-  { name: "@data-eng", display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, top_repository: "data-pipeline" },
-  { name: "@backend", display_name: "Backend", total_findings: 6, critical_count: 1, high_count: 3, estimated_cost: 1120, top_repository: "api-gateway" },
-  { name: "@frontend", display_name: "Frontend", total_findings: 3, critical_count: 0, high_count: 2, estimated_cost: 480, top_repository: "dashboard-app" },
-  { name: "@devops", display_name: "DevOps", total_findings: 1, critical_count: 0, high_count: 0, estimated_cost: 120, top_repository: "infra-configs" },
-  { name: "@ml-team", display_name: "ML Team", total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, top_repository: "" },
-];
+import { EmptyState } from "@/components/dashboard/empty-state";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -26,20 +18,55 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
+async function loadTeams(licenseKey: string): Promise<TeamSummary[] | null> {
+  try {
+    return await fetchByOwner(licenseKey);
+  } catch {
+    return null;
+  }
+}
+
 export default async function TeamsPage() {
   await safeAuth();
   const licenseKey = await getLicenseKey();
+  const teams = licenseKey ? await loadTeams(licenseKey) : null;
 
-  let teams: TeamSummary[] = DEMO_TEAMS;
-  let isDemo = true;
-  if (licenseKey) {
-    try {
-      const result = await fetchByOwner(licenseKey);
-      if (result.length > 0) {
-        teams = result;
-        isDemo = false;
-      }
-    } catch { /* use demo data */ }
+  const headerBlock = (
+    <div>
+      <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+        <Users aria-hidden="true" className="h-6 w-6" />
+        CODEOWNERS Leaderboard
+      </h1>
+      <p className="text-sm text-muted-foreground mt-1">
+        FinOps debt by team, ranked by estimated monthly waste.
+      </p>
+    </div>
+  );
+
+  if (!licenseKey) {
+    return (
+      <div className="space-y-6">
+        {headerBlock}
+        <EmptyState variant="no-license" pending />
+      </div>
+    );
+  }
+  if (!teams || teams.length === 0) {
+    return (
+      <div className="space-y-6">
+        {headerBlock}
+        <EmptyState
+          variant="no-scans"
+          description={
+            <>
+              Once you upload a scan with a{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
+              file in the repo, teams will be ranked here by estimated monthly waste.
+            </>
+          }
+        />
+      </div>
+    );
   }
 
   const totalWaste = teams.reduce((sum, t) => sum + t.estimated_cost, 0);
@@ -49,26 +76,7 @@ export default async function TeamsPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-          <Users aria-hidden="true" className="h-6 w-6" />
-          CODEOWNERS Leaderboard
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
-          FinOps debt by team, ranked by estimated monthly waste.
-        </p>
-      </div>
-
-      {isDemo && (
-        <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
-          <Info aria-hidden="true" className="h-4 w-4 shrink-0" />
-          <p>
-            <span className="font-medium">Example data.</span>{" "}
-            Upload a scan to see your real team leaderboard.
-          </p>
-        </div>
-      )}
+      {headerBlock}
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

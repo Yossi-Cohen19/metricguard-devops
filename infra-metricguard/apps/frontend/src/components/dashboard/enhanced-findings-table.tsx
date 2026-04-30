@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useTransition } from "react";
+import { useState, useMemo, useTransition, useCallback } from "react";
 import Link from "next/link";
 import {
   useReactTable,
@@ -12,7 +12,7 @@ import {
   flexRender,
   type SortingState,
 } from "@tanstack/react-table";
-import { useRouter } from "next/navigation";
+import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import {
   ArrowUpDown,
   Eye,
@@ -52,9 +52,31 @@ interface Props {
 
 export function EnhancedFindingsTable({ data }: Props) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+
+  // URL-backed filter state — persisted across refresh and shareable.
+  const severityFilter = searchParams.get("severity") || "all";
+  const showSuppressed = searchParams.get("suppressed") === "1";
+
+  const setQueryParam = useCallback(
+    (key: string, value: string | null) => {
+      const next = new URLSearchParams(searchParams.toString());
+      if (value === null || value === "" || value === "all" || value === "0") {
+        next.delete(key);
+      } else {
+        next.set(key, value);
+      }
+      const qs = next.toString();
+      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const setSeverityFilter = (sev: string) => setQueryParam("severity", sev);
+  const setShowSuppressed = (on: boolean) => setQueryParam("suppressed", on ? "1" : null);
+
   const [sorting, setSorting] = useState<SortingState>([{ id: "estimated_monthly_cost", desc: true }]);
-  const [severityFilter, setSeverityFilter] = useState<string>("all");
-  const [showSuppressed, setShowSuppressed] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
 
