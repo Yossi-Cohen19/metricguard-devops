@@ -49,18 +49,23 @@ type CriticalFinding struct {
 // `priority` field — it's optional in Jira's REST API and frequently absent
 // from project create-screens, where setting it returns 400.
 func (j *JiraClient) CreateIssue(finding CriticalFinding) (string, error) {
+	var lastStatus int
+	var lastBody string
+	var lastType string
 	for _, issueType := range []string{"Task", "Bug"} {
 		key, status, body, err := j.createIssueAttempt(finding, issueType)
 		if err == nil {
 			return key, nil
 		}
+		lastStatus, lastBody, lastType = status, body, issueType
 		// Only retry on 400 — auth (401/403) or 404 won't fix on retry.
 		if status != 400 {
-			return "", fmt.Errorf("jira create failed (status %d): %s", status, truncate(body, 400))
+			return "", fmt.Errorf("jira create failed (issuetype=%s, status=%d): %s",
+				issueType, status, truncate(body, 600))
 		}
-		// 400 + we still have alternates — fall through and retry.
 	}
-	return "", fmt.Errorf("jira create failed after retry: project may not have Task or Bug issue types")
+	return "", fmt.Errorf("jira create failed after retry (last issuetype=%s, status=%d): %s",
+		lastType, lastStatus, truncate(lastBody, 600))
 }
 
 func (j *JiraClient) createIssueAttempt(finding CriticalFinding, issueType string) (key string, status int, body string, err error) {
