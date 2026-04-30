@@ -36,7 +36,22 @@ func NewSARIFHandler(db *pgxpool.Pool, log *slog.Logger, notifier *integration.N
 // Upload receives a SARIF report and stores it.
 // If the org has Jira auto-create enabled, critical findings trigger Jira issue creation.
 // POST /api/v1/sarif/upload
+//
+// Credit billing: if RequireCreditOrPro placed a reservation_id in the
+// request context, this handler completes it on a successful parse or
+// releases it if storage / parse fails — guaranteeing a credit is never
+// spent for a failed upload.
 func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
+	reservationID, _ := r.Context().Value(reservationIDKey).(string)
+	billed := false
+	defer func() {
+		// Defensive release: if we returned without explicitly completing the
+		// reservation it means the upload failed — give the credit back.
+		if reservationID != "" && !billed {
+			h.releaseReservation(reservationID)
+		}
+	}()
+
 	// PRO/Enterprise: 50MB limit. Free tier: 10MB.
 	maxBytes := int64(10 << 20)
 	if tier, _ := r.Context().Value(contextKey("tier")).(string); tier == "pro" || tier == "enterprise" {
@@ -94,6 +109,14 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	h.log.Info("SARIF report stored", "id", reportID, "org_id", orgID, "repo", req.Repository)
 
+	// The report is durably stored. Bill the credit now — even if the
+	// parser fails we will still return 201 to the user (their data is
+	// kept), so refunding here would be a free-scan loophole.
+	if reservationID != "" {
+		h.completeReservation(reservationID)
+		billed = true
+	}
+
 	// Parse SARIF → extract findings into the findings table
 	parseCtx, parseCancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer parseCancel()
@@ -144,13 +167,117 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// autoCreateJiraForCriticals queries critical findings for a report and dispatches Jira tickets.
+// completeReservation marks a credit reservation completed and deducts 1
+// credit. Idempotent — a reservation that's already 'completed' is a no-op.
+func (h *SARIFHandler) completeReservation(reservationID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("complete reservation: begin tx", "error", err, "reservation_id", reservationID)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE scan_reservations
+		 SET status = 'completed', completed_at = NOW()
+		 WHERE id = $1 AND status = 'pending'`,
+		reservationID,
+	)
+	if err != nil {
+		h.log.Error("complete reservation: update", "error", err, "reservation_id", reservationID)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		// Already completed or expired — nothing to do.
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE licenses
+		 SET credits = credits - 1, reserved_credits = reserved_credits - 1
+		 WHERE id = (SELECT id FROM licenses
+		             WHERE org_id = (SELECT org_id FROM scan_reservations WHERE id = $1)
+		             AND active = true LIMIT 1)`,
+		reservationID,
+	); err != nil {
+		h.log.Error("complete reservation: deduct credit", "error", err, "reservation_id", reservationID)
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("complete reservation: commit", "error", err, "reservation_id", reservationID)
+		return
+	}
+	h.log.Info("credit deducted (sarif/upload)", "reservation_id", reservationID)
+}
+
+// releaseReservation gives back a reserved credit when the upload fails after
+// the reservation was made (e.g. parser crash). Safe to call when no
+// reservation actually exists — the WHERE clause makes it a no-op.
+func (h *SARIFHandler) releaseReservation(reservationID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("release reservation: begin tx", "error", err, "reservation_id", reservationID)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE scan_reservations
+		 SET status = 'expired'
+		 WHERE id = $1 AND status = 'pending'`,
+		reservationID,
+	)
+	if err != nil {
+		h.log.Error("release reservation: update", "error", err, "reservation_id", reservationID)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE licenses
+		 SET reserved_credits = GREATEST(0, reserved_credits - 1)
+		 WHERE id = (SELECT id FROM licenses
+		             WHERE org_id = (SELECT org_id FROM scan_reservations WHERE id = $1)
+		             AND active = true LIMIT 1)`,
+		reservationID,
+	); err != nil {
+		h.log.Error("release reservation: free reserve", "error", err, "reservation_id", reservationID)
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("release reservation: commit", "error", err, "reservation_id", reservationID)
+		return
+	}
+	h.log.Info("credit reservation released (upload failed)", "reservation_id", reservationID)
+}
+
+// autoCreateJiraForCriticals queries critical findings for a report and
+// dispatches Jira tickets, with fingerprint-based idempotency:
+//
+//   - Skips rows whose own jira_issue_key is already set (re-delivered webhook).
+//   - For new rows, looks up any sibling finding in the same org with the same
+//     fingerprint that already has a Jira key — if found, links to it instead
+//     of creating a duplicate.
+//   - Creates one Jira issue per unique fingerprint and writes the returned
+//     issue key back to every row sharing that fingerprint.
+//   - Slack alerts fire once per row regardless (channel deduplication is the
+//     consumer's concern, not ours).
 func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	rows, err := h.db.Query(ctx,
-		`SELECT id, rule_id, severity, message, file_path
+		`SELECT id, rule_id, severity, message, file_path, fingerprint
 		 FROM findings
 		 WHERE report_id = $1 AND org_id = $2 AND severity = 'critical' AND jira_issue_key = ''`,
 		reportID, orgID,
@@ -159,23 +286,73 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 		h.log.Error("failed to query critical findings for auto-jira", "error", err)
 		return
 	}
-	defer rows.Close()
 
+	type pending struct {
+		id, ruleID, severity, message, filePath, fingerprint string
+	}
+	var batch []pending
 	for rows.Next() {
-		var id, ruleID, severity, message, filePath string
-		if err := rows.Scan(&id, &ruleID, &severity, &message, &filePath); err != nil {
+		var p pending
+		if err := rows.Scan(&p.id, &p.ruleID, &p.severity, &p.message, &p.filePath, &p.fingerprint); err != nil {
 			continue
 		}
-
-		h.notifier.NotifyCritical(integration.CriticalFinding{
-			RuleID:     ruleID,
-			Severity:   severity,
-			Repository: repository,
-			FilePath:   filePath,
-			Message:    message,
-		})
+		batch = append(batch, p)
 	}
 	if err := rows.Err(); err != nil {
 		h.log.Error("rows iteration error in autoCreateJiraForCriticals", "error", err)
+	}
+	rows.Close()
+
+	// Cache fingerprint → Jira issue key resolution within this run, so two
+	// findings with the same fingerprint in the same scan only spawn one
+	// Jira call.
+	resolved := map[string]string{}
+
+	for _, p := range batch {
+		// Always fire Slack — alert fatigue is the operator's choice.
+		if h.notifier != nil {
+			h.notifier.NotifyCriticalSlackOnly(integration.CriticalFinding{
+				RuleID: p.ruleID, Severity: p.severity,
+				Repository: repository, FilePath: p.filePath, Message: p.message,
+			})
+		}
+
+		key, ok := resolved[p.fingerprint]
+		if !ok && p.fingerprint != "" {
+			// Look for an existing Jira ticket for this fingerprint anywhere
+			// in this org.
+			if err := h.db.QueryRow(ctx,
+				`SELECT jira_issue_key FROM findings
+				 WHERE org_id = $1 AND fingerprint = $2 AND jira_issue_key != ''
+				 LIMIT 1`,
+				orgID, p.fingerprint,
+			).Scan(&key); err != nil {
+				key = "" // none found
+			}
+		}
+
+		if key == "" && h.notifier != nil {
+			// First sighting of this fingerprint — create the issue.
+			created, cerr := h.notifier.CreateJiraIssue(integration.CriticalFinding{
+				RuleID: p.ruleID, Severity: p.severity,
+				Repository: repository, FilePath: p.filePath, Message: p.message,
+			})
+			if cerr != nil {
+				h.log.Error("auto-jira: create failed", "error", cerr, "fingerprint", p.fingerprint)
+				continue
+			}
+			key = created
+		}
+
+		if key != "" {
+			resolved[p.fingerprint] = key
+			if _, err := h.db.Exec(ctx,
+				`UPDATE findings SET jira_issue_key = $1
+				 WHERE org_id = $2 AND fingerprint = $3 AND jira_issue_key = ''`,
+				key, orgID, p.fingerprint,
+			); err != nil {
+				h.log.Error("auto-jira: persist issue key", "error", err, "key", key)
+			}
+		}
 	}
 }

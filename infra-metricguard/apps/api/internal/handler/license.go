@@ -2,24 +2,31 @@ package handler
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/integration"
+	"github.com/metricguard/api/internal/license"
 	"github.com/metricguard/api/internal/model"
 )
 
 // LicenseHandler handles license validation requests from the CLI.
 type LicenseHandler struct {
-	db  *pgxpool.Pool
-	log *slog.Logger
+	db     *pgxpool.Pool
+	log    *slog.Logger
+	signer *license.Signer
+	clerk  *integration.ClerkClient
 }
 
 // NewLicenseHandler creates a new LicenseHandler.
-func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger) *LicenseHandler {
-	return &LicenseHandler{db: db, log: log}
+func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signer, clerk *integration.ClerkClient) *LicenseHandler {
+	return &LicenseHandler{db: db, log: log, signer: signer, clerk: clerk}
 }
 
 // Validate checks a license key against the database.
@@ -46,15 +53,16 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var license model.License
+	var legacyKey bool
 	err := h.db.QueryRow(ctx,
-		`SELECT id, key, org_id, tier, expires_at, active, created_at
+		`SELECT id, key, org_id, tier, expires_at, active, created_at, legacy_key
 		 FROM licenses
 		 WHERE key = $1`,
 		req.LicenseKey,
 	).Scan(
 		&license.ID, &license.Key, &license.OrgID,
 		&license.Tier, &license.ExpiresAt, &license.Active,
-		&license.CreatedAt,
+		&license.CreatedAt, &legacyKey,
 	)
 
 	if err != nil {
@@ -64,6 +72,10 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 			Message: "license key not found",
 		})
 		return
+	}
+
+	if legacyKey {
+		w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at dashboard.metricguard.io/settings (90-day grace period).")
 	}
 
 	if !license.Active {
@@ -89,8 +101,195 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Refresh trades a current license key for a freshly signed JWT. The CLI
+// calls this when its cached ~/.metricguard/license.jwt is near or past
+// expiry. Body: {"license_key": "mg_basic_..."}.
+// POST /api/v1/license/refresh
+func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
+	var req model.LicenseValidationRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LicenseKey == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "license_key required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var (
+		orgID, tier string
+		active      bool
+		legacyKey   bool
+		expiresAt   time.Time
+	)
+	err := h.db.QueryRow(ctx,
+		`SELECT org_id, tier, active, expires_at, legacy_key
+		 FROM licenses WHERE key = $1`,
+		req.LicenseKey,
+	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "license key not found"})
+		return
+	}
+	if !active {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "license deactivated"})
+		return
+	}
+	if time.Now().After(expiresAt) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "license expired"})
+		return
+	}
+
+	jwtTier := license.Tier(tier)
+	switch jwtTier {
+	case license.TierCredits, license.TierBasic, license.TierEnterprise:
+		// ok
+	default:
+		// Legacy `pro` and `free` rows map to credits — they keep their old
+		// keys until the user regenerates, but receive a credits-tier JWT.
+		jwtTier = license.TierCredits
+	}
+
+	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
+	if err != nil {
+		h.log.Error("license refresh: signing failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
+		return
+	}
+
+	_, _ = h.db.Exec(ctx,
+		`UPDATE licenses SET jwt_token = $1, jwt_expires_at = $2 WHERE org_id = $3`,
+		jwt, jwtExp, orgID,
+	)
+
+	if legacyKey {
+		w.Header().Set("X-MG-Deprecated", "Please regenerate your key at dashboard.metricguard.io/settings — mg_pro_* keys are deprecated")
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"token":      jwt,
+		"expires_at": jwtExp.Unix(),
+		"tier":       string(jwtTier),
+	})
+}
+
+// Regenerate rotates the license key for the authenticated org. The OLD key is
+// invalidated atomically — any CLI still using it returns 401 on the next call.
+// A new JWT is signed and persisted, and Clerk org metadata is updated so the
+// dashboard sees the new key without a refresh.
+//
+// POST /api/v1/license/regenerate
+//
+// Auth: requires the LicenseAuth middleware to have set org_id in context;
+// the regenerate request must come from a user who currently holds a valid
+// key for that org. Audit log entry is written for security review.
+func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var (
+		oldKey string
+		tier   string
+	)
+	if err := h.db.QueryRow(ctx,
+		`SELECT key, tier FROM licenses WHERE org_id = $1 AND active = true`,
+		orgID,
+	).Scan(&oldKey, &tier); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
+		return
+	}
+
+	prefix := "mg_basic_"
+	switch license.Tier(tier) {
+	case license.TierEnterprise:
+		prefix = "mg_ent_"
+	case license.TierBasic, license.TierCredits:
+		prefix = "mg_basic_"
+	default:
+		// Legacy 'pro' / 'free' rows graduate to mg_basic_ on regeneration.
+		prefix = "mg_basic_"
+	}
+
+	newKey, err := generateRandomKey(prefix)
+	if err != nil {
+		h.log.Error("regenerate: key generation", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
+		return
+	}
+
+	jwtTier := license.Tier(tier)
+	if !isKnownTier(jwtTier) {
+		jwtTier = license.TierCredits
+	}
+	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
+	if err != nil {
+		h.log.Error("regenerate: signing", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
+		return
+	}
+
+	// Atomic swap: in a single UPDATE the old key value disappears (LicenseAuth
+	// will return 401 for it) and the new key + JWT take effect.
+	if _, err := h.db.Exec(ctx, `
+		UPDATE licenses
+		SET key            = $1,
+		    jwt_token      = $2,
+		    jwt_expires_at = $3,
+		    legacy_key     = false
+		WHERE org_id = $4 AND active = true
+	`, newKey, jwt, jwtExp, orgID); err != nil {
+		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	// Best-effort Clerk metadata sync — failure here doesn't roll back the
+	// rotation, but the user may need to refresh the dashboard.
+	if h.clerk != nil {
+		if err := h.clerk.UpdateOrgLicenseKey(orgID, newKey); err != nil {
+			h.log.Warn("regenerate: clerk sync failed", "error", err, "org_id", orgID)
+		}
+	}
+
+	h.log.Info("license regenerated",
+		"org_id", orgID,
+		"old_key_prefix", safePrefix(oldKey),
+		"new_key_prefix", safePrefix(newKey),
+		"actor_ip", r.RemoteAddr,
+	)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"key":            newKey,
+		"tier":           string(jwtTier),
+		"jwt_expires_at": jwtExp.Unix(),
+	})
+}
+
+// generateRandomKey returns prefix + 40 hex chars (20 random bytes).
+func generateRandomKey(prefix string) (string, error) {
+	b := make([]byte, 20)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return prefix + hex.EncodeToString(b), nil
+}
+
+func isKnownTier(t license.Tier) bool {
+	switch t {
+	case license.TierBasic, license.TierCredits, license.TierEnterprise:
+		return true
+	}
+	return false
+}
+
 // safePrefix returns the first 8 chars of a key for logging (avoids leaking full key).
 func safePrefix(key string) string {
+	key = strings.TrimSpace(key)
 	if len(key) <= 8 {
 		return "***"
 	}

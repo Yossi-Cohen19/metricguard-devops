@@ -69,3 +69,26 @@ func (n *Notifier) NotifyCritical(finding CriticalFinding) {
 		}
 	}
 }
+
+// NotifyCriticalSlackOnly fires only the Slack channel alert. The SARIF
+// handler uses this when it wants to drive Jira creation itself (so it can
+// dedupe by fingerprint and persist the returned issue key).
+func (n *Notifier) NotifyCriticalSlackOnly(finding CriticalFinding) {
+	if !n.slack.Enabled() {
+		return
+	}
+	if err := n.slack.SendCardinalityAlert(finding); err != nil {
+		n.log.Error("failed to send Slack alert", "error", err, "rule", finding.RuleID)
+	}
+}
+
+// CreateJiraIssue is the Jira-only counterpart of NotifyCriticalSlackOnly. It
+// returns the created issue key so callers (e.g. the SARIF handler) can
+// persist it for fingerprint-based dedup. Returns "" with a nil error when
+// Jira is not configured.
+func (n *Notifier) CreateJiraIssue(finding CriticalFinding) (string, error) {
+	if !n.jira.Enabled() {
+		return "", nil
+	}
+	return n.jira.CreateIssue(finding)
+}

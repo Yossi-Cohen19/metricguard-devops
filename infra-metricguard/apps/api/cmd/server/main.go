@@ -19,6 +19,7 @@ import (
 	"github.com/metricguard/api/internal/config"
 	"github.com/metricguard/api/internal/handler"
 	"github.com/metricguard/api/internal/integration"
+	"github.com/metricguard/api/internal/license"
 	"github.com/metricguard/api/internal/middleware"
 )
 
@@ -29,6 +30,11 @@ func main() {
 	cfg, err := config.Load()
 	if err != nil {
 		log.Error("failed to load config", "error", err)
+		os.Exit(1)
+	}
+
+	if err := cfg.Validate(log); err != nil {
+		log.Error("config validation failed — refusing to start", "error", err)
 		os.Exit(1)
 	}
 
@@ -76,14 +82,32 @@ func main() {
 	notifier := integration.NewNotifier(jiraClient, slackClient, log)
 	founderAlerts := integration.NewFounderAlerts(cfg.FounderSlackWebhook, log)
 
+	// License signer — Ed25519 PEM from env, or an ephemeral dev keypair
+	// (with the matching public key logged so the CLI can verify locally).
+	var signer *license.Signer
+	if cfg.JWTPrivateKeyPEM != "" {
+		signer, err = license.LoadSignerFromPEM([]byte(cfg.JWTPrivateKeyPEM))
+		if err != nil {
+			log.Error("failed to load JWT signer from MG_JWT_PRIVATE_KEY_PEM", "error", err)
+			os.Exit(1)
+		}
+		log.Info("JWT signer loaded from MG_JWT_PRIVATE_KEY_PEM")
+	} else {
+		signer, err = license.GenerateDevSigner(log)
+		if err != nil {
+			log.Error("failed to generate dev JWT keypair", "error", err)
+			os.Exit(1)
+		}
+	}
+
 	// Handlers
 	healthH := handler.NewHealthHandler(pool)
-	licenseH := handler.NewLicenseHandler(pool, log)
+	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient)
 	sarifH := handler.NewSARIFHandler(pool, log, notifier)
-	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts)
+	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer)
 	creditsH := handler.NewCreditsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
-	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts)
+	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts, signer)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
 	baselineH := handler.NewBaselineHandler(pool, log)
 	policyH := handler.NewPolicyHandler(pool, log)
@@ -125,8 +149,10 @@ func main() {
 
 	// API v1
 	r.Route("/api/v1", func(r chi.Router) {
-		// Public: license validation
+		// Public: license validation + JWT refresh (CLI uses these — no
+		// org-context middleware because the request itself carries the key).
 		r.Post("/license/validate", licenseH.Validate)
+		r.Post("/license/refresh", licenseH.Refresh)
 
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
@@ -139,8 +165,10 @@ func main() {
 			r.Use(middleware.LicenseAuth(pool, log))
 			r.Use(middleware.ProGuard(pool, log))
 
-			// PRO only: SARIF upload (dashboard analytics require PRO license)
-			r.With(middleware.RequirePro).Post("/sarif/upload", sarifH.Upload)
+			// SARIF upload — Pro/Enterprise pass through, credits-tier
+			// reserves a credit which the handler then completes on success
+			// or releases on failure.
+			r.With(middleware.RequireCreditOrPro(pool, log)).Post("/sarif/upload", sarifH.Upload)
 
 			// Free + PRO: billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
@@ -151,6 +179,10 @@ func main() {
 			r.Get("/credits/balance", creditsH.Balance)
 			r.Post("/credits/reserve", creditsH.Reserve)
 			r.Post("/credits/complete", creditsH.Complete)
+
+			// License rotation — requires the current valid key, so it
+			// lives under the authenticated group.
+			r.Post("/license/regenerate", licenseH.Regenerate)
 
 			// Free + PRO: basic findings access
 			r.Get("/findings", findingsH.List)
@@ -168,6 +200,7 @@ func main() {
 
 			// Policies
 			r.Get("/policies/results", policyH.Results)
+			r.Post("/policies/results", policyH.Upload)
 
 			// Integration config (admin toggles)
 			r.Get("/integrations", integrationsH.List)

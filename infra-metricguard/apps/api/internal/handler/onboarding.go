@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/integration"
+	"github.com/metricguard/api/internal/license"
 )
 
 // OnboardingHandler manages first-login provisioning.
@@ -20,11 +21,12 @@ type OnboardingHandler struct {
 	log     *slog.Logger
 	clerk   *integration.ClerkClient
 	founder *integration.FounderAlerts
+	signer  *license.Signer
 }
 
 // NewOnboardingHandler creates a new OnboardingHandler.
-func NewOnboardingHandler(db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts) *OnboardingHandler {
-	return &OnboardingHandler{db: db, log: log, clerk: clerk, founder: founder}
+func NewOnboardingHandler(db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts, signer *license.Signer) *OnboardingHandler {
+	return &OnboardingHandler{db: db, log: log, clerk: clerk, founder: founder, signer: signer}
 }
 
 // ProvisionOrg creates a free-tier license for a new organization.
@@ -112,19 +114,30 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// Generate a unique license key
-	licenseKey, err := generateLicenseKey("mg_free_")
+	// New v1.1+ signups land on the credits tier with 0 credits and an
+	// `mg_basic_*` API key. The CLI refuses to scan until the user buys
+	// credits or upgrades to Enterprise — there is no free scanning.
+	licenseKey, err := generateLicenseKey("mg_basic_")
 	if err != nil {
 		h.log.Error("failed to generate license key", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
 		return
 	}
 
-	// Create free-tier license (expires in 1 year, renewed on login)
+	// Sign a 30-day JWT for the credits tier so the CLI can validate offline
+	// once the user has bought credits (the CLI still calls /credits/reserve
+	// per scan; the JWT only proves entitlement and tier).
+	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierCredits, 30*24*time.Hour)
+	if err != nil {
+		h.log.Error("failed to sign credits JWT", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "license signing failed"})
+		return
+	}
+
 	_, err = h.db.Exec(ctx,
-		`INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count)
-		 VALUES ($1, $2, 'free', $3, true, 10, 0)`,
-		licenseKey, orgID, time.Now().AddDate(1, 0, 0),
+		`INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count, credits, jwt_token, jwt_expires_at)
+		 VALUES ($1, $2, 'credits', $3, true, 0, 0, 0, $4, $5)`,
+		licenseKey, orgID, time.Now().AddDate(1, 0, 0), jwt, jwtExp,
 	)
 	if err != nil {
 		h.log.Error("failed to provision org", "error", err, "org_id", orgID)
@@ -137,15 +150,15 @@ func (h *OnboardingHandler) ProvisionOrg(w http.ResponseWriter, r *http.Request)
 		h.log.Warn("failed to write license key to Clerk metadata (DB is source of truth)", "error", err, "org_id", orgID)
 	}
 
-	h.log.Info("org provisioned with free tier", "org_id", orgID)
+	h.log.Info("org provisioned on credits tier", "org_id", orgID)
 
 	go h.founder.NotifyNewOrg(orgID)
 
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"status":      "provisioned",
 		"license_key": licenseKey,
-		"tier":        "free",
-		"scan_limit":  10,
+		"tier":        "credits",
+		"credits":     0,
 	})
 }
 

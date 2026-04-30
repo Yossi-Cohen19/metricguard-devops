@@ -21,3 +21,12 @@ type PolicyViolation struct {
 	Threshold  string `json:"threshold,omitempty"`
 	Actual     string `json:"actual,omitempty"`
 }
+
+// PolicyUploadRequest is the payload from the CLI after evaluating
+// metricguard-policy.yml against a scan.
+type PolicyUploadRequest struct {
+	ReportID   string            `json:"report_id"`              // SARIF report ID returned from /sarif/upload
+	PolicyHash string            `json:"policy_hash,omitempty"`  // SHA256 of policy YAML
+	Passed     bool              `json:"passed"`
+	Violations []PolicyViolation `json:"violations"`
+}

@@ -2,8 +2,10 @@ package config
 
 import (
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
+	"strings"
 )
 
 // Config holds all application configuration, sourced from environment variables.
@@ -38,6 +40,11 @@ type Config struct {
 
 	// Clerk
 	ClerkSecretKey string
+
+	// JWT signing — Ed25519 PEM-encoded PKCS#8 private key.
+	// Set via MG_JWT_PRIVATE_KEY_PEM. If empty, the server generates an
+	// ephemeral dev keypair at startup and logs the matching public key.
+	JWTPrivateKeyPEM string
 
 	// App
 	FrontendURL          string
@@ -75,6 +82,8 @@ func Load() (*Config, error) {
 
 		ClerkSecretKey: os.Getenv("CLERK_SECRET_KEY"),
 
+		JWTPrivateKeyPEM: os.Getenv("MG_JWT_PRIVATE_KEY_PEM"),
+
 		FrontendURL: envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
 		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
 		FounderSlackWebhook: os.Getenv("FOUNDER_SLACK_WEBHOOK_URL"),
@@ -103,6 +112,62 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// Validate checks required configuration invariants. Returns an error if the
+// process should refuse to start. Non-fatal misconfigurations are logged as
+// warnings.
+//
+// Stripe is treated as "configured" if STRIPE_SECRET_KEY OR STRIPE_WEBHOOK_SECRET
+// is set. If either is set, ALL Stripe price IDs and the webhook secret must be
+// present — partial configuration is the bug we are guarding against.
+func (c *Config) Validate(log *slog.Logger) error {
+	var errs []string
+
+	if u, err := url.Parse(c.FrontendURL); err != nil || u.Scheme == "" || u.Host == "" {
+		errs = append(errs, fmt.Sprintf("FRONTEND_URL invalid (got %q)", c.FrontendURL))
+	}
+
+	stripeConfigured := c.StripeSecretKey != "" || c.StripeWebhookSecret != ""
+	if stripeConfigured {
+		if c.StripeSecretKey == "" {
+			errs = append(errs, "STRIPE_SECRET_KEY required when Stripe is configured")
+		}
+		if c.StripeWebhookSecret == "" {
+			errs = append(errs, "STRIPE_WEBHOOK_SECRET required when Stripe is configured")
+		}
+		if c.StripePriceID == "" {
+			errs = append(errs, "STRIPE_PRO_PRICE_ID (Enterprise $800/mo subscription) required when Stripe is configured")
+		}
+		for _, b := range ValidCreditBundles {
+			if c.CreditBundlePriceID(b) == "" {
+				errs = append(errs, fmt.Sprintf("STRIPE_CREDIT_PRICE_%d required when Stripe is configured (credit bundle pricing breaks at runtime otherwise)", b))
+			}
+		}
+	} else {
+		log.Warn("Stripe not configured — /billing/* endpoints will fail; this is OK for local dev only")
+	}
+
+	if c.ClerkSecretKey == "" {
+		log.Warn("CLERK_SECRET_KEY not configured — org provisioning + license metadata sync disabled")
+	}
+	if c.SlackWebhook == "" {
+		log.Warn("SLACK_WEBHOOK_URL not configured — Slack alerts disabled")
+	}
+	if c.JiraBaseURL == "" || c.JiraToken == "" {
+		log.Warn("JIRA_* not configured — Jira auto-create disabled")
+	}
+	if c.AdminUserID == "" {
+		log.Warn("ADMIN_USER_ID not configured — /api/v1/admin/* will return 403")
+	}
+	if c.FounderSlackWebhook == "" {
+		log.Warn("FOUNDER_SLACK_WEBHOOK_URL not configured — founder alerts on signup/upgrade disabled")
+	}
+
+	if len(errs) > 0 {
+		return fmt.Errorf("config validation failed:\n  - %s", strings.Join(errs, "\n  - "))
+	}
+	return nil
 }
 
 // CreditBundlePriceID returns the Stripe price ID for a bundle size.

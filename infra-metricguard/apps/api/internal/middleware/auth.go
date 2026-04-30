@@ -25,13 +25,13 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			defer cancel()
 
 			var orgID string
-			var active bool
+			var active, legacyKey bool
 			var expiresAt time.Time
 
 			err := db.QueryRow(ctx,
-				`SELECT org_id, active, expires_at FROM licenses WHERE key = $1`,
+				`SELECT org_id, active, expires_at, legacy_key FROM licenses WHERE key = $1`,
 				key,
-			).Scan(&orgID, &active, &expiresAt)
+			).Scan(&orgID, &active, &expiresAt, &legacyKey)
 
 			if err != nil {
 				log.Info("auth: license not found", "key_prefix", SafePrefix(key))
@@ -42,6 +42,14 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			if !active || time.Now().After(expiresAt) {
 				http.Error(w, `{"error":"license expired or inactive"}`, http.StatusForbidden)
 				return
+			}
+
+			// Surface a deprecation header on every authenticated response
+			// from a legacy mg_pro_* key. The CLI prints it as a warning;
+			// the dashboard surfaces a yellow banner asking the user to
+			// regenerate their key.
+			if legacyKey {
+				w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at dashboard.metricguard.io/settings (90-day grace period).")
 			}
 
 			// Inject org_id into request context for downstream handlers

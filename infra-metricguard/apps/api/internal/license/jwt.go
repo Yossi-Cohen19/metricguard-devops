@@ -1,0 +1,223 @@
+// Package license signs license JWTs with Ed25519. The CLI binary embeds the
+// matching public key and verifies tokens offline.
+//
+// Token shape (JSON Web Token, EdDSA):
+//
+//	header  : {"alg":"EdDSA","typ":"JWT"}
+//	payload : {sub, tier, iat, exp, max_files_per_scan, features, jti}
+//	sig     : base64url(ed25519.Sign(privkey, header + "." + payload))
+//
+// `tier` is one of: "credits", "basic", "enterprise".
+// `features` is a flat map of engine flags consumed by metricguard/core/license.py.
+package license
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// TokenType distinguishes a long-lived license token from a short-lived
+// "deep scan" golden token (24h, used to override engine gating from the
+// dashboard for ad-hoc evaluations).
+type TokenType string
+
+const (
+	TypeLicense  TokenType = "license"
+	TypeDeepScan TokenType = "deep_scan"
+)
+
+// Tier is the billing tier embedded in license JWTs.
+type Tier string
+
+const (
+	TierCredits    Tier = "credits"
+	TierBasic      Tier = "basic"
+	TierEnterprise Tier = "enterprise"
+)
+
+// Default file caps.
+const (
+	defaultBasicMaxFiles      = 1<<31 - 1 // unlimited under v1.1+ product policy
+	defaultEnterpriseMaxFiles = 1<<31 - 1
+)
+
+// Signer signs JWTs with an Ed25519 private key.
+type Signer struct {
+	priv      ed25519.PrivateKey
+	publicB64 string // base64-encoded public key for inclusion in JWT header (kid-equivalent)
+}
+
+// LoadSignerFromPEM constructs a Signer from a PEM-encoded PKCS#8 Ed25519
+// private key. The PEM is expected to contain a single block of type
+// "PRIVATE KEY".
+func LoadSignerFromPEM(pemBytes []byte) (*Signer, error) {
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		return nil, errors.New("license/jwt: failed to PEM-decode private key (no PEM block found)")
+	}
+	if block.Type != "PRIVATE KEY" {
+		return nil, fmt.Errorf("license/jwt: expected PEM type 'PRIVATE KEY', got %q", block.Type)
+	}
+
+	keyAny, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("license/jwt: parsing PKCS#8 private key: %w", err)
+	}
+	priv, ok := keyAny.(ed25519.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("license/jwt: expected Ed25519 private key, got %T", keyAny)
+	}
+	pub := priv.Public().(ed25519.PublicKey)
+	return &Signer{priv: priv, publicB64: base64.StdEncoding.EncodeToString(pub)}, nil
+}
+
+// GenerateDevSigner produces an ephemeral Ed25519 signer for local development.
+// The resulting public key is logged so a developer can paste it into the
+// CLI's MG_JWT_PUBLIC_KEY_PEM env var to verify tokens.
+func GenerateDevSigner(log *slog.Logger) (*Signer, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("license/jwt: generate dev keypair: %w", err)
+	}
+	pubPEM := pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: mustMarshalPKIX(pub),
+	})
+	log.Warn("license/jwt: NO MG_JWT_PRIVATE_KEY_PEM configured — generated ephemeral dev keypair (tokens will not survive restart)",
+		"public_key_pem", string(pubPEM))
+	return &Signer{priv: priv, publicB64: base64.StdEncoding.EncodeToString(pub)}, nil
+}
+
+// PublicKeyBase64 returns the standard-base64 encoded raw 32-byte Ed25519
+// public key. Useful for surfacing in /api/v1/license/pubkey endpoints.
+func (s *Signer) PublicKeyBase64() string { return s.publicB64 }
+
+// PublicKeyPEM returns the PEM-encoded public key (PKIX SubjectPublicKeyInfo).
+func (s *Signer) PublicKeyPEM() string {
+	pub := s.priv.Public().(ed25519.PublicKey)
+	return string(pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: mustMarshalPKIX(pub),
+	}))
+}
+
+// Claims is the JWT payload shape. Field names match the keys consumed by
+// metricguard/core/license.py — do not rename without updating the CLI.
+type Claims struct {
+	Subject         string         `json:"sub"`
+	Tier            Tier           `json:"tier"`
+	Type            TokenType      `json:"type,omitempty"`
+	IssuedAt        int64          `json:"iat"`
+	ExpiresAt       int64          `json:"exp"`
+	MaxFilesPerScan int            `json:"max_files_per_scan"`
+	Features        map[string]any `json:"features"`
+	JTI             string         `json:"jti"`
+}
+
+// SignLicenseJWT signs a long-lived license token for an org. Use a 30-day
+// `validFor` for credits/basic and 30-day for enterprise too — the CLI
+// refreshes opportunistically and falls back to a 7-day grace.
+func (s *Signer) SignLicenseJWT(orgID string, tier Tier, validFor time.Duration) (string, time.Time, error) {
+	now := time.Now().UTC()
+	exp := now.Add(validFor)
+	maxFiles := defaultBasicMaxFiles
+	if tier == TierEnterprise {
+		maxFiles = defaultEnterpriseMaxFiles
+	}
+	claims := Claims{
+		Subject:         orgID,
+		Tier:            tier,
+		Type:            TypeLicense,
+		IssuedAt:        now.Unix(),
+		ExpiresAt:       exp.Unix(),
+		MaxFilesPerScan: maxFiles,
+		Features:        featuresForTier(tier),
+		JTI:             uuid.NewString(),
+	}
+	tok, err := s.sign(claims)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return tok, exp, nil
+}
+
+// SignDeepScanToken signs a 24h golden token usable by Basic/Credits tiers
+// to unlock all engines for a single scan run.
+func (s *Signer) SignDeepScanToken(orgID string, validFor time.Duration) (string, time.Time, error) {
+	if validFor <= 0 {
+		validFor = 24 * time.Hour
+	}
+	now := time.Now().UTC()
+	exp := now.Add(validFor)
+	claims := Claims{
+		Subject:   orgID,
+		Tier:      TierEnterprise, // deep-scan grants enterprise-equivalent engines
+		Type:      TypeDeepScan,
+		IssuedAt:  now.Unix(),
+		ExpiresAt: exp.Unix(),
+		Features:  featuresForTier(TierEnterprise),
+		JTI:       uuid.NewString(),
+	}
+	tok, err := s.sign(claims)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	return tok, exp, nil
+}
+
+func (s *Signer) sign(claims Claims) (string, error) {
+	header := map[string]string{"alg": "EdDSA", "typ": "JWT"}
+	hb, err := json.Marshal(header)
+	if err != nil {
+		return "", err
+	}
+	pb, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	signingInput := b64url(hb) + "." + b64url(pb)
+	sig := ed25519.Sign(s.priv, []byte(signingInput))
+	return signingInput + "." + b64url(sig), nil
+}
+
+func featuresForTier(tier Tier) map[string]any {
+	// Per v1.1+ product policy, every paying tier gets the full engine set.
+	// Tier differences are billing-only (credits/basic pay per scan, enterprise
+	// is unlimited and adds CI integrations).
+	return map[string]any{
+		"semgrep":            true,
+		"dfa":                true,
+		"python_ssa":         true,
+		"go_ssa":             true,
+		"ts_ssa":             true,
+		"cs_ssa":             true,
+		"java_ssa":           true,
+		"signal_quality":     true,
+		"cloud_sdk_scanners": tier == TierEnterprise,
+		"upload":             tier == TierEnterprise,
+	}
+}
+
+func b64url(b []byte) string {
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func mustMarshalPKIX(pub ed25519.PublicKey) []byte {
+	b, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		// Marshal of an Ed25519 public key cannot fail; the only error
+		// path inside x509 is for unsupported types.
+		panic(fmt.Errorf("license/jwt: marshal public key: %w", err))
+	}
+	return b
+}

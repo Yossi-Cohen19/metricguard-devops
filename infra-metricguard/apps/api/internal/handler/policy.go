@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -73,4 +74,70 @@ func (h *PolicyHandler) Results(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, results)
+}
+
+// Upload stores a policy evaluation result, attached to a previously uploaded
+// SARIF report. The CLI calls this after `--policy` evaluation.
+// POST /api/v1/policies/results
+func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	var req model.PolicyUploadRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		return
+	}
+	if req.ReportID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "report_id required (upload SARIF first)"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var reportOrg string
+	err := h.db.QueryRow(ctx,
+		`SELECT org_id FROM sarif_reports WHERE id = $1`, req.ReportID,
+	).Scan(&reportOrg)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "report not found"})
+		return
+	}
+	if reportOrg != orgID {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "report belongs to a different org"})
+		return
+	}
+
+	violationsJSON, err := json.Marshal(req.Violations)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid violations payload"})
+		return
+	}
+
+	var id string
+	err = h.db.QueryRow(ctx, `
+		INSERT INTO policy_results (report_id, org_id, policy_hash, passed, violations)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id`,
+		req.ReportID, orgID, req.PolicyHash, req.Passed, violationsJSON,
+	).Scan(&id)
+	if err != nil {
+		h.log.Error("failed to store policy result", "error", err, "report_id", req.ReportID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to store policy result"})
+		return
+	}
+
+	h.log.Info("policy result stored",
+		"id", id, "org_id", orgID, "report_id", req.ReportID,
+		"passed", req.Passed, "violations", len(req.Violations))
+
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"id":         id,
+		"passed":     req.Passed,
+		"violations": len(req.Violations),
+	})
 }

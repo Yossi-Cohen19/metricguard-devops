@@ -71,6 +71,121 @@ func RequirePro(next http.Handler) http.Handler {
 	})
 }
 
+// RequireCreditOrPro gates the SARIF upload endpoint under the v1.1+ billing
+// model:
+//
+//   - pro / enterprise — pass through, no per-scan deduction.
+//   - credits          — atomically reserve 1 credit; reservation_id is put
+//                        into the request context so the handler can complete
+//                        it on success or release it on failure.
+//                        If the CLI already reserved (X-MG-Reservation-Id
+//                        header), the existing reservation is reused.
+//   - free / unknown   — 402 with `{error:"no_credits", upgrade_url}`.
+//
+// On insufficient credits the response body is `{error:"no_credits", ...}` so
+// the CLI can surface a "💳 Out of credits" message verbatim.
+func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			tier, _ := r.Context().Value(tierKey).(string)
+			if tier == "pro" || tier == "enterprise" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if tier != "credits" {
+				writeNoCredits(w, "free tier cannot upload — buy credits or upgrade to Enterprise")
+				return
+			}
+
+			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
+			if orgID == "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"org context required"}`))
+				return
+			}
+
+			// Re-use a CLI-driven reservation if one was passed in.
+			if existing := r.Header.Get("X-MG-Reservation-Id"); existing != "" {
+				ctx := context.WithValue(r.Context(), handler.ReservationIDKey(), existing)
+				next.ServeHTTP(w, r.WithContext(ctx))
+				return
+			}
+
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+
+			tx, err := db.Begin(ctx)
+			if err != nil {
+				log.Error("RequireCreditOrPro: begin tx", "error", err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				return
+			}
+			defer tx.Rollback(ctx)
+
+			var credits, reserved int
+			if err := tx.QueryRow(ctx,
+				`SELECT credits, reserved_credits FROM licenses
+				 WHERE org_id = $1 AND active = true FOR UPDATE`,
+				orgID,
+			).Scan(&credits, &reserved); err != nil {
+				log.Error("RequireCreditOrPro: row lock", "error", err, "org_id", orgID)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				return
+			}
+
+			if credits-reserved < 1 {
+				writeNoCredits(w, "out of credits — buy more at /credits or upgrade to Enterprise")
+				return
+			}
+
+			if _, err := tx.Exec(ctx,
+				`UPDATE licenses SET reserved_credits = reserved_credits + 1 WHERE org_id = $1`,
+				orgID,
+			); err != nil {
+				log.Error("RequireCreditOrPro: increment reserved", "error", err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				return
+			}
+
+			var reservationID string
+			if err := tx.QueryRow(ctx,
+				`INSERT INTO scan_reservations (org_id) VALUES ($1) RETURNING id`,
+				orgID,
+			).Scan(&reservationID); err != nil {
+				log.Error("RequireCreditOrPro: create reservation", "error", err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				return
+			}
+
+			if err := tx.Commit(ctx); err != nil {
+				log.Error("RequireCreditOrPro: commit", "error", err)
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				return
+			}
+
+			ctxNext := context.WithValue(r.Context(), handler.ReservationIDKey(), reservationID)
+			next.ServeHTTP(w, r.WithContext(ctxNext))
+		})
+	}
+}
+
+func writeNoCredits(w http.ResponseWriter, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusPaymentRequired)
+	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://dashboard.metricguard.io/credits"}`))
+}
+
 // CheckScanLimit rejects SARIF uploads if the org has exceeded their scan limit.
 func CheckScanLimit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
