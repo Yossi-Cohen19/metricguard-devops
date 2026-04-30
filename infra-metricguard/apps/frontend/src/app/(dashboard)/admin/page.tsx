@@ -1,14 +1,17 @@
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   Building2,
   CheckCircle2,
   Crown,
   DollarSign,
   Gift,
+  ShieldAlert,
   TrendingUp,
   UserPlus,
   Users,
@@ -17,7 +20,16 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
-import { fetchAdminMetrics, type AdminMetrics } from "@/lib/api";
+import {
+  fetchAdminMetrics,
+  fetchAdminRecentOrgs,
+  fetchAdminScanErrors,
+  fetchAdminStripeDrift,
+  type AdminMetrics,
+  type AdminRecentOrg,
+  type AdminScanError,
+  type AdminStripeDrift,
+} from "@/lib/api";
 
 const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
 
@@ -44,12 +56,14 @@ export default async function AdminPage() {
     notFound();
   }
 
-  let metrics: AdminMetrics | null = null;
-  try {
-    metrics = await fetchAdminMetrics(userId);
-  } catch {
-    // API unreachable — render zeros
-  }
+  // Fetch all five admin endpoints in parallel; any individual failure falls
+  // back to a sensible empty value so the rest of the page still renders.
+  const [metrics, recentOrgs, scanErrors, drift] = await Promise.all([
+    fetchAdminMetrics(userId).catch(() => null as AdminMetrics | null),
+    fetchAdminRecentOrgs(userId, 10).catch(() => [] as AdminRecentOrg[]),
+    fetchAdminScanErrors(userId, 20).catch(() => [] as AdminScanError[]),
+    fetchAdminStripeDrift(userId).catch(() => null as AdminStripeDrift | null),
+  ]);
 
   const m: AdminMetrics =
     metrics ?? {
@@ -303,7 +317,140 @@ export default async function AdminPage() {
         </CardContent>
       </Card>
 
-      {/* Top 5 orgs */}
+      {/* Stripe drift indicator */}
+      {drift && drift.stripe_reachable && (
+        <Card className={drift.in_sync ? "border-success/30" : "border-warning/40"}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <ShieldAlert
+                aria-hidden="true"
+                className={`h-4 w-4 ${drift.in_sync ? "text-success" : "text-warning"}`}
+              />
+              Stripe ↔ DB drift
+              {drift.in_sync ? (
+                <Badge variant="success" className="ml-2">In sync</Badge>
+              ) : (
+                <Badge variant="destructive" className="ml-2">
+                  {drift.drift !== undefined && drift.drift > 0 ? "+" : ""}
+                  {drift.drift} drift
+                </Badge>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 gap-4 text-sm">
+              <div>
+                <p className="text-muted-foreground text-xs uppercase tracking-wider">Stripe active subs</p>
+                <p className="text-2xl font-bold tabular-nums">{drift.stripe_active_subscriptions}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground text-xs uppercase tracking-wider">DB active enterprise</p>
+                <p className="text-2xl font-bold tabular-nums">{drift.db_active_enterprise}</p>
+              </div>
+            </div>
+            {!drift.in_sync && (
+              <p className="mt-3 text-xs text-warning">
+                Webhook may have missed a delivery. Replay recent Stripe events from the dashboard if drift persists.
+              </p>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Recent signups + scan errors (side-by-side) */}
+      <div className="grid gap-6 lg:grid-cols-2">
+        {/* Recent signups */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <UserPlus aria-hidden="true" className="h-4 w-4 text-success" />
+              Latest Signups
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {recentOrgs.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">
+                No organisations yet.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {recentOrgs.map((o) => (
+                  <li key={o.org_id}>
+                    <Link
+                      href={`/admin/orgs/${o.org_id}`}
+                      className="flex items-center justify-between rounded-md border border-border px-3 py-2 hover:bg-muted/50 transition-colors group"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">{o.org_name}</p>
+                        <p className="text-xs text-muted-foreground font-mono truncate">{o.org_id}</p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge
+                          variant="outline"
+                          className={tierColors[o.tier] || tierColors.free}
+                        >
+                          {o.tier}
+                        </Badge>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {new Date(o.created_at).toLocaleDateString()}
+                        </span>
+                        <ArrowRight aria-hidden="true" className="h-3.5 w-3.5 text-muted-foreground group-hover:text-foreground" />
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Recent scan errors */}
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <AlertTriangle
+                aria-hidden="true"
+                className={`h-4 w-4 ${scanErrors.length > 0 ? "text-warning" : "text-muted-foreground"}`}
+              />
+              Recent Scan Failures
+              {scanErrors.length > 0 && (
+                <Badge variant="outline" className="ml-2">
+                  {scanErrors.length}
+                </Badge>
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {scanErrors.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">
+                No failures recorded. 🎉
+              </p>
+            ) : (
+              <ul className="space-y-2 max-h-96 overflow-y-auto">
+                {scanErrors.map((e) => (
+                  <li
+                    key={e.id}
+                    className="rounded-md border border-warning/20 bg-warning/5 px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <code className="text-xs font-mono">{e.error_type}</code>
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {new Date(e.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-1 truncate">
+                      {e.repository || "(no repo)"} · {e.org_id.slice(0, 14)}…
+                    </p>
+                    <p className="text-xs mt-1 line-clamp-2">{e.error_message}</p>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Top 5 orgs (now clickable → drill-down) */}
       <Card>
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
@@ -319,9 +466,10 @@ export default async function AdminPage() {
           ) : (
             <div className="space-y-3">
               {m.top_orgs.map((org, i) => (
-                <div
+                <Link
                   key={org.org_id}
-                  className="flex items-center justify-between rounded-lg border border-border p-4"
+                  href={`/admin/orgs/${org.org_id}`}
+                  className="flex items-center justify-between rounded-lg border border-border p-4 hover:bg-muted/50 transition-colors group"
                 >
                   <div className="flex items-center gap-4">
                     <span className="text-lg font-bold text-muted-foreground w-6">
@@ -337,13 +485,16 @@ export default async function AdminPage() {
                       </Badge>
                     </div>
                   </div>
-                  <div className="text-right">
-                    <p className="text-sm font-semibold">{org.scan_count} scans</p>
-                    <p className="text-xs text-muted-foreground">
-                      ${org.total_cost.toLocaleString()}/mo waste detected
-                    </p>
+                  <div className="text-right flex items-center gap-3">
+                    <div>
+                      <p className="text-sm font-semibold">{org.scan_count} scans</p>
+                      <p className="text-xs text-muted-foreground">
+                        ${org.total_cost.toLocaleString()}/mo waste detected
+                      </p>
+                    </div>
+                    <ArrowRight aria-hidden="true" className="h-4 w-4 text-muted-foreground group-hover:text-foreground" />
                   </div>
-                </div>
+                </Link>
               ))}
             </div>
           )}

@@ -376,6 +376,91 @@ export async function fetchAdminMetrics(userId: string): Promise<AdminMetrics> {
   return res.json();
 }
 
+// --- Admin: deeper views ---
+
+export interface AdminRecentOrg {
+  org_id: string;
+  org_name: string;
+  tier: string;
+  credits: number;
+  created_at: string;
+}
+
+export interface AdminScanError {
+  id: string;
+  org_id: string;
+  repository: string;
+  error_type: string;
+  error_message: string;
+  created_at: string;
+}
+
+export interface AdminStripeDrift {
+  db_active_enterprise: number;
+  stripe_active_subscriptions: number;
+  stripe_reachable: boolean;
+  drift?: number;
+  in_sync?: boolean;
+}
+
+export interface AdminOrgDetail {
+  license: {
+    org_id: string;
+    org_name: string;
+    tier: string;
+    key_masked: string;
+    credits: number;
+    reserved_credits: number;
+    active: boolean;
+    legacy_key: boolean;
+    payment_status: string;
+    scan_count: number;
+    expires_at: string;
+    created_at: string;
+    jwt_expires_at?: string | null;
+  };
+  recent_scans: Array<{
+    id: string;
+    repository: string;
+    branch: string;
+    commit_sha: string;
+    created_at: string;
+  }>;
+  findings_by_severity: Record<string, number>;
+  credit_purchases: Array<{
+    credits: number;
+    amount_usd: number;
+    stripe_checkout_session: string;
+    created_at: string;
+  }>;
+  coupon_redemptions: Array<{
+    code: string;
+    credits: number;
+    redeemed_at: string;
+  }>;
+}
+
+async function adminGet<T>(path: string, userId: string): Promise<T> {
+  const res = await fetch(`${API_URL}${path}`, {
+    headers: { "Content-Type": "application/json", "X-Admin-User-ID": userId },
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error(`Admin API error: ${res.status}`);
+  return res.json() as Promise<T>;
+}
+
+export const fetchAdminRecentOrgs = (userId: string, limit = 10) =>
+  adminGet<AdminRecentOrg[]>(`/api/v1/admin/recent-orgs?limit=${limit}`, userId);
+
+export const fetchAdminScanErrors = (userId: string, limit = 20) =>
+  adminGet<AdminScanError[]>(`/api/v1/admin/scan-errors?limit=${limit}`, userId);
+
+export const fetchAdminStripeDrift = (userId: string) =>
+  adminGet<AdminStripeDrift>(`/api/v1/admin/stripe-drift`, userId);
+
+export const fetchAdminOrgDetail = (userId: string, orgId: string) =>
+  adminGet<AdminOrgDetail>(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}`, userId);
+
 // --- Legacy ---
 
 export async function fetchFindings(licenseKey: string): Promise<SARIFSummary[]> {

@@ -1,0 +1,351 @@
+export const dynamic = "force-dynamic";
+
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  Crown,
+  DollarSign,
+  ExternalLink,
+  FileText,
+  Gift,
+  GitCommit,
+  Key,
+  Zap,
+} from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { fetchAdminOrgDetail, type AdminOrgDetail } from "@/lib/api";
+
+const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
+
+async function getClerkUserId(): Promise<string | null> {
+  const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  if (!clerkKey || !clerkKey.startsWith("pk_")) {
+    return ADMIN_USER_ID === "dev" ? "dev" : null;
+  }
+  const { auth } = await import("@clerk/nextjs/server");
+  const session = await auth();
+  return session.userId ?? null;
+}
+
+const tierColors: Record<string, string> = {
+  pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
+  enterprise: "bg-severity-medium/20 text-severity-medium border-severity-medium/30",
+  credits: "bg-primary/20 text-primary border-primary/30",
+  basic: "bg-primary/20 text-primary border-primary/30",
+  free: "bg-muted/50 text-muted-foreground border-border",
+};
+
+const severityColors: Record<string, string> = {
+  critical: "text-severity-critical",
+  high: "text-severity-high",
+  medium: "text-severity-medium",
+  low: "text-severity-low",
+  info: "text-muted-foreground",
+};
+
+interface PageProps {
+  params: Promise<{ orgId: string }>;
+}
+
+export default async function OrgDetailPage({ params }: PageProps) {
+  const userId = await getClerkUserId();
+  if (!userId || !ADMIN_USER_ID || userId !== ADMIN_USER_ID) {
+    notFound();
+  }
+
+  const { orgId } = await params;
+
+  let detail: AdminOrgDetail | null = null;
+  try {
+    detail = await fetchAdminOrgDetail(userId, orgId);
+  } catch {
+    // fall through to notFound below
+  }
+
+  if (!detail) notFound();
+
+  const { license: lic, recent_scans, findings_by_severity, credit_purchases, coupon_redemptions } = detail;
+  const totalFindings = Object.values(findings_by_severity).reduce((s, n) => s + n, 0);
+  const totalSpent = credit_purchases.reduce((s, p) => s + p.amount_usd, 0);
+  const apiBase = process.env.NEXT_PUBLIC_API_URL || "https://api.metricguard.io";
+
+  return (
+    <div className="space-y-6">
+      {/* Back link */}
+      <Link
+        href="/admin"
+        className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
+      >
+        <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
+        Back to admin
+      </Link>
+
+      {/* Header */}
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">{lic.org_name}</h1>
+          <p className="text-sm text-muted-foreground font-mono">{lic.org_id}</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline" className={tierColors[lic.tier] || tierColors.free}>
+            {lic.tier.toUpperCase()}
+          </Badge>
+          {lic.legacy_key && <Badge variant="outline">Legacy key</Badge>}
+          {lic.payment_status === "past_due" && (
+            <Badge variant="destructive">Past due</Badge>
+          )}
+        </div>
+      </div>
+
+      {/* License summary */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Key aria-hidden="true" className="h-4 w-4" />
+            License
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Key</p>
+              <p className="font-mono text-sm break-all">{lic.key_masked}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Credits</p>
+              <p className="text-2xl font-bold tabular-nums">{lic.credits}</p>
+              {lic.reserved_credits > 0 && (
+                <p className="text-xs text-muted-foreground">{lic.reserved_credits} reserved</p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Lifetime scans</p>
+              <p className="text-2xl font-bold tabular-nums">{lic.scan_count}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">JWT expires</p>
+              <p className="text-sm">
+                {lic.jwt_expires_at ? new Date(lic.jwt_expires_at).toLocaleDateString() : "—"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Created {new Date(lic.created_at).toLocaleDateString()}
+              </p>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Spending summary */}
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wider">
+              <DollarSign aria-hidden="true" className="h-3.5 w-3.5" />
+              Total Spent
+            </div>
+            <p className="text-2xl font-bold tabular-nums mt-1">${totalSpent.toFixed(2)}</p>
+            <p className="text-xs text-muted-foreground">{credit_purchases.length} purchases</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wider">
+              <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5" />
+              Findings
+            </div>
+            <p className="text-2xl font-bold tabular-nums mt-1">{totalFindings}</p>
+            <p className="text-xs text-muted-foreground">
+              {findings_by_severity.critical || 0} critical · {findings_by_severity.high || 0} high
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="pt-6">
+            <div className="flex items-center gap-2 text-xs text-muted-foreground uppercase tracking-wider">
+              <Gift aria-hidden="true" className="h-3.5 w-3.5" />
+              Coupons used
+            </div>
+            <p className="text-2xl font-bold tabular-nums mt-1">{coupon_redemptions.length}</p>
+            <p className="text-xs text-muted-foreground">
+              {coupon_redemptions.reduce((s, r) => s + r.credits, 0)} free credits
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Findings breakdown */}
+      {totalFindings > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Findings by severity</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-5 gap-2 text-center">
+              {(["critical", "high", "medium", "low", "info"] as const).map((sev) => (
+                <div key={sev} className="rounded-md border border-border p-3">
+                  <p className={`text-2xl font-bold tabular-nums ${severityColors[sev]}`}>
+                    {findings_by_severity[sev] || 0}
+                  </p>
+                  <p className="text-xs text-muted-foreground uppercase tracking-wider mt-1">{sev}</p>
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Recent scans with raw SARIF link */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <FileText aria-hidden="true" className="h-4 w-4" />
+            Recent scans
+            <Badge variant="outline" className="ml-2">{recent_scans.length}</Badge>
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {recent_scans.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-4 text-center">
+              This org has not uploaded any scans yet.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {recent_scans.map((s) => (
+                <li
+                  key={s.id}
+                  className="flex items-center justify-between rounded-md border border-border px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium font-mono truncate">{s.repository || "(no repo)"}</p>
+                    <p className="text-xs text-muted-foreground flex items-center gap-2">
+                      {s.branch && <span>{s.branch}</span>}
+                      {s.commit_sha && (
+                        <span className="flex items-center gap-1">
+                          <GitCommit aria-hidden="true" className="h-3 w-3" />
+                          {s.commit_sha.slice(0, 8)}
+                        </span>
+                      )}
+                      <span>· {new Date(s.created_at).toLocaleString()}</span>
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="gap-2 shrink-0">
+                    <a
+                      href={`${apiBase}/api/v1/admin/reports/${s.id}/raw`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <FileText aria-hidden="true" className="h-3.5 w-3.5" />
+                      Raw SARIF
+                      <ExternalLink aria-hidden="true" className="h-3 w-3" />
+                    </a>
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Credit purchases */}
+      {credit_purchases.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Zap aria-hidden="true" className="h-4 w-4 text-primary" />
+              Credit purchases
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
+                  <th className="text-left font-medium pb-2">Date</th>
+                  <th className="text-right font-medium pb-2">Credits</th>
+                  <th className="text-right font-medium pb-2">Amount</th>
+                  <th className="text-left font-medium pb-2 pl-4">Stripe session</th>
+                </tr>
+              </thead>
+              <tbody>
+                {credit_purchases.map((p, i) => (
+                  <tr key={i} className="border-b border-border/50">
+                    <td className="py-2 text-xs text-muted-foreground">
+                      {new Date(p.created_at).toLocaleString()}
+                    </td>
+                    <td className="py-2 text-right tabular-nums">{p.credits}</td>
+                    <td className="py-2 text-right tabular-nums font-semibold">
+                      ${p.amount_usd.toFixed(2)}
+                    </td>
+                    <td className="py-2 pl-4 text-xs font-mono text-muted-foreground truncate max-w-[200px]">
+                      {p.stripe_checkout_session || "—"}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Coupon redemptions */}
+      {coupon_redemptions.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Gift aria-hidden="true" className="h-4 w-4 text-primary" />
+              Coupons redeemed
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {coupon_redemptions.map((r, i) => (
+                <li
+                  key={i}
+                  className="flex items-center justify-between rounded-md border border-border px-3 py-2"
+                >
+                  <code className="text-xs font-mono">{r.code}</code>
+                  <div className="flex items-center gap-3 text-sm">
+                    <span className="tabular-nums">+{r.credits} credits</span>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {new Date(r.redeemed_at).toLocaleDateString()}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Quick health summary */}
+      <Card>
+        <CardContent className="pt-6 flex items-center gap-3">
+          <CheckCircle2
+            aria-hidden="true"
+            className={`h-5 w-5 ${lic.payment_status === "active" ? "text-success" : "text-warning"}`}
+          />
+          <div>
+            <p className="text-sm font-medium">
+              {lic.tier === "enterprise"
+                ? "Enterprise customer"
+                : lic.tier === "credits"
+                  ? "Pay-as-you-Go customer"
+                  : "Legacy / free customer"}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {lic.tier === "enterprise" && lic.payment_status === "active"
+                ? "Active subscription"
+                : lic.payment_status === "past_due"
+                  ? "Payment past due — reach out before grace expires."
+                  : `${lic.credits} credits available`}
+            </p>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
