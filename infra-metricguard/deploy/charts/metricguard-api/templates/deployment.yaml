@@ -4,6 +4,14 @@ metadata:
   name: {{ include "metricguard-api.fullname" . }}
   labels:
     {{- include "metricguard-api.labels" . | nindent 4 }}
+  annotations:
+    # Stakater Reloader: rolling-restart this Deployment whenever any Secret
+    # or ConfigMap referenced by env vars changes. ESO updates the
+    # `metricguard-db-credentials` Secret on each AWS RDS auto-rotation, and
+    # this annotation ensures pods pick up the new password without a manual
+    # `kubectl rollout restart`. Strategy "env-vars" rotates only when an
+    # actually-mounted key changed.
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:

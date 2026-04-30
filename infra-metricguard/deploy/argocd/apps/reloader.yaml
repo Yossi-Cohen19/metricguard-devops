@@ -1,0 +1,64 @@
+# ============================================================================
+# ArgoCD Application — Stakater Reloader
+# ============================================================================
+# Watches Secret + ConfigMap changes and triggers rolling restarts of any
+# Deployment annotated with reloader.stakater.com/auto: "true".
+#
+# Why we need it: ESO updates the K8s Secret in place when AWS rotates the
+# RDS master password (every ~7 days). Without Reloader, pods keep their
+# original env vars until they restart on their own — typically when the next
+# DB query fails. With Reloader, the pod rollout fires the moment the Secret
+# changes, eliminating the gap.
+#
+# Source: https://github.com/stakater/Reloader
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reloader
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    chart: reloader
+    repoURL: https://stakater.github.io/stakater-charts
+    targetRevision: 1.4.7
+    helm:
+      releaseName: reloader
+      values: |
+        reloader:
+          # Watch every namespace
+          watchGlobally: true
+          reloadStrategy: env-vars
+          deployment:
+            resources:
+              requests:
+                cpu: 10m
+                memory: 64Mi
+              limits:
+                cpu: 100m
+                memory: 256Mi
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 65532
+              readOnlyRootFilesystem: true
+              allowPrivilegeEscalation: false
+          serviceMonitor:
+            enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: reloader
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
