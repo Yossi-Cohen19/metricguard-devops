@@ -15,19 +15,19 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     id: "concepts",
     title: "What is MetricGuard?",
     description:
-      "The problem we solve and the surface area of the scanner.",
+      "The problem MetricGuard addresses and the scope of the scanner.",
     entries: [
       {
         q: "What does MetricGuard actually do?",
-        a: "MetricGuard is a static code scanner that finds places where unbounded runtime values — UUIDs, user IDs, request IDs, emails, IP addresses — leak into Prometheus, OpenTelemetry, Datadog, or CloudWatch metric labels. Each unique label value creates a new time series, and at scale that's the difference between a $400/month bill and a $47,000/month bill. We catch it during code review instead of at 3 AM in production.",
+        a: "MetricGuard is a shift-left FinOps and observability scanner that detects metric cardinality explosions in source code before they reach production. Across 22 programming languages and 36 observability platforms — Prometheus, OpenTelemetry, Datadog, CloudWatch, Azure Monitor, GCP Monitoring, and 30 more — it identifies unbounded runtime values such as UUIDs, user IDs, request IDs, emails, and IP addresses that, when bound to metric labels or tags, inflate a single counter into millions of unique time series. Every finding is annotated with an estimated monthly cost based on real platform pricing, routed to the responsible team via CODEOWNERS, and emitted as SARIF, JUnit, or JSON for native CI/CD enforcement. Engineering, platform, and FinOps teams see the financial and operational risk at pull-request time — not in the next monitoring invoice or on-call page.",
       },
       {
-        q: "What's a cardinality explosion or 'Denial of Wallet'?",
-        a: "If your label is something like user_id and you have a million users, you get a million active time series for that one metric. Modern observability vendors price by cardinality, so this becomes a runaway invoice (and usually a Prometheus / Mimir crash too). 'Denial of Wallet' is the industry nickname — same shape as a denial-of-service attack, but the resource being exhausted is your monitoring bill.",
+        q: "What is a cardinality explosion (\"Denial of Wallet\")?",
+        a: "A cardinality explosion occurs when a metric label or tag is bound to an unbounded runtime value, so each unique value creates a separate active time series. A counter labelled with user_id across one million users produces one million time series — and modern observability vendors (Datadog, Chronosphere, Grafana Cloud, New Relic) bill by active cardinality. The financial impact is a runaway invoice; the operational impact is typically a Prometheus, Mimir, or Cortex outage as the time-series database exhausts memory. The industry refers to the failure mode as \"Denial of Wallet\": the same shape as a denial-of-service attack, but the exhausted resource is the monitoring budget rather than CPU or bandwidth.",
       },
       {
-        q: "Which languages does the scanner support?",
-        a: "22: Go, Python, TypeScript, JavaScript, Java, C#, Rust, Kotlin, Scala, Ruby, PHP, C++, Elixir, Lua, Swift, Dart, Shell, HCL, Groovy, SQL, YAML, and JSON. Each language has at least a Semgrep rule layer; 22 also have a tree-sitter DFA engine, and 5 have a full inter-procedural SSA taint analyzer (Go, TypeScript, C#, Java, Python).",
+        q: "Which programming languages does the scanner support?",
+        a: "Twenty-two: Go, Python, TypeScript, JavaScript, Java, C#, Rust, Kotlin, Scala, Ruby, PHP, C++, Elixir, Lua, Swift, Dart, Shell, HCL, Groovy, SQL, YAML, and JSON. Every language is covered by Semgrep AST rules and a tree-sitter DFA engine; five (Go, TypeScript, C#, Java, Python) additionally ship a full inter-procedural SSA taint analyser for cross-module wrapper detection.",
       },
       {
         q: "Which observability platforms does it know about?",
@@ -35,7 +35,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Is MetricGuard open source?",
-        a: "No. The CLI is distributed as a compiled binary with embedded rules and engines, with an Open Core model: the marketing site, examples, and integration docs are public, but the engine itself is proprietary. Pricing covers the engine, hosted dashboard, and ongoing rule updates.",
+        a: "No. The CLI ships as a signed, compiled binary with embedded rules and engines under an Open Core model: integration documentation, GitHub Action, examples, and the marketing site are publicly available, while the detection engines and rule packs remain proprietary. The commercial subscription covers engine licensing, the hosted SaaS dashboard, ongoing rule updates, precision audits, and enterprise support.",
       },
     ],
   },
@@ -43,75 +43,71 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     id: "how-it-works",
     title: "How it works",
     description:
-      "The detection pipeline and the trade-offs that drive it.",
+      "The detection pipeline, precision controls, and architectural trade-offs.",
     entries: [
       {
-        q: "What's the five-layer architecture?",
-        a: "Layer 1 — Semgrep AST patterns: ~1,910+ rules across 22 languages doing fast forward-scan candidate detection. Deliberately broad. Layer 2 — DFA backward tracing: 22 tree-sitter engines that walk a variable's assignments backward inside a single file to prove it's bounded (enum, switch/case, const, known-bounded name). This is where most false positives die. Layer 3 — SSA inter-procedural taint analysis: 5 heavy engines (Go, TypeScript, C#, Java, Python) that build a call graph and trace taint across function and module boundaries. This is how cross-module wrappers get caught. Layer 4 — Infrastructure & cloud SDK scanners: YAML / JSON / TOML for Prometheus rules, OpenTelemetry config, Telegraf, CloudWatch EMF, plus proactive scanners for AWS / GCP / Azure metric SDKs. Layer 5 — Signal Quality classification & post-processing: 80+ heuristics sort findings into TRUE DANGER / NEEDS REVIEW / NOISE, the NR Source Resolver does cross-function variable tracing on borderline cases, and the FinOps calculator attaches a dollar impact estimate to every finding. Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports.",
+        q: "What is the five-layer architecture?",
+        a: "Layer 1 — Semgrep AST patterns: ~1,910 rules across 22 languages perform fast forward-scan candidate detection. Coverage is deliberately broad so the deeper layers always have material to evaluate. Layer 2 — DFA backward tracing: 22 tree-sitter engines walk each candidate variable backward through its file, looking for proof of boundedness via enums, switch/case branches, const assignments, or known-bounded names. This layer eliminates the majority of false positives. Layer 3 — SSA inter-procedural taint analysis: five heavy engines (Go, TypeScript, C#, Java, Python) build call graphs in static-single-assignment form and trace taint across function and module boundaries — the only reliable way to detect cross-module wrapper helpers. Layer 4 — Infrastructure and cloud SDK scanners: YAML, JSON, and TOML scanners for Prometheus rules, OpenTelemetry collector configs, Telegraf, and CloudWatch EMF; proactive AWS, GCP, and Azure SDK scanners that fire even when Semgrep produces no candidates. Layer 5 — Signal Quality classification and post-processing: 80+ heuristics partition findings into TRUE DANGER / NEEDS REVIEW / NOISE, the NR Source Resolver performs cross-function variable tracing on borderline cases, the FinOps calculator attaches a dollar-impact estimate to every finding, and CODEOWNERS routes each finding to the responsible team. Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports.",
       },
       {
-        q: "What's the difference between DFA and SSA?",
-        a: "DFA (Data Flow Analysis) traces a variable backward through a single file using the tree-sitter AST. It's fast (~30 ms per file) and is the workhorse for false-positive suppression — 'this variable is assigned from a switch over a known enum, mark SAFE'. SSA (Static Single Assignment) is heavier: it builds an inter-procedural call graph in SSA form and traces taint across functions and modules. It's how we catch the case where a wrapper helper in package A passes user input through to a metric library in package B. DFA runs everywhere; SSA runs on Go, TypeScript, C#, Java, and Python.",
+        q: "What is the difference between DFA and SSA analysis?",
+        a: "DFA (Data Flow Analysis) traces a variable backward through a single file using the tree-sitter AST. It is fast (approximately 30 ms per file) and serves as the primary false-positive suppression mechanism — for example, proving that a variable assigned from a switch over a known enum is bounded. SSA (Static Single Assignment) is heavier: it builds an inter-procedural call graph in SSA form and traces taint across function and module boundaries. SSA is required to detect cases where a helper in one package forwards user input to a metric library in another. DFA runs across all 22 languages; SSA runs on Go, TypeScript, C#, Java, and Python.",
       },
       {
         q: "Which languages have an SSA engine?",
-        a: "Five: Go SSA (built on `go/ssa`, 154+ sinks, 90.9% on benchmark v11), TypeScript SSA (built on the TypeScript Compiler API with full type resolution, ~113 sinks), C# SSA (Roslyn-based, ~120 sinks across the .NET observability ecosystem), Java SSA (Eclipse JDT, ~350 sinks covering Micrometer, OpenTelemetry, Dropwizard, etc.), and Python SSA (in-process AST-based cross-module taint, ~93%+ on real-world repos). All five run in parallel as a prescan before per-file workers start, and any finding 'validated_by' an SSA engine is held to a higher trust bar than DFA-only findings.",
+        a: "Five. Go SSA is built on go/ssa with 154+ sinks (90.9% success on benchmark v11). TypeScript SSA is built on the TypeScript Compiler API with full type resolution and ~113 sinks. C# SSA is Roslyn-based with ~120 sinks across the .NET observability ecosystem. Java SSA is Eclipse JDT-based with ~350 sinks covering Micrometer, OpenTelemetry, Dropwizard, and similar libraries. Python SSA performs in-process AST-based cross-module taint analysis with 93%+ accuracy on real-world repositories. All five engines run concurrently as a prescan before per-file workers start, and any finding validated by an SSA engine is held to a higher trust bar than DFA-only findings.",
       },
       {
-        q: "What precision and recall does it actually achieve?",
-        a: "Validated against a 20,000+ trap corpus and 1,500+ open-source repositories: 93.69% precision, 96.53% recall, 94.4% false-positive suppression. The SSA-validated subset hits ~99% precision because we have a real proof. The headline numbers are deliberately the global ones, including weaker languages — we'd rather under-promise than ship marketing math.",
+        q: "What precision and recall does the scanner achieve?",
+        a: "Validated against a 20,000+ trap corpus and 1,500+ open-source repositories: 93.69% precision, 96.53% recall, and 94.4% false-positive suppression. The SSA-validated subset reaches approximately 99% precision because each finding carries an explicit inter-procedural proof. The headline numbers are deliberately the global ones — including weaker languages — to avoid marketing-grade aggregates that misrepresent real-world performance.",
       },
       {
-        q: "Why isn't precision 100%?",
-        a: "Two reasons. First, dynamic languages (Python, JavaScript, Ruby) have runtime-only behavior that no static analyzer can fully prove without execution. Second, some patterns require whole-program analysis that doesn't scale to monorepos in a CI window. The 6-7% imprecision is mostly cross-module heuristics; we keep ratcheting it down with every release.",
-      },
-      {
-        q: "What is the ORM Schema Registry?",
-        a: "An optional layer that reads your data model definitions — Prisma schema files, GORM struct tags, JPA @Enumerated annotations, EF Core model types — and uses them as a bounded-value source of truth. If your schema declares OrderStatus as an enum with five values, we suppress findings on order.status with a clear 'proven bounded by ORM schema' reason.",
+        q: "Why is precision not 100%?",
+        a: "Two structural reasons. First, dynamic languages (Python, JavaScript, Ruby) exhibit runtime-only behaviour that no static analyser can fully prove without execution. Second, certain detection patterns require whole-program analysis that does not scale to a monorepo within a CI window. The remaining 6–7% imprecision is concentrated in cross-module heuristics and is reduced with each release through additional DFA bounded-name patterns, expanded SSA sink coverage, and improved Signal Quality heuristics.",
       },
       {
         q: "What is the Signal Quality classifier?",
-        a: "After all engines run, every finding is sorted into TRUE DANGER, NEEDS REVIEW, or NOISE based on 80+ heuristics — span attribute detection, logging context, bounded-name patterns, ORM schema validation, and more. It hits 97.9% accuracy on our audit corpus and is the reason teams can act on the report instead of triaging it.",
+        a: "After every engine has run, each finding is partitioned into TRUE DANGER, NEEDS REVIEW, or NOISE by 80+ heuristics covering span-attribute detection, logging context, bounded-name patterns, ORM schema validation, and call-site shape. The classifier reaches 97.9% accuracy on the audit corpus and is the mechanism that lets teams act on the report rather than triage it. The NR Source Resolver performs cross-function variable tracing on borderline cases, recovering an additional 15–20% of NEEDS REVIEW findings to a definitive verdict.",
       },
       {
-        q: "What's the Semantic Import Gate?",
-        a: "Before scanning a file, we check whether it imports any metrics or observability library. If a file can't possibly emit a metric, we skip it. This single rule eliminates a huge fraction of naming-coincidence false positives — a variable called user_id in a request DTO isn't a metric label.",
+        q: "What is the Semantic Import Gate?",
+        a: "A pre-scan filter that inspects each file's imports and skips it entirely if no metrics or observability library is present. Because such a file cannot emit a metric, no real cardinality risk exists — and the gate eliminates a substantial fraction of naming-coincidence false positives, such as a request DTO with a user_id field that has nothing to do with metric labelling.",
       },
       {
-        q: "How is this different from Semgrep, SonarQube, or a regular linter?",
-        a: "Semgrep alone catches the syntax but generates a lot of noise — it has no proof of boundedness. SonarQube is a generalist quality tool. Linters check style. MetricGuard is purpose-built for cardinality: Semgrep is just our first stage, and every finding is then verified by DFA or SSA before it reaches you. That's why our precision baseline is 93%+ rather than 30-40%.",
+        q: "How does MetricGuard differ from Semgrep, SonarQube, or a generic linter?",
+        a: "Semgrep alone matches syntax patterns but produces no proof of boundedness, leading to high false-positive rates. SonarQube is a generalist code-quality and security platform without dedicated cardinality analysis. Linters check style and surface-level correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is the first stage of a five-layer pipeline, and every candidate finding is verified by DFA or SSA before it reaches the report. The result is a 93.69% precision baseline rather than the 30–40% typical of single-layer pattern matching.",
       },
       {
-        q: "Does it work on monorepos? Can it scan only changed files?",
-        a: "Yes to both. Add --diff origin/main to scan only files changed against a base ref, or --staged to scan only what git add-ed for a pre-commit hook. The scanner uses ProcessPoolExecutor for true CPU parallelism and auto-tunes the worker pool from CPU + RAM (configurable via --workers).",
+        q: "Does the scanner support monorepos and changed-files-only mode?",
+        a: "Yes. --diff <BASE_REF> scans only files changed against a base ref (suitable for pull-request gating), and --staged scans only files currently staged in git (suitable for pre-commit hooks). The scanner uses a ProcessPoolExecutor for true CPU parallelism and auto-tunes the worker pool from available CPU cores and memory; --workers overrides the default.",
       },
       {
-        q: "What do TRUE DANGER, NEEDS REVIEW, and NOISE actually mean?",
-        a: "Every finding is classified by the Signal Quality layer. TRUE DANGER means we have a high-confidence chain of evidence — the value is unbounded and reaches a metric sink. Fix these first; they cost money in production. NEEDS REVIEW means the chain is plausible but we couldn't fully prove it (e.g. a parameter we couldn't trace across a dynamic boundary) — a human should glance at it. NOISE means the value is provably bounded or the call site isn't actually a metric — these are suppressed from the report by default but visible with --verbose if you want to audit our reasoning.",
+        q: "What do TRUE DANGER, NEEDS REVIEW, and NOISE mean?",
+        a: "TRUE DANGER indicates a high-confidence proof: the value is unbounded and reaches a metric sink. These findings are surfaced first and gate CI when --fail-on high is set. NEEDS REVIEW indicates a plausible but not fully proven chain — typically a parameter that could not be traced across a dynamic boundary — and is surfaced for human verification with the explicit reason for the uncertainty. NOISE indicates either provable boundedness or a non-metric call site; NOISE findings are suppressed from the default report and visible with --verbose for audit purposes.",
       },
       {
-        q: "How are cross-module 'metric wrapper' helpers detected?",
-        a: "Two paths. The SSA engines build an inter-procedural call graph and follow taint through function boundaries automatically. For pattern cases that don't need full SSA, a separate MG-WRAPPER-CALL heuristic flags any function call where the name contains a metric keyword and an argument is a dangerous variable. If you have an internal wrapper library, point the engine at it with go.extra_sink_packages, csharp.extra_sink_namespaces, or java.extra_sink_packages in metricguard.yml — the SSA engines will then treat your wrapper APIs as first-class metric sinks.",
+        q: "How are cross-module metric-wrapper helpers detected?",
+        a: "Two complementary mechanisms. The SSA engines build an inter-procedural call graph and trace taint through function and module boundaries automatically. For pattern cases that do not require full SSA, a dedicated MG-WRAPPER-CALL heuristic flags any function call whose name contains a metric keyword and whose arguments include a tainted variable. Internal wrapper libraries can be registered as first-class metric sinks via go.extra_sink_packages, csharp.extra_sink_namespaces, or java.extra_sink_packages in metricguard.yml.",
       },
       {
-        q: "What's the ORM Schema Registry?",
-        a: "An optional layer that reads your data-model definitions — Prisma schema files, GORM struct tags, JPA `@Enumerated` annotations, EF Core model types — and uses them as a bounded-value source of truth. If your schema declares OrderStatus as an enum with five values, we suppress findings on `order.status` with a clear 'proven bounded by ORM schema' reason in the SARIF output. It's the single biggest reason our precision on schema-aware codebases is high.",
+        q: "What is the ORM Schema Registry?",
+        a: "An automatic layer that ingests data-model definitions — Prisma schema files, GORM struct tags, JPA @Enumerated annotations, and EF Core model types — and treats their enum members as a bounded-value source of truth. A finding on order.status is suppressed with a 'proven bounded by ORM schema' reason in the SARIF output when the underlying schema declares OrderStatus as an enum. The registry is the single largest contributor to precision on schema-aware codebases and requires no configuration: schemas are discovered automatically within the scanned tree.",
       },
       {
         q: "What about cloud-provider metric SDKs?",
-        a: "Layer 4 includes proactive scanners for AWS CloudWatch (boto3 / Python and the AWS SDK), GCP Cloud Monitoring (Python and Go SDKs), and Azure App Insights (Python and C#). They scan even when there are zero Semgrep findings, because the SDK call shapes are stable enough to detect cardinality risks directly without needing pattern matching first.",
+        a: "Layer 4 includes proactive scanners for AWS CloudWatch (boto3 and the AWS SDK), GCP Cloud Monitoring (Python and Go SDKs), and Azure Application Insights (Python and C#). These scanners run even when no Semgrep candidates exist, because the cloud SDK call shapes are stable enough to evaluate directly without prior pattern matching.",
       },
       {
-        q: "Why is precision per-language different?",
-        a: "Static languages with strong type systems and explicit enums score highest — SQL hits 100%, Ruby and YAML are above 99%, Rust and HCL above 98%. Dynamic languages and TypeScript-with-`any` are the hardest because we have less ground truth to prove bounds. Current per-language scorecard runs from 84.8% (TypeScript) to 100% (SQL), and we ratchet weaker languages up every release with new DFA bounded-name patterns and SSA sinks.",
+        q: "Why does precision vary by language?",
+        a: "Statically typed languages with explicit enum support score highest — SQL reaches 100%, Ruby and YAML exceed 99%, Rust and HCL exceed 98%. Dynamic languages and TypeScript code that relies on the any type are the most challenging because the static analyser has less ground truth available to prove bounds. The current per-language scorecard ranges from 84.8% (TypeScript) to 100% (SQL); weaker languages improve with every release as new DFA bounded-name patterns and SSA sinks are added.",
       },
       {
-        q: "What does the rule ID prefix tell me?",
-        a: "Each rule ID names its source layer. MG-PY-* / MG-GO-* / MG-TS-* / etc. are language-specific Semgrep rules. MG-PY-DFA-* are Python DFA findings. MG-GO-SSA-* / MG-TS-SSA-* / MG-CS-SSA-* / MG-JAVA-SSA-* are SSA-validated findings. MG-YAML-* / MG-JSON-EMF-* are infra scanners. MG-AWS-PY-* / MG-GCP-PY-* / MG-AZR-PY-* are cloud SDK scanners. MG-WRAPPER-CALL is the cross-module wrapper heuristic. Run `metricguard rules explain <ID>` for severity, archetype, and a before/after fix.",
+        q: "What does each rule-ID prefix tell me?",
+        a: "Each rule ID encodes its source layer. MG-PY-*, MG-GO-*, MG-TS-*, etc. are language-specific Semgrep rules. MG-PY-DFA-* are Python DFA findings. MG-GO-SSA-*, MG-TS-SSA-*, MG-CS-SSA-*, and MG-JAVA-SSA-* are SSA-validated findings. MG-YAML-* and MG-JSON-EMF-* are infrastructure scanners. MG-AWS-PY-*, MG-GCP-PY-*, and MG-AZR-PY-* are cloud SDK scanners. MG-WRAPPER-CALL is the cross-module wrapper heuristic. Run metricguard rules explain <ID> for severity, archetype, and a before/after remediation example.",
       },
       {
-        q: "Will it scan generated code (proto, gRPC stubs, etc.)?",
-        a: "By default, no. The shipped .metricguardignore excludes node_modules, vendor, dist, build directories, OTel semconv files, and minified JS. You can extend it with extend_ignored_dirs in metricguard.yml or add `# metricguard:ignore-file` to a generated file. Auto-generated metrics inside `.pb.go` files specifically are downgraded by an MG-WRAPPER-CALL guard so they don't pollute your report.",
+        q: "Are generated files (protobuf, gRPC stubs, etc.) scanned?",
+        a: "Not by default. The shipped .metricguardignore excludes node_modules, vendor, dist, build directories, OTel semconv files, and minified JavaScript. Additional paths can be added via extend_ignored_dirs in metricguard.yml, or per-file with a # metricguard:ignore-file directive. Auto-generated metrics inside .pb.go files are additionally downgraded by an MG-WRAPPER-CALL guard so generated code does not pollute the report.",
       },
     ],
   },
@@ -119,47 +115,47 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     id: "install",
     title: "Install & integration",
     description:
-      "Getting MetricGuard into a developer machine and a CI pipeline.",
+      "Installing the CLI on developer machines and integrating it into CI/CD pipelines.",
     entries: [
       {
-        q: "How do I install it?",
-        a: "pip install metricguard. Requires Python 3.11+. Works on macOS (including Apple Silicon), Linux, and Windows. The default install is pure Python; pip install \"metricguard[pro]\" pulls in semgrep, the tree-sitter parsers, and the Rich terminal renderer.",
+        q: "How do I install MetricGuard?",
+        a: "pip install metricguard. Requires Python 3.11 or later. Supports macOS (including Apple Silicon), Linux (x86_64 and ARM64), and Windows. Optional native engines — Go SSA, TypeScript SSA, C# SSA, Java SSA — ship as bundled binaries; missing engines log a warning and the scan continues with the engines that are available.",
       },
       {
         q: "How fast is a scan?",
-        a: "Roughly 10,000 files in 60 seconds on a 10-core machine. Per-file Semgrep timeout is 60s and TS type-checking is 15s. The Go SSA engine has its own per-module budget (--ssa-timeout, default 9000s) because it does much heavier work.",
+        a: "Approximately 10,000 files in 60 seconds on a 10-core machine. The per-file Semgrep timeout is 60 seconds; TypeScript type-checking is 15 seconds; the Go SSA engine has its own per-module budget (--ssa-timeout, default 9000 seconds) because inter-procedural analysis is substantially heavier. Worker count is auto-tuned from CPU and available memory.",
       },
       {
-        q: "How do I add it to GitHub Actions?",
-        a: "There's a one-line pattern: pip install \"metricguard[pro]\", run metricguard scan . with --format sarif and --pr-comment-file, then upload the SARIF via github/codeql-action/upload-sarif. The Docs page has a copy-paste workflow file. Enterprise plans add automatic PR comments and SaaS upload.",
+        q: "How do I integrate with GitHub Actions?",
+        a: "Install the CLI, run metricguard scan . with --format sarif and --pr-comment-file, then upload the SARIF using github/codeql-action/upload-sarif. The /docs page provides a copy-paste workflow file. Enterprise plans additionally enable automatic PR comments via the official action and SARIF upload to the SaaS dashboard.",
       },
       {
-        q: "What about GitLab, Jenkins, Azure DevOps?",
-        a: "All three are supported via standard outputs: --format junit for the trend dashboards on each platform, --format sarif for SARIF-aware scanners, and --format json if you want to post-process. The Docs page has snippets for each.",
+        q: "What about GitLab, Jenkins, and Azure DevOps?",
+        a: "All three are supported via standard output formats: --format junit feeds the trend dashboards on each platform, --format sarif targets SARIF-aware scanners, and --format json supports custom post-processing. The /docs page includes copy-paste pipeline snippets for each.",
       },
       {
         q: "How do I suppress a finding?",
-        a: "Three options, in increasing scope. Inline: add # metricguard:ignore or # noqa: MG-* on the flagged line. Baseline: snapshot today's findings into baseline.json with --create-baseline, then pass --baseline on every subsequent run — you'll only fail on new issues. Policy: define cost budgets and severity gates in metricguard-policy.yml.",
+        a: "Three mechanisms with increasing scope. Inline: add # metricguard:ignore or # noqa: MG-* on the flagged line. Baseline: snapshot current findings into baseline.json with --create-baseline, then pass --baseline on every subsequent run to fail only on new issues. Policy: define cost budgets and severity gates in metricguard-policy.yml.",
       },
       {
-        q: "Can I run it inside Docker?",
-        a: "Yes. The official image is a multi-stage Alpine build with a non-root `appuser` and ships under 80 MB. Use it as a base for your CI image: `FROM metricguard/cli:latest` then `RUN metricguard scan /workspace --fail-on high`. For ARM64 (Graviton, Apple Silicon CI runners) the image is multi-arch — pull the same tag and Docker picks the right manifest.",
+        q: "Is there a Docker image?",
+        a: "Yes. The official image is a multi-stage Alpine build with a non-root appuser and ships under 80 MB. Use it as a base for the CI image: FROM metricguard/cli:latest, then RUN metricguard scan /workspace --fail-on high. The image is multi-arch — pulling the same tag from an ARM64 host (Graviton, Apple Silicon CI runners) selects the correct manifest automatically.",
       },
       {
         q: "Does the GitHub Action post PR comments automatically?",
-        a: "Yes — on Enterprise. Pass `--pr-comment-file pr.md` and the official action runs `gh pr comment` for you with an executive summary, top findings table, and one-click GitHub `suggestion` blocks for fixable issues. On Pay-as-you-Go you get the file (use it however you like) but the auto-comment integration is gated to Enterprise.",
+        a: "Yes, on Enterprise. Passing --pr-comment-file pr.md generates the comment payload, and the official action invokes gh pr comment with an executive summary, top-findings table, and one-click GitHub suggestion blocks for fixable issues. On Pay-as-you-Go the file is generated for downstream use, but the automated PR-comment integration is an Enterprise feature.",
       },
       {
         q: "How do scan-over-scan deltas work?",
-        a: "Pass `--previous-scan last-report.json` and the report adds a 'What's New Since Last Scan' block: new findings, resolved findings, cost change, and per-team regressions. It's how the SaaS dashboard renders the trend timeline and how the executive report shows progress sprint over sprint.",
+        a: "Passing --previous-scan last-report.json adds a What's New Since Last Scan block to the report containing new findings, resolved findings, cost change, and per-team regressions. The same delta drives the SaaS dashboard trend timeline and the executive report's sprint-over-sprint progress section.",
       },
       {
-        q: "Can I get Slack or Jira alerts on critical findings?",
-        a: "Yes — Enterprise. Wire your Slack webhook and Jira project from the dashboard's Integrations page; on every `--upload`, the API parses the SARIF, applies your minimum severity threshold, and posts a digest to Slack and/or auto-creates Jira tickets routed by CODEOWNERS team. Both have a per-tenant min_severity knob so noise stays out of your channel.",
+        q: "Are Slack and Jira alerts available for critical findings?",
+        a: "Yes, on Enterprise. Configure the Slack webhook and Jira project from the dashboard's Integrations page; on every --upload, the API parses the SARIF, applies the configured minimum-severity threshold, posts a digest to Slack, and auto-creates Jira tickets routed by CODEOWNERS team. Both integrations expose a per-tenant min_severity knob to keep operational channels free of low-severity noise.",
       },
       {
-        q: "What does the SaaS dashboard give me?",
-        a: "A team leaderboard ranked by estimated monthly cost contribution, a trend chart of findings + cost over time, the full findings table with per-finding evidence and remediation, scan history, integrations (Slack, Jira), and the policy editor. The dashboard reads from the same SARIF you upload via `--upload`, so everything you see locally in the CLI is what shows up there.",
+        q: "What does the SaaS dashboard provide?",
+        a: "A team leaderboard ranked by estimated monthly cost contribution, a trend chart of findings and cost over time, the full findings table with per-finding evidence and remediation guidance, scan history, integrations (Slack, Jira), the policy editor, and the credits or subscription view. The dashboard renders the SARIF uploaded via --upload, so local CLI output and dashboard output are guaranteed to match.",
       },
     ],
   },
@@ -170,82 +166,83 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     entries: [
       {
         q: "How does the credit system work?",
-        a: "Pay-as-you-Go is one credit per scan. You can buy them in bundles: 1/$25, 5/$100, 10/$200, 25/$400, 50/$800. Credits never expire. Each scan reserves a credit before running and finalizes it after the report is produced — if the API is unreachable, the scan is blocked and zero credits are charged.",
+        a: "Pay-as-you-Go bills one credit per scan. Credit bundles are available at 1/$25, 5/$100, 10/$200, 25/$400, and 50/$800; credits never expire. Each scan reserves a credit before execution and finalises it after the report is produced. If the credits API is unreachable the scan is blocked and zero credits are charged, ensuring billing integrity even under network failure.",
       },
       {
-        q: "What's the difference between Pay-as-you-Go and Enterprise?",
-        a: "All paid tiers get the same scanning engines — every DFA, every SSA, every rule. Enterprise adds unlimited scans, the offline 30-day JWT, --upload to your SaaS dashboard, --staged / --diff-report / --pr-comment-file, the GitHub Action, JUnit XML reporting, Jira and Slack alerting, and live API pricing for the FinOps Calculator.",
+        q: "What is the difference between Pay-as-you-Go and Enterprise?",
+        a: "Both tiers receive the same scanning engines: every Semgrep rule, every DFA engine, every SSA analyser. Enterprise adds unlimited scans, the 30-day offline JWT (with 7-day grace), --upload to the SaaS dashboard, the CI/CD flag set (--staged, --diff-report, --pr-comment-file, the GitHub Action, JUnit XML), Jira and Slack alerting, live API pricing for the FinOps calculator, priority support, and a written SLA.",
       },
       {
         q: "Do credits expire?",
-        a: "No. Buy a bundle once, use it whenever you need it. There's no monthly commitment and no auto-renewal — you only pay when you scan.",
+        a: "No. Bundles are purchased once and used at any time. There is no monthly commitment and no auto-renewal — billing is strictly usage-based.",
       },
       {
-        q: "What counts as one scan?",
-        a: "One CLI invocation. metricguard scan . on a 200-module monorepo with millions of lines is still one credit. We charge per run, not per file or per module.",
+        q: "What counts as a single scan?",
+        a: "One CLI invocation. A metricguard scan . run against a 200-module monorepo with millions of lines consumes one credit. Billing is per run, not per file or per module.",
       },
       {
         q: "Can I upgrade from Pay-as-you-Go to Enterprise?",
-        a: "Yes. From the dashboard you can move to Enterprise at $800/month at any time; unused credits stay on your wallet for emergency use even after you upgrade.",
+        a: "Yes. The upgrade is a self-service action from the dashboard at $800 per month and is effective immediately. Unused credits remain on the organisation's wallet and can still be used after the upgrade — typically as a fallback for ad-hoc scans outside the Enterprise CI flow.",
       },
       {
-        q: "How are the dollar-cost estimates calculated?",
-        a: "Every finding gets an `EconomicImpact` block with estimated monthly cost based on real platform pricing — Datadog custom metrics tier, CloudWatch detailed-monitoring rates, Prometheus storage cost per active series, GCP Monitoring SKU. The calculator multiplies your estimated cardinality (10k / 100k / 1M depending on the tainted source) by the per-series cost on each platform. On Enterprise you can wire live API pricing so the numbers reflect your actual contract rather than list pricing.",
+        q: "How are the cost estimates calculated?",
+        a: "Each finding carries an EconomicImpact block with an estimated monthly cost based on real platform pricing — Datadog custom-metrics tiering, CloudWatch detailed-monitoring rates, Prometheus storage cost per active series, GCP Monitoring SKU pricing. The calculator multiplies an estimated cardinality (10K / 100K / 1M, derived from the taint source) by the per-series cost on each platform. Enterprise customers can wire live API pricing so the numbers reflect their actual contract terms rather than list prices.",
       },
       {
-        q: "What's the `fix_priority_score`?",
-        a: "A single number per finding combining estimated cost, blast radius, and effort. The executive report uses it to build the Quick Wins section (high impact + low effort) and the Sprint Plan (effort buckets, with cluster grouping so a wave of similar fixes lands in one PR). It's how teams decide what to fix this sprint vs. defer.",
+        q: "What is the fix_priority_score?",
+        a: "A single number per finding combining estimated cost, blast radius, and remediation effort. The executive report uses it to build the Quick Wins section (high impact, low effort) and the Sprint Plan (effort buckets with cluster grouping, so a wave of similar fixes lands in a single PR). It is the field engineering teams use to decide what to fix this sprint and what to defer.",
       },
       {
-        q: "Can I trial Enterprise without paying?",
-        a: "Yes. Sign up, click Start Enterprise Trial, and you get a 14-day Enterprise JWT plus full access to the SaaS dashboard. No credit card up front. After day 14 the org reverts to Pay-as-you-Go (credits-based) unless you complete checkout.",
+        q: "Is an Enterprise trial available?",
+        a: "Yes. Selecting Start Enterprise Trial during sign-up provisions a 14-day Enterprise JWT and full access to the SaaS dashboard, with no payment method required up front. After day 14 the organisation reverts to Pay-as-you-Go (credits-based) unless checkout is completed.",
       },
     ],
   },
   {
     id: "privacy",
     title: "Privacy, security & licensing",
-    description: "What leaves your machine, what stays, and how the license works.",
+    description:
+      "Data handling, offline operation, licence lifecycle, audit evidence, and operational SLAs.",
     entries: [
       {
-        q: "Can I run MetricGuard offline or in an air-gapped environment?",
-        a: "Yes — on the Enterprise plan. The Enterprise license is delivered as a 30-day signed JWT (with a 7-day grace period after expiry), so the CLI runs without network access at all. Full DFA and SSA analysis, all 22 languages, every output format. The only thing that requires network is --upload to push results to your SaaS dashboard, which is naturally not available in an air-gapped setup.",
+        q: "Can MetricGuard run offline or in an air-gapped environment?",
+        a: "Yes, on the Enterprise plan. The Enterprise licence is delivered as a 30-day signed JWT with a 7-day grace period after expiry, so the CLI runs without network access at all — full DFA and SSA analysis, all 22 languages, every output format. The only feature that requires network connectivity is --upload to the SaaS dashboard, which is naturally unavailable in an air-gapped configuration.",
       },
       {
-        q: "Does MetricGuard send my source code anywhere?",
-        a: "Source code is analyzed locally and never transmitted. On the Enterprise plan the CLI is fully offline (see the air-gap question above). On Pay-as-you-Go we exchange small JSON messages with the credits API to reserve and finalize one credit per scan, but those messages contain billing metadata only — repository names, scan IDs, counts — never source. --upload is the only feature that ever transmits findings, and it's opt-in.",
+        q: "Does MetricGuard transmit source code?",
+        a: "No. Source code is analysed locally and never leaves the machine performing the scan. On Enterprise the CLI is fully offline. On Pay-as-you-Go the CLI exchanges small JSON messages with the credits API to reserve and finalise one credit per scan; those messages contain billing metadata only — repository names, scan IDs, finding counts — never source. --upload is the only feature that transmits findings to the SaaS dashboard, and it is strictly opt-in.",
       },
       {
-        q: "What happens when the license expires?",
-        a: "Enterprise JWTs are good for 30 days. After expiry, the CLI keeps working for 7 more days of grace so a brief network outage or a forgotten renewal can't block your CI. After day 37 the CLI prompts you to refresh the license; scanning is paused until you do.",
+        q: "What happens when the licence expires?",
+        a: "Enterprise JWTs are valid for 30 days. After expiry, the CLI continues to scan for an additional 7-day grace period, so a brief network outage or a delayed renewal cannot block CI pipelines. After day 37 the CLI prompts for a refreshed licence; scanning is paused until renewal completes.",
       },
       {
-        q: "What output formats are supported?",
-        a: "Table (default, human-readable), JSON (machine-readable for dashboards), SARIF 2.1.0 (GitHub Code Scanning, Defender, etc.), and JUnit XML (Jenkins, GitLab, Azure DevOps). Pick with --format and write to disk with --output.",
+        q: "Which output formats are supported?",
+        a: "Table (default, human-readable), JSON (machine-readable, used by dashboards and post-processing pipelines), SARIF 2.1.0 (GitHub Code Scanning, Microsoft Defender, etc.), and JUnit XML (Jenkins, GitLab, Azure DevOps). The format is selected with --format and the destination with --output.",
       },
       {
-        q: "What's a SARIF file and why should I care?",
-        a: "SARIF — Static Analysis Results Interchange Format — is the standard JSON schema GitHub Code Scanning uses to render findings as PR annotations. Run metricguard scan . --format sarif --output mg.sarif, upload via github/codeql-action/upload-sarif, and findings show up inline on the PR with a one-click rule explanation.",
+        q: "What is a SARIF file and why does it matter?",
+        a: "SARIF (Static Analysis Results Interchange Format) is the OASIS-standard JSON schema GitHub Code Scanning uses to render security findings as inline PR annotations. Running metricguard scan . --format sarif --output mg.sarif and uploading via github/codeql-action/upload-sarif causes each finding to appear in the PR with a one-click rule explanation, severity, and remediation suggestion.",
       },
       {
-        q: "Can MetricGuard generate SOC 2 / ISO 27001 evidence?",
-        a: "Yes. Pass --evidence audit.md and the CLI produces a timestamped attestation with scan metadata, policy hash, finding inventory, and report integrity hash. It's designed to be dropped straight into your audit folder.",
+        q: "Can MetricGuard generate SOC 2 or ISO 27001 evidence?",
+        a: "Yes. Passing --evidence audit.md produces a timestamped attestation document containing scan metadata, the policy file's SHA-256 hash, the full finding inventory, and a report integrity hash — designed to be filed directly into the audit folder for SOC 2 Type II and ISO 27001 control evidence.",
       },
       {
-        q: "I think you flagged a false positive — what do I do?",
-        a: "Three steps. First, unblock yourself with an inline # metricguard:ignore so CI passes. Second, if it's an enum or schema field, add the ORM schema or extend the bounded-name list in metricguard.yml. Third, file a GitHub issue with the snippet — we run monthly precision audits and FP reports get fixed in the next sprint.",
+        q: "How should I report a false positive?",
+        a: "Three steps. First, unblock CI with an inline # metricguard:ignore. Second, for enum or schema fields, add the ORM schema or extend the bounded-name list in metricguard.yml. Third, file a GitHub issue with the code snippet and rule ID. Precision audits run monthly; verified false-positive reports are addressed in the next release.",
       },
       {
-        q: "Can I route findings to specific teams?",
-        a: "Yes. We parse your CODEOWNERS file and attach an owner field to every finding. Combined with the executive report, that gives a per-team leaderboard of cost contribution and a Sprint Plan grouped by owner — useful for both routing fixes and reporting up.",
+        q: "Can findings be routed to specific teams?",
+        a: "Yes. The scanner parses CODEOWNERS and attaches an owner field to every finding. Combined with the executive report, this produces a per-team leaderboard of estimated cost contribution and a Sprint Plan grouped by owner — suitable for both engineering routing and platform/FinOps reporting upward.",
       },
       {
-        q: "What logs are written and is anything sensitive masked?",
-        a: "All slog output passes through a MaskingHandler that redacts license keys, Stripe IDs, webhook secrets, and JWTs via regex before anything hits stdout, stderr, or a log file. We also use explicit `SafePrefix()` at known sensitive call sites as defense in depth. The CLI defaults to ERROR-level logging; per-engine warnings live in the JSON report's `ssa_engines.<engine>.errors[]` block, not on stderr — you only see noise if you ask for it with `--verbose`.",
+        q: "What is logged, and is sensitive data redacted?",
+        a: "All slog output passes through a MaskingHandler that redacts licence keys, Stripe identifiers, webhook secrets, and JWTs via regex before reaching stdout, stderr, or any log destination. Explicit SafePrefix() guards at known sensitive call sites provide defence in depth. The CLI defaults to ERROR-level logging; per-engine warnings are emitted into the JSON report's ssa_engines.<engine>.errors[] block rather than to stderr, so CI output remains clean unless --verbose is set.",
       },
       {
-        q: "What's the support SLA on Enterprise?",
-        a: "Priority support with a 1-business-day first-response SLA, plus a private Slack Connect channel for live triage. We also commit to a 30-day SLA on rule fixes — if you report a precision regression, the fix lands in the next release.",
+        q: "What is the Enterprise support SLA?",
+        a: "Priority support with a one-business-day first-response SLA and a private Slack Connect channel for live triage. The engineering team additionally commits to a 30-day SLA on rule fixes: a verified precision regression reported via the support channel lands in the next release.",
       },
     ],
   },

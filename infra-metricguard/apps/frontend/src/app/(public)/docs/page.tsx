@@ -132,15 +132,16 @@ export default function DocsPage() {
             Documentation
           </Badge>
           <h1 className="text-4xl font-extrabold tracking-tight md:text-5xl">
-            MetricGuard CLI Reference
+            MetricGuard Documentation
           </h1>
           <p className="mt-4 max-w-3xl text-lg text-muted-foreground">
-            Everything you need to install, run, and integrate the scanner. The flag
-            reference below is generated from the same argparse definitions that power{" "}
+            A complete reference for installing, running, and integrating the MetricGuard
+            scanner. The CLI flag tables below are generated from the same argparse definitions
+            that drive{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
               metricguard --help
             </code>
-            .
+            , so this page and the binary stay in lockstep across releases.
           </p>
           <div className="mt-6 flex flex-wrap gap-3">
             <Button size="sm" asChild>
@@ -159,8 +160,8 @@ export default function DocsPage() {
       <div className="mx-auto max-w-6xl px-4 py-12 md:px-6 md:py-16 lg:grid lg:grid-cols-[1fr_220px] lg:gap-10">
         <article className="min-w-0 space-y-20">
           <section>
-            <SectionHeading id="quickstart" kicker="Step 1" title="Quickstart">
-              Three commands to go from zero to a passing CI gate.
+            <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
+              Three commands take a repository from zero to a CI-enforced cardinality gate.
             </SectionHeading>
             <div className="grid gap-4 md:grid-cols-3">
               {[
@@ -169,21 +170,21 @@ export default function DocsPage() {
                   title: "Install",
                   cmd: "pip install metricguard",
                   body:
-                    "Pure-Python install with optional native engines. Works on macOS (incl. Apple Silicon), Linux, and Windows.",
+                    "Pure-Python install with optional bundled native engines. Supports macOS (including Apple Silicon), Linux (x86_64 and ARM64), and Windows.",
                 },
                 {
                   icon: FileText,
                   title: "Scan",
                   cmd: "metricguard scan .",
                   body:
-                    "Dispatches the right scanner per language. Parallel by default; tuned by CPU and RAM.",
+                    "Dispatches the appropriate scanner per language. Parallel by default; worker count auto-tunes from available CPU and memory.",
                 },
                 {
                   icon: ShieldCheck,
                   title: "Gate CI",
                   cmd: "metricguard scan . --fail-on high",
                   body:
-                    "Exits non-zero on any high-severity finding. Drop into GitHub Actions, GitLab, Jenkins, or any pipeline.",
+                    "Returns a non-zero exit code on any high-severity finding. Drop-in for GitHub Actions, GitLab, Jenkins, Azure DevOps, or any pipeline.",
                 },
               ].map((step) => (
                 <Card key={step.title} className="glass">
@@ -206,9 +207,9 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="how-it-works" kicker="Architecture" title="How MetricGuard works">
-              The scanner is a five-layer pipeline. Each layer narrows the funnel and adds a
-              different kind of evidence, so the report you get is the intersection of every
-              proof we can produce.
+              The scanner is a five-layer pipeline. Each layer narrows the funnel and contributes
+              a different class of evidence, so every reported finding is the intersection of
+              multiple independent proofs.
             </SectionHeading>
 
             <div className="space-y-4">
@@ -218,35 +219,35 @@ export default function DocsPage() {
                   badge: "Layer 1",
                   title: "Semgrep AST patterns",
                   body:
-                    "Forward-scan candidate detection across all 22 languages with ~1,910+ AST rules. Deliberately broad — catches anything that looks like a metric label assignment so the deeper layers have something to evaluate. Runs in parallel, ~1 second per 1,000 files.",
+                    "Forward-scan candidate detection across all 22 languages, driven by approximately 1,910 AST rules. Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
                 },
                 {
                   icon: Layers,
                   badge: "Layer 2",
                   title: "DFA backward tracing",
                   body:
-                    "22 tree-sitter engines walk each candidate variable backward through its file, looking for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, known-bounded names. This is where most false positives are killed. Pure local, no I/O, ~30 ms per file.",
+                    "Twenty-two tree-sitter engines walk each candidate variable backward through its file, searching for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, or membership in a known-bounded-name set. This layer eliminates the majority of false positives. Pure local execution, no I/O, ~30 ms per file.",
                 },
                 {
                   icon: Cpu,
                   badge: "Layer 3",
                   title: "SSA inter-procedural taint",
                   body:
-                    "Five heavy engines build a call graph in SSA form and trace taint across function and module boundaries: Go (mg-go-ssa, 154+ sinks), TypeScript (TS Compiler API, ~113 sinks), C# (Roslyn, ~120 sinks), Java (Eclipse JDT, ~350 sinks), Python (in-process AST). All five run in parallel as a prescan; SSA-validated findings are held to a higher trust bar.",
+                    "Five heavy engines build call graphs in static-single-assignment form and trace taint across function and module boundaries: Go (mg-go-ssa, 154+ sinks), TypeScript (TS Compiler API with full type resolution, ~113 sinks), C# (Roslyn, ~120 sinks), Java (Eclipse JDT, ~350 sinks), and Python (in-process AST). All five run concurrently as a prescan; findings validated by an SSA engine are held to a higher trust bar than DFA-only findings.",
                 },
                 {
                   icon: Cloud,
                   badge: "Layer 4",
                   title: "Infrastructure & cloud SDK scanners",
                   body:
-                    "YAML / JSON / TOML scanners for Prometheus rule files, OpenTelemetry config, Telegraf, CloudWatch EMF — plus proactive AWS / GCP / Azure SDK scanners that fire even with zero Semgrep findings, because the cloud SDK call shapes are stable enough to evaluate directly.",
+                    "YAML, JSON, and TOML scanners for Prometheus rule files, OpenTelemetry collector configs, Telegraf, and CloudWatch EMF — plus proactive AWS, GCP, and Azure SDK scanners that fire even when Semgrep produces no candidates, because cloud SDK call shapes are stable enough to evaluate directly.",
                 },
                 {
                   icon: Sparkles,
                   badge: "Layer 5",
                   title: "Signal Quality & post-processing",
                   body:
-                    "80+ heuristics sort findings into TRUE DANGER / NEEDS REVIEW / NOISE; the NR Source Resolver does cross-function variable tracing on borderline cases; the FinOps calculator attaches a $/month estimate using real Datadog / CloudWatch / Prometheus / GCP pricing; CODEOWNERS routes each finding to a team; baseline suppression hides legacy debt. The report you see is the output of this layer.",
+                    "More than 80 heuristics partition findings into TRUE DANGER / NEEDS REVIEW / NOISE; the NR Source Resolver performs cross-function variable tracing on borderline cases; the FinOps calculator attaches an estimated monthly cost using real Datadog, CloudWatch, Prometheus, and GCP pricing; CODEOWNERS routes each finding to the responsible team; baseline suppression hides legacy debt. The output of this layer is the report.",
                 },
               ].map((layer) => (
                 <Card key={layer.badge} className="glass">
@@ -317,12 +318,12 @@ export default function DocsPage() {
             </div>
 
             <p className="mt-6 text-sm text-muted-foreground">
-              Don&apos;t see your platform? If it exposes any of the standard sink shapes
-              (Counter / Histogram / Gauge / Tag / Dimension / event property) the SSA engines
-              probably already cover it &mdash; run{" "}
+              A platform not listed above? If it exposes any of the standard sink shapes &mdash;
+              Counter, Histogram, Gauge, Tag, Dimension, or event property &mdash; the SSA
+              engines most likely already cover it. Run{" "}
               <code className="font-mono text-xs">metricguard scan</code> with{" "}
-              <code className="font-mono text-xs">--verbose</code> to confirm. For internal
-              wrapper libraries see{" "}
+              <code className="font-mono text-xs">--verbose</code> to confirm. To register an
+              internal wrapper library as a first-class metric sink, see{" "}
               <a href="#precision" className="text-primary underline-offset-2 hover:underline">
                 Precision controls
               </a>
@@ -632,9 +633,9 @@ scopes:
 
           <section>
             <SectionHeading id="precision" kicker="Tuning" title="Precision controls">
-              Three knobs to shape detection on your codebase: tell us about your wrapper
-              libraries, expose your data-model enums, and override the Signal Quality classifier
-              when you disagree.
+              Three mechanisms shape detection on a given codebase: registering internal wrapper
+              libraries as first-class metric sinks, exposing data-model enums to the ORM Schema
+              Registry, and overriding the Signal Quality classifier when needed.
             </SectionHeading>
 
             <div className="space-y-6">
