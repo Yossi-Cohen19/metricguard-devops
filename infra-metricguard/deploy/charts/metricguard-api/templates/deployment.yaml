@@ -141,6 +141,14 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: clerk-secret-key
                   optional: true
+            # Admin gate — Clerk user ID granted access to /api/v1/admin/*.
+            # Empty string disables admin endpoints entirely (returns 403).
+            - name: ADMIN_USER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: admin-user-id
+                  optional: true
             - name: JIRA_BASE_URL
               valueFrom:
                 secretKeyRef:

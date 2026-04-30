@@ -46,6 +46,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.clerkSecretName }}
                   key: publishable-key
+            # Admin gate — read by app/(dashboard)/admin/page.tsx in a
+            # Server Component to decide whether to call notFound().
+            # Empty / missing → /admin returns 404 to everyone.
+            - name: ADMIN_USER_ID
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.clerkSecretName }}
+                  key: admin-user-id
+                  optional: true
           startupProbe:
             httpGet:
               path: {{ .Values.health.livenessPath }}
