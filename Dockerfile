@@ -50,7 +50,8 @@ LABEL org.opencontainers.image.licenses="MIT"
 
 # Runtime-only system packages
 # git: required for differential scanning (--diff flag)
-RUN apk add --no-cache git
+# jq: parses scan output to populate GitHub Action outputs
+RUN apk add --no-cache git jq
 
 # Create a non-root user for security
 RUN addgroup -S appgroup && adduser -S appuser -G appgroup
