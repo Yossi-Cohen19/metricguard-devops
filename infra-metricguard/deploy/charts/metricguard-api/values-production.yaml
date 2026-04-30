@@ -35,6 +35,11 @@ resources:
 
 db:
   sslMode: require
+  # TODO: when production RDS is provisioned, set this to the
+  # MasterUserSecret.SecretArn returned by `aws rds describe-db-instances
+  # --db-instance-identifier metricguard-production-pg`. Without this,
+  # ESO falls back to the app-managed secret (which won't auto-rotate).
+  passwordSecretKey: ""
 
 integrations:
   frontendURL: https://dashboard.metricguard.io

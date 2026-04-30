@@ -40,6 +40,11 @@ migrations:
 db:
   externalSecretName: metricguard-db-credentials
   sslMode: require
+  # ARN of the RDS-managed master user secret. Sourced from
+  # `aws rds describe-db-instances --db-instance-identifier metricguard-staging-pg
+  #  --query 'DBInstances[0].MasterUserSecret.SecretArn'`.
+  # If RDS is recreated, this ARN changes — update here and re-sync Argo.
+  passwordSecretKey: "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-REDACTED"
 
 integrations:
   secretName: metricguard-integrations
