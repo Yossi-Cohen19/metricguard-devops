@@ -9,6 +9,7 @@ import {
   DollarSign,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { fetchAdminMetrics, type AdminMetrics } from "@/lib/api";
 
@@ -64,63 +65,25 @@ export default async function AdminPage() {
 
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card className="border-severity-low/20">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total Organizations
-            </CardTitle>
-            <Building2 aria-hidden="true" className="h-4 w-4 text-severity-low" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold">{data.total_orgs}</div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Active licensed orgs
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-primary/20">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total Scans Processed
-            </CardTitle>
-            <BarChart3 aria-hidden="true" className="h-4 w-4 text-primary" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold">
-              {data.total_scans.toLocaleString()}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              All-time SARIF uploads
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card className="border-severity-resolved/20">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Total FinOps Impact
-            </CardTitle>
-            <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-3xl font-bold">
-              $
-              {data.top_orgs
-                .reduce((sum, o) => sum + o.total_cost, 0)
-                .toLocaleString(undefined, {
-                  minimumFractionDigits: 0,
-                  maximumFractionDigits: 0,
-                })}
-              <span className="text-lg font-normal text-muted-foreground">
-                /mo
-              </span>
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Active waste across all orgs
-            </p>
-          </CardContent>
-        </Card>
+        <KPI
+          title="Total Organizations"
+          value={data.total_orgs}
+          icon={Building2}
+          subtext="Active licensed orgs"
+        />
+        <KPI
+          title="Total Scans Processed"
+          value={data.total_scans.toLocaleString()}
+          icon={BarChart3}
+          subtext="All-time SARIF uploads"
+        />
+        <KPI
+          title="Total FinOps Impact"
+          value={`$${data.top_orgs.reduce((sum, o) => sum + o.total_cost, 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 0 })}/mo`}
+          icon={DollarSign}
+          variant="danger"
+          subtext="Active waste across all orgs"
+        />
       </div>
 
       {/* Top 5 Orgs */}

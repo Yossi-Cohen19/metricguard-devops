@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchPolicyResults, type PolicyResult } from "@/lib/api";
@@ -99,45 +100,15 @@ export default async function PoliciesPage() {
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Pass Rate</CardTitle>
-            <ShieldCheck aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
-          </CardHeader>
-          <CardContent>
-            <div className={`text-3xl font-bold tabular-nums ${passRateColor}`}>{passRate}%</div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Evaluations</CardTitle>
-            <Hash aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{totalEvals}</div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Passed</CardTitle>
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-severity-resolved">{passCount}</div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Failed</CardTitle>
-            <XCircle aria-hidden="true" className="h-4 w-4 text-severity-critical" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-severity-critical">{failCount}</div>
-          </CardContent>
-        </Card>
+        <KPI
+          title="Pass Rate"
+          value={`${passRate}%`}
+          icon={ShieldCheck}
+          variant={passRate >= 80 ? "success" : passRate >= 50 ? "warning" : "danger"}
+        />
+        <KPI title="Total Evaluations" value={totalEvals} icon={Hash} />
+        <KPI title="Passed" value={passCount} icon={CheckCircle2} variant="success" />
+        <KPI title="Failed" value={failCount} icon={XCircle} variant={failCount > 0 ? "danger" : "default"} />
       </div>
 
       {/* Evaluation History */}

@@ -15,14 +15,13 @@ import {
   ShieldCheck,
   User,
   Users,
+  X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
-// Dynamically import Clerk components with ssr: false to avoid hydration issues.
-// Clerk components need ClerkProvider context which is only available on the client.
 const OrganizationSwitcher = dynamic(
   () => import("@clerk/nextjs").then((mod) => mod.OrganizationSwitcher),
   { ssr: false }
@@ -63,9 +62,83 @@ const navSections = [
 interface SidebarProps {
   collapsed: boolean;
   onToggle: () => void;
+  mobileOpen?: boolean;
+  onMobileClose?: () => void;
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+function NavItems({
+  collapsed,
+  pathname,
+  tierInfo,
+  onItemClick,
+}: {
+  collapsed: boolean;
+  pathname: string;
+  tierInfo: { tier: string; available?: number } | null;
+  onItemClick?: () => void;
+}) {
+  return (
+    <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
+      {navSections.map((section) => (
+        <div key={section.title}>
+          {!collapsed && (
+            <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+              {section.title}
+            </p>
+          )}
+          <div className="space-y-1">
+            {section.items.map((item) => {
+              const active = pathname.startsWith(item.href);
+              const isCreditItem = item.href === "/credits";
+              const pill = !collapsed && isCreditItem && tierInfo ? (
+                tierInfo.tier === "enterprise" || tierInfo.tier === "pro" ? (
+                  <span className="ml-auto text-[10px] font-semibold rounded-full bg-severity-medium/20 text-severity-medium px-1.5 py-0.5 leading-none">ENT</span>
+                ) : tierInfo.tier === "credits" ? (
+                  <span className="ml-auto text-[10px] font-mono font-semibold rounded-full bg-primary/15 text-primary px-1.5 py-0.5 leading-none">
+                    {tierInfo.available ?? "—"}
+                  </span>
+                ) : null
+              ) : null;
+
+              const link = (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? "page" : undefined}
+                  onClick={onItemClick}
+                  className={cn(
+                    "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                    active
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
+                    collapsed && "justify-center px-0"
+                  )}
+                >
+                  <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  {!collapsed && <span>{item.label}</span>}
+                  {pill}
+                </Link>
+              );
+
+              if (collapsed) {
+                return (
+                  <Tooltip key={item.href}>
+                    <TooltipTrigger asChild>{link}</TooltipTrigger>
+                    <TooltipContent side="right">{item.label}</TooltipContent>
+                  </Tooltip>
+                );
+              }
+
+              return <div key={item.href}>{link}</div>;
+            })}
+          </div>
+        </div>
+      ))}
+    </nav>
+  );
+}
+
+export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: SidebarProps) {
   const pathname = usePathname();
   const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(null);
 
@@ -94,115 +167,126 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
   const userFallback = (
     <div className="flex items-center gap-2 text-sm text-muted-foreground">
-      <User className="h-5 w-5 shrink-0" />
+      <User aria-hidden="true" className="h-5 w-5 shrink-0" />
       {!collapsed && <span>Dev User</span>}
     </div>
   );
 
   return (
-    <aside
-      className={cn(
-        "flex h-screen flex-col border-r bg-card transition-all duration-300",
-        collapsed ? "w-16" : "w-64"
-      )}
-    >
-      {/* Brand */}
-      <Link href="/overview" className={cn("flex items-center gap-2 px-4 py-4 transition-opacity hover:opacity-80", collapsed && "justify-center px-2")}>
-        <Shield className="h-7 w-7 shrink-0 text-primary" />
-        {!collapsed && <span className="text-lg font-bold tracking-tight">MetricGuard</span>}
-      </Link>
-
-      {/* Org Switcher */}
-      {!collapsed && (
-        <div className="px-3 pb-3">
-          {isClerkConfigured ? (
-            <OrganizationSwitcher
-              appearance={{
-                elements: {
-                  rootBox: "w-full",
-                  organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
-                },
-              }}
-            />
-          ) : (
-            orgFallback
-          )}
-        </div>
-      )}
-
-      <Separator />
-
-      {/* Nav */}
-      <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
-        {navSections.map((section) => (
-          <div key={section.title}>
-            {!collapsed && (
-              <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
-                {section.title}
-              </p>
-            )}
-            <div className="space-y-1">
-              {section.items.map((item) => {
-                const active = pathname.startsWith(item.href);
-                const isCreditItem = item.href === "/credits";
-                const pill = !collapsed && isCreditItem && tierInfo ? (
-                  tierInfo.tier === "enterprise" || tierInfo.tier === "pro" ? (
-                    <span className="ml-auto text-[10px] font-semibold rounded-full bg-severity-medium/20 text-severity-medium px-1.5 py-0.5 leading-none">ENT</span>
-                  ) : tierInfo.tier === "credits" ? (
-                    <span className="ml-auto text-[10px] font-mono font-semibold rounded-full bg-primary/15 text-primary px-1.5 py-0.5 leading-none">
-                      {tierInfo.available ?? "—"}
-                    </span>
-                  ) : null
-                ) : null;
-
-                const link = (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                      active
-                        ? "bg-primary text-primary-foreground"
-                        : "text-muted-foreground hover:bg-accent hover:text-accent-foreground",
-                      collapsed && "justify-center px-0"
-                    )}
-                  >
-                    <item.icon aria-hidden="true" className="h-4 w-4 shrink-0" />
-                    {!collapsed && <span>{item.label}</span>}
-                    {pill}
-                  </Link>
-                );
-
-                if (collapsed) {
-                  return (
-                    <Tooltip key={item.href}>
-                      <TooltipTrigger asChild>{link}</TooltipTrigger>
-                      <TooltipContent side="right">{item.label}</TooltipContent>
-                    </Tooltip>
-                  );
-                }
-
-                return <div key={item.href}>{link}</div>;
-              })}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      <Separator />
-
-      {/* Footer */}
-      <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
-        {isClerkConfigured ? (
-          <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
-        ) : (
-          userFallback
+    <>
+      {/* Desktop sidebar — hidden below lg */}
+      <aside
+        className={cn(
+          "hidden lg:flex h-screen flex-col border-r bg-card transition-all duration-300",
+          collapsed ? "w-16" : "w-64"
         )}
-        <Button variant="ghost" size="icon" onClick={onToggle} className="h-8 w-8">
-          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-        </Button>
-      </div>
-    </aside>
+      >
+        {/* Brand */}
+        <Link
+          href="/overview"
+          className={cn("flex items-center gap-2 px-4 py-4 transition-opacity hover:opacity-80", collapsed && "justify-center px-2")}
+        >
+          <Shield aria-hidden="true" className="h-7 w-7 shrink-0 text-primary" />
+          {!collapsed && <span className="text-lg font-bold tracking-tight">MetricGuard</span>}
+        </Link>
+
+        {/* Org Switcher */}
+        {!collapsed && (
+          <div className="px-3 pb-3">
+            {isClerkConfigured ? (
+              <OrganizationSwitcher
+                appearance={{
+                  elements: {
+                    rootBox: "w-full",
+                    organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                  },
+                }}
+              />
+            ) : (
+              orgFallback
+            )}
+          </div>
+        )}
+
+        <Separator />
+
+        <NavItems collapsed={collapsed} pathname={pathname} tierInfo={tierInfo} />
+
+        <Separator />
+
+        {/* Footer */}
+        <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
+          {isClerkConfigured ? (
+            <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+          ) : (
+            userFallback
+          )}
+          <Button variant="ghost" size="icon" onClick={onToggle} className="h-8 w-8">
+            {collapsed ? <ChevronRight aria-hidden="true" className="h-4 w-4" /> : <ChevronLeft aria-hidden="true" className="h-4 w-4" />}
+          </Button>
+        </div>
+      </aside>
+
+      {/* Mobile drawer — visible below lg when open */}
+      {mobileOpen && (
+        <>
+          {/* Backdrop */}
+          <div
+            className="fixed inset-0 z-40 bg-background/80 backdrop-blur-sm lg:hidden"
+            onClick={onMobileClose}
+            aria-hidden="true"
+          />
+
+          {/* Drawer panel */}
+          <aside className="fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r bg-card lg:hidden">
+            {/* Brand + close */}
+            <div className="flex items-center justify-between px-4 py-4">
+              <Link
+                href="/overview"
+                onClick={onMobileClose}
+                className="flex items-center gap-2 transition-opacity hover:opacity-80"
+              >
+                <Shield aria-hidden="true" className="h-7 w-7 shrink-0 text-primary" />
+                <span className="text-lg font-bold tracking-tight">MetricGuard</span>
+              </Link>
+              <Button variant="ghost" size="icon" onClick={onMobileClose} className="h-8 w-8" aria-label="Close menu">
+                <X aria-hidden="true" className="h-4 w-4" />
+              </Button>
+            </div>
+
+            {/* Org Switcher */}
+            <div className="px-3 pb-3">
+              {isClerkConfigured ? (
+                <OrganizationSwitcher
+                  appearance={{
+                    elements: {
+                      rootBox: "w-full",
+                      organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                    },
+                  }}
+                />
+              ) : (
+                orgFallback
+              )}
+            </div>
+
+            <Separator />
+
+            <NavItems collapsed={false} pathname={pathname} tierInfo={tierInfo} onItemClick={onMobileClose} />
+
+            <Separator />
+
+            {/* Footer */}
+            <div className="flex items-center justify-between p-3">
+              {isClerkConfigured ? (
+                <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+              ) : (
+                userFallback
+              )}
+            </div>
+          </aside>
+        </>
+      )}
+    </>
   );
 }

@@ -3,7 +3,7 @@ export const dynamic = "force-dynamic";
 import { Info } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingsList, type FindingSummary } from "@/lib/api";
-import { EnhancedFindingsTable } from "@/components/dashboard/enhanced-findings-table";
+import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 
 const DEMO_FINDINGS: FindingSummary[] = [
   { id: "f-001", rule_id: "MG-GO-001", severity: "critical", message: "Prometheus metric uses unbounded label 'user_id'", repository: "billing-service", file_path: "internal/metrics/prometheus.go", confidence: 0.94, estimated_monthly_cost: 1420, status: "open", owner: "@platform-team", fingerprint: "abc123de", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-27T10:00:00Z" },
@@ -51,8 +51,8 @@ export default async function FindingsPage() {
       </div>
 
       {isDemo && (
-        <div className="flex items-center gap-3 rounded-lg border border-blue-500/30 bg-blue-950/20 px-4 py-3 text-sm text-blue-300">
-          <Info className="h-4 w-4 shrink-0" />
+        <div className="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-primary">
+          <Info className="h-4 w-4 shrink-0" aria-hidden="true" />
           <p>
             <span className="font-medium">Example data.</span>{" "}
             Upload a scan to see your real findings.
@@ -60,7 +60,7 @@ export default async function FindingsPage() {
         </div>
       )}
 
-      <EnhancedFindingsTable data={findings} />
+      <FindingsTabs data={findings} />
     </div>
   );
 }

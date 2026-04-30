@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2, Info } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, type TeamSummary } from "@/lib/api";
@@ -71,47 +72,10 @@ export default async function TeamsPage() {
 
       {/* Summary Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Total Team Debt</CardTitle>
-            <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-critical" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-severity-critical">
-              ${totalWaste.toLocaleString()}/mo
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Teams Tracked</CardTitle>
-            <Users aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{teams.length}</div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Open Findings</CardTitle>
-            <AlertTriangle aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{totalFindings}</div>
-          </CardContent>
-        </Card>
-
-        <Card className="glass">
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Clean Teams</CardTitle>
-            <CheckCircle2 aria-hidden="true" className="h-4 w-4 text-severity-resolved" />
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums text-severity-resolved">{cleanTeams}</div>
-          </CardContent>
-        </Card>
+        <KPI title="Total Team Debt" value={`$${totalWaste.toLocaleString()}/mo`} icon={DollarSign} variant="danger" />
+        <KPI title="Teams Tracked" value={teams.length} icon={Users} />
+        <KPI title="Open Findings" value={totalFindings} icon={AlertTriangle} variant={totalFindings > 0 ? "warning" : "default"} />
+        <KPI title="Clean Teams" value={cleanTeams} icon={CheckCircle2} variant="success" />
       </div>
 
       {/* Leaderboard Chart */}
