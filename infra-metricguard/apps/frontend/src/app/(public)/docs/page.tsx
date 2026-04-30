@@ -236,15 +236,6 @@ metricguard health`}</CodeBlock>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">Full install (Pro extras)</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Pulls in <code className="font-mono">semgrep</code>, tree-sitter parsers, and{" "}
-                  <code className="font-mono">rich</code> for premium terminal output.
-                </p>
-                <CodeBlock>{`pip install "metricguard[pro]"`}</CodeBlock>
-              </div>
-
-              <div>
                 <h3 className="mb-2 text-base font-semibold">Optional native engines</h3>
                 <ul className="space-y-1.5 text-sm text-muted-foreground">
                   <li>
@@ -428,7 +419,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install "metricguard[pro]"
+      - run: pip install metricguard
       - run: metricguard scan . \\
             --diff origin/main \\
             --format sarif \\
@@ -445,7 +436,7 @@ jobs:
 metricguard:
   image: python:3.12-slim
   script:
-    - pip install "metricguard[pro]"
+    - pip install metricguard
     - metricguard scan . --format junit --output results.xml --fail-on high
   artifacts:
     when: always
@@ -460,7 +451,7 @@ metricguard:
   stages {
     stage('MetricGuard') {
       steps {
-        sh 'pip install "metricguard[pro]"'
+        sh 'pip install metricguard'
         sh 'metricguard scan . --format junit --output results.xml --fail-on high'
         junit 'results.xml'
       }
