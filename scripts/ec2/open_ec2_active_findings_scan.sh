@@ -538,11 +538,7 @@ git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".instea
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-# R908: clone the r907-tp-ledger branch (carries 19 R908 engine fixes
-# A.S1-A.S8 + B.CL-03/04/05/06/08/09/10 + C.CL-07/11/12 + C.B5/B7/B8 +
-# §4-FU-1..4). Verified locally: 599/599 pytest pass + laudspeaker R907 TD=24
-# replay → R908 TD=0. See Reports/audits/wave900_active_findings/r907/R907_MASTER_AUDIT.md.
-git clone --depth 1 -b r907-tp-ledger "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
+git clone --depth 1 "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
 cd MetricGuard
 
 # Python venv + install
