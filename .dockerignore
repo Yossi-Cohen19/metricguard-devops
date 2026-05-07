@@ -1,0 +1,70 @@
+# Docker build-context exclusions (S36 C3).
+# Without this file, `docker build .` ships the entire repo (multi-GB) into
+# the build daemon. Keep the context to ~tens of MB.
+
+# ── Heavy local artefacts ──────────────────────────────────────────────────
+Reports/
+Traps/
+Traps_enterprise_ssa_pri/
+repos/
+repos_with_active_findings/
+infra-metricguard/
+graphify-out/
+prompts/
+docs/
+
+# ── Local environments / caches ────────────────────────────────────────────
+.venv/
+venv/
+.tox/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# ── Build artefacts the runtime image doesn't need ─────────────────────────
+metricguard/scanners/deep_scan/csharp/bin/
+metricguard/scanners/deep_scan/csharp/obj/
+metricguard/scanners/deep_scan/java/target/
+metricguard/scanners/deep_scan/java/.mvn/
+metricguard/scanners/deep_scan/typescript/node_modules/
+metricguard/scanners/deep_scan/typescript/tsconfig*.tsbuildinfo
+
+# ── Source files that the runtime image does NOT need ──────────────────────
+# Keep the compiled artefacts (mg-go-ssa, mg-java-ssa.jar, *.js) but skip
+# the upstream sources to slim the image.
+metricguard/scanners/deep_scan/go/analyzer/*.go
+metricguard/scanners/deep_scan/go/analyzer/go.mod
+metricguard/scanners/deep_scan/go/analyzer/go.sum
+metricguard/scanners/deep_scan/csharp/*.cs
+metricguard/scanners/deep_scan/csharp/*.csproj
+metricguard/scanners/deep_scan/csharp/*.sln
+metricguard/scanners/deep_scan/java/src/
+metricguard/scanners/deep_scan/java/pom.xml
+metricguard/scanners/deep_scan/typescript/*.ts
+metricguard/scanners/deep_scan/typescript/package*.json
+metricguard/scanners/deep_scan/typescript/tsconfig*.json
+
+# ── VCS, IDE, OS metadata ──────────────────────────────────────────────────
+.git/
+.github/
+.gitignore
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# ── Tests + dev-only files ─────────────────────────────────────────────────
+tests/
+scripts/
+benchmarks/
+notebooks/
+examples/
+
+# ── Editable-install pollution ─────────────────────────────────────────────
+*.egg-info/
+build/
+dist/
