@@ -30,11 +30,23 @@ RUN apk add --no-cache \
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-# Copy and install dependencies first (Docker layer cache optimization)
-COPY requirements.txt /tmp/requirements.txt
+# S65 Cluster D Issue 5: install all production deps (pydantic, PyYAML,
+# cryptography) + the [semgrep] extra from pyproject.toml — single source
+# of truth, so the `semgrep<1.158.0` cap from
+# feedback_semgrep_version_pin.md reaches the build automatically.
+# requirements.txt is now a deprecation stub; pyproject.toml owns dep
+# resolution.
+#
+# A tiny stub `metricguard/__init__.py` lets pip's wheel-build pass
+# succeed without copying the full source into the builder (preserves
+# layer caching). The runtime stage replaces the stub with the real
+# source via `pip install -e /app` at line ~74.
+RUN mkdir -p /tmp/mg-build/metricguard && \
+    touch /tmp/mg-build/metricguard/__init__.py
+COPY pyproject.toml /tmp/mg-build/pyproject.toml
+COPY README.md /tmp/mg-build/README.md
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r /tmp/requirements.txt && \
-    pip install --no-cache-dir semgrep>=1.60.0
+    pip install --no-cache-dir '/tmp/mg-build/.[semgrep]'
 
 # ── Stage 2: Runtime ─────────────────────────────────────────────────────────
 FROM python:3.11-alpine AS runtime
