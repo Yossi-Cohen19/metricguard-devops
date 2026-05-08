@@ -52,4 +52,4 @@ exec ssh \
   -o ServerAliveCountMax=10 \
   -i "${HOME}/.ssh/${KEY_NAME}.pem" \
   "ec2-user@${IP}" \
-  "sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log"
+  "sudo tail -F /var/log/metricguard-shard-S${SHARD}-active.log"
