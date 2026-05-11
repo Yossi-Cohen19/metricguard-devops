@@ -8,12 +8,19 @@ import (
 )
 
 // Patterns that match sensitive values in log attributes.
+//
+// The license-key pattern uses an open-ended tier-token gate (`mg_<2-10
+// lowercase chars>_<random>`) to match every prefix the API actually
+// generates today (`mg_ent_`, `mg_basic_`, `mg_credits_`, `mg_trial_`)
+// plus the legacy rows still in the database (`mg_pro_`, `mg_free_`).
+// The case-insensitive flag covers operator typos where shell auto-cap
+// turns a key into uppercase. Mirrors metricguard/core/log_masking.py.
 var sensitivePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`mg_(free|pro|enterprise)_[a-zA-Z0-9]+`), // license keys
-	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                      // Stripe customer IDs
-	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),           // Stripe secret keys
-	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                    // Stripe webhook secrets
-	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                      // Stripe subscription IDs
+	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
+	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                          // Stripe customer IDs
+	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),               // Stripe secret keys
+	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                        // Stripe webhook secrets
+	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                          // Stripe subscription IDs
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.
