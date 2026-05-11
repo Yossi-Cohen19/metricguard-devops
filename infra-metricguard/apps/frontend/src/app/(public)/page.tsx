@@ -129,7 +129,7 @@ const ENTERPRISE_EXTRAS = [
   "JUnit XML for Jenkins / GitLab / Azure DevOps",
   "Jira / Slack scan alerting on critical findings",
   "SaaS dashboard with findings upload & team leaderboard",
-  "30-day offline JWT + 7-day grace (air-gap compatible)",
+  "30-day offline JWT + 7-day grace (air-gap compatible on Enterprise)",
   "Enterprise Impact Calculator (live API pricing)",
   "Priority support & SLA",
 ];

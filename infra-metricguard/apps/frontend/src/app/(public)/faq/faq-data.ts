@@ -206,11 +206,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     entries: [
       {
         q: "Can MetricGuard run offline or in an air-gapped environment?",
-        a: "Yes, on the Enterprise plan. The Enterprise licence is delivered as a 30-day signed JWT with a 7-day grace period after expiry, so the CLI runs without network access at all — full DFA and SSA analysis, all 22 languages, every output format. The only feature that requires network connectivity is --upload to the SaaS dashboard, which is naturally unavailable in an air-gapped configuration.",
+        a: "Yes, on the Enterprise plan, with two documented network touch-points. Activation: the licence key is exchanged once for a 30-day signed JWT via metricguard activate; on a true air-gap host this is performed on any connected machine and ~/.metricguard/license.jwt is copied across. Renewal: when the JWT expires, the CLI attempts one HTTPS call to /api/v1/license/refresh on the next scan; setting MG_LICENSE_OFFLINE=1 suppresses that call entirely (the cached JWT is honoured up to the 7-day grace period, then the CLI degrades to Basic until re-activation). Between activation and renewal the CLI runs with zero outbound network — full DFA and SSA analysis, all 22 languages, every output format. The Pay-as-you-Go tier reserves and finalises one credit per scan over the credits API and is not air-gap compatible.",
       },
       {
         q: "Does MetricGuard transmit source code?",
-        a: "No. Source code is analysed locally and never leaves the machine performing the scan. On Enterprise the CLI is fully offline. On Pay-as-you-Go the CLI exchanges small JSON messages with the credits API to reserve and finalise one credit per scan; those messages contain billing metadata only — repository names, scan IDs, finding counts — never source. --upload is the only feature that transmits findings to the SaaS dashboard, and it is strictly opt-in.",
+        a: "No. Source code is analysed locally and never leaves the machine performing the scan. The CLI makes outbound HTTPS calls only for license lifecycle and credits accounting: POST /api/v1/license/activate (once at metricguard activate), POST /api/v1/license/refresh (on JWT expiry, suppressible with MG_LICENSE_OFFLINE=1), and POST /api/v1/credits/reserve + /api/v1/credits/complete (Pay-as-you-Go tier only — the reserve body is an empty JSON object, complete carries a single reservation_id; neither carries repository names or findings). --upload is the only feature that transmits findings to the SaaS dashboard: the payload is a SARIF report plus the auto-detected git origin URL, commit SHA, branch name, and the runner hostname. Each of those metadata fields has a documented opt-out (--no-git-metadata / MG_UPLOAD_REDACT_REPO=1 and MG_SCAN_HOST_REDACT=1), and --upload itself is strictly opt-in.",
       },
       {
         q: "What happens when the licence expires?",
@@ -243,6 +243,10 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       {
         q: "What is the Enterprise support SLA?",
         a: "Priority support with a one-business-day first-response SLA and a private Slack Connect channel for live triage. The engineering team additionally commits to a 30-day SLA on rule fixes: a verified precision regression reported via the support channel lands in the next release.",
+      },
+      {
+        q: "What outbound network calls does the CLI make?",
+        a: "Five HTTPS endpoints, all on the configured api_url (default https://api.metricguard.io; overridable per scan with --api-url or the METRICGUARD_API_URL env var). License lifecycle: POST /api/v1/license/activate (once per metricguard activate) and POST /api/v1/license/refresh (on JWT expiry, suppressible with MG_LICENSE_OFFLINE=1). Credits accounting (Pay-as-you-Go only): POST /api/v1/credits/reserve at scan start and POST /api/v1/credits/complete at scan end. Findings upload (opt-in): POST /api/v1/sarif/upload only when --upload is passed. Every request transports the license key in the X-License-Key header; non-HTTPS URLs are refused at the CLI layer and again as defense-in-depth inside each helper. There is no telemetry, no version-pinging, no install ping, no error reporting, and no third-party endpoint. Embedded Semgrep is invoked with --metrics=off --disable-version-check plus the SEMGREP_SEND_METRICS=off and SEMGREP_ENABLE_VERSION_CHECK=0 environment variables; its own r2c telemetry is fully suppressed. Connection timeouts honour MG_HTTP_TIMEOUT for environments behind slow corporate proxies.",
       },
     ],
   },
