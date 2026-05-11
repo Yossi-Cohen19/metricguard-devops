@@ -85,6 +85,20 @@ ENV PATH="/opt/venv/bin:$PATH" \
 
 RUN pip install --no-cache-dir -e /app
 
+# R912 S7 / E1 Issue 1 — engage the production build-time gate.
+# Rewrites metricguard/core/_build_info.py so that:
+#   - license.validate_license refuses MG_FORCE_ENTERPRISE in this image
+#   - license._resolve_public_key_pem refuses MG_JWT_PUBLIC_KEY_PEM in this image
+#   - cli.run_scan refuses to honour MG_FORCE_ENTERPRISE in this image
+# Source distributions keep the False default so the test suite + EC2
+# benchmarks + local dev still work. The strip is a one-line sed because
+# _build_info.py keeps the constant assignment on one line for exactly
+# this reason. Sprint 27 (F1) extends this strip step in the release
+# workflow alongside the JDK/.NET/Node installs.
+RUN sed -i 's/IS_PRODUCTION_BUILD = False/IS_PRODUCTION_BUILD = True/' \
+    /app/metricguard/core/_build_info.py \
+    && grep -q 'IS_PRODUCTION_BUILD = True' /app/metricguard/core/_build_info.py
+
 # Switch to non-root user
 USER appuser
 
