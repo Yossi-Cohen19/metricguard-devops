@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (263 repos in repos_with_active_findings/ as of 2026-05-07)
+# MetricGuard — Active Findings Scan (262 repos in repos_with_active_findings/ as of 2026-05-07)
 # Sources: repos_with_active_findings/ (all A-Z subdirs)
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
@@ -24,11 +24,11 @@ NUM_SHARDS=28  # 28 shards × 64 vCPU = 1,792 vCPU
 WORKERS=62                     # 64 cores, 62 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-${MG_SCAN_ROUND:-round72}}"
-SCAN_TIMEOUT=7200              # 2 hours/repo (kubernetes/tensorflow can be slow)
+SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
 DISK_SIZE=400                  # 400GB — large repos + clone depth
 
 # ──────────────────────────────────────────────────────────────────
-# 263 repos — all repos with confirmed active findings (post-R908: 47 zero-TP repos removed 2026-05-07)
+# 262 repos — all repos with confirmed active findings (post-R908: 47 zero-TP repos removed 2026-05-07)
 # LPT-balanced: one very-heavy anchor per shard, lighter repos fill
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
@@ -316,7 +316,7 @@ REPOS=(
   "https://github.com/Shopify/sarama.git"
   "https://github.com/temporalio/sdk-java.git"
 
-  # ── S26 (9) — ANCHOR: seldon-core (node-newrelic removed R908) ─────────────────────────────
+  # ── S26 (8) — ANCHOR: seldon-core (node-newrelic removed R908; azure-sdk-for-net removed R909 — 204K files, untractable) ─────────────────────────────
   "https://github.com/SeldonIO/seldon-core.git"
   "https://github.com/syncthing/syncthing.git"
   "https://github.com/Unleash/unleash.git"
@@ -324,7 +324,6 @@ REPOS=(
   "https://github.com/open-feature/flagd.git"
   "https://github.com/prometheus/alertmanager.git"
   "https://github.com/kubernetes/autoscaler.git"
-  "https://github.com/Azure/azure-sdk-for-net.git"
   "https://github.com/backstage/backstage.git"
 
   # ── S27 (9) — ANCHOR: camel (buildkit removed R908) ─────────────────────────────
@@ -356,13 +355,10 @@ REPOS=(
 COLLISION_NAMES="flux queues operator agent charts connect"
 
 TOTAL_REPOS=${#REPOS[@]}
-# Shard sizes after R908 zero-TP prune (2026-05-07): even-count distribution
-# 11 shards × 10 repos + 17 shards × 9 repos = 263 repos / 28 shards.
-# Spread the +1 shards evenly (pattern: roughly every 3rd shard has 10).
-# LPT-by-wall-time will be re-introduced in the next round once R909 actual
-# elapsed times for the pruned corpus are available.
-SHARD_SIZES=(10 9 9 10 9 9 10 9 9 10 9 9 10 9 10 9 9 10 9 9 10 9 9 10 9 9 10 10)
-SHARD_STARTS=(0 10 19 28 38 47 56 66 75 84 94 103 112 122 131 141 150 159 169 178 187 197 206 215 225 234 243 253)
+# Shard sizes after R909 azure-sdk-for-net removal (2026-05-08): 262 repos / 28 shards.
+# S26 reduced from 9→8 (azure-sdk-for-net removed; 204K files, exceeded 7200s timeout).
+SHARD_SIZES=(10 9 9 10 9 9 10 9 9 10 9 9 10 9 10 9 9 10 9 9 10 9 9 10 9 8 10 10)
+SHARD_STARTS=(0 10 19 28 38 47 56 66 75 84 94 103 112 122 131 141 150 159 169 178 187 197 206 215 225 234 242 252)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
