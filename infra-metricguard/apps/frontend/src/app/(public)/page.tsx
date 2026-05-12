@@ -134,6 +134,14 @@ const ENTERPRISE_EXTRAS = [
   "Priority support & SLA",
 ];
 
+const LIVE_INTEGRATED = new Set([
+  "Prometheus",
+  "Datadog",
+  "CloudWatch",
+  "GCP Monitoring",
+  "Azure Monitor",
+]);
+
 const PLATFORMS = [
   "Prometheus",
   "Datadog",
@@ -228,9 +236,20 @@ export default function LandingPage() {
                   className="rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
                 >
                   {p}
+                  {LIVE_INTEGRATED.has(p) && (
+                    <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-400">
+                      Live API
+                    </span>
+                  )}
                 </span>
               ))}
             </div>
+            <p className="mx-auto mt-6 max-w-2xl text-xs text-muted-foreground/70">
+              <span className="inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-400 mr-1.5">
+                Live API
+              </span>
+              On Enterprise: pull live cardinality and pricing from Datadog, Prometheus, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. The remaining {PLATFORMS.length - LIVE_INTEGRATED.size} platforms ship as static SDK-call detection.
+            </p>
           </div>
         </div>
       </section>
