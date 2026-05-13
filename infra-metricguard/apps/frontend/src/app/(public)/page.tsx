@@ -113,7 +113,7 @@ const CREDITS_FEATURES = [
   "Semantic Import Gate (94.4% FP suppression)",
   "YAML, JSON, TOML infra scanners",
   "AWS / GCP / Azure cloud SDK scanners",
-  "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
+  "ORM & Schema Awareness — heuristics today; full Prisma / GORM / JPA / EF Core registry queued for Sprint S36",
   "SARIF + JSON output with evidence + why_risky narrative",
   "Baseline suppression for legacy debt",
   "FinOps cost estimates with fix_priority_score",

@@ -91,7 +91,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "What is the ORM Schema Registry?",
-        a: "An automatic layer that ingests data-model definitions — Prisma schema files, GORM struct tags, JPA @Enumerated annotations, and EF Core model types — and treats their enum members as a bounded-value source of truth. A finding on order.status is suppressed with a 'proven bounded by ORM schema' reason in the SARIF output when the underlying schema declares OrderStatus as an enum. The registry is the single largest contributor to precision on schema-aware codebases and requires no configuration: schemas are discovered automatically within the scanned tree.",
+        a: "A planned automatic layer that ingests data-model definitions — Prisma schema files, GORM struct tags, JPA @Enumerated annotations, and EF Core model types — and treats their enum members as a bounded-value source of truth. Note (Sprint S36 status): the registry is wired into the DFA engines but resolves the wrong project root on every caller, so it has been silently empty in production since it shipped. The find_project_root helper that closes the gap has landed in metricguard/core/project_root.py; the per-DFA wiring fix is queued in Sprint S36. Until the fix lands, ORM-bounded findings rely on regex bounded-name heuristics (KNOWN_BOUNDED_NAMES — status, region, env, tier, etc.), not schema parsing. Once Sprint S36 lands, a finding on order.status will be suppressed with a 'proven bounded by ORM schema' reason in the SARIF output when the underlying schema declares OrderStatus as an enum, and no configuration is required — schemas are discovered automatically within the scanned tree.",
       },
       {
         q: "What about cloud-provider metric SDKs?",
