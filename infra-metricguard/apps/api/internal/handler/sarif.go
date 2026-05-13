@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +15,37 @@ import (
 	"github.com/metricguard/api/internal/model"
 	"github.com/metricguard/api/internal/parser"
 )
+
+// scanErrorMaskPatterns mirror middleware/logmask.go sensitivePatterns
+// (they live in a different package; duplicated here to avoid pulling
+// middleware → handler imports, which would create a cycle since
+// middleware already imports handler). Any new sensitive token added
+// to logmask.go must be added here too.
+//
+// G1-19: scan_errors.error_message is written straight from the
+// upstream SDK error string (Stripe, Jira, parser, etc.) and surfaces
+// in the /admin/scan-errors dashboard. The slog MaskingHandler does
+// not touch values written directly to the DB, so we mask here before
+// INSERT.
+var scanErrorMaskPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
+	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),
+	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),
+	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),
+	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),
+}
+
+func maskScanErrorMessage(s string) string {
+	for _, pat := range scanErrorMaskPatterns {
+		s = pat.ReplaceAllStringFunc(s, func(match string) string {
+			if len(match) > 8 {
+				return match[:8] + "***"
+			}
+			return "***"
+		})
+	}
+	return s
+}
 
 // countAtOrAbove totals the findings in a parse result that meet or exceed
 // the configured severity threshold. Used to decide whether a per-tenant
@@ -73,9 +105,15 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 
-	// PRO/Enterprise: 50MB limit. Free tier: 10MB.
+	// PRO/Enterprise: 50MB limit. Credits / free: 10MB.
+	// G1-01: read the tier via the shared handler.tierKey (see
+	// context.go). The pre-Sprint-29 code used a handler-local
+	// `contextKey("tier")` whose type identity disagreed with the
+	// `middleware.tierContextKey` used by ProGuard — every lookup
+	// silently missed and even Enterprise uploads stayed capped at
+	// 10 MB.
 	maxBytes := int64(10 << 20)
-	if tier, _ := r.Context().Value(contextKey("tier")).(string); tier == "pro" || tier == "enterprise" {
+	if tier, _ := r.Context().Value(tierKey).(string); tier == "pro" || tier == "enterprise" {
 		maxBytes = 50 << 20
 	}
 
@@ -149,8 +187,15 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		billed = true
 	}
 
-	// Parse SARIF → extract findings into the findings table
-	parseCtx, parseCancel := context.WithTimeout(r.Context(), 60*time.Second)
+	// G1-17: parse SARIF in a context detached from r.Context(). The
+	// global chimw.Timeout(30s) clamps any child of r.Context() to
+	// 30s, so the prior `context.WithTimeout(r.Context(), 60s)` was
+	// effectively a 30s budget — large Enterprise SARIF blobs
+	// (100k findings) silently failed mid-parse, the report row was
+	// already stored, and the credit had just been billed. Use
+	// context.Background() so the parser owns its own 60s budget
+	// regardless of whether the client disconnected.
+	parseCtx, parseCancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer parseCancel()
 
 	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
@@ -226,6 +271,10 @@ func (h *SARIFHandler) recordScanError(orgID, repository, errorType, message str
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		// G1-19: redact sensitive tokens before INSERT — the slog
+		// MaskingHandler only covers values that pass through `slog`,
+		// not values written straight to the DB.
+		message = maskScanErrorMessage(message)
 		// Cap message length to keep the table small even when the SDK
 		// returns a verbose stack trace.
 		if len(message) > 2000 {

@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -66,6 +67,20 @@ func (h *BaselineHandler) List(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, baselines)
 }
 
+// baselineUploadMaxBytes caps the request body for POST
+// /api/v1/baselines at 1 MiB. A SARIF fingerprint is 16 hex chars
+// (~24 bytes after JSON quoting) — 1 MiB ≈ 40k fingerprints, which is
+// well over the per-org cap below. (G1-09)
+const baselineUploadMaxBytes = 1 << 20
+
+// baselineMaxFingerprints bounds the per-baseline fingerprint count.
+// SARIFParser.loadBaseline rebuilds a `map[string]bool` per upload,
+// so an attacker (or buggy CLI) holding a valid key could dump
+// millions of bogus fingerprints and amplify the cost of every
+// subsequent SARIF upload. 100k is well above any legitimate
+// monorepo's open-finding baseline. (G1-09)
+const baselineMaxFingerprints = 100_000
+
 // Upload stores a new baseline fingerprint set.
 // POST /api/v1/baselines
 func (h *BaselineHandler) Upload(w http.ResponseWriter, r *http.Request) {
@@ -75,15 +90,40 @@ func (h *BaselineHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, baselineUploadMaxBytes)
 	var req model.BaselineUploadRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large (max 1MiB)"})
 		return
 	}
 
 	if req.Repository == "" || len(req.Fingerprints) == 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "repository and fingerprints required"})
 		return
+	}
+
+	if len(req.Fingerprints) > baselineMaxFingerprints {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("max %d fingerprints per baseline (got %d)", baselineMaxFingerprints, len(req.Fingerprints)),
+		})
+		return
+	}
+
+	// De-duplicate. Two fingerprints repeated in the same upload are
+	// no more useful than one, and `SARIFParser.loadBaseline` reads
+	// them into a `map[string]bool` per scan — keeping them unique
+	// on write saves space + per-scan amortised cost.
+	if len(req.Fingerprints) > 1 {
+		seen := make(map[string]struct{}, len(req.Fingerprints))
+		deduped := req.Fingerprints[:0]
+		for _, fp := range req.Fingerprints {
+			if _, ok := seen[fp]; ok {
+				continue
+			}
+			seen[fp] = struct{}{}
+			deduped = append(deduped, fp)
+		}
+		req.Fingerprints = deduped
 	}
 
 	if req.Branch == "" {

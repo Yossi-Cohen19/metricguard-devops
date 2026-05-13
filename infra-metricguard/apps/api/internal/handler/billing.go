@@ -68,25 +68,58 @@ func (h *BillingHandler) CreateCheckout(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]string{"url": s.URL})
 }
 
-// CreatePortal creates a Stripe Customer Portal session.
+// CreatePortal creates a Stripe Customer Portal session for the
+// authenticated org.
+//
 // POST /api/v1/billing/portal
+//
+// G1-04: the pre-Sprint-29 handler trusted a `customer_id` body
+// field — any caller with a valid X-License-Key could POST another
+// org's `cus_...` and receive a Stripe-signed portal URL letting them
+// view invoices, change payment method, and cancel the OTHER org's
+// subscription. The customer ID is now derived server-side from the
+// licenses row keyed by org_id (the orgID is injected into context
+// by LicenseAuth and cannot be spoofed via headers). The request body
+// is no longer read.
 func (h *BillingHandler) CreatePortal(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		CustomerID string `json:"customer_id"`
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.CustomerID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "customer_id required"})
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var customerID string
+	if err := h.db.QueryRow(ctx,
+		`SELECT COALESCE(stripe_customer_id, '') FROM licenses WHERE org_id = $1 AND active = true LIMIT 1`,
+		orgID,
+	).Scan(&customerID); err != nil {
+		// pgx.ErrNoRows or any other failure — treat as no Stripe
+		// customer on file. We deliberately return 404 (not 500) so a
+		// frontend never spins waiting for a portal URL that cannot
+		// exist for this org.
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": "no Stripe customer on file for this org — complete checkout first",
+		})
+		return
+	}
+	if customerID == "" {
+		writeJSON(w, http.StatusNotFound, map[string]string{
+			"error": "no Stripe customer on file for this org — complete checkout first",
+		})
 		return
 	}
 
 	params := &stripe.BillingPortalSessionParams{
-		Customer:  stripe.String(req.CustomerID),
+		Customer:  stripe.String(customerID),
 		ReturnURL: stripe.String(fmt.Sprintf("%s/settings", h.cfg.FrontendURL)),
 	}
 
 	s, err := portalsession.New(params)
 	if err != nil {
-		h.log.Error("stripe portal creation failed", "error", err)
+		h.log.Error("stripe portal creation failed", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to create portal session"})
 		return
 	}

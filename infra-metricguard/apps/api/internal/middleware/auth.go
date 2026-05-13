@@ -11,13 +11,24 @@ import (
 	"github.com/metricguard/api/internal/handler"
 )
 
+// writeAuthError sends a JSON error response with the right
+// Content-Type. The pre-Sprint-29 code used `http.Error(w, body, ...)`
+// for 401/403 responses, which sets `Content-Type: text/plain;
+// charset=utf-8` even when the body is JSON — third-party clients
+// (and the CLI's OpenAPI parser) mis-classified the response. (G1-14)
+func writeAuthError(w http.ResponseWriter, status int, body string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write([]byte(body))
+}
+
 // LicenseAuth validates the X-License-Key header and injects org_id into context.
 func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			key := strings.TrimSpace(r.Header.Get("X-License-Key"))
 			if key == "" {
-				http.Error(w, `{"error":"X-License-Key header required"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, `{"error":"X-License-Key header required"}`)
 				return
 			}
 
@@ -35,12 +46,12 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 
 			if err != nil {
 				log.Info("auth: license not found", "key_prefix", SafePrefix(key))
-				http.Error(w, `{"error":"invalid license key"}`, http.StatusUnauthorized)
+				writeAuthError(w, http.StatusUnauthorized, `{"error":"invalid license key"}`)
 				return
 			}
 
 			if !active || time.Now().After(expiresAt) {
-				http.Error(w, `{"error":"license expired or inactive"}`, http.StatusForbidden)
+				writeAuthError(w, http.StatusForbidden, `{"error":"license expired or inactive"}`)
 				return
 			}
 

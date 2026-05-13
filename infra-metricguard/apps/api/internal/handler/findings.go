@@ -2,12 +2,15 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/model"
@@ -25,8 +28,26 @@ func NewFindingsHandler(db *pgxpool.Pool, log *slog.Logger, jira *integration.Ji
 	return &FindingsHandler{db: db, log: log, jira: jira}
 }
 
+// defaultFindingsLimit / maxFindingsLimit bound the page size for the
+// GET /api/v1/findings endpoint. The pre-Sprint-29 handler had a
+// hard-coded LIMIT 200 with no pagination — Enterprise customers
+// with 5000 open findings only ever saw the most-recent 200. Sprint
+// 29 (G1-10) keeps the default snug (the dashboard's lazy-load list
+// is the only consumer today) but raises the cap so power users can
+// drain the whole set via `?limit=1000&offset=...`.
+const (
+	defaultFindingsLimit = 200
+	maxFindingsLimit     = 1000
+)
+
 // List returns findings for the authenticated org.
-// GET /api/v1/findings?severity=critical&status=open
+// GET /api/v1/findings?severity=critical&status=open&limit=200&offset=0
+//
+// G1-10: response shape now includes `findings`, `total`, `limit`,
+// and `offset` so the dashboard can render an honest
+// "N of M findings" caption and paginate forward. Backward-compat:
+// callers that ignore the new envelope keys still see the same
+// array under `findings`.
 func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
@@ -40,38 +61,65 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repository")
 	showSuppressed := r.URL.Query().Get("suppressed") == "true"
 
+	limit := defaultFindingsLimit
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			if n > maxFindingsLimit {
+				n = maxFindingsLimit
+			}
+			limit = n
+		}
+	}
+	offset := 0
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = n
+		}
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	query := `SELECT id, rule_id, severity, message, repository, file_path,
-	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at
-	          FROM findings WHERE org_id = $1`
+	whereClause := ` WHERE org_id = $1`
 	args := []any{orgID}
 	argIdx := 2
 
 	if severity != "" {
-		query += fmt.Sprintf(` AND severity = $%d`, argIdx)
+		whereClause += fmt.Sprintf(` AND severity = $%d`, argIdx)
 		args = append(args, severity)
 		argIdx++
 	}
 	if status != "" {
-		query += fmt.Sprintf(` AND status = $%d`, argIdx)
+		whereClause += fmt.Sprintf(` AND status = $%d`, argIdx)
 		args = append(args, status)
 		argIdx++
 	} else if !showSuppressed {
-		query += ` AND status != 'suppressed'`
+		whereClause += ` AND status != 'suppressed'`
 	}
 	if owner != "" {
-		query += fmt.Sprintf(` AND owner = $%d`, argIdx)
+		whereClause += fmt.Sprintf(` AND owner = $%d`, argIdx)
 		args = append(args, owner)
 		argIdx++
 	}
 	if repo != "" {
-		query += fmt.Sprintf(` AND repository = $%d`, argIdx)
+		whereClause += fmt.Sprintf(` AND repository = $%d`, argIdx)
 		args = append(args, repo)
 		argIdx++
 	}
-	query += ` ORDER BY created_at DESC LIMIT 200`
+
+	// Total count first — lets the dashboard render "N of M".
+	var total int
+	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM findings`+whereClause, args...).Scan(&total); err != nil {
+		h.log.Error("failed to count findings", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+
+	query := `SELECT id, rule_id, severity, message, repository, file_path,
+	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at
+	          FROM findings` + whereClause +
+		fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
+	args = append(args, limit, offset)
 
 	rows, err := h.db.Query(ctx, query, args...)
 	if err != nil {
@@ -100,7 +148,12 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		findings = []model.FindingSummary{}
 	}
 
-	writeJSON(w, http.StatusOK, findings)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"findings": findings,
+		"total":    total,
+		"limit":    limit,
+		"offset":   offset,
+	})
 }
 
 // GetByID returns a single finding with full detail (code diff, DFA trace).
@@ -135,8 +188,17 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.Status, &f.JiraIssueKey,
 		&f.CreatedAt, &f.ResolvedAt,
 	)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "finding not found"})
+		return
+	}
+	if err != nil {
+		// G1-21: don't mask infra failures as 404. Operators chasing
+		// "why does the customer's finding return 404" were sent down
+		// the wrong path when a DB connection drop produced the same
+		// response as a legitimate not-found.
+		h.log.Error("findings: GetByID query failed", "error", err, "finding_id", findingID, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
 		return
 	}
 
@@ -312,8 +374,14 @@ func (h *FindingsHandler) CreateJiraIssue(w http.ResponseWriter, r *http.Request
 		Message:    f.Message,
 	})
 	if err != nil {
-		h.log.Error("failed to create Jira issue", "error", err, "finding_id", findingID)
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Jira API call failed: " + err.Error()})
+		// G1-08: the upstream Jira error string can carry the Jira
+		// host URL, project key, and auth state — none of which the
+		// caller needs and all of which leak the customer's Jira
+		// topology into browser dev-tools / HAR captures / third-
+		// party error trackers. Log internally; return a fixed
+		// message.
+		h.log.Error("failed to create Jira issue", "error", err, "finding_id", findingID, "org_id", orgID)
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Jira API call failed — check integration settings"})
 		return
 	}
 
@@ -507,6 +575,13 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, repos)
 }
 
+// bulkUpdateMaxBytes caps the request body for PATCH
+// /api/v1/findings/bulk. 1000 IDs × ~40-byte UUID + JSON overhead
+// comfortably fits in 64 KiB. Without this, a 50 MB body of a
+// million IDs would be decoded into a `[]string` BEFORE the 1000-ID
+// cap check, defeating the cap. (G1-15)
+const bulkUpdateMaxBytes = 64 << 10
+
 // BulkUpdate updates the status of multiple findings at once.
 // PATCH /api/v1/findings/bulk
 func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
@@ -516,9 +591,10 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, bulkUpdateMaxBytes)
 	var req model.BulkUpdateRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large (max 64KiB)"})
 		return
 	}
 

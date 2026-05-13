@@ -2,28 +2,33 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/metricguard/api/internal/handler"
 )
 
-type tierContextKey string
-
-const tierKey tierContextKey = "tier"
-const scanLimitKey tierContextKey = "scan_limit"
-const scanCountKey tierContextKey = "scan_count"
-
-// TierKey returns the context key for the org tier.
-func TierKey() tierContextKey { return tierKey }
-
 // ProGuard is middleware that enforces tier-based access control.
 // It reads the org's tier from the DB and injects it into context.
 // Endpoints can then check the tier to gate PRO-only features.
+//
+// G1-01: the tier context key is owned by the `handler` package
+// (`handler.TierKey()`) so the SARIF upload handler and this middleware
+// share one type identity — previously each defined its own
+// unexported `contextKey string` type and `context.WithValue` compared
+// keys by identity, not name, so the SARIF size-cap lookup silently
+// missed and capped Enterprise uploads at the 10 MB free-tier limit.
+//
+// G1-07: errors from the licenses SELECT are now distinguished. A
+// pgx.ErrNoRows (no provisioned license for this org) falls through to
+// the "free" default — same as the pre-Sprint-29 behaviour. Any other
+// error is logged at ERROR level and surfaced to the caller as 503
+// rather than silently downgrading a paying customer to free tier.
 func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -43,13 +48,30 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 				orgID,
 			).Scan(&tier, &scanLimit, &scanCount)
 
-			if err != nil {
+			switch {
+			case err == nil:
+				// happy path
+			case errors.Is(err, pgx.ErrNoRows):
+				// No row — caller does not have a provisioned license.
+				// Fall through with free tier so the next-in-chain gate
+				// (RequireCreditOrPro / RequirePro) returns the
+				// right 402/upgrade prompt.
 				tier = "free"
 				scanLimit = 10
 				scanCount = 0
+			default:
+				// Transient infra error — connection drop, statement
+				// timeout under load, replica lag. Don't silently
+				// downgrade a paying customer; surface 503 so the
+				// client retries.
+				log.Error("ProGuard: tier lookup failed", "error", err, "org_id", orgID)
+				w.Header().Set("Content-Type", "application/json; charset=utf-8")
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`{"error":"tier lookup unavailable","retry_after":"1s"}`))
+				return
 			}
 
-			ctx = context.WithValue(r.Context(), tierKey, tier)
+			ctx = context.WithValue(r.Context(), handler.TierKey(), tier)
 			ctx = context.WithValue(ctx, scanLimitKey, scanLimit)
 			ctx = context.WithValue(ctx, scanCountKey, scanCount)
 			next.ServeHTTP(w, r.WithContext(ctx))
@@ -57,14 +79,25 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 	}
 }
 
+// Local context keys for scan-limit metadata. These remain
+// middleware-private because no handler reads them today; the
+// formerly-exposed `CheckScanLimit` middleware was retired in Sprint
+// 29 (G1-06 — never wired into any route group).
+type scanCounterKey string
+
+const (
+	scanLimitKey scanCounterKey = "scan_limit"
+	scanCountKey scanCounterKey = "scan_count"
+)
+
 // RequirePro rejects requests from free-tier orgs with 402 Payment Required.
 func RequirePro(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tier, _ := r.Context().Value(tierKey).(string)
+		tier, _ := r.Context().Value(handler.TierKey()).(string)
 		if tier != "pro" && tier != "enterprise" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusPaymentRequired)
-			w.Write([]byte(`{"error":"SaaS Dashboard and advanced analytics are available for PRO users only.","upgrade_url":"https://metricguard.io/pricing"}`))
+			_, _ = w.Write([]byte(`{"error":"SaaS Dashboard and advanced analytics are available for PRO users only.","upgrade_url":"https://metricguard.io/pricing"}`))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -87,7 +120,7 @@ func RequirePro(next http.Handler) http.Handler {
 func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			tier, _ := r.Context().Value(tierKey).(string)
+			tier, _ := r.Context().Value(handler.TierKey()).(string)
 			if tier == "pro" || tier == "enterprise" {
 				next.ServeHTTP(w, r)
 				return
@@ -185,27 +218,3 @@ func writeNoCredits(w http.ResponseWriter, msg string) {
 	w.WriteHeader(http.StatusPaymentRequired)
 	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://dashboard.metricguard.io/credits"}`))
 }
-
-// CheckScanLimit rejects SARIF uploads if the org has exceeded their scan limit.
-func CheckScanLimit(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tier, _ := r.Context().Value(tierKey).(string)
-		if tier == "pro" || tier == "enterprise" {
-			next.ServeHTTP(w, r)
-			return
-		}
-
-		limit, _ := r.Context().Value(scanLimitKey).(int)
-		count, _ := r.Context().Value(scanCountKey).(int)
-
-		if count >= limit {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusTooManyRequests)
-			w.Write([]byte(`{"error":"monthly scan limit reached","limit":` + strconv.Itoa(limit) + `,"used":` + strconv.Itoa(count) + `,"upgrade_url":"/settings"}`))
-			return
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-

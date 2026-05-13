@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -241,6 +242,15 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// licenseRotationCooldown bounds how often the same org can rotate
+// its license key. Sized so that a briefly-exfiltrated key (e.g.
+// from a CI log) cannot be used to repeatedly lock the legitimate
+// customer out; the cool-down also gives the customer's email-
+// notification surface (deferred to a future SMTP-integration
+// sprint, see deferred_items/s28_issue_08_rotation_visibility.md)
+// time to land. (G1-11)
+const licenseRotationCooldown = 24 * time.Hour
+
 // Regenerate rotates the license key for the authenticated org. The OLD key is
 // invalidated atomically — any CLI still using it returns 401 on the next call.
 // A new JWT is signed and persisted, and Clerk org metadata is updated so the
@@ -250,7 +260,10 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 //
 // Auth: requires the LicenseAuth middleware to have set org_id in context;
 // the regenerate request must come from a user who currently holds a valid
-// key for that org. Audit log entry is written for security review.
+// key for that org. G1-11: one rotation per org per 24h via the new
+// `licenses.last_rotated_at` column (migration 013). G1-12: the
+// route is in `auditedPaths` so every rotation produces a structured
+// `audit` event.
 func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
@@ -262,15 +275,33 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		oldKey string
-		tier   string
+		oldKey        string
+		tier          string
+		lastRotatedAt *time.Time
 	)
 	if err := h.db.QueryRow(ctx,
-		`SELECT key, tier FROM licenses WHERE org_id = $1 AND active = true`,
+		`SELECT key, tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
 		orgID,
-	).Scan(&oldKey, &tier); err != nil {
+	).Scan(&oldKey, &tier, &lastRotatedAt); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
+	}
+
+	// G1-11: enforce the 24h cool-down. An attacker who briefly read
+	// the current key cannot weaponise the rotation endpoint to lock
+	// the customer out repeatedly.
+	if lastRotatedAt != nil {
+		elapsed := time.Since(*lastRotatedAt)
+		if elapsed < licenseRotationCooldown {
+			retry := licenseRotationCooldown - elapsed
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":         "license_rotation_cooldown",
+				"message":       "license keys can be rotated at most once per 24 hours",
+				"retry_after_s": int(retry.Seconds()),
+			})
+			return
+		}
 	}
 
 	newKey, err := generateRandomKey(license.PrefixForTier(license.Tier(tier)))
@@ -293,12 +324,15 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 
 	// Atomic swap: in a single UPDATE the old key value disappears (LicenseAuth
 	// will return 401 for it) and the new key + JWT take effect.
+	// G1-11: `last_rotated_at` advances on every rotation; the
+	// cool-down gate above reads it for the next attempt.
 	if _, err := h.db.Exec(ctx, `
 		UPDATE licenses
-		SET key            = $1,
-		    jwt_token      = $2,
-		    jwt_expires_at = $3,
-		    legacy_key     = false
+		SET key             = $1,
+		    jwt_token       = $2,
+		    jwt_expires_at  = $3,
+		    legacy_key      = false,
+		    last_rotated_at = NOW()
 		WHERE org_id = $4 AND active = true
 	`, newKey, jwt, jwtExp, orgID); err != nil {
 		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)

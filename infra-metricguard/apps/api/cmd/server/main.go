@@ -130,14 +130,25 @@ func main() {
 	// Global middleware
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Recoverer)
+	// G1-22: MaskedRecoverer routes panics through the slog logger
+	// (wrapped in MaskingHandler) so a stack frame carrying a Stripe
+	// secret / license key / customer source-code excerpt never lands
+	// in stderr un-redacted. Replaces chimw.Recoverer.
+	r.Use(middleware.MaskedRecoverer(log))
 	r.Use(chimw.Timeout(30 * time.Second))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// G1-13: single-origin CORS for `cfg.FrontendURL`. Vary:
+			// Origin keeps CDN caches from poisoning cross-origin
+			// responses. Expose-Headers surfaces X-MG-Deprecated so a
+			// future browser-direct call from the dashboard can read
+			// the legacy-key warning.
 			w.Header().Set("Access-Control-Allow-Origin", cfg.FrontendURL)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID, X-MG-Reservation-Id")
+			w.Header().Set("Access-Control-Expose-Headers", "X-MG-Deprecated, X-MG-Reservation-Id")
 			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.Header().Add("Vary", "Origin")
 			if r.Method == "OPTIONS" {
 				w.WriteHeader(http.StatusNoContent)
 				return

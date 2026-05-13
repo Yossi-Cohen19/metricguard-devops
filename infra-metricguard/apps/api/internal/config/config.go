@@ -195,8 +195,17 @@ func (c *Config) Validate(log *slog.Logger) error {
 	if c.JiraBaseURL == "" || c.JiraToken == "" {
 		log.Warn("JIRA_* not configured — Jira auto-create disabled")
 	}
-	if c.AdminUserID == "" {
-		log.Warn("ADMIN_USER_ID not configured — /api/v1/admin/* will return 403")
+	// G1-05: ADMIN_USER_ID is mandatory in non-dev. AdminGuard already
+	// fails closed (returns 403 when adminUserID == ""), but a startup
+	// warning that nobody reads is functionally equivalent to no
+	// validation at all — a misconfigured prod deploy is reachable
+	// today. Promote to a refuse-to-start gate.
+	if c.Env != "dev" {
+		if c.AdminUserID == "" {
+			errs = append(errs, "ADMIN_USER_ID required in non-dev environments — /api/v1/admin/* must not be reachable from a mis-configured deploy")
+		}
+	} else if c.AdminUserID == "" {
+		log.Warn("ADMIN_USER_ID not configured — /api/v1/admin/* will return 403 (dev mode only)")
 	}
 	if c.FounderSlackWebhook == "" {
 		log.Warn("FOUNDER_SLACK_WEBHOOK_URL not configured — founder alerts on signup/upgrade disabled")
