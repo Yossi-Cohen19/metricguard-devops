@@ -13,11 +13,14 @@ import (
 
 // auditedPaths defines which routes produce audit log entries.
 var auditedPaths = map[string]string{
-	"POST /api/v1/license/validate": "license.validate",
-	"POST /api/v1/sarif/upload":     "sarif.upload",
-	"POST /api/v1/billing/checkout": "billing.checkout",
-	"POST /api/v1/billing/portal":   "billing.portal",
-	"POST /api/v1/webhooks/stripe":  "billing.webhook",
+	"POST /api/v1/license/validate":     "license.validate",
+	"POST /api/v1/sarif/upload":         "sarif.upload",
+	"POST /api/v1/billing/checkout":     "billing.checkout",
+	"POST /api/v1/billing/portal":       "billing.portal",
+	"POST /api/v1/webhooks/stripe":      "billing.webhook",
+	"POST /api/v1/orgs/provision":       "org.provision",
+	"POST /api/v1/orgs/self-provision":  "org.self_provision",
+	"POST /api/v1/license/regenerate":   "license.regenerate",
 }
 
 // AuditLog is middleware that emits structured audit log entries for

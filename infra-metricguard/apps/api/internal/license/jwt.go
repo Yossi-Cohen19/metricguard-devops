@@ -51,6 +51,21 @@ const (
 	defaultEnterpriseMaxFiles = 1<<31 - 1
 )
 
+// PrefixForTier returns the canonical license-key prefix for a given
+// tier. Used by both ProvisionOrg and Regenerate so the two cannot
+// drift if a new tier is added later.
+func PrefixForTier(tier Tier) string {
+	switch tier {
+	case TierEnterprise:
+		return "mg_ent_"
+	case TierBasic, TierCredits:
+		return "mg_basic_"
+	default:
+		// Legacy 'pro' / 'free' rows graduate to mg_basic_.
+		return "mg_basic_"
+	}
+}
+
 // Signer signs JWTs with an Ed25519 private key.
 type Signer struct {
 	priv      ed25519.PrivateKey

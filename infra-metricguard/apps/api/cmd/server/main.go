@@ -108,7 +108,10 @@ func main() {
 	creditsH := handler.NewCreditsHandler(pool, log)
 	couponsH := handler.NewCouponsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
-	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts, signer)
+	onboardingH := handler.NewOnboardingHandler(
+		pool, log, clerkClient, founderAlerts, signer,
+		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
+	)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
 	baselineH := handler.NewBaselineHandler(pool, log)
 	policyH := handler.NewPolicyHandler(pool, log)
@@ -158,8 +161,21 @@ func main() {
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
 
-		// Public: org provisioning (called by Clerk webhook on first login)
-		r.Post("/orgs/provision", onboardingH.ProvisionOrg)
+		// Public: org provisioning (called by Clerk webhook on first login).
+		// Svix-signature-verified — no auth middleware below it because
+		// the handler itself enforces signature verification. Wrapped
+		// in an IP rate limit so an unauth attacker cannot mint
+		// millions of license rows or burn Clerk API quota (G3-10).
+		provisionLimiter := middleware.NewIPRateLimiter(10, time.Minute)
+		r.With(middleware.RateLimitByIP(provisionLimiter)).
+			Post("/orgs/provision", onboardingH.ProvisionOrg)
+
+		// Public-ish: frontend Next.js proxy fallback when the Clerk
+		// webhook didn't fire. Gated by a shared MG_INTERNAL_PROVISION_TOKEN
+		// header that the proxy holds server-side — never reaches the
+		// browser. Same rate limit applies.
+		r.With(middleware.RateLimitByIP(provisionLimiter)).
+			Post("/orgs/self-provision", onboardingH.SelfProvisionOrg)
 
 		// Protected: requires valid license key + tier context
 		r.Group(func(r chi.Router) {

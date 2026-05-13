@@ -273,18 +273,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	prefix := "mg_basic_"
-	switch license.Tier(tier) {
-	case license.TierEnterprise:
-		prefix = "mg_ent_"
-	case license.TierBasic, license.TierCredits:
-		prefix = "mg_basic_"
-	default:
-		// Legacy 'pro' / 'free' rows graduate to mg_basic_ on regeneration.
-		prefix = "mg_basic_"
-	}
-
-	newKey, err := generateRandomKey(prefix)
+	newKey, err := generateRandomKey(license.PrefixForTier(license.Tier(tier)))
 	if err != nil {
 		h.log.Error("regenerate: key generation", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})

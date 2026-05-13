@@ -312,7 +312,16 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 
 	h.log.Info("org upgraded to Enterprise", "org_id", orgID, "stripe_customer", customerID)
 
-	go h.founder.NotifyProUpgrade(orgID)
+	notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	go func() {
+		defer notifyCancel()
+		defer func() {
+			if rec := recover(); rec != nil {
+				h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+			}
+		}()
+		h.founder.NotifyProUpgrade(notifyCtx, orgID)
+	}()
 }
 
 // handleSubscriptionCreated mostly logs; the upgrade work happens in
@@ -438,7 +447,16 @@ func (h *BillingHandler) handleInvoicePaymentFailed(event stripe.Event) {
 	h.log.Warn("payment failed — license marked past_due", "org_id", orgID, "amount_due", inv.AmountDue)
 
 	if h.founder != nil {
-		go h.founder.NotifyProUpgrade("⚠️ payment_failed: " + orgID)
+		notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		go func() {
+			defer notifyCancel()
+			defer func() {
+				if rec := recover(); rec != nil {
+					h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+				}
+			}()
+			h.founder.NotifyProUpgrade(notifyCtx, "⚠️ payment_failed: "+orgID)
+		}()
 	}
 }
 

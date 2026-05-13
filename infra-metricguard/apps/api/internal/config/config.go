@@ -39,7 +39,18 @@ type Config struct {
 	SlackWebhook string
 
 	// Clerk
-	ClerkSecretKey string
+	ClerkSecretKey      string
+	ClerkWebhookSecret  string // Svix signing secret for /orgs/provision (whsec_…)
+	ClerkTestModeAllow  bool   // accept test-mode payloads (test orgs / dev only)
+
+	// Internal shared secret used by the frontend Next.js proxy to call
+	// /orgs/self-provision. Server-to-server only — never reaches the
+	// browser. Required in non-dev environments alongside Clerk webhook.
+	InternalProvisionToken string
+
+	// Deployment environment (dev|staging|production). Drives strict
+	// refuse-to-start gates on Clerk-related secrets in non-dev.
+	Env string
 
 	// JWT signing — Ed25519 PEM-encoded PKCS#8 private key.
 	// Set via MG_JWT_PRIVATE_KEY_PEM. If empty, the server generates an
@@ -80,7 +91,11 @@ func Load() (*Config, error) {
 		JiraProject: envOrDefault("JIRA_PROJECT_KEY", "MG"),
 		SlackWebhook: os.Getenv("SLACK_WEBHOOK_URL"),
 
-		ClerkSecretKey: os.Getenv("CLERK_SECRET_KEY"),
+		ClerkSecretKey:         os.Getenv("CLERK_SECRET_KEY"),
+		ClerkWebhookSecret:     os.Getenv("CLERK_WEBHOOK_SECRET"),
+		ClerkTestModeAllow:     os.Getenv("CLERK_TEST_MODE_ALLOW") == "1",
+		InternalProvisionToken: os.Getenv("MG_INTERNAL_PROVISION_TOKEN"),
+		Env:                    envOrDefault("MG_ENV", "dev"),
 
 		JWTPrivateKeyPEM: os.Getenv("MG_JWT_PRIVATE_KEY_PEM"),
 
@@ -148,8 +163,31 @@ func (c *Config) Validate(log *slog.Logger) error {
 		log.Warn("Stripe not configured — /billing/* endpoints will fail; this is OK for local dev only")
 	}
 
-	if c.ClerkSecretKey == "" {
-		log.Warn("CLERK_SECRET_KEY not configured — org provisioning + license metadata sync disabled")
+	// Clerk is mandatory outside dev. Without CLERK_SECRET_KEY the
+	// outbound metadata sync silently breaks; without
+	// CLERK_WEBHOOK_SECRET the /orgs/provision endpoint cannot verify
+	// signatures and falls open. Similarly, the frontend proxy fallback
+	// at /orgs/self-provision needs MG_INTERNAL_PROVISION_TOKEN.
+	if c.Env != "dev" {
+		if c.ClerkSecretKey == "" {
+			errs = append(errs, "CLERK_SECRET_KEY required in non-dev environments")
+		}
+		if c.ClerkWebhookSecret == "" {
+			errs = append(errs, "CLERK_WEBHOOK_SECRET required in non-dev environments — /orgs/provision will refuse all traffic without it")
+		}
+		if c.InternalProvisionToken == "" {
+			errs = append(errs, "MG_INTERNAL_PROVISION_TOKEN required in non-dev environments — frontend self-provision proxy will be rejected without it")
+		}
+		if c.ClerkTestModeAllow {
+			errs = append(errs, "CLERK_TEST_MODE_ALLOW must not be set in non-dev environments — test-mode payloads pollute production data")
+		}
+	} else {
+		if c.ClerkSecretKey == "" {
+			log.Warn("CLERK_SECRET_KEY not configured — org provisioning + license metadata sync disabled (dev mode only)")
+		}
+		if c.ClerkWebhookSecret == "" {
+			log.Warn("CLERK_WEBHOOK_SECRET not configured — /orgs/provision will reject all signed webhooks (dev mode only)")
+		}
 	}
 	if c.SlackWebhook == "" {
 		log.Warn("SLACK_WEBHOOK_URL not configured — Slack alerts disabled")
