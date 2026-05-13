@@ -103,7 +103,13 @@ type metricGuardProps struct {
 	Fingerprint     string          `json:"fingerprint,omitempty"`
 	Owner           string          `json:"owner,omitempty"`
 	MetricName      string          `json:"metric_name,omitempty"`
+	// G1-02 / D1: the engine currently emits `label_or_tag_name` in SARIF
+	// (`metricguard/reporters/sarif_exporter.py`). Sprint 38 (D1) renames
+	// that field to `label_name` engine-side; until then we accept both
+	// JSON keys and coalesce them in resultToFinding. Without this,
+	// `findings.label_name` would be empty for every uploaded finding.
 	LabelName       string          `json:"label_name,omitempty"`
+	LabelOrTagName  string          `json:"label_or_tag_name,omitempty"`
 	ScanTier        string          `json:"scan_tier,omitempty"`
 	Category        string          `json:"category,omitempty"`
 	IsSuppressed    bool            `json:"is_suppressed,omitempty"`
@@ -314,7 +320,14 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		f.Fingerprint = mg.Fingerprint
 		f.Owner = mg.Owner
 		f.MetricName = mg.MetricName
-		f.LabelName = mg.LabelName
+		// Accept both `label_name` (Sprint 38+ engine) and
+		// `label_or_tag_name` (current engine) — prefer the new name
+		// when both are present.
+		if mg.LabelName != "" {
+			f.LabelName = mg.LabelName
+		} else {
+			f.LabelName = mg.LabelOrTagName
+		}
 		f.ScanTier = mg.ScanTier
 		f.Category = mg.Category
 
