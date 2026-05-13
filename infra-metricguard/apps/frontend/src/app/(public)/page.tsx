@@ -34,7 +34,7 @@ export const metadata: Metadata = {
 const STATS_ROW1 = [
   { value: "22", label: "Languages" },
   { value: "1,910+", label: "Semgrep Rules" },
-  { value: "20,000+", label: "Real Cardinality Traps" },
+  { value: "13,000+", label: "Real Cardinality Traps" },
   { value: "93.69%", label: "Precision" },
   { value: "94.4%", label: "FP Suppression Rate" },
 ];
@@ -42,7 +42,7 @@ const STATS_ROW1 = [
 const STATS_ROW2 = [
   { value: "22", label: "DFA Engines" },
   { value: "5", label: "SSA Deep Taint Analyzers" },
-  { value: "1,500+", label: "OSS Repos Scanned" },
+  { value: "350+", label: "OSS Repos Scanned" },
 ];
 
 const STEPS = [
@@ -408,8 +408,8 @@ export default function LandingPage() {
               </div>
             </div>
             <p className="mx-auto mt-6 max-w-3xl text-center text-sm text-muted-foreground md:text-base">
-              Validated against <span className="font-medium text-foreground">20,000+ real-world cardinality traps</span>.
-              Proven in production with <span className="font-medium text-foreground">1,500+ OSS repos scanned</span>.
+              Validated against <span className="font-medium text-foreground">13,000+ real-world cardinality traps</span>.
+              Proven in production with <span className="font-medium text-foreground">350+ OSS repos scanned</span>.
             </p>
           </ScrollReveal>
         </div>
@@ -627,7 +627,7 @@ export default function LandingPage() {
 
           <ScrollReveal>
             <p className="mt-10 text-center text-xs text-muted-foreground">
-              Validated on 20,000+ trap corpus &middot; 1,500+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
+              Validated on 13,000+ trap corpus &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
             </p>
           </ScrollReveal>
         </div>

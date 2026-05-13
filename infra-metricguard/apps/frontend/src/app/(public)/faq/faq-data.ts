@@ -59,7 +59,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "What precision and recall does the scanner achieve?",
-        a: "Validated against a 20,000+ trap corpus and 1,500+ open-source repositories: 93.69% precision, 96.53% recall, and 94.4% false-positive suppression. The SSA-validated subset reaches approximately 99% precision because each finding carries an explicit inter-procedural proof. The headline numbers are deliberately the global ones — including weaker languages — to avoid marketing-grade aggregates that misrepresent real-world performance.",
+        a: "Validated against a 13,000+ trap corpus (12,081 general-corpus traps across 22 languages plus 1,192 enterprise SSA traps; EC2 2026-04-06 benchmark v11) and 350+ open-source repositories across all audit rounds: 93.69% precision, 96.53% recall, and 94.4% false-positive suppression. The SSA-validated subset reaches approximately 99% precision because each finding carries an explicit inter-procedural proof. The headline numbers are deliberately the global ones — including weaker languages — to avoid marketing-grade aggregates that misrepresent real-world performance.",
       },
       {
         q: "Why is precision not 100%?",
