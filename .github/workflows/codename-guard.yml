@@ -1,0 +1,25 @@
+name: Codename Leakage Guard
+
+# Durable enforcement of feedback_no_sprint_codenames_in_reasons.md.
+# Fails the PR if any quoted string in production code contains an
+# internal sprint codename (R<NNN>, S<NN>, BUG-XXX-N, FIX-XXX-N,
+# Sprint N, round N, R906.32-X, Fix N). See the H1 audit for context:
+# Reports/audits/pre_launch_audit/audits/H1_codename_leakage.md.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  codename-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run codename-leakage guard
+        run: scripts/git-hooks/check_codename_leakage.sh
