@@ -7,6 +7,9 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -14,8 +17,15 @@ jobs:
           fetch-depth: 0  # Required for diff scanning to work
 
       - name: Run MetricGuard Scan
+        id: scan
         uses: ./  # Use the action.yml at the root of this repo
         with:
           diff-base: ${{ github.event.pull_request.base.sha }}
-          format: table
+          # F1 Issue 8: keep the action's outputs (findings-count,
+          # error-count, cost-estimate) populated by reading the SARIF
+          # file. The previous `format: table` setting fell into the
+          # action.yml case-statement catch-all and emitted all-zero
+          # outputs even when the scanner found real issues.
+          format: sarif
+          output-file: metricguard-results.sarif
           fail-on: high
