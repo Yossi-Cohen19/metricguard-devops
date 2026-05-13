@@ -51,6 +51,20 @@ const (
 	defaultEnterpriseMaxFiles = 1<<31 - 1
 )
 
+// JWT envelope identifiers. G2-Issue-6: pre-S30 the Claims struct had
+// no iss/aud/nbf, so a staging-signed token could not be distinguished
+// from a prod-signed token at the verify layer if the same keypair was
+// ever installed in both. The signer now stamps both claims on every
+// token; the CLI verifier (metricguard/core/license.py) currently
+// ignores them (back-compat with the 30-day rotation window) and will
+// start enforcing them once the install base has refreshed.
+const (
+	jwtIssuer       = "metricguard"
+	jwtAudienceCLI  = "metricguard-cli"
+	jwtFeaturesV    = 1 // G2-Issue-17: schema version on features.
+	jwtNotBeforeSkew = 30 * time.Second
+)
+
 // PrefixForTier returns the canonical license-key prefix for a given
 // tier. Used by both ProvisionOrg and Regenerate so the two cannot
 // drift if a new tier is added later.
@@ -128,14 +142,26 @@ func (s *Signer) PublicKeyPEM() string {
 
 // Claims is the JWT payload shape. Field names match the keys consumed by
 // metricguard/core/license.py — do not rename without updating the CLI.
+//
+// G2-Issue-6: iss / aud / nbf added in Sprint 30. The CLI verifier
+// currently treats missing iss/aud as "accept" so existing cached
+// tokens (signed pre-S30) still round-trip; future hardening will
+// require them.
+// G2-Issue-17: features_version stamps every JWT so an additive or
+// renaming change to featuresForTier can be migrated without breaking
+// installed CLIs.
 type Claims struct {
 	Subject         string         `json:"sub"`
+	Issuer          string         `json:"iss,omitempty"`
+	Audience        string         `json:"aud,omitempty"`
 	Tier            Tier           `json:"tier"`
 	Type            TokenType      `json:"type,omitempty"`
 	IssuedAt        int64          `json:"iat"`
+	NotBefore       int64          `json:"nbf,omitempty"`
 	ExpiresAt       int64          `json:"exp"`
 	MaxFilesPerScan int            `json:"max_files_per_scan"`
 	Features        map[string]any `json:"features"`
+	FeaturesVersion int            `json:"features_version,omitempty"`
 	JTI             string         `json:"jti"`
 }
 
@@ -151,12 +177,16 @@ func (s *Signer) SignLicenseJWT(orgID string, tier Tier, validFor time.Duration)
 	}
 	claims := Claims{
 		Subject:         orgID,
+		Issuer:          jwtIssuer,
+		Audience:        jwtAudienceCLI,
 		Tier:            tier,
 		Type:            TypeLicense,
 		IssuedAt:        now.Unix(),
+		NotBefore:       now.Add(-jwtNotBeforeSkew).Unix(),
 		ExpiresAt:       exp.Unix(),
 		MaxFilesPerScan: maxFiles,
 		Features:        featuresForTier(tier),
+		FeaturesVersion: jwtFeaturesV,
 		JTI:             uuid.NewString(),
 	}
 	tok, err := s.sign(claims)
@@ -175,13 +205,17 @@ func (s *Signer) SignDeepScanToken(orgID string, validFor time.Duration) (string
 	now := time.Now().UTC()
 	exp := now.Add(validFor)
 	claims := Claims{
-		Subject:   orgID,
-		Tier:      TierEnterprise, // deep-scan grants enterprise-equivalent engines
-		Type:      TypeDeepScan,
-		IssuedAt:  now.Unix(),
-		ExpiresAt: exp.Unix(),
-		Features:  featuresForTier(TierEnterprise),
-		JTI:       uuid.NewString(),
+		Subject:         orgID,
+		Issuer:          jwtIssuer,
+		Audience:        jwtAudienceCLI,
+		Tier:            TierEnterprise, // deep-scan grants enterprise-equivalent engines
+		Type:            TypeDeepScan,
+		IssuedAt:        now.Unix(),
+		NotBefore:       now.Add(-jwtNotBeforeSkew).Unix(),
+		ExpiresAt:       exp.Unix(),
+		Features:        featuresForTier(TierEnterprise),
+		FeaturesVersion: jwtFeaturesV,
+		JTI:             uuid.NewString(),
 	}
 	tok, err := s.sign(claims)
 	if err != nil {

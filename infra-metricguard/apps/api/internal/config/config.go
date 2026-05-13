@@ -23,6 +23,14 @@ type Config struct {
 	StripeWebhookSecret string
 	StripePriceID       string
 	StripePortalEnabled bool
+	// G2-Issue-13: pre-S30 ConstructEventWithOptions was called with
+	// IgnoreAPIVersionMismatch: true (hard-coded), which silently null'd
+	// any field Stripe might rename in a future API version. Now an
+	// env-gated knob defaulting to false (safe). Operators flip to
+	// "1"/"true" only during a coordinated Stripe API version migration
+	// when the Dashboard endpoint is temporarily on a different version
+	// than stripe-go's pinned version.
+	StripeIgnoreAPIVersionMismatch bool
 
 	// Credit bundle price IDs (one-time payments, set up in Stripe Dashboard)
 	StripeCreditPrice1  string // 1  credit  = $25
@@ -78,6 +86,8 @@ func Load() (*Config, error) {
 		StripeWebhookSecret: os.Getenv("STRIPE_WEBHOOK_SECRET"),
 		StripePriceID:       os.Getenv("STRIPE_PRO_PRICE_ID"),
 		StripePortalEnabled: os.Getenv("STRIPE_PORTAL_ENABLED") == "true",
+		StripeIgnoreAPIVersionMismatch: os.Getenv("STRIPE_IGNORE_API_VERSION_MISMATCH") == "1" ||
+			os.Getenv("STRIPE_IGNORE_API_VERSION_MISMATCH") == "true",
 
 		StripeCreditPrice1:  os.Getenv("STRIPE_CREDIT_PRICE_1"),
 		StripeCreditPrice5:  os.Getenv("STRIPE_CREDIT_PRICE_5"),
@@ -206,6 +216,19 @@ func (c *Config) Validate(log *slog.Logger) error {
 		}
 	} else if c.AdminUserID == "" {
 		log.Warn("ADMIN_USER_ID not configured — /api/v1/admin/* will return 403 (dev mode only)")
+	}
+	// G2-Issue-5: MG_JWT_PRIVATE_KEY_PEM is mandatory in non-dev.
+	// Pre-S30 a deploy that forgot to mount the Ed25519 signing key
+	// silently fell back to an ephemeral dev keypair (logged WARN
+	// once and forgotten); the resulting Enterprise JWTs were signed
+	// by a key the customer's CLI does not embed, so every CI scan
+	// for the next 30 days returned "signature invalid" with no
+	// breadcrumb for the operator. Same gate shape as the Clerk +
+	// ADMIN_USER_ID checks above.
+	if c.Env != "dev" {
+		if c.JWTPrivateKeyPEM == "" {
+			errs = append(errs, "MG_JWT_PRIVATE_KEY_PEM required in non-dev environments — refusing to start with an ephemeral dev keypair that the shipped CLI binary cannot verify")
+		}
 	}
 	if c.FounderSlackWebhook == "" {
 		log.Warn("FOUNDER_SLACK_WEBHOOK_URL not configured — founder alerts on signup/upgrade disabled")

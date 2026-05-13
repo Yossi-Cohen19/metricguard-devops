@@ -33,6 +33,22 @@ var scanErrorMaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),
 	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),
 	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),
+	// G2-Issue-14: same Stripe object-ID prefixes added to
+	// middleware/logmask.go. \w+ spans Stripe's test/live infixes
+	// (cs_test_xyz, sub_live_abc). Duplicated here because middleware
+	// already imports handler (an import-cycle would land if we
+	// shared the regex set). F2 (Sprint 41) owns the eventual
+	// consolidation into a shared package.
+	regexp.MustCompile(`pi_\w+`),
+	regexp.MustCompile(`in_\w+`),
+	regexp.MustCompile(`ch_\w+`),
+	regexp.MustCompile(`cs_\w+`),
+	regexp.MustCompile(`seti_\w+`),
+	regexp.MustCompile(`evt_\w+`),
+	regexp.MustCompile(`price_\w+`),
+	regexp.MustCompile(`prod_\w+`),
+	regexp.MustCompile(`pm_\w+`),
+	regexp.MustCompile(`card_\w+`),
 }
 
 func maskScanErrorMessage(s string) string {

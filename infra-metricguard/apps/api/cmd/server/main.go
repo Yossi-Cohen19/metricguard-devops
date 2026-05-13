@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stripe/stripe-go/v82"
 
 	"github.com/metricguard/api/internal/config"
 	"github.com/metricguard/api/internal/handler"
@@ -36,6 +37,15 @@ func main() {
 	if err := cfg.Validate(log); err != nil {
 		log.Error("config validation failed — refusing to start", "error", err)
 		os.Exit(1)
+	}
+
+	// G2-Issue-18: stripe.Key is a package-level mutable global in
+	// stripe-go. Setting it inside NewBillingHandler made every test
+	// that constructed a handler silently mutate the same global; a
+	// second handler with a different key would clobber the first.
+	// Set it once here, at the top of main(), right after config load.
+	if cfg.StripeSecretKey != "" {
+		stripe.Key = cfg.StripeSecretKey
 	}
 
 	// Database connection pool

@@ -55,6 +55,31 @@ func (f *FounderAlerts) NotifyProUpgrade(ctx context.Context, orgID string) {
 	f.sendCtx(ctx, fmt.Sprintf(":tada: *PRO Upgrade!* Org `%s` just paid for MetricGuard PRO!", slackEscape(orgID)))
 }
 
+// NotifyPaymentFailed sends a Slack message when a Stripe invoice
+// payment fails. G2-Issue-10: pre-S30 the billing handler funnelled
+// payment failures into NotifyProUpgrade with a ":warning: payment_failed:"
+// string prefix, which inflated any "upgrades this week" counter that
+// downstream consumers maintain by counting NotifyProUpgrade calls.
+// Channel routing is now distinct from upgrades.
+func (f *FounderAlerts) NotifyPaymentFailed(ctx context.Context, orgID string, amountDueCents int64) {
+	dollars := float64(amountDueCents) / 100.0
+	f.sendCtx(ctx, fmt.Sprintf(":warning: *Payment Failed* — org `%s` owes $%.2f (Stripe invoice). Past_due grace started; CI keeps running until grace expires.", slackEscape(orgID), dollars))
+}
+
+// NotifyCancel sends a Slack message when an Enterprise org cancels
+// their subscription. G2-Issue-8 — pre-S30 there was no founder
+// notification on cancel; the only signal in the channel was a fresh
+// NotifyProUpgrade misfire from a Stripe replay. The cancel path is
+// where the customer-success team most wants signal.
+func (f *FounderAlerts) NotifyCancel(ctx context.Context, orgID string, graceUntil time.Time) {
+	if graceUntil.IsZero() {
+		f.sendCtx(ctx, fmt.Sprintf(":chart_with_downwards_trend: *Enterprise Cancel* — org `%s` cancelled. Downgrade effective immediately.", slackEscape(orgID)))
+		return
+	}
+	f.sendCtx(ctx, fmt.Sprintf(":chart_with_downwards_trend: *Enterprise Cancel* — org `%s` cancelled. Grace until %s; CI keeps running until then.",
+		slackEscape(orgID), graceUntil.UTC().Format("2006-01-02 15:04 UTC")))
+}
+
 func (f *FounderAlerts) sendCtx(ctx context.Context, text string) {
 	if f.webhookURL == "" {
 		f.log.Debug("founder alert skipped: no webhook configured")

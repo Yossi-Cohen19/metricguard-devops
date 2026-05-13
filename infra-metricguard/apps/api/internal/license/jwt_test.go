@@ -98,6 +98,76 @@ func TestLoadSignerFromPEM_RejectsRSAKey(t *testing.T) {
 	}
 }
 
+// G2-Issue-6 + G2-Issue-17: every minted license JWT carries iss, aud,
+// nbf, and features_version. The CLI verifier currently treats iss/aud
+// as advisory (accepts tokens missing them — 30-day rotation window
+// for the install base) but the server MUST stamp them so a future
+// CLI release can begin enforcing.
+func TestSignLicenseJWT_HasIssAudNbfFeaturesVersion(t *testing.T) {
+	s := devSigner(t)
+	tok, _, err := s.SignLicenseJWT("org_acme", TierEnterprise, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("SignLicenseJWT: %v", err)
+	}
+	parts := strings.Split(tok, ".")
+	if len(parts) != 3 {
+		t.Fatalf("expected 3-part JWT, got %d", len(parts))
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	// Decode as a generic map first so we can assert the JSON tags
+	// the CLI verifier (and any future audit) will actually see.
+	var raw map[string]any
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if got, _ := raw["iss"].(string); got != "metricguard" {
+		t.Errorf(`iss: want "metricguard", got %q`, got)
+	}
+	if got, _ := raw["aud"].(string); got != "metricguard-cli" {
+		t.Errorf(`aud: want "metricguard-cli", got %q`, got)
+	}
+	nbf, ok := raw["nbf"].(float64)
+	if !ok {
+		t.Fatalf("nbf claim missing or wrong type: %#v", raw["nbf"])
+	}
+	iat, _ := raw["iat"].(float64)
+	if nbf >= iat {
+		t.Errorf("nbf should precede iat (clock-skew tolerance), got nbf=%v iat=%v", nbf, iat)
+	}
+	if got, _ := raw["features_version"].(float64); got != 1 {
+		t.Errorf("features_version: want 1, got %v", got)
+	}
+}
+
+// G2-Issue-6: SignDeepScanToken also stamps iss/aud/nbf so a future
+// CLI that pins on aud="metricguard-cli" will accept both license and
+// deep-scan tokens.
+func TestSignDeepScanToken_HasIssAudNbf(t *testing.T) {
+	s := devSigner(t)
+	tok, _, err := s.SignDeepScanToken("org_acme", 0)
+	if err != nil {
+		t.Fatalf("SignDeepScanToken: %v", err)
+	}
+	parts := strings.Split(tok, ".")
+	payload, _ := base64.RawURLEncoding.DecodeString(parts[1])
+	var raw map[string]any
+	if err := json.Unmarshal(payload, &raw); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if got, _ := raw["iss"].(string); got != "metricguard" {
+		t.Errorf(`iss: want "metricguard", got %q`, got)
+	}
+	if got, _ := raw["aud"].(string); got != "metricguard-cli" {
+		t.Errorf(`aud: want "metricguard-cli", got %q`, got)
+	}
+	if _, ok := raw["nbf"].(float64); !ok {
+		t.Errorf("nbf claim missing on deep-scan token")
+	}
+}
+
 func TestSigner_RejectsTamperedToken(t *testing.T) {
 	s := devSigner(t)
 	tok, _, err := s.SignLicenseJWT("org_acme", TierBasic, time.Hour)
