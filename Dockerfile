@@ -1,114 +1,167 @@
-# ════════════════════════════════════════════════════════════════════════════
-# MetricGuard Dockerfile
-# ════════════════════════════════════════════════════════════════════════════
+# syntax=docker/dockerfile:1.7
+# ────────────────────────────────────────────────────────────────────────────
+# MetricGuard scanner image
+# ────────────────────────────────────────────────────────────────────────────
+# Multi-stage build that ships every SSA + DFA engine the licensing tier
+# promises (5 SSA: Python in-process / Go / Java JDT / C# Roslyn / TS Compiler
+# API; 14 tree-sitter wired DFAs + 8 native-parser DFAs).
 #
-# Multi-stage build for a minimal, secure GitHub Action container.
+# Stages:
+#   1. go-builder  — golang:1.25-bookworm builds mg-go-ssa for $TARGETARCH.
+#   2. cs-builder  — dotnet/sdk:10.0 publishes mg-cs-ssa self-contained
+#                    (Roslyn assemblies bundled, no .NET runtime needed
+#                    in the runtime stage).
+#   3. py-builder  — installs the metricguard [pro] extra (semgrep cap
+#                    <1.158.0 + 13 tree-sitter grammar wheels + rich)
+#                    into /opt/venv via pip.
+#   4. runtime     — python:3.11-slim-bookworm with git, jq, ca-certificates,
+#                    openjdk-21-jre (Java SSA), nodejs (TS SSA), the venv,
+#                    the metricguard source, and the two builder-produced
+#                    binaries. MG_FORCE_ENTERPRISE strip is applied here.
 #
-# Stage 1 (builder): Installs Python dependencies into a virtual environment.
-# Stage 2 (runtime): Copies only the venv and source into a minimal Alpine image.
+# Approximate image size: ~900 MB (Python ~80 / venv with semgrep + tree-sitter
+# ~350 / openjdk-21-jre ~110 / nodejs ~85 / mg-cs-ssa self-contained ~250 /
+# mg-java-ssa.jar + mg-ts-taint.js + mg-go-ssa ~25). Re-measure with
+# `docker image inspect <tag> --format '{{.Size}}' | numfmt --to=iec` after
+# build. Trade-off vs. the ~300 MB Semgrep-only image: the shipped image now
+# actually delivers the engines CLAUDE.md promises.
 #
-# Security hardening:
-#   - Non-root user (appuser) for runtime execution.
-#   - No build tools or compilers in the final image.
-#   - Minimal Alpine base minimizes attack surface.
-#
-# Image size: ~300MB (Python 3.11-alpine + pydantic + pyyaml + semgrep).
-# ════════════════════════════════════════════════════════════════════════════
+# Sprint 7 (E1) shipped the MG_FORCE_ENTERPRISE strip logic
+# (metricguard/core/_build_info.py + three read sites). Sprint 27 (F1)
+# wires the actual sed rewrite into the runtime stage so the env var is
+# refused in the shipped image while staying live for dev + EC2 + CI.
 
-# ── Stage 1: Builder ─────────────────────────────────────────────────────────
-FROM python:3.11-alpine AS builder
+ARG TARGETARCH=
 
-# Install system build dependencies (needed for pydantic Rust extension)
-# These are NOT copied to the final image.
-RUN apk add --no-cache \
-    gcc \
-    musl-dev \
-    python3-dev \
-    libffi-dev
+# ── Stage 1: Go builder ─────────────────────────────────────────────────────
+FROM golang:1.25-bookworm AS go-builder
+ARG TARGETARCH
+WORKDIR /src
+COPY metricguard/scanners/deep_scan/go/analyzer/go.mod metricguard/scanners/deep_scan/go/analyzer/go.sum ./
+RUN go mod download
+COPY metricguard/scanners/deep_scan/go/analyzer/ ./
+# CGO_ENABLED=0 → static binary. GOARCH honours buildx's per-platform fork
+# via TARGETARCH; for plain `docker build` it falls back to the build host's
+# architecture (so a developer running `docker build` on M-series gets an
+# arm64 image and on a c7g GH runner gets the right arch automatically).
+RUN GOOS=linux \
+    GOARCH=${TARGETARCH:-$(dpkg --print-architecture)} \
+    CGO_ENABLED=0 \
+    go build -trimpath -ldflags="-s -w" -o /out/mg-go-ssa .
 
-# Create a virtual environment for clean isolation
+# ── Stage 2: .NET builder ───────────────────────────────────────────────────
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS cs-builder
+ARG TARGETARCH
+WORKDIR /src
+COPY metricguard/scanners/deep_scan/csharp/ ./
+# .NET RID translation: dpkg amd64 → linux-x64, arm64 → linux-arm64.
+# PublishSingleFile + SelfContained = true (declared in MgCsSsa.csproj)
+# bundle the .NET runtime into mg-cs-ssa so the final image does not
+# need to install dotnet-runtime — saves ~250 MB.
+RUN ARCH="${TARGETARCH:-$(dpkg --print-architecture)}" \
+    && case "$ARCH" in \
+         amd64) RID="linux-x64" ;; \
+         arm64) RID="linux-arm64" ;; \
+         *) echo "Unsupported TARGETARCH=$ARCH" >&2; exit 1 ;; \
+       esac \
+    && dotnet publish -c Release -r "$RID" -o /out
+
+# ── Stage 3: Python deps builder ────────────────────────────────────────────
+FROM python:3.11-slim-bookworm AS py-builder
+# build-essential covers the few tree-sitter grammars that fall through
+# to a source build when no manylinux/aarch64 wheel is available on PyPI.
+# Discarded with the rest of this stage.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y \
+         build-essential \
+         libffi-dev \
+         python3-dev \
+    && rm -rf /var/lib/apt/lists/*
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-
-# S65 Cluster D Issue 5: install all production deps (pydantic, PyYAML,
-# cryptography) + the [semgrep] extra from pyproject.toml — single source
-# of truth, so the `semgrep<1.158.0` cap from
-# feedback_semgrep_version_pin.md reaches the build automatically.
-# requirements.txt is now a deprecation stub; pyproject.toml owns dep
-# resolution.
-#
-# A tiny stub `metricguard/__init__.py` lets pip's wheel-build pass
-# succeed without copying the full source into the builder (preserves
-# layer caching). The runtime stage replaces the stub with the real
-# source via `pip install -e /app` at line ~74.
+# Stub package so pip's wheel build resolves the [pro] extra without the
+# full source copy. Preserves the dependency-install layer cache across
+# application-code edits.
 RUN mkdir -p /tmp/mg-build/metricguard && \
     touch /tmp/mg-build/metricguard/__init__.py
 COPY pyproject.toml /tmp/mg-build/pyproject.toml
 COPY README.md /tmp/mg-build/README.md
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir '/tmp/mg-build/.[semgrep]'
+RUN pip install --no-cache-dir --upgrade pip \
+    && pip install --no-cache-dir '/tmp/mg-build/.[pro]'
 
-# ── Stage 2: Runtime ─────────────────────────────────────────────────────────
-FROM python:3.11-alpine AS runtime
+# ── Stage 4: Runtime ────────────────────────────────────────────────────────
+FROM python:3.11-slim-bookworm AS runtime
 
 ARG MG_VERSION=dev
 
-# Metadata labels (OCI standard)
 LABEL org.opencontainers.image.title="MetricGuard"
 LABEL org.opencontainers.image.description="Shift-Left FinOps static analysis for cardinality explosion prevention"
 LABEL org.opencontainers.image.version="${MG_VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/Yossi-Cohen19/MetricGuard"
 LABEL org.opencontainers.image.licenses="MIT"
 
-# Runtime-only system packages
-# git: required for differential scanning (--diff flag)
-# jq: parses scan output to populate GitHub Action outputs
-RUN apk add --no-cache git jq
+# Runtime system packages:
+#   git, jq               — diff scan + action-output JSON parsing
+#   ca-certificates       — HTTPS for --upload + live API providers
+#   openjdk-21-jre        — Java SSA (mg-java-ssa.jar runtime)
+#   nodejs                — TypeScript SSA (mg-ts-taint.js runtime)
+# .NET runtime intentionally NOT installed: mg-cs-ssa is self-contained.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y \
+         git \
+         jq \
+         ca-certificates \
+         openjdk-21-jre-headless \
+         nodejs \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 
-# Create a non-root user for security
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
 
-# Copy the virtual environment from builder
-COPY --from=builder /opt/venv /opt/venv
+# Python venv with [pro] extras (semgrep + 13 tree-sitter wheels + rich).
+COPY --from=py-builder /opt/venv /opt/venv
 
-# Copy the MetricGuard package source
+# Source + binaries. The Go and C# binaries come from the dedicated builder
+# stages so the runtime image always carries Linux-correct artefacts even
+# when the contributor's working copy holds a macOS Mach-O binary; the
+# matching .dockerignore entries keep those Mach-O files out of the build
+# context entirely.
 COPY metricguard/ /app/metricguard/
 COPY pyproject.toml /app/
 COPY README.md /app/
+COPY --from=go-builder /out/mg-go-ssa /app/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa
+COPY --from=cs-builder /out/mg-cs-ssa /app/metricguard/scanners/deep_scan/csharp/mg-cs-ssa
 
-# Install MetricGuard itself (editable-style, using the venv)
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH" \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH="/app"
 
-RUN pip install --no-cache-dir -e /app
+RUN pip install --no-cache-dir -e /app \
+    && chmod +x /app/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa \
+                /app/metricguard/scanners/deep_scan/csharp/mg-cs-ssa
 
 # R912 S7 / E1 Issue 1 — engage the production build-time gate.
 # Rewrites metricguard/core/_build_info.py so that:
 #   - license.validate_license refuses MG_FORCE_ENTERPRISE in this image
-#   - license._resolve_public_key_pem refuses MG_JWT_PUBLIC_KEY_PEM in this image
+#   - license._resolve_public_key_pem refuses MG_JWT_PUBLIC_KEY_PEM
 #   - cli.run_scan refuses to honour MG_FORCE_ENTERPRISE in this image
 # Source distributions keep the False default so the test suite + EC2
-# benchmarks + local dev still work. The strip is a one-line sed because
-# _build_info.py keeps the constant assignment on one line for exactly
-# this reason. Sprint 27 (F1) extends this strip step in the release
-# workflow alongside the JDK/.NET/Node installs.
-RUN sed -i 's/IS_PRODUCTION_BUILD = False/IS_PRODUCTION_BUILD = True/' \
+# benchmarks + local dev still work. The grep is a tripwire — if the strip
+# silently fails (e.g., upstream renames the constant), the build halts.
+RUN sed -i 's/^IS_PRODUCTION_BUILD = False$/IS_PRODUCTION_BUILD = True/' \
     /app/metricguard/core/_build_info.py \
-    && grep -q 'IS_PRODUCTION_BUILD = True' /app/metricguard/core/_build_info.py
+    && grep -q '^IS_PRODUCTION_BUILD = True$' /app/metricguard/core/_build_info.py
 
-# Switch to non-root user
 USER appuser
 
-# Default working directory maps to the GitHub Actions workspace
+# GitHub Actions mounts the caller workspace at /github/workspace.
 WORKDIR /github/workspace
 
-# Health check — verifies the CLI is importable and runnable
-HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD metricguard --version || exit 1
-
-# Entrypoint: invoke MetricGuard CLI directly
+# CLI entry point. The GitHub Action wraps this with `entrypoint: "sh"`
+# in action.yml so it can post-process scan output into action outputs;
+# this ENTRYPOINT is what runs for direct `docker run mg scan .` usage
+# outside Actions.
 ENTRYPOINT ["metricguard"]
 CMD ["--help"]
