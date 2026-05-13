@@ -99,7 +99,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Why does precision vary by language?",
-        a: "Statically typed languages with explicit enum support score highest — SQL reaches 100%, Ruby and YAML exceed 99%, Rust and HCL exceed 98%. Dynamic languages and TypeScript code that relies on the any type are the most challenging because the static analyser has less ground truth available to prove bounds. The current per-language scorecard ranges from 84.8% (TypeScript) to 100% (SQL); weaker languages improve with every release as new DFA bounded-name patterns and SSA sinks are added.",
+        a: "Statically typed languages with explicit enum support score highest — SQL reaches 100%, Ruby and YAML exceed 99%, Rust and HCL exceed 98%. Dynamic languages and TypeScript code that relies on the any type are the most challenging because the static analyser has less ground truth available to prove bounds. The current per-language scorecard ranges from 84.8% (TypeScript) to 100% (SQL); weaker languages improve with every release as new DFA bounded-name patterns and SSA sinks are added. Source: benchmark v11, 12,081 traps on EC2 (2026-04-06); the numbers assume the tree-sitter grammar wheels are installed (the PyPI [pro] extra), which matches the default container image — slim images that strip the wheels fall back to per-language regex shims and have not yet been independently benchmarked.",
       },
       {
         q: "What does each rule-ID prefix tell me?",
