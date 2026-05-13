@@ -242,7 +242,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Can MetricGuard generate SOC 2 or ISO 27001 evidence?",
-        a: "Yes. Passing --evidence audit.md produces a timestamped attestation document containing scan metadata, the policy file's SHA-256 hash, the full finding inventory, and a report integrity hash — designed to be filed directly into the audit folder for SOC 2 Type II and ISO 27001 control evidence.",
+        a: "MetricGuard generates the artifact you can file. Passing --evidence audit.md produces a timestamped self-attestation document containing scan metadata, the policy file's SHA-256 hash, the full finding inventory, and a report integrity hash — designed to land in the SOC 2 Type II / ISO 27001 audit folder as control evidence for change-management and continuous-monitoring controls. The artifact is not itself an auditor's report: final SOC 2 or ISO 27001 attestation requires an independent third-party auditor to review the evidence alongside the rest of the organisation's control population. MetricGuard the company is not itself SOC 2 or ISO 27001 certified.",
       },
       {
         q: "How should I report a false positive?",

@@ -119,7 +119,7 @@ const CREDITS_FEATURES = [
   "FinOps cost estimates with fix_priority_score",
   "Policy-as-Code governance",
   "CODEOWNERS integration & cost attribution",
-  "Compliance attestation (SOC 2 / ISO 27001)",
+  "Compliance attestation artifact (for SOC 2 / ISO 27001 audit folders)",
 ];
 
 const ENTERPRISE_EXTRAS = [
