@@ -170,7 +170,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "What is the difference between Pay-as-you-Go and Enterprise?",
-        a: "Both tiers receive the same scanning engines: every Semgrep rule, every DFA engine, every SSA analyser. Enterprise adds unlimited scans, the 30-day offline JWT (with 7-day grace), --upload to the SaaS dashboard, the CI/CD flag set (--staged, --diff-report, --pr-comment-file, the GitHub Action, JUnit XML), Jira and Slack alerting, live API pricing for the FinOps calculator, priority support, and a written SLA.",
+        a: "Both tiers receive the same scanning engines: every Semgrep rule, every DFA engine, every SSA analyser. Enterprise adds unlimited scans, the 30-day offline JWT (with 7-day grace), --upload to the SaaS dashboard, the CI/CD flag set (--staged, --pr-comment-file, the GitHub Action, JUnit XML), Jira and Slack alerting, live API pricing for the FinOps calculator, priority support, and a written SLA.",
       },
       {
         q: "Do credits expire?",

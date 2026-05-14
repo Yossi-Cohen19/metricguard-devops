@@ -62,11 +62,6 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         help:
           "Path to a previous MetricGuard JSON report. Computes a delta block (new/resolved findings, cost change, regressions) and adds a 'What's New Since Last Scan' section to the executive report.",
       },
-      {
-        flag: "--diff-report",
-        help:
-          "Show a delta summary comparing findings in the current branch vs. the base ref (requires --diff). Lists new, resolved, and unchanged findings.",
-      },
     ],
   },
   {

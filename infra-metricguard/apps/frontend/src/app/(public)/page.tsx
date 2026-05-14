@@ -124,7 +124,7 @@ const CREDITS_FEATURES = [
 
 const ENTERPRISE_EXTRAS = [
   "Unlimited scans — no credit counting",
-  "CI/CD: --upload, --staged, --diff-report, --pr-comment-file",
+  "CI/CD: --upload, --staged, --pr-comment-file",
   "GitHub Action with PR comments & SARIF upload",
   "JUnit XML for Jenkins / GitLab / Azure DevOps",
   "Jira / Slack scan alerting on critical findings",
