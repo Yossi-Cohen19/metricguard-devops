@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -259,6 +260,33 @@ func featuresForTier(tier Tier) map[string]any {
 
 func b64url(b []byte) string {
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// ExtractJTI decodes the JWT payload (header.payload.signature) without
+// verifying the Ed25519 signature and returns the `jti` claim.
+//
+// Used for revocation bookkeeping when the API rotates a license: the
+// caller has the row that produced the token in hand, so signature
+// verification adds no new trust — we only need the jti string to
+// publish in the revocation list. Returns ("", nil) when the input is
+// empty or malformed; the caller treats that as "nothing to revoke".
+func ExtractJTI(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", nil
+	}
+	var c Claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", nil
+	}
+	return c.JTI, nil
 }
 
 func mustMarshalPKIX(pub ed25519.PublicKey) []byte {

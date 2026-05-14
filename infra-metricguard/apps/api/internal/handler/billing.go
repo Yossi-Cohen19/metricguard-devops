@@ -836,6 +836,26 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 	}
 	defer tx.Rollback(ctx)
 
+	// G4-14: revoke the old enterprise JWT's JTI before swap so the
+	// downgraded customer's cached enterprise token can't keep working
+	// for the remainder of its 30-day exp (or grace window).
+	var oldJWT string
+	if err := tx.QueryRow(ctx,
+		`SELECT COALESCE(jwt_token, '') FROM licenses WHERE org_id = $1`,
+		orgID,
+	).Scan(&oldJWT); err == nil {
+		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO revoked_jwts (jti, org_id, reason)
+				 VALUES ($1, $2, 'subscription_canceled')
+				 ON CONFLICT (jti) DO NOTHING`,
+				oldJTI, orgID,
+			); err != nil {
+				return fmt.Errorf("revoke old jti on downgrade: %w", err)
+			}
+		}
+	}
+
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
 		 SET tier = 'credits', credits = 0, key = $2,

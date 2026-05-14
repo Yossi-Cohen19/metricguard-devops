@@ -178,6 +178,9 @@ func main() {
 		// org-context middleware because the request itself carries the key).
 		r.Post("/license/validate", licenseH.Validate)
 		r.Post("/license/refresh", licenseH.Refresh)
+		// G4-14: published list of revoked license-JWT jtis. Public —
+		// CLI verifier pulls on each refresh, no license auth needed.
+		r.Get("/license/revoked-jtis", licenseH.RevokedJTIs)
 
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
