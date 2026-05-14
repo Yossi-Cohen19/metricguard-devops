@@ -1,7 +1,19 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Launch EC2 (ARM64 Graviton) for Trap Benchmark
-# Usage: bash scripts/open_ec2_for_traps.sh
+# MetricGuard — Launch 2 EC2 spot instances (ARM64 Graviton) for the
+# Trap Benchmark. One spot scans Traps/ (~12,081 ground-truth traps,
+# 22 languages); the second scans Traps_enterprise_ssa_pri/ (~1,192
+# Enterprise SSA cross-module traps). Both upload their scorecard to
+# trap-dir-namespaced S3 prefixes so the two runs never collide.
+#
+# Spot rather than on-demand: c7g.16xlarge runs ~$0.60/hr spot vs.
+# ~$1.94/hr on-demand. Two spots ≈ $1.20/hr total — cheaper than ONE
+# on-demand. Spot interruption is acceptable here: scans take 30-60
+# minutes, the EBS volume + S3 upload are the only durable surfaces,
+# and AWS gives a 2-minute interruption warning during which the
+# user-data's `aws s3 cp` step can flush results.
+#
+# Usage: bash scripts/ec2/open_ec2_for_traps.sh
 # ──────────────────────────────────────────────────────────────────
 set -euo pipefail
 
@@ -11,9 +23,13 @@ SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
 S3_BUCKET="metricguard-mega-scans-REDACTED"
 
+# Trap directories to benchmark. One spot instance per entry.
+TRAP_DIRS=("Traps" "Traps_enterprise_ssa_pri")
+
 echo "================================================================"
-echo "  MetricGuard Trap Benchmark Launcher"
-echo "  Instance type: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
+echo "  MetricGuard Trap Benchmark Launcher (2 spot instances)"
+echo "  Instance type: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64) — spot"
+echo "  Trap dirs: ${TRAP_DIRS[*]}"
 echo "================================================================"
 echo ""
 
@@ -89,14 +105,25 @@ echo "IAM Profile: $PROFILE_ARN"
 echo ""
 
 # ──────────────────────────────────────────────────────────────────
-# User-data (runs ON the instance)
+# User-data template (runs ON the instance)
+#
+# Quoted heredoc keeps the inner `$` literal for shell expansion ON the
+# EC2 instance. Two placeholders are post-substituted by the launch
+# loop:
+#   __TRAP_DIR__   — the trap directory to scan (e.g. Traps or
+#                    Traps_enterprise_ssa_pri).
+#   __S3_SUBDIR__  — sanitized S3 path component so the two runs land
+#                    in distinct prefixes under metricguard-mega-scans.
 # ──────────────────────────────────────────────────────────────────
-USER_DATA=$(cat << 'USERDATA_EOF'
+USER_DATA_TEMPLATE=$(cat << 'USERDATA_EOF'
 #!/bin/bash
 exec > /var/log/metricguard-benchmark.log 2>&1
 set -x
 
-echo "Starting MetricGuard Trap Benchmark..."
+TRAP_DIR="__TRAP_DIR__"
+S3_SUBDIR="__S3_SUBDIR__"
+
+echo "Starting MetricGuard Trap Benchmark (${TRAP_DIR})..."
 CORES=$(nproc)
 echo "Detected $CORES cores"
 echo "Arch: $(uname -m)"
@@ -169,10 +196,13 @@ dotnet publish -c Release --self-contained -r linux-arm64 \
   -o /tmp/mg-cs-ssa-publish 2>&1 && cp /tmp/mg-cs-ssa-publish/mg-cs-ssa . || echo "WARN: C# SSA build failed"
 cd /opt/MetricGuard
 
-# Pre-warm Go module cache for trap analysis
-echo "Pre-building Go module cache for Traps/go/..."
-cd Traps/go && go mod download 2>/dev/null && go build ./... 2>/dev/null || true
-cd /opt/MetricGuard
+# Pre-warm Go module cache when scanning the main Traps/ tree (Go traps
+# live under Traps/go/; the enterprise SSA tree has its own structure).
+if [ -d "${TRAP_DIR}/go" ]; then
+  echo "Pre-building Go module cache for ${TRAP_DIR}/go/..."
+  cd "${TRAP_DIR}/go" && go mod download 2>/dev/null && go build ./... 2>/dev/null || true
+  cd /opt/MetricGuard
+fi
 
 export FORCE_COLOR=1
 
@@ -183,20 +213,20 @@ echo "Engine ready: $(metricguard --version 2>/dev/null || echo 'unknown')"
 # 4. Config
 # ──────────────────────────────────────────────────────────────
 BUCKET="metricguard-mega-scans-REDACTED"
-RUN_ID="run-$(date +%Y-%m-%d-%H%M)"
+RUN_ID="run-$(date +%Y-%m-%d-%H%M)-${S3_SUBDIR}"
 WORKERS=$((CORES * 80 / 100))
 [ "$WORKERS" -lt 10 ] && WORKERS=10
 
 echo "Workers: $WORKERS"
-echo "Traps: $(find Traps/ -type f | wc -l)"
+echo "Trap files in ${TRAP_DIR}: $(find ${TRAP_DIR}/ -type f | wc -l)"
 
 START_TIME=$(date +%s)
 
 # ──────────────────────────────────────────────────────────────
-# 5. Scan ALL traps (single run)
+# 5. Scan the trap dir
 # ──────────────────────────────────────────────────────────────
-echo "Scanning Traps/ ..."
-metricguard scan Traps/ \
+echo "Scanning ${TRAP_DIR}/ ..."
+metricguard scan "${TRAP_DIR}/" \
   --format json \
   --output Reports/mega_scan.json \
   --workers "$WORKERS" --ssa-timeout 3600
@@ -212,28 +242,45 @@ echo "Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
 # ──────────────────────────────────────────────────────────────
 # 6. Evaluate & Print Scorecard
 # ──────────────────────────────────────────────────────────────
-python scripts/evaluate_benchmark.py Reports/mega_scan.json
+# Traps_enterprise_ssa_pri has its own evaluator that knows about the
+# cross-module wrapper schema; the main Traps/ tree uses the standard
+# scorecard. Pick the right one by trap-dir name.
+if [ "${TRAP_DIR}" = "Traps_enterprise_ssa_pri" ]; then
+  EVAL_SCRIPT="scripts/benchmark/eval_enterprise_traps.py"
+else
+  EVAL_SCRIPT="scripts/benchmark/evaluate_benchmark.py"
+fi
+
+if [ -f "${EVAL_SCRIPT}" ]; then
+  python "${EVAL_SCRIPT}" Reports/mega_scan.json || echo "WARN: evaluator failed"
+else
+  echo "WARN: evaluator script ${EVAL_SCRIPT} not found; uploading raw scan only"
+fi
 
 python3 -c "
-import json
-with open('Reports/benchmark_scorecard.json') as f:
+import json, os
+sc_path = 'Reports/benchmark_scorecard.json'
+if not os.path.exists(sc_path):
+    print('Scorecard not produced (evaluator missing or failed); skipping print.')
+    raise SystemExit(0)
+with open(sc_path) as f:
     sc = json.load(f)
 print()
 print('=' * 60)
-print(f'  GLOBAL: {sc[\"overall_success_rate_pct\"]}% success | {sc[\"precision_pct\"]}% precision | {sc[\"recall_pct\"]}% recall')
-print(f'  TP={sc[\"true_positives\"]} TN={sc[\"true_negatives\"]} FP={sc[\"false_positives\"]} FN={sc[\"false_negatives\"]} / {sc[\"total_traps\"]} traps')
+print(f'  GLOBAL ($TRAP_DIR): {sc.get(\"overall_success_rate_pct\", \"?\")}% success | {sc.get(\"precision_pct\", \"?\")}% precision | {sc.get(\"recall_pct\", \"?\")}% recall')
+print(f'  TP={sc.get(\"true_positives\", 0)} TN={sc.get(\"true_negatives\", 0)} FP={sc.get(\"false_positives\", 0)} FN={sc.get(\"false_negatives\", 0)} / {sc.get(\"total_traps\", 0)} traps')
 print('=' * 60)
-for lang, d in sorted(sc['per_language'].items(), key=lambda x: x[1]['success_rate_pct'], reverse=True):
-    print(f'  {lang:<12} {d[\"success_rate_pct\"]:>5.1f}%  TP={d[\"tp\"]:>3} TN={d[\"tn\"]:>3} FP={d[\"fp\"]:>3} FN={d[\"fn\"]:>3}')
+for lang, d in sorted(sc.get('per_language', {}).items(), key=lambda x: x[1].get('success_rate_pct', 0), reverse=True):
+    print(f'  {lang:<12} {d.get(\"success_rate_pct\", 0):>5.1f}%  TP={d.get(\"tp\", 0):>3} TN={d.get(\"tn\", 0):>3} FP={d.get(\"fp\", 0):>3} FN={d.get(\"fn\", 0):>3}')
 "
 
 # ──────────────────────────────────────────────────────────────
-# 7. Upload ALL reports to S3
+# 7. Upload ALL reports to S3 (trap-dir-namespaced prefix)
 # ──────────────────────────────────────────────────────────────
 echo "Uploading to s3://$BUCKET/$RUN_ID/ ..."
 
 # Scorecard + scan report
-aws s3 cp Reports/benchmark_scorecard.json "s3://$BUCKET/$RUN_ID/benchmark_scorecard.json" || true
+aws s3 cp Reports/benchmark_scorecard.json "s3://$BUCKET/$RUN_ID/benchmark_scorecard.json" 2>/dev/null || true
 aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json" || true
 
 # EC2 run log
@@ -241,55 +288,89 @@ cp /var/log/metricguard-benchmark.log Reports/ec2_run.log 2>/dev/null || true
 aws s3 cp Reports/ec2_run.log "s3://$BUCKET/$RUN_ID/ec2_run.log" || true
 
 echo ""
-echo "Done! Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
+echo "Done! Scan time: ${ELAPSED}s ($((ELAPSED / 60))m) — ${TRAP_DIR}"
 echo "Results: s3://$BUCKET/$RUN_ID/"
 
-# Keep instance alive for interactive use
+# Keep instance alive for interactive use (spot interruption can still
+# fire — the S3 upload above is the durable handoff).
 echo "Instance running. Shut down with: sudo shutdown -h now"
 USERDATA_EOF
 )
 
 # ──────────────────────────────────────────────────────────────────
-# Launch instance
+# Launch one spot instance per trap dir
 # ──────────────────────────────────────────────────────────────────
-echo "Launching ${INSTANCE_TYPE}..."
+declare -a INSTANCE_IDS=()
+declare -a INSTANCE_IPS=()
+declare -a INSTANCE_TRAP_DIRS=()
 
-INSTANCE_ID=$(aws ec2 run-instances \
-  --region "$REGION" \
-  --image-id "$AMI_ID" \
-  --instance-type "$INSTANCE_TYPE" \
-  --key-name "$KEY_NAME" \
-  --security-group-ids "$SG_ID" \
-  --subnet-id "$SUBNET_ID" \
-  --associate-public-ip-address \
-  ${PROFILE_ARN:+--iam-instance-profile "Arn=$PROFILE_ARN"} \
-  --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":200,"VolumeType":"gp3","Iops":6000,"Throughput":400}}]' \
-  --user-data "$USER_DATA" \
-  --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-trap-benchmark}]" \
-  --query 'Instances[0].InstanceId' \
-  --output text)
+for TRAP_DIR in "${TRAP_DIRS[@]}"; do
+  # S3 subdir is the trap-dir slug, lowercased + underscores → hyphens for path-friendliness.
+  S3_SUBDIR=$(echo "$TRAP_DIR" | tr '[:upper:]' '[:lower:]' | tr '_' '-')
 
-echo "Instance launched: $INSTANCE_ID"
-echo "Waiting for public IP..."
-sleep 15
+  # Render the user-data template with the per-trap-dir placeholders.
+  USER_DATA="${USER_DATA_TEMPLATE//__TRAP_DIR__/$TRAP_DIR}"
+  USER_DATA="${USER_DATA//__S3_SUBDIR__/$S3_SUBDIR}"
 
-PUBLIC_IP=$(aws ec2 describe-instances \
-  --region "$REGION" \
-  --instance-ids "$INSTANCE_ID" \
-  --query 'Reservations[0].Instances[0].PublicIpAddress' \
-  --output text 2>/dev/null || echo "pending")
+  echo "Launching ${INSTANCE_TYPE} (spot) for ${TRAP_DIR}..."
+
+  INSTANCE_ID=$(aws ec2 run-instances \
+    --region "$REGION" \
+    --image-id "$AMI_ID" \
+    --instance-type "$INSTANCE_TYPE" \
+    --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}' \
+    --key-name "$KEY_NAME" \
+    --security-group-ids "$SG_ID" \
+    --subnet-id "$SUBNET_ID" \
+    --associate-public-ip-address \
+    ${PROFILE_ARN:+--iam-instance-profile "Arn=$PROFILE_ARN"} \
+    --block-device-mappings '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":200,"VolumeType":"gp3","Iops":6000,"Throughput":400}}]' \
+    --user-data "$USER_DATA" \
+    --instance-initiated-shutdown-behavior terminate \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-trap-benchmark-${S3_SUBDIR}},{Key=TrapDir,Value=${TRAP_DIR}}]" \
+    --query 'Instances[0].InstanceId' \
+    --output text)
+
+  echo "  Instance launched: $INSTANCE_ID"
+  INSTANCE_IDS+=("$INSTANCE_ID")
+  INSTANCE_TRAP_DIRS+=("$TRAP_DIR")
+
+  # Stagger so we don't hammer the AMI lookup / IAM endpoint.
+  sleep 3
+done
+
+echo ""
+echo "Waiting 20s for public IPs to land on the spot instances..."
+sleep 20
+
+for IID in "${INSTANCE_IDS[@]}"; do
+  IP=$(aws ec2 describe-instances \
+    --region "$REGION" \
+    --instance-ids "$IID" \
+    --query 'Reservations[0].Instances[0].PublicIpAddress' \
+    --output text 2>/dev/null || echo "pending")
+  INSTANCE_IPS+=("$IP")
+done
 
 echo ""
 echo "================================================================"
-echo "  MetricGuard Trap Benchmark"
-echo "  Instance: ${INSTANCE_ID} (${INSTANCE_TYPE})"
-echo "  IP: ${PUBLIC_IP}"
-echo "  Cost: ~\$1.94/hr"
+echo "  MetricGuard Trap Benchmark — ${#INSTANCE_IDS[@]} spot instance(s)"
+echo "  Instance type: ${INSTANCE_TYPE}"
+echo "  Cost: ~\$0.60/hr/instance (spot) — \$$(printf '%.2f' "$(echo "0.60 * ${#INSTANCE_IDS[@]}" | bc)")/hr total"
 echo "================================================================"
+for i in "${!INSTANCE_IDS[@]}"; do
+  echo ""
+  echo "  ${INSTANCE_TRAP_DIRS[$i]}:"
+  echo "    Instance: ${INSTANCE_IDS[$i]}"
+  echo "    IP:       ${INSTANCE_IPS[$i]}"
+  echo "    SSH:      ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${INSTANCE_IPS[$i]}"
+  echo "    Log tail: ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${INSTANCE_IPS[$i]} 'sudo tail -f /var/log/metricguard-benchmark.log'"
+done
+
 echo ""
-echo "  SSH:  ssh -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
-echo "  Log:  sudo tail -f /var/log/metricguard-benchmark.log"
+echo "  Check S3 for scorecards (date prefix once finished):"
+echo "    aws s3 ls s3://${S3_BUCKET}/ --recursive | grep \"\$(date +%Y-%m-%d)\""
 echo ""
-echo "  Terminate when done:"
-echo "    aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_ID}"
+echo "  Terminate both:"
+echo "    aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
 echo ""
