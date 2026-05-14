@@ -112,6 +112,15 @@ COPY README.md /tmp/mg-build/README.md
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir '/tmp/mg-build/.[pro]'
 
+# ── Stage 3.5: JRE source ───────────────────────────────────────────────────
+# Java SSA needs JDK 21 (CLAUDE.md §SSA Engines + the EC2 trap script's
+# java-21-amazon-corretto-devel install). Debian 12 main only ships
+# openjdk-17 and the bookworm-backports openjdk-21 package is metadata-
+# only on amd64 ("referred to by another package, has no installation
+# candidate"). The reliable path on slim-bookworm is to COPY the JRE
+# from Eclipse Adoptium's official image into the runtime stage.
+FROM eclipse-temurin:21-jre-noble AS jre-source
+
 # ── Stage 4: TS engine dependency builder ──────────────────────────────────
 # `metricguard/scanners/deep_scan/typescript/mg-ts-taint.js` does
 # `require("typescript")`. Without node_modules/typescript on disk at
@@ -142,28 +151,26 @@ LABEL org.opencontainers.image.licenses="MIT"
 # Runtime system packages:
 #   git, jq               — diff scan + action-output JSON parsing
 #   ca-certificates       — HTTPS for --upload + live API providers
-#   openjdk-21-jre        — Java SSA (mg-java-ssa.jar runtime). Debian 12
-#                           main repos only ship openjdk-17; openjdk-21
-#                           lives in bookworm-backports. Enable that
-#                           component before the install so apt resolves
-#                           openjdk-21-jre-headless against the 21.x.y
-#                           build there instead of "no installation
-#                           candidate". Pinning with `-t bookworm-backports`
-#                           keeps the rest of the install honest.
 #   nodejs                — TypeScript SSA (mg-ts-taint.js runtime)
+# Java JRE 21 is COPY-ed in from the jre-source stage below; the Debian 12
+# repos don't provide an installable openjdk-21 candidate on amd64.
 # .NET runtime intentionally NOT installed: mg-cs-ssa is self-contained.
-RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
-        > /etc/apt/sources.list.d/bookworm-backports.list \
-    && apt-get update \
+RUN apt-get update \
     && apt-get install --no-install-recommends -y \
          git \
          jq \
          ca-certificates \
          nodejs \
-    && apt-get install --no-install-recommends -y -t bookworm-backports \
-         openjdk-21-jre-headless \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+# Eclipse Adoptium Temurin 21 JRE bundle, dropped under /opt/java/openjdk.
+# JAVA_HOME + PATH wiring matches the eclipse-temurin image's own layout
+# so `java -version`, `mg-java-ssa.jar` lookup, and any tooling expecting
+# JAVA_HOME work without further indirection.
+COPY --from=jre-source /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk \
+    PATH="/opt/java/openjdk/bin:${PATH}"
 
 RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
 
