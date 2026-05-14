@@ -9,11 +9,24 @@ name: Release scanner image + PyPI wheel
 # Two jobs, deliberately sequential:
 #   1. publish-image — `docker buildx` multi-arch (linux/amd64 + linux/arm64)
 #                      → GHCR. Injects MG_VERSION=${tag} so the OCI label
-#                      stops reading `dev` (F1 audit Issue 6).
+#                      stops reading `dev` (F1 audit Issue 6) AND threads
+#                      the same string into the Go SSA binary via
+#                      -ldflags "-X main.Version=${MG_VERSION}" (H4 audit
+#                      Issue 2).
 #   2. publish-pypi  — `python -m build` + `twine upload` → PyPI.
 #
 # Both jobs are gated on the workflow being triggered by a tag matching
 # `v*`, never by a branch push.
+#
+# Tag policy (H4 audit Issue 16):
+#   The two pre-launch tags `v1.0.0` and `v1.0.2` were cut before this
+#   workflow existed, so neither published a release artefact. `v1.0.1`
+#   was never tagged. The first real release MUST start from a clean
+#   semver continuation of the `pyproject.toml [project].version` value
+#   on HEAD; do NOT re-use `v1.0.0` or `v1.0.2`. Bump pyproject.toml,
+#   commit, then `git tag v<X.Y.Z>` to fire this workflow. The audit's
+#   suggestion to delete the existing tags is destructive and requires
+#   explicit operator approval — left for an explicit cleanup commit.
 
 on:
   push:
