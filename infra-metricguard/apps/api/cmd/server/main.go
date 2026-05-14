@@ -193,6 +193,17 @@ func main() {
 		// org-context middleware because the request itself carries the key).
 		r.Post("/license/validate", licenseH.Validate)
 		r.Post("/license/refresh", licenseH.Refresh)
+		// /license/activate is the first-time-setup variant of /license/refresh.
+		// The CLI's `metricguard activate <KEY>` (metricguard/core/license.py
+		// `activate_license`) POSTs the license key here and caches the returned
+		// JWT to ~/.metricguard/license.jwt. Pre-fix, this route didn't exist
+		// and the CLI got HTTP 404 — `metricguard activate` was effectively
+		// broken against the deployed SaaS. The handler is the same as
+		// `/license/refresh` (look up the row, sign a JWT for the
+		// org+tier, return {"token", "expires_at", "tier"}); the semantic
+		// distinction is purely client-side ("I have no cached JWT" vs.
+		// "my cached JWT is near expiry"). Alias so both spellings work.
+		r.Post("/license/activate", licenseH.Refresh)
 		// G4-14: published list of revoked license-JWT jtis. Public —
 		// CLI verifier pulls on each refresh, no license auth needed.
 		r.Get("/license/revoked-jtis", licenseH.RevokedJTIs)
