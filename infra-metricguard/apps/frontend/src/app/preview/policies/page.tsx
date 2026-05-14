@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 export const metadata = {
   title: "MetricGuard — Policy Governance Preview",
   description: "Sample CI gate + cost-budget enforcement results.",
+  robots: { index: false, follow: false },
 };
 
 const results = [

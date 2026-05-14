@@ -29,6 +29,7 @@ export const metadata = {
   title: "MetricGuard — Live Preview",
   description:
     "Browse a sample MetricGuard FinOps dashboard with cardinality findings, team leaderboards, and cost impact charts.",
+  robots: { index: false, follow: false },
 };
 
 const overview = {

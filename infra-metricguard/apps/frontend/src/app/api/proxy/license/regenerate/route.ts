@@ -2,10 +2,15 @@ import { NextResponse } from "next/server";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
-async function getLicenseKey(): Promise<string | null> {
+async function getLicenseContext(): Promise<{ licenseKey: string; orgId: string } | null> {
   try {
+    const { auth } = await import("@clerk/nextjs/server");
     const { getOrgLicenseKey } = await import("@/lib/api");
-    return await getOrgLicenseKey();
+    const session = await auth();
+    if (!session.orgId) return null;
+    const licenseKey = await getOrgLicenseKey();
+    if (!licenseKey) return null;
+    return { licenseKey, orgId: session.orgId };
   } catch {
     return null;
   }
@@ -13,8 +18,8 @@ async function getLicenseKey(): Promise<string | null> {
 
 export async function POST() {
   try {
-    const licenseKey = await getLicenseKey();
-    if (!licenseKey) {
+    const ctx = await getLicenseContext();
+    if (!ctx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -22,7 +27,7 @@ export async function POST() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "X-License-Key": licenseKey,
+        "X-License-Key": ctx.licenseKey,
       },
       // No body required — server identifies the org from the key.
       body: "{}",
@@ -39,6 +44,15 @@ export async function POST() {
     }
 
     const data = await res.json();
+    // Invalidate the per-org license-key cache so the next Server
+    // Component render picks up the rotated key instead of serving the
+    // 60-second-stale value.
+    try {
+      const { invalidateOrgLicenseKey } = await import("@/lib/api");
+      invalidateOrgLicenseKey(ctx.orgId);
+    } catch {
+      // Non-fatal: the cache will expire on its own within 60 s.
+    }
     return NextResponse.json(data);
   } catch {
     return NextResponse.json({ error: "Failed to reach licensing API" }, { status: 502 });

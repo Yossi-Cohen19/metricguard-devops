@@ -11,6 +11,7 @@ import { TeamLeaderboardChart } from "@/components/dashboard/team-leaderboard-ch
 export const metadata = {
   title: "MetricGuard — Teams Leaderboard Preview",
   description: "Sample CODEOWNERS-based FinOps debt leaderboard.",
+  robots: { index: false, follow: false },
 };
 
 const teams = [

@@ -18,6 +18,9 @@
 // ============================================================================
 
 import { auth } from "@clerk/nextjs/server";
+import { unstable_cache, revalidateTag } from "next/cache";
+
+export const LICENSE_KEY_CACHE_TAG = (orgId: string) => `license-key:${orgId}`;
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
@@ -47,28 +50,37 @@ async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
 }
 
 /**
- * Get the organization's license key from Clerk org metadata.
- * This is set by an Admin in the Settings page and stored server-side
- * in Clerk's organization publicMetadata — never exposed to the client.
+ * Get the organisation's license key from Clerk org metadata.
+ * Set by an Admin in the Settings page and stored in Clerk's organisation
+ * publicMetadata. Cached for 60 s per orgId via Next.js unstable_cache;
+ * the regenerate flow calls invalidateOrgLicenseKey(orgId) to force the
+ * next read to bypass the cache.
  */
-export async function getOrgLicenseKey(): Promise<string | null> {
-  const { orgId } = await auth();
-  if (!orgId) throw new Error("No organization context");
-
-  // In production, this would fetch from Clerk's org metadata API.
-  // For now, we read from the org's public metadata set via Settings.
+const fetchLicenseKeyFromClerk = async (orgId: string): Promise<string | null> => {
   const clerkApiKey = process.env.CLERK_SECRET_KEY;
   const res = await fetch(`https://api.clerk.com/v1/organizations/${orgId}`, {
     headers: { Authorization: `Bearer ${clerkApiKey}` },
     cache: "no-store",
   });
-
   if (!res.ok) throw new Error("Failed to fetch organization");
-
   const org = await res.json();
-  const licenseKey = org.public_metadata?.metricguard_license_key;
+  return org.public_metadata?.metricguard_license_key || null;
+};
 
-  return licenseKey || null;
+export async function getOrgLicenseKey(): Promise<string | null> {
+  const { orgId } = await auth();
+  if (!orgId) throw new Error("No organization context");
+
+  const cached = unstable_cache(
+    async () => fetchLicenseKeyFromClerk(orgId),
+    [`org-license-key`, orgId],
+    { tags: [LICENSE_KEY_CACHE_TAG(orgId)], revalidate: 60 },
+  );
+  return cached();
+}
+
+export function invalidateOrgLicenseKey(orgId: string): void {
+  revalidateTag(LICENSE_KEY_CACHE_TAG(orgId));
 }
 
 // --- Typed API methods ---

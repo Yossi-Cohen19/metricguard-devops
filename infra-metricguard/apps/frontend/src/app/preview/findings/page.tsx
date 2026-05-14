@@ -9,6 +9,7 @@ import type { FindingSummary } from "@/lib/api";
 export const metadata = {
   title: "MetricGuard — Findings Preview",
   description: "Sample cardinality findings with FinOps impact scores.",
+  robots: { index: false, follow: false },
 };
 
 const findings: FindingSummary[] = [

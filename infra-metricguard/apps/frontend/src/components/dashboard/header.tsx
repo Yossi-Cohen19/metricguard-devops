@@ -9,6 +9,11 @@ const breadcrumbMap: Record<string, string> = {
   "/overview": "Overview",
   "/findings": "Findings",
   "/settings": "Settings",
+  "/credits": "Credits",
+  "/teams": "Teams",
+  "/policies": "Policies",
+  "/admin": "Admin",
+  "/admin/orgs": "Organisations",
 };
 
 interface HeaderProps {

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Shield } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 
@@ -27,9 +28,9 @@ export function SiteFooter() {
           <a href="/faq" className="hover:text-foreground transition-colors">
             FAQ
           </a>
-          <a href="/#pricing" className="hover:text-foreground transition-colors">
+          <Link href="/#pricing" className="hover:text-foreground transition-colors">
             Pricing
-          </a>
+          </Link>
           <a href="mailto:sales@metricguard.io" className="hover:text-foreground transition-colors">
             Contact
           </a>
