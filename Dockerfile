@@ -142,16 +142,26 @@ LABEL org.opencontainers.image.licenses="MIT"
 # Runtime system packages:
 #   git, jq               — diff scan + action-output JSON parsing
 #   ca-certificates       — HTTPS for --upload + live API providers
-#   openjdk-21-jre        — Java SSA (mg-java-ssa.jar runtime)
+#   openjdk-21-jre        — Java SSA (mg-java-ssa.jar runtime). Debian 12
+#                           main repos only ship openjdk-17; openjdk-21
+#                           lives in bookworm-backports. Enable that
+#                           component before the install so apt resolves
+#                           openjdk-21-jre-headless against the 21.x.y
+#                           build there instead of "no installation
+#                           candidate". Pinning with `-t bookworm-backports`
+#                           keeps the rest of the install honest.
 #   nodejs                — TypeScript SSA (mg-ts-taint.js runtime)
 # .NET runtime intentionally NOT installed: mg-cs-ssa is self-contained.
-RUN apt-get update \
+RUN echo "deb http://deb.debian.org/debian bookworm-backports main" \
+        > /etc/apt/sources.list.d/bookworm-backports.list \
+    && apt-get update \
     && apt-get install --no-install-recommends -y \
          git \
          jq \
          ca-certificates \
-         openjdk-21-jre-headless \
          nodejs \
+    && apt-get install --no-install-recommends -y -t bookworm-backports \
+         openjdk-21-jre-headless \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
