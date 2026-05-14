@@ -13,14 +13,22 @@
 #   3. py-builder  — installs the metricguard [pro] extra (semgrep cap
 #                    <1.158.0 + 13 tree-sitter grammar wheels + rich)
 #                    into /opt/venv via pip.
-#   4. runtime     — python:3.11-slim-bookworm with git, jq, ca-certificates,
+#   4. ts-builder  — node:20-slim runs `npm ci --omit=dev` against the TS
+#                    engine's package-lock.json so the runtime image
+#                    carries node_modules/typescript (~80 MB). The TS SSA
+#                    bridge `require("typescript")` in mg-ts-taint.js,
+#                    so without this stage the engine crashes on every
+#                    invocation and silently emits zero findings — bug_007
+#                    from /ultrareview on PR #13.
+#   5. runtime     — python:3.11-slim-bookworm with git, jq, ca-certificates,
 #                    openjdk-21-jre (Java SSA), nodejs (TS SSA), the venv,
-#                    the metricguard source, and the two builder-produced
-#                    binaries. MG_FORCE_ENTERPRISE strip is applied here.
+#                    the metricguard source, and the three builder-produced
+#                    artefacts. MG_FORCE_ENTERPRISE strip is applied here.
 #
-# Approximate image size: ~900 MB (Python ~80 / venv with semgrep + tree-sitter
+# Approximate image size: ~980 MB (Python ~80 / venv with semgrep + tree-sitter
 # ~350 / openjdk-21-jre ~110 / nodejs ~85 / mg-cs-ssa self-contained ~250 /
-# mg-java-ssa.jar + mg-ts-taint.js + mg-go-ssa ~25). Re-measure with
+# node_modules/typescript ~80 / mg-java-ssa.jar + mg-ts-taint.js + mg-go-ssa
+# ~25). Re-measure with
 # `docker image inspect <tag> --format '{{.Size}}' | numfmt --to=iec` after
 # build. Trade-off vs. the ~300 MB Semgrep-only image: the shipped image now
 # actually delivers the engines CLAUDE.md promises.
@@ -104,7 +112,22 @@ COPY README.md /tmp/mg-build/README.md
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir '/tmp/mg-build/.[pro]'
 
-# ── Stage 4: Runtime ────────────────────────────────────────────────────────
+# ── Stage 4: TS engine dependency builder ──────────────────────────────────
+# `metricguard/scanners/deep_scan/typescript/mg-ts-taint.js` does
+# `require("typescript")`. Without node_modules/typescript on disk at
+# runtime the TS SSA bridge crashes on first invocation and the engine
+# silently emits zero findings (bug_007 / /ultrareview on PR #13). We
+# run `npm ci --omit=dev` against the engine's package-lock.json so the
+# runtime image carries the typescript package only — the @types/node
+# devDependency stays out, keeping the COPY footprint at ~80 MB.
+FROM node:20-slim AS ts-builder
+WORKDIR /build
+COPY metricguard/scanners/deep_scan/typescript/package.json \
+     metricguard/scanners/deep_scan/typescript/package-lock.json \
+     ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
+# ── Stage 5: Runtime ────────────────────────────────────────────────────────
 FROM python:3.11-slim-bookworm AS runtime
 
 ARG MG_VERSION=dev
@@ -147,6 +170,9 @@ COPY pyproject.toml /app/
 COPY README.md /app/
 COPY --from=go-builder /out/mg-go-ssa /app/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa
 COPY --from=cs-builder /out/mg-cs-ssa /app/metricguard/scanners/deep_scan/csharp/mg-cs-ssa
+# bug_007: typescript dep for mg-ts-taint.js's require("typescript").
+COPY --from=ts-builder /build/node_modules \
+     /app/metricguard/scanners/deep_scan/typescript/node_modules
 
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH" \
