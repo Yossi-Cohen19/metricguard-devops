@@ -36,3 +36,11 @@ jobs:
           format: sarif
           output-file: metricguard-results.sarif
           fail-on: high
+          # R904 / S33 refusal-gate: the shipped Docker image refuses to
+          # scan without a license. Stored as a GH repo secret named
+          # MG_LICENSE_KEY (Credits-tier or Enterprise). When absent (e.g.
+          # PRs from forks, where pull_request triggers don't expose
+          # secrets), the scan step fails on the license refusal — that's
+          # a known, expected failure mode for community PRs and the run
+          # is non-required.
+          license-key: ${{ secrets.MG_LICENSE_KEY }}
