@@ -1,9 +1,20 @@
 // ============================================================================
-// MetricGuard API Client — Server-side only
+// MetricGuard API Client — Server-side fetch helpers
 // ============================================================================
-// Runs in Next.js Server Components / Server Actions.
-// The license key is stored in the Clerk organization's metadata (set by admin
-// in Settings). It never reaches the browser — all API calls are server-side.
+// Every API call in this module runs in Next.js Server Components / Server
+// Actions / Route Handlers. The license key is stored server-side in the
+// Clerk organisation's publicMetadata (set by an admin in Settings) and
+// MetricGuard's Go API only ever sees it via the server-side X-License-Key
+// header set here.
+//
+// The key IS delivered to the browser inside the React Server Component
+// payload for one specific surface: the Settings page's LicenseKeyManager.
+// That component intentionally needs the value to power the
+// Reveal / Copy / Regenerate flows (the admin needs to copy the key into
+// their CI secrets). The key reaches the browser there because the admin
+// is already authenticated to the org and the key is masked by default;
+// it is NOT logged, NOT cached client-side, and NOT exposed to non-Settings
+// surfaces.
 // ============================================================================
 
 import { auth } from "@clerk/nextjs/server";
