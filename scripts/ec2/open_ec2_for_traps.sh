@@ -215,6 +215,10 @@ if [ -d "${TRAP_DIR}/go" ]; then
 fi
 
 export FORCE_COLOR=1
+# Bypass license refusal-gate for benchmark runs (matches active-findings
+# launcher line 563 which sets MG_FORCE_ENTERPRISE=1 on its scan env).
+# Without this, post-PR-#13 engines exit 2 in <2s with "No license found".
+export MG_FORCE_ENTERPRISE=1
 
 metricguard scan --help > /dev/null 2>&1
 echo "Engine ready: $(metricguard --version 2>/dev/null || echo 'unknown')"
@@ -301,9 +305,12 @@ echo ""
 echo "Done! Scan time: ${ELAPSED}s ($((ELAPSED / 60))m) — ${TRAP_DIR}"
 echo "Results: s3://$BUCKET/$RUN_ID/"
 
-# Keep instance alive for interactive use (spot interruption can still
-# fire — the S3 upload above is the durable handoff).
-echo "Instance running. Shut down with: sudo shutdown -h now"
+# Auto-terminate after S3 upload. The spot was launched with
+# --instance-initiated-shutdown-behavior=terminate, so this fires the
+# stop+terminate sequence. Matches the active-findings launcher's
+# user-data trailer at line 591 of open_ec2_active_findings_scan.sh.
+echo "Shutting down — S3 upload is the durable handoff."
+shutdown -h now
 USERDATA_EOF
 )
 
