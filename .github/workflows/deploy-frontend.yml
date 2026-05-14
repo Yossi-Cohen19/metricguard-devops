@@ -16,19 +16,29 @@ env:
   ECR_REPOSITORY: metricguard-frontend
   AWS_ACCOUNT_ID: "123456789012"
   HELM_VALUES_PATH: infra-metricguard/deploy/charts/metricguard-frontend/values-staging.yaml
+  CHART_PATH: infra-metricguard/deploy/charts/metricguard-frontend/Chart.yaml
 
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
     outputs:
       image_tag: ${{ steps.meta.outputs.tag }}
+      app_version: ${{ steps.meta.outputs.app_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Set image tag
         id: meta
-        run: echo "tag=v0.2.0-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+        # Source-of-truth for the frontend semver is package.json. Bumping
+        # the published image tag is then a one-file change instead of
+        # editing this workflow. The {commit-prefix} suffix preserves the
+        # per-commit traceability the previous hard-coded literal had
+        # (H4 audit Issues 10 + 12).
+        run: |
+          VER=$(jq -r '.version' infra-metricguard/apps/frontend/package.json)
+          echo "tag=v${VER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
@@ -77,15 +87,19 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Update image tag in Helm values
+      - name: Update image tag in Helm values + Chart.yaml appVersion
+        # H4 audit Issue 6: Chart.yaml appVersion must track the deployed
+        # image tag so `helm history` / `helm list` show the same version
+        # operators see in the running pod.
         run: |
           sed -i "s|^  tag: .*|  tag: ${{ needs.build-and-push.outputs.image_tag }}|" "${{ env.HELM_VALUES_PATH }}"
+          sed -i "s|^appVersion:.*|appVersion: \"${{ needs.build-and-push.outputs.app_version }}\"|" "${{ env.CHART_PATH }}"
 
       - name: Commit and push updated Helm values
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add "${{ env.HELM_VALUES_PATH }}"
+          git add "${{ env.HELM_VALUES_PATH }}" "${{ env.CHART_PATH }}"
           # Only commit if there are changes
           if git diff --cached --quiet; then
             echo "No changes to commit"

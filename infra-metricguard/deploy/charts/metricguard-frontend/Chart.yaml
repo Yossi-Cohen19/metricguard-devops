@@ -2,5 +2,8 @@ apiVersion: v2
 name: metricguard-frontend
 description: MetricGuard v3 Dashboard — Next.js Frontend
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+# `version` is the chart YAML semver (bump on chart-template / values
+# changes); `appVersion` is the application semver (bump on each app
+# release). Treat the two independently per H4 audit Issue 15.
+version: 0.2.0
+appVersion: "0.2.0"
