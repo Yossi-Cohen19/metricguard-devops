@@ -23,6 +23,7 @@ type Finding struct {
 	IsTruePositive       *bool      `json:"is_true_positive"`
 	EngineName           string     `json:"engine_name"`
 	EngineVersion        string     `json:"engine_version"`
+	EngineCommit         string     `json:"engine_commit,omitempty"`
 	DFATrace             any        `json:"dfa_trace,omitempty"`
 
 	// Remediation

@@ -484,6 +484,14 @@ func detectBaseline(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) e
 
 	// Migration → sentinel table mapping
 	// Each migration file creates at least one table we can check for existence
+	// G4-19: extend the sentinel map so every migration that creates a
+	// new table has an entry. A fresh image deployed against a database
+	// where someone ran 001-N manually in psql would otherwise re-execute
+	// migrations N+1.. and trip "relation already exists".
+	// Migrations that only ALTER existing tables (006, 007, 009, 011,
+	// 012, 013, 015, 016) cannot have a sentinel — the operator must
+	// backfill schema_migrations manually for those; runbook documents
+	// the procedure.
 	baseline := []struct {
 		filename string
 		sentinel string // table created by this migration
@@ -491,6 +499,11 @@ func detectBaseline(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) e
 		{"001_init.sql", "licenses"},
 		{"002_billing.sql", "integration_configs"},
 		{"003_v3_scorecard.sql", "findings"},
+		{"004_enterprise_finops.sql", "teams"},
+		{"005_credits.sql", "credit_purchases"},
+		{"008_coupons.sql", "coupons"},
+		{"010_scan_errors.sql", "scan_errors"},
+		{"014_stripe_idempotency_credit_unique_grace.sql", "processed_stripe_events"},
 	}
 
 	for _, b := range baseline {
