@@ -31,10 +31,18 @@
 # refused in the shipped image while staying live for dev + EC2 + CI.
 
 ARG TARGETARCH=
+# MG_VERSION is the source-of-truth scanner version (mirrors pyproject.toml
+# [project].version). Threaded through every builder stage so the Go SSA
+# binary's `var Version = "dev"` (main.go:5679) is replaced via
+# `-ldflags "-X main.Version=..."`. Without this, `mg-go-ssa --version`
+# self-identifies as `dev` and the CLI aggregator ships `dev` to every
+# customer (H4 audit Issue 2).
+ARG MG_VERSION=dev
 
 # ── Stage 1: Go builder ─────────────────────────────────────────────────────
 FROM golang:1.25-bookworm AS go-builder
 ARG TARGETARCH
+ARG MG_VERSION
 WORKDIR /src
 COPY metricguard/scanners/deep_scan/go/analyzer/go.mod metricguard/scanners/deep_scan/go/analyzer/go.sum ./
 RUN go mod download
@@ -43,10 +51,12 @@ COPY metricguard/scanners/deep_scan/go/analyzer/ ./
 # via TARGETARCH; for plain `docker build` it falls back to the build host's
 # architecture (so a developer running `docker build` on M-series gets an
 # arm64 image and on a c7g GH runner gets the right arch automatically).
+# -X main.Version stamps the build-time version into mg-go-ssa so
+# `--version` returns a real string rather than the literal `dev`.
 RUN GOOS=linux \
     GOARCH=${TARGETARCH:-$(dpkg --print-architecture)} \
     CGO_ENABLED=0 \
-    go build -trimpath -ldflags="-s -w" -o /out/mg-go-ssa .
+    go build -trimpath -ldflags="-s -w -X main.Version=${MG_VERSION}" -o /out/mg-go-ssa .
 
 # ── Stage 2: .NET builder ───────────────────────────────────────────────────
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS cs-builder
