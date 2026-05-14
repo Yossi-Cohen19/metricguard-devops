@@ -17,6 +17,10 @@ on:
   push:
     branches: [main]
 
+# Force Node.js 24 for actions/checkout@v4 — see metricguard.yml for context.
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   codename-guard:
     runs-on: ubuntu-latest

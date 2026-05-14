@@ -17,6 +17,8 @@ env:
   AWS_ACCOUNT_ID: "123456789012"
   HELM_VALUES_PATH: infra-metricguard/deploy/charts/metricguard-frontend/values-staging.yaml
   CHART_PATH: infra-metricguard/deploy/charts/metricguard-frontend/Chart.yaml
+  # Force Node.js 24 for JS-based actions — see metricguard.yml for context.
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   build-and-push:

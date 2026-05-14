@@ -44,6 +44,12 @@ permissions:
   packages: write
   id-token: write  # PyPI trusted publishing (OIDC)
 
+# Force Node.js 24 for actions/checkout@v4, docker/setup-*@v3,
+# docker/login-action@v3, docker/build-push-action@v6, actions/setup-python@v5,
+# pypa/gh-action-pypi-publish — see metricguard.yml for context.
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   publish-image:
     name: Build & push scanner image (multi-arch)
