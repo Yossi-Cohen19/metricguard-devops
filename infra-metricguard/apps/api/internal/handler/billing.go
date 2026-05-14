@@ -472,7 +472,7 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'enterprise', scan_limit = 0, stripe_customer_id = $1, key = $3,
+		 SET tier = 'enterprise', stripe_customer_id = $1, key = $3,
 		     jwt_token = $4, jwt_expires_at = $5, legacy_key = false,
 		     grace_until = NULL,
 		     payment_status = 'active', past_due_since = NULL
@@ -838,7 +838,7 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'credits', scan_limit = 0, credits = 0, key = $2,
+		 SET tier = 'credits', credits = 0, key = $2,
 		     jwt_token = $3, jwt_expires_at = $4, legacy_key = false,
 		     grace_until = NULL
 		 WHERE org_id = $1`,

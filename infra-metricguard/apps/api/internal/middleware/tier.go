@@ -41,12 +41,14 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
 
+			// G4-12: scan_limit dropped in migration 017 — column was
+			// orphaned once CheckScanLimit retired in Sprint 29.
 			var tier string
-			var scanLimit, scanCount int
+			var scanCount int
 			err := db.QueryRow(ctx,
-				`SELECT tier, scan_limit, scan_count FROM licenses WHERE org_id = $1 AND active = true ORDER BY created_at DESC LIMIT 1`,
+				`SELECT tier, scan_count FROM licenses WHERE org_id = $1 AND active = true ORDER BY created_at DESC LIMIT 1`,
 				orgID,
-			).Scan(&tier, &scanLimit, &scanCount)
+			).Scan(&tier, &scanCount)
 
 			switch {
 			case err == nil:
@@ -57,7 +59,6 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 				// (RequireCreditOrPro / RequirePro) returns the
 				// right 402/upgrade prompt.
 				tier = "free"
-				scanLimit = 10
 				scanCount = 0
 			default:
 				// Transient infra error — connection drop, statement
@@ -72,21 +73,20 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 			}
 
 			ctx = context.WithValue(r.Context(), handler.TierKey(), tier)
-			ctx = context.WithValue(ctx, scanLimitKey, scanLimit)
 			ctx = context.WithValue(ctx, scanCountKey, scanCount)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 }
 
-// Local context keys for scan-limit metadata. These remain
-// middleware-private because no handler reads them today; the
-// formerly-exposed `CheckScanLimit` middleware was retired in Sprint
-// 29 (G1-06 — never wired into any route group).
+// Local context key for scan-count metadata. Kept middleware-private
+// because no handler reads it today; the formerly-exposed
+// `CheckScanLimit` middleware was retired in Sprint 29 (G1-06 — never
+// wired into any route group) and the `scan_limit` column was dropped
+// in migration 017 (G4-12).
 type scanCounterKey string
 
 const (
-	scanLimitKey scanCounterKey = "scan_limit"
 	scanCountKey scanCounterKey = "scan_count"
 )
 

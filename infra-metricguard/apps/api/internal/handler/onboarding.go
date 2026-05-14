@@ -249,10 +249,12 @@ func (h *OnboardingHandler) provision(
 
 	// G3-17: credits-tier rows do not expire by calendar time. Use the
 	// 2099-12-31 sentinel so the CLI's expiry check is a no-op.
+	// G4-12: scan_limit column dropped in migration 017 — middleware
+	// CheckScanLimit was retired in Sprint 29 (G1-06).
 	insertSQL := `
 		INSERT INTO licenses (key, org_id, org_name, tier, expires_at, active,
-		                      scan_limit, scan_count, credits, jwt_token, jwt_expires_at)
-		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, 0, $5, $6)
+		                      scan_count, credits, jwt_token, jwt_expires_at)
+		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, $5, $6)
 		ON CONFLICT (org_id) DO NOTHING
 		RETURNING key
 	`

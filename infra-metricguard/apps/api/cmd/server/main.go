@@ -301,6 +301,32 @@ func main() {
 		}
 	}()
 
+	// G4-09: daily sweep of expired SARIF reports. retain_until column
+	// (migration 017) defaults to NOW() + 90 days; findings + policy
+	// results CASCADE delete via existing FKs.
+	go func() {
+		// First sweep runs an hour after start so multiple replicas
+		// don't slam the table at the same moment after a deploy.
+		first := time.NewTimer(1 * time.Hour)
+		defer first.Stop()
+		select {
+		case <-first.C:
+		case <-done:
+			return
+		}
+		sweepSarifRetention(context.Background(), pool, log)
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				sweepSarifRetention(context.Background(), pool, log)
+			case <-done:
+				return
+			}
+		}
+	}()
+
 	<-done
 	log.Info("shutting down...")
 
@@ -376,6 +402,38 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 	}
 
 	log.Info("expired stale reservations", "orgs_affected", len(counts))
+}
+
+// sweepSarifRetention deletes sarif_reports rows whose retain_until
+// timestamp has passed. The `findings.report_id ON DELETE CASCADE` +
+// `policy_results.report_id ON DELETE CASCADE` FKs clean up the child
+// rows automatically. Capped per sweep so a backlog cannot exhaust the
+// connection pool's statement timeout.
+//
+// Run on a 24-hour ticker. Safe to call concurrently across replicas —
+// the DELETE is single-statement-atomic and idempotent.
+func sweepSarifRetention(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	const perSweepCap = 10000
+
+	tag, err := pool.Exec(ctx,
+		`DELETE FROM sarif_reports
+		 WHERE id IN (
+		     SELECT id FROM sarif_reports
+		     WHERE retain_until < NOW()
+		     LIMIT $1
+		 )`,
+		perSweepCap,
+	)
+	if err != nil {
+		log.Error("sarif retention sweep failed", "error", err)
+		return
+	}
+	if rows := tag.RowsAffected(); rows > 0 {
+		log.Info("sarif retention sweep", "rows_deleted", rows)
+	}
 }
 
 // runMigrations reads SQL files from /migrations/ (baked into the Docker image)
