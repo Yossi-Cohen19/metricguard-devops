@@ -169,7 +169,7 @@ export default function DocsPage() {
                 {
                   icon: Terminal,
                   title: "Install",
-                  cmd: "pip install metricguard",
+                  cmd: "pip install metricguard==1.0.0",
                   body:
                     "Pure-Python install with optional bundled native engines. Supports macOS (including Apple Silicon), Linux (x86_64 and ARM64), and Windows.",
                 },
@@ -431,7 +431,7 @@ export default function DocsPage() {
               <div>
                 <h3 className="mb-2 text-base font-semibold">Standard install</h3>
                 <CodeBlock>{`# Requires Python 3.11+
-pip install metricguard
+pip install metricguard==1.0.0
 
 metricguard --version
 metricguard health`}</CodeBlock>
@@ -621,7 +621,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install metricguard
+      - run: pip install metricguard==1.0.0
       - run: metricguard scan . \\
             --diff origin/main \\
             --format sarif \\
@@ -638,7 +638,7 @@ jobs:
 metricguard:
   image: python:3.12-slim
   script:
-    - pip install metricguard
+    - pip install metricguard==1.0.0
     - metricguard scan . --format junit --output results.xml --fail-on high
   artifacts:
     when: always
@@ -653,7 +653,7 @@ metricguard:
   stages {
     stage('MetricGuard') {
       steps {
-        sh 'pip install metricguard'
+        sh 'pip install metricguard==1.0.0'
         sh 'metricguard scan . --format junit --output results.xml --fail-on high'
         junit 'results.xml'
       }

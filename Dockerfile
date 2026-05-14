@@ -38,6 +38,12 @@ ARG TARGETARCH=
 # self-identifies as `dev` and the CLI aggregator ships `dev` to every
 # customer (H4 audit Issue 2).
 ARG MG_VERSION=dev
+# MG_ENGINE_COMMIT carries the short git SHA into the runtime image so
+# baselines / SARIF / JSON envelopes report a real commit instead of
+# "unknown" (H4 audit Issue 9 / S3 audit Issue 15). Empty string is the
+# "not stamped" sentinel that makes _build_info.get_engine_commit fall
+# back to runtime `git rev-parse` for editable installs.
+ARG MG_ENGINE_COMMIT=
 
 # ── Stage 1: Go builder ─────────────────────────────────────────────────────
 FROM golang:1.25-bookworm AS go-builder
@@ -102,6 +108,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 FROM python:3.11-slim-bookworm AS runtime
 
 ARG MG_VERSION=dev
+ARG MG_ENGINE_COMMIT=
 
 LABEL org.opencontainers.image.title="MetricGuard"
 LABEL org.opencontainers.image.description="Shift-Left FinOps static analysis for cardinality explosion prevention"
@@ -162,6 +169,21 @@ RUN pip install --no-cache-dir -e /app \
 RUN sed -i 's/^IS_PRODUCTION_BUILD = False$/IS_PRODUCTION_BUILD = True/' \
     /app/metricguard/core/_build_info.py \
     && grep -q '^IS_PRODUCTION_BUILD = True$' /app/metricguard/core/_build_info.py
+
+# H4 audit Issue 9 / S3 audit Issue 15 — stamp ENGINE_VERSION + ENGINE_COMMIT
+# into the runtime image so baselines / SARIF / JSON envelopes carry real
+# provenance even though `__file__` lives outside a git checkout in the
+# container. The empty MG_ENGINE_COMMIT default is the dev fallback —
+# release.yml passes a concrete short SHA via --build-arg. The grep is a
+# tripwire — if upstream renames the constant, the build halts.
+RUN sed -i "s/^ENGINE_VERSION = \"\"$/ENGINE_VERSION = \"${MG_VERSION}\"/" \
+        /app/metricguard/core/_build_info.py \
+    && grep -q "^ENGINE_VERSION = \"${MG_VERSION}\"$" /app/metricguard/core/_build_info.py \
+    && if [ -n "${MG_ENGINE_COMMIT}" ]; then \
+         sed -i "s/^ENGINE_COMMIT = \"\"$/ENGINE_COMMIT = \"${MG_ENGINE_COMMIT}\"/" \
+             /app/metricguard/core/_build_info.py \
+         && grep -q "^ENGINE_COMMIT = \"${MG_ENGINE_COMMIT}\"$" /app/metricguard/core/_build_info.py; \
+       fi
 
 USER appuser
 

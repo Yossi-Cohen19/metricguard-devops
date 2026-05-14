@@ -81,6 +81,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Resolve build commit
+        id: commit
+        # Short SHA of the tagged commit, threaded into _build_info.py via
+        # the Dockerfile's MG_ENGINE_COMMIT ARG so baselines / SARIF /
+        # JSON envelopes report provenance instead of the "unknown"
+        # placeholder (H4 audit Issue 9 / S3 audit Issue 15).
+        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
       - name: Build & push (linux/amd64 + linux/arm64)
         uses: docker/build-push-action@v6
         with:
@@ -90,6 +98,7 @@ jobs:
           push: true
           build-args: |
             MG_VERSION=${{ steps.version.outputs.version }}
+            MG_ENGINE_COMMIT=${{ steps.commit.outputs.sha }}
           tags: |
             ghcr.io/${{ github.repository_owner }}/metricguard:${{ steps.version.outputs.tag }}
             ghcr.io/${{ github.repository_owner }}/metricguard:${{ steps.version.outputs.version }}
