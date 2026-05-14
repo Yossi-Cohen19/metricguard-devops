@@ -168,6 +168,34 @@ func TestSignDeepScanToken_HasIssAudNbf(t *testing.T) {
 	}
 }
 
+// TestPrefixForTier locks in the per-tier key prefix mapping so a future
+// refactor cannot silently collapse Credits onto the legacy Basic prefix
+// again. Pre-fix, the function returned "mg_basic_" for both Credits and
+// Basic, so a Credits customer's regenerated key showed the legacy
+// product's prefix in the dashboard even though the JWT inside said
+// tier:credits. CLI was unaffected (it reads the JWT, not the prefix),
+// but the UX was wrong and tier-routing logs were confusing.
+func TestPrefixForTier(t *testing.T) {
+	cases := []struct {
+		tier Tier
+		want string
+	}{
+		{TierEnterprise, "mg_ent_"},
+		{TierCredits, "mg_credits_"},
+		{TierBasic, "mg_basic_"},
+		{Tier("pro"), "mg_basic_"},  // legacy 'pro' → basic fallback
+		{Tier("free"), "mg_basic_"}, // legacy 'free' → basic fallback
+		{Tier(""), "mg_basic_"},     // empty / unset → basic fallback
+		{Tier("unknown"), "mg_basic_"},
+	}
+	for _, tc := range cases {
+		got := PrefixForTier(tc.tier)
+		if got != tc.want {
+			t.Errorf("PrefixForTier(%q) = %q; want %q", tc.tier, got, tc.want)
+		}
+	}
+}
+
 func TestSigner_RejectsTamperedToken(t *testing.T) {
 	s := devSigner(t)
 	tok, _, err := s.SignLicenseJWT("org_acme", TierBasic, time.Hour)

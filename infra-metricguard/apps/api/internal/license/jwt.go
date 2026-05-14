@@ -69,11 +69,24 @@ const (
 // PrefixForTier returns the canonical license-key prefix for a given
 // tier. Used by both ProvisionOrg and Regenerate so the two cannot
 // drift if a new tier is added later.
+//
+// Per CLAUDE.md and metricguard/core/license.py: the CLI accepts
+// mg_credits_*, mg_ent_*, and legacy mg_pro_* / mg_basic_*. Pre-fix this
+// function collapsed both TierBasic AND TierCredits onto the legacy
+// mg_basic_ prefix, so a Credits-tier customer's regenerated key carried
+// the legacy prefix even though the JWT inside said tier:credits. That
+// was harmless functionally (the CLI reads the JWT, not the prefix) but
+// it (1) lied to customers about their product tier in the dashboard
+// key display and (2) made the CLI's tier-routing logs harder to read.
+// TierCredits → mg_credits_; TierBasic stays on mg_basic_ for back-compat
+// with the retired Basic product (legacy rows pre-credits migration).
 func PrefixForTier(tier Tier) string {
 	switch tier {
 	case TierEnterprise:
 		return "mg_ent_"
-	case TierBasic, TierCredits:
+	case TierCredits:
+		return "mg_credits_"
+	case TierBasic:
 		return "mg_basic_"
 	default:
 		// Legacy 'pro' / 'free' rows graduate to mg_basic_.
