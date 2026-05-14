@@ -139,10 +139,16 @@ func (h *BaselineHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// G4-17: UNIQUE (org_id, repository, branch) lets us upsert
+	// instead of always-INSERT. Older rows were never read (loadBaseline
+	// already picks the newest) — DO UPDATE collapses them in place.
 	var id string
 	err = h.db.QueryRow(ctx, `
 		INSERT INTO baselines (org_id, repository, branch, fingerprints)
 		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (org_id, repository, branch) DO UPDATE
+		   SET fingerprints = EXCLUDED.fingerprints,
+		       created_at   = NOW()
 		RETURNING id`,
 		orgID, req.Repository, req.Branch, fingerprintsJSON,
 	).Scan(&id)
