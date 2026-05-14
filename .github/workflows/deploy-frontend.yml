@@ -91,9 +91,17 @@ jobs:
         # H4 audit Issue 6: Chart.yaml appVersion must track the deployed
         # image tag so `helm history` / `helm list` show the same version
         # operators see in the running pod.
+        #
+        # bug_006 (/ultrareview): same fix as deploy-api.yml — route the
+        # image_tag / app_version values through a step-level env: block
+        # so a poisoned package.json version cannot inject $()/backticks
+        # into the rendered sed command and exfiltrate the OIDC session.
+        env:
+          TAG: ${{ needs.build-and-push.outputs.image_tag }}
+          APP_VER: ${{ needs.build-and-push.outputs.app_version }}
         run: |
-          sed -i "s|^  tag: .*|  tag: ${{ needs.build-and-push.outputs.image_tag }}|" "${{ env.HELM_VALUES_PATH }}"
-          sed -i "s|^appVersion:.*|appVersion: \"${{ needs.build-and-push.outputs.app_version }}\"|" "${{ env.CHART_PATH }}"
+          sed -i "s|^  tag: .*|  tag: ${TAG}|" "${{ env.HELM_VALUES_PATH }}"
+          sed -i "s|^appVersion:.*|appVersion: \"${APP_VER}\"|" "${{ env.CHART_PATH }}"
 
       - name: Commit and push updated Helm values
         run: |
