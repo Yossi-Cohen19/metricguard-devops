@@ -120,6 +120,16 @@ USER_DATA_TEMPLATE=$(cat << 'USERDATA_EOF'
 exec > /var/log/metricguard-benchmark.log 2>&1
 set -x
 
+# ──────────────────────────────────────────────────────────────
+# 0. Time setup — Asia/Jerusalem so RUN_ID + logs + scan output
+#    use local time (matches scripts/ec2/open_ec2_active_findings_scan.sh
+#    which sets TZ=Asia/Jerusalem on its scan invocation).
+# ──────────────────────────────────────────────────────────────
+timedatectl set-timezone Asia/Jerusalem 2>/dev/null || \
+  ln -sf /usr/share/zoneinfo/Asia/Jerusalem /etc/localtime || true
+export TZ=Asia/Jerusalem
+echo "Timezone: $(date) ($(cat /etc/timezone 2>/dev/null || readlink /etc/localtime))"
+
 TRAP_DIR="__TRAP_DIR__"
 S3_SUBDIR="__S3_SUBDIR__"
 
