@@ -19,18 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { fetchAdminOrgDetail, type AdminOrgDetail } from "@/lib/api";
-
-const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
-
-async function getClerkUserId(): Promise<string | null> {
-  const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  if (!clerkKey || !clerkKey.startsWith("pk_")) {
-    return ADMIN_USER_ID === "dev" ? "dev" : null;
-  }
-  const { auth } = await import("@clerk/nextjs/server");
-  const session = await auth();
-  return session.userId ?? null;
-}
+import { getAdminUserId } from "@/lib/admin-auth";
 
 const tierColors: Record<string, string> = {
   pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
@@ -53,8 +42,8 @@ interface PageProps {
 }
 
 export default async function OrgDetailPage({ params }: PageProps) {
-  const userId = await getClerkUserId();
-  if (!userId || !ADMIN_USER_ID || userId !== ADMIN_USER_ID) {
+  const userId = await getAdminUserId();
+  if (!userId) {
     notFound();
   }
 

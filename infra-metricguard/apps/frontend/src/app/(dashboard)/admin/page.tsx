@@ -30,18 +30,7 @@ import {
   type AdminScanError,
   type AdminStripeDrift,
 } from "@/lib/api";
-
-const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
-
-async function getClerkUserId(): Promise<string | null> {
-  const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
-  if (!clerkKey || !clerkKey.startsWith("pk_")) {
-    return ADMIN_USER_ID === "dev" ? "dev" : null;
-  }
-  const { auth } = await import("@clerk/nextjs/server");
-  const session = await auth();
-  return session.userId ?? null;
-}
+import { getAdminUserId } from "@/lib/admin-auth";
 
 const fmtUSD = (n: number) =>
   n >= 1000
@@ -51,8 +40,8 @@ const fmtUSDPrecise = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 export default async function AdminPage() {
-  const userId = await getClerkUserId();
-  if (!userId || !ADMIN_USER_ID || userId !== ADMIN_USER_ID) {
+  const userId = await getAdminUserId();
+  if (!userId) {
     notFound();
   }
 
