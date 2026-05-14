@@ -86,7 +86,7 @@ export default function PreviewPage() {
           </div>
           <Button asChild size="sm" className="gap-2">
             <Link href="/sign-up">
-              Get started free
+              Get started
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Link>
           </Button>
@@ -214,7 +214,7 @@ export default function PreviewPage() {
           <CardContent className="flex flex-col items-center gap-4 py-10 text-center">
             <h2 className="text-2xl font-bold tracking-tight">Ready to scan your real repos?</h2>
             <p className="max-w-xl text-sm text-muted-foreground">
-              Sign up free, install the CLI, and run{" "}
+              Sign up, install the CLI, and run{" "}
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
                 metricguard scan . --upload
               </code>
@@ -223,7 +223,7 @@ export default function PreviewPage() {
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button asChild size="lg" className="gap-2">
                 <Link href="/sign-up">
-                  Get started free
+                  Get started
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
               </Button>

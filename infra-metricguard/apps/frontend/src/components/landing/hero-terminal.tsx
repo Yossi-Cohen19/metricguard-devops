@@ -34,8 +34,7 @@ interface TerminalLine {
 }
 
 // ---------------------------------------------------------------------------
-// Realistic scan output based on actual MetricGuard PRO scanner
-// Modeled after a real scan of a ~2,000-file OSS repo
+// Modeled after a real scan of a ~2,000-file OSS repo.
 // ---------------------------------------------------------------------------
 const SCAN_LINES: TerminalLine[] = [
   // --- Command ---
@@ -43,9 +42,9 @@ const SCAN_LINES: TerminalLine[] = [
   { text: "", type: "blank", delay: 200 },
 
   // --- Header ---
-  { text: "  MetricGuard PRO v1.0.0", type: "heading" },
+  { text: "  MetricGuard Enterprise v1.0.0", type: "heading" },
   { text: "  Shift-Left FinOps Scanner", type: "info" },
-  { text: "  22 DFA + 5 SSA engines | 22 langs | 1,910 rules", type: "info" },
+  { text: "  22 DFA + 5 SSA engines | 22 langs | 1,984 rules", type: "info" },
   { text: "", type: "blank", delay: 150 },
 
   // --- File Discovery ---
@@ -60,7 +59,7 @@ const SCAN_LINES: TerminalLine[] = [
 
   // --- Active Engines ---
   { text: "\u2500\u2500 Active Engines \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "  \u25CF Semgrep AST       1,910 rules, 22 langs", type: "green-dot" },
+  { text: "  \u25CF Semgrep            1,984 rules, 22 langs", type: "green-dot" },
   { text: "  \u25CF YAML / JSON / TOML  20+ platforms", type: "green-dot" },
   { text: "  \u25CF DFA Engines (22)   Tree-sitter bounded proof", type: "green-dot" },
   { text: "  \u25CF Python SSA         Cross-module taint", type: "green-dot" },

@@ -34,7 +34,7 @@ export const metadata: Metadata = {
 const STATS_ROW1 = [
   { value: "22", label: "Languages" },
   { value: "1,984", label: "Semgrep Rules" },
-  { value: "13,000+", label: "Real Cardinality Traps" },
+  { value: "12,000+", label: "Real Cardinality Traps" },
   { value: "93.69%", label: "Precision" },
   { value: "94.4%", label: "FP Suppression Rate" },
 ];
