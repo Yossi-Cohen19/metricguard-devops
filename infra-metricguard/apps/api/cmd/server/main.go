@@ -24,6 +24,14 @@ import (
 	"github.com/metricguard/api/internal/middleware"
 )
 
+// Version is the SaaS API release identifier, injected at build time via
+// `go build -ldflags "-X main.Version=<vX.Y.Z>"` from the Dockerfile's
+// MG_VERSION ARG (which deploy-api.yml derives from
+// infra-metricguard/apps/api/VERSION). Reads as "dev" when built by hand
+// without ldflags so local `go run ./cmd/server` still works (H4 audit
+// Issue 8).
+var Version = "dev"
+
 func main() {
 	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
 	log := slog.New(middleware.NewMaskingHandler(jsonHandler))
@@ -171,6 +179,13 @@ func main() {
 	// Health endpoints (unauthenticated)
 	r.Get("/healthz", healthH.Liveness)
 	r.Get("/readyz", healthH.Readiness)
+
+	// /version returns the build-time-injected Version constant in
+	// plaintext. SREs use this to confirm "is the new build live?"
+	// without `kubectl describe pod` (H4 audit Issue 8). Public on
+	// purpose — exposes the same string the OCI image label /
+	// helm-history record carries; no secret material.
+	r.Get("/version", handler.VersionHandler(Version))
 
 	// API v1
 	r.Route("/api/v1", func(r chi.Router) {

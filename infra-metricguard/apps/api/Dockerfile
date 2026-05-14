@@ -15,8 +15,15 @@ RUN go mod download
 COPY . .
 
 ARG TARGETOS TARGETARCH
+# MG_VERSION is the SaaS API semver (mirrors infra-metricguard/apps/api/VERSION).
+# Threaded as -ldflags "-X main.Version=..." so /version returns a real
+# string rather than the literal `dev` (H4 audit Issue 8). The release
+# workflow .github/workflows/deploy-api.yml passes --build-arg MG_VERSION
+# from the same VERSION file that derives the image tag, so /version and
+# the image tag never disagree.
+ARG MG_VERSION=dev
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
-    go build -ldflags="-s -w" -o /bin/metricguard-api ./cmd/server
+    go build -ldflags="-s -w -X main.Version=${MG_VERSION}" -o /bin/metricguard-api ./cmd/server
 
 # --- Runtime stage ---
 FROM alpine:3.21
