@@ -5,8 +5,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -241,6 +243,15 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// licenseRotationCooldown bounds how often the same org can rotate
+// its license key. Sized so that a briefly-exfiltrated key (e.g.
+// from a CI log) cannot be used to repeatedly lock the legitimate
+// customer out; the cool-down also gives the customer's email-
+// notification surface (deferred to a future SMTP-integration
+// sprint, see deferred_items/s28_issue_08_rotation_visibility.md)
+// time to land. (G1-11)
+const licenseRotationCooldown = 24 * time.Hour
+
 // Regenerate rotates the license key for the authenticated org. The OLD key is
 // invalidated atomically — any CLI still using it returns 401 on the next call.
 // A new JWT is signed and persisted, and Clerk org metadata is updated so the
@@ -250,7 +261,10 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 //
 // Auth: requires the LicenseAuth middleware to have set org_id in context;
 // the regenerate request must come from a user who currently holds a valid
-// key for that org. Audit log entry is written for security review.
+// key for that org. G1-11: one rotation per org per 24h via the new
+// `licenses.last_rotated_at` column (migration 013). G1-12: the
+// route is in `auditedPaths` so every rotation produces a structured
+// `audit` event.
 func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
@@ -262,29 +276,37 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		oldKey string
-		tier   string
+		oldKey        string
+		oldJWT        string
+		tier          string
+		lastRotatedAt *time.Time
 	)
 	if err := h.db.QueryRow(ctx,
-		`SELECT key, tier FROM licenses WHERE org_id = $1 AND active = true`,
+		`SELECT key, COALESCE(jwt_token, ''), tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
 		orgID,
-	).Scan(&oldKey, &tier); err != nil {
+	).Scan(&oldKey, &oldJWT, &tier, &lastRotatedAt); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
 	}
 
-	prefix := "mg_basic_"
-	switch license.Tier(tier) {
-	case license.TierEnterprise:
-		prefix = "mg_ent_"
-	case license.TierBasic, license.TierCredits:
-		prefix = "mg_basic_"
-	default:
-		// Legacy 'pro' / 'free' rows graduate to mg_basic_ on regeneration.
-		prefix = "mg_basic_"
+	// G1-11: enforce the 24h cool-down. An attacker who briefly read
+	// the current key cannot weaponise the rotation endpoint to lock
+	// the customer out repeatedly.
+	if lastRotatedAt != nil {
+		elapsed := time.Since(*lastRotatedAt)
+		if elapsed < licenseRotationCooldown {
+			retry := licenseRotationCooldown - elapsed
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+			writeJSON(w, http.StatusTooManyRequests, map[string]any{
+				"error":         "license_rotation_cooldown",
+				"message":       "license keys can be rotated at most once per 24 hours",
+				"retry_after_s": int(retry.Seconds()),
+			})
+			return
+		}
 	}
 
-	newKey, err := generateRandomKey(prefix)
+	newKey, err := generateRandomKey(license.PrefixForTier(license.Tier(tier)))
 	if err != nil {
 		h.log.Error("regenerate: key generation", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
@@ -302,17 +324,53 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// G4-14: revoke the old JWT's JTI before swapping keys. Without
+	// this the old token remained cryptographically valid for up to 30
+	// days post-rotation — a stolen CI runner kept access for a month.
+	// The CLI's license refresh pulls /api/v1/license/revoked-jtis
+	// lazily and rejects any cached token whose JTI is on the list.
+	// Single transaction so the rotation + revocation cannot tear.
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("regenerate: begin tx", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'license_rotation')
+			 ON CONFLICT (jti) DO NOTHING`,
+			oldJTI, orgID,
+		); err != nil {
+			h.log.Error("regenerate: revoke old jti", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+	}
+
 	// Atomic swap: in a single UPDATE the old key value disappears (LicenseAuth
 	// will return 401 for it) and the new key + JWT take effect.
-	if _, err := h.db.Exec(ctx, `
+	// G1-11: `last_rotated_at` advances on every rotation; the
+	// cool-down gate above reads it for the next attempt.
+	if _, err := tx.Exec(ctx, `
 		UPDATE licenses
-		SET key            = $1,
-		    jwt_token      = $2,
-		    jwt_expires_at = $3,
-		    legacy_key     = false
+		SET key             = $1,
+		    jwt_token       = $2,
+		    jwt_expires_at  = $3,
+		    legacy_key      = false,
+		    last_rotated_at = NOW()
 		WHERE org_id = $4 AND active = true
 	`, newKey, jwt, jwtExp, orgID); err != nil {
 		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("regenerate: commit tx", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -336,6 +394,71 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		"key":            newKey,
 		"tier":           string(jwtTier),
 		"jwt_expires_at": jwtExp.Unix(),
+	})
+}
+
+// RevokedJTIs publishes the list of revoked license-JWT jtis that the
+// CLI verifier consults on each license refresh. G4 Issue 14.
+//
+// Query string: `?since=<unix-ts>` returns rows with revoked_at >
+// since (defaults to 0 — full list). Result is capped at 10k entries
+// per call; CLI is expected to call repeatedly with the latest
+// returned timestamp until the page returns fewer than the cap.
+//
+// Public endpoint: no license auth required. The revocation list is
+// itself a signal — a customer rotating a key proves they intend to
+// invalidate the old one, and listing the jti has no value to an
+// attacker who doesn't already hold the matching token.
+func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
+	const maxPerCall = 10000
+
+	var since int64
+	if s := r.URL.Query().Get("since"); s != "" {
+		// best-effort parse; invalid value falls back to 0
+		fmt.Sscanf(s, "%d", &since)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	sinceTS := time.Unix(since, 0).UTC()
+	rows, err := h.db.Query(ctx,
+		`SELECT jti, revoked_at FROM revoked_jwts
+		 WHERE revoked_at > $1
+		 ORDER BY revoked_at ASC
+		 LIMIT $2`,
+		sinceTS, maxPerCall,
+	)
+	if err != nil {
+		h.log.Error("revoked_jtis: query", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer rows.Close()
+
+	type entry struct {
+		JTI       string `json:"jti"`
+		RevokedAt int64  `json:"revoked_at"`
+	}
+	out := make([]entry, 0, 256)
+	var newest int64 = since
+	for rows.Next() {
+		var jti string
+		var ts time.Time
+		if err := rows.Scan(&jti, &ts); err != nil {
+			continue
+		}
+		out = append(out, entry{JTI: jti, RevokedAt: ts.Unix()})
+		if u := ts.Unix(); u > newest {
+			newest = u
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"revoked":    out,
+		"count":      len(out),
+		"newest":     newest,
+		"truncated":  len(out) >= maxPerCall,
 	})
 }
 

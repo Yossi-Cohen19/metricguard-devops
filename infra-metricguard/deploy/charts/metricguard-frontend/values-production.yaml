@@ -2,8 +2,12 @@
 replicaCount: 3
 
 image:
-  repository: ACCOUNT_ID.dkr.ecr.us-east-1.amazonaws.com/metricguard-frontend
-  tag: latest
+  repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-frontend
+  # tag intentionally empty: production deploys must bump Chart.yaml
+  # appVersion (or pass --set image.tag=<v…>) so `helm history` records
+  # which release is live. The `tag: latest` placeholder previously here
+  # was a known anti-pattern (no rollback story; H4 audit Issue 7).
+  tag: ""
   pullPolicy: Always
 
 ingress:

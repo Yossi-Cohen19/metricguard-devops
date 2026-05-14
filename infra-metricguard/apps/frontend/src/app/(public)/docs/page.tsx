@@ -29,6 +29,7 @@ const TOC: TocEntry[] = [
   { id: "quickstart", label: "Quickstart" },
   { id: "how-it-works", label: "How it works" },
   { id: "platforms", label: "Supported platforms" },
+  { id: "live-api", label: "Live API integration (Enterprise)" },
   { id: "install", label: "Install & requirements" },
   { id: "cli-reference", label: "CLI reference" },
   { id: "scan-flags", label: "scan flag reference" },
@@ -168,7 +169,7 @@ export default function DocsPage() {
                 {
                   icon: Terminal,
                   title: "Install",
-                  cmd: "pip install metricguard",
+                  cmd: "pip install metricguard==1.0.0",
                   body:
                     "Pure-Python install with optional bundled native engines. Supports macOS (including Apple Silicon), Linux (x86_64 and ARM64), and Windows.",
                 },
@@ -219,7 +220,7 @@ export default function DocsPage() {
                   badge: "Layer 1",
                   title: "Semgrep AST patterns",
                   body:
-                    "Forward-scan candidate detection across all 22 languages, driven by approximately 1,910 AST rules. Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
+                    "Forward-scan candidate detection across all 22 languages, driven by 1,984 rules (about 233 AST patterns plus 1,751 generic-mode regex matchers). Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
                 },
                 {
                   icon: Layers,
@@ -332,6 +333,96 @@ export default function DocsPage() {
           </section>
 
           <section>
+            <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
+              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as Basic.
+            </SectionHeading>
+
+            <div className="overflow-x-auto rounded-xl border border-border/50">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Vendor</th>
+                    <th className="px-4 py-3 font-medium">Required env vars</th>
+                    <th className="px-4 py-3 font-medium">Outbound URL</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/40">
+                  <tr>
+                    <td className="px-4 py-3 align-top">Datadog</td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">MG_DD_ENABLED</code>,{" "}
+                      <code className="font-mono text-xs">MG_DD_API_KEY</code>,{" "}
+                      <code className="font-mono text-xs">MG_DD_APP_KEY</code>,{" "}
+                      <code className="font-mono text-xs">MG_DD_SITE</code>
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">api.&#123;site&#125;/api/v2/metrics/&hellip;</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 align-top">Prometheus</td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">MG_PROM_ENABLED</code>,{" "}
+                      <code className="font-mono text-xs">MG_PROM_URL</code>,{" "}
+                      <code className="font-mono text-xs">MG_PROM_TOKEN</code> |{" "}
+                      <code className="font-mono text-xs">MG_PROM_BASIC_AUTH</code>
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">&#123;url&#125;/api/v1/query</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 align-top">AWS CloudWatch</td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">MG_AWS_ENABLED</code>,{" "}
+                      <code className="font-mono text-xs">AWS_ACCESS_KEY_ID</code>,{" "}
+                      <code className="font-mono text-xs">AWS_SECRET_ACCESS_KEY</code>,{" "}
+                      <code className="font-mono text-xs">MG_AWS_COST_EXPLORER_ENABLED</code>{" "}
+                      (chargeback, metered $0.01/query)
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">monitoring.&#123;region&#125;.amazonaws.com</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 align-top">GCP Cloud Monitoring</td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">MG_GCP_ENABLED</code>,{" "}
+                      <code className="font-mono text-xs">GOOGLE_APPLICATION_CREDENTIALS</code>,{" "}
+                      <code className="font-mono text-xs">MG_GCP_PROJECT_ID</code>{" "}
+                      (optional)
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">monitoring.googleapis.com/v3/projects/&hellip;</code>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="px-4 py-3 align-top">Azure Monitor</td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">MG_AZ_ENABLED</code>,{" "}
+                      <code className="font-mono text-xs">AZURE_TENANT_ID</code>,{" "}
+                      <code className="font-mono text-xs">AZURE_CLIENT_ID</code>,{" "}
+                      <code className="font-mono text-xs">AZURE_CLIENT_SECRET</code>,{" "}
+                      <code className="font-mono text-xs">AZURE_SUBSCRIPTION_ID</code>,{" "}
+                      <code className="font-mono text-xs">MG_AZ_RESOURCE_URI</code>,{" "}
+                      <code className="font-mono text-xs">MG_AZ_RATE</code>
+                    </td>
+                    <td className="px-4 py-3 align-top">
+                      <code className="font-mono text-xs">management.azure.com&#123;resource&#125;/&hellip;/metrics</code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <p className="mt-4 text-sm text-muted-foreground">
+              When a live provider returns no data (auth failure, rate limit, network error, missing metric), the scan falls back to static heuristics for that finding and surfaces{" "}
+              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">cardinality_source: &quot;live_provider_no_data&quot;</code>{" "}
+              in the JSON output. The scan never crashes on a provider error.
+            </p>
+          </section>
+
+          <section>
             <SectionHeading id="install" kicker="Setup" title="Install & requirements">
               MetricGuard ships as a single Python package with optional native helpers.
             </SectionHeading>
@@ -340,7 +431,7 @@ export default function DocsPage() {
               <div>
                 <h3 className="mb-2 text-base font-semibold">Standard install</h3>
                 <CodeBlock>{`# Requires Python 3.11+
-pip install metricguard
+pip install metricguard==1.0.0
 
 metricguard --version
 metricguard health`}</CodeBlock>
@@ -530,7 +621,7 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
-      - run: pip install metricguard
+      - run: pip install metricguard==1.0.0
       - run: metricguard scan . \\
             --diff origin/main \\
             --format sarif \\
@@ -547,7 +638,7 @@ jobs:
 metricguard:
   image: python:3.12-slim
   script:
-    - pip install metricguard
+    - pip install metricguard==1.0.0
     - metricguard scan . --format junit --output results.xml --fail-on high
   artifacts:
     when: always
@@ -562,7 +653,7 @@ metricguard:
   stages {
     stage('MetricGuard') {
       steps {
-        sh 'pip install metricguard'
+        sh 'pip install metricguard==1.0.0'
         sh 'metricguard scan . --format junit --output results.xml --fail-on high'
         junit 'results.xml'
       }

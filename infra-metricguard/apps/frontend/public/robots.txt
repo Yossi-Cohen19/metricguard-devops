@@ -1,0 +1,18 @@
+User-agent: *
+Disallow: /preview
+Disallow: /preview/
+Disallow: /api/
+Disallow: /sign-in
+Disallow: /sign-up
+Disallow: /overview
+Disallow: /findings
+Disallow: /settings
+Disallow: /credits
+Disallow: /teams
+Disallow: /policies
+Disallow: /admin
+Allow: /
+Allow: /docs
+Allow: /faq
+
+Sitemap: https://dashboard.metricguard.io/sitemap.xml

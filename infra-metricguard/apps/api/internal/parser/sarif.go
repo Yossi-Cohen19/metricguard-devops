@@ -96,6 +96,11 @@ type metricGuardProps struct {
 	Confidence      float64         `json:"confidence"`
 	Engine          string          `json:"engine"`
 	EngineVersion   string          `json:"engine_version"`
+	// G4-11: per-finding scanner commit (git rev-parse HEAD baked at
+	// `metricguard` build time via -ldflags / setup.py). Older CLI
+	// builds without the embed write an empty string; the column
+	// DEFAULT '' on the SaaS side accepts that.
+	EngineCommit    string          `json:"engine_commit,omitempty"`
 	EconomicImpact  *economicImpact `json:"economic_impact,omitempty"`
 	DFATrace        json.RawMessage `json:"dfa_trace,omitempty"`
 	Remediation     *remediation    `json:"remediation,omitempty"`
@@ -103,7 +108,13 @@ type metricGuardProps struct {
 	Fingerprint     string          `json:"fingerprint,omitempty"`
 	Owner           string          `json:"owner,omitempty"`
 	MetricName      string          `json:"metric_name,omitempty"`
+	// G1-02 / D1: the engine currently emits `label_or_tag_name` in SARIF
+	// (`metricguard/reporters/sarif_exporter.py`). Sprint 38 (D1) renames
+	// that field to `label_name` engine-side; until then we accept both
+	// JSON keys and coalesce them in resultToFinding. Without this,
+	// `findings.label_name` would be empty for every uploaded finding.
 	LabelName       string          `json:"label_name,omitempty"`
+	LabelOrTagName  string          `json:"label_or_tag_name,omitempty"`
 	ScanTier        string          `json:"scan_tier,omitempty"`
 	Category        string          `json:"category,omitempty"`
 	IsSuppressed    bool            `json:"is_suppressed,omitempty"`
@@ -314,9 +325,19 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		f.Fingerprint = mg.Fingerprint
 		f.Owner = mg.Owner
 		f.MetricName = mg.MetricName
-		f.LabelName = mg.LabelName
+		// Accept both `label_name` (Sprint 38+ engine) and
+		// `label_or_tag_name` (current engine) — prefer the new name
+		// when both are present.
+		if mg.LabelName != "" {
+			f.LabelName = mg.LabelName
+		} else {
+			f.LabelName = mg.LabelOrTagName
+		}
 		f.ScanTier = mg.ScanTier
 		f.Category = mg.Category
+		// G4-11: per-finding scanner commit (empty for older CLI builds
+		// that don't embed git rev-parse HEAD).
+		f.EngineCommit = mg.EngineCommit
 
 		// Override engine if specified
 		if mg.Engine != "" {
@@ -354,6 +375,7 @@ type findingRow struct {
 	Confidence           float64
 	EngineName           string
 	EngineVersion        string
+	EngineCommit         string
 	DFATrace             json.RawMessage
 	CodeBefore           string
 	CodeAfter            string
@@ -379,6 +401,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			code_before, code_after, remediation_hint,
 			estimated_monthly_cost, metric_cardinality, status,
 			fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
+			engine_commit,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -386,13 +409,15 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$15, $16, $17,
 			$18, $19, $20,
 			$21, $22, $23, $24, $25, $26, $27,
-			$28
+			$28,
+			$29
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
 		f.CodeBefore, f.CodeAfter, f.RemediationHint,
 		f.EstimatedMonthlyCost, f.MetricCardinality, f.Status,
 		f.Fingerprint, f.Owner, f.SuppressionReason, f.LabelName, f.MetricName, f.ScanTier, f.Category,
+		f.EngineCommit,
 		f.CreatedAt,
 	)
 	return err

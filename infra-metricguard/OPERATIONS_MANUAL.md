@@ -400,6 +400,58 @@ aws secretsmanager get-secret-value \
 psql "$DB_CONNECTION_STRING" -f apps/api/migrations/003_v3_scorecard.sql
 ```
 
+### Roll Back a Migration
+
+DOWN scripts for every migration from `011_unique_org_id.sql` onwards
+ship under `apps/api/migrations/down/`. Migrations 001–010 predate the
+policy — their inverse is "restore from RDS snapshot" (daily snapshots
+retained 7 days, plus PITR within the window).
+
+**Mandatory order — application binary first, schema second:**
+
+```bash
+# 1. Confirm which migration caused the issue.
+psql "$DB_CONNECTION_STRING" -c \
+    "SELECT filename, applied_at FROM schema_migrations ORDER BY applied_at DESC LIMIT 5"
+
+# 2. Roll back the API binary to a build that predates that migration
+#    (Helm rollback or ArgoCD app sync to a prior commit). DOWN scripts
+#    assume the handler / parser / middleware does NOT reference the
+#    column/table being dropped — running the DOWN against the new
+#    binary will surface live runtime errors.
+kubectl rollout undo deployment/metricguard-api -n metricguard
+
+# 3. Apply the matching DOWN script.
+psql "$DB_CONNECTION_STRING" -v ON_ERROR_STOP=1 \
+    -f apps/api/migrations/down/018_jwt_revocation_down.sql
+
+# 4. Delete the row from schema_migrations so subsequent re-deploys
+#    don't think the migration is already applied.
+psql "$DB_CONNECTION_STRING" -c \
+    "DELETE FROM schema_migrations WHERE filename = '018_jwt_revocation.sql'"
+```
+
+**Known partial-DOWN paths (data loss):**
+
+- `017_sarif_retention_drop_scan_limit_down.sql` — re-adds
+  `licenses.scan_limit` but pre-drop per-row values are gone.
+  Restore from snapshot if the historical values matter.
+- `015_baselines_unique_down.sql` — duplicate rows destroyed by the
+  forward dedup are not recoverable.
+- `011_unique_org_id_down.sql` — same dedup-rows-gone caveat.
+- `012_backfill_label_name_down.sql` — no-op; the forward was a pure
+  UPDATE and the inverse is "restore the row to whatever it was",
+  which only a snapshot can give you.
+
+For migrations 001–010 (no DOWN scripts), the runbook is:
+
+1. Restore the RDS instance from the snapshot taken before the bad
+   migration (see §7 Disaster Recovery).
+2. Swap the API connection to the restored instance.
+3. Re-apply migrations 001..N-1 against the restored DB (re-running is
+   safe — every migration uses `IF NOT EXISTS` / `IF EXISTS` guards).
+
+
 ### Useful Queries
 
 ```sql

@@ -11,6 +11,7 @@ import { TeamLeaderboardChart } from "@/components/dashboard/team-leaderboard-ch
 export const metadata = {
   title: "MetricGuard — Teams Leaderboard Preview",
   description: "Sample CODEOWNERS-based FinOps debt leaderboard.",
+  robots: { index: false, follow: false },
 };
 
 const teams = [
@@ -39,7 +40,7 @@ export default function PreviewTeamsPage() {
           </div>
           <Button asChild size="sm" className="gap-2">
             <Link href="/sign-up">
-              Get started free
+              Get started
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
             </Link>
           </Button>
@@ -133,7 +134,7 @@ export default function PreviewTeamsPage() {
             </p>
             <Button asChild size="lg" className="gap-2">
               <Link href="/sign-up">
-                Get started free
+                Get started
                 <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </Link>
             </Button>

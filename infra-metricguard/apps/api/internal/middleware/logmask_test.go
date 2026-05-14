@@ -1,0 +1,126 @@
+package middleware
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"strings"
+	"testing"
+)
+
+// TestMaskingHandler_MasksStripeObjectIDs covers G2-Issue-14: every
+// Stripe object-ID prefix the webhook handler surfaces on a log line
+// must be redacted by the MaskingHandler. Pre-S30 only cus_/sub_/sk_/
+// whsec_ were covered; pi_/in_/ch_/cs_/seti_/evt_/price_/prod_/pm_/
+// card_ landed in CloudWatch in clear text.
+func TestMaskingHandler_MasksStripeObjectIDs(t *testing.T) {
+	cases := []struct {
+		name    string
+		message string
+		// The fragment we expect to NOT appear in the masked output.
+		// A prefix-only mask still includes the first 8 chars (matching
+		// the existing SafePrefix shape), so we check on the random
+		// suffix portion only.
+		mustNotContain string
+	}{
+		{
+			name:           "payment_intent",
+			message:        "stripe error pi_3PaymentIntentSuffixXYZ123 failed",
+			mustNotContain: "PaymentIntentSuffixXYZ123",
+		},
+		{
+			name:           "invoice",
+			message:        "invoice in_1InvoiceSuffixABC456 amount_due=900",
+			mustNotContain: "InvoiceSuffixABC456",
+		},
+		{
+			name:           "charge",
+			message:        "charge ch_1ChargeSuffixDEF789 succeeded",
+			mustNotContain: "ChargeSuffixDEF789",
+		},
+		{
+			name:           "checkout_session",
+			message:        "session cs_test_CheckoutSuffixGHI012 completed",
+			mustNotContain: "CheckoutSuffixGHI012",
+		},
+		{
+			name:           "setup_intent",
+			message:        "setup seti_1SetupIntentSuffixJKL345",
+			mustNotContain: "SetupIntentSuffixJKL345",
+		},
+		{
+			name:           "event",
+			message:        "event evt_1EventSuffixMNO678 processed",
+			mustNotContain: "EventSuffixMNO678",
+		},
+		{
+			name:           "price",
+			message:        "price price_1PriceSuffixPQR901 selected",
+			mustNotContain: "PriceSuffixPQR901",
+		},
+		{
+			name:           "product",
+			message:        "product prod_ProductSuffixSTU234 created",
+			mustNotContain: "ProductSuffixSTU234",
+		},
+		{
+			name:           "payment_method",
+			message:        "pm pm_1PaymentMethodSuffixVWX567 attached",
+			mustNotContain: "PaymentMethodSuffixVWX567",
+		},
+		{
+			name:           "card",
+			message:        "card card_1CardSuffixYZA890",
+			mustNotContain: "CardSuffixYZA890",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+			logger := slog.New(NewMaskingHandler(inner))
+			logger.Info(tc.message)
+			out := buf.String()
+			if strings.Contains(out, tc.mustNotContain) {
+				t.Errorf("expected %q to NOT appear in masked log output; got: %s", tc.mustNotContain, out)
+			}
+			// Sanity: the line did get logged (so the test isn't a no-op).
+			if !strings.Contains(out, "***") {
+				t.Errorf("expected masking sentinel \"***\" in output, got: %s", out)
+			}
+		})
+	}
+}
+
+// TestMaskingHandler_PreservesNonSensitiveText guards against regex
+// over-broadening — the prefix patterns must not eat innocuous tokens
+// that happen to start with the same letters.
+func TestMaskingHandler_PreservesNonSensitiveText(t *testing.T) {
+	cases := []string{
+		"checkout completed successfully",
+		"income statement processed",
+		"price chart updated",
+		"product launched",
+		"insulin pump status",
+		"chairs rearranged",
+	}
+	for _, msg := range cases {
+		var buf bytes.Buffer
+		inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+		logger := slog.New(NewMaskingHandler(inner))
+		logger.Info(msg)
+
+		var decoded map[string]any
+		if err := json.NewDecoder(&buf).Decode(&decoded); err != nil {
+			t.Fatalf("decode log line: %v", err)
+		}
+		got, _ := decoded["msg"].(string)
+		if got != msg {
+			// Regex requires an underscore boundary (e.g. `pi_`, `ch_`)
+			// so plain English words must round-trip unchanged.
+			t.Errorf("non-sensitive message mutated by masker: want %q got %q", msg, got)
+		}
+	}
+	_ = context.Background()
+}

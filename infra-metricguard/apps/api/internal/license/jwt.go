@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,6 +51,48 @@ const (
 	defaultBasicMaxFiles      = 1<<31 - 1 // unlimited under v1.1+ product policy
 	defaultEnterpriseMaxFiles = 1<<31 - 1
 )
+
+// JWT envelope identifiers. G2-Issue-6: pre-S30 the Claims struct had
+// no iss/aud/nbf, so a staging-signed token could not be distinguished
+// from a prod-signed token at the verify layer if the same keypair was
+// ever installed in both. The signer now stamps both claims on every
+// token; the CLI verifier (metricguard/core/license.py) currently
+// ignores them (back-compat with the 30-day rotation window) and will
+// start enforcing them once the install base has refreshed.
+const (
+	jwtIssuer       = "metricguard"
+	jwtAudienceCLI  = "metricguard-cli"
+	jwtFeaturesV    = 1 // G2-Issue-17: schema version on features.
+	jwtNotBeforeSkew = 30 * time.Second
+)
+
+// PrefixForTier returns the canonical license-key prefix for a given
+// tier. Used by both ProvisionOrg and Regenerate so the two cannot
+// drift if a new tier is added later.
+//
+// Per CLAUDE.md and metricguard/core/license.py: the CLI accepts
+// mg_credits_*, mg_ent_*, and legacy mg_pro_* / mg_basic_*. Pre-fix this
+// function collapsed both TierBasic AND TierCredits onto the legacy
+// mg_basic_ prefix, so a Credits-tier customer's regenerated key carried
+// the legacy prefix even though the JWT inside said tier:credits. That
+// was harmless functionally (the CLI reads the JWT, not the prefix) but
+// it (1) lied to customers about their product tier in the dashboard
+// key display and (2) made the CLI's tier-routing logs harder to read.
+// TierCredits → mg_credits_; TierBasic stays on mg_basic_ for back-compat
+// with the retired Basic product (legacy rows pre-credits migration).
+func PrefixForTier(tier Tier) string {
+	switch tier {
+	case TierEnterprise:
+		return "mg_ent_"
+	case TierCredits:
+		return "mg_credits_"
+	case TierBasic:
+		return "mg_basic_"
+	default:
+		// Legacy 'pro' / 'free' rows graduate to mg_basic_.
+		return "mg_basic_"
+	}
+}
 
 // Signer signs JWTs with an Ed25519 private key.
 type Signer struct {
@@ -113,14 +156,26 @@ func (s *Signer) PublicKeyPEM() string {
 
 // Claims is the JWT payload shape. Field names match the keys consumed by
 // metricguard/core/license.py — do not rename without updating the CLI.
+//
+// G2-Issue-6: iss / aud / nbf added in Sprint 30. The CLI verifier
+// currently treats missing iss/aud as "accept" so existing cached
+// tokens (signed pre-S30) still round-trip; future hardening will
+// require them.
+// G2-Issue-17: features_version stamps every JWT so an additive or
+// renaming change to featuresForTier can be migrated without breaking
+// installed CLIs.
 type Claims struct {
 	Subject         string         `json:"sub"`
+	Issuer          string         `json:"iss,omitempty"`
+	Audience        string         `json:"aud,omitempty"`
 	Tier            Tier           `json:"tier"`
 	Type            TokenType      `json:"type,omitempty"`
 	IssuedAt        int64          `json:"iat"`
+	NotBefore       int64          `json:"nbf,omitempty"`
 	ExpiresAt       int64          `json:"exp"`
 	MaxFilesPerScan int            `json:"max_files_per_scan"`
 	Features        map[string]any `json:"features"`
+	FeaturesVersion int            `json:"features_version,omitempty"`
 	JTI             string         `json:"jti"`
 }
 
@@ -136,12 +191,16 @@ func (s *Signer) SignLicenseJWT(orgID string, tier Tier, validFor time.Duration)
 	}
 	claims := Claims{
 		Subject:         orgID,
+		Issuer:          jwtIssuer,
+		Audience:        jwtAudienceCLI,
 		Tier:            tier,
 		Type:            TypeLicense,
 		IssuedAt:        now.Unix(),
+		NotBefore:       now.Add(-jwtNotBeforeSkew).Unix(),
 		ExpiresAt:       exp.Unix(),
 		MaxFilesPerScan: maxFiles,
 		Features:        featuresForTier(tier),
+		FeaturesVersion: jwtFeaturesV,
 		JTI:             uuid.NewString(),
 	}
 	tok, err := s.sign(claims)
@@ -160,13 +219,17 @@ func (s *Signer) SignDeepScanToken(orgID string, validFor time.Duration) (string
 	now := time.Now().UTC()
 	exp := now.Add(validFor)
 	claims := Claims{
-		Subject:   orgID,
-		Tier:      TierEnterprise, // deep-scan grants enterprise-equivalent engines
-		Type:      TypeDeepScan,
-		IssuedAt:  now.Unix(),
-		ExpiresAt: exp.Unix(),
-		Features:  featuresForTier(TierEnterprise),
-		JTI:       uuid.NewString(),
+		Subject:         orgID,
+		Issuer:          jwtIssuer,
+		Audience:        jwtAudienceCLI,
+		Tier:            TierEnterprise, // deep-scan grants enterprise-equivalent engines
+		Type:            TypeDeepScan,
+		IssuedAt:        now.Unix(),
+		NotBefore:       now.Add(-jwtNotBeforeSkew).Unix(),
+		ExpiresAt:       exp.Unix(),
+		Features:        featuresForTier(TierEnterprise),
+		FeaturesVersion: jwtFeaturesV,
+		JTI:             uuid.NewString(),
 	}
 	tok, err := s.sign(claims)
 	if err != nil {
@@ -210,6 +273,33 @@ func featuresForTier(tier Tier) map[string]any {
 
 func b64url(b []byte) string {
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// ExtractJTI decodes the JWT payload (header.payload.signature) without
+// verifying the Ed25519 signature and returns the `jti` claim.
+//
+// Used for revocation bookkeeping when the API rotates a license: the
+// caller has the row that produced the token in hand, so signature
+// verification adds no new trust — we only need the jti string to
+// publish in the revocation list. Returns ("", nil) when the input is
+// empty or malformed; the caller treats that as "nothing to revoke".
+func ExtractJTI(token string) (string, error) {
+	if token == "" {
+		return "", nil
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return "", nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", nil
+	}
+	var c Claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return "", nil
+	}
+	return c.JTI, nil
 }
 
 func mustMarshalPKIX(pub ed25519.PublicKey) []byte {

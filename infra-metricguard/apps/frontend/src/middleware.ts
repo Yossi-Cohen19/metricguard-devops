@@ -3,6 +3,46 @@ import type { NextRequest } from "next/server";
 
 const CLERK_KEY = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = CLERK_KEY && CLERK_KEY.startsWith("pk_") && CLERK_KEY.length > 20;
+const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
+
+if (process.env.NODE_ENV === "production" && ADMIN_USER_ID === "dev") {
+  throw new Error(
+    "middleware: ADMIN_USER_ID=\"dev\" is a development-only short-circuit and is refused in production. " +
+      "Set ADMIN_USER_ID to a real Clerk user id (user_*) for prod deploys.",
+  );
+}
+
+function generateNonce(): string {
+  // 16 random bytes → base64 (~24 chars). Native crypto is available in
+  // the Next.js edge + node middleware runtimes.
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
+}
+
+function buildCsp(nonce: string): string {
+  return [
+    "default-src 'self'",
+    `script-src 'nonce-${nonce}' 'strict-dynamic' 'self' https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: https:",
+    "worker-src 'self' blob:",
+    "connect-src 'self' https://*.clerk.com https://*.clerk.accounts.dev https://api.clerk.com",
+    "frame-src https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com",
+    "font-src 'self' data:",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join("; ");
+}
+
+function applySecurityHeaders(response: NextResponse, nonce: string, csp: string): NextResponse {
+  response.headers.set("x-nonce", nonce);
+  response.headers.set("Content-Security-Policy", csp);
+  return response;
+}
 
 // Dynamic import to avoid Clerk validation when key is not configured
 async function getClerkMiddleware() {
@@ -18,14 +58,31 @@ async function getClerkMiddleware() {
     "/api/health",
   ]);
 
+  const isAdminRoute = createRouteMatcher(["/admin(.*)"]);
+
   return clerkMiddleware(async (auth, request) => {
     if (!isPublicRoute(request)) {
       await auth.protect();
+    }
+    if (isAdminRoute(request)) {
+      const session = await auth();
+      if (!session.userId || !ADMIN_USER_ID || session.userId !== ADMIN_USER_ID) {
+        return new NextResponse(null, { status: 404 });
+      }
     }
   });
 }
 
 export default async function middleware(request: NextRequest) {
+  const nonce = generateNonce();
+  const csp = buildCsp(nonce);
+
+  // Forward the nonce to downstream Server Components so layout.tsx can
+  // attach it to ClerkProvider + ThemeProvider's injected script tags.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+
   // When Clerk is not configured: fail-closed in production, pass-through in dev
   if (!isClerkConfigured) {
     if (process.env.NODE_ENV === "production") {
@@ -34,11 +91,19 @@ export default async function middleware(request: NextRequest) {
         { status: 503 }
       );
     }
-    return NextResponse.next();
+    return applySecurityHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+      nonce,
+      csp,
+    );
   }
 
   const handler = await getClerkMiddleware();
-  return handler(request, {} as NextFetchEvent);
+  const response = await handler(request, {} as NextFetchEvent);
+  if (response instanceof NextResponse) {
+    return applySecurityHeaders(response, nonce, csp);
+  }
+  return response;
 }
 
 export const config = {

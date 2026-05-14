@@ -561,10 +561,27 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// adminRawReportMaxBytes caps the raw SARIF blob the admin endpoint
+// will return in a single response. Aligned with the SARIF upload
+// cap (G1-01: 50 MB for Enterprise); a report larger than this is
+// truncated rather than streamed wholesale to bound API memory.
+const adminRawReportMaxBytes = 50 << 20
+
 // RawReport streams the original SARIF JSON for a stored report. Useful for
 // debugging customer issues without asking them to re-run the scan.
 //
 // GET /api/v1/admin/reports/{report_id}/raw
+//
+// G1-05: an `admin.raw_report` audit log entry is BOTH the
+// AuditLog middleware allow-list match (audit.go) AND a per-access
+// h.log.Info line on the structured logger — the middleware fires
+// at response time so a mid-stream error still produces evidence
+// the access was attempted; the in-handler line records the
+// org_id / repository being viewed so the SOC-2 evidence chain
+// shows which customer's data was touched, not just which report
+// id. The blob is capped at 50 MB (the Enterprise SARIF upload
+// limit); larger reports return a 413 with a pointer to the
+// org-scoped /sarif/upload re-upload path.
 func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 	reportID := chi.URLParam(r, "report_id")
 	if reportID == "" {
@@ -575,25 +592,52 @@ func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	var raw []byte
+	// Pre-flight metadata: org_id + repo + byte length. Logged BEFORE
+	// the bytes leave the DB so the audit trail records the attempt
+	// even if the subsequent stream errors out mid-transfer.
+	var rawLen int
 	var orgID, repo string
 	err := h.db.QueryRow(ctx,
-		`SELECT raw_report, org_id, repository FROM sarif_reports WHERE id = $1`,
+		`SELECT OCTET_LENGTH(raw_report), org_id, repository FROM sarif_reports WHERE id = $1`,
 		reportID,
-	).Scan(&raw, &orgID, &repo)
+	).Scan(&rawLen, &orgID, &repo)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "report not found"})
 		return
 	}
 	if err != nil {
+		h.log.Error("admin: raw SARIF metadata lookup", "error", err, "report_id", reportID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
 
-	h.log.Info("admin: raw SARIF accessed",
+	// Per-access SOC-2 audit line. Even if `w.Write(raw)` below
+	// errors out, this line is in the log before any bytes are sent.
+	h.log.Info("admin: raw SARIF access",
 		"report_id", reportID, "org_id", orgID, "repository", repo,
 		"actor", r.Header.Get("X-Admin-User-ID"),
+		"bytes", rawLen,
 	)
+
+	if rawLen > adminRawReportMaxBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
+			"error":     "raw report exceeds admin-stream cap (50MB)",
+			"bytes":     rawLen,
+			"max_bytes": adminRawReportMaxBytes,
+			"hint":      "fetch via /admin/orgs/{org_id} and the per-finding views instead",
+		})
+		return
+	}
+
+	var raw []byte
+	if err := h.db.QueryRow(ctx,
+		`SELECT raw_report FROM sarif_reports WHERE id = $1`,
+		reportID,
+	).Scan(&raw); err != nil {
+		h.log.Error("admin: raw SARIF body fetch", "error", err, "report_id", reportID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Content-Disposition",

@@ -3,7 +3,13 @@ replicaCount: 2
 
 image:
   repository: localhost:5050/metricguard-api
-  tag: dev
+  # tag intentionally empty: deployment.yaml + migration-job.yaml fall back
+  # to .Chart.AppVersion via Helm `default`, so a vanilla `helm install` of
+  # the chart pulls the chart's declared appVersion rather than the placeholder
+  # `:dev` that previously caused ImagePullBackOff (H4 audit Issue 6).
+  # Override per environment (values-staging.yaml, values-production.yaml,
+  # or `--set image.tag=<v…>`).
+  tag: ""
   pullPolicy: IfNotPresent
 
 service:

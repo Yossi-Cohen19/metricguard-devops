@@ -54,6 +54,7 @@ export function EnhancedFindingsTable({ data }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const [isPending, startTransition] = useTransition();
 
   // URL-backed filter state — persisted across refresh and shareable.
   const severityFilter = searchParams.get("severity") || "all";
@@ -68,7 +69,11 @@ export function EnhancedFindingsTable({ data }: Props) {
         next.set(key, value);
       }
       const qs = next.toString();
-      router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      // Wrap in startTransition so rapid filter clicks don't spam the
+      // route segment; React batches non-urgent route updates.
+      startTransition(() => {
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      });
     },
     [pathname, router, searchParams],
   );
@@ -78,7 +83,6 @@ export function EnhancedFindingsTable({ data }: Props) {
 
   const [sorting, setSorting] = useState<SortingState>([{ id: "estimated_monthly_cost", desc: true }]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [isPending, startTransition] = useTransition();
 
   async function handleBulkAction(status: "suppressed" | "resolved") {
     const ids = Array.from(selectedIds);

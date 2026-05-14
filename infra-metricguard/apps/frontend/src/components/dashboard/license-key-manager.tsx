@@ -10,6 +10,8 @@ interface Props {
   licenseKey: string | null;
 }
 
+const REGENERATE_CONFIRM_TOKEN = "ROTATE";
+
 export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -21,6 +23,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
     | { stage: "rotating" }
     | { stage: "shown"; key: string }
   >({ stage: "idle" });
+  const [confirmInput, setConfirmInput] = useState("");
   const abortRef = useRef<AbortController | null>(null);
 
   // If no key on first load, ensure provisioning happened (fallback for missed webhooks),
@@ -125,9 +128,13 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleRegenerate = () => setRegenState({ stage: "confirming" });
+  const handleRegenerate = () => {
+    setConfirmInput("");
+    setRegenState({ stage: "confirming" });
+  };
 
   const performRegenerate = async () => {
+    if (confirmInput !== REGENERATE_CONFIRM_TOKEN) return;
     setRegenState({ stage: "rotating" });
     try {
       const res = await fetch("/api/proxy/license/regenerate", {
@@ -154,7 +161,10 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
     }
   };
 
-  const cancelRegenerate = () => setRegenState({ stage: "idle" });
+  const cancelRegenerate = () => {
+    setConfirmInput("");
+    setRegenState({ stage: "idle" });
+  };
 
   const acknowledgeRegenerate = () => {
     setRegenState({ stage: "idle" });
@@ -229,6 +239,22 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
                     </p>
                   </div>
                 </div>
+                <div className="mt-4 space-y-2">
+                  <label htmlFor="regen-confirm" className="text-xs font-medium text-muted-foreground">
+                    Type <code className="font-mono text-foreground">{REGENERATE_CONFIRM_TOKEN}</code> to confirm
+                  </label>
+                  <input
+                    id="regen-confirm"
+                    type="text"
+                    autoComplete="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={confirmInput}
+                    onChange={(e) => setConfirmInput(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-muted px-3 py-2 font-mono text-sm focus:border-warning focus:outline-none"
+                    aria-label="Type ROTATE to confirm key regeneration"
+                  />
+                </div>
                 <div className="mt-6 flex justify-end gap-2">
                   <button
                     onClick={cancelRegenerate}
@@ -238,7 +264,8 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
                   </button>
                   <button
                     onClick={performRegenerate}
-                    className="rounded-lg bg-warning px-4 py-2 text-sm font-medium text-warning-foreground transition-colors hover:bg-warning/90"
+                    disabled={confirmInput !== REGENERATE_CONFIRM_TOKEN}
+                    className="rounded-lg bg-warning px-4 py-2 text-sm font-medium text-warning-foreground transition-colors hover:bg-warning/90 disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Regenerate
                   </button>

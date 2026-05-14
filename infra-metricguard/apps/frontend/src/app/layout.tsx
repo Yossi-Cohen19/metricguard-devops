@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { headers } from "next/headers";
 import { ClerkProvider } from "@clerk/nextjs";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
@@ -26,18 +27,25 @@ export const metadata: Metadata = {
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  // Per-request CSP nonce set by middleware.ts (strict-dynamic CSP).
+  // Static pages rendered without the middleware (build-time pre-render)
+  // have no nonce; the static CSP fallback in next.config.ts covers
+  // those routes via the response-level header set.
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+
   const body = isClerkConfigured ? (
-    <ClerkProvider publishableKey={clerkKey} dynamic>
+    <ClerkProvider publishableKey={clerkKey} dynamic nonce={nonce}>
       <ThemeProvider
         attribute="class"
         defaultTheme="dark"
         enableSystem
         disableTransitionOnChange
+        nonce={nonce}
       >
         <TooltipProvider delayDuration={0}>
           {children}
@@ -51,6 +59,7 @@ export default function RootLayout({
       defaultTheme="dark"
       enableSystem
       disableTransitionOnChange
+      nonce={nonce}
     >
       <TooltipProvider delayDuration={0}>
         {children}

@@ -10,6 +10,15 @@ type contextKey string
 const (
 	orgIDKey         contextKey = "org_id"
 	reservationIDKey contextKey = "reservation_id"
+	// tierKey was historically defined in middleware/tier.go under a
+	// different unexported type (`middleware.tierContextKey`). Because
+	// Go context.WithValue keys are compared by type-identity, not
+	// string equality, the lookup at handler/sarif.go used to silently
+	// miss every time — Enterprise uploads stayed capped at the 10 MB
+	// free-tier limit (G1-01). The key now lives in the consumer
+	// package so the middleware writer and the SARIF handler reader
+	// share one identity.
+	tierKey contextKey = "tier"
 )
 
 // OrgIDKey returns the context key used to store org_id.
@@ -18,6 +27,11 @@ func OrgIDKey() contextKey { return orgIDKey }
 // ReservationIDKey returns the context key used to thread a credit
 // reservation through `RequireCreditOrPro` to the SARIF handler.
 func ReservationIDKey() contextKey { return reservationIDKey }
+
+// TierKey returns the context key used to store the caller's tier
+// ("free" | "pro" | "enterprise" | "credits" | "basic"). The
+// `middleware.ProGuard` middleware writes this; handlers read it.
+func TierKey() contextKey { return tierKey }
 
 // decodeJSON reads and decodes JSON from the request body.
 func decodeJSON(r *http.Request, v any) error {

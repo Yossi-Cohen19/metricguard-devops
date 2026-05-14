@@ -8,29 +8,24 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
+    // CSP is set per-request in middleware.ts so it can include a fresh
+    // nonce on every response. The headers here are the static
+    // defense-in-depth set that applies to all routes (including static
+    // assets that bypass middleware).
     return [
       {
         source: "/(.*)",
         headers: [
-          {
-            key: "Content-Security-Policy",
-            value: [
-              "default-src 'self'",
-              "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com",
-              "style-src 'self' 'unsafe-inline'",
-              "img-src 'self' data: https:",
-              "worker-src 'self' blob:",
-              "connect-src 'self' https://*.clerk.com https://*.clerk.accounts.dev https://api.clerk.com",
-              "frame-src https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com",
-              "font-src 'self' data:",
-            ].join("; "),
-          },
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "SAMEORIGIN" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           {
             key: "Permissions-Policy",
             value: "camera=(), microphone=(), geolocation=()",
+          },
+          {
+            key: "Strict-Transport-Security",
+            value: "max-age=63072000; includeSubDomains; preload",
           },
         ],
       },

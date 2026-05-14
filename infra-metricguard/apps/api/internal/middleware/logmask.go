@@ -8,12 +8,37 @@ import (
 )
 
 // Patterns that match sensitive values in log attributes.
+//
+// The license-key pattern uses an open-ended tier-token gate (`mg_<2-10
+// lowercase chars>_<random>`) to match every prefix the API actually
+// generates today (`mg_ent_`, `mg_basic_`, `mg_credits_`, `mg_trial_`)
+// plus the legacy rows still in the database (`mg_pro_`, `mg_free_`).
+// The case-insensitive flag covers operator typos where shell auto-cap
+// turns a key into uppercase. Mirrors metricguard/core/log_masking.py.
 var sensitivePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`mg_(free|pro|enterprise)_[a-zA-Z0-9]+`), // license keys
-	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                      // Stripe customer IDs
-	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),           // Stripe secret keys
-	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                    // Stripe webhook secrets
-	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                      // Stripe subscription IDs
+	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
+	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                          // Stripe customer IDs
+	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),               // Stripe secret keys
+	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                        // Stripe webhook secrets
+	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                          // Stripe subscription IDs
+	// G2-Issue-14: Stripe object IDs that linkage-key into a customer's
+	// payment graph. Not PCI-DSS-blocking on their own (Stripe IDs
+	// aren't card data), but a SOC2-shaped leak when a log aggregator
+	// holds them in cleartext. \w+ spans test/live infixes that Stripe
+	// puts inside IDs (cs_test_xyz, sub_live_abc) — RE2 treats \w as
+	// [A-Za-z0-9_]. Mirror update lives in
+	// handler/sarif.go::scanErrorMaskPatterns — Sprint 41 (F2) owns
+	// the eventual shared-package consolidation.
+	regexp.MustCompile(`pi_\w+`),    // Stripe payment intents
+	regexp.MustCompile(`in_\w+`),    // Stripe invoices
+	regexp.MustCompile(`ch_\w+`),    // Stripe charges
+	regexp.MustCompile(`cs_\w+`),    // Stripe checkout sessions
+	regexp.MustCompile(`seti_\w+`),  // Stripe setup intents
+	regexp.MustCompile(`evt_\w+`),   // Stripe events
+	regexp.MustCompile(`price_\w+`), // Stripe price IDs
+	regexp.MustCompile(`prod_\w+`),  // Stripe product IDs
+	regexp.MustCompile(`pm_\w+`),    // Stripe payment methods
+	regexp.MustCompile(`card_\w+`),  // Stripe card tokens
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.

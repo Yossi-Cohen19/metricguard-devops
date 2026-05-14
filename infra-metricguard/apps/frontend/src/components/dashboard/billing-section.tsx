@@ -52,10 +52,26 @@ export function BillingSection({
     abortRef.current = controller;
     setConfirmingUpgrade(true);
 
+    // Race the inter-attempt sleep against the abort signal so a fast
+    // navigation away cancels the next fetch instead of letting the
+    // setTimeout fire and surface a stale setState on an unmounted tree.
+    const sleepWithAbort = (ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        const t = setTimeout(resolve, ms);
+        controller.signal.addEventListener(
+          "abort",
+          () => {
+            clearTimeout(t);
+            resolve();
+          },
+          { once: true },
+        );
+      });
+
     (async () => {
       for (let attempt = 0; attempt < 10; attempt++) {
         if (controller.signal.aborted) return;
-        await new Promise((r) => setTimeout(r, 2000 * (attempt < 3 ? 1 : 2)));
+        await sleepWithAbort(2000 * (attempt < 3 ? 1 : 2));
         if (controller.signal.aborted) return;
 
         try {
@@ -69,8 +85,12 @@ export function BillingSection({
               setStripeCustomerId(data.stripe_customer_id);
               setConfirmingUpgrade(false);
               toast.success("Welcome to MetricGuard Enterprise!");
-              // Clean up the URL query param
+              // router.refresh() picks up the rotated JWT + new
+              // server-side license-key state on the next RSC render so
+              // a "Manage Billing" click immediately after the toast
+              // does not fire against a stale Clerk session.
               router.replace("/settings", { scroll: false });
+              router.refresh();
               return;
             }
           }

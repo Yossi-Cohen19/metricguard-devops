@@ -17,7 +17,7 @@ A FinOps & Observability scanner that detects cardinality explosions, unused met
 | **Charts** | Recharts (AreaChart, BarChart) | FinOps savings, hotspot viz |
 | **Auth** | Clerk (SSO/SAML, org-based RBAC) | `safeAuth()` wrapper for local dev without Clerk keys |
 | **API** | Go 1.24, chi router, pgx v5 | `apps/api/` |
-| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | 4 migrations: init, billing, v3 scorecard, enterprise finops |
+| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | 18 migrations across 14 tables; R912 S44 pre-launch sweep landed 011–018 (UNIQUE constraints, JTI revocation, SARIF retention, schema-drift cleanup). Paired DOWN scripts under `apps/api/migrations/down/` for 011+. |
 | **IaC** | OpenTofu + Terragrunt | `infrastructure/modules/` (vpc, eks, rds, iam, kms, waf) |
 | **K8s** | EKS 1.31 (AWS) / Kind (local) | Graviton ARM64, AL2023 AMI |
 | **GitOps** | ArgoCD App-of-Apps | `deploy/argocd/` |

@@ -15,6 +15,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stripe/stripe-go/v82"
 
 	"github.com/metricguard/api/internal/config"
 	"github.com/metricguard/api/internal/handler"
@@ -22,6 +23,14 @@ import (
 	"github.com/metricguard/api/internal/license"
 	"github.com/metricguard/api/internal/middleware"
 )
+
+// Version is the SaaS API release identifier, injected at build time via
+// `go build -ldflags "-X main.Version=<vX.Y.Z>"` from the Dockerfile's
+// MG_VERSION ARG (which deploy-api.yml derives from
+// infra-metricguard/apps/api/VERSION). Reads as "dev" when built by hand
+// without ldflags so local `go run ./cmd/server` still works (H4 audit
+// Issue 8).
+var Version = "dev"
 
 func main() {
 	jsonHandler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
@@ -36,6 +45,15 @@ func main() {
 	if err := cfg.Validate(log); err != nil {
 		log.Error("config validation failed — refusing to start", "error", err)
 		os.Exit(1)
+	}
+
+	// G2-Issue-18: stripe.Key is a package-level mutable global in
+	// stripe-go. Setting it inside NewBillingHandler made every test
+	// that constructed a handler silently mutate the same global; a
+	// second handler with a different key would clobber the first.
+	// Set it once here, at the top of main(), right after config load.
+	if cfg.StripeSecretKey != "" {
+		stripe.Key = cfg.StripeSecretKey
 	}
 
 	// Database connection pool
@@ -108,7 +126,10 @@ func main() {
 	creditsH := handler.NewCreditsHandler(pool, log)
 	couponsH := handler.NewCouponsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
-	onboardingH := handler.NewOnboardingHandler(pool, log, clerkClient, founderAlerts, signer)
+	onboardingH := handler.NewOnboardingHandler(
+		pool, log, clerkClient, founderAlerts, signer,
+		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
+	)
 	integrationsH := handler.NewIntegrationsHandler(pool, log)
 	baselineH := handler.NewBaselineHandler(pool, log)
 	policyH := handler.NewPolicyHandler(pool, log)
@@ -127,14 +148,25 @@ func main() {
 	// Global middleware
 	r.Use(chimw.RequestID)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Recoverer)
+	// G1-22: MaskedRecoverer routes panics through the slog logger
+	// (wrapped in MaskingHandler) so a stack frame carrying a Stripe
+	// secret / license key / customer source-code excerpt never lands
+	// in stderr un-redacted. Replaces chimw.Recoverer.
+	r.Use(middleware.MaskedRecoverer(log))
 	r.Use(chimw.Timeout(30 * time.Second))
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// G1-13: single-origin CORS for `cfg.FrontendURL`. Vary:
+			// Origin keeps CDN caches from poisoning cross-origin
+			// responses. Expose-Headers surfaces X-MG-Deprecated so a
+			// future browser-direct call from the dashboard can read
+			// the legacy-key warning.
 			w.Header().Set("Access-Control-Allow-Origin", cfg.FrontendURL)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID, X-MG-Reservation-Id")
+			w.Header().Set("Access-Control-Expose-Headers", "X-MG-Deprecated, X-MG-Reservation-Id")
 			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.Header().Add("Vary", "Origin")
 			if r.Method == "OPTIONS" {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -148,18 +180,52 @@ func main() {
 	r.Get("/healthz", healthH.Liveness)
 	r.Get("/readyz", healthH.Readiness)
 
+	// /version returns the build-time-injected Version constant in
+	// plaintext. SREs use this to confirm "is the new build live?"
+	// without `kubectl describe pod` (H4 audit Issue 8). Public on
+	// purpose — exposes the same string the OCI image label /
+	// helm-history record carries; no secret material.
+	r.Get("/version", handler.VersionHandler(Version))
+
 	// API v1
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public: license validation + JWT refresh (CLI uses these — no
 		// org-context middleware because the request itself carries the key).
 		r.Post("/license/validate", licenseH.Validate)
 		r.Post("/license/refresh", licenseH.Refresh)
+		// /license/activate is the first-time-setup variant of /license/refresh.
+		// The CLI's `metricguard activate <KEY>` (metricguard/core/license.py
+		// `activate_license`) POSTs the license key here and caches the returned
+		// JWT to ~/.metricguard/license.jwt. Pre-fix, this route didn't exist
+		// and the CLI got HTTP 404 — `metricguard activate` was effectively
+		// broken against the deployed SaaS. The handler is the same as
+		// `/license/refresh` (look up the row, sign a JWT for the
+		// org+tier, return {"token", "expires_at", "tier"}); the semantic
+		// distinction is purely client-side ("I have no cached JWT" vs.
+		// "my cached JWT is near expiry"). Alias so both spellings work.
+		r.Post("/license/activate", licenseH.Refresh)
+		// G4-14: published list of revoked license-JWT jtis. Public —
+		// CLI verifier pulls on each refresh, no license auth needed.
+		r.Get("/license/revoked-jtis", licenseH.RevokedJTIs)
 
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
 
-		// Public: org provisioning (called by Clerk webhook on first login)
-		r.Post("/orgs/provision", onboardingH.ProvisionOrg)
+		// Public: org provisioning (called by Clerk webhook on first login).
+		// Svix-signature-verified — no auth middleware below it because
+		// the handler itself enforces signature verification. Wrapped
+		// in an IP rate limit so an unauth attacker cannot mint
+		// millions of license rows or burn Clerk API quota (G3-10).
+		provisionLimiter := middleware.NewIPRateLimiter(10, time.Minute)
+		r.With(middleware.RateLimitByIP(provisionLimiter)).
+			Post("/orgs/provision", onboardingH.ProvisionOrg)
+
+		// Public-ish: frontend Next.js proxy fallback when the Clerk
+		// webhook didn't fire. Gated by a shared MG_INTERNAL_PROVISION_TOKEN
+		// header that the proxy holds server-side — never reaches the
+		// browser. Same rate limit applies.
+		r.With(middleware.RateLimitByIP(provisionLimiter)).
+			Post("/orgs/self-provision", onboardingH.SelfProvisionOrg)
 
 		// Protected: requires valid license key + tier context
 		r.Group(func(r chi.Router) {
@@ -264,6 +330,32 @@ func main() {
 		}
 	}()
 
+	// G4-09: daily sweep of expired SARIF reports. retain_until column
+	// (migration 017) defaults to NOW() + 90 days; findings + policy
+	// results CASCADE delete via existing FKs.
+	go func() {
+		// First sweep runs an hour after start so multiple replicas
+		// don't slam the table at the same moment after a deploy.
+		first := time.NewTimer(1 * time.Hour)
+		defer first.Stop()
+		select {
+		case <-first.C:
+		case <-done:
+			return
+		}
+		sweepSarifRetention(context.Background(), pool, log)
+		ticker := time.NewTicker(24 * time.Hour)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ticker.C:
+				sweepSarifRetention(context.Background(), pool, log)
+			case <-done:
+				return
+			}
+		}
+	}()
+
 	<-done
 	log.Info("shutting down...")
 
@@ -339,6 +431,38 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 	}
 
 	log.Info("expired stale reservations", "orgs_affected", len(counts))
+}
+
+// sweepSarifRetention deletes sarif_reports rows whose retain_until
+// timestamp has passed. The `findings.report_id ON DELETE CASCADE` +
+// `policy_results.report_id ON DELETE CASCADE` FKs clean up the child
+// rows automatically. Capped per sweep so a backlog cannot exhaust the
+// connection pool's statement timeout.
+//
+// Run on a 24-hour ticker. Safe to call concurrently across replicas —
+// the DELETE is single-statement-atomic and idempotent.
+func sweepSarifRetention(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+
+	const perSweepCap = 10000
+
+	tag, err := pool.Exec(ctx,
+		`DELETE FROM sarif_reports
+		 WHERE id IN (
+		     SELECT id FROM sarif_reports
+		     WHERE retain_until < NOW()
+		     LIMIT $1
+		 )`,
+		perSweepCap,
+	)
+	if err != nil {
+		log.Error("sarif retention sweep failed", "error", err)
+		return
+	}
+	if rows := tag.RowsAffected(); rows > 0 {
+		log.Info("sarif retention sweep", "rows_deleted", rows)
+	}
 }
 
 // runMigrations reads SQL files from /migrations/ (baked into the Docker image)
@@ -447,6 +571,14 @@ func detectBaseline(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) e
 
 	// Migration → sentinel table mapping
 	// Each migration file creates at least one table we can check for existence
+	// G4-19: extend the sentinel map so every migration that creates a
+	// new table has an entry. A fresh image deployed against a database
+	// where someone ran 001-N manually in psql would otherwise re-execute
+	// migrations N+1.. and trip "relation already exists".
+	// Migrations that only ALTER existing tables (006, 007, 009, 011,
+	// 012, 013, 015, 016) cannot have a sentinel — the operator must
+	// backfill schema_migrations manually for those; runbook documents
+	// the procedure.
 	baseline := []struct {
 		filename string
 		sentinel string // table created by this migration
@@ -454,6 +586,11 @@ func detectBaseline(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) e
 		{"001_init.sql", "licenses"},
 		{"002_billing.sql", "integration_configs"},
 		{"003_v3_scorecard.sql", "findings"},
+		{"004_enterprise_finops.sql", "teams"},
+		{"005_credits.sql", "credit_purchases"},
+		{"008_coupons.sql", "coupons"},
+		{"010_scan_errors.sql", "scan_errors"},
+		{"014_stripe_idempotency_credit_unique_grace.sql", "processed_stripe_events"},
 	}
 
 	for _, b := range baseline {

@@ -1,4 +1,4 @@
-# Docker build-context exclusions (S36 C3).
+# Docker build-context exclusions.
 # Without this file, `docker build .` ships the entire repo (multi-GB) into
 # the build daemon. Keep the context to ~tens of MB.
 
@@ -33,20 +33,15 @@ metricguard/scanners/deep_scan/java/.mvn/
 metricguard/scanners/deep_scan/typescript/node_modules/
 metricguard/scanners/deep_scan/typescript/tsconfig*.tsbuildinfo
 
-# ── Source files that the runtime image does NOT need ──────────────────────
-# Keep the compiled artefacts (mg-go-ssa, mg-java-ssa.jar, *.js) but skip
-# the upstream sources to slim the image.
-metricguard/scanners/deep_scan/go/analyzer/*.go
-metricguard/scanners/deep_scan/go/analyzer/go.mod
-metricguard/scanners/deep_scan/go/analyzer/go.sum
-metricguard/scanners/deep_scan/csharp/*.cs
-metricguard/scanners/deep_scan/csharp/*.csproj
-metricguard/scanners/deep_scan/csharp/*.sln
-metricguard/scanners/deep_scan/java/src/
-metricguard/scanners/deep_scan/java/pom.xml
-metricguard/scanners/deep_scan/typescript/*.ts
-metricguard/scanners/deep_scan/typescript/package*.json
-metricguard/scanners/deep_scan/typescript/tsconfig*.json
+# ── Developer-machine binaries replaced by builder stages ──────────────────
+# The Dockerfile's go-builder + cs-builder stages produce Linux-correct
+# binaries from source and overlay them at the same paths. Excluding the
+# Mach-O / legacy ELF binaries here keeps the build context small and
+# avoids accidentally shipping macOS Mach-O binaries inside the Linux
+# image when a contributor forgets to rebuild.
+metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa
+metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa-linux-*
+metricguard/scanners/deep_scan/csharp/mg-cs-ssa
 
 # ── VCS, IDE, OS metadata ──────────────────────────────────────────────────
 .git/

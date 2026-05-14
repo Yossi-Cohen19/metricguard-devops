@@ -9,6 +9,7 @@ import type { FindingSummary } from "@/lib/api";
 export const metadata = {
   title: "MetricGuard — Findings Preview",
   description: "Sample cardinality findings with FinOps impact scores.",
+  robots: { index: false, follow: false },
 };
 
 const findings: FindingSummary[] = [
@@ -34,7 +35,7 @@ export default function PreviewFindingsPage() {
           </div>
           <Button asChild size="sm" className="gap-2">
             <Link href="/sign-up">
-              Get started free
+              Get started
               <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
             </Link>
           </Button>
@@ -56,11 +57,11 @@ export default function PreviewFindingsPage() {
             <h2 className="text-2xl font-bold tracking-tight">Find your own cardinality bombs</h2>
             <p className="max-w-xl text-sm text-muted-foreground">
               Run <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">metricguard scan . --upload</code>{" "}
-              and findings populate here in seconds. 22 languages, 5 SSA engines, ~1,910+ rules.
+              and findings populate here in seconds. 22 languages, 5 SSA engines, 1,984 rules.
             </p>
             <Button asChild size="lg" className="gap-2">
               <Link href="/sign-up">
-                Get started free
+                Get started
                 <ArrowRight aria-hidden="true" className="h-4 w-4" />
               </Link>
             </Button>

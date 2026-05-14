@@ -23,18 +23,18 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 export const metadata: Metadata = {
   title: "MetricGuard — Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,910+ Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,984 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
   openGraph: {
     title: "MetricGuard — Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 1,910+ rules, 93.69% precision. Enterprise-grade from $25/scan.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 1,984 rules, 93.69% precision. Enterprise-grade from $25/scan.",
   },
 };
 
 const STATS_ROW1 = [
   { value: "22", label: "Languages" },
-  { value: "1,910+", label: "Semgrep Rules" },
-  { value: "20,000+", label: "Real Cardinality Traps" },
+  { value: "1,984", label: "Semgrep Rules" },
+  { value: "12,000+", label: "Real Cardinality Traps" },
   { value: "93.69%", label: "Precision" },
   { value: "94.4%", label: "FP Suppression Rate" },
 ];
@@ -42,7 +42,7 @@ const STATS_ROW1 = [
 const STATS_ROW2 = [
   { value: "22", label: "DFA Engines" },
   { value: "5", label: "SSA Deep Taint Analyzers" },
-  { value: "1,500+", label: "OSS Repos Scanned" },
+  { value: "350+", label: "OSS Repos Scanned" },
 ];
 
 const STEPS = [
@@ -106,33 +106,41 @@ const FEATURES = [
 ];
 
 const CREDITS_FEATURES = [
-  "1,910+ Semgrep rules across 22 languages",
+  "1,984 Semgrep rules across 22 languages (mix of AST patterns and Semgrep generic-mode regex matchers; DFA + SSA provide the deeper proof)",
   "22 DFA engines (tree-sitter backward tracing)",
   "5 SSA taint analyzers (Go, TypeScript, C#, Java, Python)",
   "Signal Quality Analysis (97.9% accuracy)",
   "Semantic Import Gate (94.4% FP suppression)",
   "YAML, JSON, TOML infra scanners",
   "AWS / GCP / Azure cloud SDK scanners",
-  "ORM & Schema Awareness (Prisma, GORM, JPA, EF Core)",
+  "ORM & Schema Awareness — heuristics today; full Prisma / GORM / JPA / EF Core registry queued for a future release",
   "SARIF + JSON output with evidence + why_risky narrative",
   "Baseline suppression for legacy debt",
   "FinOps cost estimates with fix_priority_score",
   "Policy-as-Code governance",
   "CODEOWNERS integration & cost attribution",
-  "Compliance attestation (SOC 2 / ISO 27001)",
+  "Compliance attestation artifact (for SOC 2 / ISO 27001 audit folders)",
 ];
 
 const ENTERPRISE_EXTRAS = [
   "Unlimited scans — no credit counting",
-  "CI/CD: --upload, --staged, --diff-report, --pr-comment-file",
+  "CI/CD: --upload, --staged, --pr-comment-file",
   "GitHub Action with PR comments & SARIF upload",
   "JUnit XML for Jenkins / GitLab / Azure DevOps",
   "Jira / Slack scan alerting on critical findings",
   "SaaS dashboard with findings upload & team leaderboard",
-  "30-day offline JWT + 7-day grace (air-gap compatible)",
+  "30-day offline JWT + 7-day grace (air-gap compatible on Enterprise)",
   "Enterprise Impact Calculator (live API pricing)",
   "Priority support & SLA",
 ];
+
+const LIVE_INTEGRATED = new Set([
+  "Prometheus",
+  "Datadog",
+  "CloudWatch",
+  "GCP Monitoring",
+  "Azure Monitor",
+]);
 
 const PLATFORMS = [
   "Prometheus",
@@ -228,9 +236,20 @@ export default function LandingPage() {
                   className="rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
                 >
                   {p}
+                  {LIVE_INTEGRATED.has(p) && (
+                    <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-400">
+                      Live API
+                    </span>
+                  )}
                 </span>
               ))}
             </div>
+            <p className="mx-auto mt-6 max-w-2xl text-xs text-muted-foreground/70">
+              <span className="inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-400 mr-1.5">
+                Live API
+              </span>
+              On Enterprise: pull live cardinality and pricing from Datadog, Prometheus, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. The remaining {PLATFORMS.length - LIVE_INTEGRATED.size} platforms ship as static SDK-call detection.
+            </p>
           </div>
         </div>
       </section>
@@ -389,8 +408,8 @@ export default function LandingPage() {
               </div>
             </div>
             <p className="mx-auto mt-6 max-w-3xl text-center text-sm text-muted-foreground md:text-base">
-              Validated against <span className="font-medium text-foreground">20,000+ real-world cardinality traps</span>.
-              Proven in production with <span className="font-medium text-foreground">1,500+ OSS repos scanned</span>.
+              Validated against <span className="font-medium text-foreground">13,000+ real-world cardinality traps</span>.
+              Proven in production with <span className="font-medium text-foreground">350+ OSS repos scanned</span>.
             </p>
           </ScrollReveal>
         </div>
@@ -608,7 +627,7 @@ export default function LandingPage() {
 
           <ScrollReveal>
             <p className="mt-10 text-center text-xs text-muted-foreground">
-              Validated on 20,000+ trap corpus &middot; 1,500+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
+              Validated on 13,000+ trap corpus &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
             </p>
           </ScrollReveal>
         </div>

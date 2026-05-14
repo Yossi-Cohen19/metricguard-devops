@@ -1,0 +1,34 @@
+name: Codename Leakage Guard
+
+# Durable enforcement of feedback_no_sprint_codenames_in_reasons.md.
+# Fails the PR if either:
+#   - any quoted string in production code contains an internal sprint
+#     codename (R<NNN>, S<NN>, BUG-XXX-N, FIX-XXX-N, Sprint N, round N,
+#     R906.32-X, Fix N, RULE-N, SC-N, DFA-N), OR
+#   - the public README.md contains a sprint codename in prose.
+# Engineering history belongs in RELEASE_NOTES.md, CLAUDE.md, or docs/
+# (all exempt). See the H1 audit for context:
+#   Reports/audits/pre_launch_audit/audits/H1_codename_leakage.md
+# and deferred_items/s32_issue_24_readme_release_notes_hoist.md.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+# Force Node.js 24 for actions/checkout@v4 — see metricguard.yml for context.
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  codename-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run codename-leakage guard
+        run: scripts/git-hooks/check_codename_leakage.sh

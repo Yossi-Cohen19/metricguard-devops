@@ -4,9 +4,19 @@ on:
   pull_request:
     branches: [ main ]
 
+# Force Node.js 24 for JavaScript-based actions (actions/checkout@v4 etc.) so
+# the deprecation warning that started on the GH-runner on 2025-09-19 doesn't
+# turn into a hard failure on 2026-06-02. See:
+# https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
 jobs:
   scan:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -14,8 +24,23 @@ jobs:
           fetch-depth: 0  # Required for diff scanning to work
 
       - name: Run MetricGuard Scan
+        id: scan
         uses: ./  # Use the action.yml at the root of this repo
         with:
           diff-base: ${{ github.event.pull_request.base.sha }}
-          format: table
+          # F1 Issue 8: keep the action's outputs (findings-count,
+          # error-count, cost-estimate) populated by reading the SARIF
+          # file. The previous `format: table` setting fell into the
+          # action.yml case-statement catch-all and emitted all-zero
+          # outputs even when the scanner found real issues.
+          format: sarif
+          output-file: metricguard-results.sarif
           fail-on: high
+          # R904 / S33 refusal-gate: the shipped Docker image refuses to
+          # scan without a license. Stored as a GH repo secret named
+          # MG_LICENSE_KEY (Credits-tier or Enterprise). When absent (e.g.
+          # PRs from forks, where pull_request triggers don't expose
+          # secrets), the scan step fails on the license refusal — that's
+          # a known, expected failure mode for community PRs and the run
+          # is non-required.
+          license-key: ${{ secrets.MG_LICENSE_KEY }}

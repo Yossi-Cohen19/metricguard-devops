@@ -11,6 +11,10 @@ import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
 
+// Static example payload used ONLY when neither auth nor a license key is
+// available (development mode without Clerk + no DB row). Authenticated
+// dashboard sessions render an explicit error state instead of silently
+// substituting demo data.
 const DEMO_FINDING: FindingDetail = {
   id: "f-003",
   report_id: "r-001",
@@ -113,15 +117,55 @@ export default async function FindingDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  await safeAuth();
+  const { orgId } = await safeAuth();
   const { id } = await params;
   const licenseKey = await getLicenseKey();
 
-  let finding: FindingDetail = DEMO_FINDING;
-  if (licenseKey) {
+  // Local-dev fall-through: no Clerk + no license key → render the demo
+  // payload so the page renders in isolation. Authenticated sessions
+  // (real orgId) MUST render an explicit error state when the API call
+  // fails — silently substituting demo numbers attributed to the user's
+  // own org is misleading and has triggered support tickets in the past.
+  const isDevFallback = !licenseKey && (!orgId || orgId === "org_local_dev");
+
+  let finding: FindingDetail;
+  let loadError: string | null = null;
+
+  if (isDevFallback) {
+    finding = DEMO_FINDING;
+  } else if (!licenseKey) {
+    finding = DEMO_FINDING;
+    loadError = "Your organisation does not have a license key yet. Visit Settings to provision one, or contact support@metricguard.io.";
+  } else {
     try {
       finding = await fetchFindingDetail(licenseKey, id);
-    } catch { /* use demo data */ }
+    } catch (err) {
+      finding = DEMO_FINDING;
+      loadError = err instanceof Error
+        ? `Failed to load finding: ${err.message}. Please refresh or contact support@metricguard.io.`
+        : "Failed to load finding. Please refresh or contact support@metricguard.io.";
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="space-y-6">
+        <Link
+          href="/findings"
+          className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Findings
+        </Link>
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
+            <AlertTriangle className="h-8 w-8 text-warning" aria-hidden="true" />
+            <h1 className="text-lg font-semibold">Could not load finding</h1>
+            <p className="max-w-md text-sm text-muted-foreground">{loadError}</p>
+          </CardContent>
+        </Card>
+      </div>
+    );
   }
 
   const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "info" | "default"> = {

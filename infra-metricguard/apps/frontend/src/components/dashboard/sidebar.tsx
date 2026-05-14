@@ -142,21 +142,62 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   const pathname = usePathname();
   const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(null);
 
+  // 60-second sessionStorage cache for the tier+balance read. Without
+  // this, every layout remount (e.g. a hard route segment change)
+  // triggers two Clerk-roundtrip fetches even though tier rarely
+  // changes between dashboard navigations.
   useEffect(() => {
-    fetch("/api/proxy/billing/tier-check")
-      .then((r) => r.ok ? r.json() : null)
+    const CACHE_KEY = "mg.sidebar.tierInfo";
+    const TTL_MS = 60_000;
+
+    const cached = (() => {
+      try {
+        const raw = sessionStorage.getItem(CACHE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as { at: number; value: { tier: string; available?: number } };
+        if (Date.now() - parsed.at > TTL_MS) return null;
+        return parsed.value;
+      } catch {
+        return null;
+      }
+    })();
+
+    if (cached) {
+      setTierInfo(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    const persist = (value: { tier: string; available?: number }) => {
+      try {
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), value }));
+      } catch {
+        // sessionStorage may be unavailable (privacy mode); silently skip.
+      }
+      setTierInfo(value);
+    };
+
+    fetch("/api/proxy/billing/tier-check", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        if (!d) return;
+        if (!d || controller.signal.aborted) return;
         if (d.tier === "credits") {
-          fetch("/api/credits/balance")
-            .then((r) => r.ok ? r.json() : null)
-            .then((b) => setTierInfo({ tier: "credits", available: b?.available ?? 0 }))
-            .catch(() => setTierInfo({ tier: "credits" }));
+          fetch("/api/credits/balance", { signal: controller.signal })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((b) => {
+              if (controller.signal.aborted) return;
+              persist({ tier: "credits", available: b?.available ?? 0 });
+            })
+            .catch(() => {
+              if (!controller.signal.aborted) persist({ tier: "credits" });
+            });
         } else {
-          setTierInfo({ tier: d.tier ?? "free" });
+          persist({ tier: d.tier ?? "free" });
         }
       })
       .catch(() => {});
+
+    return () => controller.abort();
   }, []);
 
   const orgFallback = (
