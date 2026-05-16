@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────
 # MetricGuard — R912 New-Corpus Scan (500 repos)
 # Source: scripts/more_repos_{2,3,4,5}.txt + scripts/round1_oss_repos.txt
-# Selection rationale: Reports/audits/wave900_active_findings/r912/CORPUS_SELECTION_NOTES.md
+# Selection rationale: Reports/audits/wave900_active_findings/r911/CORPUS_SELECTION_NOTES.md
 # Dedupe vs the 262 active-findings repos: 257 source-file overlaps removed
 # Languages: all 22 CLAUDE.md scanner-dispatch languages represented;
 #            Go capped at 100 per user directive; lang floor 10/lang
@@ -18,7 +18,7 @@
 #   This script overwrites ~/.metricguard/current_scan with its own ROUND.
 #   Sprint B (open_ec2_active_findings_scan.sh) writes the SAME sidecar.
 #   The two scans must NOT run simultaneously. Wait for Sprint B's 28 spots
-#   to terminate before launching this. See r912/EC2_TAIL_WIRING_REVIEW.md §5.
+#   to terminate before launching this. See r911/EC2_TAIL_WIRING_REVIEW.md §5.
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
