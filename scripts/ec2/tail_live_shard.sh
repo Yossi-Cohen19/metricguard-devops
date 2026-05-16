@@ -15,7 +15,12 @@
 # Usage: tail_live_shard.sh <shard-number>
 set -uo pipefail
 
-SHARD="${1:?usage: tail_live_shard.sh <shard-number>  (resolves to S<N> or R<N> based on SHARD_PREFIX in the sidecar)}"
+SHARD="${1:?usage: tail_live_shard.sh <shard-number>  (accepts bare number, S<N>, or R<N>; resolves prefix from sidecar)}"
+# Tolerate the user passing "R1" / "S1" — strip a leading R/S/r/s so both
+# `tail_live_shard.sh 1` and `tail_live_shard.sh R1` work the same way.
+# Without this, SHARD_PREFIX=R from the rescue sidecar + a passed arg of
+# "R1" produced a doubled-up tag like "metricguard-…-active-RR1".
+SHARD="${SHARD#[RrSs]}"
 SIDECAR="${HOME}/.metricguard/current_scan"
 
 if [ ! -f "$SIDECAR" ]; then
