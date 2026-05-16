@@ -24,6 +24,7 @@ NUM_SHARDS=28  # 28 shards × 64 vCPU = 1,792 vCPU
 WORKERS=62                     # 64 cores, 62 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-${MG_SCAN_ROUND:-round72}}"
+BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> for non-main scans (e.g., r914-fix verification)
 SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
 DISK_SIZE=400                  # 400GB — large repos + clone depth
 
@@ -492,7 +493,7 @@ git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".instea
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-git clone --depth 1 "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
+git clone --depth 1 --branch ${BRANCH} "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
 cd MetricGuard
 
 # Python venv + install
