@@ -15,7 +15,7 @@
 # Usage: tail_live_shard.sh <shard-number>
 set -uo pipefail
 
-SHARD="${1:?usage: tail_live_shard.sh <shard-number>}"
+SHARD="${1:?usage: tail_live_shard.sh <shard-number>  (resolves to S<N> or R<N> based on SHARD_PREFIX in the sidecar)}"
 SIDECAR="${HOME}/.metricguard/current_scan"
 
 if [ ! -f "$SIDECAR" ]; then
@@ -29,8 +29,12 @@ source "$SIDECAR"
 : "${ROUND:?ROUND not set in $SIDECAR}"
 : "${REGION:?REGION not set in $SIDECAR}"
 : "${KEY_NAME:?KEY_NAME not set in $SIDECAR}"
+# SHARD_PREFIX is "S" for the parent active-findings / 500-corpus scans and
+# "R" for open_ec2_s28_rescue_scan.sh. Default to "S" for backward-compat
+# with sidecars written before the rescue scaffolding landed.
+: "${SHARD_PREFIX:=S}"
 
-TAG="metricguard-${ROUND}-active-S${SHARD}"
+TAG="metricguard-${ROUND}-active-${SHARD_PREFIX}${SHARD}"
 echo "Resolving ${TAG} in ${REGION}..."
 
 IP=""
