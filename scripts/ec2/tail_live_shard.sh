@@ -102,6 +102,8 @@ TOTAL_REPOS=$(find /opt/MetricGuard/repos -mindepth 1 -maxdepth 1 -type d 2>/dev
 while true; do
   LATEST=$(ls -t "${OUT_DIR}"/mg_*.scan_log 2>/dev/null | head -1)
   if [ -n "${LATEST}" ] && [ "${LATEST}" != "${CURRENT}" ]; then
+    is_first=0
+    [ -z "${CURRENT}" ] && is_first=1
     if [ -n "${TAIL_PID}" ]; then
       kill "${TAIL_PID}" 2>/dev/null
       wait "${TAIL_PID}" 2>/dev/null || true
@@ -112,12 +114,29 @@ while true; do
     # .scan_log when scan starts; the currently-active one is the most recent,
     # so the count is the 1-based index of the current repo).
     CUR_IDX=$(ls "${OUT_DIR}"/mg_*.scan_log 2>/dev/null | wc -l | tr -d ' ')
-    # Full terminal reset so cursor state from the previous repo's Rich frames
-    # doesn't bleed in. Then seek 100 KiB back so we land on a complete frame
-    # rather than waiting for Rich's next ~100ms refresh.
-    printf '\033c'
-    printf '═══ Live Rich UI · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
-    tail -c 100K -F "${CURRENT}" &
+
+    if [ "${is_first}" -eq 1 ]; then
+      # Very first repo on this shard — clear the "Waiting for first scan..."
+      # messages and give Rich a clean canvas. Seek 100 KiB back so we land
+      # on a complete frame rather than waiting ~100ms for Rich's next refresh.
+      printf '\033c'
+      printf '═══ Live Rich UI · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
+      tail -c 100K -F "${CURRENT}" &
+    else
+      # Repo switch — KEEP the previous repo's final frame visible. Print
+      # a separator + new header, then ~60 blank lines so the previous
+      # frame scrolls up into scrollback. Use `tail -n 0 -F` (start at EOF)
+      # so we don't replay 100 KiB of historical Rich frames whose embedded
+      # `\033[<N>A` cursor-up escapes would walk the cursor back into the
+      # preserved old frame and corrupt it. Rich's first new live frame
+      # arrives within ~100ms after the switch, blank delay is invisible.
+      printf '\n\n'
+      printf '═══════════════════════════════════════════════════════════════════════════════\n'
+      printf '═══ Live Rich UI · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
+      printf '═══════════════════════════════════════════════════════════════════════════════\n'
+      for i in $(seq 1 60); do echo; done
+      tail -n 0 -F "${CURRENT}" &
+    fi
     TAIL_PID=$!
   fi
   sleep 3
