@@ -1,0 +1,42 @@
+name: Fix-Hint Regression Guard
+
+# R916 methodology hardening #4 — durable enforcement of
+# feedback_global_not_per_repo.md + feedback_validation_first_protocol.md.
+# Fails the PR if any FP-suppression gate (`_KNOWN_BOUNDED_NAMES`,
+# `_TRUSTED_DFA_FP_PATTERNS`, `_HIGH_CONFIDENCE_DFA`, `_CERTAIN_NOISE`)
+# grows without a paired regression test asserting the new entry is
+# exercised. Background: R915 audit found 49 confirmed TPs hidden by
+# un-tested FP suppressions added in earlier rounds; this gate stops
+# the silent-FN class from reaching `main` again.
+#
+# To exempt a single entry (waivers are audited quarterly):
+#   "shouldAllowHostMetrics",  # metricguard:fix-hint-waiver — <ticket> — reason
+
+on:
+  pull_request:
+    branches: [main]
+
+# Force Node.js 24 for actions/checkout@v4 — see metricguard.yml for context.
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  fix-hint-regression-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code (need history for diff against base ref)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run fix-hint regression guard
+        env:
+          GITHUB_BASE_REF: ${{ github.base_ref }}
+        run: python scripts/ci/check_fix_hint_regression_tests.py
