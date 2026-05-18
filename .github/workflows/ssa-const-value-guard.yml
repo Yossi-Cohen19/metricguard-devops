@@ -1,0 +1,38 @@
+name: SSA Const-Value Nil-Guard
+
+# R916 methodology hardening #5 — durable enforcement that any
+# `<const>.Value.<Method>(...)` call in the Go analyzer is preceded by
+# a `<const>.Value == nil` guard (or carries an inline
+# `// metricguard:nil-const-waiver` comment).
+#
+# Background: Go's `*ssa.Const.Value` is `nil` for typed-nil constants
+# (function/interface/pointer/slice/map nil literals). Calling a method
+# on a nil Value panics in production. Session 3 BUG-NIL-CONST-VAL +
+# session 4's `fb35ac55` panic-fix masked an entire trace path before
+# the guard was added — this CI check stops the regression class.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  ssa-const-value-guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run nil-Const-Value guard linter
+        run: python scripts/ci/check_ssa_const_value_guards.py
