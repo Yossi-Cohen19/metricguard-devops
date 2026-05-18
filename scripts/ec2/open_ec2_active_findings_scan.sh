@@ -528,6 +528,14 @@ dotnet publish -c Release --self-contained -r linux-arm64 \
 cd /opt/MetricGuard
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
+# R918 FIX #20: auto-resolve Maven deps for Java SSA on EC2. Pre-R918 the
+# round917+918 corpus had 8 Java repos (strimzi-kafka-operator, dubbo,
+# risingwave/java×3, yugabyte-db×2, vitess/java) emit a warning
+# "pom.xml present without target/dependency/ — set MG_JAVA_AUTO_RESOLVE_DEPS=1"
+# and skip SSA entirely on those modules. EC2 has Maven installed (line above)
+# and unlimited build time, so the recall trade is worth the few-minute
+# ``mvn dependency:copy-dependencies`` step.
+export MG_JAVA_AUTO_RESOLVE_DEPS=1
 echo "=== Engine ready: \$(metricguard --version) ==="
 
 # ── Clone only this shard's repos ──────────────────────────────────
