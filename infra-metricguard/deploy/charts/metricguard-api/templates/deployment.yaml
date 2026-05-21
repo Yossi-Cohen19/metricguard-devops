@@ -135,6 +135,15 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: jwt-private-key-pem
                   optional: true
+            # B-1: envelope data key for secrets at rest (license JWTs +
+            # integration secrets). Required at startup in non-dev — the API
+            # refuses to boot without it rather than store plaintext.
+            - name: MG_CRYPTO_DEK
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: crypto-data-key
+                  optional: true
             - name: CLERK_SECRET_KEY
               valueFrom:
                 secretKeyRef:
