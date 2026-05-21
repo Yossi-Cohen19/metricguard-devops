@@ -152,7 +152,12 @@ func main() {
 	sarifH := handler.NewSARIFHandler(pool, log, notifier, cryptoEngine)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer, cryptoEngine)
 	creditsH := handler.NewCreditsHandler(scopedDB, log)
-	couponsH := handler.NewCouponsHandler(scopedDB, log)
+	// couponsH stays on the master (bypass) pool: Redeem enforces a GLOBAL
+	// max_redemptions cap (a cross-org COUNT over coupon_redemptions) and the
+	// handler also serves the no-org-context admin /admin/coupons/{code}/stats
+	// route — both break under per-org RLS. Redemption writes still set org_id
+	// explicitly (app-layer correct).
+	couponsH := handler.NewCouponsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(scopedDB, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(
 		pool, log, clerkClient, founderAlerts, signer, cryptoEngine,

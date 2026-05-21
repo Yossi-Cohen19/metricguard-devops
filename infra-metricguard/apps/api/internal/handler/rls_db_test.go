@@ -98,3 +98,75 @@ func TestRLS_OrgScopedDB(t *testing.T) {
 		t.Fatalf("RLS write leak: org_rlsB updated %d of org_rlsA's rows", tag.RowsAffected())
 	}
 }
+
+// TestRLS_CouponCapRequiresBypass documents why couponsH must stay on the master
+// (bypass) pool, not the RLS-scoped pool (Codex Gate-B finding): the coupon
+// max_redemptions cap is a GLOBAL cross-org COUNT over coupon_redemptions. Under
+// the per-org RLS role it only sees the current org's redemptions and
+// undercounts the cap. This test proves the divergence so a future change that
+// re-scopes coupons fails loudly.
+func TestRLS_CouponCapRequiresBypass(t *testing.T) {
+	masterDSN := os.Getenv("MG_TEST_DB_DSN")
+	appDSN := os.Getenv("MG_TEST_DB_APP_DSN")
+	if masterDSN == "" || appDSN == "" {
+		t.Skip("MG_TEST_DB_DSN / MG_TEST_DB_APP_DSN not set — skipping coupon-cap RLS test")
+	}
+	ctx := context.Background()
+	master, err := pgxpool.New(ctx, masterDSN)
+	if err != nil {
+		t.Skipf("master pool: %v", err)
+	}
+	defer master.Close()
+	app, err := pgxpool.New(ctx, appDSN)
+	if err != nil {
+		t.Skipf("app pool: %v", err)
+	}
+	defer app.Close()
+
+	const code = "TESTCAP_RLS"
+	cleanup := func() {
+		master.Exec(ctx, `DELETE FROM coupon_redemptions WHERE coupon_code=$1`, code)
+		master.Exec(ctx, `DELETE FROM coupons WHERE code=$1`, code)
+		master.Exec(ctx, `DELETE FROM orgs WHERE org_id IN ('org_capA','org_capB')`)
+	}
+	cleanup()
+	defer cleanup()
+
+	if _, err := master.Exec(ctx,
+		`INSERT INTO coupons (code, credits, expires_at, active, max_redemptions)
+		 VALUES ($1, 5, now()+interval '30 days', true, 2)`, code); err != nil {
+		t.Fatalf("seed coupon: %v", err)
+	}
+	for _, org := range []string{"org_capA", "org_capB"} {
+		master.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
+		if _, err := master.Exec(ctx,
+			`INSERT INTO coupon_redemptions (coupon_code, org_id, credits_granted) VALUES ($1,$2,5)`,
+			code, org); err != nil {
+			t.Fatalf("seed redemption %s: %v", org, err)
+		}
+	}
+
+	// Bypass (master) pool sees the true global count = 2 (cap enforced).
+	var masterCount int
+	if err := master.QueryRow(ctx,
+		`SELECT COUNT(*) FROM coupon_redemptions WHERE coupon_code=$1`, code).Scan(&masterCount); err != nil {
+		t.Fatalf("master count: %v", err)
+	}
+	if masterCount != 2 {
+		t.Fatalf("master (bypass) global count = %d, want 2", masterCount)
+	}
+
+	// Scoped app role with app.org_id=org_capA sees only 1 — proving the cap
+	// would be undercounted if couponsH were scoped.
+	scoped := &OrgScopedDB{app: app}
+	ctxA := context.WithValue(ctx, orgIDKey, "org_capA")
+	var scopedCount int
+	if err := scoped.QueryRow(ctxA,
+		`SELECT COUNT(*) FROM coupon_redemptions WHERE coupon_code=$1`, code).Scan(&scopedCount); err != nil {
+		t.Fatalf("scoped count: %v", err)
+	}
+	if scopedCount == masterCount {
+		t.Fatalf("expected the scoped role to undercount the global cap (got %d == master %d); "+
+			"couponsH must use the master/bypass pool", scopedCount, masterCount)
+	}
+}
