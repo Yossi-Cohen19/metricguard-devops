@@ -178,8 +178,11 @@ type runMetricGuardProps struct {
 }
 
 type policyResultProps struct {
-	Passed     bool              `json:"passed"`
-	PolicyHash string            `json:"policy_hash"`
+	Passed bool `json:"passed"`
+	// policy_hash is intentionally not parsed: the CLI no longer emits it
+	// (no real policy-file hash is computed engine-side, so an empty string
+	// would be fake provenance). The policy_results.policy_hash column keeps
+	// its DEFAULT '' until a real hash design lands.
 	Violations []json.RawMessage `json:"violations"`
 }
 
@@ -483,10 +486,13 @@ func (p *SARIFParser) parseRunProperties(ctx context.Context, tx pgx.Tx, reportI
 		violationsJSON = []byte("[]")
 	}
 
+	// policy_hash omitted from the column list — it defaults to '' in the
+	// schema. The SARIF parser no longer asserts policy-file provenance it
+	// cannot compute (see policyResultProps).
 	_, err = tx.Exec(ctx, `
-		INSERT INTO policy_results (report_id, org_id, policy_hash, passed, violations)
-		VALUES ($1, $2, $3, $4, $5)`,
-		reportID, orgID, pr.PolicyHash, pr.Passed, violationsJSON,
+		INSERT INTO policy_results (report_id, org_id, passed, violations)
+		VALUES ($1, $2, $3, $4)`,
+		reportID, orgID, pr.Passed, violationsJSON,
 	)
 	if err != nil {
 		p.log.Warn("failed to store policy result", "error", err)
