@@ -3,13 +3,20 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/license"
+	"github.com/metricguard/api/internal/model"
 )
 
 // These tests exercise the B-1 secrets-at-rest changes against a real,
@@ -119,6 +126,69 @@ func TestB1_EncryptedColumnsRoundTrip(t *testing.T) {
 	}
 	if got := decodeJWT(cr, encBack, plain); got != jwt {
 		t.Fatalf("round-trip jwt = %q want %q", got, jwt)
+	}
+}
+
+func TestB2_RevokedJWTRejectedAtValidate(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	signer, err := license.GenerateDevSigner(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("signer: %v", err)
+	}
+	cr, _ := crypto.New(map[string][]byte{"v1": bytes.Repeat([]byte{0x44}, 32)}, "v1")
+	h := NewLicenseHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil)), signer, nil, cr)
+
+	const org = "org_b2revoke"
+	const key = "mg_ent_b2revoke00000000000000000000000000"
+	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
+	defer func() {
+		pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+		pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, org)
+	}()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true)`,
+		license.HashKey(key), org,
+	); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	tok, _, err := signer.SignLicenseJWT(org, license.TierEnterprise, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("sign: %v", err)
+	}
+	jti, _ := license.ExtractJTI(tok)
+
+	doValidate := func() model.LicenseValidationResponse {
+		body, _ := json.Marshal(model.LicenseValidationRequest{LicenseKey: key})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/license/validate", bytes.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		h.Validate(rec, req)
+		var resp model.LicenseValidationResponse
+		_ = json.NewDecoder(rec.Body).Decode(&resp)
+		return resp
+	}
+
+	// Before revocation: key valid + presented JWT valid -> valid:true.
+	if resp := doValidate(); !resp.Valid {
+		t.Fatalf("expected valid before revocation, got %+v", resp)
+	}
+
+	// Revoke the JTI, then the same presented JWT must be rejected.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason) VALUES ($1, $2, 'test') ON CONFLICT DO NOTHING`,
+		jti, org,
+	); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if resp := doValidate(); resp.Valid || !strings.Contains(resp.Message, "revoked") {
+		t.Fatalf("expected revoked rejection, got %+v", resp)
 	}
 }
 

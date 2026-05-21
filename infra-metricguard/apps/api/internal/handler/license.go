@@ -99,6 +99,36 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// B-2 (G4 Issue 6): if the caller also presents its signed JWT, enforce the
+	// signature + revocation list server-side. A revoked or invalid token is
+	// rejected even though the key validated — closing the "leaked JWT used
+	// against the API directly" gap. Enforcement is opt-in (the header may be
+	// absent for older CLIs) and forward-compatible.
+	if bearer := bearerToken(r); bearer != "" {
+		claims, verr := h.signer.VerifyLicenseJWT(bearer)
+		if verr != nil {
+			h.log.Info("validate: presented JWT failed verification", "org_id", lic.OrgID)
+			writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
+				Valid:   false,
+				Message: "license token invalid",
+			})
+			return
+		}
+		if claims.JTI != "" {
+			var revoked bool
+			if err := h.db.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`, claims.JTI,
+			).Scan(&revoked); err == nil && revoked {
+				h.log.Info("validate: presented JWT is revoked", "org_id", lic.OrgID)
+				writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
+					Valid:   false,
+					Message: "license token revoked",
+				})
+				return
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 		Valid: true,
 		Tier:  lic.Tier,
@@ -239,7 +269,7 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = h.db.Exec(ctx,
-		`UPDATE licenses SET jwt_token = '', jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
+		`UPDATE licenses SET jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
 		jwtEnc, jwtExp, orgID,
 	)
 
@@ -287,21 +317,20 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		oldJWTPlain   string
 		oldJWTEnc     []byte
 		tier          string
 		lastRotatedAt *time.Time
 	)
-	// B-1: the raw key is no longer read. Dual-read the JWT (encrypted column
-	// preferred, legacy plaintext fallback) so its JTI can be revoked.
+	// B-1: neither the raw key nor the plaintext JWT is read. The JWT is read
+	// from the encrypted column only so its JTI can be revoked.
 	if err := h.db.QueryRow(ctx,
-		`SELECT COALESCE(jwt_token, ''), jwt_token_enc, tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
+		`SELECT jwt_token_enc, tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
 		orgID,
-	).Scan(&oldJWTPlain, &oldJWTEnc, &tier, &lastRotatedAt); err != nil {
+	).Scan(&oldJWTEnc, &tier, &lastRotatedAt); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
 	}
-	oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
+	oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
 
 	// G1-11: enforce the 24h cool-down. An attacker who briefly read
 	// the current key cannot weaponise the rotation endpoint to lock
@@ -373,23 +402,20 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Atomic swap: in a single UPDATE the old key value disappears (LicenseAuth
-	// will return 401 for it) and the new key + JWT take effect.
-	// B-1: write key_hash (the lookup credential); the plaintext key column is
-	// still set during the dual-read window and is dropped by migration 021.
+	// Atomic swap: in a single UPDATE the old credential disappears (LicenseAuth
+	// will return 401 for it) and the new one takes effect.
+	// B-1: write ONLY key_hash + the encrypted JWT — no plaintext key/jwt_token.
 	// G1-11: `last_rotated_at` advances on every rotation; the
 	// cool-down gate above reads it for the next attempt.
 	if _, err := tx.Exec(ctx, `
 		UPDATE licenses
-		SET key             = $1,
-		    key_hash        = $2,
-		    jwt_token       = '',
-		    jwt_token_enc   = $3,
-		    jwt_expires_at  = $4,
+		SET key_hash        = $1,
+		    jwt_token_enc   = $2,
+		    jwt_expires_at  = $3,
 		    legacy_key      = false,
 		    last_rotated_at = NOW()
-		WHERE org_id = $5 AND active = true
-	`, newKey, license.HashKey(newKey), jwtEnc, jwtExp, orgID); err != nil {
+		WHERE org_id = $4 AND active = true
+	`, license.HashKey(newKey), jwtEnc, jwtExp, orgID); err != nil {
 		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
@@ -504,6 +530,18 @@ func isKnownTier(t license.Tier) bool {
 		return true
 	}
 	return false
+}
+
+// bearerToken extracts a JWT from an `Authorization: Bearer <token>` header,
+// returning "" when absent or malformed. B-2: lets /license/validate
+// optionally enforce the revoked-JTI list against a presented license JWT.
+func bearerToken(r *http.Request) string {
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	const prefix = "Bearer "
+	if len(h) > len(prefix) && strings.EqualFold(h[:len(prefix)], prefix) {
+		return strings.TrimSpace(h[len(prefix):])
+	}
+	return ""
 }
 
 // safePrefix returns the first 8 chars of a key for logging (avoids leaking full key).

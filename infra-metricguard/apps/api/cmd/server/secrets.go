@@ -60,6 +60,21 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 		return
 	}
 
+	// 0) key_hash catch-up + plaintext-key removal. 019 backfilled key_hash in
+	// SQL, but a row written by a pre-019 pod during a rolling deploy has a
+	// plaintext key and no key_hash — recompute it here (digest() == HashKey),
+	// then null every plaintext key so none remains at rest.
+	if _, err := pool.Exec(ctx,
+		`UPDATE licenses SET key_hash = digest(key, 'sha256') WHERE key_hash IS NULL AND key IS NOT NULL`,
+	); err != nil {
+		log.Error("secrets backfill: key_hash catch-up", "error", err)
+	}
+	if ct, err := pool.Exec(ctx, `UPDATE licenses SET key = NULL WHERE key IS NOT NULL`); err != nil {
+		log.Error("secrets backfill: null plaintext key", "error", err)
+	} else if n := ct.RowsAffected(); n > 0 {
+		log.Info("secrets backfill: nulled plaintext keys", "rows", n)
+	}
+
 	// 1) licenses.jwt_token -> jwt_token_enc (keyed by the unique org_id).
 	type jwtRow struct {
 		orgID string

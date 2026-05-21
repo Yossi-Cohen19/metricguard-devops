@@ -4,13 +4,17 @@
 -- encrypted columns (key_hash, jwt_token_enc, config_enc) carry the live values
 -- and the Go startup backfill has emptied every plaintext value.
 --
--- WHY THIS IS NOT IN migrations/ (auto-applied):
--- The migration runner globs migrations/*.sql at API startup. If 021 ran in the
--- same deploy that introduces the hash/enc-reading code, a rolling deploy would
--- drop `key` while pre-019 pods are still doing `WHERE key = $1` -> auth outage.
--- So 021 is applied as a SEPARATE step AFTER the 019/020/020b deploy is fully
--- rolled out (zero old pods) and `backfillEncryptedSecrets` has confirmed every
--- jwt_token/config row is enveloped.
+-- SAFE AGAINST THE CURRENT IMAGE: the live code references NONE of these columns
+-- (writes persist only key_hash/jwt_token_enc/config_enc; reads are
+-- encrypted-column-only). The startup backfill nulls/empties every plaintext
+-- value, so the bar is already met before this runs — 021 only removes the now-
+-- empty columns.
+--
+-- WHY STILL NOT IN migrations/ (auto-applied):
+-- The migration runner globs migrations/*.sql at API startup. During a rolling
+-- deploy, PRE-019 pods are still doing `WHERE key = $1`; dropping the columns
+-- while they run would error them. So 021 is applied as a SEPARATE step AFTER the
+-- 019/020/020b/020c deploy is fully rolled out (zero old pods).
 --
 -- HOW TO APPLY (operator runbook):
 --   1. Confirm the new image (reads key_hash / *_enc) is fully rolled out.

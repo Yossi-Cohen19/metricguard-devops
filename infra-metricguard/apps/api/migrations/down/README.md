@@ -53,6 +53,7 @@ has already executed is a no-op (DROP IF EXISTS / similar guards).
 | 019_license_key_hash.sql                             | 019_license_key_hash_down.sql                              |
 | 020_encrypt_jwt_and_integration_secrets.sql          | 020_encrypt_jwt_and_integration_secrets_down.sql           |
 | 020b_orgs_fk.sql                                     | 020b_orgs_fk_down.sql                                      |
+| 020c_relax_key_constraints.sql                       | 020c_relax_key_constraints_down.sql                        |
 
 Note on 012: the forward migration only UPDATEs existing rows
 (`findings.label_name` back-fill) — there is no schema change to

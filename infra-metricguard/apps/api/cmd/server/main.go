@@ -327,10 +327,14 @@ func main() {
 	}()
 
 	// B-1: one-shot backfill of legacy plaintext secrets into the encrypted
-	// columns (idempotent — only touches rows not yet enveloped). Runs in the
-	// background so a large table doesn't delay request serving. Migrations
-	// 019/020 are applied by the `--migrate` job before this image rolls out.
-	go backfillEncryptedSecrets(context.Background(), pool, cryptoEngine, log)
+	// columns + key_hash, and removal of every plaintext value (idempotent —
+	// only touches rows not yet migrated). Runs SYNCHRONOUSLY before serving so
+	// reads (which are encrypted-column-only, no plaintext fallback) never race
+	// an unmigrated row. Migrations 019/020/020b/020c are applied by the
+	// `--migrate` job before this image rolls out.
+	bfCtx, bfCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	backfillEncryptedSecrets(bfCtx, pool, cryptoEngine, log)
+	bfCancel()
 
 	// Background: expire stale scan reservations every 15 minutes
 	go func() {

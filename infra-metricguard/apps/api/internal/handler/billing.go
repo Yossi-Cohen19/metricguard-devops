@@ -479,12 +479,12 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'enterprise', stripe_customer_id = $1, key = $3, key_hash = $4,
-		     jwt_token = '', jwt_token_enc = $5, jwt_expires_at = $6, legacy_key = false,
+		 SET tier = 'enterprise', stripe_customer_id = $1, key_hash = $3,
+		     jwt_token_enc = $4, jwt_expires_at = $5, legacy_key = false,
 		     grace_until = NULL,
 		     payment_status = 'active', past_due_since = NULL
 		 WHERE org_id = $2`,
-		customerID, orgID, entKey, license.HashKey(entKey), jwtEnc, jwtExp,
+		customerID, orgID, license.HashKey(entKey), jwtEnc, jwtExp,
 	); err != nil {
 		return fmt.Errorf("update license tier in DB: %w", err)
 	}
@@ -846,13 +846,12 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 	// G4-14: revoke the old enterprise JWT's JTI before swap so the
 	// downgraded customer's cached enterprise token can't keep working
 	// for the remainder of its 30-day exp (or grace window).
-	var oldJWTPlain string
 	var oldJWTEnc []byte
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(jwt_token, ''), jwt_token_enc FROM licenses WHERE org_id = $1`,
+		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
 		orgID,
-	).Scan(&oldJWTPlain, &oldJWTEnc); err == nil {
-		oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
+	).Scan(&oldJWTEnc); err == nil {
+		oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
 		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO revoked_jwts (jti, org_id, reason)
@@ -872,11 +871,11 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'credits', credits = 0, key = $2, key_hash = $5,
-		     jwt_token = '', jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
+		 SET tier = 'credits', credits = 0, key_hash = $2,
+		     jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
 		     grace_until = NULL
 		 WHERE org_id = $1`,
-		orgID, basicKey, jwtEnc, jwtExp, license.HashKey(basicKey),
+		orgID, license.HashKey(basicKey), jwtEnc, jwtExp,
 	); err != nil {
 		return fmt.Errorf("downgrade license tier in DB: %w", err)
 	}

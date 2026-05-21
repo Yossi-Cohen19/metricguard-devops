@@ -101,7 +101,7 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	rows, err := h.db.Query(ctx,
-		`SELECT provider, enabled, COALESCE(config, '{}'::jsonb), config_enc FROM integration_configs WHERE org_id = $1`,
+		`SELECT provider, enabled, config_enc FROM integration_configs WHERE org_id = $1`,
 		orgID,
 	)
 	if err != nil {
@@ -116,15 +116,14 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 		var (
 			provider string
 			enabled  bool
-			rawCfg   []byte
 			encCfg   []byte
 		)
-		if err := rows.Scan(&provider, &enabled, &rawCfg, &encCfg); err != nil {
+		if err := rows.Scan(&provider, &enabled, &encCfg); err != nil {
 			continue
 		}
 		var cfg map[string]string
-		// B-1: dual-read — decrypt config_enc if present, else legacy plaintext.
-		_ = json.Unmarshal(decodeConfig(h.cr, encCfg, rawCfg), &cfg)
+		// B-1: secrets are read from the encrypted column only (no plaintext at rest).
+		_ = json.Unmarshal(decodeConfig(h.cr, encCfg, nil), &cfg)
 		c := IntegrationConfigResponse{
 			Provider:    provider,
 			Enabled:     enabled,
@@ -187,14 +186,14 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	// Load existing config so we can merge — caller only sends fields
-	// they want to change. B-1: dual-read (config_enc preferred).
-	var existingRaw, existingEnc []byte
+	// they want to change. B-1: read from the encrypted column only.
+	var existingEnc []byte
 	_ = h.db.QueryRow(ctx,
-		`SELECT config, config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2`,
+		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2`,
 		orgID, provider,
-	).Scan(&existingRaw, &existingEnc)
+	).Scan(&existingEnc)
 	cfg := map[string]string{}
-	_ = json.Unmarshal(decodeConfig(h.cr, existingEnc, existingRaw), &cfg)
+	_ = json.Unmarshal(decodeConfig(h.cr, existingEnc, nil), &cfg)
 
 	if req.MinSeverity != nil {
 		cfg["min_severity"] = normalizeMinSeverity(*req.MinSeverity)
@@ -243,9 +242,9 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	mergedCfg, _ := json.Marshal(cfg)
 
-	// B-1: store the secret-bearing config envelope-encrypted; write an empty
-	// '{}' to the legacy plaintext config column so no new plaintext secret
-	// (Slack webhook URL / Jira API token) lands at rest.
+	// B-1: store the secret-bearing config envelope-encrypted ONLY; the legacy
+	// plaintext config column is never written (defaults to '{}'), so no Slack
+	// webhook URL / Jira API token lands at rest.
 	encCfg, encErr := encodeConfig(h.cr, mergedCfg)
 	if encErr != nil {
 		h.log.Error("failed to encrypt integration config", "error", encErr, "provider", provider)
@@ -254,9 +253,9 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	_, err := h.db.Exec(ctx,
-		`INSERT INTO integration_configs (org_id, provider, enabled, config, config_enc, updated_at)
-		 VALUES ($1, $2, $3, '{}'::jsonb, $4, NOW())
-		 ON CONFLICT (org_id, provider) DO UPDATE SET enabled = $3, config = '{}'::jsonb, config_enc = $4, updated_at = NOW()`,
+		`INSERT INTO integration_configs (org_id, provider, enabled, config_enc, updated_at)
+		 VALUES ($1, $2, $3, $4, NOW())
+		 ON CONFLICT (org_id, provider) DO UPDATE SET enabled = $3, config_enc = $4, updated_at = NOW()`,
 		orgID, provider, req.Enabled, encCfg,
 	)
 	if err != nil {
@@ -314,21 +313,20 @@ type SlackConfig struct {
 func GetSlackConfig(db *pgxpool.Pool, ctx context.Context, orgID string, cr *crypto.Crypto) SlackConfig {
 	var (
 		enabled bool
-		rawCfg  []byte
 		encCfg  []byte
 	)
 	err := db.QueryRow(ctx,
-		`SELECT enabled, COALESCE(config, '{}'::jsonb), config_enc FROM integration_configs
+		`SELECT enabled, config_enc FROM integration_configs
 		 WHERE org_id = $1 AND provider = 'slack'`,
 		orgID,
-	).Scan(&enabled, &rawCfg, &encCfg)
+	).Scan(&enabled, &encCfg)
 	if err != nil {
 		// No row → not configured. Stay quiet.
 		return SlackConfig{Enabled: false}
 	}
 	cfg := map[string]string{}
-	// B-1: dual-read — decrypt config_enc if present, else legacy plaintext.
-	_ = json.Unmarshal(decodeConfig(cr, encCfg, rawCfg), &cfg)
+	// B-1: secrets read from the encrypted column only.
+	_ = json.Unmarshal(decodeConfig(cr, encCfg, nil), &cfg)
 	return SlackConfig{
 		Enabled:     enabled,
 		WebhookURL:  cfg["webhook_url"],
@@ -358,20 +356,19 @@ func (j JiraConfig) IsComplete() bool {
 func GetJiraConfig(db *pgxpool.Pool, ctx context.Context, orgID string, cr *crypto.Crypto) JiraConfig {
 	var (
 		enabled bool
-		rawCfg  []byte
 		encCfg  []byte
 	)
 	err := db.QueryRow(ctx,
-		`SELECT enabled, COALESCE(config, '{}'::jsonb), config_enc FROM integration_configs
+		`SELECT enabled, config_enc FROM integration_configs
 		 WHERE org_id = $1 AND provider = 'jira'`,
 		orgID,
-	).Scan(&enabled, &rawCfg, &encCfg)
+	).Scan(&enabled, &encCfg)
 	if err != nil {
 		return JiraConfig{Enabled: false}
 	}
 	cfg := map[string]string{}
-	// B-1: dual-read — decrypt config_enc if present, else legacy plaintext.
-	_ = json.Unmarshal(decodeConfig(cr, encCfg, rawCfg), &cfg)
+	// B-1: secrets read from the encrypted column only.
+	_ = json.Unmarshal(decodeConfig(cr, encCfg, nil), &cfg)
 	return JiraConfig{
 		Enabled:     enabled,
 		BaseURL:     cfg["base_url"],

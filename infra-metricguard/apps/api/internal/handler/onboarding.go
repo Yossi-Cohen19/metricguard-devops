@@ -273,19 +273,19 @@ func (h *OnboardingHandler) provision(
 		return
 	}
 
-	// B-1: store key_hash (the lookup credential). The plaintext key column is
-	// still written during the dual-read window and is dropped by migration 021.
+	// B-1: store ONLY key_hash (the lookup credential) + the encrypted JWT. The
+	// plaintext key/jwt_token columns are never written — no plaintext at rest.
 	insertSQL := `
-		INSERT INTO licenses (key, key_hash, org_id, org_name, tier, expires_at, active,
-		                      scan_count, credits, jwt_token, jwt_token_enc, jwt_expires_at)
-		VALUES ($1, $2, $3, $4, 'credits', $5, true, 0, 0, '', $6, $7)
+		INSERT INTO licenses (key_hash, org_id, org_name, tier, expires_at, active,
+		                      scan_count, credits, jwt_token_enc, jwt_expires_at)
+		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, $5, $6)
 		ON CONFLICT (org_id) DO NOTHING
-		RETURNING key
+		RETURNING org_id
 	`
-	var insertedKey string
+	var insertedOrg string
 	err = h.db.QueryRow(ctx, insertSQL,
-		licenseKey, license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtExp,
-	).Scan(&insertedKey)
+		license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtExp,
+	).Scan(&insertedOrg)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Row already existed — concurrent webhook delivery or a

@@ -60,9 +60,9 @@ const (
 // ignores them (back-compat with the 30-day rotation window) and will
 // start enforcing them once the install base has refreshed.
 const (
-	jwtIssuer       = "metricguard"
-	jwtAudienceCLI  = "metricguard-cli"
-	jwtFeaturesV    = 1 // G2-Issue-17: schema version on features.
+	jwtIssuer        = "metricguard"
+	jwtAudienceCLI   = "metricguard-cli"
+	jwtFeaturesV     = 1 // G2-Issue-17: schema version on features.
 	jwtNotBeforeSkew = 30 * time.Second
 )
 
@@ -300,6 +300,44 @@ func ExtractJTI(token string) (string, error) {
 		return "", nil
 	}
 	return c.JTI, nil
+}
+
+// VerifyLicenseJWT verifies the Ed25519 signature and the time claims of a
+// presented license JWT and returns its Claims. B-2: this is the server's
+// JWT-verify path so /license/validate can reject a presented token whose jti
+// has been revoked (or whose signature/exp is invalid). Distinct from
+// ExtractJTI, which intentionally does NOT verify (it is only used to record a
+// revocation for a token the server already trusts).
+func (s *Signer) VerifyLicenseJWT(token string) (*Claims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return nil, errors.New("license/jwt: malformed token")
+	}
+	signingInput := parts[0] + "." + parts[1]
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, fmt.Errorf("license/jwt: bad signature encoding: %w", err)
+	}
+	pub := s.priv.Public().(ed25519.PublicKey)
+	if !ed25519.Verify(pub, []byte(signingInput), sig) {
+		return nil, errors.New("license/jwt: signature verification failed")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return nil, fmt.Errorf("license/jwt: bad payload encoding: %w", err)
+	}
+	var c Claims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return nil, fmt.Errorf("license/jwt: bad payload json: %w", err)
+	}
+	now := time.Now().UTC().Unix()
+	if c.ExpiresAt != 0 && now > c.ExpiresAt {
+		return nil, errors.New("license/jwt: token expired")
+	}
+	if c.NotBefore != 0 && now < c.NotBefore {
+		return nil, errors.New("license/jwt: token not yet valid")
+	}
+	return &c, nil
 }
 
 func mustMarshalPKIX(pub ed25519.PublicKey) []byte {
