@@ -44,8 +44,8 @@ type sarifReport struct {
 }
 
 type sarifRun struct {
-	Tool    sarifTool     `json:"tool"`
-	Results []sarifResult `json:"results"`
+	Tool       sarifTool       `json:"tool"`
+	Results    []sarifResult   `json:"results"`
 	Properties json.RawMessage `json:"properties,omitempty"`
 }
 
@@ -59,11 +59,11 @@ type sarifDriver struct {
 }
 
 type sarifResult struct {
-	RuleID     string           `json:"ruleId"`
-	Level      string           `json:"level"`
-	Message    sarifMessage     `json:"message"`
-	Locations  []sarifLocation  `json:"locations"`
-	Properties sarifProperties  `json:"properties"`
+	RuleID     string          `json:"ruleId"`
+	Level      string          `json:"level"`
+	Message    sarifMessage    `json:"message"`
+	Locations  []sarifLocation `json:"locations"`
+	Properties sarifProperties `json:"properties"`
 }
 
 type sarifMessage struct {
@@ -93,9 +93,9 @@ type sarifProperties struct {
 }
 
 type metricGuardProps struct {
-	Confidence      float64         `json:"confidence"`
-	Engine          string          `json:"engine"`
-	EngineVersion   string          `json:"engine_version"`
+	Confidence    float64 `json:"confidence"`
+	Engine        string  `json:"engine"`
+	EngineVersion string  `json:"engine_version"`
 	// G4-11: per-finding scanner commit (git rev-parse HEAD baked at
 	// `metricguard` build time via -ldflags / setup.py). Older CLI
 	// builds without the embed write an empty string; the column
@@ -113,12 +113,12 @@ type metricGuardProps struct {
 	// that field to `label_name` engine-side; until then we accept both
 	// JSON keys and coalesce them in resultToFinding. Without this,
 	// `findings.label_name` would be empty for every uploaded finding.
-	LabelName       string          `json:"label_name,omitempty"`
-	LabelOrTagName  string          `json:"label_or_tag_name,omitempty"`
-	ScanTier        string          `json:"scan_tier,omitempty"`
-	Category        string          `json:"category,omitempty"`
-	IsSuppressed    bool            `json:"is_suppressed,omitempty"`
-	SuppressionReason string        `json:"suppression_reason,omitempty"`
+	LabelName         string `json:"label_name,omitempty"`
+	LabelOrTagName    string `json:"label_or_tag_name,omitempty"`
+	ScanTier          string `json:"scan_tier,omitempty"`
+	Category          string `json:"category,omitempty"`
+	IsSuppressed      bool   `json:"is_suppressed,omitempty"`
+	SuppressionReason string `json:"suppression_reason,omitempty"`
 }
 
 type economicImpact struct {
@@ -287,17 +287,17 @@ func levelToSeverity(level string) string {
 
 func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
 	f := &findingRow{
-		ID:           uuid.New().String(),
-		ReportID:     reportID,
-		OrgID:        orgID,
-		RuleID:       r.RuleID,
-		Severity:     levelToSeverity(r.Level),
-		Message:      r.Message.Text,
-		Repository:   repository,
-		EngineName:   engineName,
+		ID:            uuid.New().String(),
+		ReportID:      reportID,
+		OrgID:         orgID,
+		RuleID:        r.RuleID,
+		Severity:      levelToSeverity(r.Level),
+		Message:       r.Message.Text,
+		Repository:    repository,
+		EngineName:    engineName,
 		EngineVersion: engineVersion,
-		Status:       "open",
-		CreatedAt:    time.Now().UTC(),
+		Status:        "open",
+		CreatedAt:     time.Now().UTC(),
 	}
 
 	// Location
