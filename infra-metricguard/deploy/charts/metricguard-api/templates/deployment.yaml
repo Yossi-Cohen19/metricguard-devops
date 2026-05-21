@@ -144,6 +144,21 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: crypto-data-key
                   optional: true
+            # B-2 RLS request-role credentials. Optional — when set, tenant
+            # handlers connect as this non-BYPASSRLS role + SET LOCAL app.org_id
+            # so the DB enforces tenant isolation. Absent ⇒ RLS scoping inert.
+            - name: MG_DB_APP_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: db-app-user
+                  optional: true
+            - name: MG_DB_APP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: db-app-password
+                  optional: true
             - name: CLERK_SECRET_KEY
               valueFrom:
                 secretKeyRef:
