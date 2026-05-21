@@ -50,6 +50,9 @@ has already executed is a no-op (DROP IF EXISTS / similar guards).
 | 016_schema_drift_cleanup.sql                         | 016_schema_drift_cleanup_down.sql                          |
 | 017_sarif_retention_drop_scan_limit.sql              | 017_sarif_retention_drop_scan_limit_down.sql (PARTIAL)     |
 | 018_jwt_revocation.sql                               | 018_jwt_revocation_down.sql                                |
+| 019_license_key_hash.sql                             | 019_license_key_hash_down.sql                              |
+| 020_encrypt_jwt_and_integration_secrets.sql          | 020_encrypt_jwt_and_integration_secrets_down.sql           |
+| 020b_orgs_fk.sql                                     | 020b_orgs_fk_down.sql                                      |
 
 Note on 012: the forward migration only UPDATEs existing rows
 (`findings.label_name` back-fill) — there is no schema change to
