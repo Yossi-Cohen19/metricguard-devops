@@ -9,19 +9,18 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 )
 
 // IntegrationsHandler manages per-org integration config (Jira auto-create, Slack, etc.).
 type IntegrationsHandler struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 	cr  *crypto.Crypto // envelope crypto for integration secrets at rest (B-1)
 }
 
 // NewIntegrationsHandler creates a new IntegrationsHandler.
-func NewIntegrationsHandler(db *pgxpool.Pool, log *slog.Logger, cr *crypto.Crypto) *IntegrationsHandler {
+func NewIntegrationsHandler(db DB, log *slog.Logger, cr *crypto.Crypto) *IntegrationsHandler {
 	return &IntegrationsHandler{db: db, log: log, cr: cr}
 }
 
@@ -284,7 +283,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 }
 
 // IsAutoCreateEnabled checks the DB for whether an org has Jira auto-create on.
-func IsAutoCreateEnabled(db *pgxpool.Pool, ctx context.Context, orgID string) bool {
+func IsAutoCreateEnabled(db DB, ctx context.Context, orgID string) bool {
 	var enabled bool
 	err := db.QueryRow(ctx,
 		`SELECT enabled FROM integration_configs WHERE org_id = $1 AND provider = 'jira'`,
@@ -310,7 +309,7 @@ type SlackConfig struct {
 // alert. Multi-tenant safe default: orgs that have not explicitly enabled
 // Slack get NO alerts (the founder's global SLACK_WEBHOOK_URL is reserved
 // for ops-level events like signups/upgrades, NOT customer scan output).
-func GetSlackConfig(db *pgxpool.Pool, ctx context.Context, orgID string, cr *crypto.Crypto) SlackConfig {
+func GetSlackConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto) SlackConfig {
 	var (
 		enabled bool
 		encCfg  []byte
@@ -353,7 +352,7 @@ func (j JiraConfig) IsComplete() bool {
 // GetJiraConfig returns per-tenant Jira credentials for an org. Caller falls
 // back to the global JIRA_* env-vars only when Enabled is true and any
 // individual credential field is empty.
-func GetJiraConfig(db *pgxpool.Pool, ctx context.Context, orgID string, cr *crypto.Crypto) JiraConfig {
+func GetJiraConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto) JiraConfig {
 	var (
 		enabled bool
 		encCfg  []byte

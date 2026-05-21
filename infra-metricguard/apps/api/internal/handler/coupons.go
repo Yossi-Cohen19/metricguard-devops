@@ -11,16 +11,15 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // CouponsHandler validates and redeems promotional coupons.
 type CouponsHandler struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 }
 
-func NewCouponsHandler(db *pgxpool.Pool, log *slog.Logger) *CouponsHandler {
+func NewCouponsHandler(db DB, log *slog.Logger) *CouponsHandler {
 	return &CouponsHandler{db: db, log: log}
 }
 
@@ -218,14 +217,14 @@ func (h *CouponsHandler) AdminStats(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := map[string]any{
-		"code":             code,
-		"credits_per_use":  credits,
-		"expires_at":       expiresAt,
-		"expired":          time.Now().After(expiresAt),
-		"active":           active,
-		"total_redeemed":   totalRedeemed,
-		"max_redemptions":  maxRedemptions, // null → unlimited
-		"credits_granted":  totalRedeemed * credits,
+		"code":            code,
+		"credits_per_use": credits,
+		"expires_at":      expiresAt,
+		"expired":         time.Now().After(expiresAt),
+		"active":          active,
+		"total_redeemed":  totalRedeemed,
+		"max_redemptions": maxRedemptions, // null → unlimited
+		"credits_granted": totalRedeemed * credits,
 	}
 	writeJSON(w, http.StatusOK, out)
 }

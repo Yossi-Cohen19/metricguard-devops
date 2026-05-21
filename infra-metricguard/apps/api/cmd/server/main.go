@@ -128,21 +128,39 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Handlers
+	// B-2 RLS: an optional second pool as the non-BYPASSRLS request role. When
+	// MG_DB_APP_USER is set, tenant handlers run as this role with SET LOCAL
+	// app.org_id so the database enforces tenant isolation; otherwise scoping is
+	// inert and `scopedDB` is just the master pool (identical behavior to today).
+	var appPool *pgxpool.Pool
+	if cfg.AppDBUser != "" {
+		appPool, err = pgxpool.New(ctx, cfg.AppDSN())
+		if err != nil {
+			log.Error("failed to connect RLS request-role pool", "error", err)
+			os.Exit(1)
+		}
+		defer appPool.Close()
+		log.Info("RLS request-role pool configured", "user", cfg.AppDBUser)
+	}
+	scopedDB := handler.NewScopedDB(appPool, pool)
+
+	// Handlers. Purely org-scoped handlers (all routes behind LicenseAuth) use
+	// scopedDB so RLS enforces; public/mixed/cross-org handlers (license, billing,
+	// sarif, onboarding, admin) + the auth middleware use the master pool.
 	healthH := handler.NewHealthHandler(pool)
 	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient, cryptoEngine)
 	sarifH := handler.NewSARIFHandler(pool, log, notifier, cryptoEngine)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer, cryptoEngine)
-	creditsH := handler.NewCreditsHandler(pool, log)
-	couponsH := handler.NewCouponsHandler(pool, log)
-	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
+	creditsH := handler.NewCreditsHandler(scopedDB, log)
+	couponsH := handler.NewCouponsHandler(scopedDB, log)
+	findingsH := handler.NewFindingsHandler(scopedDB, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(
 		pool, log, clerkClient, founderAlerts, signer, cryptoEngine,
 		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
 	)
-	integrationsH := handler.NewIntegrationsHandler(pool, log, cryptoEngine)
-	baselineH := handler.NewBaselineHandler(pool, log)
-	policyH := handler.NewPolicyHandler(pool, log)
+	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine)
+	baselineH := handler.NewBaselineHandler(scopedDB, log)
+	policyH := handler.NewPolicyHandler(scopedDB, log)
 	adminH := handler.NewAdminHandler(pool, log)
 
 	// Log integration status

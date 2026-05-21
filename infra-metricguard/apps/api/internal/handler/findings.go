@@ -11,20 +11,19 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/model"
 )
 
 // FindingsHandler serves enriched finding data for the dashboard.
 type FindingsHandler struct {
-	db   *pgxpool.Pool
+	db   DB
 	log  *slog.Logger
 	jira *integration.JiraClient
 }
 
 // NewFindingsHandler creates a new FindingsHandler.
-func NewFindingsHandler(db *pgxpool.Pool, log *slog.Logger, jira *integration.JiraClient) *FindingsHandler {
+func NewFindingsHandler(db DB, log *slog.Logger, jira *integration.JiraClient) *FindingsHandler {
 	return &FindingsHandler{db: db, log: log, jira: jira}
 }
 
@@ -636,4 +635,3 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 		"status":  req.Status,
 	})
 }
-

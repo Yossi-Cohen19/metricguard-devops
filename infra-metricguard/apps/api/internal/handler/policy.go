@@ -7,18 +7,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/model"
 )
 
 // PolicyHandler serves policy evaluation results.
 type PolicyHandler struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 }
 
 // NewPolicyHandler creates a new PolicyHandler.
-func NewPolicyHandler(db *pgxpool.Pool, log *slog.Logger) *PolicyHandler {
+func NewPolicyHandler(db DB, log *slog.Logger) *PolicyHandler {
 	return &PolicyHandler{db: db, log: log}
 }
 

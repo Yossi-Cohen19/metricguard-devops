@@ -6,18 +6,16 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // CreditsHandler manages the per-scan credit wallet.
 type CreditsHandler struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 }
 
 // NewCreditsHandler creates a new CreditsHandler.
-func NewCreditsHandler(db *pgxpool.Pool, log *slog.Logger) *CreditsHandler {
+func NewCreditsHandler(db DB, log *slog.Logger) *CreditsHandler {
 	return &CreditsHandler{db: db, log: log}
 }
 

@@ -8,18 +8,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/model"
 )
 
 // BaselineHandler manages baseline fingerprint sets.
 type BaselineHandler struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 }
 
 // NewBaselineHandler creates a new BaselineHandler.
-func NewBaselineHandler(db *pgxpool.Pool, log *slog.Logger) *BaselineHandler {
+func NewBaselineHandler(db DB, log *slog.Logger) *BaselineHandler {
 	return &BaselineHandler{db: db, log: log}
 }
 

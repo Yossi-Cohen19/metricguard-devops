@@ -74,6 +74,14 @@ type Config struct {
 	CryptoDEK   string
 	CryptoDEKID string
 
+	// RLS request-role credentials (B-2). When set, tenant request handlers
+	// connect as this non-BYPASSRLS role with SET LOCAL app.org_id so the DB
+	// enforces tenant isolation (row-level security). Empty ⇒ RLS scoping is
+	// inert and handlers use the master pool. Host/port/dbname/sslmode are
+	// shared with the master DSN.
+	AppDBUser     string
+	AppDBPassword string
+
 	// App
 	FrontendURL         string
 	AdminUserID         string
@@ -121,6 +129,9 @@ func Load() (*Config, error) {
 		CryptoDEK:   os.Getenv("MG_CRYPTO_DEK"),
 		CryptoDEKID: envOrDefault("MG_CRYPTO_DEK_ID", "v1"),
 
+		AppDBUser:     os.Getenv("MG_DB_APP_USER"),
+		AppDBPassword: os.Getenv("MG_DB_APP_PASSWORD"),
+
 		FrontendURL:         envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
 		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
 		FounderSlackWebhook: os.Getenv("FOUNDER_SLACK_WEBHOOK_URL"),
@@ -141,6 +152,15 @@ func (c *Config) DSN() string {
 	return fmt.Sprintf(
 		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		c.DBUser, url.QueryEscape(c.DBPass), c.DBHost, c.DBPort, c.DBName, c.DBSSLMode,
+	)
+}
+
+// AppDSN returns the PostgreSQL connection string for the RLS request role
+// (B-2). Only valid when AppDBUser is set.
+func (c *Config) AppDSN() string {
+	return fmt.Sprintf(
+		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
+		c.AppDBUser, url.QueryEscape(c.AppDBPassword), c.DBHost, c.DBPort, c.DBName, c.DBSSLMode,
 	)
 }
 
