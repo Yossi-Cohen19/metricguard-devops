@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/handler"
+	"github.com/metricguard/api/internal/license"
 )
 
 // writeAuthError sends a JSON error response with the right
@@ -39,9 +40,12 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			var active, legacyKey bool
 			var expiresAt time.Time
 
+			// B-1: look up by SHA-256(key), never the raw key. The plaintext
+			// `key` column is dropped once the dual-read rollout completes
+			// (migration 021); key_hash is the only credential at rest.
 			err := db.QueryRow(ctx,
-				`SELECT org_id, active, expires_at, legacy_key FROM licenses WHERE key = $1`,
-				key,
+				`SELECT org_id, active, expires_at, legacy_key FROM licenses WHERE key_hash = $1`,
+				license.HashKey(key),
 			).Scan(&orgID, &active, &expiresAt, &legacyKey)
 
 			if err != nil {
@@ -69,4 +73,3 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 		})
 	}
 }
-

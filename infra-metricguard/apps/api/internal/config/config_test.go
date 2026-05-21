@@ -47,6 +47,34 @@ func TestValidate_AllowsMissingJWTPrivateKeyInDev(t *testing.T) {
 	}
 }
 
+func TestValidate_RefusesMissingCryptoDEKInNonDev(t *testing.T) {
+	c := minimalNonDevConfig()
+	c.CryptoDEK = ""
+
+	err := c.Validate(silentLogger())
+	if err == nil {
+		t.Fatal("expected Validate to error when MG_CRYPTO_DEK is unset in non-dev; got nil")
+	}
+	if !strings.Contains(err.Error(), "MG_CRYPTO_DEK required in non-dev environments") {
+		t.Errorf("expected error to mention MG_CRYPTO_DEK gate; got: %v", err)
+	}
+}
+
+func TestValidate_AllowsMissingCryptoDEKInDev(t *testing.T) {
+	c := minimalNonDevConfig()
+	c.Env = "dev"
+	c.AdminUserID = ""
+	c.ClerkSecretKey = ""
+	c.ClerkWebhookSecret = ""
+	c.InternalProvisionToken = ""
+	c.JWTPrivateKeyPEM = ""
+	c.CryptoDEK = ""
+
+	if err := c.Validate(silentLogger()); err != nil {
+		t.Fatalf("dev-mode Validate must not refuse on missing crypto DEK; got: %v", err)
+	}
+}
+
 func minimalNonDevConfig() *Config {
 	return &Config{
 		FrontendURL:            "https://dashboard.example.com",
@@ -56,6 +84,7 @@ func minimalNonDevConfig() *Config {
 		ClerkWebhookSecret:     "whsec_clerk",
 		InternalProvisionToken: "internal-token",
 		JWTPrivateKeyPEM:       "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
+		CryptoDEK:              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", // 32 zero bytes, base64
 	}
 }
 

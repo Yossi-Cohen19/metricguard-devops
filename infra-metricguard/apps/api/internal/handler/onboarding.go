@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
 )
@@ -46,14 +47,15 @@ var neverExpiresAt = time.Date(2099, 12, 31, 23, 59, 59, 0, time.UTC)
 
 // OnboardingHandler manages first-login provisioning.
 type OnboardingHandler struct {
-	db                  *pgxpool.Pool
-	log                 *slog.Logger
-	clerk               *integration.ClerkClient
-	founder             *integration.FounderAlerts
-	signer              *license.Signer
-	webhookSecret       string // Clerk Svix signing secret (whsec_…)
-	internalToken       string // shared secret for /orgs/self-provision
-	allowTestMode       bool   // accept "org_test_…" payloads (dev / staging only)
+	db            *pgxpool.Pool
+	log           *slog.Logger
+	clerk         *integration.ClerkClient
+	founder       *integration.FounderAlerts
+	signer        *license.Signer
+	cr            *crypto.Crypto // envelope crypto for jwt_token at rest (B-1)
+	webhookSecret string         // Clerk Svix signing secret (whsec_…)
+	internalToken string         // shared secret for /orgs/self-provision
+	allowTestMode bool           // accept "org_test_…" payloads (dev / staging only)
 }
 
 // NewOnboardingHandler creates a new OnboardingHandler.
@@ -67,7 +69,7 @@ type OnboardingHandler struct {
 func NewOnboardingHandler(
 	db *pgxpool.Pool, log *slog.Logger,
 	clerk *integration.ClerkClient, founder *integration.FounderAlerts,
-	signer *license.Signer,
+	signer *license.Signer, cr *crypto.Crypto,
 	webhookSecret, internalToken string, allowTestMode bool,
 ) *OnboardingHandler {
 	return &OnboardingHandler{
@@ -76,6 +78,7 @@ func NewOnboardingHandler(
 		clerk:         clerk,
 		founder:       founder,
 		signer:        signer,
+		cr:            cr,
 		webhookSecret: webhookSecret,
 		internalToken: internalToken,
 		allowTestMode: allowTestMode,
@@ -251,16 +254,37 @@ func (h *OnboardingHandler) provision(
 	// 2099-12-31 sentinel so the CLI's expiry check is a no-op.
 	// G4-12: scan_limit column dropped in migration 017 — middleware
 	// CheckScanLimit was retired in Sprint 29 (G1-06).
+	// B-1: seal the JWT before persisting; the plaintext jwt_token column is
+	// written empty so no plaintext credential lands at rest.
+	jwtEnc, encErr := encodeJWT(h.cr, jwt)
+	if encErr != nil {
+		h.log.Error("failed to encrypt provisioning JWT", "error", encErr, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
+		return
+	}
+
+	// B-2 / G4-5: the orgs backbone row must exist before the licenses FK
+	// (020b adds licenses.org_id -> orgs.org_id ON DELETE CASCADE).
+	if _, err := h.db.Exec(ctx,
+		`INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, orgID,
+	); err != nil {
+		h.log.Error("failed to insert orgs row", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
+		return
+	}
+
+	// B-1: store key_hash (the lookup credential). The plaintext key column is
+	// still written during the dual-read window and is dropped by migration 021.
 	insertSQL := `
-		INSERT INTO licenses (key, org_id, org_name, tier, expires_at, active,
-		                      scan_count, credits, jwt_token, jwt_expires_at)
-		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, $5, $6)
+		INSERT INTO licenses (key, key_hash, org_id, org_name, tier, expires_at, active,
+		                      scan_count, credits, jwt_token, jwt_token_enc, jwt_expires_at)
+		VALUES ($1, $2, $3, $4, 'credits', $5, true, 0, 0, '', $6, $7)
 		ON CONFLICT (org_id) DO NOTHING
 		RETURNING key
 	`
 	var insertedKey string
 	err = h.db.QueryRow(ctx, insertSQL,
-		licenseKey, orgID, orgName, neverExpiresAt, jwt, jwtExp,
+		licenseKey, license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtExp,
 	).Scan(&insertedKey)
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -331,4 +355,3 @@ func generateLicenseKey(prefix string) (string, error) {
 	}
 	return prefix + hex.EncodeToString(b), nil
 }
-

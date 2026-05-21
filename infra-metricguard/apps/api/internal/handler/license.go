@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
 	"github.com/metricguard/api/internal/model"
@@ -24,11 +25,12 @@ type LicenseHandler struct {
 	log    *slog.Logger
 	signer *license.Signer
 	clerk  *integration.ClerkClient
+	cr     *crypto.Crypto // envelope crypto for jwt_token at rest (B-1)
 }
 
 // NewLicenseHandler creates a new LicenseHandler.
-func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signer, clerk *integration.ClerkClient) *LicenseHandler {
-	return &LicenseHandler{db: db, log: log, signer: signer, clerk: clerk}
+func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signer, clerk *integration.ClerkClient, cr *crypto.Crypto) *LicenseHandler {
+	return &LicenseHandler{db: db, log: log, signer: signer, clerk: clerk, cr: cr}
 }
 
 // Validate checks a license key against the database.
@@ -54,17 +56,18 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	var license model.License
+	var lic model.License
 	var legacyKey bool
+	// B-1: look up by SHA-256(key); the raw key column is no longer read.
 	err := h.db.QueryRow(ctx,
-		`SELECT id, key, org_id, tier, expires_at, active, created_at, legacy_key
+		`SELECT id, org_id, tier, expires_at, active, created_at, legacy_key
 		 FROM licenses
-		 WHERE key = $1`,
-		req.LicenseKey,
+		 WHERE key_hash = $1`,
+		license.HashKey(req.LicenseKey),
 	).Scan(
-		&license.ID, &license.Key, &license.OrgID,
-		&license.Tier, &license.ExpiresAt, &license.Active,
-		&license.CreatedAt, &legacyKey,
+		&lic.ID, &lic.OrgID,
+		&lic.Tier, &lic.ExpiresAt, &lic.Active,
+		&lic.CreatedAt, &legacyKey,
 	)
 
 	if err != nil {
@@ -80,7 +83,7 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at dashboard.metricguard.io/settings (90-day grace period).")
 	}
 
-	if !license.Active {
+	if !lic.Active {
 		writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 			Valid:   false,
 			Message: "license is deactivated",
@@ -88,7 +91,7 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if time.Now().After(license.ExpiresAt) {
+	if time.Now().After(lic.ExpiresAt) {
 		writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 			Valid:   false,
 			Message: "license has expired",
@@ -98,8 +101,8 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 		Valid: true,
-		Tier:  license.Tier,
-		OrgID: license.OrgID,
+		Tier:  lic.Tier,
+		OrgID: lic.OrgID,
 	})
 }
 
@@ -120,15 +123,15 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		tier            string
-		createdAt       time.Time
-		expiresAt       time.Time
-		jwtExpiresAt    *time.Time
-		paymentStatus   string
-		credits         int
-		reserved        int
-		scanCount       int
-		legacyKey       bool
+		tier          string
+		createdAt     time.Time
+		expiresAt     time.Time
+		jwtExpiresAt  *time.Time
+		paymentStatus string
+		credits       int
+		reserved      int
+		scanCount     int
+		legacyKey     bool
 	)
 	err := h.db.QueryRow(ctx,
 		`SELECT tier, created_at, expires_at, jwt_expires_at, payment_status,
@@ -156,15 +159,15 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := map[string]any{
-		"tier":              tier,
-		"purchased_at":      createdAt,
-		"expires_at":        displayExpires,
-		"license_expires":   expiresAt,
-		"payment_status":    paymentStatus,
-		"credits":           credits,
-		"reserved":          reserved,
-		"scan_count":        scanCount,
-		"legacy_key":        legacyKey,
+		"tier":            tier,
+		"purchased_at":    createdAt,
+		"expires_at":      displayExpires,
+		"license_expires": expiresAt,
+		"payment_status":  paymentStatus,
+		"credits":         credits,
+		"reserved":        reserved,
+		"scan_count":      scanCount,
+		"legacy_key":      legacyKey,
 	}
 	if jwtExpiresAt != nil {
 		resp["jwt_expires_at"] = jwtExpiresAt
@@ -194,8 +197,8 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	)
 	err := h.db.QueryRow(ctx,
 		`SELECT org_id, tier, active, expires_at, legacy_key
-		 FROM licenses WHERE key = $1`,
-		req.LicenseKey,
+		 FROM licenses WHERE key_hash = $1`,
+		license.HashKey(req.LicenseKey),
 	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "license key not found"})
@@ -227,9 +230,17 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// B-1: store the JWT envelope-encrypted; blank the legacy plaintext column
+	// so no new plaintext JWT lands at rest.
+	jwtEnc, encErr := encodeJWT(h.cr, jwt)
+	if encErr != nil {
+		h.log.Error("license refresh: encrypt jwt", "error", encErr, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
+		return
+	}
 	_, _ = h.db.Exec(ctx,
-		`UPDATE licenses SET jwt_token = $1, jwt_expires_at = $2 WHERE org_id = $3`,
-		jwt, jwtExp, orgID,
+		`UPDATE licenses SET jwt_token = '', jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
+		jwtEnc, jwtExp, orgID,
 	)
 
 	if legacyKey {
@@ -276,18 +287,21 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		oldKey        string
-		oldJWT        string
+		oldJWTPlain   string
+		oldJWTEnc     []byte
 		tier          string
 		lastRotatedAt *time.Time
 	)
+	// B-1: the raw key is no longer read. Dual-read the JWT (encrypted column
+	// preferred, legacy plaintext fallback) so its JTI can be revoked.
 	if err := h.db.QueryRow(ctx,
-		`SELECT key, COALESCE(jwt_token, ''), tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
+		`SELECT COALESCE(jwt_token, ''), jwt_token_enc, tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
 		orgID,
-	).Scan(&oldKey, &oldJWT, &tier, &lastRotatedAt); err != nil {
+	).Scan(&oldJWTPlain, &oldJWTEnc, &tier, &lastRotatedAt); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
 	}
+	oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
 
 	// G1-11: enforce the 24h cool-down. An attacker who briefly read
 	// the current key cannot weaponise the rotation endpoint to lock
@@ -351,19 +365,31 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// B-1: seal the new JWT; blank the legacy plaintext jwt_token.
+	jwtEnc, encErr := encodeJWT(h.cr, jwt)
+	if encErr != nil {
+		h.log.Error("regenerate: encrypt jwt", "error", encErr, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
 	// Atomic swap: in a single UPDATE the old key value disappears (LicenseAuth
 	// will return 401 for it) and the new key + JWT take effect.
+	// B-1: write key_hash (the lookup credential); the plaintext key column is
+	// still set during the dual-read window and is dropped by migration 021.
 	// G1-11: `last_rotated_at` advances on every rotation; the
 	// cool-down gate above reads it for the next attempt.
 	if _, err := tx.Exec(ctx, `
 		UPDATE licenses
 		SET key             = $1,
-		    jwt_token       = $2,
-		    jwt_expires_at  = $3,
+		    key_hash        = $2,
+		    jwt_token       = '',
+		    jwt_token_enc   = $3,
+		    jwt_expires_at  = $4,
 		    legacy_key      = false,
 		    last_rotated_at = NOW()
-		WHERE org_id = $4 AND active = true
-	`, newKey, jwt, jwtExp, orgID); err != nil {
+		WHERE org_id = $5 AND active = true
+	`, newKey, license.HashKey(newKey), jwtEnc, jwtExp, orgID); err != nil {
 		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
@@ -383,9 +409,10 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// B-1: the old raw key is no longer read from the DB, so only the new
+	// key's prefix is logged (the old credential is identified by org_id).
 	h.log.Info("license regenerated",
 		"org_id", orgID,
-		"old_key_prefix", safePrefix(oldKey),
 		"new_key_prefix", safePrefix(newKey),
 		"actor_ip", r.RemoteAddr,
 	)
@@ -455,10 +482,10 @@ func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"revoked":    out,
-		"count":      len(out),
-		"newest":     newest,
-		"truncated":  len(out) >= maxPerCall,
+		"revoked":   out,
+		"count":     len(out),
+		"newest":    newest,
+		"truncated": len(out) >= maxPerCall,
 	})
 }
 

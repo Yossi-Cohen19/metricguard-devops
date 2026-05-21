@@ -118,19 +118,29 @@ func main() {
 		}
 	}
 
+	// Envelope crypto for recoverable secrets at rest (B-1): license JWTs and
+	// per-tenant integration secrets. Non-dev requires MG_CRYPTO_DEK (enforced
+	// in config.Validate); dev falls back to an ephemeral key (warned) so local
+	// runs work, mirroring the JWT signer. Fails closed on a malformed key.
+	cryptoEngine, err := buildCrypto(cfg, log)
+	if err != nil {
+		log.Error("failed to initialise secrets crypto", "error", err)
+		os.Exit(1)
+	}
+
 	// Handlers
 	healthH := handler.NewHealthHandler(pool)
-	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient)
-	sarifH := handler.NewSARIFHandler(pool, log, notifier)
-	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer)
+	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient, cryptoEngine)
+	sarifH := handler.NewSARIFHandler(pool, log, notifier, cryptoEngine)
+	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer, cryptoEngine)
 	creditsH := handler.NewCreditsHandler(pool, log)
 	couponsH := handler.NewCouponsHandler(pool, log)
 	findingsH := handler.NewFindingsHandler(pool, log, jiraClient)
 	onboardingH := handler.NewOnboardingHandler(
-		pool, log, clerkClient, founderAlerts, signer,
+		pool, log, clerkClient, founderAlerts, signer, cryptoEngine,
 		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
 	)
-	integrationsH := handler.NewIntegrationsHandler(pool, log)
+	integrationsH := handler.NewIntegrationsHandler(pool, log, cryptoEngine)
 	baselineH := handler.NewBaselineHandler(pool, log)
 	policyH := handler.NewPolicyHandler(pool, log)
 	adminH := handler.NewAdminHandler(pool, log)
@@ -316,6 +326,12 @@ func main() {
 		}
 	}()
 
+	// B-1: one-shot backfill of legacy plaintext secrets into the encrypted
+	// columns (idempotent — only touches rows not yet enveloped). Runs in the
+	// background so a large table doesn't delay request serving. Migrations
+	// 019/020 are applied by the `--migrate` job before this image rolls out.
+	go backfillEncryptedSecrets(context.Background(), pool, cryptoEngine, log)
+
 	// Background: expire stale scan reservations every 15 minutes
 	go func() {
 		ticker := time.NewTicker(15 * time.Minute)
@@ -344,12 +360,17 @@ func main() {
 			return
 		}
 		sweepSarifRetention(context.Background(), pool, log)
+		pruneRevokedJWTs(context.Background(), pool, log)
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
 			select {
 			case <-ticker.C:
 				sweepSarifRetention(context.Background(), pool, log)
+				// B-2 / G4 Issue 10: a revoked JTI is dead once its JWT's
+				// 30-day exp passes; prune past a 31-day window so the table
+				// and the published list stay bounded.
+				pruneRevokedJWTs(context.Background(), pool, log)
 			case <-done:
 				return
 			}

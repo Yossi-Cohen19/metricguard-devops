@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/model"
 	"github.com/metricguard/api/internal/parser"
@@ -90,14 +91,16 @@ type SARIFHandler struct {
 	log      *slog.Logger
 	notifier *integration.Notifier
 	parser   *parser.SARIFParser
+	cr       *crypto.Crypto // envelope crypto for reading per-tenant integration secrets (B-1)
 }
 
 // NewSARIFHandler creates a new SARIFHandler.
-func NewSARIFHandler(db *pgxpool.Pool, log *slog.Logger, notifier *integration.Notifier) *SARIFHandler {
+func NewSARIFHandler(db *pgxpool.Pool, log *slog.Logger, notifier *integration.Notifier, cr *crypto.Crypto) *SARIFHandler {
 	return &SARIFHandler{
 		db:       db,
 		log:      log,
 		notifier: notifier,
+		cr:       cr,
 		parser:   parser.NewSARIFParser(db, log),
 	}
 }
@@ -241,8 +244,8 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// Per-tenant integration config — quiet by default. The founder's global
 	// SLACK_WEBHOOK_URL / JIRA_* env-vars are reserved for ops alerts
 	// (signups, upgrades) and are NOT used for customer scan output.
-	slackCfg := GetSlackConfig(h.db, ctx, orgID)
-	jiraCfg := GetJiraConfig(h.db, ctx, orgID)
+	slackCfg := GetSlackConfig(h.db, ctx, orgID, h.cr)
+	jiraCfg := GetJiraConfig(h.db, ctx, orgID, h.cr)
 
 	// Auto-create Jira tickets for findings at-or-above the org's configured
 	// minimum severity (default: critical-only). Per-tenant Jira credentials

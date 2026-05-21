@@ -56,12 +56,12 @@ type adminMetrics struct {
 	TotalCreditsPurchased int     `json:"total_credits_purchased"`
 
 	// Scan engagement.
-	Scans7d          int `json:"scans_7d"`
-	Scans30d         int `json:"scans_30d"`
-	ActiveOrgs30d    int `json:"active_orgs_30d"`
-	TotalFindings    int `json:"total_findings"`
-	OpenFindings    int `json:"open_findings"`
-	CriticalOpen     int `json:"critical_open"`
+	Scans7d       int `json:"scans_7d"`
+	Scans30d      int `json:"scans_30d"`
+	ActiveOrgs30d int `json:"active_orgs_30d"`
+	TotalFindings int `json:"total_findings"`
+	OpenFindings  int `json:"open_findings"`
+	CriticalOpen  int `json:"critical_open"`
 
 	// Coupons.
 	TotalCouponRedemptions  int             `json:"total_coupon_redemptions"`
@@ -81,13 +81,13 @@ type topOrg struct {
 }
 
 type couponSummary struct {
-	Code            string    `json:"code"`
-	CreditsPerUse   int       `json:"credits_per_use"`
-	Redeemed        int       `json:"redeemed"`
-	Active          bool      `json:"active"`
-	ExpiresAt       time.Time `json:"expires_at"`
-	Expired         bool      `json:"expired"`
-	CreditsGranted  int       `json:"credits_granted"`
+	Code           string    `json:"code"`
+	CreditsPerUse  int       `json:"credits_per_use"`
+	Redeemed       int       `json:"redeemed"`
+	Active         bool      `json:"active"`
+	ExpiresAt      time.Time `json:"expires_at"`
+	Expired        bool      `json:"expired"`
+	CreditsGranted int       `json:"credits_granted"`
 }
 
 // MRRPerEnterpriseSeat is the headline MRR contribution of a single
@@ -392,9 +392,9 @@ func (h *AdminHandler) StripeDrift(w http.ResponseWriter, r *http.Request) {
 	stripeActive, ok := stripeActiveSubscriptionCount(ctx, h.log)
 
 	out := map[string]any{
-		"db_active_enterprise":     dbActive,
+		"db_active_enterprise":        dbActive,
 		"stripe_active_subscriptions": stripeActive, // -1 when Stripe unreachable
-		"stripe_reachable":         ok,
+		"stripe_reachable":            ok,
 	}
 	if ok {
 		out["drift"] = stripeActive - dbActive
@@ -418,28 +418,31 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var lic struct {
-		OrgID       string     `json:"org_id"`
-		OrgName     string     `json:"org_name"`
-		Tier        string     `json:"tier"`
-		Key         string     `json:"key_masked"`
-		Credits     int        `json:"credits"`
-		Reserved    int        `json:"reserved_credits"`
-		Active      bool       `json:"active"`
-		LegacyKey   bool       `json:"legacy_key"`
-		PaymentStatus string   `json:"payment_status"`
-		ScanCount   int        `json:"scan_count"`
-		ExpiresAt   time.Time  `json:"expires_at"`
-		CreatedAt   time.Time  `json:"created_at"`
-		JWTExpires  *time.Time `json:"jwt_expires_at,omitempty"`
+		OrgID         string     `json:"org_id"`
+		OrgName       string     `json:"org_name"`
+		Tier          string     `json:"tier"`
+		Key           string     `json:"key_masked"`
+		Credits       int        `json:"credits"`
+		Reserved      int        `json:"reserved_credits"`
+		Active        bool       `json:"active"`
+		LegacyKey     bool       `json:"legacy_key"`
+		PaymentStatus string     `json:"payment_status"`
+		ScanCount     int        `json:"scan_count"`
+		ExpiresAt     time.Time  `json:"expires_at"`
+		CreatedAt     time.Time  `json:"created_at"`
+		JWTExpires    *time.Time `json:"jwt_expires_at,omitempty"`
 	}
-	var rawKey string
+	// B-1: the raw license key is no longer stored in plaintext (only its
+	// SHA-256 hash), so the admin detail view cannot render a masked key from
+	// the DB. The full key lives in Clerk public_metadata; admin shows only a
+	// non-secret placeholder.
 	err := h.db.QueryRow(ctx, `
-		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier, key,
+		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier,
 		       credits, reserved_credits, active, legacy_key, payment_status,
 		       scan_count, expires_at, created_at, jwt_expires_at
 		FROM licenses WHERE org_id = $1 AND active = true
 	`, orgID).Scan(
-		&lic.OrgID, &lic.OrgName, &lic.Tier, &rawKey,
+		&lic.OrgID, &lic.OrgName, &lic.Tier,
 		&lic.Credits, &lic.Reserved, &lic.Active, &lic.LegacyKey, &lic.PaymentStatus,
 		&lic.ScanCount, &lic.ExpiresAt, &lic.CreatedAt, &lic.JWTExpires,
 	)
@@ -452,12 +455,7 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
-	// Mask the key — keep first 12 chars + last 4
-	if len(rawKey) > 16 {
-		lic.Key = rawKey[:12] + "…" + rawKey[len(rawKey)-4:]
-	} else {
-		lic.Key = "***"
-	}
+	lic.Key = "•••• (stored hashed — full key in Clerk)"
 
 	// Recent scans (last 20)
 	type scanRow struct {
@@ -499,10 +497,10 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 
 	// Credit purchases
 	type purchase struct {
-		Credits      int       `json:"credits"`
-		AmountUSD    float64   `json:"amount_usd"`
-		StripeSession string   `json:"stripe_checkout_session"`
-		CreatedAt    time.Time `json:"created_at"`
+		Credits       int       `json:"credits"`
+		AmountUSD     float64   `json:"amount_usd"`
+		StripeSession string    `json:"stripe_checkout_session"`
+		CreatedAt     time.Time `json:"created_at"`
 	}
 	var purchases []purchase
 	if rows, qerr := h.db.Query(ctx, `

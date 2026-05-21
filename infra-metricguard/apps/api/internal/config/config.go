@@ -47,9 +47,9 @@ type Config struct {
 	SlackWebhook string
 
 	// Clerk
-	ClerkSecretKey      string
-	ClerkWebhookSecret  string // Svix signing secret for /orgs/provision (whsec_…)
-	ClerkTestModeAllow  bool   // accept test-mode payloads (test orgs / dev only)
+	ClerkSecretKey     string
+	ClerkWebhookSecret string // Svix signing secret for /orgs/provision (whsec_…)
+	ClerkTestModeAllow bool   // accept test-mode payloads (test orgs / dev only)
 
 	// Internal shared secret used by the frontend Next.js proxy to call
 	// /orgs/self-provision. Server-to-server only — never reaches the
@@ -65,10 +65,19 @@ type Config struct {
 	// ephemeral dev keypair at startup and logs the matching public key.
 	JWTPrivateKeyPEM string
 
+	// Envelope crypto for recoverable secrets at rest (B-1): license JWTs and
+	// per-tenant integration secrets. CryptoDEK is a base64-encoded 32-byte
+	// AES-256 data key, ESO-synced from AWS Secrets Manager (itself
+	// KMS-encrypted at rest). CryptoDEKID stamps each envelope so a future key
+	// rotation can keep older keys loaded to decrypt historical rows. Mandatory
+	// in non-dev; dev falls back to an ephemeral key.
+	CryptoDEK   string
+	CryptoDEKID string
+
 	// App
-	FrontendURL          string
-	AdminUserID          string
-	FounderSlackWebhook  string
+	FrontendURL         string
+	AdminUserID         string
+	FounderSlackWebhook string
 }
 
 // Load reads configuration from environment variables.
@@ -95,10 +104,10 @@ func Load() (*Config, error) {
 		StripeCreditPrice25: os.Getenv("STRIPE_CREDIT_PRICE_25"),
 		StripeCreditPrice50: os.Getenv("STRIPE_CREDIT_PRICE_50"),
 
-		JiraBaseURL: os.Getenv("JIRA_BASE_URL"),
-		JiraEmail:   os.Getenv("JIRA_EMAIL"),
-		JiraToken:   os.Getenv("JIRA_API_TOKEN"),
-		JiraProject: envOrDefault("JIRA_PROJECT_KEY", "MG"),
+		JiraBaseURL:  os.Getenv("JIRA_BASE_URL"),
+		JiraEmail:    os.Getenv("JIRA_EMAIL"),
+		JiraToken:    os.Getenv("JIRA_API_TOKEN"),
+		JiraProject:  envOrDefault("JIRA_PROJECT_KEY", "MG"),
 		SlackWebhook: os.Getenv("SLACK_WEBHOOK_URL"),
 
 		ClerkSecretKey:         os.Getenv("CLERK_SECRET_KEY"),
@@ -109,7 +118,10 @@ func Load() (*Config, error) {
 
 		JWTPrivateKeyPEM: os.Getenv("MG_JWT_PRIVATE_KEY_PEM"),
 
-		FrontendURL: envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
+		CryptoDEK:   os.Getenv("MG_CRYPTO_DEK"),
+		CryptoDEKID: envOrDefault("MG_CRYPTO_DEK_ID", "v1"),
+
+		FrontendURL:         envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
 		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
 		FounderSlackWebhook: os.Getenv("FOUNDER_SLACK_WEBHOOK_URL"),
 	}
@@ -229,6 +241,16 @@ func (c *Config) Validate(log *slog.Logger) error {
 		if c.JWTPrivateKeyPEM == "" {
 			errs = append(errs, "MG_JWT_PRIVATE_KEY_PEM required in non-dev environments — refusing to start with an ephemeral dev keypair that the shipped CLI binary cannot verify")
 		}
+	}
+	// B-1: the envelope data key is mandatory outside dev. Without it the
+	// server cannot encrypt license JWTs / integration secrets at rest, and we
+	// refuse to start rather than silently fall back to plaintext.
+	if c.Env != "dev" {
+		if c.CryptoDEK == "" {
+			errs = append(errs, "MG_CRYPTO_DEK required in non-dev environments — refusing to start without the data key needed to encrypt license JWTs and integration secrets at rest")
+		}
+	} else if c.CryptoDEK == "" {
+		log.Warn("MG_CRYPTO_DEK not configured — secrets-at-rest crypto will use an ephemeral key (dev mode only; encrypted rows will not survive a restart)")
 	}
 	if c.FounderSlackWebhook == "" {
 		log.Warn("FOUNDER_SLACK_WEBHOOK_URL not configured — founder alerts on signup/upgrade disabled")

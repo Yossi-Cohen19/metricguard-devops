@@ -18,6 +18,7 @@ import (
 	stripewebhook "github.com/stripe/stripe-go/v82/webhook"
 
 	"github.com/metricguard/api/internal/config"
+	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
 )
@@ -45,6 +46,7 @@ type BillingHandler struct {
 	clerk   *integration.ClerkClient
 	founder *integration.FounderAlerts
 	signer  *license.Signer
+	cr      *crypto.Crypto // envelope crypto for jwt_token at rest (B-1)
 }
 
 // NewBillingHandler creates a new BillingHandler.
@@ -54,8 +56,8 @@ type BillingHandler struct {
 // silently overriding the global if a test constructed two handlers
 // with different configs. The package-global mutation is gone from
 // here.
-func NewBillingHandler(cfg *config.Config, db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts, signer *license.Signer) *BillingHandler {
-	return &BillingHandler{cfg: cfg, db: db, log: log, clerk: clerk, founder: founder, signer: signer}
+func NewBillingHandler(cfg *config.Config, db *pgxpool.Pool, log *slog.Logger, clerk *integration.ClerkClient, founder *integration.FounderAlerts, signer *license.Signer, cr *crypto.Crypto) *BillingHandler {
+	return &BillingHandler{cfg: cfg, db: db, log: log, clerk: clerk, founder: founder, signer: signer, cr: cr}
 }
 
 // CreateCheckout creates a Stripe Checkout session for PRO upgrade.
@@ -470,14 +472,19 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 	}
 	defer tx.Rollback(ctx)
 
+	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
+	jwtEnc, err := encodeJWT(h.cr, jwt)
+	if err != nil {
+		return fmt.Errorf("encrypt enterprise JWT: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'enterprise', stripe_customer_id = $1, key = $3,
-		     jwt_token = $4, jwt_expires_at = $5, legacy_key = false,
+		 SET tier = 'enterprise', stripe_customer_id = $1, key = $3, key_hash = $4,
+		     jwt_token = '', jwt_token_enc = $5, jwt_expires_at = $6, legacy_key = false,
 		     grace_until = NULL,
 		     payment_status = 'active', past_due_since = NULL
 		 WHERE org_id = $2`,
-		customerID, orgID, entKey, jwt, jwtExp,
+		customerID, orgID, entKey, license.HashKey(entKey), jwtEnc, jwtExp,
 	); err != nil {
 		return fmt.Errorf("update license tier in DB: %w", err)
 	}
@@ -790,7 +797,7 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) error {
 		if _, err := h.db.Exec(ctx,
 			`UPDATE licenses
 			 SET grace_until = $2,
-			     payment_status = 'cancelled'
+			     payment_status = 'canceled'
 			 WHERE org_id = $1`,
 			orgID, graceUntil,
 		); err != nil {
@@ -839,11 +846,13 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 	// G4-14: revoke the old enterprise JWT's JTI before swap so the
 	// downgraded customer's cached enterprise token can't keep working
 	// for the remainder of its 30-day exp (or grace window).
-	var oldJWT string
+	var oldJWTPlain string
+	var oldJWTEnc []byte
 	if err := tx.QueryRow(ctx,
-		`SELECT COALESCE(jwt_token, '') FROM licenses WHERE org_id = $1`,
+		`SELECT COALESCE(jwt_token, ''), jwt_token_enc FROM licenses WHERE org_id = $1`,
 		orgID,
-	).Scan(&oldJWT); err == nil {
+	).Scan(&oldJWTPlain, &oldJWTEnc); err == nil {
+		oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
 		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO revoked_jwts (jti, org_id, reason)
@@ -856,13 +865,18 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 		}
 	}
 
+	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
+	jwtEnc, err := encodeJWT(h.cr, jwt)
+	if err != nil {
+		return fmt.Errorf("encrypt credits JWT on downgrade: %w", err)
+	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'credits', credits = 0, key = $2,
-		     jwt_token = $3, jwt_expires_at = $4, legacy_key = false,
+		 SET tier = 'credits', credits = 0, key = $2, key_hash = $5,
+		     jwt_token = '', jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
 		     grace_until = NULL
 		 WHERE org_id = $1`,
-		orgID, basicKey, jwt, jwtExp,
+		orgID, basicKey, jwtEnc, jwtExp, license.HashKey(basicKey),
 	); err != nil {
 		return fmt.Errorf("downgrade license tier in DB: %w", err)
 	}
