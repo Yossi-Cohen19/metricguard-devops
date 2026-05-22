@@ -93,6 +93,29 @@ func TestMaskingHandler_MasksStripeObjectIDs(t *testing.T) {
 	}
 }
 
+// TestMaskingHandler_MasksWhsecWithBase64Specials covers R2 P1-C / E2:
+// realistic Svix/Clerk signing secrets are base64 and contain `/`, `+`,
+// `=`. The prior `whsec_[a-zA-Z0-9]+` charset stopped the match at the
+// first such char, so the tail of the secret (everything after the first
+// `/` or `+`) survived in cleartext. The widened `whsec_[a-zA-Z0-9/+=]+`
+// charset must consume the whole secret.
+func TestMaskingHandler_MasksWhsecWithBase64Specials(t *testing.T) {
+	// Tail fragment that lives AFTER the first `/` — it must not survive.
+	tail := "TailAfterSlash+Plus=Equals"
+	secret := "whsec_MfKQ9r8a/" + tail
+	var buf bytes.Buffer
+	inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	logger := slog.New(NewMaskingHandler(inner))
+	logger.Info("svix signing secret: " + secret)
+	out := buf.String()
+	if strings.Contains(out, tail) {
+		t.Errorf("whsec base64 tail leaked past the first '/': %s", out)
+	}
+	if !strings.Contains(out, "***") {
+		t.Errorf("expected masking sentinel \"***\" in output, got: %s", out)
+	}
+}
+
 // TestMaskingHandler_PreservesNonSensitiveText guards against regex
 // over-broadening — the prefix patterns must not eat innocuous tokens
 // that happen to start with the same letters.

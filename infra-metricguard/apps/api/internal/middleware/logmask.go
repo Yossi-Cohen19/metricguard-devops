@@ -19,7 +19,7 @@ var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
 	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                          // Stripe customer IDs
 	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),               // Stripe secret keys
-	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),                        // Stripe webhook secrets
+	regexp.MustCompile(`whsec_[a-zA-Z0-9/+=]+`),                     // Svix/Stripe webhook secrets (base64 incl. /+=)
 	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                          // Stripe subscription IDs
 	// G2-Issue-14: Stripe object IDs that linkage-key into a customer's
 	// payment graph. Not PCI-DSS-blocking on their own (Stripe IDs
