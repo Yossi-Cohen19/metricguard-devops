@@ -229,3 +229,130 @@ func TestWebhook_HandlerError_RollsBackClaim(t *testing.T) {
 		t.Fatalf("payment_status = %q after rollback, want active (write must revert with the claim)", status)
 	}
 }
+
+// subscriptionUpdatedActiveEvent returns a signed-payload-ready
+// customer.subscription.updated envelope with status=active and
+// cancel_at_period_end=false (the un-cancel / re-subscribe path).
+func subscriptionUpdatedActiveEvent(eventID, orgID string) []byte {
+	return []byte(fmt.Sprintf(`{
+		"id": %q,
+		"type": "customer.subscription.updated",
+		"data": {"object": {
+			"id": "sub_test",
+			"status": "active",
+			"cancel_at_period_end": false,
+			"customer": "cus_test",
+			"metadata": {"org_id": %q}
+		}}
+	}`, eventID, orgID))
+}
+
+// checkoutCompletedSubEvent returns a signed-payload-ready
+// checkout.session.completed envelope for a (non-credits) subscription
+// upgrade — routes to handleSubscriptionUpgrade.
+func checkoutCompletedSubEvent(eventID, orgID string) []byte {
+	return []byte(fmt.Sprintf(`{
+		"id": %q,
+		"type": "checkout.session.completed",
+		"data": {"object": {
+			"id": "cs_test",
+			"customer": "cus_test",
+			"metadata": {"org_id": %q}
+		}}
+	}`, eventID, orgID))
+}
+
+// seedEnterpriseGraceOrg seeds an enterprise row already mid-cancellation:
+// payment_status='canceled' with a LAPSED grace_until (so the demotion danger
+// is concrete — SweepExpiredGrace would demote it if the re-subscribe handler
+// fails to clear the grace fields).
+func seedEnterpriseGraceOrg(t *testing.T, h *BillingHandler, org string) {
+	t.Helper()
+	ctx := context.Background()
+	_, _ = h.db.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	_, _ = h.db.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
+	if _, err := h.db.Exec(ctx,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until)
+		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 hour')`,
+		"k_"+org, org,
+	); err != nil {
+		t.Fatalf("seed enterprise+grace %s: %v", org, err)
+	}
+	t.Cleanup(func() {
+		_, _ = h.db.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+		_, _ = h.db.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+}
+
+// assertActiveNoGraceNotDemoted asserts the row is back to active with grace
+// cleared, then runs SweepExpiredGrace and asserts it is NOT demoted.
+func assertActiveNoGraceNotDemoted(t *testing.T, h *BillingHandler, org string) {
+	t.Helper()
+	ctx := context.Background()
+	var status, tier string
+	var grUntil *time.Time
+	if err := h.db.QueryRow(ctx,
+		`SELECT payment_status, tier, grace_until FROM licenses WHERE org_id = $1`, org,
+	).Scan(&status, &tier, &grUntil); err != nil {
+		t.Fatalf("read license: %v", err)
+	}
+	if status != "active" {
+		t.Fatalf("payment_status = %q after re-subscribe, want active", status)
+	}
+	if grUntil != nil {
+		t.Fatalf("grace_until = %v after re-subscribe, want NULL", grUntil)
+	}
+	if tier != "enterprise" {
+		t.Fatalf("tier = %q after re-subscribe, want enterprise", tier)
+	}
+	// The sweeper must now leave the renewed org alone.
+	h.SweepExpiredGrace(ctx)
+	if err := h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1`, org).Scan(&tier); err != nil {
+		t.Fatalf("read tier post-sweep: %v", err)
+	}
+	if tier != "enterprise" {
+		t.Fatalf("tier = %q after sweep, want enterprise (renewed org must NOT be demoted)", tier)
+	}
+}
+
+// TestWebhook_ResubscribeViaUpdate_ClearsGraceAndSurvivesSweep is the Gate-B
+// regression: an enterprise org mid-grace that re-subscribes via an active
+// subscription.updated must have its canceled/grace state cleared, and the
+// grace sweeper must not subsequently demote it.
+func TestWebhook_ResubscribeViaUpdate_ClearsGraceAndSurvivesSweep(t *testing.T) {
+	h, done := newBillingTestHandler(t)
+	defer done()
+	ctx := context.Background()
+
+	const org = "org_resub_update"
+	const evt = "evt_test_resub_upd"
+	seedEnterpriseGraceOrg(t, h, org)
+	t.Cleanup(func() { _, _ = h.db.Exec(ctx, `DELETE FROM processed_stripe_events WHERE event_id = $1`, evt) })
+
+	rec := postSignedWebhook(h, subscriptionUpdatedActiveEvent(evt, org))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("subscription.updated: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	assertActiveNoGraceNotDemoted(t, h, org)
+}
+
+// TestWebhook_ResubscribeViaCheckout_ClearsGraceAndSurvivesSweep covers the
+// other re-subscribe entry point: a fresh checkout.session.completed for an
+// org still on the enterprise row mid-grace must clear the cancellation
+// (handleSubscriptionUpgrade renewal path) rather than no-op as a duplicate.
+func TestWebhook_ResubscribeViaCheckout_ClearsGraceAndSurvivesSweep(t *testing.T) {
+	h, done := newBillingTestHandler(t)
+	defer done()
+	ctx := context.Background()
+
+	const org = "org_resub_checkout"
+	const evt = "evt_test_resub_co"
+	seedEnterpriseGraceOrg(t, h, org)
+	t.Cleanup(func() { _, _ = h.db.Exec(ctx, `DELETE FROM processed_stripe_events WHERE event_id = $1`, evt) })
+
+	rec := postSignedWebhook(h, checkoutCompletedSubEvent(evt, org))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("checkout.session.completed: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	assertActiveNoGraceNotDemoted(t, h, org)
+}

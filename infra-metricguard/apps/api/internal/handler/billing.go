@@ -452,8 +452,34 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	// Per-event-type idempotency belt: the processed_stripe_events
 	// guard at Webhook entry is the suspenders, but if a retry slips
 	// through we still skip the duplicate write.
-	var currentTier string
-	if err := tx.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "enterprise" {
+	//
+	// Gate-B (re-subscribe during grace): an already-enterprise row that is
+	// mid-cancellation (payment_status='canceled' or grace_until set) is NOT
+	// a duplicate — it is a RENEWAL. Treating it as a no-op would leave the
+	// canceled/grace fields in place, and SweepExpiredGrace would later demote
+	// a customer whose subscription is active again. Clear the cancellation
+	// (keep the existing valid key/JWT — grace never rotated it) instead of
+	// re-running the full key rotation.
+	var currentTier, paymentStatus string
+	var graceUntil *time.Time
+	if err := tx.QueryRow(ctx,
+		`SELECT tier, payment_status, grace_until FROM licenses WHERE org_id = $1 AND active = true`,
+		orgID,
+	).Scan(&currentTier, &paymentStatus, &graceUntil); err == nil && currentTier == "enterprise" {
+		if paymentStatus == "canceled" || graceUntil != nil {
+			if _, err := tx.Exec(ctx,
+				`UPDATE licenses
+				 SET payment_status = 'active', past_due_since = NULL, grace_until = NULL,
+				     stripe_customer_id = COALESCE(NULLIF($2, ''), stripe_customer_id)
+				 WHERE org_id = $1`,
+				orgID, customerID,
+			); err != nil {
+				return nil, fmt.Errorf("clear cancellation on re-subscribe: %w", err)
+			}
+			h.log.Info("enterprise org re-subscribed during grace; cleared cancellation", "org_id", orgID)
+			return nil, nil
+		}
+		// Clean active enterprise — a genuine duplicate webhook.
 		h.log.Info("org already enterprise, skipping duplicate webhook", "org_id", orgID)
 		return nil, nil
 	}
@@ -540,16 +566,11 @@ func (h *BillingHandler) handleSubscriptionCreated(ctx context.Context, tx pgx.T
 		return nil, nil
 	}
 
-	var currentTier string
-	_ = tx.QueryRow(ctx,
-		`SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID,
-	).Scan(&currentTier)
-	if currentTier == "enterprise" {
-		h.log.Info("subscription.created: org already enterprise, no-op", "org_id", orgID)
-		return nil, nil
-	}
-
-	// Promote — synthesise a CheckoutSession-like value to reuse existing logic.
+	// Delegate to handleSubscriptionUpgrade, which now distinguishes a clean
+	// active enterprise (duplicate no-op) from an enterprise row mid-grace
+	// (re-subscribe → clear cancellation) from a non-enterprise org (full
+	// upgrade). Doing the enterprise no-op here would skip the grace-clear and
+	// re-open the Gate-B re-subscribe-during-grace demotion bug.
 	cs := stripe.CheckoutSession{}
 	if customerID != "" {
 		cs.Customer = &stripe.Customer{ID: customerID}
@@ -587,26 +608,41 @@ func (h *BillingHandler) handleSubscriptionUpdated(ctx context.Context, tx pgx.T
 
 	switch sub.Status {
 	case stripe.SubscriptionStatusActive, stripe.SubscriptionStatusTrialing:
-		// Recovered from past_due — clear the flag.
+		// G2-Issue-15: if the org was demoted to credits during the
+		// past_due window, re-promote to enterprise. Skip re-promotion
+		// (but still clear a transient past_due) if the subscription is
+		// set to cancel at period end — handleSubscriptionDeleted owns the
+		// downgrade lifecycle.
+		if sub.CancelAtPeriodEnd {
+			if _, err := tx.Exec(ctx,
+				`UPDATE licenses
+				 SET payment_status = 'active', past_due_since = NULL
+				 WHERE org_id = $1 AND payment_status = 'past_due'`,
+				orgID,
+			); err != nil {
+				h.log.Error("failed to clear past_due (cancel-at-period-end)", "error", err, "org_id", orgID)
+				return nil, err
+			}
+			h.log.Info("subscription.updated: cancel_at_period_end set, leaving grace lifecycle to deletion", "org_id", orgID)
+			return nil, nil
+		}
+
+		// Active and NOT scheduled to cancel. Clear past_due AND any
+		// canceled/grace state — this is the re-subscribe / un-cancel
+		// during grace path (Gate-B). Without clearing grace_until here even
+		// when the row is already enterprise, SweepExpiredGrace would later
+		// demote a customer whose subscription is active again.
 		if _, err := tx.Exec(ctx,
 			`UPDATE licenses
-			 SET payment_status = 'active', past_due_since = NULL
-			 WHERE org_id = $1 AND payment_status = 'past_due'`,
+			 SET payment_status = 'active', past_due_since = NULL, grace_until = NULL
+			 WHERE org_id = $1
+			   AND (payment_status IN ('past_due', 'canceled') OR grace_until IS NOT NULL)`,
 			orgID,
 		); err != nil {
-			h.log.Error("failed to clear past_due on recovery", "error", err, "org_id", orgID)
+			h.log.Error("failed to clear past_due/grace on recovery", "error", err, "org_id", orgID)
 			return nil, err
 		}
 
-		// G2-Issue-15: if the org was demoted to credits during the
-		// past_due window, re-promote to enterprise. Skip if the org
-		// is already enterprise (idempotent) or if the subscription
-		// is set to cancel at period end (handleSubscriptionDeleted
-		// owns the downgrade lifecycle).
-		if sub.CancelAtPeriodEnd {
-			h.log.Info("subscription.updated: cancel_at_period_end set, skipping re-promotion", "org_id", orgID)
-			return nil, nil
-		}
 		var currentTier string
 		_ = tx.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier)
 		if currentTier != "enterprise" {
