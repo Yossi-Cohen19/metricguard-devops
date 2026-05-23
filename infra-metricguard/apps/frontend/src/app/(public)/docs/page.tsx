@@ -227,7 +227,7 @@ export default function DocsPage() {
                   badge: "Layer 2",
                   title: "DFA backward tracing",
                   body:
-                    "Twenty-two tree-sitter engines walk each candidate variable backward through its file, searching for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, or membership in a known-bounded-name set. This layer eliminates the majority of false positives. Pure local execution, no I/O, ~30 ms per file.",
+                    "Twenty-two DFA engines (twelve tree-sitter-wired at runtime; the rest native-parser or regex) walk each candidate variable backward through its file, searching for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, or membership in a known-bounded-name set. This layer eliminates the majority of false positives. Pure local execution, no I/O, ~30 ms per file.",
                 },
                 {
                   icon: Cpu,
