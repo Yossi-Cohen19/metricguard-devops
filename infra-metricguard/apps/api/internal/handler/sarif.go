@@ -86,22 +86,34 @@ func countAtOrAbove(r *parser.ParseResult, minSeverity string) int {
 }
 
 // SARIFHandler handles SARIF report ingestion from the CLI.
+//
+// INFRA-004: the highest-risk tenant-write path (report row + extracted
+// findings/teams) runs on `scoped`, the RLS-enforced pool, so the database
+// enforces tenant isolation even if an app-layer org filter is ever wrong.
+// Cross-org / reservation / scan-error / config-read operations stay on the
+// master `db` pool (they need BYPASSRLS or run with explicit org filters).
+// When the RLS app role is not configured, NewScopedDB makes `scoped` the master
+// pool unchanged, so this is inert until migration 020d + the role land.
 type SARIFHandler struct {
 	db       *pgxpool.Pool
+	scoped   DB
 	log      *slog.Logger
 	notifier *integration.Notifier
 	parser   *parser.SARIFParser
 	cr       *crypto.Crypto // envelope crypto for reading per-tenant integration secrets (B-1)
 }
 
-// NewSARIFHandler creates a new SARIFHandler.
-func NewSARIFHandler(db *pgxpool.Pool, log *slog.Logger, notifier *integration.Notifier, cr *crypto.Crypto) *SARIFHandler {
+// NewSARIFHandler creates a new SARIFHandler. `db` is the master pool (cross-org
+// + reservation paths); `scoped` is the RLS-scoped pool for tenant report/finding
+// writes (INFRA-004). Pass the same pool for both to keep prior behavior.
+func NewSARIFHandler(db *pgxpool.Pool, scoped DB, log *slog.Logger, notifier *integration.Notifier, cr *crypto.Crypto) *SARIFHandler {
 	return &SARIFHandler{
 		db:       db,
+		scoped:   scoped,
 		log:      log,
 		notifier: notifier,
 		cr:       cr,
-		parser:   parser.NewSARIFParser(db, log),
+		parser:   parser.NewSARIFParser(scoped, log),
 	}
 }
 
@@ -194,7 +206,10 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	_, err = h.db.Exec(ctx,
+	// INFRA-004: tenant report row goes through the RLS-scoped pool. `ctx` is
+	// derived from r.Context() (behind LicenseAuth) so it carries org_id for the
+	// SET LOCAL app.org_id scoping; inert when the app role is unconfigured.
+	_, err = h.scoped.Exec(ctx,
 		`INSERT INTO sarif_reports (id, org_id, repository, commit_sha, branch, tool_name, raw_report, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport, time.Now().UTC(),
@@ -233,6 +248,10 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// regardless of whether the client disconnected.
 	parseCtx, parseCancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer parseCancel()
+	// INFRA-004: the parser writes findings/teams through the RLS-scoped pool,
+	// which reads org_id from the context. parseCtx is detached from
+	// r.Context() (above) so re-inject org_id, or scoped writes fail closed.
+	parseCtx = context.WithValue(parseCtx, orgIDKey, orgID)
 
 	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
 	if parseErr != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -44,115 +45,158 @@ func buildCrypto(cfg *config.Config, log *slog.Logger) (*crypto.Crypto, error) {
 	return c, nil
 }
 
+// columnExists reports whether a column is still present in the public schema.
+// The plaintext secret columns are dropped by migration 021 once this image is
+// fully rolled out; after that the backfill must be a clean no-op rather than a
+// source of undefined-column (42703) errors on every boot. Probing
+// information_schema lets 021 and this backfill ship in either order.
+func columnExists(ctx context.Context, pool *pgxpool.Pool, table, column string) (bool, error) {
+	var exists bool
+	err := pool.QueryRow(ctx,
+		`SELECT EXISTS (
+			SELECT 1 FROM information_schema.columns
+			WHERE table_schema = 'public' AND table_name = $1 AND column_name = $2
+		)`, table, column,
+	).Scan(&exists)
+	return exists, err
+}
+
 // backfillEncryptedSecrets migrates legacy plaintext rows into the encrypted
 // columns and blanks the plaintext source, so no plaintext JWT or integration
 // secret remains at rest once it has run. Idempotent — it only touches rows
 // whose encrypted column is still NULL. Safe to run on every boot. Migrations
 // 019/020 must have been applied first (by the `--migrate` job).
 //
-// Note: the plaintext `licenses.key`, `licenses.jwt_token`, and
-// `integration_configs.config` COLUMNS are removed by the follow-up migration
-// 021 once this image is fully rolled out; until then dual-read keeps old pods
-// working. This routine eliminates the plaintext *values*; 021 drops the empty
+// Returns a joined error if any pass failed; the caller fails closed outside dev
+// (serving with half-migrated secrets surfaces empty integration configs / can
+// miss JTI revocations). Each plaintext pass is guarded by a column-existence
+// check so the routine is a no-op once migration 021 drops the plaintext
+// `licenses.key`, `licenses.jwt_token`, and `integration_configs.config`
+// columns. This routine eliminates the plaintext *values*; 021 drops the empty
 // columns.
-func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypto.Crypto, log *slog.Logger) {
+func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypto.Crypto, log *slog.Logger) error {
 	if cr == nil {
-		return
+		return nil
+	}
+
+	var errs []error
+
+	keyCol, err := columnExists(ctx, pool, "licenses", "key")
+	if err != nil {
+		errs = append(errs, fmt.Errorf("probe licenses.key: %w", err))
+	}
+	jwtCol, err := columnExists(ctx, pool, "licenses", "jwt_token")
+	if err != nil {
+		errs = append(errs, fmt.Errorf("probe licenses.jwt_token: %w", err))
+	}
+	cfgCol, err := columnExists(ctx, pool, "integration_configs", "config")
+	if err != nil {
+		errs = append(errs, fmt.Errorf("probe integration_configs.config: %w", err))
 	}
 
 	// 0) key_hash catch-up + plaintext-key removal. 019 backfilled key_hash in
 	// SQL, but a row written by a pre-019 pod during a rolling deploy has a
 	// plaintext key and no key_hash — recompute it here (digest() == HashKey),
-	// then null every plaintext key so none remains at rest.
-	if _, err := pool.Exec(ctx,
-		`UPDATE licenses SET key_hash = digest(key, 'sha256') WHERE key_hash IS NULL AND key IS NOT NULL`,
-	); err != nil {
-		log.Error("secrets backfill: key_hash catch-up", "error", err)
-	}
-	if ct, err := pool.Exec(ctx, `UPDATE licenses SET key = NULL WHERE key IS NOT NULL`); err != nil {
-		log.Error("secrets backfill: null plaintext key", "error", err)
-	} else if n := ct.RowsAffected(); n > 0 {
-		log.Info("secrets backfill: nulled plaintext keys", "rows", n)
+	// then null every plaintext key so none remains at rest. Skipped once 021
+	// has dropped the column.
+	if keyCol {
+		if _, err := pool.Exec(ctx,
+			`UPDATE licenses SET key_hash = digest(key, 'sha256') WHERE key_hash IS NULL AND key IS NOT NULL`,
+		); err != nil {
+			errs = append(errs, fmt.Errorf("key_hash catch-up: %w", err))
+		}
+		if ct, err := pool.Exec(ctx, `UPDATE licenses SET key = NULL WHERE key IS NOT NULL`); err != nil {
+			errs = append(errs, fmt.Errorf("null plaintext key: %w", err))
+		} else if n := ct.RowsAffected(); n > 0 {
+			log.Info("secrets backfill: nulled plaintext keys", "rows", n)
+		}
 	}
 
 	// 1) licenses.jwt_token -> jwt_token_enc (keyed by the unique org_id).
-	type jwtRow struct {
-		orgID string
-		jwt   string
-	}
-	var jwts []jwtRow
-	rows, err := pool.Query(ctx,
-		`SELECT org_id, jwt_token FROM licenses WHERE jwt_token <> '' AND jwt_token_enc IS NULL`)
-	if err != nil {
-		log.Error("secrets backfill: query jwt rows", "error", err)
-	} else {
-		for rows.Next() {
-			var r jwtRow
-			if err := rows.Scan(&r.orgID, &r.jwt); err != nil {
+	var jwtDone int
+	if jwtCol {
+		type jwtRow struct {
+			orgID string
+			jwt   string
+		}
+		var jwts []jwtRow
+		rows, err := pool.Query(ctx,
+			`SELECT org_id, jwt_token FROM licenses WHERE jwt_token <> '' AND jwt_token_enc IS NULL`)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("query jwt rows: %w", err))
+		} else {
+			for rows.Next() {
+				var r jwtRow
+				if err := rows.Scan(&r.orgID, &r.jwt); err != nil {
+					errs = append(errs, fmt.Errorf("scan jwt row: %w", err))
+					continue
+				}
+				jwts = append(jwts, r)
+			}
+			rows.Close()
+		}
+		for _, r := range jwts {
+			enc, err := cr.Encrypt([]byte(r.jwt), handler.LabelJWT)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("encrypt jwt (org %s): %w", r.orgID, err))
 				continue
 			}
-			jwts = append(jwts, r)
+			if _, err := pool.Exec(ctx,
+				`UPDATE licenses SET jwt_token_enc = $1, jwt_token = '' WHERE org_id = $2 AND jwt_token_enc IS NULL`,
+				enc, r.orgID,
+			); err != nil {
+				errs = append(errs, fmt.Errorf("update jwt (org %s): %w", r.orgID, err))
+				continue
+			}
+			jwtDone++
 		}
-		rows.Close()
-	}
-	var jwtDone int
-	for _, r := range jwts {
-		enc, err := cr.Encrypt([]byte(r.jwt), handler.LabelJWT)
-		if err != nil {
-			log.Error("secrets backfill: encrypt jwt", "error", err, "org_id", r.orgID)
-			continue
-		}
-		if _, err := pool.Exec(ctx,
-			`UPDATE licenses SET jwt_token_enc = $1, jwt_token = '' WHERE org_id = $2 AND jwt_token_enc IS NULL`,
-			enc, r.orgID,
-		); err != nil {
-			log.Error("secrets backfill: update jwt", "error", err, "org_id", r.orgID)
-			continue
-		}
-		jwtDone++
 	}
 
 	// 2) integration_configs.config -> config_enc (keyed by org_id+provider).
-	type cfgRow struct {
-		orgID    string
-		provider string
-		config   []byte
-	}
-	var cfgs []cfgRow
-	crows, err := pool.Query(ctx,
-		`SELECT org_id, provider, COALESCE(config, '{}'::jsonb) FROM integration_configs WHERE config_enc IS NULL`)
-	if err != nil {
-		log.Error("secrets backfill: query config rows", "error", err)
-	} else {
-		for crows.Next() {
-			var r cfgRow
-			if err := crows.Scan(&r.orgID, &r.provider, &r.config); err != nil {
+	var cfgDone int
+	if cfgCol {
+		type cfgRow struct {
+			orgID    string
+			provider string
+			config   []byte
+		}
+		var cfgs []cfgRow
+		crows, err := pool.Query(ctx,
+			`SELECT org_id, provider, COALESCE(config, '{}'::jsonb) FROM integration_configs WHERE config_enc IS NULL`)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("query config rows: %w", err))
+		} else {
+			for crows.Next() {
+				var r cfgRow
+				if err := crows.Scan(&r.orgID, &r.provider, &r.config); err != nil {
+					errs = append(errs, fmt.Errorf("scan config row: %w", err))
+					continue
+				}
+				cfgs = append(cfgs, r)
+			}
+			crows.Close()
+		}
+		for _, r := range cfgs {
+			enc, err := cr.Encrypt(r.config, handler.LabelConfig)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("encrypt config (org %s provider %s): %w", r.orgID, r.provider, err))
 				continue
 			}
-			cfgs = append(cfgs, r)
+			if _, err := pool.Exec(ctx,
+				`UPDATE integration_configs SET config_enc = $1, config = '{}'::jsonb WHERE org_id = $2 AND provider = $3 AND config_enc IS NULL`,
+				enc, r.orgID, r.provider,
+			); err != nil {
+				errs = append(errs, fmt.Errorf("update config (org %s provider %s): %w", r.orgID, r.provider, err))
+				continue
+			}
+			cfgDone++
 		}
-		crows.Close()
-	}
-	var cfgDone int
-	for _, r := range cfgs {
-		enc, err := cr.Encrypt(r.config, handler.LabelConfig)
-		if err != nil {
-			log.Error("secrets backfill: encrypt config", "error", err, "org_id", r.orgID, "provider", r.provider)
-			continue
-		}
-		if _, err := pool.Exec(ctx,
-			`UPDATE integration_configs SET config_enc = $1, config = '{}'::jsonb WHERE org_id = $2 AND provider = $3 AND config_enc IS NULL`,
-			enc, r.orgID, r.provider,
-		); err != nil {
-			log.Error("secrets backfill: update config", "error", err, "org_id", r.orgID, "provider", r.provider)
-			continue
-		}
-		cfgDone++
 	}
 
 	if jwtDone > 0 || cfgDone > 0 {
 		log.Info("secrets backfill complete", "jwt_rows", jwtDone, "config_rows", cfgDone)
 	}
+	return errors.Join(errs...)
 }
 
 // pruneRevokedJWTs deletes revoked-JTI rows older than the maximum license-JWT

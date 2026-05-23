@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
@@ -33,9 +35,16 @@ func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signe
 	return &LicenseHandler{db: db, log: log, signer: signer, clerk: clerk, cr: cr}
 }
 
+// maxLicenseBodyBytes caps the request body on the public, unauthenticated
+// license endpoints (validate/refresh/activate). The payload is a single key
+// plus a couple of short fields, so 4 KiB is generous; the cap keeps these
+// pre-auth routes from being a cheap memory/CPU DoS target.
+const maxLicenseBodyBytes = 4 << 10
+
 // Validate checks a license key against the database.
 // POST /api/v1/license/validate
 func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLicenseBodyBytes)
 	var req model.LicenseValidationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSON(w, http.StatusBadRequest, model.LicenseValidationResponse{
@@ -71,6 +80,16 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			// Transient infra failure — don't tell the CLI its key is invalid
+			// (that would look like a credential problem during a DB blip).
+			h.log.Error("license validate: db error", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, model.LicenseValidationResponse{
+				Valid:   false,
+				Message: "service temporarily unavailable",
+			})
+			return
+		}
 		h.log.Info("license not found", "key_prefix", safePrefix(req.LicenseKey))
 		writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 			Valid:   false,
@@ -158,6 +177,8 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 		expiresAt     time.Time
 		jwtExpiresAt  *time.Time
 		paymentStatus string
+		pastDueSince  *time.Time
+		graceUntil    *time.Time
 		credits       int
 		reserved      int
 		scanCount     int
@@ -165,18 +186,31 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 	)
 	err := h.db.QueryRow(ctx,
 		`SELECT tier, created_at, expires_at, jwt_expires_at, payment_status,
-		        credits, reserved_credits, scan_count, legacy_key
+		        past_due_since, grace_until, credits, reserved_credits, scan_count, legacy_key
 		 FROM licenses
 		 WHERE org_id = $1 AND active = true
 		 ORDER BY created_at DESC LIMIT 1`,
 		orgID,
 	).Scan(&tier, &createdAt, &expiresAt, &jwtExpiresAt, &paymentStatus,
-		&credits, &reserved, &scanCount, &legacyKey)
+		&pastDueSince, &graceUntil, &credits, &reserved, &scanCount, &legacyKey)
 
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			h.log.Error("license info: db error", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
 	}
+
+	// Item 9 / BILLING-002: report the effective tier from DB billing state so
+	// the dashboard (and the frontend post-checkout tier-check) is sourced from
+	// the backend, not lagging Clerk metadata. A past-due/expired-grace
+	// Enterprise org is surfaced as its downgraded tier; payment_status is still
+	// returned so the UI can prompt to fix billing. stored_tier preserves the
+	// raw row value for transparency.
+	effectiveTier := license.EffectiveTier(license.Tier(tier), paymentStatus, pastDueSince, graceUntil, time.Now())
 
 	// For Enterprise we surface jwt_expires_at as the renewal date (the JWT
 	// is re-issued by the customer.subscription.updated webhook each billing
@@ -184,12 +218,13 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 	// license row expires_at (a fixed 1-year horizon) since credits don't
 	// auto-renew.
 	displayExpires := expiresAt
-	if license.Tier(tier) == license.TierEnterprise && jwtExpiresAt != nil {
+	if effectiveTier == license.TierEnterprise && jwtExpiresAt != nil {
 		displayExpires = *jwtExpiresAt
 	}
 
 	resp := map[string]any{
-		"tier":            tier,
+		"tier":            string(effectiveTier),
+		"stored_tier":     tier,
 		"purchased_at":    createdAt,
 		"expires_at":      displayExpires,
 		"license_expires": expiresAt,
@@ -210,6 +245,7 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 // expiry. Body: {"license_key": "mg_basic_..."}.
 // POST /api/v1/license/refresh
 func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLicenseBodyBytes)
 	var req model.LicenseValidationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.LicenseKey == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "license_key required"})
@@ -225,14 +261,20 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		legacyKey     bool
 		expiresAt     time.Time
 		paymentStatus string
+		pastDueSince  *time.Time
 		graceUntil    *time.Time
 	)
 	err := h.db.QueryRow(ctx,
-		`SELECT org_id, tier, active, expires_at, legacy_key, payment_status, grace_until
+		`SELECT org_id, tier, active, expires_at, legacy_key, payment_status, past_due_since, grace_until
 		 FROM licenses WHERE key_hash = $1`,
 		license.HashKey(req.LicenseKey),
-	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey, &paymentStatus, &graceUntil)
+	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey, &paymentStatus, &pastDueSince, &graceUntil)
 	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			h.log.Error("license refresh: db error", "error", err)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "license key not found"})
 		return
 	}
@@ -255,19 +297,17 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		jwtTier = license.TierCredits
 	}
 
-	// G2: honor the grace window. handleSubscriptionDeleted records
-	// grace_until + payment_status='canceled' on a cancel-at-period-end and
-	// keeps the row on the Enterprise tier until the daily sweeper demotes
-	// it. But the row is still tier='enterprise' between cancellation and the
-	// next sweep, so refreshing here would mint a fresh 30-day Enterprise JWT
-	// and effectively un-cancel the org. Once grace_until has passed, refuse
-	// to re-mint Enterprise — issue a credits-tier token instead. (In-grace,
-	// i.e. grace_until still in the future, the org keeps Enterprise, which
-	// is the intended paid-through-period-end behavior.)
-	if jwtTier == license.TierEnterprise && graceUntil != nil && time.Now().After(*graceUntil) {
-		h.log.Info("license refresh: enterprise grace lapsed, issuing credits-tier token",
-			"org_id", orgID, "payment_status", paymentStatus)
-		jwtTier = license.TierCredits
+	// BILLING-002: honor the billing lifecycle via the shared EffectiveTier
+	// helper (same definition used by the upload gate + /license/info). It
+	// refuses to re-mint Enterprise once a canceled sub's grace window has
+	// lapsed (minting a fresh 30-day Enterprise JWT would effectively un-cancel
+	// the org until the next sweep) AND once a past-due sub passes the dunning
+	// window — closing the "failed Enterprise sub keeps refreshing Enterprise
+	// JWTs indefinitely" gap. In-window orgs keep Enterprise (paid-through).
+	if eff := license.EffectiveTier(jwtTier, paymentStatus, pastDueSince, graceUntil, time.Now()); eff != jwtTier {
+		h.log.Info("license refresh: effective tier downgrade, issuing lower-tier token",
+			"org_id", orgID, "from", jwtTier, "to", eff, "payment_status", paymentStatus)
+		jwtTier = eff
 	}
 
 	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)

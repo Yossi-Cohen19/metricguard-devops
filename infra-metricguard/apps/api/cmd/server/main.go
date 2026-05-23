@@ -142,6 +142,13 @@ func main() {
 		defer appPool.Close()
 		log.Info("RLS request-role pool configured", "user", cfg.AppDBUser)
 	}
+	// INFRA-004: when RLS enforcement is required, refuse to fall back to the
+	// BYPASSRLS master pool for tenant handlers. config.Validate already gates
+	// this in non-dev; this is the belt-and-suspenders startup check.
+	if cfg.RequireRLS && appPool == nil {
+		log.Error("MG_REQUIRE_RLS set but no RLS request-role pool (MG_DB_APP_USER) configured — refusing to serve tenant traffic on the BYPASSRLS master pool")
+		os.Exit(1)
+	}
 	scopedDB := handler.NewScopedDB(appPool, pool)
 
 	// Handlers. Purely org-scoped handlers (all routes behind LicenseAuth) use
@@ -149,7 +156,7 @@ func main() {
 	// sarif, onboarding, admin) + the auth middleware use the master pool.
 	healthH := handler.NewHealthHandler(pool)
 	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient, cryptoEngine)
-	sarifH := handler.NewSARIFHandler(pool, log, notifier, cryptoEngine)
+	sarifH := handler.NewSARIFHandler(pool, scopedDB, log, notifier, cryptoEngine)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer, cryptoEngine)
 	creditsH := handler.NewCreditsHandler(scopedDB, log)
 	// couponsH stays on the master (bypass) pool: Redeem enforces a GLOBAL
@@ -341,6 +348,27 @@ func main() {
 		IdleTimeout:  120 * time.Second,
 	}
 
+	// B-1: one-shot backfill of legacy plaintext secrets into the encrypted
+	// columns + key_hash, and removal of every plaintext value (idempotent —
+	// only touches rows not yet migrated). Runs SYNCHRONOUSLY *before* the HTTP
+	// listener starts so reads (which are encrypted-column-only, no plaintext
+	// fallback) never race an unmigrated row. Outside dev a backfill error fails
+	// closed: serving with half-migrated secrets surfaces empty integration
+	// configs and can miss JTI revocations during rollout, so we refuse to
+	// start. Migrations 019/020/020b/020c are applied by the `--migrate` job
+	// before this image rolls out; 021 (plaintext-column drop) makes this a
+	// clean no-op via the column-existence guards.
+	bfCtx, bfCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	bfErr := backfillEncryptedSecrets(bfCtx, pool, cryptoEngine, log)
+	bfCancel()
+	if bfErr != nil {
+		if cfg.Env != "dev" {
+			log.Error("secrets backfill failed — refusing to serve with half-migrated secrets at rest", "error", bfErr)
+			os.Exit(1)
+		}
+		log.Warn("secrets backfill failed (dev mode — continuing)", "error", bfErr)
+	}
+
 	// Graceful shutdown
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
@@ -352,16 +380,6 @@ func main() {
 			os.Exit(1)
 		}
 	}()
-
-	// B-1: one-shot backfill of legacy plaintext secrets into the encrypted
-	// columns + key_hash, and removal of every plaintext value (idempotent —
-	// only touches rows not yet migrated). Runs SYNCHRONOUSLY before serving so
-	// reads (which are encrypted-column-only, no plaintext fallback) never race
-	// an unmigrated row. Migrations 019/020/020b/020c are applied by the
-	// `--migrate` job before this image rolls out.
-	bfCtx, bfCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	backfillEncryptedSecrets(bfCtx, pool, cryptoEngine, log)
-	bfCancel()
 
 	// Background: expire stale scan reservations every 15 minutes
 	go func() {

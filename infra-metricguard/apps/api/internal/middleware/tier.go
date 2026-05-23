@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/metricguard/api/internal/handler"
+	"github.com/metricguard/api/internal/license"
 )
 
 // ProGuard is middleware that enforces tier-based access control.
@@ -43,12 +44,17 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 
 			// G4-12: scan_limit dropped in migration 017 — column was
 			// orphaned once CheckScanLimit retired in Sprint 29.
-			var tier string
+			// BILLING-002: also read the billing-lifecycle fields so the
+			// effective tier (below) downgrades a past-due / expired-grace
+			// Enterprise org — this is the single upload-gate enforcement point
+			// (RequirePro / RequireCreditOrPro both read the tier injected here).
+			var tier, paymentStatus string
 			var scanCount int
+			var pastDueSince, graceUntil *time.Time
 			err := db.QueryRow(ctx,
-				`SELECT tier, scan_count FROM licenses WHERE org_id = $1 AND active = true ORDER BY created_at DESC LIMIT 1`,
+				`SELECT tier, scan_count, payment_status, past_due_since, grace_until FROM licenses WHERE org_id = $1 AND active = true ORDER BY created_at DESC LIMIT 1`,
 				orgID,
-			).Scan(&tier, &scanCount)
+			).Scan(&tier, &scanCount, &paymentStatus, &pastDueSince, &graceUntil)
 
 			switch {
 			case err == nil:
@@ -70,6 +76,20 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 				w.WriteHeader(http.StatusServiceUnavailable)
 				_, _ = w.Write([]byte(`{"error":"tier lookup unavailable","retry_after":"1s"}`))
 				return
+			}
+
+			// BILLING-002: collapse stored tier + billing lifecycle into the
+			// tier the API actually honors. A failed/canceled Enterprise sub
+			// past its dunning/grace window is treated as credits here, so
+			// uploads stop being free Enterprise the moment the window lapses
+			// instead of waiting for the daily sweeper.
+			if effective := string(license.EffectiveTier(
+				license.Tier(tier), paymentStatus, pastDueSince, graceUntil, time.Now(),
+			)); effective != tier {
+				log.Info("ProGuard: effective tier downgrade",
+					"org_id", orgID, "stored_tier", tier, "effective_tier", effective,
+					"payment_status", paymentStatus)
+				tier = effective
 			}
 
 			ctx = context.WithValue(r.Context(), handler.TierKey(), tier)

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -82,6 +83,14 @@ type Config struct {
 	AppDBUser     string
 	AppDBPassword string
 
+	// RequireRLS gates strict tenant-isolation enforcement (B-2 / INFRA-004).
+	// When set (MG_REQUIRE_RLS) in a non-dev environment the server refuses to
+	// start unless the RLS request role (AppDBUser) is configured, so a deploy
+	// can never silently fall back to the BYPASSRLS master pool for tenant
+	// handlers once migration 020d has landed. Default off so staging can ship
+	// the scoped-DB wiring (inert) before the role + 020d exist.
+	RequireRLS bool
+
 	// App
 	FrontendURL         string
 	AdminUserID         string
@@ -131,6 +140,7 @@ func Load() (*Config, error) {
 
 		AppDBUser:     os.Getenv("MG_DB_APP_USER"),
 		AppDBPassword: os.Getenv("MG_DB_APP_PASSWORD"),
+		RequireRLS:    os.Getenv("MG_REQUIRE_RLS") == "1" || os.Getenv("MG_REQUIRE_RLS") == "true",
 
 		FrontendURL:         envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
 		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
@@ -162,6 +172,25 @@ func (c *Config) AppDSN() string {
 		"postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		c.AppDBUser, url.QueryEscape(c.AppDBPassword), c.DBHost, c.DBPort, c.DBName, c.DBSSLMode,
 	)
+}
+
+// validateClerkWebhookSecret checks the Svix signing-secret shape: a `whsec_`
+// prefix and a base64 body that decodes to a usable HMAC key (>= 16 bytes). It
+// mirrors decodeSecret in internal/integration/clerk_webhook.go, which strips
+// the prefix and base64-decodes the remainder before HMAC verification.
+func validateClerkWebhookSecret(secret string) error {
+	const prefix = "whsec_"
+	if !strings.HasPrefix(secret, prefix) {
+		return fmt.Errorf("must start with %q (Svix signing-secret format)", prefix)
+	}
+	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(secret, prefix))
+	if err != nil {
+		return fmt.Errorf("base64 body after %q does not decode: %w", prefix, err)
+	}
+	if len(key) < 16 {
+		return fmt.Errorf("decoded key too short (%d bytes; need >= 16)", len(key))
+	}
+	return nil
 }
 
 func envOrDefault(key, fallback string) string {
@@ -216,6 +245,11 @@ func (c *Config) Validate(log *slog.Logger) error {
 		}
 		if c.ClerkWebhookSecret == "" {
 			errs = append(errs, "CLERK_WEBHOOK_SECRET required in non-dev environments — /orgs/provision will refuse all traffic without it")
+		} else if err := validateClerkWebhookSecret(c.ClerkWebhookSecret); err != nil {
+			// A production typo (raw HMAC bytes, truncated secret) passes a
+			// bare presence check but silently rejects every real Clerk
+			// webhook. Require the Svix `whsec_` shape + a usable key length.
+			errs = append(errs, fmt.Sprintf("CLERK_WEBHOOK_SECRET invalid: %v", err))
 		}
 		if c.InternalProvisionToken == "" {
 			errs = append(errs, "MG_INTERNAL_PROVISION_TOKEN required in non-dev environments — frontend self-provision proxy will be rejected without it")
@@ -274,6 +308,15 @@ func (c *Config) Validate(log *slog.Logger) error {
 	}
 	if c.FounderSlackWebhook == "" {
 		log.Warn("FOUNDER_SLACK_WEBHOOK_URL not configured — founder alerts on signup/upgrade disabled")
+	}
+
+	// INFRA-004: when RLS enforcement is required, the non-BYPASSRLS request
+	// role must be configured, or tenant handlers silently fall back to the
+	// master pool and the database stops enforcing isolation. Default off so
+	// the inert scoped-DB wiring can ship before migration 020d + the role
+	// exist; staging flips MG_REQUIRE_RLS on once both are in place.
+	if c.Env != "dev" && c.RequireRLS && c.AppDBUser == "" {
+		errs = append(errs, "MG_DB_APP_USER required when MG_REQUIRE_RLS is set in non-dev environments — refusing to serve tenant traffic on the BYPASSRLS master pool")
 	}
 
 	if len(errs) > 0 {

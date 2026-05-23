@@ -479,7 +479,22 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 			h.log.Info("enterprise org re-subscribed during grace; cleared cancellation", "org_id", orgID)
 			return nil, nil
 		}
-		// Clean active enterprise — a genuine duplicate webhook.
+		// Clean active enterprise — a genuine duplicate webhook. Still record a
+		// missing stripe_customer_id (the duplicate may be the first event that
+		// carries it): without it, the customer portal link cannot be built and
+		// later invoice.* events that only key on customer cannot resolve the
+		// org. COALESCE/NULLIF leaves an existing id untouched and is a no-op
+		// when the webhook carries none.
+		if customerID != "" {
+			if _, err := tx.Exec(ctx,
+				`UPDATE licenses
+				 SET stripe_customer_id = COALESCE(NULLIF($2, ''), stripe_customer_id)
+				 WHERE org_id = $1 AND active = true AND (stripe_customer_id IS NULL OR stripe_customer_id = '')`,
+				orgID, customerID,
+			); err != nil {
+				return nil, fmt.Errorf("record stripe_customer_id on duplicate checkout: %w", err)
+			}
+		}
 		h.log.Info("org already enterprise, skipping duplicate webhook", "org_id", orgID)
 		return nil, nil
 	}

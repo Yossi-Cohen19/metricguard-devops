@@ -81,7 +81,7 @@ func minimalNonDevConfig() *Config {
 		Env:                    "production",
 		AdminUserID:            "user_admin",
 		ClerkSecretKey:         "sk_clerk",
-		ClerkWebhookSecret:     "whsec_clerk",
+		ClerkWebhookSecret:     "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", // valid Svix shape: whsec_ + base64(32 bytes)
 		InternalProvisionToken: "internal-token",
 		JWTPrivateKeyPEM:       "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
 		CryptoDEK:              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", // 32 zero bytes, base64

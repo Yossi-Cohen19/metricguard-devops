@@ -10,17 +10,27 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// DB is the subset of the connection pool the parser needs. Both
+// *pgxpool.Pool (the master/BYPASSRLS pool) and handler.OrgScopedDB (the
+// RLS-scoped pool, INFRA-004) satisfy it structurally, so the SARIF handler can
+// route tenant finding/team writes through the scoped pool when the RLS app
+// role is configured — the DB then enforces tenant isolation on the highest-risk
+// ingestion path. The org id for scoping is read from the ctx passed to Parse.
+type DB interface {
+	Begin(ctx context.Context) (pgx.Tx, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
 
 // SARIFParser extracts findings from raw SARIF JSON and stores them in the database.
 type SARIFParser struct {
-	db  *pgxpool.Pool
+	db  DB
 	log *slog.Logger
 }
 
 // NewSARIFParser creates a new parser.
-func NewSARIFParser(db *pgxpool.Pool, log *slog.Logger) *SARIFParser {
+func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 	return &SARIFParser{db: db, log: log}
 }
 

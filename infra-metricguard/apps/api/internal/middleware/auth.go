@@ -2,11 +2,13 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/handler"
 	"github.com/metricguard/api/internal/license"
@@ -49,6 +51,15 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			).Scan(&orgID, &active, &expiresAt, &legacyKey)
 
 			if err != nil {
+				if !errors.Is(err, pgx.ErrNoRows) {
+					// Transient infra failure (connection drop, statement
+					// timeout, replica lag). Returning 401 here tells the CLI
+					// its key is invalid during a DB blip; surface 503 so it
+					// retries instead.
+					log.Error("auth: license lookup failed", "error", err)
+					writeAuthError(w, http.StatusServiceUnavailable, `{"error":"service temporarily unavailable","retry_after":"1s"}`)
+					return
+				}
 				log.Info("auth: license not found", "key_prefix", SafePrefix(key))
 				writeAuthError(w, http.StatusUnauthorized, `{"error":"invalid license key"}`)
 				return
