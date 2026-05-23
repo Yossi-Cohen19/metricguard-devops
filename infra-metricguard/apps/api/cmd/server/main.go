@@ -279,6 +279,10 @@ func main() {
 			r.Get("/credits/balance", creditsH.Balance)
 			r.Post("/credits/reserve", creditsH.Reserve)
 			r.Post("/credits/complete", creditsH.Complete)
+			// E1 Issue 3: free a reserved-but-unused credit immediately on
+			// scan abort (crash/Ctrl-C) instead of waiting for the 1-hour
+			// expiry sweep. The CLI's release_credit already POSTs here.
+			r.Post("/credits/release", creditsH.Release)
 
 			// License rotation — requires the current valid key, so it
 			// lives under the authenticated group.

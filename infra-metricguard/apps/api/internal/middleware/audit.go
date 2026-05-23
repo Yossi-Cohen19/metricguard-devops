@@ -21,24 +21,25 @@ import (
 // and every admin read. matchAuditPath is prefix-based, so a single
 // `GET /api/v1/admin/` entry covers every admin sub-route.
 var auditedPaths = map[string]string{
-	"POST /api/v1/license/validate":      "license.validate",
-	"POST /api/v1/license/regenerate":    "license.regenerate",
-	"POST /api/v1/sarif/upload":          "sarif.upload",
-	"POST /api/v1/billing/checkout":      "billing.checkout",
-	"POST /api/v1/billing/portal":        "billing.portal",
+	"POST /api/v1/license/validate":         "license.validate",
+	"POST /api/v1/license/regenerate":       "license.regenerate",
+	"POST /api/v1/sarif/upload":             "sarif.upload",
+	"POST /api/v1/billing/checkout":         "billing.checkout",
+	"POST /api/v1/billing/portal":           "billing.portal",
 	"POST /api/v1/billing/credits/checkout": "billing.credits_checkout",
-	"POST /api/v1/webhooks/stripe":       "billing.webhook",
-	"POST /api/v1/orgs/provision":        "org.provision",
-	"POST /api/v1/orgs/self-provision":   "org.self_provision",
-	"POST /api/v1/credits/reserve":       "credits.reserve",
-	"POST /api/v1/credits/complete":      "credits.complete",
-	"POST /api/v1/coupons/redeem":        "coupons.redeem",
-	"POST /api/v1/baselines":             "baselines.upload",
-	"POST /api/v1/policies/results":      "policies.upload",
-	"PATCH /api/v1/findings/bulk":        "findings.bulk_update",
-	"POST /api/v1/findings/":             "findings.jira", // POST .../jira sub-route
-	"PUT /api/v1/integrations/":          "integrations.toggle",
-	"GET /api/v1/admin/":                 "admin.read",
+	"POST /api/v1/webhooks/stripe":          "billing.webhook",
+	"POST /api/v1/orgs/provision":           "org.provision",
+	"POST /api/v1/orgs/self-provision":      "org.self_provision",
+	"POST /api/v1/credits/reserve":          "credits.reserve",
+	"POST /api/v1/credits/complete":         "credits.complete",
+	"POST /api/v1/credits/release":          "credits.release",
+	"POST /api/v1/coupons/redeem":           "coupons.redeem",
+	"POST /api/v1/baselines":                "baselines.upload",
+	"POST /api/v1/policies/results":         "policies.upload",
+	"PATCH /api/v1/findings/bulk":           "findings.bulk_update",
+	"POST /api/v1/findings/":                "findings.jira", // POST .../jira sub-route
+	"PUT /api/v1/integrations/":             "integrations.toggle",
+	"GET /api/v1/admin/":                    "admin.read",
 }
 
 // AuditLog is middleware that emits structured audit log entries for
@@ -98,4 +99,3 @@ func matchAuditPath(routeKey string) (string, bool) {
 	}
 	return "", false
 }
-
