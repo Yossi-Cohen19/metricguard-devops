@@ -873,8 +873,7 @@ java:
   extra_sink_packages: [com.myorg.metrics]
 
 edition:
-  rich_output: true
-  show_upsell: true`}</CodeBlock>
+  rich_output: true`}</CodeBlock>
           </section>
 
           <section>
