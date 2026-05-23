@@ -392,6 +392,7 @@ func main() {
 		}
 		sweepSarifRetention(context.Background(), pool, log)
 		pruneRevokedJWTs(context.Background(), pool, log)
+		pruneProcessedStripeEvents(context.Background(), pool, log)
 		billingH.SweepExpiredGrace(context.Background())
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
@@ -403,6 +404,11 @@ func main() {
 				// 30-day exp passes; prune past a 31-day window so the table
 				// and the published list stay bounded.
 				pruneRevokedJWTs(context.Background(), pool, log)
+				// G4 Issue 9: processed_stripe_events records one row per
+				// Stripe event for webhook idempotency; prune past a 30-day
+				// window (well beyond Stripe's retry horizon) so the table
+				// does not grow unbounded.
+				pruneProcessedStripeEvents(context.Background(), pool, log)
 				// G2: demote orgs whose Enterprise grace window has elapsed.
 				// grace_until is recorded on cancel-at-period-end but only
 				// acted on here — without this sweep a cancelled org keeps

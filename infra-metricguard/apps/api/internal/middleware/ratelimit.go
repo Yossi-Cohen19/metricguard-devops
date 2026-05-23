@@ -12,6 +12,7 @@
 package middleware
 
 import (
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -20,12 +21,13 @@ import (
 
 // IPRateLimiter is a thread-safe sliding-window counter keyed by IP.
 type IPRateLimiter struct {
-	mu       sync.Mutex
-	hits     map[string][]time.Time
-	limit    int
-	window   time.Duration
-	maxIPs   int
-	lastSwep time.Time
+	mu            sync.Mutex
+	hits          map[string][]time.Time
+	limit         int
+	window        time.Duration
+	maxIPs        int
+	sweepInterval time.Duration
+	lastSwep      time.Time
 }
 
 // NewIPRateLimiter creates a limiter that allows up to `limit` hits per
@@ -37,7 +39,19 @@ func NewIPRateLimiter(limit int, window time.Duration) *IPRateLimiter {
 		limit:  limit,
 		window: window,
 		maxIPs: 10_000,
+		// G3R2-06: sweep on the window cadence (min 1 min) so a spray of
+		// distinct/spoofed IPs cannot accumulate in the map for up to 10
+		// minutes between sweeps. Stale per-IP slices are also pruned on
+		// every Allow (below), so the map only holds active keys.
+		sweepInterval: maxDuration(window, time.Minute),
 	}
+}
+
+func maxDuration(a, b time.Duration) time.Duration {
+	if a > b {
+		return a
+	}
+	return b
 }
 
 // Allow reports whether an additional hit for `ip` is permitted. On true
@@ -51,7 +65,7 @@ func (l *IPRateLimiter) Allow(ip string) bool {
 	defer l.mu.Unlock()
 
 	// Periodic sweep to bound memory.
-	if len(l.hits) > l.maxIPs || now.Sub(l.lastSwep) > 10*time.Minute {
+	if len(l.hits) > l.maxIPs || now.Sub(l.lastSwep) > l.sweepInterval {
 		for k, ts := range l.hits {
 			pruned := pruneBefore(ts, cutoff)
 			if len(pruned) == 0 {
@@ -110,10 +124,28 @@ func RateLimitByIP(l *IPRateLimiter) func(http.Handler) http.Handler {
 
 func clientIP(r *http.Request) string {
 	// chi's RealIP middleware promotes X-Forwarded-For / X-Real-IP into
-	// r.RemoteAddr. Trim the optional port.
+	// r.RemoteAddr. Strip the optional port. The old strings.LastIndex(":")
+	// trim mangled IPv6 keys (a bare "2001:db8::1" lost its final segment),
+	// so use net.SplitHostPort which understands the bracketed "[v6]:port"
+	// form; on a bare IP (no port) it errors and we keep the address as-is.
 	host := r.RemoteAddr
-	if i := strings.LastIndex(host, ":"); i > 0 {
-		host = host[:i]
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
 	}
-	return host
+	host = strings.Trim(host, "[]")
+
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return host
+	}
+	// G3R2-06: collapse IPv6 to its /64 routing prefix so a single client
+	// cannot spray the limiter from distinct addresses inside one
+	// allocation (a /64 is the smallest block routinely assigned). IPv4
+	// addresses are keyed in full.
+	if ip.To4() == nil {
+		if masked := ip.Mask(net.CIDRMask(64, 128)); masked != nil {
+			return masked.String() + "/64"
+		}
+	}
+	return ip.String()
 }

@@ -170,3 +170,24 @@ func pruneRevokedJWTs(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger)
 		log.Info("revoked_jwts prune", "rows_deleted", n)
 	}
 }
+
+// pruneProcessedStripeEvents deletes Stripe idempotency rows older than 30
+// days. The table records one row per processed Stripe event purely to make
+// webhook delivery idempotent (the ON CONFLICT guard); once an event is well
+// past Stripe's own retry horizon (~3 days) the row serves no purpose and the
+// table would otherwise grow forever. The received_at index (migration 014)
+// makes this prune cheap. G4 Issue 9.
+// pruneProcessedStripeEventsSQL is the retention DELETE, extracted as a const
+// so the 30-day window is unit-testable without a live DB.
+const pruneProcessedStripeEventsSQL = `DELETE FROM processed_stripe_events WHERE received_at < NOW() - INTERVAL '30 days'`
+
+func pruneProcessedStripeEvents(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
+	ct, err := pool.Exec(ctx, pruneProcessedStripeEventsSQL)
+	if err != nil {
+		log.Error("processed_stripe_events prune failed", "error", err)
+		return
+	}
+	if n := ct.RowsAffected(); n > 0 {
+		log.Info("processed_stripe_events prune", "rows_deleted", n)
+	}
+}
