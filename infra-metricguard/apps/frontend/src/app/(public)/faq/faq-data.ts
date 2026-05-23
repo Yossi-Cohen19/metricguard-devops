@@ -55,11 +55,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Which languages have an SSA engine?",
-        a: "Five. Go SSA is built on go/ssa with 154+ sinks (90.9% success on benchmark v11). TypeScript SSA is built on the TypeScript Compiler API with full type resolution and ~113 sinks. C# SSA is Roslyn-based with ~120 sinks across the .NET observability ecosystem. Java SSA is Eclipse JDT-based with ~350 sinks covering Micrometer, OpenTelemetry, Dropwizard, and similar libraries. Python SSA performs in-process AST-based cross-module taint analysis with 93%+ accuracy on real-world repositories. All five engines run concurrently as a prescan before per-file workers start, and any finding validated by an SSA engine is held to a higher trust bar than DFA-only findings.",
+        a: "Five. Go SSA is built on go/ssa with 154+ sinks (90.9% success on benchmark v11). TypeScript SSA is built on the TypeScript Compiler API with full type resolution and ~113 sinks. C# SSA is Roslyn-based with ~120 sinks across the .NET observability ecosystem. Java SSA is Eclipse JDT-based with ~350 sinks covering Micrometer, OpenTelemetry, Dropwizard, and similar libraries. Python SSA performs in-process AST-based cross-module taint analysis. All five engines run concurrently as a prescan before per-file workers start, and any finding validated by an SSA engine is held to a higher trust bar than DFA-only findings.",
       },
       {
         q: "What precision and recall does the scanner achieve?",
-        a: "Validated against a 13,000+ trap corpus (12,081 general-corpus traps across 22 languages plus 1,192 enterprise SSA traps; EC2 2026-04-06 benchmark v11) and 350+ open-source repositories across all audit rounds: 93.69% precision, 96.53% recall, and 94.4% false-positive suppression. The SSA-validated subset reaches approximately 99% precision because each finding carries an explicit inter-procedural proof. The headline numbers are deliberately the global ones — including weaker languages — to avoid marketing-grade aggregates that misrepresent real-world performance.",
+        a: "Two figures, kept separate on purpose. On the synthetic 13,000+ trap corpus (12,081 general-corpus traps across 22 languages plus 1,192 enterprise SSA traps; EC2 2026-04-06 benchmark v11) the scanner measures 93.69% precision, 96.53% recall, and 94.4% false-positive suppression — this is a regression and precision-protection benchmark against purpose-built fixtures, not a production guarantee. On real open-source code, the last fully source-verified audit (R915, 256 repositories source-read) measured 70.94% precision / 84.34% recall; the current aggregate on real repositories is being re-measured and should be treated as unverified until a fresh source-verified scan is published. The SSA-validated subset carries an explicit inter-procedural proof per finding and is held to a higher trust bar than DFA-only findings.",
       },
       {
         q: "Why is precision not 100%?",
@@ -75,7 +75,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "How does MetricGuard differ from Semgrep, SonarQube, or a generic linter?",
-        a: "Semgrep alone matches syntax patterns but produces no proof of boundedness, leading to high false-positive rates. SonarQube is a generalist code-quality and security platform without dedicated cardinality analysis. Linters check style and surface-level correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is the first stage of a five-layer pipeline, and every candidate finding is verified by DFA or SSA before it reaches the report. The result is a 93.69% precision baseline rather than the 30–40% typical of single-layer pattern matching.",
+        a: "Semgrep alone matches syntax patterns but produces no proof of boundedness, leading to high false-positive rates. SonarQube is a generalist code-quality and security platform without dedicated cardinality analysis. Linters check style and surface-level correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is the first stage of a five-layer pipeline, and every candidate finding is verified by DFA or SSA before it reaches the report. On the synthetic trap corpus this multi-layer design measures 93.69% precision rather than the 30–40% typical of single-layer pattern matching.",
       },
       {
         q: "Does the scanner support monorepos and changed-files-only mode?",

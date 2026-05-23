@@ -23,11 +23,11 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 export const metadata: Metadata = {
   title: "MetricGuard — Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision on the synthetic trap corpus. Enterprise-grade from $25/scan.",
   openGraph: {
     title: "MetricGuard — Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% precision. Enterprise-grade from $25/scan.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% trap-corpus precision. Enterprise-grade from $25/scan.",
   },
 };
 
@@ -35,7 +35,7 @@ const STATS_ROW1 = [
   { value: "22", label: "Languages" },
   { value: "2,063", label: "Semgrep Rules" },
   { value: "12,000+", label: "Real Cardinality Traps" },
-  { value: "93.69%", label: "Precision" },
+  { value: "93.69%", label: "Trap-Corpus Precision" },
   { value: "94.4%", label: "FP Suppression Rate" },
 ];
 
@@ -627,7 +627,7 @@ export default function LandingPage() {
 
           <ScrollReveal>
             <p className="mt-10 text-center text-xs text-muted-foreground">
-              Validated on 13,000+ trap corpus &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% precision &middot; 96.53% recall
+              Trap-corpus benchmark: 13,000+ synthetic traps &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% trap-corpus precision &middot; 96.53% trap-corpus recall
             </p>
           </ScrollReveal>
         </div>

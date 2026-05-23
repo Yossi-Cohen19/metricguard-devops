@@ -138,11 +138,35 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 				return
 			}
 
-			// Re-use a CLI-driven reservation if one was passed in.
+			// Re-use a CLI-driven reservation if one was passed in — but ONLY
+			// by ATOMICALLY claiming it here at the gate. Gate 0 #4 (post-R923
+			// INFRA-001):
+			//   v1 of this fix validated the header with a read-only
+			//   `SELECT EXISTS(... status='pending' ...)` and then let the
+			//   upload proceed. That left a TOCTOU double-use race (Codex
+			//   BLOCK): two concurrent uploads could both pass the read, both
+			//   store SARIF, and only the first completion would deduct a
+			//   credit — one reserved credit paying for many uploads.
+			//
+			// The race-safe shape is a single transaction that flips the
+			// reservation pending->completed via `UPDATE ... RETURNING` (only
+			// ONE concurrent request can win the row) and deducts the held
+			// credit in the same tx. Losers (forged / cross-org / completed /
+			// expired / malformed / already-claimed-by-a-concurrent-request)
+			// match zero rows and fall through to the normal metered path
+			// below, which re-checks the credit balance (a zero-credit org
+			// then gets 402). The handler is told via ReservationBilledKey not
+			// to complete again, and to refund (not release) on a pre-storage
+			// failure.
 			if existing := r.Header.Get("X-MG-Reservation-Id"); existing != "" {
-				ctx := context.WithValue(r.Context(), handler.ReservationIDKey(), existing)
-				next.ServeHTTP(w, r.WithContext(ctx))
-				return
+				if claimReservationAtGate(r.Context(), db, log, existing, orgID) {
+					ctx := context.WithValue(r.Context(), handler.ReservationIDKey(), existing)
+					ctx = context.WithValue(ctx, handler.ReservationBilledKey(), true)
+					next.ServeHTTP(w, r.WithContext(ctx))
+					return
+				}
+				log.Warn("RequireCreditOrPro: reservation header not claimable; falling back to metered path",
+					"org_id", orgID, "reservation_id", existing)
 			}
 
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -217,4 +241,62 @@ func writeNoCredits(w http.ResponseWriter, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusPaymentRequired)
 	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://dashboard.metricguard.io/credits"}`))
+}
+
+// claimReservationAtGate atomically consumes a CLI-supplied reservation: it
+// flips it pending->completed (only one concurrent request can win the row)
+// and deducts the held credit, in a single transaction. Returns true only when
+// THIS call claimed the reservation. A forged / cross-org / completed /
+// expired / malformed id, or losing the race to a concurrent upload, returns
+// false with no side effect, so the caller falls through to the metered path.
+//
+// Deducting both credits and reserved_credits converts the prior hold (placed
+// when the reservation was created) into a spend. GREATEST(...,0) guards the
+// reserved counter; a valid pending reservation guarantees credits >= 1.
+func claimReservationAtGate(parent context.Context, db *pgxpool.Pool, log *slog.Logger, reservationID, orgID string) bool {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+
+	tx, err := db.Begin(ctx)
+	if err != nil {
+		// On a DB error we conservatively decline the header claim and let the
+		// metered path (which re-checks credits) decide — never a free pass.
+		log.Error("claimReservationAtGate: begin tx", "error", err, "reservation_id", reservationID)
+		return false
+	}
+	defer tx.Rollback(ctx)
+
+	var claimed string
+	// $1 is compared against a UUID column; a malformed id errors here, and a
+	// non-pending / expired / cross-org id matches zero rows (pgx.ErrNoRows).
+	if err := tx.QueryRow(ctx,
+		`UPDATE scan_reservations
+		 SET status = 'completed', completed_at = NOW()
+		 WHERE id = $1 AND org_id = $2 AND status = 'pending' AND expires_at > NOW()
+		 RETURNING id`,
+		reservationID, orgID,
+	).Scan(&claimed); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			log.Warn("claimReservationAtGate: claim query", "error", err, "reservation_id", reservationID)
+		}
+		return false
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE licenses
+		 SET credits = credits - 1,
+		     reserved_credits = GREATEST(0, reserved_credits - 1)
+		 WHERE id = (SELECT id FROM licenses
+		             WHERE org_id = $1 AND active = true LIMIT 1)`,
+		orgID,
+	); err != nil {
+		log.Error("claimReservationAtGate: deduct credit", "error", err, "reservation_id", reservationID)
+		return false
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		log.Error("claimReservationAtGate: commit", "error", err, "reservation_id", reservationID)
+		return false
+	}
+	return true
 }

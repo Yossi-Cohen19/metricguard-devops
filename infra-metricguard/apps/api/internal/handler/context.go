@@ -10,6 +10,13 @@ type contextKey string
 const (
 	orgIDKey         contextKey = "org_id"
 	reservationIDKey contextKey = "reservation_id"
+	// reservationBilledKey is set true by RequireCreditOrPro when it has
+	// ALREADY atomically claimed + deducted the credit for a CLI-supplied
+	// reservation at the gate (the race-safe path). When set, the SARIF
+	// handler must NOT complete the reservation again, and must refund —
+	// not release — the credit if the upload fails before the report is
+	// durably stored.
+	reservationBilledKey contextKey = "reservation_billed"
 	// tierKey was historically defined in middleware/tier.go under a
 	// different unexported type (`middleware.tierContextKey`). Because
 	// Go context.WithValue keys are compared by type-identity, not
@@ -27,6 +34,12 @@ func OrgIDKey() contextKey { return orgIDKey }
 // ReservationIDKey returns the context key used to thread a credit
 // reservation through `RequireCreditOrPro` to the SARIF handler.
 func ReservationIDKey() contextKey { return reservationIDKey }
+
+// ReservationBilledKey returns the context key set by RequireCreditOrPro when
+// the credit for a CLI-supplied reservation was already claimed + deducted at
+// the gate (race-safe path). The SARIF handler reads it to skip re-completion
+// and to refund (not release) on pre-storage failure.
+func ReservationBilledKey() contextKey { return reservationBilledKey }
 
 // TierKey returns the context key used to store the caller's tier
 // ("free" | "pro" | "enterprise" | "credits" | "basic"). The

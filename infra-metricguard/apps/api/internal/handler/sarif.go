@@ -115,12 +115,27 @@ func NewSARIFHandler(db *pgxpool.Pool, log *slog.Logger, notifier *integration.N
 // spent for a failed upload.
 func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	reservationID, _ := r.Context().Value(reservationIDKey).(string)
-	billed := false
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	// billedAtGate: the middleware already atomically claimed + deducted the
+	// credit for a CLI-supplied reservation (INFRA-001 race-safe path). In that
+	// case the credit is already spent, so we must NOT complete again, and a
+	// pre-storage failure must REFUND (not release) it.
+	billedAtGate, _ := r.Context().Value(reservationBilledKey).(bool)
+	billed := billedAtGate
+	storedOK := false
 	defer func() {
-		// Defensive release: if we returned without explicitly completing the
-		// reservation it means the upload failed — give the credit back.
-		if reservationID != "" && !billed {
-			h.releaseReservation(reservationID)
+		if reservationID == "" {
+			return
+		}
+		switch {
+		case billedAtGate && !storedOK:
+			// Gate already spent the credit but the upload failed before the
+			// report was durably stored — give the credit back.
+			h.refundReservation(reservationID, orgID)
+		case !billed:
+			// Metered (no-header) path that failed before completion — release
+			// the hold so the credit is not stranded.
+			h.releaseReservation(reservationID, orgID)
 		}
 	}()
 
@@ -144,7 +159,6 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		if err.Error() == "http: request body too large" {
 			kind = "payload_too_large"
 		}
-		orgID, _ := r.Context().Value(orgIDKey).(string)
 		h.recordScanError(orgID, "", kind, err.Error())
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "invalid request body or payload too large",
@@ -153,7 +167,6 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Repository == "" || req.Report == nil {
-		orgID, _ := r.Context().Value(orgIDKey).(string)
 		h.recordScanError(orgID, req.Repository, "missing_fields", "repository or report missing")
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "repository and report fields are required",
@@ -169,7 +182,6 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
 		writeJSON(w, http.StatusUnauthorized, model.SARIFUploadResponse{
 			Message: "organization context required",
@@ -198,11 +210,16 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	h.log.Info("SARIF report stored", "id", reportID, "org_id", orgID, "repo", req.Repository)
 
-	// The report is durably stored. Bill the credit now — even if the
-	// parser fails we will still return 201 to the user (their data is
-	// kept), so refunding here would be a free-scan loophole.
-	if reservationID != "" {
-		h.completeReservation(reservationID)
+	// The report is durably stored — past this point the credit is earned and
+	// must not be refunded (a parser failure below still returns 201 and keeps
+	// the data, so refunding would be a free-scan loophole).
+	storedOK = true
+
+	// Bill the metered (no-header) reservation now. Header reservations were
+	// already atomically claimed + deducted at the gate (billedAtGate) — do not
+	// complete them again here.
+	if reservationID != "" && !billedAtGate {
+		h.completeReservation(reservationID, orgID)
 		billed = true
 	}
 
@@ -309,57 +326,68 @@ func (h *SARIFHandler) recordScanError(orgID, repository, errorType, message str
 	}()
 }
 
-// completeReservation marks a credit reservation completed and deducts 1
-// credit. Idempotent — a reservation that's already 'completed' is a no-op.
-func (h *SARIFHandler) completeReservation(reservationID string) {
+// completeReservation marks a metered (no-header) reservation completed and
+// deducts 1 credit. Returns true only when THIS call claimed the pending row
+// (RowsAffected == 1) and committed the deduction; an already-completed /
+// expired / cross-org / missing reservation returns false with no deduction.
+//
+// Gate 0 #4 (post-R923 INFRA-001): both the status transition and the deduction
+// are scoped to the uploading org and gated on `status = 'pending'`, so only
+// one caller can ever claim a given reservation and exactly one row for that
+// org is ever touched. (CLI-supplied header reservations are claimed earlier,
+// atomically, in the middleware — they never reach this path.)
+func (h *SARIFHandler) completeReservation(reservationID, orgID string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
 		h.log.Error("complete reservation: begin tx", "error", err, "reservation_id", reservationID)
-		return
+		return false
 	}
 	defer tx.Rollback(ctx)
 
 	tag, err := tx.Exec(ctx,
 		`UPDATE scan_reservations
 		 SET status = 'completed', completed_at = NOW()
-		 WHERE id = $1 AND status = 'pending'`,
-		reservationID,
+		 WHERE id = $1 AND org_id = $2 AND status = 'pending'`,
+		reservationID, orgID,
 	)
 	if err != nil {
 		h.log.Error("complete reservation: update", "error", err, "reservation_id", reservationID)
-		return
+		return false
 	}
 	if tag.RowsAffected() == 0 {
-		// Already completed or expired — nothing to do.
-		return
+		// Already completed / expired / not ours — do not deduct.
+		return false
 	}
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET credits = credits - 1, reserved_credits = reserved_credits - 1
+		 SET credits = credits - 1, reserved_credits = GREATEST(0, reserved_credits - 1)
 		 WHERE id = (SELECT id FROM licenses
-		             WHERE org_id = (SELECT org_id FROM scan_reservations WHERE id = $1)
+		             WHERE org_id = $1
 		             AND active = true LIMIT 1)`,
-		reservationID,
+		orgID,
 	); err != nil {
 		h.log.Error("complete reservation: deduct credit", "error", err, "reservation_id", reservationID)
-		return
+		return false
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		h.log.Error("complete reservation: commit", "error", err, "reservation_id", reservationID)
-		return
+		return false
 	}
 	h.log.Info("credit deducted (sarif/upload)", "reservation_id", reservationID)
+	return true
 }
 
-// releaseReservation gives back a reserved credit when the upload fails after
-// the reservation was made (e.g. parser crash). Safe to call when no
-// reservation actually exists — the WHERE clause makes it a no-op.
-func (h *SARIFHandler) releaseReservation(reservationID string) {
+// releaseReservation gives back a held credit when a metered (no-header) upload
+// fails before completion (e.g. body too large, storage error). It releases the
+// hold (status pending->expired, reserved_credits-1) — it never touches the
+// spendable `credits` balance, because a metered reservation was never billed.
+// Scoped to the org (Gate 0 #4) and a no-op when no pending reservation matches.
+func (h *SARIFHandler) releaseReservation(reservationID, orgID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -373,8 +401,8 @@ func (h *SARIFHandler) releaseReservation(reservationID string) {
 	tag, err := tx.Exec(ctx,
 		`UPDATE scan_reservations
 		 SET status = 'expired'
-		 WHERE id = $1 AND status = 'pending'`,
-		reservationID,
+		 WHERE id = $1 AND org_id = $2 AND status = 'pending'`,
+		reservationID, orgID,
 	)
 	if err != nil {
 		h.log.Error("release reservation: update", "error", err, "reservation_id", reservationID)
@@ -388,9 +416,9 @@ func (h *SARIFHandler) releaseReservation(reservationID string) {
 		`UPDATE licenses
 		 SET reserved_credits = GREATEST(0, reserved_credits - 1)
 		 WHERE id = (SELECT id FROM licenses
-		             WHERE org_id = (SELECT org_id FROM scan_reservations WHERE id = $1)
+		             WHERE org_id = $1
 		             AND active = true LIMIT 1)`,
-		reservationID,
+		orgID,
 	); err != nil {
 		h.log.Error("release reservation: free reserve", "error", err, "reservation_id", reservationID)
 		return
@@ -401,6 +429,56 @@ func (h *SARIFHandler) releaseReservation(reservationID string) {
 		return
 	}
 	h.log.Info("credit reservation released (upload failed)", "reservation_id", reservationID)
+}
+
+// refundReservation gives back a credit that was ALREADY spent at the gate
+// (billedAtGate) when a CLI-supplied reservation's upload then failed before the
+// report was durably stored. It reverses the gate's deduction: credits+1 and
+// marks the reservation expired. Scoped to the org and gated on the reservation
+// being in the 'completed' state the gate left it in, so it runs at most once.
+func (h *SARIFHandler) refundReservation(reservationID, orgID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("refund reservation: begin tx", "error", err, "reservation_id", reservationID)
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx,
+		`UPDATE scan_reservations
+		 SET status = 'expired'
+		 WHERE id = $1 AND org_id = $2 AND status = 'completed'`,
+		reservationID, orgID,
+	)
+	if err != nil {
+		h.log.Error("refund reservation: update", "error", err, "reservation_id", reservationID)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		// Not in the gate-completed state (already refunded / never billed here).
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE licenses
+		 SET credits = credits + 1
+		 WHERE id = (SELECT id FROM licenses
+		             WHERE org_id = $1
+		             AND active = true LIMIT 1)`,
+		orgID,
+	); err != nil {
+		h.log.Error("refund reservation: restore credit", "error", err, "reservation_id", reservationID)
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("refund reservation: commit", "error", err, "reservation_id", reservationID)
+		return
+	}
+	h.log.Info("credit refunded (upload failed after gate billing)", "reservation_id", reservationID)
 }
 
 // autoCreateJiraForCriticals queries critical findings for a report and
