@@ -269,6 +269,11 @@ func checkoutCompletedSubEvent(eventID, orgID string) []byte {
 func seedEnterpriseGraceOrg(t *testing.T, h *BillingHandler, org string) {
 	t.Helper()
 	ctx := context.Background()
+	// Self-healing like seedEnterpriseOrg: clear any leftover test-event
+	// claims so a re-run posts a fresh (non-duplicate) webhook. Without this,
+	// a prior run's processed_stripe_events row makes the re-subscribe webhook
+	// a 200-duplicate no-op and the seeded canceled row is never cleared.
+	_, _ = h.db.Exec(ctx, `DELETE FROM processed_stripe_events WHERE event_id LIKE 'evt_test_%'`)
 	_, _ = h.db.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = h.db.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := h.db.Exec(ctx,
