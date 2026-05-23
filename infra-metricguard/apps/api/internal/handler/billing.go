@@ -32,12 +32,6 @@ import (
 // distribution while still bounding the parser buffer.
 const webhookBodyMaxBytes = 1 << 20
 
-// errDuplicateEvent is returned by markEventReceived when the Stripe
-// event.id is already in processed_stripe_events. The Webhook handler
-// translates that into a 200 + {"received":"duplicate"} response so
-// Stripe does not retry.
-var errDuplicateEvent = errors.New("billing: duplicate stripe event")
-
 // BillingHandler manages Stripe checkout, portal, and webhook events.
 type BillingHandler struct {
 	cfg     *config.Config
@@ -248,13 +242,26 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G2-Issue-2: claim the event.id atomically. If another delivery
-	// already wrote this row, ack with 200 "duplicate" so Stripe stops
-	// retrying. Use a fresh background context (not the request's) so
-	// the chi 30-second router timeout cannot leave the row half-claimed.
-	claimCtx, claimCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer claimCancel()
-	claimed, err := h.markEventReceived(claimCtx, event.ID, string(event.Type))
+	// G2-Issue-2 / G2-Issue-7: claim the event.id AND run the business
+	// write in ONE transaction. A fresh background context (not the
+	// request's) so the chi 30-second router timeout cannot cancel a
+	// half-done commit. If the handler fails, the deferred Rollback
+	// un-claims the event atomically — Stripe's retry then re-processes
+	// it — so no code path can ever delete a *committed* idempotency row
+	// (the give-it-away root cause: the old delete-on-rollback could
+	// strand a cancelled org on Enterprise when the grace UPDATE failed).
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("stripe webhook begin tx failed", "error", err, "event_id", event.ID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db unavailable"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	claimed, err := h.claimEvent(ctx, tx, event.ID, string(event.Type))
 	if err != nil {
 		h.log.Error("stripe webhook idempotency insert failed", "error", err, "event_id", event.ID)
 		// 500 — Stripe will retry. Better to retry on DB unavailability
@@ -263,63 +270,71 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !claimed {
-		// Already processed — 200 silences Stripe's retry loop.
+		// Already processed by a prior committed delivery — 200 silences
+		// Stripe's retry loop.
 		h.log.Info("stripe webhook duplicate event ignored", "event_id", event.ID, "type", event.Type)
 		writeJSON(w, http.StatusOK, map[string]string{"received": "duplicate"})
 		return
 	}
 
-	// Dispatch. Each handler returns an error so this method can decide
-	// 200-vs-500 — G2-Issue-7.
-	var handleErr error
+	// Dispatch. Each handler does all of its DB work on the shared tx and
+	// returns (postCommit, err): postCommit holds the external side effects
+	// (Clerk metadata PATCH, founder Slack pings) that must run only after
+	// the durable commit, never inside the tx and never on a rolled-back
+	// event. err drives 200-vs-500 — G2-Issue-7.
+	var (
+		postCommit func()
+		handleErr  error
+	)
 	switch event.Type {
 	case "checkout.session.completed":
-		handleErr = h.handleCheckoutCompleted(event)
+		postCommit, handleErr = h.handleCheckoutCompleted(ctx, tx, event)
 	case "customer.subscription.created":
-		handleErr = h.handleSubscriptionCreated(event)
+		postCommit, handleErr = h.handleSubscriptionCreated(ctx, tx, event)
 	case "customer.subscription.updated":
-		handleErr = h.handleSubscriptionUpdated(event)
+		postCommit, handleErr = h.handleSubscriptionUpdated(ctx, tx, event)
 	case "customer.subscription.deleted":
-		handleErr = h.handleSubscriptionDeleted(event)
+		postCommit, handleErr = h.handleSubscriptionDeleted(ctx, tx, event)
 	case "invoice.payment_failed":
-		handleErr = h.handleInvoicePaymentFailed(event)
+		postCommit, handleErr = h.handleInvoicePaymentFailed(ctx, tx, event)
 	case "invoice.payment_succeeded":
-		handleErr = h.handleInvoicePaymentSucceeded(event)
+		postCommit, handleErr = h.handleInvoicePaymentSucceeded(ctx, tx, event)
 	default:
 		h.log.Debug("unhandled stripe event", "type", event.Type)
 	}
 
 	if handleErr != nil {
-		// G2-Issue-7: roll back the idempotency claim so Stripe's retry
-		// is not a no-op. We deliberately use a fresh background
-		// context — the request's may already be cancelled if this is
-		// a server-side timeout path.
-		rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer rollbackCancel()
-		if _, derr := h.db.Exec(rollbackCtx,
-			`DELETE FROM processed_stripe_events WHERE event_id = $1`,
-			event.ID,
-		); derr != nil {
-			// Best-effort — log and move on. The retry will still be
-			// idempotent at the per-handler level (e.g. "tier already
-			// enterprise" guards) even if the dedup table drifts.
-			h.log.Error("stripe webhook rollback DELETE failed", "error", derr, "event_id", event.ID)
-		}
+		// The deferred Rollback un-claims the event AND undoes any partial
+		// business write atomically — Stripe's retry re-runs the whole unit.
 		h.log.Error("stripe webhook handler failed", "event_id", event.ID, "type", event.Type, "error", handleErr)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "internal processing failed"})
 		return
 	}
 
+	if err := tx.Commit(ctx); err != nil {
+		// Commit failed → the claim is rolled back with the business write,
+		// so Stripe's retry safely re-processes. 500 triggers that retry.
+		h.log.Error("stripe webhook commit failed", "error", err, "event_id", event.ID, "type", event.Type)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
+		return
+	}
+
+	if postCommit != nil {
+		postCommit()
+	}
+
 	writeJSON(w, http.StatusOK, map[string]string{"received": "true"})
 }
 
-// markEventReceived atomically claims a Stripe event.id by inserting
-// into processed_stripe_events. Returns (true, nil) if this caller is
-// the first to claim, (false, nil) if the row already existed (treat
-// as duplicate), or (false, err) on a DB error.
-func (h *BillingHandler) markEventReceived(ctx context.Context, eventID, eventType string) (bool, error) {
+// claimEvent claims a Stripe event.id by inserting into
+// processed_stripe_events ON THE SHARED TX. Returns (true, nil) if this
+// caller is the first to claim, (false, nil) if a prior committed delivery
+// already holds the row (duplicate), or (false, err) on a DB error. Because
+// the claim lives in the same transaction as the business write, a handler
+// failure rolls the claim back for free — there is no separate delete path.
+func (h *BillingHandler) claimEvent(ctx context.Context, tx pgx.Tx, eventID, eventType string) (bool, error) {
 	var insertedID string
-	err := h.db.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`INSERT INTO processed_stripe_events (event_id, event_type)
 		 VALUES ($1, $2)
 		 ON CONFLICT (event_id) DO NOTHING
@@ -335,10 +350,10 @@ func (h *BillingHandler) markEventReceived(ctx context.Context, eventID, eventTy
 	return true, nil
 }
 
-func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) error {
+func (h *BillingHandler) handleCheckoutCompleted(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var cs stripe.CheckoutSession
 	if err := json.Unmarshal(event.Data.Raw, &cs); err != nil {
-		return fmt.Errorf("parse checkout.session: %w", err)
+		return nil, fmt.Errorf("parse checkout.session: %w", err)
 	}
 
 	orgID := cs.Metadata["org_id"]
@@ -346,16 +361,16 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) error {
 		// Per-event business-logic miss — retrying will not help. We
 		// log and acknowledge so Stripe stops retrying.
 		h.log.Error("checkout session missing org_id metadata", "session_id", cs.ID)
-		return nil
+		return nil, nil
 	}
 
 	// Route by purchase type
 	if cs.Metadata["purchase_type"] == "credits" {
-		return h.handleCreditPurchase(orgID, cs)
+		return h.handleCreditPurchase(ctx, tx, orgID, cs)
 	}
 
 	// Existing subscription upgrade flow
-	return h.handleSubscriptionUpgrade(orgID, cs)
+	return h.handleSubscriptionUpgrade(ctx, tx, orgID, cs)
 }
 
 // handleCreditPurchase records a credit bundle purchase and credits
@@ -370,31 +385,24 @@ func (h *BillingHandler) handleCheckoutCompleted(event stripe.Event) error {
 // inside the same transaction as the wallet UPDATE. The
 // processed_stripe_events guard at the top of Webhook (G2-Issue-2)
 // closes the race upstream; this is the defense-in-depth layer.
-func (h *BillingHandler) handleCreditPurchase(orgID string, cs stripe.CheckoutSession) error {
+func (h *BillingHandler) handleCreditPurchase(ctx context.Context, tx pgx.Tx, orgID string, cs stripe.CheckoutSession) (func(), error) {
 	bundleStr := cs.Metadata["bundle"]
 	var bundle int
 	if _, err := fmt.Sscanf(bundleStr, "%d", &bundle); err != nil || bundle <= 0 {
 		h.log.Error("invalid bundle in credit purchase metadata", "bundle", bundleStr, "org_id", orgID)
-		return nil
+		return nil, nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	tx, err := h.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx for credit purchase: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
 	amountCents := int(cs.AmountTotal)
 
 	// G2-Issue-4: ON CONFLICT (stripe_checkout_session) DO NOTHING.
 	// If the row already exists, RETURNING is empty and we treat the
 	// delivery as duplicate (the wallet UPDATE is skipped). The UNIQUE
-	// constraint from migration 014 backs this guarantee.
+	// constraint from migration 014 backs this guarantee. This per-row
+	// belt is now redundant with the processed_stripe_events claim in the
+	// same tx, but kept as defense-in-depth against a re-keyed event id.
 	var insertedID string
-	err = tx.QueryRow(ctx,
+	err := tx.QueryRow(ctx,
 		`INSERT INTO credit_purchases (org_id, credits, amount_cents, stripe_checkout_session)
 		 VALUES ($1, $2, $3, $4)
 		 ON CONFLICT (stripe_checkout_session) DO NOTHING
@@ -402,27 +410,24 @@ func (h *BillingHandler) handleCreditPurchase(orgID string, cs stripe.CheckoutSe
 		orgID, bundle, amountCents, cs.ID,
 	).Scan(&insertedID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Duplicate delivery — already credited.
+		// Duplicate delivery — already credited. The outer tx commits the
+		// idempotency claim; no wallet update.
 		h.log.Info("credit purchase already processed, skipping", "session", cs.ID)
-		return tx.Commit(ctx)
+		return nil, nil
 	}
 	if err != nil {
-		return fmt.Errorf("log credit purchase: %w", err)
+		return nil, fmt.Errorf("log credit purchase: %w", err)
 	}
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses SET credits = credits + $1 WHERE org_id = $2`,
 		bundle, orgID,
 	); err != nil {
-		return fmt.Errorf("add credits to wallet: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit credit purchase: %w", err)
+		return nil, fmt.Errorf("add credits to wallet: %w", err)
 	}
 
 	h.log.Info("credits added", "org_id", orgID, "bundle", bundle, "amount_cents", amountCents)
-	return nil
+	return nil, nil
 }
 
 // handleSubscriptionUpgrade upgrades an org to Enterprise tier. Issues a fresh
@@ -438,44 +443,35 @@ func (h *BillingHandler) handleCreditPurchase(orgID string, cs stripe.CheckoutSe
 // inside the transaction and persisted as part of the same UPDATE;
 // the Clerk PATCH is best-effort and runs post-commit (already
 // idempotent — Clerk metadata writes overwrite).
-func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.CheckoutSession) error {
+func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.Tx, orgID string, cs stripe.CheckoutSession) (func(), error) {
 	customerID := ""
 	if cs.Customer != nil {
 		customerID = cs.Customer.ID
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
 	// Per-event-type idempotency belt: the processed_stripe_events
 	// guard at Webhook entry is the suspenders, but if a retry slips
-	// through during a rollback we still skip the duplicate write.
+	// through we still skip the duplicate write.
 	var currentTier string
-	if err := h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "enterprise" {
+	if err := tx.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "enterprise" {
 		h.log.Info("org already enterprise, skipping duplicate webhook", "org_id", orgID)
-		return nil
+		return nil, nil
 	}
 
 	entKey, err := generateLicenseKey("mg_ent_")
 	if err != nil {
-		return fmt.Errorf("generate enterprise license key: %w", err)
+		return nil, fmt.Errorf("generate enterprise license key: %w", err)
 	}
 
 	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierEnterprise, 30*24*time.Hour)
 	if err != nil {
-		return fmt.Errorf("sign enterprise JWT: %w", err)
+		return nil, fmt.Errorf("sign enterprise JWT: %w", err)
 	}
-
-	tx, err := h.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx for subscription upgrade: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
 	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
 	if err != nil {
-		return fmt.Errorf("encrypt enterprise JWT: %w", err)
+		return nil, fmt.Errorf("encrypt enterprise JWT: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
@@ -486,33 +482,30 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 		 WHERE org_id = $2`,
 		customerID, orgID, license.HashKey(entKey), jwtEnc, jwtExp,
 	); err != nil {
-		return fmt.Errorf("update license tier in DB: %w", err)
+		return nil, fmt.Errorf("update license tier in DB: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit subscription upgrade: %w", err)
-	}
+	// Side effects run post-commit (the DB is the source of truth — the
+	// dashboard reads tier from /license/info). Clerk PATCH is best-effort;
+	// a failure is logged at ERROR for reconciliation.
+	postCommit := func() {
+		if err := h.clerk.UpdateOrgOnUpgrade(orgID, "enterprise", customerID, entKey); err != nil {
+			h.log.Error("failed to update org metadata in Clerk (DB committed; reconcile via admin)", "error", err, "org_id", orgID)
+		}
+		h.log.Info("org upgraded to Enterprise", "org_id", orgID, "stripe_customer", customerID)
 
-	// Clerk PATCH is best-effort post-commit. A failure here is logged
-	// at ERROR; reconciliation alerts pick it up. The DB is the source
-	// of truth — the dashboard reads tier from /license/info.
-	if err := h.clerk.UpdateOrgOnUpgrade(orgID, "enterprise", customerID, entKey); err != nil {
-		h.log.Error("failed to update org metadata in Clerk (DB committed; reconcile via admin)", "error", err, "org_id", orgID)
-	}
-
-	h.log.Info("org upgraded to Enterprise", "org_id", orgID, "stripe_customer", customerID)
-
-	notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	go func() {
-		defer notifyCancel()
-		defer func() {
-			if rec := recover(); rec != nil {
-				h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
-			}
+		notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		go func() {
+			defer notifyCancel()
+			defer func() {
+				if rec := recover(); rec != nil {
+					h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+				}
+			}()
+			h.founder.NotifyProUpgrade(notifyCtx, orgID)
 		}()
-		h.founder.NotifyProUpgrade(notifyCtx, orgID)
-	}()
-	return nil
+	}
+	return postCommit, nil
 }
 
 // handleSubscriptionCreated mostly logs; the upgrade work happens in
@@ -523,10 +516,10 @@ func (h *BillingHandler) handleSubscriptionUpgrade(orgID string, cs stripe.Check
 // G2-Issue-11: sub.Metadata["org_id"] is now populated by CreateCheckout
 // (params.SubscriptionData.AddMetadata). Older subscriptions (pre-S30)
 // fall back to the stripe_customer_id lookup.
-func (h *BillingHandler) handleSubscriptionCreated(event stripe.Event) error {
+func (h *BillingHandler) handleSubscriptionCreated(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var sub stripe.Subscription
 	if err := json.Unmarshal(event.Data.Raw, &sub); err != nil {
-		return fmt.Errorf("parse subscription.created: %w", err)
+		return nil, fmt.Errorf("parse subscription.created: %w", err)
 	}
 	customerID := ""
 	if sub.Customer != nil {
@@ -535,28 +528,23 @@ func (h *BillingHandler) handleSubscriptionCreated(event stripe.Event) error {
 	orgID := sub.Metadata["org_id"]
 	if orgID == "" && customerID != "" {
 		// Fall back to looking up the org by stripe_customer_id.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = h.db.QueryRow(ctx,
+		_ = tx.QueryRow(ctx,
 			`SELECT org_id FROM licenses WHERE stripe_customer_id = $1 AND active = true LIMIT 1`,
 			customerID,
 		).Scan(&orgID)
 	}
 	if orgID == "" {
 		h.log.Warn("subscription.created missing org_id", "customer", customerID)
-		return nil
+		return nil, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
 	var currentTier string
-	_ = h.db.QueryRow(ctx,
+	_ = tx.QueryRow(ctx,
 		`SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID,
 	).Scan(&currentTier)
 	if currentTier == "enterprise" {
 		h.log.Info("subscription.created: org already enterprise, no-op", "org_id", orgID)
-		return nil
+		return nil, nil
 	}
 
 	// Promote — synthesise a CheckoutSession-like value to reuse existing logic.
@@ -564,7 +552,7 @@ func (h *BillingHandler) handleSubscriptionCreated(event stripe.Event) error {
 	if customerID != "" {
 		cs.Customer = &stripe.Customer{ID: customerID}
 	}
-	return h.handleSubscriptionUpgrade(orgID, cs)
+	return h.handleSubscriptionUpgrade(ctx, tx, orgID, cs)
 }
 
 // handleSubscriptionUpdated handles plan changes and status flips.
@@ -574,10 +562,10 @@ func (h *BillingHandler) handleSubscriptionCreated(event stripe.Event) error {
 // the customer had been demoted to credits during past_due, recovery
 // left them stuck on credits. Now we additionally re-promote when the
 // recovery transition crosses from non-enterprise back to active.
-func (h *BillingHandler) handleSubscriptionUpdated(event stripe.Event) error {
+func (h *BillingHandler) handleSubscriptionUpdated(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var sub stripe.Subscription
 	if err := json.Unmarshal(event.Data.Raw, &sub); err != nil {
-		return fmt.Errorf("parse subscription.updated: %w", err)
+		return nil, fmt.Errorf("parse subscription.updated: %w", err)
 	}
 	orgID := sub.Metadata["org_id"]
 	customerID := ""
@@ -585,32 +573,27 @@ func (h *BillingHandler) handleSubscriptionUpdated(event stripe.Event) error {
 		customerID = sub.Customer.ID
 	}
 	if orgID == "" && customerID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = h.db.QueryRow(ctx,
+		_ = tx.QueryRow(ctx,
 			`SELECT org_id FROM licenses WHERE stripe_customer_id = $1 AND active = true LIMIT 1`,
 			customerID,
 		).Scan(&orgID)
 	}
 	if orgID == "" {
 		h.log.Debug("subscription.updated without org_id, skipping", "id", sub.ID)
-		return nil
+		return nil, nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	switch sub.Status {
 	case stripe.SubscriptionStatusActive, stripe.SubscriptionStatusTrialing:
 		// Recovered from past_due — clear the flag.
-		if _, err := h.db.Exec(ctx,
+		if _, err := tx.Exec(ctx,
 			`UPDATE licenses
 			 SET payment_status = 'active', past_due_since = NULL
 			 WHERE org_id = $1 AND payment_status = 'past_due'`,
 			orgID,
 		); err != nil {
 			h.log.Error("failed to clear past_due on recovery", "error", err, "org_id", orgID)
-			return err
+			return nil, err
 		}
 
 		// G2-Issue-15: if the org was demoted to credits during the
@@ -620,31 +603,31 @@ func (h *BillingHandler) handleSubscriptionUpdated(event stripe.Event) error {
 		// owns the downgrade lifecycle).
 		if sub.CancelAtPeriodEnd {
 			h.log.Info("subscription.updated: cancel_at_period_end set, skipping re-promotion", "org_id", orgID)
-			return nil
+			return nil, nil
 		}
 		var currentTier string
-		_ = h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier)
+		_ = tx.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier)
 		if currentTier != "enterprise" {
 			h.log.Info("subscription.updated: re-promoting recovered org to enterprise", "org_id", orgID, "prev_tier", currentTier)
 			cs := stripe.CheckoutSession{}
 			if customerID != "" {
 				cs.Customer = &stripe.Customer{ID: customerID}
 			}
-			return h.handleSubscriptionUpgrade(orgID, cs)
+			return h.handleSubscriptionUpgrade(ctx, tx, orgID, cs)
 		}
 	case stripe.SubscriptionStatusPastDue, stripe.SubscriptionStatusUnpaid:
-		if _, err := h.db.Exec(ctx,
+		if _, err := tx.Exec(ctx,
 			`UPDATE licenses
 			 SET payment_status = 'past_due', past_due_since = COALESCE(past_due_since, NOW())
 			 WHERE org_id = $1`,
 			orgID,
 		); err != nil {
 			h.log.Error("failed to set past_due", "error", err, "org_id", orgID)
-			return err
+			return nil, err
 		}
 		h.log.Warn("subscription past_due", "org_id", orgID, "status", sub.Status)
 	}
-	return nil
+	return nil, nil
 }
 
 // handleInvoicePaymentFailed marks the license past_due and pings the
@@ -653,77 +636,76 @@ func (h *BillingHandler) handleSubscriptionUpdated(event stripe.Event) error {
 // G2-Issue-10: pre-S30 this fired NotifyProUpgrade with a ":warning:
 // payment_failed:" string prefix, polluting any "upgrades this week"
 // counter that downstream consumers maintain.
-func (h *BillingHandler) handleInvoicePaymentFailed(event stripe.Event) error {
+func (h *BillingHandler) handleInvoicePaymentFailed(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var inv stripe.Invoice
 	if err := json.Unmarshal(event.Data.Raw, &inv); err != nil {
-		return fmt.Errorf("parse invoice.payment_failed: %w", err)
+		return nil, fmt.Errorf("parse invoice.payment_failed: %w", err)
 	}
 	customerID := ""
 	if inv.Customer != nil {
 		customerID = inv.Customer.ID
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
 	var orgID string
-	if err := h.db.QueryRow(ctx,
+	if err := tx.QueryRow(ctx,
 		`SELECT org_id FROM licenses WHERE stripe_customer_id = $1 AND active = true LIMIT 1`,
 		customerID,
 	).Scan(&orgID); err != nil {
 		h.log.Warn("invoice.payment_failed: no license matched", "customer", customerID)
-		return nil
+		return nil, nil
 	}
 
-	if _, err := h.db.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
 		 SET payment_status = 'past_due', past_due_since = COALESCE(past_due_since, NOW())
 		 WHERE org_id = $1`,
 		orgID,
 	); err != nil {
-		return fmt.Errorf("mark license past_due: %w", err)
+		return nil, fmt.Errorf("mark license past_due: %w", err)
 	}
 	h.log.Warn("payment failed — license marked past_due", "org_id", orgID, "amount_due", inv.AmountDue)
 
+	var postCommit func()
 	if h.founder != nil {
-		notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		go func() {
-			defer notifyCancel()
-			defer func() {
-				if rec := recover(); rec != nil {
-					h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
-				}
+		amountDue := inv.AmountDue
+		postCommit = func() {
+			notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			go func() {
+				defer notifyCancel()
+				defer func() {
+					if rec := recover(); rec != nil {
+						h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+					}
+				}()
+				h.founder.NotifyPaymentFailed(notifyCtx, orgID, amountDue)
 			}()
-			h.founder.NotifyPaymentFailed(notifyCtx, orgID, inv.AmountDue)
-		}()
+		}
 	}
-	return nil
+	return postCommit, nil
 }
 
 // handleInvoicePaymentSucceeded clears past_due once payment recovers.
-func (h *BillingHandler) handleInvoicePaymentSucceeded(event stripe.Event) error {
+func (h *BillingHandler) handleInvoicePaymentSucceeded(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var inv stripe.Invoice
 	if err := json.Unmarshal(event.Data.Raw, &inv); err != nil {
-		return fmt.Errorf("parse invoice.payment_succeeded: %w", err)
+		return nil, fmt.Errorf("parse invoice.payment_succeeded: %w", err)
 	}
 	customerID := ""
 	if inv.Customer != nil {
 		customerID = inv.Customer.ID
 	}
 	if customerID == "" {
-		return nil
+		return nil, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := h.db.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
 		 SET payment_status = 'active', past_due_since = NULL
 		 WHERE stripe_customer_id = $1 AND payment_status = 'past_due'`,
 		customerID,
 	); err != nil {
-		return fmt.Errorf("clear past_due on payment success: %w", err)
+		return nil, fmt.Errorf("clear past_due on payment success: %w", err)
 	}
-	return nil
+	return nil, nil
 }
 
 // handleSubscriptionDeleted handles Enterprise cancellation.
@@ -732,13 +714,14 @@ func (h *BillingHandler) handleInvoicePaymentSucceeded(event stripe.Event) error
 // subscription.deleted event, breaking every customer CI pipeline at
 // midnight when they cancel at end-of-month. Now we honour
 // CancelAtPeriodEnd + CurrentPeriodEnd to record a grace window on
-// licenses.grace_until; a daily sweeper (not yet wired — Sprint 31
-// follow-up) demotes once the grace window elapses. Immediate
-// terminations (refund, fraud, etc.) still downgrade in place.
-func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) error {
+// licenses.grace_until; the daily grace sweeper (SweepExpiredGrace, wired
+// in main.go) demotes once the grace window elapses, and /license/refresh
+// stops minting Enterprise JWTs past grace. Immediate terminations
+// (refund, fraud, etc.) still downgrade in place.
+func (h *BillingHandler) handleSubscriptionDeleted(ctx context.Context, tx pgx.Tx, event stripe.Event) (func(), error) {
 	var sub stripe.Subscription
 	if err := json.Unmarshal(event.Data.Raw, &sub); err != nil {
-		return fmt.Errorf("parse subscription.deleted: %w", err)
+		return nil, fmt.Errorf("parse subscription.deleted: %w", err)
 	}
 
 	orgID := sub.Metadata["org_id"]
@@ -747,20 +730,15 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) error {
 		customerID = sub.Customer.ID
 	}
 	if orgID == "" && customerID != "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = h.db.QueryRow(ctx,
+		_ = tx.QueryRow(ctx,
 			`SELECT org_id FROM licenses WHERE stripe_customer_id = $1 AND active = true LIMIT 1`,
 			customerID,
 		).Scan(&orgID)
 	}
 	if orgID == "" {
 		h.log.Error("subscription.deleted missing org_id metadata", "sub_id", sub.ID)
-		return nil
+		return nil, nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	// G2-Issue-8: grace window decision.
 	//
@@ -784,64 +762,68 @@ func (h *BillingHandler) handleSubscriptionDeleted(event stripe.Event) error {
 	}
 
 	var currentTier string
-	if err := h.db.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "credits" {
+	if err := tx.QueryRow(ctx, `SELECT tier FROM licenses WHERE org_id = $1 AND active = true`, orgID).Scan(&currentTier); err == nil && currentTier == "credits" {
 		// Already downgraded by an earlier delivery — idempotent.
 		h.log.Info("org already on credits tier, skipping duplicate webhook", "org_id", orgID)
-		return nil
+		return nil, nil
 	}
 
 	if !graceUntil.IsZero() {
-		// Record the grace window; do NOT rotate the key yet. The
-		// CLI continues to validate against the existing JWT until
-		// grace_until passes and a sweeper demotes the row.
-		if _, err := h.db.Exec(ctx,
+		// Record the grace window; do NOT rotate the key yet. The CLI
+		// continues to validate against the existing JWT until grace_until
+		// passes and the sweeper demotes the row (and /license/refresh
+		// stops handing out Enterprise tokens once grace lapses). The
+		// payment_status='canceled' write commits atomically with the
+		// processed_stripe_events claim — closing the give-it-away path
+		// where a failed UPDATE used to leave the org Enterprise forever.
+		if _, err := tx.Exec(ctx,
 			`UPDATE licenses
 			 SET grace_until = $2,
 			     payment_status = 'canceled'
 			 WHERE org_id = $1`,
 			orgID, graceUntil,
 		); err != nil {
-			return fmt.Errorf("write grace_until: %w", err)
+			return nil, fmt.Errorf("write grace_until: %w", err)
 		}
 		h.log.Info("enterprise org cancelled; grace recorded", "org_id", orgID, "grace_until", graceUntil)
 
+		var postCommit func()
 		if h.founder != nil {
-			notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-			go func() {
-				defer notifyCancel()
-				defer func() {
-					if rec := recover(); rec != nil {
-						h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
-					}
+			gu := graceUntil
+			postCommit = func() {
+				notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				go func() {
+					defer notifyCancel()
+					defer func() {
+						if rec := recover(); rec != nil {
+							h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+						}
+					}()
+					h.founder.NotifyCancel(notifyCtx, orgID, gu)
 				}()
-				h.founder.NotifyCancel(notifyCtx, orgID, graceUntil)
-			}()
+			}
 		}
-		return nil
+		return postCommit, nil
 	}
 
 	// No grace window — immediate downgrade.
-	return h.downgradeToCredits(ctx, orgID)
+	return h.downgradeToCredits(ctx, tx, orgID)
 }
 
 // downgradeToCredits rotates the license key + JWT to a credits-tier
-// state with zero balance. Separated from handleSubscriptionDeleted so
-// the future grace-sweeper can call it directly.
-func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) error {
+// state with zero balance, on the supplied transaction. Separated from
+// handleSubscriptionDeleted so the grace sweeper (SweepExpiredGrace) can
+// call it directly. Returns a post-commit callback (Clerk PATCH + founder
+// notify) the caller runs only after committing the tx.
+func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgID string) (func(), error) {
 	basicKey, err := generateLicenseKey("mg_basic_")
 	if err != nil {
-		return fmt.Errorf("generate basic license key: %w", err)
+		return nil, fmt.Errorf("generate basic license key: %w", err)
 	}
 	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierCredits, 30*24*time.Hour)
 	if err != nil {
-		return fmt.Errorf("sign credits JWT on downgrade: %w", err)
+		return nil, fmt.Errorf("sign credits JWT on downgrade: %w", err)
 	}
-
-	tx, err := h.db.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx for downgrade: %w", err)
-	}
-	defer tx.Rollback(ctx)
 
 	// G4-14: revoke the old enterprise JWT's JTI before swap so the
 	// downgraded customer's cached enterprise token can't keep working
@@ -859,7 +841,7 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 				 ON CONFLICT (jti) DO NOTHING`,
 				oldJTI, orgID,
 			); err != nil {
-				return fmt.Errorf("revoke old jti on downgrade: %w", err)
+				return nil, fmt.Errorf("revoke old jti on downgrade: %w", err)
 			}
 		}
 	}
@@ -867,7 +849,7 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
 	if err != nil {
-		return fmt.Errorf("encrypt credits JWT on downgrade: %w", err)
+		return nil, fmt.Errorf("encrypt credits JWT on downgrade: %w", err)
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
@@ -877,30 +859,27 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, orgID string) e
 		 WHERE org_id = $1`,
 		orgID, license.HashKey(basicKey), jwtEnc, jwtExp,
 	); err != nil {
-		return fmt.Errorf("downgrade license tier in DB: %w", err)
+		return nil, fmt.Errorf("downgrade license tier in DB: %w", err)
 	}
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit downgrade: %w", err)
-	}
+	postCommit := func() {
+		if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", basicKey); err != nil {
+			h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
+		}
+		h.log.Info("org downgraded to credits tier (credits=0)", "org_id", orgID)
 
-	if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", basicKey); err != nil {
-		h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
-	}
-
-	h.log.Info("org downgraded to credits tier (credits=0)", "org_id", orgID)
-
-	if h.founder != nil {
-		notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		go func() {
-			defer notifyCancel()
-			defer func() {
-				if rec := recover(); rec != nil {
-					h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
-				}
+		if h.founder != nil {
+			notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			go func() {
+				defer notifyCancel()
+				defer func() {
+					if rec := recover(); rec != nil {
+						h.log.Error("founder notify panic", "panic", rec, "org_id", orgID)
+					}
+				}()
+				h.founder.NotifyCancel(notifyCtx, orgID, time.Time{})
 			}()
-			h.founder.NotifyCancel(notifyCtx, orgID, time.Time{})
-		}()
+		}
 	}
-	return nil
+	return postCommit, nil
 }
