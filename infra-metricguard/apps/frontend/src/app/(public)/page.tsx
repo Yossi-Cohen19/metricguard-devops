@@ -23,17 +23,17 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 export const metadata: Metadata = {
   title: "MetricGuard — Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 1,984 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision. Enterprise-grade from $25/scan.",
   openGraph: {
     title: "MetricGuard — Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 1,984 rules, 93.69% precision. Enterprise-grade from $25/scan.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% precision. Enterprise-grade from $25/scan.",
   },
 };
 
 const STATS_ROW1 = [
   { value: "22", label: "Languages" },
-  { value: "1,984", label: "Semgrep Rules" },
+  { value: "2,063", label: "Semgrep Rules" },
   { value: "12,000+", label: "Real Cardinality Traps" },
   { value: "93.69%", label: "Precision" },
   { value: "94.4%", label: "FP Suppression Rate" },
@@ -106,7 +106,7 @@ const FEATURES = [
 ];
 
 const CREDITS_FEATURES = [
-  "1,984 Semgrep rules across 22 languages (mix of AST patterns and Semgrep generic-mode regex matchers; DFA + SSA provide the deeper proof)",
+  "2,063 Semgrep rules across 22 languages (mix of AST patterns and Semgrep generic-mode regex matchers; DFA + SSA provide the deeper proof)",
   "22 DFA engines (tree-sitter backward tracing)",
   "5 SSA taint analyzers (Go, TypeScript, C#, Java, Python)",
   "Signal Quality Analysis (97.9% accuracy)",

@@ -57,7 +57,7 @@ export default function PreviewFindingsPage() {
             <h2 className="text-2xl font-bold tracking-tight">Find your own cardinality bombs</h2>
             <p className="max-w-xl text-sm text-muted-foreground">
               Run <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">metricguard scan . --upload</code>{" "}
-              and findings populate here in seconds. 22 languages, 5 SSA engines, 1,984 rules.
+              and findings populate here in seconds. 22 languages, 5 SSA engines, 2,063 rules.
             </p>
             <Button asChild size="lg" className="gap-2">
               <Link href="/sign-up">
