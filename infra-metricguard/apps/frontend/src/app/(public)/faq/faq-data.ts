@@ -35,7 +35,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Is MetricGuard open source?",
-        a: "No. The CLI ships as a signed, compiled binary with embedded rules and engines under an Open Core model: integration documentation, GitHub Action, examples, and the marketing site are publicly available, while the detection engines and rule packs remain proprietary. The commercial subscription covers engine licensing, the hosted SaaS dashboard, ongoing rule updates, precision audits, and enterprise support.",
+        a: "No. MetricGuard is distributed as a licensed Python package (PyPI wheel or Docker image), gated by Ed25519-signed JWT license tokens; the Go and C# SSA engines ship as compiled binaries. Integration documentation, the GitHub Action, examples, and the marketing site are publicly available, while the detection engines and rule packs remain proprietary and licensed. The commercial subscription covers engine licensing, the hosted SaaS dashboard, ongoing rule updates, precision audits, and enterprise support.",
       },
     ],
   },
