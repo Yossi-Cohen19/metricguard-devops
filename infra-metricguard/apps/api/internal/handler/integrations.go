@@ -12,6 +12,12 @@ import (
 	"github.com/metricguard/api/internal/crypto"
 )
 
+// integrationsToggleMaxBytes caps the PUT /api/v1/integrations/{provider}
+// body. The payload is a handful of short config strings (URLs, tokens,
+// project keys); 16 KiB is far above any real config and bounds the
+// authenticated JSON endpoint. (G1)
+const integrationsToggleMaxBytes = 16 << 10
+
 // IntegrationsHandler manages per-org integration config (Jira auto-create, Slack, etc.).
 type IntegrationsHandler struct {
 	db  DB
@@ -161,6 +167,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, integrationsToggleMaxBytes)
 	var req struct {
 		Enabled        bool    `json:"enabled"`
 		MinSeverity    *string `json:"min_severity,omitempty"`
@@ -171,7 +178,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		JiraProjectKey *string `json:"jira_project_key,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
 		return
 	}
 

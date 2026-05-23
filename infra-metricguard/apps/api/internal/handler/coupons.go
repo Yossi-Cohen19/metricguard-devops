@@ -13,6 +13,11 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// couponRedeemMaxBytes caps the POST /api/v1/coupons/redeem body. The
+// payload is a single short code string; 4 KiB is far above any real
+// coupon code and bounds the authenticated JSON endpoint. (G1)
+const couponRedeemMaxBytes = 4 << 10
+
 // CouponsHandler validates and redeems promotional coupons.
 type CouponsHandler struct {
 	db  DB
@@ -42,11 +47,12 @@ func (h *CouponsHandler) Redeem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, couponRedeemMaxBytes)
 	var req struct {
 		Code string `json:"code"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
 		return
 	}
 	code := strings.TrimSpace(req.Code)

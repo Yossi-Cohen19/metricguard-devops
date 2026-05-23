@@ -10,6 +10,12 @@ import (
 	"github.com/metricguard/api/internal/model"
 )
 
+// policyUploadMaxBytes caps the POST /api/v1/policies/results body at
+// 1 MiB. A policy result is a report_id plus a bounded set of rule
+// outcomes; 1 MiB is well above any real evaluation and bounds the
+// authenticated JSON endpoint. (G1)
+const policyUploadMaxBytes = 1 << 20
+
 // PolicyHandler serves policy evaluation results.
 type PolicyHandler struct {
 	db  DB
@@ -85,9 +91,10 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, policyUploadMaxBytes)
 	var req model.PolicyUploadRequest
 	if err := decodeJSON(r, &req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
 		return
 	}
 	if req.ReportID == "" {
