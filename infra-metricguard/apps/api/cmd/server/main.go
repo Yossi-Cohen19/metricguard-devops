@@ -392,6 +392,7 @@ func main() {
 		}
 		sweepSarifRetention(context.Background(), pool, log)
 		pruneRevokedJWTs(context.Background(), pool, log)
+		billingH.SweepExpiredGrace(context.Background())
 		ticker := time.NewTicker(24 * time.Hour)
 		defer ticker.Stop()
 		for {
@@ -402,6 +403,11 @@ func main() {
 				// 30-day exp passes; prune past a 31-day window so the table
 				// and the published list stay bounded.
 				pruneRevokedJWTs(context.Background(), pool, log)
+				// G2: demote orgs whose Enterprise grace window has elapsed.
+				// grace_until is recorded on cancel-at-period-end but only
+				// acted on here — without this sweep a cancelled org keeps
+				// Enterprise at zero revenue until its JWT's 30-day exp.
+				billingH.SweepExpiredGrace(context.Background())
 			case <-done:
 				return
 			}

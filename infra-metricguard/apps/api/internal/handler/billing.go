@@ -489,8 +489,10 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	// dashboard reads tier from /license/info). Clerk PATCH is best-effort;
 	// a failure is logged at ERROR for reconciliation.
 	postCommit := func() {
-		if err := h.clerk.UpdateOrgOnUpgrade(orgID, "enterprise", customerID, entKey); err != nil {
-			h.log.Error("failed to update org metadata in Clerk (DB committed; reconcile via admin)", "error", err, "org_id", orgID)
+		if h.clerk != nil {
+			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "enterprise", customerID, entKey); err != nil {
+				h.log.Error("failed to update org metadata in Clerk (DB committed; reconcile via admin)", "error", err, "org_id", orgID)
+			}
 		}
 		h.log.Info("org upgraded to Enterprise", "org_id", orgID, "stripe_customer", customerID)
 
@@ -863,8 +865,10 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	}
 
 	postCommit := func() {
-		if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", basicKey); err != nil {
-			h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
+		if h.clerk != nil {
+			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", basicKey); err != nil {
+				h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
+			}
 		}
 		h.log.Info("org downgraded to credits tier (credits=0)", "org_id", orgID)
 
@@ -882,4 +886,88 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		}
 	}
 	return postCommit, nil
+}
+
+// SweepExpiredGrace demotes every Enterprise org whose grace window has
+// elapsed. handleSubscriptionDeleted records grace_until + payment_status=
+// 'canceled' on a cancel-at-period-end but does NOT rotate the key (the CLI
+// keeps validating against its cached JWT until grace lapses). This sweep is
+// the half that actually reads grace_until and demotes once it passes —
+// closing the give-it-away where grace_until was written but never acted on.
+// /license/refresh independently stops minting Enterprise JWTs past grace, so
+// a cancelled org cannot refresh its way back to Enterprise between sweeps.
+//
+// Each org is demoted in its own transaction (re-checked FOR UPDATE so a
+// concurrent re-subscribe cannot be clobbered) and one failure does not block
+// the rest. Run on the daily background sweep.
+func (h *BillingHandler) SweepExpiredGrace(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx,
+		`SELECT org_id FROM licenses
+		 WHERE tier = 'enterprise' AND active = true
+		   AND grace_until IS NOT NULL AND grace_until < NOW()`,
+	)
+	if err != nil {
+		h.log.Error("grace sweep: query expired-grace orgs failed", "error", err)
+		return
+	}
+	var orgs []string
+	for rows.Next() {
+		var org string
+		if err := rows.Scan(&org); err == nil {
+			orgs = append(orgs, org)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		h.log.Error("grace sweep: row iteration failed", "error", err)
+		return
+	}
+
+	demoted := 0
+	for _, org := range orgs {
+		tx, err := h.db.Begin(ctx)
+		if err != nil {
+			h.log.Error("grace sweep: begin tx failed", "error", err, "org_id", org)
+			continue
+		}
+		// Re-check inside the tx with FOR UPDATE so a concurrent upgrade or
+		// webhook delivery that re-subscribed the org between the SELECT and
+		// now is not clobbered.
+		var graceLapsed bool
+		if err := tx.QueryRow(ctx,
+			`SELECT (grace_until IS NOT NULL AND grace_until < NOW())
+			 FROM licenses
+			 WHERE org_id = $1 AND tier = 'enterprise' AND active = true
+			 FOR UPDATE`,
+			org,
+		).Scan(&graceLapsed); err != nil {
+			// Row vanished or no longer enterprise — skip.
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		if !graceLapsed {
+			_ = tx.Rollback(ctx)
+			continue
+		}
+		postCommit, err := h.downgradeToCredits(ctx, tx, org)
+		if err != nil {
+			_ = tx.Rollback(ctx)
+			h.log.Error("grace sweep: downgrade failed", "error", err, "org_id", org)
+			continue
+		}
+		if err := tx.Commit(ctx); err != nil {
+			h.log.Error("grace sweep: commit failed", "error", err, "org_id", org)
+			continue
+		}
+		if postCommit != nil {
+			postCommit()
+		}
+		demoted++
+	}
+	if demoted > 0 {
+		h.log.Info("grace sweep: demoted expired-grace orgs", "count", demoted)
+	}
 }

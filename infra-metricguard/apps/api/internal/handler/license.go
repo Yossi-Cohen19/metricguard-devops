@@ -220,16 +220,18 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var (
-		orgID, tier string
-		active      bool
-		legacyKey   bool
-		expiresAt   time.Time
+		orgID, tier   string
+		active        bool
+		legacyKey     bool
+		expiresAt     time.Time
+		paymentStatus string
+		graceUntil    *time.Time
 	)
 	err := h.db.QueryRow(ctx,
-		`SELECT org_id, tier, active, expires_at, legacy_key
+		`SELECT org_id, tier, active, expires_at, legacy_key, payment_status, grace_until
 		 FROM licenses WHERE key_hash = $1`,
 		license.HashKey(req.LicenseKey),
-	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey)
+	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey, &paymentStatus, &graceUntil)
 	if err != nil {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "license key not found"})
 		return
@@ -250,6 +252,21 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	default:
 		// Legacy `pro` and `free` rows map to credits — they keep their old
 		// keys until the user regenerates, but receive a credits-tier JWT.
+		jwtTier = license.TierCredits
+	}
+
+	// G2: honor the grace window. handleSubscriptionDeleted records
+	// grace_until + payment_status='canceled' on a cancel-at-period-end and
+	// keeps the row on the Enterprise tier until the daily sweeper demotes
+	// it. But the row is still tier='enterprise' between cancellation and the
+	// next sweep, so refreshing here would mint a fresh 30-day Enterprise JWT
+	// and effectively un-cancel the org. Once grace_until has passed, refuse
+	// to re-mint Enterprise — issue a credits-tier token instead. (In-grace,
+	// i.e. grace_until still in the future, the org keeps Enterprise, which
+	// is the intended paid-through-period-end behavior.)
+	if jwtTier == license.TierEnterprise && graceUntil != nil && time.Now().After(*graceUntil) {
+		h.log.Info("license refresh: enterprise grace lapsed, issuing credits-tier token",
+			"org_id", orgID, "payment_status", paymentStatus)
 		jwtTier = license.TierCredits
 	}
 
