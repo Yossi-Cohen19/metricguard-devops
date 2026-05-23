@@ -107,7 +107,7 @@ const FEATURES = [
 
 const CREDITS_FEATURES = [
   "2,063 Semgrep rules across 22 languages (mix of AST patterns and Semgrep generic-mode regex matchers; DFA + SSA provide the deeper proof)",
-  "22 DFA engines (tree-sitter backward tracing)",
+  "22 DFA engines (backward tracing; 12 tree-sitter-wired, the rest native-parser or regex)",
   "5 SSA taint analyzers (Go, TypeScript, C#, Java, Python)",
   "Signal Quality Analysis (97.9% accuracy)",
   "Semantic Import Gate (94.4% FP suppression)",

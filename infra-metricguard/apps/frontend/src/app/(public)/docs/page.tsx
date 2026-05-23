@@ -218,9 +218,9 @@ export default function DocsPage() {
                 {
                   icon: FileText,
                   badge: "Layer 1",
-                  title: "Semgrep AST patterns",
+                  title: "Semgrep pattern matching",
                   body:
-                    "Forward-scan candidate detection across all 22 languages, driven by 2,063 rules (about 239 AST patterns plus 1,824 generic-mode regex matchers). Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
+                    "Forward-scan candidate detection across all 22 languages, driven by 2,063 rules (about 245 AST patterns plus 1,818 generic-mode regex matchers). Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
                 },
                 {
                   icon: Layers,

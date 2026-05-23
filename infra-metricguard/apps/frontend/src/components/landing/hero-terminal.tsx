@@ -61,7 +61,7 @@ const SCAN_LINES: TerminalLine[] = [
   { text: "\u2500\u2500 Active Engines \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
   { text: "  \u25CF Semgrep            2,063 rules, 22 langs", type: "green-dot" },
   { text: "  \u25CF YAML / JSON / TOML  20+ platforms", type: "green-dot" },
-  { text: "  \u25CF DFA Engines (22)   Tree-sitter bounded proof", type: "green-dot" },
+  { text: "  \u25CF DFA Engines (22)   12 tree-sitter + 10 other", type: "green-dot" },
   { text: "  \u25CF Python SSA         Cross-module taint", type: "green-dot" },
   { text: "  \u25CF Cloud SDK          AWS, GCP, Azure", type: "green-dot" },
   { text: "  \u25CF SSA Taint (5)      Go, TS/JS, C#, Java, Python", type: "green-dot" },
