@@ -11,6 +11,14 @@ export function SiteFooter() {
           <span className="font-medium text-foreground">MetricGuard</span>
           <Separator orientation="vertical" className="mx-1 h-4" />
           <span>&copy; {new Date().getFullYear()}</span>
+          {process.env.NEXT_PUBLIC_APP_VERSION && (
+            <>
+              <Separator orientation="vertical" className="mx-1 h-4" />
+              <span className="font-mono text-xs">
+                v{process.env.NEXT_PUBLIC_APP_VERSION}
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-sm text-muted-foreground">
