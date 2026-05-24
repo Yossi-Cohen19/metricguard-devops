@@ -84,30 +84,46 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# XML-escape stdin for safe JUnit attribute/text values.
+xml_escape() {
+  sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g' -e "s/'/\&apos;/g"
+}
+
 write_evidence() {
   local rc="$1"
   mkdir -p "$EVIDENCE_DIR"
   local json="${EVIDENCE_DIR}/smoke_${ENVIRONMENT}_${RUN_TS}.json"
   local junit="${EVIDENCE_DIR}/smoke_${ENVIRONMENT}_${RUN_TS}.xml"
-  {
-    printf '{\n  "environment": "%s",\n  "api_url": "%s",\n  "build_sha": "%s",\n' \
-      "$ENVIRONMENT" "$API_URL" "$BUILD_SHA"
-    printf '  "timestamp": "%s",\n  "dry_run": %s,\n  "exit_code": %s,\n  "result": "%s",\n  "steps": [\n' \
-      "$RUN_TS" "$DRY_RUN" "$rc" "$RESULT"
-    local first=1 s
-    for s in "${STEPS[@]}"; do
-      IFS='|' read -r name status detail <<<"$s"
-      [[ $first == 1 ]] || printf ',\n'; first=0
-      printf '    {"step": "%s", "status": "%s", "detail": "%s"}' "$name" "$status" "$detail"
-    done
-    printf '\n  ]\n}\n'
-  } >"$json"
+  if ! command -v jq >/dev/null 2>&1; then
+    printf 'result=%s exit=%s env=%s build=%s (jq missing — minimal evidence)\n' \
+      "$RESULT" "$rc" "$ENVIRONMENT" "$BUILD_SHA" >"$json"
+    return 0
+  fi
+
+  # JSON via jq so quotes/backslashes/control chars in step details (which can
+  # include raw API response bodies) are always encoded correctly.
+  local steps_json='[]' s name status detail
+  for s in "${STEPS[@]}"; do
+    IFS='|' read -r name status detail <<<"$s"
+    steps_json="$(jq -c --arg n "$name" --arg s "$status" --arg d "$detail" \
+      '. + [{step:$n, status:$s, detail:$d}]' <<<"$steps_json")"
+  done
+  jq -n --arg env "$ENVIRONMENT" --arg url "$API_URL" --arg sha "$BUILD_SHA" \
+        --arg ts "$RUN_TS" --argjson dry "$DRY_RUN" --argjson rc "$rc" \
+        --arg result "$RESULT" --argjson steps "$steps_json" \
+    '{environment:$env, api_url:$url, build_sha:$sha, timestamp:$ts,
+      dry_run:($dry==1), exit_code:$rc, result:$result, steps:$steps}' >"$json"
+
+  # JUnit with XML-escaped attributes.
   {
     printf '<testsuite name="metricguard-staging-smoke" tests="%s" timestamp="%s">\n' "${#STEPS[@]}" "$RUN_TS"
     for s in "${STEPS[@]}"; do
       IFS='|' read -r name status detail <<<"$s"
-      printf '  <testcase name="%s">' "$name"
-      [[ "$status" == "PASS" ]] || printf '<failure message="%s"/>' "${detail:-$status}"
+      local name_x detail_x
+      name_x="$(printf '%s' "$name" | xml_escape)"
+      detail_x="$(printf '%s' "${detail:-$status}" | xml_escape)"
+      printf '  <testcase name="%s">' "$name_x"
+      [[ "$status" == "PASS" || "$status" == "SKIP" ]] || printf '<failure message="%s"/>' "$detail_x"
       printf '</testcase>\n'
     done
     printf '</testsuite>\n'

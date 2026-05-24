@@ -52,3 +52,16 @@ db:
 
 integrations:
   frontendURL: https://dashboard.metricguard.io
+
+# IRSA binding (Sprint F / Codex Gate B blocker). The ClusterSecretStore
+# (templates/cluster-secret-store.yaml) authenticates ESO + the API to AWS
+# Secrets Manager *through this ServiceAccount*, so it MUST carry the
+# production API IRSA role created in
+# infrastructure/environments/production/iam (role name
+# metricguard-production-irsa-api). The account id is the fail-closed
+# placeholder — the production render errors until ops fills the real account
+# (same gate as the ACM cert / db.passwordSecretKey). Without this, ESO/API
+# silently cannot read secrets even after OIDC is populated.
+serviceAccount:
+  annotations:
+    eks.amazonaws.com/role-arn: "arn:aws:iam::REPLACE_WITH_PROD_ACCOUNT_ID:role/metricguard-production-irsa-api"

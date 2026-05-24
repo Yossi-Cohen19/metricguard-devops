@@ -119,6 +119,31 @@ else
   fail "frontend Deployment is missing reloader.stakater.com/auto"
 fi
 
+# 7. Production API ServiceAccount IRSA binding ------------------------------
+hdr "7. production API ServiceAccount is bound to the IRSA role (Codex Gate B)"
+api_vp="${CHARTS}/metricguard-api/values-production.yaml"
+if grep -q 'eks.amazonaws.com/role-arn' "$api_vp" && grep -q 'metricguard-production-irsa-api' "$api_vp"; then
+  pass "values-production.yaml binds the API ServiceAccount to metricguard-production-irsa-api"
+else
+  fail "values-production.yaml missing serviceAccount eks.amazonaws.com/role-arn → ClusterSecretStore auth would be unwired"
+fi
+if command -v helm >/dev/null 2>&1; then
+  # Render with all fail-closed placeholders filled; the ServiceAccount MUST
+  # then carry the IRSA role-arn annotation.
+  rendered="$(helm template t "${CHARTS}/metricguard-api" -f "$api_vp" \
+    --set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=arn:aws:acm:us-east-1:111:certificate/x' \
+    --set-string 'db.passwordSecretKey=arn:aws:secretsmanager:us-east-1:111:secret:rds!db-x' \
+    --set-string 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::111:role/metricguard-production-irsa-api' \
+    2>/dev/null || true)"
+  if printf '%s' "$rendered" | awk '/^kind: ServiceAccount$/{sa=1} sa&&/eks.amazonaws.com\/role-arn/{found=1} END{exit !found}'; then
+    pass "rendered ServiceAccount carries eks.amazonaws.com/role-arn"
+  else
+    fail "rendered production ServiceAccount has no IRSA role-arn annotation"
+  fi
+else
+  skip "helm not installed — rendered ServiceAccount IRSA check skipped"
+fi
+
 # Summary ---------------------------------------------------------------------
 echo
 if [[ "$FAIL" -ne 0 ]]; then
