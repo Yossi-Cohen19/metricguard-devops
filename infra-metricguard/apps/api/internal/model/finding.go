@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -47,6 +48,20 @@ type Finding struct {
 	MetricName           string     `json:"metric_name,omitempty"`
 	ScanTier             string     `json:"scan_tier,omitempty"`
 	Category             string     `json:"category,omitempty"`
+
+	// D2.3/D2.4: final classification + Sprint-12 structured evidence. These
+	// carry the scanner's verdict and proof through to the dashboard detail view
+	// (matched gate, SSA sink, inter-procedural taint path, API contract hint,
+	// cardinality class, and the full structured evidence blob).
+	Classification   string          `json:"classification,omitempty"`
+	SSASink          string          `json:"ssa_sink,omitempty"`
+	MatchedGate      string          `json:"matched_gate,omitempty"`
+	APIHint          string          `json:"api_hint,omitempty"`
+	CardinalityClass string          `json:"cardinality_class,omitempty"`
+	EngineConfidence string          `json:"engine_confidence,omitempty"`
+	WhyRisky         string          `json:"why_risky,omitempty"`
+	TaintPath        json.RawMessage `json:"taint_path,omitempty"`
+	Evidence         json.RawMessage `json:"evidence,omitempty"`
 
 	CreatedAt            time.Time  `json:"created_at"`
 	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`

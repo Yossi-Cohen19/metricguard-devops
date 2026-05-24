@@ -1,0 +1,184 @@
+package parser
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"testing"
+)
+
+func newTestParser() *SARIFParser {
+	return NewSARIFParser(nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+func mgResult(level string, mg metricGuardProps) sarifResult {
+	return sarifResult{
+		RuleID:     "MG-GO-SSA-PARAM",
+		Level:      level,
+		Message:    sarifMessage{Text: "dynamic label"},
+		Properties: sarifProperties{MetricGuard: &mg},
+	}
+}
+
+// D2.2: canonical CLI severity must win over the lossy SARIF-level collapse.
+func TestSeverityPrefersMetricGuardOverLevel(t *testing.T) {
+	p := newTestParser()
+	// level=error would collapse to "critical"; metricguard.severity=high.
+	f, err := p.resultToFinding(
+		mgResult("error", metricGuardProps{Severity: "high"}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if err != nil {
+		t.Fatalf("resultToFinding: %v", err)
+	}
+	if f.Severity != "high" {
+		t.Fatalf("expected severity=high (from metricguard.severity), got %q", f.Severity)
+	}
+}
+
+func TestSeverityFallsBackToLevelWhenAbsentOrInvalid(t *testing.T) {
+	p := newTestParser()
+	for _, tc := range []struct {
+		mgSeverity string
+		want       string
+	}{
+		{"", "critical"},        // absent -> level=error -> critical
+		{"bogus", "critical"},   // invalid -> ignored -> level fallback
+		{"medium", "medium"},    // valid -> used
+	} {
+		f, _ := p.resultToFinding(
+			mgResult("error", metricGuardProps{Severity: tc.mgSeverity}),
+			"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+		)
+		if f.Severity != tc.want {
+			t.Fatalf("mgSeverity=%q: want %q got %q", tc.mgSeverity, tc.want, f.Severity)
+		}
+	}
+}
+
+// D2.3: an fp-candidate the classifier promoted to TRUE_DANGER must NOT be
+// persisted as suppressed; suppression comes from the explicit final status.
+func TestFPCandidateTrueDangerNotSuppressed(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{
+			Classification: "true_danger",
+			Status:         "open",
+			IsSuppressed:   false,
+		}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.Status != "open" {
+		t.Fatalf("expected status=open for actionable true_danger, got %q", f.Status)
+	}
+	if f.Classification != "true_danger" {
+		t.Fatalf("expected classification persisted, got %q", f.Classification)
+	}
+}
+
+func TestExplicitSuppressedStatusHonored(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("warning", metricGuardProps{
+			Classification:    "noise",
+			Status:            "suppressed",
+			IsSuppressed:      true,
+			SuppressionReason: "DFA: bounded enum",
+		}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.Status != "suppressed" {
+		t.Fatalf("expected status=suppressed, got %q", f.Status)
+	}
+	if f.SuppressionReason != "DFA: bounded enum" {
+		t.Fatalf("expected suppression reason persisted, got %q", f.SuppressionReason)
+	}
+}
+
+// Older CLI builds send no explicit status — fall back to the (now final)
+// is_suppressed boolean so behaviour stays backward-compatible.
+func TestLegacyIsSuppressedFallback(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("warning", metricGuardProps{IsSuppressed: true, SuppressionReason: "legacy"}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.Status != "suppressed" {
+		t.Fatalf("expected legacy is_suppressed to suppress, got %q", f.Status)
+	}
+}
+
+// D2.4: Sprint-12 evidence fields round-trip through the parser.
+func TestEvidenceFieldsParsed(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{
+			SSASink:          "prometheus.NewHistogram",
+			MatchedGate:      "ssa_validated_guard",
+			APIHint:          "highCardinalityKeyValue",
+			CardinalityClass: "unbounded",
+			EngineConfidence: "HIGH",
+			WhyRisky:         "user_id is unbounded",
+			TaintPath:        json.RawMessage(`["handler","buildLabels"]`),
+			Evidence:         json.RawMessage(`{"ssa":{"sink":"prometheus.NewHistogram"}}`),
+		}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.SSASink != "prometheus.NewHistogram" || f.MatchedGate != "ssa_validated_guard" {
+		t.Fatalf("ssa_sink/matched_gate not parsed: %+v", f)
+	}
+	if f.APIHint != "highCardinalityKeyValue" || f.CardinalityClass != "unbounded" {
+		t.Fatalf("api_hint/cardinality_class not parsed: %+v", f)
+	}
+	var hops []string
+	if err := json.Unmarshal(f.TaintPath, &hops); err != nil || len(hops) != 2 {
+		t.Fatalf("taint_path not parsed: %s (%v)", f.TaintPath, err)
+	}
+}
+
+func TestEvidenceDefaultsWhenAbsent(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if string(f.TaintPath) != "[]" {
+		t.Fatalf("expected taint_path default [], got %s", f.TaintPath)
+	}
+	if string(f.Evidence) != "{}" {
+		t.Fatalf("expected evidence default {}, got %s", f.Evidence)
+	}
+}
+
+// D2.5: run-level provenance is the fallback; result-level commit overrides it.
+func TestProvenanceRunLevelFallbackAndResultOverride(t *testing.T) {
+	p := newTestParser()
+	// No result-level commit -> run-level fallback used. Driver version empty
+	// here so the run-level engine_version fallback is exercised too.
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{}),
+		"rep", "org", "repo", "go-ssa", "", "runcommit", "9.9.9", nil,
+	)
+	if f.EngineCommit != "runcommit" {
+		t.Fatalf("expected run-level commit fallback, got %q", f.EngineCommit)
+	}
+	if f.EngineVersion != "9.9.9" {
+		t.Fatalf("expected run-level version fallback, got %q", f.EngineVersion)
+	}
+	// Driver version is authoritative when present.
+	f3, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "runcommit", "9.9.9", nil,
+	)
+	if f3.EngineVersion != "1.0.0" {
+		t.Fatalf("expected driver version to win, got %q", f3.EngineVersion)
+	}
+	// Result-level commit overrides run-level.
+	f2, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{EngineCommit: "resultcommit"}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "runcommit", "9.9.9", nil,
+	)
+	if f2.EngineCommit != "resultcommit" {
+		t.Fatalf("expected result-level commit override, got %q", f2.EngineCommit)
+	}
+}
