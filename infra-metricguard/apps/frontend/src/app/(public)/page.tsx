@@ -19,15 +19,16 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
+import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 
 export const metadata: Metadata = {
   title: "MetricGuard — Stop Denial of Wallet Before Production",
   description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision on the synthetic trap corpus. Enterprise-grade from $25/scan.",
+    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision on the synthetic trap corpus. Enterprise-grade from $50/scan.",
   openGraph: {
     title: "MetricGuard — Stop Denial of Wallet Before Production",
     description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% trap-corpus precision. Enterprise-grade from $25/scan.",
+      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% trap-corpus precision. Enterprise-grade from $50/scan.",
   },
 };
 
@@ -521,7 +522,7 @@ export default function LandingPage() {
                 <CardHeader>
                   <CardTitle className="text-xl">Pay-as-you-Go</CardTitle>
                   <div className="mt-2 flex items-end gap-1">
-                    <span className="text-4xl font-bold tabular-nums">$25</span>
+                    <span className="text-4xl font-bold tabular-nums">${CREDIT_BASE_PRICE}</span>
                     <span className="text-muted-foreground mb-1"> / scan</span>
                   </div>
                   <CardDescription className="mt-2">
@@ -537,29 +538,24 @@ export default function LandingPage() {
                       </p>
                     </div>
                     <ul className="divide-y divide-border/40">
-                      {[
-                        { credits: 5, price: 100, perScan: 20, save: "20%" },
-                        { credits: 10, price: 200, perScan: 20, save: "20%" },
-                        { credits: 25, price: 400, perScan: 16, save: "36%" },
-                        { credits: 50, price: 800, perScan: 16, save: "36%" },
-                      ].map((b) => (
+                      {CREDIT_BUNDLES.filter((b) => b.size > 1).map((b) => (
                         <li
-                          key={b.credits}
+                          key={b.size}
                           className="grid grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-2.5 text-sm"
                         >
                           <span className="font-semibold tabular-nums text-foreground">
-                            {b.credits} credits
+                            {b.size} credits
                           </span>
                           <span className="text-right tabular-nums text-muted-foreground">
                             <span className="font-medium text-foreground">${b.price}</span>
                             <span className="mx-1.5 text-muted-foreground/40">&middot;</span>
-                            ${b.perScan}/scan
+                            {b.perScan}/scan
                           </span>
                           <Badge
                             variant="success"
                             className="shrink-0 px-2 py-0 text-[10px] font-semibold tabular-nums"
                           >
-                            Save {b.save}
+                            {b.discount}
                           </Badge>
                         </li>
                       ))}
@@ -577,7 +573,7 @@ export default function LandingPage() {
                   </ul>
                   <Button variant="outline" size="lg" className="mt-6 w-full cursor-pointer" asChild>
                     <Link href="/sign-up">
-                      Start with $25
+                      Start with ${CREDIT_BASE_PRICE}
                       <ChevronRight aria-hidden="true" className="ml-1 h-4 w-4" />
                     </Link>
                   </Button>
@@ -595,7 +591,7 @@ export default function LandingPage() {
                 <CardHeader>
                   <CardTitle className="text-xl">Enterprise</CardTitle>
                   <div className="mt-2 flex items-end gap-1">
-                    <span className="text-4xl font-bold tabular-nums">$800</span>
+                    <span className="text-4xl font-bold tabular-nums">${ENTERPRISE_MONTHLY_USD}</span>
                     <span className="text-muted-foreground mb-1"> / month</span>
                   </div>
                   <CardDescription className="mt-2">

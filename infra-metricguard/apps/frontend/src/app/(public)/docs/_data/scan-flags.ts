@@ -135,9 +135,9 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       },
       {
         flag: "--ssa-timeout",
-        default: "9000",
+        default: "14400",
         help:
-          "Timeout in seconds for the Go SSA analyzer per module (default 9000). Increase for massive monorepos like CockroachDB or datadog-agent.",
+          "Timeout in seconds for the Go SSA analyzer per module (default 14400 / 4 hours). Increase for massive monorepos like CockroachDB or datadog-agent.",
       },
       {
         flag: "--verbose",
@@ -151,15 +151,14 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
   },
   {
     id: "saas",
-    title: "Enterprise SaaS integration",
+    title: "SaaS dashboard integration (Credits or Enterprise)",
     description:
       "Push results to dashboard.metricguard.io and authenticate the CLI.",
     flags: [
       {
         flag: "--upload",
-        enterpriseOnly: true,
         help:
-          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires an Enterprise license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Independent of --format — works with any output.",
+          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Credits-tier uploads consume one credit each; Enterprise uploads are unlimited. Independent of --format — works with any output.",
       },
       {
         flag: "--license-key",

@@ -61,7 +61,6 @@ export default async function OrgDetailPage({ params }: PageProps) {
   const { license: lic, recent_scans, findings_by_severity, credit_purchases, coupon_redemptions } = detail;
   const totalFindings = Object.values(findings_by_severity).reduce((s, n) => s + n, 0);
   const totalSpent = credit_purchases.reduce((s, p) => s + p.amount_usd, 0);
-  const apiBase = process.env.NEXT_PUBLIC_API_URL || "https://api.metricguard.io";
 
   return (
     <div className="space-y-6">
@@ -224,7 +223,7 @@ export default async function OrgDetailPage({ params }: PageProps) {
                   </div>
                   <Button asChild variant="outline" size="sm" className="gap-2 shrink-0">
                     <a
-                      href={`${apiBase}/api/v1/admin/reports/${s.id}/raw`}
+                      href={`/api/proxy/admin/reports/${s.id}/raw`}
                       target="_blank"
                       rel="noopener noreferrer"
                     >

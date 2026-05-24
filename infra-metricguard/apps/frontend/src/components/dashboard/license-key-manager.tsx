@@ -16,7 +16,8 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [licenseKey, setLicenseKey] = useState(initialKey);
-  const [retrying, setRetrying] = useState(!initialKey);
+  // Only users with license:manage (isAdmin) ever poll/reveal the raw key.
+  const [retrying, setRetrying] = useState(isAdmin && !initialKey);
   const [regenState, setRegenState] = useState<
     | { stage: "idle" }
     | { stage: "confirming" }
@@ -29,7 +30,8 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
   // If no key on first load, ensure provisioning happened (fallback for missed webhooks),
   // then poll until the server-side Clerk metadata refresh picks up the key.
   useEffect(() => {
-    if (initialKey) return;
+    // Viewers (no license:manage) must never fetch the raw key client-side.
+    if (initialKey || !isAdmin) return;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -77,6 +79,24 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
       controller.abort();
     };
   }, [initialKey]);
+
+  // Viewers without license:manage never see, reveal, or copy the raw key.
+  // The key is not even sent to their browser (settings/page.tsx passes null).
+  if (!isAdmin) {
+    return (
+      <div className="flex items-center gap-3 rounded-lg border border-border bg-muted px-4 py-3">
+        <Shield className="h-4 w-4 text-muted-foreground" />
+        <div>
+          <p className="text-sm font-medium text-foreground">
+            License key is managed by organization admins
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Ask an admin (Manage Licenses permission) to view or rotate the key.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!licenseKey && retrying) {
     return (

@@ -6,14 +6,7 @@ import { Gift, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-
-const BUNDLES = [
-  { size: 1,  price: 25,  label: "1 credit",   perScan: "$25.00", discount: null },
-  { size: 5,  price: 100, label: "5 credits",  perScan: "$20.00", discount: "Save 20%" },
-  { size: 10, price: 200, label: "10 credits", perScan: "$20.00", discount: "Save 20%" },
-  { size: 25, price: 400, label: "25 credits", perScan: "$16.00", discount: "Save 36%" },
-  { size: 50, price: 800, label: "50 credits", perScan: "$16.00", discount: "Save 36%" },
-] as const;
+import { CREDIT_BUNDLES as BUNDLES } from "@/lib/pricing";
 
 export default function CreditsPage() {
   const [balance, setBalance] = useState<{ available: number; reserved: number } | null>(null);

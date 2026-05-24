@@ -123,11 +123,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "How fast is a scan?",
-        a: "Approximately 10,000 files in 60 seconds on a 10-core machine. The per-file Semgrep timeout is 60 seconds; TypeScript type-checking is 15 seconds; the Go SSA engine has its own per-module budget (--ssa-timeout, default 9000 seconds) because inter-procedural analysis is substantially heavier. Worker count is auto-tuned from CPU and available memory.",
+        a: "Approximately 10,000 files in 60 seconds on a 10-core machine. The per-file Semgrep timeout is 60 seconds; TypeScript type-checking is 15 seconds; the Go SSA engine has its own per-module budget (--ssa-timeout, default 14400 seconds / 4 hours) because inter-procedural analysis is substantially heavier. Worker count is auto-tuned from CPU and available memory.",
       },
       {
         q: "How do I integrate with GitHub Actions?",
-        a: "Install the CLI, run metricguard scan . with --format sarif and --pr-comment-file, then upload the SARIF using github/codeql-action/upload-sarif. The /docs page provides a copy-paste workflow file. Enterprise plans additionally enable automatic PR comments via the official action and SARIF upload to the SaaS dashboard.",
+        a: "Install the CLI, run metricguard scan . with --format sarif and --pr-comment-file, then upload the SARIF using github/codeql-action/upload-sarif. The /docs page provides a copy-paste workflow file. Pay-as-you-Go and Enterprise can both --upload results to the SaaS dashboard (credits consume one credit per upload; Enterprise uploads are unlimited). Enterprise additionally enables automatic PR comments via the official action and the rest of the CI/CD flag set.",
       },
       {
         q: "What about GitLab, Jenkins, and Azure DevOps?",
@@ -166,11 +166,11 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     entries: [
       {
         q: "How does the credit system work?",
-        a: "Pay-as-you-Go bills one credit per scan. Credit bundles are available at 1/$25, 5/$100, 10/$200, 25/$400, and 50/$800; credits never expire. Each scan reserves a credit before execution and finalises it after the report is produced. If the credits API is unreachable the scan is blocked and zero credits are charged, ensuring billing integrity even under network failure.",
+        a: "Pay-as-you-Go bills one credit per scan at $50 per credit. Credit bundles are available at 1/$50, 5/$200, 10/$400, 25/$800, and 50/$1,600 (volume discounts of 20% to 36% off the $50 base); credits never expire. Each scan reserves a credit before execution and finalises it after the report is produced. If the credits API is unreachable the scan is blocked and zero credits are charged, ensuring billing integrity even under network failure.",
       },
       {
         q: "What is the difference between Pay-as-you-Go and Enterprise?",
-        a: "Both tiers receive the same scanning engines: every Semgrep rule, every DFA engine, every SSA analyser. Enterprise adds unlimited scans, the 30-day offline JWT (with 7-day grace), --upload to the SaaS dashboard, the CI/CD flag set (--staged, --pr-comment-file, the GitHub Action, JUnit XML), Jira and Slack alerting, live API pricing for the FinOps calculator, priority support, and a written SLA.",
+        a: "Both tiers receive the same scanning engines: every Semgrep rule, every DFA engine, every SSA analyser. Both can also --upload results to the SaaS dashboard and use --baseline suppression — Pay-as-you-Go consumes one credit per upload, while Enterprise uploads are unlimited. Enterprise adds unlimited scans, the 30-day offline JWT (with 7-day grace), the CI/CD automation flag set (--staged, --pr-comment-file, the GitHub Action, JUnit XML), Jira and Slack alerting, live API pricing for the FinOps calculator, priority support, and a written SLA.",
       },
       {
         q: "Do credits expire?",
@@ -182,7 +182,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Can I upgrade from Pay-as-you-Go to Enterprise?",
-        a: "Yes. The upgrade is a self-service action from the dashboard at $800 per month and is effective immediately. Unused credits remain on the organisation's wallet and can still be used after the upgrade — typically as a fallback for ad-hoc scans outside the Enterprise CI flow.",
+        a: "Yes. The upgrade is a self-service action from the dashboard at $999 per month and is effective immediately. Unused credits remain on the organisation's wallet and can still be used after the upgrade — typically as a fallback for ad-hoc scans outside the Enterprise CI flow.",
       },
       {
         q: "How are the cost estimates calculated?",
@@ -198,7 +198,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "Which platforms does live integration support?",
-        a: "Five: Datadog, Prometheus, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. These are the only platforms where the per-finding cardinality and pricing values come from a live API. The other 31 platforms in the supported list ship as static SDK-call detection — Semgrep + DFA + SSA still find unbounded labels and bind them to the static archetype-cardinality heuristic, but the cardinality is an estimate rather than a vendor-confirmed live count. Live integration is opt-in: an Enterprise customer who never sets any MG_<VENDOR>_ENABLED env var sees the same static-heuristic posture as Basic, with no outbound calls to telemetry vendors.",
+        a: "Five: Datadog, Prometheus, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. These are the only platforms where the per-finding cardinality and pricing values come from a live API. The other 31 platforms in the supported list ship as static SDK-call detection — Semgrep + DFA + SSA still find unbounded labels and bind them to the static archetype-cardinality heuristic, but the cardinality is an estimate rather than a vendor-confirmed live count. Live integration is opt-in: an Enterprise customer who never sets any MG_<VENDOR>_ENABLED env var sees the same static-heuristic posture as a default Pay-as-you-Go scan, with no outbound calls to telemetry vendors.",
       },
       {
         q: "What permissions does MetricGuard need on AWS / GCP / Azure?",
@@ -222,7 +222,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     entries: [
       {
         q: "Can MetricGuard run offline or in an air-gapped environment?",
-        a: "Yes, on the Enterprise plan, with two documented network touch-points. Activation: the licence key is exchanged once for a 30-day signed JWT via metricguard activate; on a true air-gap host this is performed on any connected machine and ~/.metricguard/license.jwt is copied across. Renewal: when the JWT expires, the CLI attempts one HTTPS call to /api/v1/license/refresh on the next scan; setting MG_LICENSE_OFFLINE=1 suppresses that call entirely (the cached JWT is honoured up to the 7-day grace period, then the CLI degrades to Basic until re-activation). Between activation and renewal the CLI runs with zero outbound network — full DFA and SSA analysis, all 22 languages, every output format. The Pay-as-you-Go tier reserves and finalises one credit per scan over the credits API and is not air-gap compatible.",
+        a: "Yes, on the Enterprise plan, with two documented network touch-points. Activation: the licence key is exchanged once for a 30-day signed JWT via metricguard activate; on a true air-gap host this is performed on any connected machine and ~/.metricguard/license.jwt is copied across. Renewal: when the JWT expires, the CLI attempts one HTTPS call to /api/v1/license/refresh on the next scan; setting MG_LICENSE_OFFLINE=1 suppresses that call entirely (the cached JWT is honoured up to the 7-day grace period, then the CLI degrades to the unlicensed tier until re-activation). Between activation and renewal the CLI runs with zero outbound network — full DFA and SSA analysis, all 22 languages, every output format. The Pay-as-you-Go tier reserves and finalises one credit per scan over the credits API and is not air-gap compatible.",
       },
       {
         q: "Does MetricGuard transmit source code?",

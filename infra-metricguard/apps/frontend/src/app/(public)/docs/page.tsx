@@ -137,7 +137,7 @@ export default function DocsPage() {
           </h1>
           <p className="mt-4 max-w-3xl text-lg text-muted-foreground">
             A complete reference for installing, running, and integrating the MetricGuard
-            scanner. The CLI flag tables below are generated from the same argparse definitions
+            scanner. The CLI flag tables below are kept in sync with the same argparse definitions
             that drive{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
               metricguard --help
@@ -334,7 +334,7 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
-              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as Basic.
+              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as a default Pay-as-you-Go scan.
             </SectionHeading>
 
             <div className="overflow-x-auto rounded-xl border border-border/50">
@@ -962,7 +962,7 @@ edition:
                     <span className="text-foreground">Git diff:</span> 30s.
                   </li>
                   <li>
-                    <span className="text-foreground">Go SSA:</span> 9000s per module by default
+                    <span className="text-foreground">Go SSA:</span> 14400s per module by default
                     (override with{" "}
                     <code className="font-mono text-xs">--ssa-timeout</code>); internal
                     sub-budgets cap individual trace operations at 10s.

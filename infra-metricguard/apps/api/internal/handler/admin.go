@@ -92,7 +92,7 @@ type couponSummary struct {
 
 // MRRPerEnterpriseSeat is the headline MRR contribution of a single
 // Enterprise subscription. Adjust if pricing changes.
-const MRRPerEnterpriseSeat = 800.0
+const MRRPerEnterpriseSeat = 999.0
 
 // Metrics returns aggregated platform metrics. Each query is independent and
 // graceful: if one fails, we log and return zero/empty for that field rather

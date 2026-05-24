@@ -5,6 +5,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { CreditCard, ExternalLink, Loader2, CheckCircle2, Coins } from "lucide-react";
 import { toast } from "sonner";
+import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 
 interface Props {
   isAdmin: boolean;
@@ -238,7 +239,7 @@ export function BillingSection({
           </div>
           {isEnterprise && (
             <div className="text-right">
-              <p className="text-2xl font-bold tabular-nums">$800<span className="text-sm font-normal text-muted-foreground">/mo</span></p>
+              <p className="text-2xl font-bold tabular-nums">${ENTERPRISE_MONTHLY_USD}<span className="text-sm font-normal text-muted-foreground">/mo</span></p>
             </div>
           )}
           {isCredits && (
@@ -257,7 +258,7 @@ export function BillingSection({
         <div className="mt-4 rounded-lg border border-primary/20 bg-primary/5 p-4">
           <div className="flex items-center justify-between gap-4">
             <div>
-              <p className="text-sm font-medium">{"Enterprise \u2014 $800"}<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
+              <p className="text-sm font-medium">{`Enterprise \u2014 $${ENTERPRISE_MONTHLY_USD}`}<span className="text-xs font-normal text-muted-foreground">/mo</span></p>
               <p className="text-xs text-muted-foreground mt-0.5">
                 Unlimited scans &middot; GitHub Action &middot; Jira/Slack alerts &middot; 30-day offline JWT &middot; Priority support
               </p>

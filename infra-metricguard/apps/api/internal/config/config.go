@@ -33,12 +33,14 @@ type Config struct {
 	// than stripe-go's pinned version.
 	StripeIgnoreAPIVersionMismatch bool
 
-	// Credit bundle price IDs (one-time payments, set up in Stripe Dashboard)
-	StripeCreditPrice1  string // 1  credit  = $25
-	StripeCreditPrice5  string // 5  credits = $100
-	StripeCreditPrice10 string // 10 credits = $200
-	StripeCreditPrice25 string // 25 credits = $400
-	StripeCreditPrice50 string // 50 credits = $800
+	// Credit bundle price IDs (one-time payments, set up in Stripe Dashboard).
+	// Display prices live in the frontend pricing source (src/lib/pricing.ts);
+	// the Stripe products must be configured to match these dollar amounts.
+	StripeCreditPrice1  string // 1  credit  = $50
+	StripeCreditPrice5  string // 5  credits = $200
+	StripeCreditPrice10 string // 10 credits = $400
+	StripeCreditPrice25 string // 25 credits = $800
+	StripeCreditPrice50 string // 50 credits = $1600
 
 	// Integrations
 	JiraBaseURL  string
@@ -223,7 +225,7 @@ func (c *Config) Validate(log *slog.Logger) error {
 			errs = append(errs, "STRIPE_WEBHOOK_SECRET required when Stripe is configured")
 		}
 		if c.StripePriceID == "" {
-			errs = append(errs, "STRIPE_PRO_PRICE_ID (Enterprise $800/mo subscription) required when Stripe is configured")
+			errs = append(errs, "STRIPE_PRO_PRICE_ID (Enterprise $999/mo subscription) required when Stripe is configured")
 		}
 		for _, b := range ValidCreditBundles {
 			if c.CreditBundlePriceID(b) == "" {

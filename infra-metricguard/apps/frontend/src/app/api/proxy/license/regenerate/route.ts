@@ -1,5 +1,8 @@
 import { NextResponse } from "next/server";
 
+import { safeAuth } from "@/lib/auth-helper";
+import { hasPermission } from "@/lib/roles";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
 async function getLicenseContext(): Promise<{ licenseKey: string; orgId: string } | null> {
@@ -18,6 +21,13 @@ async function getLicenseContext(): Promise<{ licenseKey: string; orgId: string 
 
 export async function POST() {
   try {
+    // Rotating returns a fresh raw license key — restrict to license:manage
+    // (org admins). Viewers must not be able to rotate or receive the key.
+    const { orgRole } = await safeAuth();
+    if (!orgRole || !hasPermission(orgRole, "license:manage")) {
+      return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    }
+
     const ctx = await getLicenseContext();
     if (!ctx) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

@@ -20,6 +20,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
+import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import {
   fetchAdminMetrics,
   fetchAdminRecentOrgs,
@@ -114,7 +115,7 @@ export default async function AdminPage() {
             title="MRR"
             value={fmtUSD(m.mrr_usd)}
             icon={TrendingUp}
-            subtext={`${m.tier_enterprise} Enterprise × $800/mo`}
+            subtext={`${m.tier_enterprise} Enterprise × $${ENTERPRISE_MONTHLY_USD}/mo`}
             variant="success"
           />
           <KPI

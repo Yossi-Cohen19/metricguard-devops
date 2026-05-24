@@ -79,7 +79,15 @@ export default async function SettingsPage() {
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">METRICGUARD_LICENSE_KEY</code>.
         </p>
         <div className="mt-4">
-          <LicenseKeyManager isAdmin={isAdmin} orgId={orgId || ""} licenseKey={licenseKey} />
+          {/* Only users with license:manage (admins) receive the raw key in the
+              client payload. Viewers get null so the key never reaches their
+              browser (Sprint D1 / frontend audit Issue 3). The server-side
+              license/info fetch above still runs for tier/date display. */}
+          <LicenseKeyManager
+            isAdmin={isAdmin}
+            orgId={orgId || ""}
+            licenseKey={isAdmin ? licenseKey : null}
+          />
         </div>
       </div>
 
