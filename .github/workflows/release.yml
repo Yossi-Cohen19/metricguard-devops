@@ -110,6 +110,21 @@ jobs:
       - name: Inspect wheel contents (D3.3 package-data guard)
         run: pytest tests/test_package_data.py --tb=short
 
+      # D3.6: the dashboard finding-detail page changed in D2, so publish must
+      # not run without proving the frontend lints + builds. Both publish jobs
+      # `needs: gate`, so a failure here blocks the image AND the PyPI wheel.
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Frontend lint + build (D3.6)
+        working-directory: infra-metricguard/apps/frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run build
+
   publish-image:
     name: Build & push scanner image (multi-arch)
     runs-on: ubuntu-latest
