@@ -1,0 +1,6 @@
+{
+  "//": "CI-safe lint/type-check config (Sprint D1 BLOCK-3). `next lint` is deprecated and prompts interactively under Next 15.5, so `npm run lint` runs `tsc --noEmit` over the source tree instead. Excludes generated .next/** so the check does not depend on build-output freshness; `next build` type-checks the generated route validators.",
+  "extends": "./tsconfig.json",
+  "include": ["next-env.d.ts", "src/**/*.ts", "src/**/*.tsx"],
+  "exclude": ["node_modules", ".next"]
+}
