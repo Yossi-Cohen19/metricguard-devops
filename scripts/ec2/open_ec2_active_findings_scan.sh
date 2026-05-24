@@ -458,15 +458,23 @@ curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
 # Clone MetricGuard
+# D3.9: disable shell tracing around the token fetch + clone so the GitHub
+# token never lands in the shard log / CloudWatch. The token is passed to the
+# private clone via a one-shot http.extraheader (NOT embedded in the URL and
+# NOT written to a persistent global insteadOf), and is unset immediately after.
 REGION="us-east-1"
+set +x  # stop tracing — secret region
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
-[ -z "\$GH_TOKEN" ] && echo "ERROR: No GitHub token" && exit 1
-
-git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".insteadOf "https://github.com/"
+[ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-git clone --depth 1 --branch ${BRANCH} "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
+GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
+git clone --depth 1 --branch ${BRANCH} \
+  -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \
+  "https://github.com/Yossi-Cohen19/MetricGuard.git"
+unset GH_TOKEN GH_AUTH
+set -x  # resume tracing — secret no longer in scope
 cd MetricGuard
 
 # Python venv + install

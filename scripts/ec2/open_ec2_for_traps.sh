@@ -152,8 +152,12 @@ ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
 # ──────────────────────────────────────────────────────────────
 # 2. Get GitHub Token
+# D3.9: disable tracing around the secret so the token never reaches the
+# benchmark log / CloudWatch, and pass it to the private clone via a one-shot
+# http.extraheader (not embedded in the URL, no persistent global config).
 # ──────────────────────────────────────────────────────────────
 REGION="us-east-1"
+set +x  # stop tracing — secret region
 GH_TOKEN=$(aws secretsmanager get-secret-value \
   --secret-id metricguard/github-token \
   --region "$REGION" \
@@ -168,7 +172,12 @@ fi
 # 3. Clone & Setup
 # ──────────────────────────────────────────────────────────────
 cd /opt
-git clone --depth 1 "https://x-access-token:${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
+GH_AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+git clone --depth 1 \
+  -c http."https://github.com/".extraheader="AUTHORIZATION: basic ${GH_AUTH}" \
+  "https://github.com/Yossi-Cohen19/MetricGuard.git"
+unset GH_TOKEN GH_AUTH
+set -x  # resume tracing — secret no longer in scope
 cd MetricGuard
 
 python3.11 -m venv .venv

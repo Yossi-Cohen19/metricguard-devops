@@ -121,6 +121,21 @@ RUN pip install --no-cache-dir --upgrade pip \
 # from Eclipse Adoptium's official image into the runtime stage.
 FROM eclipse-temurin:21-jre-noble AS jre-source
 
+# ── Stage 3.6: Java SSA jar builder ─────────────────────────────────────────
+# D3.8 / D3.2: build mg-java-ssa.jar from source in the release path instead of
+# trusting the committed jar. The shaded jar (org.eclipse.jdt.core + gson,
+# Main-Class io.metricguard.ssa.Main) is produced by `mvn package` and COPY-ed
+# into the runtime stage below, overriding whatever jar the source COPY carried.
+# Maven's dependency layer is cached on pom.xml so app-source edits don't refetch.
+FROM maven:3.9-eclipse-temurin-21 AS java-builder
+WORKDIR /build
+COPY metricguard/scanners/deep_scan/java/pom.xml ./
+RUN mvn -q -B -DskipTests dependency:go-offline || true
+COPY metricguard/scanners/deep_scan/java/src ./src
+RUN mvn -q -B -DskipTests package \
+    && cp target/mg-java-ssa-*.jar /build/mg-java-ssa.jar \
+    && test -s /build/mg-java-ssa.jar
+
 # ── Stage 4: TS engine dependency builder ──────────────────────────────────
 # `metricguard/scanners/deep_scan/typescript/mg-ts-taint.js` does
 # `require("typescript")`. Without node_modules/typescript on disk at
@@ -187,6 +202,11 @@ COPY pyproject.toml /app/
 COPY README.md /app/
 COPY --from=go-builder /out/mg-go-ssa /app/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa
 COPY --from=cs-builder /out/mg-cs-ssa /app/metricguard/scanners/deep_scan/csharp/mg-cs-ssa
+# D3.8 / D3.2: override the source-COPY jar with the one freshly built from
+# source in the java-builder stage, so the release image never ships a stale
+# committed jar.
+COPY --from=java-builder /build/mg-java-ssa.jar \
+     /app/metricguard/scanners/deep_scan/java/mg-java-ssa.jar
 # bug_007: typescript dep for mg-ts-taint.js's require("typescript").
 COPY --from=ts-builder /build/node_modules \
      /app/metricguard/scanners/deep_scan/typescript/node_modules
