@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -172,10 +173,18 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	var f model.Finding
 	var rawCodeBefore, rawCodeAfter string
 	err := h.db.QueryRow(ctx,
+		// D2.4: the detail view now selects the enterprise columns it was
+		// silently dropping (fingerprint/owner/label/metric/tier/category/
+		// engine_commit/suppression_reason) plus the Sprint-12 evidence +
+		// classification columns added by migration 022, so the dashboard can
+		// render the same provenance the local JSON path shows.
 		`SELECT id, report_id, org_id, rule_id, severity, message, repository, file_path,
 		        start_line, end_line, confidence, is_true_positive, engine_name, engine_version,
-		        dfa_trace, code_before, code_after, remediation_hint,
+		        engine_commit, dfa_trace, code_before, code_after, remediation_hint,
 		        estimated_monthly_cost, metric_cardinality, status, jira_issue_key,
+		        fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
+		        classification, ssa_sink, matched_gate, api_hint, cardinality_class,
+		        engine_confidence, why_risky, taint_path, evidence,
 		        created_at, resolved_at
 		 FROM findings WHERE id = $1 AND org_id = $2`,
 		findingID, orgID,
@@ -183,8 +192,11 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.ID, &f.ReportID, &f.OrgID, &f.RuleID, &f.Severity, &f.Message,
 		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine,
 		&f.Confidence, &f.IsTruePositive, &f.EngineName, &f.EngineVersion,
-		&f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
+		&f.EngineCommit, &f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
 		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.Status, &f.JiraIssueKey,
+		&f.Fingerprint, &f.Owner, &f.SuppressionReason, &f.LabelName, &f.MetricName, &f.ScanTier, &f.Category,
+		&f.Classification, &f.SSASink, &f.MatchedGate, &f.APIHint, &f.CardinalityClass,
+		&f.EngineConfidence, &f.WhyRisky, &f.TaintPath, &f.Evidence,
 		&f.CreatedAt, &f.ResolvedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -203,6 +215,17 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 
 	f.CodeBefore = model.SplitLines(rawCodeBefore)
 	f.CodeAfter = model.SplitLines(rawCodeAfter)
+
+	// D2.4: normalize the empty JSONB defaults ('{}' / '[]') to nil so the
+	// `omitempty` tags drop them from the response. The dashboard distinguishes
+	// "no evidence" from "empty evidence object" — leaving '{}' present would
+	// suppress the DFA-trace fallback view and render an empty Taint Path block.
+	if s := strings.TrimSpace(string(f.Evidence)); s == "" || s == "{}" {
+		f.Evidence = nil
+	}
+	if s := strings.TrimSpace(string(f.TaintPath)); s == "" || s == "[]" {
+		f.TaintPath = nil
+	}
 
 	writeJSON(w, http.StatusOK, f)
 }

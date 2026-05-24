@@ -178,7 +178,19 @@ export interface FindingDetail {
     ssa_trace?: string[];
     dfa_reasoning?: string[];
     archetype_rationale?: string;
+    // The scanner-emitted structured evidence blob may carry additional keys
+    // (e.g. ssa.sink, validation source). Tolerate them rather than dropping.
+    [key: string]: unknown;
   };
+  // D2.4: Sprint-12 evidence + final classification carried SARIF -> API ->
+  // dashboard. All optional; absent when the engine had nothing to emit.
+  classification?: string;
+  ssa_sink?: string;
+  matched_gate?: string;
+  api_hint?: string;
+  cardinality_class?: string;
+  engine_confidence?: string;
+  taint_path?: string[];
   label_or_tag_name?: string;
   delta_vs_previous?: {
     new_findings: number;

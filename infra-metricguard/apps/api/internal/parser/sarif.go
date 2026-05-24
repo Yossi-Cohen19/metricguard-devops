@@ -129,6 +129,26 @@ type metricGuardProps struct {
 	Category          string `json:"category,omitempty"`
 	IsSuppressed      bool   `json:"is_suppressed,omitempty"`
 	SuppressionReason string `json:"suppression_reason,omitempty"`
+	// D2.2: canonical CLI severity (critical/high/medium/low/info). The SARIF
+	// `level` vocabulary collapses CRITICAL and HIGH to `error`, so prefer this
+	// when present and valid, falling back to levelToSeverity(level) otherwise.
+	Severity string `json:"severity,omitempty"`
+	// D2.3: explicit final classification + lifecycle status. `is_suppressed`
+	// now means FINAL suppression (noise/inline/baseline), not the fp-candidate
+	// heuristic; `status` is authoritative when present so an actionable
+	// true_danger / needs_review finding is never persisted as suppressed.
+	Classification string `json:"classification,omitempty"`
+	Status         string `json:"status,omitempty"`
+	// D2.4: Sprint-12 structured evidence carried from the scanner so the
+	// dashboard can show WHY a finding fired (no fabrication when empty).
+	SSASink          string          `json:"ssa_sink,omitempty"`
+	TaintPath        json.RawMessage `json:"taint_path,omitempty"`
+	MatchedGate      string          `json:"matched_gate,omitempty"`
+	APIHint          string          `json:"api_hint,omitempty"`
+	CardinalityClass string          `json:"cardinality_class,omitempty"`
+	EngineConfidence string          `json:"engine_confidence,omitempty"`
+	WhyRisky         string          `json:"why_risky,omitempty"`
+	Evidence         json.RawMessage `json:"evidence,omitempty"`
 }
 
 type economicImpact struct {
@@ -185,6 +205,17 @@ type sarifRunProperties struct {
 type runMetricGuardProps struct {
 	PolicyResult *policyResultProps `json:"policy_result,omitempty"`
 	Edition      string             `json:"edition,omitempty"`
+	// D2.5: run-level engine/run provenance. Result-level properties take
+	// precedence; these are the fallback when a finding omits its own commit.
+	EngineCommit  string `json:"engine_commit,omitempty"`
+	EngineVersion string `json:"engine_version,omitempty"`
+}
+
+// validSeverities is the canonical MetricGuard severity vocabulary. A
+// `properties.metricguard.severity` value outside this set is ignored in favour
+// of the SARIF-level fallback so a malformed upload can't poison the column.
+var validSeverities = map[string]bool{
+	"critical": true, "high": true, "medium": true, "low": true, "info": true,
 }
 
 type policyResultProps struct {
@@ -219,13 +250,22 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		engineName := run.Tool.Driver.Name
 		engineVersion := run.Tool.Driver.Version
 
-		// Parse run-level properties (policy results)
+		// D2.5: extract run-level engine provenance as the fallback for results
+		// that omit their own commit (run-level is where the CLI now stamps it).
+		runEngineCommit := ""
+		runEngineVersion := ""
 		if run.Properties != nil {
+			var rp sarifRunProperties
+			if json.Unmarshal(run.Properties, &rp) == nil && rp.MetricGuard != nil {
+				runEngineCommit = rp.MetricGuard.EngineCommit
+				runEngineVersion = rp.MetricGuard.EngineVersion
+			}
+			// Parse run-level properties (policy results)
 			p.parseRunProperties(ctx, tx, reportID, orgID, run.Properties, result)
 		}
 
 		for _, r := range run.Results {
-			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, baselineFingerprints)
+			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion, baselineFingerprints)
 			if err != nil {
 				p.log.Warn("skipping malformed result", "rule_id", r.RuleID, "error", err)
 				continue
@@ -295,7 +335,7 @@ func levelToSeverity(level string) string {
 	}
 }
 
-func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
+func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
 	f := &findingRow{
 		ID:            uuid.New().String(),
 		ReportID:      reportID,
@@ -306,8 +346,17 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		Repository:    repository,
 		EngineName:    engineName,
 		EngineVersion: engineVersion,
-		Status:        "open",
-		CreatedAt:     time.Now().UTC(),
+		// D2.5: run-level provenance fallback; result-level overrides below.
+		// tool.driver.version is authoritative for the version, so only fall
+		// back to the run-level engine_version when the driver omitted it.
+		EngineCommit: runEngineCommit,
+		Status:       "open",
+		TaintPath:    json.RawMessage("[]"),
+		Evidence:     json.RawMessage("{}"),
+		CreatedAt:    time.Now().UTC(),
+	}
+	if f.EngineVersion == "" {
+		f.EngineVersion = runEngineVersion
 	}
 
 	// Location
@@ -348,17 +397,50 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		}
 		f.ScanTier = mg.ScanTier
 		f.Category = mg.Category
-		// G4-11: per-finding scanner commit (empty for older CLI builds
-		// that don't embed git rev-parse HEAD).
-		f.EngineCommit = mg.EngineCommit
+		// G4-11 / D2.5: result-level scanner commit overrides the run-level
+		// fallback when present (empty for older CLI builds).
+		if mg.EngineCommit != "" {
+			f.EngineCommit = mg.EngineCommit
+		}
+		if mg.EngineVersion != "" {
+			f.EngineVersion = mg.EngineVersion
+		}
+
+		// D2.2: prefer the canonical CLI severity over the lossy SARIF-level
+		// collapse (error -> critical|high). Only when present and valid.
+		if mg.Severity != "" && validSeverities[strings.ToLower(mg.Severity)] {
+			f.Severity = strings.ToLower(mg.Severity)
+		}
+
+		// D2.4: Sprint-12 structured evidence — persisted so the dashboard can
+		// show provenance. Never fabricated: empty engine values stay empty.
+		f.SSASink = mg.SSASink
+		f.MatchedGate = mg.MatchedGate
+		f.APIHint = mg.APIHint
+		f.CardinalityClass = mg.CardinalityClass
+		f.EngineConfidence = mg.EngineConfidence
+		f.WhyRisky = mg.WhyRisky
+		f.Classification = mg.Classification
+		if len(mg.TaintPath) > 0 {
+			f.TaintPath = mg.TaintPath
+		}
+		if len(mg.Evidence) > 0 {
+			f.Evidence = mg.Evidence
+		}
 
 		// Override engine if specified
 		if mg.Engine != "" {
 			f.EngineName = mg.Engine
 		}
 
-		// Handle CLI-side suppression
-		if mg.IsSuppressed {
+		// D2.3: prefer the explicit final `status` the exporter now emits; it is
+		// derived from the final classification, not the fp-candidate heuristic.
+		// Fall back to the `is_suppressed` boolean (which itself now means final
+		// suppression) only when no explicit status was sent (older CLI builds).
+		if mg.Status == "suppressed" {
+			f.Status = "suppressed"
+			f.SuppressionReason = mg.SuppressionReason
+		} else if mg.Status == "" && mg.IsSuppressed {
 			f.Status = "suppressed"
 			f.SuppressionReason = mg.SuppressionReason
 		}
@@ -403,7 +485,17 @@ type findingRow struct {
 	MetricName           string
 	ScanTier             string
 	Category             string
-	CreatedAt            time.Time
+	// D2.3/D2.4: classification + Sprint-12 structured evidence.
+	Classification   string
+	SSASink          string
+	MatchedGate      string
+	APIHint          string
+	CardinalityClass string
+	EngineConfidence string
+	WhyRisky         string
+	TaintPath        json.RawMessage
+	Evidence         json.RawMessage
+	CreatedAt        time.Time
 }
 
 func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {
@@ -415,6 +507,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			estimated_monthly_cost, metric_cardinality, status,
 			fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
 			engine_commit,
+			classification, ssa_sink, matched_gate, api_hint, cardinality_class,
+			engine_confidence, why_risky, taint_path, evidence,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -423,7 +517,9 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$18, $19, $20,
 			$21, $22, $23, $24, $25, $26, $27,
 			$28,
-			$29
+			$29, $30, $31, $32, $33,
+			$34, $35, $36, $37,
+			$38
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -431,6 +527,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		f.EstimatedMonthlyCost, f.MetricCardinality, f.Status,
 		f.Fingerprint, f.Owner, f.SuppressionReason, f.LabelName, f.MetricName, f.ScanTier, f.Category,
 		f.EngineCommit,
+		f.Classification, f.SSASink, f.MatchedGate, f.APIHint, f.CardinalityClass,
+		f.EngineConfidence, f.WhyRisky, f.TaintPath, f.Evidence,
 		f.CreatedAt,
 	)
 	return err

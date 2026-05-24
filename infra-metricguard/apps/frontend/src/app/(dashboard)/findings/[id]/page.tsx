@@ -322,6 +322,60 @@ export default async function FindingDetailPage({
         )}
       </div>
 
+      {/* D2.4: Sprint-12 classification + evidence chips. Each renders only when
+          the scanner emitted a value — never fabricated when absent. */}
+      {(finding.classification || finding.matched_gate || finding.ssa_sink ||
+        finding.api_hint || finding.cardinality_class || finding.engine_confidence ||
+        (finding.taint_path && finding.taint_path.length > 0)) && (
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          {finding.classification && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Classification: <span className="font-medium text-foreground">{finding.classification}</span>
+            </span>
+          )}
+          {finding.matched_gate && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Gate: <code className="text-foreground">{finding.matched_gate}</code>
+            </span>
+          )}
+          {finding.cardinality_class && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Cardinality: <span className="font-medium text-foreground">{finding.cardinality_class}</span>
+            </span>
+          )}
+          {finding.engine_confidence && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Engine confidence: <span className="font-medium text-foreground">{finding.engine_confidence}</span>
+            </span>
+          )}
+          {finding.api_hint && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              API hint: <code className="text-foreground">{finding.api_hint}</code>
+            </span>
+          )}
+          {finding.ssa_sink && (
+            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
+              Sink: <code className="text-foreground">{finding.ssa_sink}</code>
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* D2.4: inter-procedural taint path (compact ordered hops) */}
+      {finding.taint_path && finding.taint_path.length > 0 && (
+        <div className="rounded-lg border border-border bg-card/50 px-4 py-3">
+          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Taint Path</p>
+          <ol className="flex flex-wrap items-center gap-1 text-xs font-mono">
+            {finding.taint_path.map((hop, i) => (
+              <li key={i} className="flex items-center gap-1">
+                {i > 0 && <span className="text-muted-foreground">→</span>}
+                <span>{hop}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+
       {/* Evidence accordion — SSA trace + DFA reasoning */}
       {finding.evidence && (finding.evidence.ssa_trace?.length || finding.evidence.dfa_reasoning?.length || finding.evidence.archetype_rationale) && (
         <details className="group rounded-lg border border-border overflow-hidden">
