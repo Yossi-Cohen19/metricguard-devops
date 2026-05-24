@@ -26,6 +26,11 @@ ingress:
 
 environment: production
 
+# Fail-closed: MG_JWT_PRIVATE_KEY_PEM, MG_CRYPTO_DEK and MG_DB_APP_* are
+# rendered optional:false, so the API pod will not start if any is missing
+# from the metricguard-integrations secret (Sprint F / audit A37-004).
+requireSecrets: true
+
 aws:
   region: us-east-1
 

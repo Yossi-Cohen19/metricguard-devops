@@ -1,0 +1,45 @@
+{
+  "version": "2.1.0",
+  "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MetricGuard",
+          "version": "smoke-fixture"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-PY-001",
+          "level": "error",
+          "message": {
+            "text": "Unbounded user_id used as a Prometheus label — cardinality explosion (smoke fixture)."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": { "uri": "smoke/app/metrics.py" },
+                "region": { "startLine": 42, "endLine": 42 }
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.98,
+              "engine": "python-dfa",
+              "engine_version": "smoke",
+              "label_or_tag_name": "user_id",
+              "metric_name": "http_requests_total",
+              "category": "cardinality",
+              "economic_impact": {
+                "estimated_monthly_cost": 1234.56,
+                "metric_cardinality": 500000
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

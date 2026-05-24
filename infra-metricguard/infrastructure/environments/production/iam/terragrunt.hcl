@@ -12,14 +12,44 @@ terraform {
 }
 
 locals {
-  # EKS OIDC provider (populated after cluster creation, stable for cluster lifetime)
-  # TODO: Update these values after production EKS cluster is deployed
-  eks_oidc_provider_arn = ""  # e.g. arn:aws:iam::ACCOUNT:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
-  eks_oidc_provider_url = ""  # e.g. oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
+  # EKS OIDC provider — populated after the production EKS cluster is created,
+  # stable for the cluster lifetime. These MUST be filled before IRSA roles can
+  # be applied. With both left empty while `irsa_roles` is non-empty,
+  # scripts/validate_production_infra.sh fails (fail-closed), and applying IRSA
+  # would error in iam_base.
+  #
+  # Fetch the values after the cluster exists (run from environments/production):
+  #   ARN: aws eks describe-cluster --name metricguard-production-eks \
+  #          --query 'cluster.identity.oidc.issuer' --output text   # -> https://oidc.eks.../id/XXXX
+  #        then the provider ARN is
+  #          arn:aws:iam::<ACCOUNT>:oidc-provider/<the issuer host+path without https://>
+  #   or:  cd ../eks && terragrunt output -raw oidc_provider_arn
+  #        cd ../eks && terragrunt output -raw oidc_provider_url
+  eks_oidc_provider_arn = "" # e.g. arn:aws:iam::ACCOUNT:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
+  eks_oidc_provider_url = "" # e.g. oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
 
   # AWS account — TODO: Replace with production account ID
   aws_account_id = "123456789012"
   aws_region     = "us-east-1"
+
+  # Exact Secrets Manager secrets each workload reads, scoped to the trailing
+  # `-*` that covers the 6-char suffix AWS appends to every secret ARN. This
+  # replaces the previous broad `metricguard/*` + `rds!*` grants (audit A37-003)
+  # so the IRSA blast radius is exactly the secrets in use, nothing more.
+  # Keep this list in sync with deploy/charts/*/templates/externalsecret*.yaml.
+  app_secret_arns = [
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/stripe-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jwt-signing-key-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/crypto-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-app-credentials-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-credentials-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-*",
+    # RDS-managed master secret (auto-rotated). Scoped to the rds!db- family
+    # rather than every rds!* secret in the account.
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-*",
+  ]
 }
 
 inputs = {
@@ -29,7 +59,7 @@ inputs = {
   # GitHub Actions OIDC — CI/CD role for ECR push (NO EKS access)
   github_oidc_enabled = true
   github_repo         = "Yossi-Cohen19/MetricGuard"
-  github_ci_ecr_arns  = [
+  github_ci_ecr_arns = [
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-api",
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-frontend",
   ]
@@ -39,6 +69,10 @@ inputs = {
       namespace       = "external-secrets"
       service_account = "external-secrets"
       policy_arns     = []
+      # ESO reads each ExternalSecret by exact remoteRef key, so it needs only
+      # GetSecretValue + DescribeSecret on the enumerated secrets. ListSecrets
+      # is dropped — it ignores resource scoping (account-wide) and ESO does not
+      # enumerate secrets when keys are explicit.
       inline_policy_json = jsonencode({
         Version = "2012-10-17"
         Statement = [
@@ -46,22 +80,18 @@ inputs = {
             Effect = "Allow"
             Action = [
               "secretsmanager:GetSecretValue",
-              "secretsmanager:ListSecrets",
               "secretsmanager:DescribeSecret"
             ]
-            Resource = [
-              "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/*",
-              "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!*"
-            ]
+            Resource = local.app_secret_arns
           }
         ]
       })
     }
 
     "alb-controller" = {
-      namespace       = "kube-system"
-      service_account = "aws-load-balancer-controller"
-      policy_arns     = []
+      namespace          = "kube-system"
+      service_account    = "aws-load-balancer-controller"
+      policy_arns        = []
       inline_policy_json = ""
     }
 
@@ -78,10 +108,7 @@ inputs = {
               "secretsmanager:GetSecretValue",
               "secretsmanager:DescribeSecret"
             ]
-            Resource = [
-              "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/*",
-              "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!*"
-            ]
+            Resource = local.app_secret_arns
           }
         ]
       })

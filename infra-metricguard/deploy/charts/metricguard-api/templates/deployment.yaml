@@ -1,3 +1,4 @@
+{{- include "metricguard-api.validateProduction" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -134,7 +135,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.integrations.secretName }}
                   key: jwt-private-key-pem
-                  optional: true
+                  optional: {{ not .Values.requireSecrets }}
             # B-1: envelope data key for secrets at rest (license JWTs +
             # integration secrets). Required at startup in non-dev — the API
             # refuses to boot without it rather than store plaintext.
@@ -143,7 +144,7 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.integrations.secretName }}
                   key: crypto-data-key
-                  optional: true
+                  optional: {{ not .Values.requireSecrets }}
             # B-2 RLS request-role credentials. Optional — when set, tenant
             # handlers connect as this non-BYPASSRLS role + SET LOCAL app.org_id
             # so the DB enforces tenant isolation. Absent ⇒ RLS scoping inert.
@@ -152,13 +153,13 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.integrations.secretName }}
                   key: db-app-user
-                  optional: true
+                  optional: {{ not .Values.requireSecrets }}
             - name: MG_DB_APP_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.integrations.secretName }}
                   key: db-app-password
-                  optional: true
+                  optional: {{ not .Values.requireSecrets }}
             - name: CLERK_SECRET_KEY
               valueFrom:
                 secretKeyRef:

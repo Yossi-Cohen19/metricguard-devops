@@ -1,9 +1,18 @@
+{{- include "metricguard-frontend.validateProduction" . -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ include "metricguard-frontend.fullname" . }}
   labels:
     {{- include "metricguard-frontend.labels" . | nindent 4 }}
+  annotations:
+    # Stakater Reloader: rolling-restart this Deployment whenever the Clerk
+    # Secret it consumes changes. ESO refreshes metricguard-clerk-credentials
+    # hourly; without this annotation the Next.js pods keep stale Clerk keys
+    # (and a stale ADMIN_USER_ID gate) until a manual rollout. Manual fallback:
+    # `kubectl rollout restart deployment/<release>-metricguard-frontend -n metricguard`
+    # (Sprint F / audit A38-OPS-SEC-002).
+    reloader.stakater.com/auto: "true"
 spec:
   replicas: {{ .Values.replicaCount }}
   selector:

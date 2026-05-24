@@ -17,7 +17,7 @@ A FinOps & Observability scanner that detects cardinality explosions, unused met
 | **Charts** | Recharts (AreaChart, BarChart) | FinOps savings, hotspot viz |
 | **Auth** | Clerk (SSO/SAML, org-based RBAC) | `safeAuth()` wrapper for local dev without Clerk keys |
 | **API** | Go 1.24, chi router, pgx v5 | `apps/api/` |
-| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | 18 migrations across 14 tables; R912 S44 pre-launch sweep landed 011–018 (UNIQUE constraints, JTI revocation, SARIF retention, schema-drift cleanup). Paired DOWN scripts under `apps/api/migrations/down/` for 011+. |
+| **Database** | PostgreSQL 16 (RDS in prod, Docker locally) | Migrations 001–020c applied at startup (across 14 tables); 020d_rls/021_drop_plaintext_secrets pending/manual. R912 S44 landed 011–018 (UNIQUE constraints, JTI revocation, SARIF retention, schema-drift cleanup); 019/020/020b/020c added B-1 secrets-at-rest (key_hash + envelope-encrypted JWT/integration secrets). Paired DOWN scripts under `apps/api/migrations/down/` for 011+. |
 | **IaC** | OpenTofu + Terragrunt | `infrastructure/modules/` (vpc, eks, rds, iam, kms, waf) |
 | **K8s** | EKS 1.31 (AWS) / Kind (local) | Graviton ARM64, AL2023 AMI |
 | **GitOps** | ArgoCD App-of-Apps | `deploy/argocd/` |
@@ -146,7 +146,12 @@ All proxied via Next.js Route Handlers:
 Each proxy route: getOrgLicenseKey() → inject X-License-Key → forward status codes
 ```
 
-## Database Schema (4 migrations)
+## Database Schema (migrations 001–020c applied; 020d/021 pending)
+
+<!-- Applied at startup: 001–020c (see OPERATIONS_MANUAL §6 migration matrix).
+     Pending/manual: 020d_rls.sql, 021_drop_plaintext_secrets.sql. The headings
+     below document the early base tables only. -->
+
 
 ### 001_init.sql
 - `licenses` — key, org_id, tier, expires_at, active

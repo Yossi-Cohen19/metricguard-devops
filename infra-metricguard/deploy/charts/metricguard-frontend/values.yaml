@@ -1,6 +1,10 @@
 # Default values for metricguard-frontend
 replicaCount: 2
 
+# Environment: local, staging, production. Production enables the fail-closed
+# ACM-cert render guard (Sprint F / audit A37-002).
+environment: local
+
 image:
   repository: localhost:5050/metricguard-frontend
   # tag intentionally empty: deployment.yaml falls back to .Chart.AppVersion

@@ -44,11 +44,20 @@ inputs = {
   secrets_kms_key_arn = dependency.kms.outputs.key_arns["eks-secrets"]
 
   # Production: larger nodes, higher capacity
-  node_instance_types              = ["t4g.large", "m7g.medium"]
-  node_capacity_type               = "ON_DEMAND"
-  node_desired_size                = 3
-  node_min_size                    = 2
-  node_max_size                    = 10
-  cluster_endpoint_public_access   = true
-  cluster_endpoint_public_access_cidrs = ["0.0.0.0/0"]  # TODO: Restrict to office/CI runner IPs before production launch
+  node_instance_types = ["t4g.large", "m7g.medium"]
+  node_capacity_type  = "ON_DEMAND"
+  node_desired_size   = 3
+  node_min_size       = 2
+  node_max_size       = 10
+  # Production API endpoint is PRIVATE-ONLY. There is no public endpoint and no
+  # 0.0.0.0/0 exposure (Sprint F / audit A37-001). Reach the cluster via:
+  #   - Admin kubectl: VPN / bastion inside the VPC (private access stays on).
+  #   - GitOps: ArgoCD runs in-cluster, so it needs no external API reach.
+  #   - CI: the GitHub Actions OIDC role only pushes to ECR — it has NO EKS access.
+  # If office/VPN/CI-runner CIDR access is ever required, set
+  # cluster_endpoint_public_access = true and provide an explicit, non-0.0.0.0/0
+  # cidrs list. scripts/validate_production_infra.sh fails if either an open CIDR
+  # or public access reappears in any production environment.
+  cluster_endpoint_public_access       = false
+  cluster_endpoint_public_access_cidrs = []
 }

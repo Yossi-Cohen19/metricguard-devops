@@ -136,6 +136,14 @@ helm install cert-manager jetstack/cert-manager \
 kubectl create namespace argocd
 kubectl apply -n argocd \
   -f https://raw.githubusercontent.com/argoproj/argo-cd/v2.14.2/manifests/install.yaml
+
+# Retrieve the initial ArgoCD admin password (DO NOT commit the output).
+# Rotate it immediately after first login (Settings → Accounts, or
+# `argocd account update-password`) and delete the bootstrap secret:
+kubectl -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 -d
+# (The previously committed `argo-cd-get-key` helper, which left the decoded
+#  password in the repo, was removed in Sprint F — never persist this value.)
 ```
 
 ### Step 7: Seed Production Secrets in AWS Secrets Manager
@@ -328,51 +336,71 @@ Attach policies: `AmazonEKSClusterPolicy`, `AmazonEC2ContainerRegistryPowerUser`
 
 ## 5. License Management
 
-### Grant PRO License to an Organization
+> **Billing model (current):** Pay-as-you-Go **credits** ($25→$16/scan) and
+> **Enterprise** ($800/mo). The legacy `basic`/`pro` tiers are **retired** and
+> `mg_pro_*` keys are deprecated (90-day grace, see the `X-MG-Deprecated`
+> response header). New orgs are provisioned on the **credits** tier.
+>
+> **License keys are never stored in plaintext.** Since migration `020c` the API
+> writes ONLY `key_hash` (`digest(key,'sha256')` / `license.HashKey()`) plus an
+> envelope-encrypted JWT (`jwt_token_enc`); validation looks up by `key_hash`.
+> Raw `INSERT INTO licenses (key, …)` recipes no longer work — the `key` column
+> is emptied and there is no way to hand-craft a valid hashed key + encrypted
+> JWT in SQL. Always create/rotate keys through the API.
+
+### Create a license (new organization)
+
+Keys are minted by the application, not by SQL:
+
+- **Self-serve:** Clerk sign-up → Clerk webhook → `POST /api/v1/orgs/provision`
+  mints a credits-tier key, stores `key_hash` + the encrypted JWT, and writes
+  the key + tier into Clerk `public_metadata`. This is the only supported way to
+  create a brand-new license key.
+- **Rotate an existing key:** `POST /api/v1/license/regenerate` (called from the
+  dashboard Settings page). It rewrites `key_hash` + `jwt_token_enc` for the org
+  and never persists plaintext.
+
+### Grant Enterprise to an existing org (manual override)
+
+Use this only for a comped / sales-negotiated account that is not going through
+Stripe. The org's license row already exists from provisioning, so this is a
+**tier/limit UPDATE only** — do not touch `key`/`key_hash`/`jwt_token_enc`:
 
 ```bash
-# Connect to the production database
-kubectl exec -it deploy/metricguard-api-metricguard-api -n metricguard -- sh
-
-# Or via psql directly (port-forward first):
+# Connect to production RDS (port-forward first):
 kubectl port-forward svc/metricguard-postgres 5433:5432 -n metricguard
-
 psql "postgresql://mgadmin:PASSWORD@localhost:5433/metricguard?sslmode=require"
 ```
 
 ```sql
--- Upgrade an org to PRO (manual override)
+-- Promote an org to Enterprise. scan_limit is ignored for enterprise/credits
+-- billing but kept non-restrictive for safety.
 UPDATE licenses
-SET tier = 'pro',
-    scan_limit = 999999,
-    expires_at = NOW() + INTERVAL '1 year'
+SET tier        = 'enterprise',
+    scan_limit  = 999999,
+    expires_at  = NOW() + INTERVAL '1 year',
+    active       = true
 WHERE org_id = 'org_XXXXX';
 
--- Generate a new PRO license key for an org
-INSERT INTO licenses (key, org_id, tier, expires_at, active, scan_limit, scan_count)
-VALUES (
-  'mg_pro_' || encode(gen_random_bytes(20), 'hex'),
-  'org_XXXXX',
-  'pro',
-  NOW() + INTERVAL '1 year',
-  true,
-  999999,
-  0
-);
-
--- View all active licenses
-SELECT org_id, tier, scan_count, scan_limit, expires_at
+-- View all active licenses (note: `key` is intentionally empty; identify by org)
+SELECT org_id, org_name, tier, scan_count, scan_limit, expires_at
 FROM licenses WHERE active = true ORDER BY created_at DESC;
 
--- Revoke a license
+-- Revoke a license (also revoke its JWT — see §JWT revocation / 018)
 UPDATE licenses SET active = false WHERE org_id = 'org_XXXXX';
 ```
+
+After a manual tier change, re-sync Clerk metadata so the dashboard reflects it
+(the DB is the source of truth, but the UI reads Clerk): trigger a
+`POST /api/v1/license/regenerate` for the org, or update the org's
+`public_metadata.metricguard_tier` in Clerk.
 
 ### Reset Monthly Scan Counter
 
 ```sql
--- Reset all free-tier scan counters (run monthly via cron)
-UPDATE licenses SET scan_count = 0 WHERE tier = 'free';
+-- Reset metered scan counters (run monthly via cron). Credits are consumed
+-- per-scan; this resets the rolling scan_count window for metered tiers.
+UPDATE licenses SET scan_count = 0 WHERE tier = 'credits';
 ```
 
 ---
@@ -394,11 +422,48 @@ aws secretsmanager get-secret-value \
 
 ### Run Migrations
 
+Migrations are baked into the API image under `/migrations/`. The runner globs
+`migrations/*.sql` **non-recursively** and applies any file not already in the
+`schema_migrations` table, inside a transaction, recording each as it goes. The
+`down/` and `pending/` subdirectories are deliberately excluded.
+
+**Apply via the migrate job — not hand-run psql:**
+
 ```bash
-# Migrations are in apps/api/migrations/
-# Apply manually via psql:
-psql "$DB_CONNECTION_STRING" -f apps/api/migrations/003_v3_scorecard.sql
+# Preferred: the chart ships a pre-install/pre-upgrade hook Job
+# (templates/migration-job.yaml) that runs `metricguard-api --migrate`. Enable
+# it on the deploy so every pending migrations/*.sql is applied before the new
+# pods roll:
+helm upgrade --install metricguard-api deploy/charts/metricguard-api -n metricguard \
+  -f deploy/charts/metricguard-api/values-production.yaml \
+  --set migrations.enabled=true --set image.tag=<vX.Y.Z>
+
+# Inspect what has been applied:
+psql "$DB_CONNECTION_STRING" -c \
+  "SELECT filename, applied_at FROM schema_migrations ORDER BY applied_at"
 ```
+
+#### Migration matrix (as of 2026-05)
+
+Auto-applied at deploy (`migrations/*.sql`), in order:
+
+| Range | Notes |
+|-------|-------|
+| `001`–`010` | Base schema, billing, scorecard, finops, credits, JWT, payment_status, coupons, org_name, scan_errors. **No DOWN scripts** — inverse is snapshot restore. |
+| `011`–`018` | unique_org_id, label backfill, rotation cooldown, stripe idempotency, baselines unique, schema drift cleanup, sarif retention, jwt revocation. **DOWN scripts present** under `down/`. |
+| `019`,`020`,`020b`,`020c` | B-1 secrets-at-rest: `key_hash` add + backfill (019), envelope-encrypt JWT/integration secrets (020), orgs FK (020b), relax legacy plaintext-key constraints (020c). DOWN scripts present. The Go startup backfill (`backfillEncryptedSecrets`) runs synchronously before serving and fails closed. |
+
+**Pending — DO NOT auto-apply** (live in `migrations/pending/`, applied as a
+deliberate step after the dependent image is fully rolled out):
+
+| File | Precondition | DOWN |
+|------|--------------|------|
+| `020d_rls.sql` | Provision the non-BYPASSRLS `metricguard_app` role + `metricguard/db-app-credentials` secret and roll out the RLS-aware image first. | `pending/020d_rls_down.sql` |
+| `021_drop_plaintext_secrets.sql` | New image (reads `key_hash`/`*_enc`) fully rolled out **and** backfill confirmed complete (zero old pods). Applying early causes an auth outage. | **No DOWN script** — recover from snapshot. |
+
+To apply a pending migration: move the file into `migrations/` (or `psql -f` it
+directly) and run the migrate job. See `migrations/pending/README.md` for the
+exact count-checks before `021`.
 
 ### Roll Back a Migration
 
@@ -450,6 +515,61 @@ For migrations 001–010 (no DOWN scripts), the runbook is:
 2. Swap the API connection to the restored instance.
 3. Re-apply migrations 001..N-1 against the restored DB (re-running is
    safe — every migration uses `IF NOT EXISTS` / `IF EXISTS` guards).
+
+
+### Roll Back a Bad Release (GitOps)
+
+Deploys are GitOps: ArgoCD (`deploy/argocd/apps/metricguard-{api,frontend}.yaml`)
+syncs the chart at the image tag pinned in `values-<env>.yaml`. A rollback is
+therefore either a `git revert` of the values bump (preferred — keeps Git as the
+source of truth and auto-syncs) or, for an emergency, `argocd app rollback` to a
+prior synced revision (re-pin Git afterward so ArgoCD does not re-sync forward).
+
+**1. Identify the last-good revision/tag**
+
+```bash
+argocd app history metricguard-api            # prior synced revisions + image tags
+git log --oneline -- deploy/charts/metricguard-api/values-production.yaml
+```
+
+**2a. API-only rollback (no schema change involved)**
+
+```bash
+# Preferred — revert the values commit that bumped image.tag:
+git revert <bad-commit> -- deploy/charts/metricguard-api/values-production.yaml
+git push           # ArgoCD auto-syncs to the prior tag
+# Emergency override (re-pin Git right after):
+argocd app rollback metricguard-api <good-revision> && argocd app sync metricguard-api
+kubectl rollout status deployment/metricguard-api-metricguard-api -n metricguard
+```
+
+**2b. Frontend-only rollback** — identical, swapping `metricguard-frontend` and
+its `values-production.yaml`. Frontend has no DB coupling, so it is always safe
+to roll back independently.
+
+**2c. Migration-coupled rollback (release shipped a schema change)** — order
+matters; roll back the binary FIRST, then the schema (DOWN scripts assume the
+old binary):
+
+```bash
+# 1. Roll the API image back (2a) and confirm zero new-image pods remain.
+# 2. Apply the matching DOWN script (see "Roll Back a Migration" above) and
+#    delete its schema_migrations row.
+# 3. Re-run the staging smoke (scripts/staging_smoke.sh) against the env.
+```
+
+Special case: a release that depends on a **pending** migration (`020d`/`021`)
+should never have shipped without that migration applied first — if it did, roll
+the binary back; do not "fix forward" by rushing a pending migration.
+
+**2d. Secret-rotation incident** — if a rotated secret broke auth/integrations:
+restore the prior secret value in AWS Secrets Manager; ESO re-syncs within its
+refresh window; Reloader restarts API + frontend pods automatically (manual
+fallback: `kubectl rollout restart deployment -n metricguard`).
+
+**3. After any rollback** — verify (`§Quick Health Check`), post status to the
+customer status channel, and capture a short postmortem (trigger, blast radius,
+rollback steps, follow-up).
 
 
 ### Useful Queries
@@ -551,6 +671,32 @@ FROM pg_database WHERE datname = 'metricguard';
 
 ## 8. Monitoring & Alerts
 
+### Alerting as code
+
+Alarms are provisioned by the `modules/monitoring` Terraform module and wired
+per environment in `environments/<env>/monitoring/terragrunt.hcl` (Sprint F /
+audit A38-OPS-NC-001). All alarms route to one on-call SNS topic:
+
+- **On-call routing (fail-closed):** `var.alarm_email` has **no default** and a
+  format validation, so `terragrunt apply` errors until a real address replaces
+  the `REPLACE_WITH_ONCALL_EMAIL` placeholder. Confirm the email subscription
+  before relying on alerts.
+- **Provisioned alarms:** RDS CPU / free-storage / connections; synthetic
+  Route53 health checks + alarms for `api.metricguard.io/healthz` and
+  `dashboard.metricguard.io/api/health`; and opt-in ALB 5xx / p99-latency /
+  unhealthy-host alarms (set `enable_alb_alarms=true` + `alb_arn_suffix` once the
+  AWS Load Balancer Controller has provisioned the ALB — its ARN is not known at
+  first apply). The ALB 5xx alarm is the edge signal for SARIF-upload and
+  billing-webhook HTTP failures.
+- **Apply:** `cd environments/<env>/monitoring && terragrunt apply`.
+- **Deferred (app-code follow-up, not in Sprint F):** dedicated billing-webhook
+  / SARIF-upload **custom** metrics (success/failure counters) require the API
+  to emit them to CloudWatch (or structured logs for a metric filter). Until
+  then those paths are covered only at the ALB edge.
+
+The thresholds below are the human reference; the code in `modules/monitoring`
+is the source of truth for what actually pages.
+
 ### Key Metrics to Watch
 
 | Metric | Warning | Critical | Where |
@@ -597,9 +743,33 @@ echo "=== RDS ===" && aws rds describe-db-instances \
 
 ### WAF Blocking Legitimate Traffic
 
-1. Check recent blocks: CloudWatch → `aws-waf-logs-metricguard-production-waf`
-2. Temporarily add client IP to allowlist: update `ip_allowlist` in Terragrunt and apply
-3. Review the rule that triggered and adjust if false positive
+> **WAF attachment state (verify before troubleshooting):** the `modules/waf`
+> module exists but is **NOT instantiated in any environment** — there is no
+> `waf/terragrunt.hcl` under `environments/staging`, `environments/production`,
+> or `environments/local`, and `memory/current_state.md` records WAF as "Not
+> applied". So **staging today has no WAF**, and there is no
+> `aws-waf-logs-metricguard-*` log group until the module is wired and applied.
+> Do not chase WAF logs during an outage unless `aws wafv2 list-web-acls
+> --scope REGIONAL` shows an attached WebACL for the environment.
+
+Per environment:
+
+- **Staging:** no WAF attached. Public exposure is the ALB + EKS endpoint
+  controls only. To add WAF, instantiate the module in
+  `environments/staging/waf/terragrunt.hcl`, set `alb_arn`, and apply.
+- **Production:** WAF is intended but only protects traffic once the module is
+  instantiated in `environments/production/waf/terragrunt.hcl` and applied. The
+  CloudWatch log group is then `aws-waf-logs-<acl_name>` (derived in
+  `modules/waf/main.tf`), not a hard-coded name.
+
+If WAF IS attached and blocking legitimate traffic:
+
+1. Confirm the WebACL + log group name: `aws wafv2 list-web-acls --scope REGIONAL`
+   then `aws wafv2 get-logging-configuration --resource-arn <web-acl-arn>`.
+2. Inspect sampled blocked requests in that log group / `get-sampled-requests`.
+3. Temporarily add the client IP to `ip_allowlist` in the env's WAF Terragrunt
+   and apply.
+4. Review the triggering managed-rule and adjust if it is a false positive.
 
 ---
 

@@ -1,6 +1,8 @@
 # Production overrides for metricguard-frontend
 replicaCount: 3
 
+environment: production
+
 image:
   repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-frontend
   # tag intentionally empty: production deploys must bump Chart.yaml

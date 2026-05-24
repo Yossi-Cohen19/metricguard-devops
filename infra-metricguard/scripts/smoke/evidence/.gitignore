@@ -1,0 +1,3 @@
+# Smoke run artifacts are generated, not committed.
+*
+!.gitignore

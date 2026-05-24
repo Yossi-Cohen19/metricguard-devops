@@ -1,0 +1,165 @@
+# ============================================================================
+# Monitoring Module — MetricGuard
+# ============================================================================
+# Alerting-as-code (Sprint F / audit A38-OPS-NC-001):
+#   - SNS topic + email subscription (fail-closed via var.alarm_email)
+#   - RDS CPU / free-storage / connections alarms
+#   - Optional ALB 5xx / latency / unhealthy-host alarms (opt-in)
+#   - Synthetic Route53 health checks + CloudWatch alarms for public endpoints
+# All alarms route to the single on-call SNS topic.
+# ============================================================================
+
+locals {
+  name_prefix = "${var.project_name}-${var.environment}"
+}
+
+# ----------------------------------------------------------------------------
+# SNS topic — single on-call destination
+# ----------------------------------------------------------------------------
+resource "aws_sns_topic" "alerts" {
+  name = "${local.name_prefix}-alerts"
+  tags = { Name = "${local.name_prefix}-alerts" }
+}
+
+resource "aws_sns_topic_subscription" "alerts_email" {
+  topic_arn = aws_sns_topic.alerts.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}
+
+# ----------------------------------------------------------------------------
+# RDS alarms (instance is Terraform-managed → identifier is known)
+# ----------------------------------------------------------------------------
+resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
+  alarm_name          = "${local.name_prefix}-rds-cpu-high"
+  namespace           = "AWS/RDS"
+  metric_name         = "CPUUtilization"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.rds_cpu_threshold_percent
+  evaluation_periods  = 3
+  period              = 300
+  statistic           = "Average"
+  dimensions          = { DBInstanceIdentifier = var.db_instance_id }
+  alarm_description   = "RDS CPU above ${var.rds_cpu_threshold_percent}% for 15m"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "breaching"
+}
+
+resource "aws_cloudwatch_metric_alarm" "rds_free_storage" {
+  alarm_name          = "${local.name_prefix}-rds-free-storage-low"
+  namespace           = "AWS/RDS"
+  metric_name         = "FreeStorageSpace"
+  comparison_operator = "LessThanThreshold"
+  threshold           = var.rds_free_storage_threshold_bytes
+  evaluation_periods  = 1
+  period              = 300
+  statistic           = "Average"
+  dimensions          = { DBInstanceIdentifier = var.db_instance_id }
+  alarm_description   = "RDS free storage below threshold"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "breaching"
+}
+
+resource "aws_cloudwatch_metric_alarm" "rds_connections" {
+  alarm_name          = "${local.name_prefix}-rds-connections-high"
+  namespace           = "AWS/RDS"
+  metric_name         = "DatabaseConnections"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.rds_connections_threshold
+  evaluation_periods  = 3
+  period              = 300
+  statistic           = "Average"
+  dimensions          = { DBInstanceIdentifier = var.db_instance_id }
+  alarm_description   = "RDS connections above ${var.rds_connections_threshold}"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+# ----------------------------------------------------------------------------
+# ALB alarms (opt-in — ALB is controller-created, ARN suffix known post-deploy)
+# ----------------------------------------------------------------------------
+resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
+  count               = var.enable_alb_alarms ? 1 : 0
+  alarm_name          = "${local.name_prefix}-alb-5xx-high"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_Target_5XX_Count"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.alb_5xx_threshold
+  evaluation_periods  = 2
+  period              = 300
+  statistic           = "Sum"
+  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  alarm_description   = "ALB target 5xx (covers API + SARIF-upload + billing-webhook HTTP failures at the edge)"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+resource "aws_cloudwatch_metric_alarm" "alb_latency" {
+  count               = var.enable_alb_alarms ? 1 : 0
+  alarm_name          = "${local.name_prefix}-alb-latency-high"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "TargetResponseTime"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.alb_p99_latency_seconds
+  evaluation_periods  = 3
+  period              = 300
+  extended_statistic  = "p99"
+  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  alarm_description   = "ALB p99 target response time above ${var.alb_p99_latency_seconds}s"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
+  count               = var.enable_alb_alarms ? 1 : 0
+  alarm_name          = "${local.name_prefix}-alb-unhealthy-hosts"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "UnHealthyHostCount"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = 0
+  evaluation_periods  = 2
+  period              = 60
+  statistic           = "Maximum"
+  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  alarm_description   = "ALB has unhealthy targets"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+}
+
+# ----------------------------------------------------------------------------
+# Synthetic uptime — Route53 health checks + alarms (no ALB ARN needed)
+# ----------------------------------------------------------------------------
+resource "aws_route53_health_check" "endpoint" {
+  for_each          = var.synthetic_endpoints
+  fqdn              = each.value.fqdn
+  port              = 443
+  type              = "HTTPS"
+  resource_path     = each.value.resource_path
+  request_interval  = 30
+  failure_threshold = 3
+  tags              = { Name = "${local.name_prefix}-synthetic-${each.key}" }
+}
+
+# Route53 health-check metrics are published in us-east-1.
+resource "aws_cloudwatch_metric_alarm" "synthetic" {
+  for_each            = var.synthetic_endpoints
+  alarm_name          = "${local.name_prefix}-synthetic-${each.key}-down"
+  namespace           = "AWS/Route53"
+  metric_name         = "HealthCheckStatus"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  evaluation_periods  = 2
+  period              = 60
+  statistic           = "Minimum"
+  dimensions          = { HealthCheckId = aws_route53_health_check.endpoint[each.key].id }
+  alarm_description   = "Synthetic check ${each.key} (${each.value.fqdn}${each.value.resource_path}) is failing"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "breaching"
+}

@@ -1,214 +1,98 @@
 # MetricGuard Staging Smoke Test Runbook
 
 **Environment:** `https://dashboard.metricguard.io` / `https://api.metricguard.io`
-**Last Updated:** 2026-03-27
+**Last Updated:** 2026-05-24 (Sprint F)
+**Billing model:** Pay-as-you-Go **credits** ($25→$16/scan) + **Enterprise**
+($800/mo). New orgs provision on the **credits** tier. Legacy Community/Basic/PRO
+tiers and `$999/mo` pricing are **retired** — do not assert them.
+
+> **No secrets in this file.** The previously committed `mg_free_*` smoke license
+> key was removed in Sprint F (audit A38-OPS-SEC-001). The automated smoke
+> creates and cleans up its own dedicated org/key; never paste a live key here.
 
 ---
 
-## Prerequisites
+## 1. Automated smoke (preferred)
 
-- A browser (Chrome/Firefox recommended)
-- `curl` installed (for CLI integration test)
-- A Stripe test card number: `4242 4242 4242 4242` (any future expiry, any CVC)
+The reproducible smoke lives at
+[`scripts/smoke/staging_smoke.sh`](scripts/smoke/staging_smoke.sh). It provisions
+(or reuses) a **dedicated** smoke org/license, uploads
+[`scripts/smoke/fixtures/smoke.sarif.json`](scripts/smoke/fixtures/smoke.sarif.json),
+verifies findings + FinOps cost via the API, optionally checks the billing
+endpoint, and then **always cleans up** (deletes the smoke report + deactivates
+the smoke license) via a `trap`. Evidence (JSON + JUnit, stamped with build SHA +
+environment) is written to `scripts/smoke/evidence/` (gitignored).
 
----
-
-## 1. Landing Page
-
-- [ ] Navigate to `https://dashboard.metricguard.io`
-- [ ] Verify the **marketing landing page** renders (not a login page or dashboard)
-- [ ] Verify the sticky navbar shows: Features, Pricing, Docs, Log In, Get Started Free
-- [ ] Scroll down — verify animated terminal plays the scan simulation
-- [ ] Verify the pricing section shows Community ($0) and PRO ($999/mo)
-- [ ] Click **"Get Started Free"** — verify redirect to `/sign-up`
-
----
-
-## 2. Auth & Onboarding
-
-- [ ] On the sign-up page, create a new account (use a test email)
-- [ ] After sign-up, Clerk prompts you to **create an organization** — create one (e.g., "Smoke Test Org")
-- [ ] Verify you are redirected to `/overview` (the FinOps dashboard)
-- [ ] Verify the sidebar shows: Overview, Teams, Policies, Findings, Settings
-
-> **What happened behind the scenes:** Clerk fired a webhook to `POST /api/v1/orgs/provision`, which:
-> 1. Generated a `mg_free_*` license key in PostgreSQL
-> 2. Wrote the key to Clerk org `public_metadata.metricguard_license_key`
-
----
-
-## 3. License Key Verification
-
-- [ ] Navigate to **Settings** (`/settings`)
-- [ ] In the **PRO License Key** section, verify a real license key is displayed (starts with `mg_free_`)
-  - If you see "Generating your license key..." with a spinner, wait ~10 seconds for the Clerk JWT to refresh
-  - If you see "No license key found", click **Refresh page** and try again
-- [ ] Click the **eye icon** to reveal the full key — copy it for the next step
-- [ ] Verify the **Billing** section shows "Current Plan: **Free**" with an "Upgrade to PRO" button
-- [ ] Verify the **Integrations** section loads without errors (toggles may show disabled — this is expected without Jira/Slack configured)
-
----
-
-## 4. CLI Integration — Upload a SARIF Report
-
-Use the license key from Step 3 to upload a dummy SARIF report to the live API.
-
-### 4a. Upload a test SARIF report
+### Offline self-test (no creds)
 
 ```bash
-# Replace <YOUR_LICENSE_KEY> with the key copied from Settings
-export MG_KEY="mg_free_e0f555641cd3c1482bd9a47b43becee9d585fc9b"
-
-curl -s -X POST https://api.metricguard.io/api/v1/sarif/upload \
-  -H "Content-Type: application/json" \
-  -H "X-License-Key: $MG_KEY" \
-  -d '{
-    "repository": "smoke-test/billing-service",
-    "commit_sha": "abc123def456",
-    "branch": "main",
-    "tool_name": "metricguard",
-    "report": {
-      "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/sarif-schema-2.1.0.json",
-      "version": "2.1.0",
-      "runs": [{
-        "tool": {
-          "driver": {
-            "name": "metricguard",
-            "version": "2.4.0",
-            "rules": [{
-              "id": "MG-GO-001",
-              "shortDescription": { "text": "Unbounded runtime value used as Prometheus label" },
-              "properties": { "severity": "critical" }
-            }]
-          }
-        },
-        "results": [{
-          "ruleId": "MG-GO-001",
-          "level": "error",
-          "message": { "text": "user_id is an unbounded runtime value used as a Prometheus metric label. This will cause cardinality explosion at scale." },
-          "locations": [{
-            "physicalLocation": {
-              "artifactLocation": { "uri": "internal/metrics/payment.go" },
-              "region": { "startLine": 42, "startColumn": 5 }
-            }
-          }],
-          "properties": {
-            "metricguard": {
-              "category": "DYNAMIC_LABEL_VALUE",
-              "metric_name": "payment_transactions_total",
-              "label_name": "user_id",
-              "estimated_monthly_cost": 4200.00,
-              "confidence": 0.94,
-              "owner": "@platform-team",
-              "fingerprint": "a1b2c3d4e5f6g7h8",
-              "scan_tier": "community"
-            }
-          }
-        }]
-      }]
-    }
-  }'
+scripts/smoke/staging_smoke.sh --dry-run
 ```
 
-- [ ] Verify the response is `201 Created` with a message like: `"report stored, 1 findings extracted (0 suppressed)"`
+Validates the fixture is well-formed SARIF and the arg/cleanup logic, with no
+network calls. Use this in CI.
 
-### 4b. Verify the license validate endpoint
+### Live run — mode A (pre-provisioned Enterprise/credits smoke key, no DB)
 
 ```bash
-curl -s -X POST https://api.metricguard.io/api/v1/license/validate \
-  -H "Content-Type: application/json" \
-  -d "{\"license_key\": \"$MG_KEY\"}"
+MG_API_URL=https://api.metricguard.io \
+MG_SMOKE_LICENSE_KEY='<enterprise-or-credits smoke key>' \
+scripts/smoke/staging_smoke.sh
 ```
 
-- [ ] Verify response shows `"valid": true`, `"tier": "free"`
+The smoke report is left for the daily retention sweep unless `MG_DB_DSN` is set
+(then it is deleted immediately).
 
----
-
-## 5. Dashboard Verification
-
-- [ ] Navigate to **Overview** (`/overview`)
-- [ ] Verify **Total Scans** counter incremented (at least 1)
-- [ ] Verify **Open Findings** shows at least 1
-- [ ] Verify the **FinOps Impact Calculator** shows an estimated monthly cost > $0
-
-- [ ] Navigate to **Findings** (`/findings`)
-- [ ] Verify the finding from the SARIF upload appears in the table:
-  - Rule: `MG-GO-001`
-  - Severity: `critical`
-  - Repository: `smoke-test/billing-service`
-  - Location: `internal/metrics/payment.go`
-  - Owner: `@platform-team`
-  - Est. Cost: `$4,200`
-
-- [ ] Click on the finding row to open the detail view
-- [ ] Verify the finding detail page shows the full message and metadata
-
----
-
-## 6. Billing — Stripe Test Mode Upgrade
-
-> **Note:** This requires Stripe test mode to be configured on staging. If Stripe keys are not yet wired, the upgrade button will show an error toast — skip to Step 7.
-
-- [ ] Navigate to **Settings** (`/settings`)
-- [ ] In the Billing section, click **"Upgrade to PRO"**
-- [ ] Verify you are redirected to Stripe Checkout (test mode — should show "TEST MODE" banner)
-- [ ] Complete the payment using the test card:
-  - Card: `4242 4242 4242 4242`
-  - Expiry: any future date (e.g., `12/30`)
-  - CVC: any 3 digits (e.g., `123`)
-  - Name/Address: anything
-- [ ] After payment, Stripe redirects back to `/settings?billing=success`
-- [ ] Verify you see the **"Confirming your upgrade..."** spinner
-- [ ] Wait for the polling to complete (typically 2-10 seconds)
-- [ ] Verify the Billing section now shows **"PRO"** with a green checkmark
-- [ ] Verify a **"Welcome to MetricGuard PRO!"** toast notification appears
-- [ ] Verify the **"Manage Billing"** button is now visible (replaces "Upgrade to PRO")
-
-### 6b. Verify the database was updated
+### Live run — mode B (full lifecycle: provision + grant + cleanup)
 
 ```bash
-curl -s -X POST https://api.metricguard.io/api/v1/license/validate \
-  -H "Content-Type: application/json" \
-  -d "{\"license_key\": \"$MG_KEY\"}"
+# Port-forward RDS first if running from a workstation:
+kubectl port-forward svc/metricguard-postgres 5433:5432 -n metricguard
+
+MG_API_URL=https://api.metricguard.io \
+MG_PROVISION_TOKEN='<X-Internal-Provision-Token>' \
+MG_DB_DSN='postgres://mgadmin:***@localhost:5433/metricguard?sslmode=require' \
+scripts/smoke/staging_smoke.sh
 ```
 
-- [ ] Verify response now shows `"tier": "pro"`
+Self-provisions a unique `org_smoke<ts>`, grants it Enterprise (so the upload is
+not blocked by a zero credit balance), runs the checks, then deletes the org's
+findings/report/license rows.
+
+**Flags:** `--no-billing` skips the billing check (logged); `--dry-run` as above.
+
+**Cleanup semantics:** mode B deletes everything it created. Mode A deletes the
+uploaded report only when `MG_DB_DSN` is supplied; otherwise the report ages out
+via the SARIF-retention sweep (see OPERATIONS_MANUAL §6). *App-code follow-up
+(not Sprint F):* an admin `DELETE /orgs/{id}` / report endpoint would let the
+smoke clean up over HTTP without DB access.
 
 ---
 
-## 7. Error Boundary Verification
+## 2. Manual UI walkthrough (supplement)
 
-- [ ] Navigate to a non-existent dashboard route (e.g., `/nonexistent`)
-- [ ] Verify you see the dashboard error boundary ("Page failed to load") with "Try again" and "Return to Overview" buttons — NOT a white crash screen
-- [ ] Verify the sidebar remains visible and functional
+Run after the automated smoke passes, to eyeball the dashboard. Update the result
+table at the bottom.
+
+- [ ] `https://dashboard.metricguard.io` renders the marketing landing page.
+- [ ] Pricing section shows **Credits** and **Enterprise ($800/mo)** — not
+      Community/PRO.
+- [ ] Sign-up → Clerk org creation → the Clerk webhook calls
+      `POST /api/v1/orgs/provision` and a **credits-tier** license key appears in
+      Settings (key shown once; it is stored as `key_hash`, never plaintext).
+- [ ] Upload the fixture SARIF with that key (or via the automated smoke) and
+      confirm findings + the FinOps monthly-cost estimate render on the
+      dashboard.
+- [ ] Buy credits via Stripe **test mode** (card `4242 4242 4242 4242`) and
+      confirm the credit balance increments; or, for Enterprise, confirm the
+      $800/mo checkout/portal flow.
+- [ ] `/admin` returns 404 for a non-admin user and the admin views for
+      `ADMIN_USER_ID`.
 
 ---
 
-## 8. Cross-Page Navigation
+## Result Log
 
-- [ ] From Overview, click **Teams** — verify the CODEOWNERS Leaderboard loads
-- [ ] Click **Policies** — verify the Policy Governance page loads
-- [ ] Click **Findings** — verify the findings table loads with the uploaded finding
-- [ ] Click **Settings** — verify all sections load (License, Billing, Integrations, RBAC)
-- [ ] Click the **MetricGuard** logo in the sidebar — verify navigation works
-
----
-
-## Result Summary
-
-| Test                           | Status |
-| ------------------------------ | ------ |
-| Landing page renders publicly  |        |
-| Sign-up → Org creation flow    |        |
-| License key auto-generated     |        |
-| SARIF upload via curl          |        |
-| Finding appears in dashboard   |        |
-| FinOps cost estimate visible   |        |
-| Stripe checkout redirect       |        |
-| PRO upgrade confirmation       |        |
-| Error boundaries catch crashes |        |
-| All dashboard pages load       |        |
-
-**Tested by:** _______________
-**Date:** _______________
-**Build:** _______________
+| Date (UTC) | Build SHA | Env | Automated result | Tester | Notes |
+|------------|-----------|-----|------------------|--------|-------|
+|            |           | staging |              |        |       |
