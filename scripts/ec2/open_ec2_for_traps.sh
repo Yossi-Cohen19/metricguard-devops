@@ -22,6 +22,9 @@ KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
 S3_BUCKET="metricguard-mega-scans-REDACTED"
+# Branch to clone on the EC2 host. Override with MG_SCAN_BRANCH=<branch> to pin a
+# specific fix commit for Gate-B provenance (must be pushed to origin first).
+BRANCH="${MG_SCAN_BRANCH:-main}"
 
 # Trap directories to benchmark. One spot instance per entry.
 TRAP_DIRS=("Traps" "Traps_enterprise_ssa_pri")
@@ -173,12 +176,13 @@ fi
 # ──────────────────────────────────────────────────────────────
 cd /opt
 GH_AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-git clone --depth 1 \
+git clone --depth 1 --branch __BRANCH__ \
   -c http."https://github.com/".extraheader="AUTHORIZATION: basic ${GH_AUTH}" \
   "https://github.com/Yossi-Cohen19/MetricGuard.git"
 unset GH_TOKEN GH_AUTH
 set -x  # resume tracing — secret no longer in scope
 cd MetricGuard
+echo "=== cloned branch __BRANCH__ @ commit $(git rev-parse --short HEAD) ==="
 
 python3.11 -m venv .venv
 source .venv/bin/activate
@@ -337,6 +341,7 @@ for TRAP_DIR in "${TRAP_DIRS[@]}"; do
   # Render the user-data template with the per-trap-dir placeholders.
   USER_DATA="${USER_DATA_TEMPLATE//__TRAP_DIR__/$TRAP_DIR}"
   USER_DATA="${USER_DATA//__S3_SUBDIR__/$S3_SUBDIR}"
+  USER_DATA="${USER_DATA//__BRANCH__/$BRANCH}"
 
   echo "Launching ${INSTANCE_TYPE} (spot) for ${TRAP_DIR}..."
 
