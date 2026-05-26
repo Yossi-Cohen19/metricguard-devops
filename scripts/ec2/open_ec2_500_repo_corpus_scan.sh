@@ -2,7 +2,7 @@
 # ──────────────────────────────────────────────────────────────────
 # MetricGuard — R912 New-Corpus Scan (500 repos)
 # Source: scripts/more_repos_{2,3,4,5}.txt + scripts/round1_oss_repos.txt
-# Selection rationale: Reports/audits/wave900_active_findings/r911/CORPUS_SELECTION_NOTES.md
+# Selection rationale: Reports/audits/wave900_active_findings/_archive/r911/CORPUS_SELECTION_NOTES.md
 # Dedupe vs the 262 active-findings repos: 257 source-file overlaps removed
 # Languages: all 22 CLAUDE.md scanner-dispatch languages represented;
 #            Go capped at 100 per user directive; lang floor 10/lang
