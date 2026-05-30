@@ -149,6 +149,21 @@ type metricGuardProps struct {
 	EngineConfidence string          `json:"engine_confidence,omitempty"`
 	WhyRisky         string          `json:"why_risky,omitempty"`
 	Evidence         json.RawMessage `json:"evidence,omitempty"`
+	// Wave-2 LCFL — live observed cardinality bag stamped by the
+	// scanner's Step 5i pass. See engines/lcfl/pass_runner.py and the
+	// SARIF exporter for the emission contract. Pre-Wave-2 SARIFs omit
+	// this entirely → fields read as nil/empty here and the DB columns
+	// (added in migration 023) store NULL.
+	LCFL *lcflProps `json:"lcfl,omitempty"`
+}
+
+// lcflProps mirrors metricguard.engines.lcfl serialised under
+// properties.metricguard.lcfl in SARIF.
+type lcflProps struct {
+	Status      string `json:"status,omitempty"`
+	Cardinality *int64 `json:"cardinality,omitempty"`
+	Window      string `json:"window,omitempty"`
+	Provider    string `json:"provider,omitempty"`
 }
 
 type economicImpact struct {
@@ -428,6 +443,17 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			f.Evidence = mg.Evidence
 		}
 
+		// Wave-2 LCFL — copy the live cardinality bag into the
+		// findingRow so insertFinding can persist it under the
+		// migration-023 columns. Absent properties.metricguard.lcfl
+		// leaves all four fields zero/empty → NULL in DB.
+		if mg.LCFL != nil {
+			f.LCFLStatus = mg.LCFL.Status
+			f.ObservedWindow = mg.LCFL.Window
+			f.ObservedProvider = mg.LCFL.Provider
+			f.ObservedCardinality = mg.LCFL.Cardinality
+		}
+
 		// Override engine if specified
 		if mg.Engine != "" {
 			f.EngineName = mg.Engine
@@ -495,10 +521,31 @@ type findingRow struct {
 	WhyRisky         string
 	TaintPath        json.RawMessage
 	Evidence         json.RawMessage
-	CreatedAt        time.Time
+	// Wave-2 LCFL sidecars. Nil pointers / empty strings persist as
+	// NULL in the migration-023 columns (lcfl_status CHECK allows NULL).
+	ObservedCardinality *int64
+	ObservedWindow      string
+	ObservedProvider    string
+	LCFLStatus          string
+	CreatedAt           time.Time
 }
 
 func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {
+	// Wave-2 LCFL — coerce empty strings to NULL so the lcfl_status
+	// CHECK constraint (added in migration 023) accepts the row. The
+	// CHECK allows NULL or one of the 5-member LcflStatus enum; an
+	// empty string would violate it.
+	var lcflStatus, observedWindow, observedProvider any
+	if f.LCFLStatus != "" {
+		lcflStatus = f.LCFLStatus
+	}
+	if f.ObservedWindow != "" {
+		observedWindow = f.ObservedWindow
+	}
+	if f.ObservedProvider != "" {
+		observedProvider = f.ObservedProvider
+	}
+
 	_, err := tx.Exec(ctx, `
 		INSERT INTO findings (
 			id, report_id, org_id, rule_id, severity, message, repository, file_path,
@@ -509,6 +556,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			engine_commit,
 			classification, ssa_sink, matched_gate, api_hint, cardinality_class,
 			engine_confidence, why_risky, taint_path, evidence,
+			observed_cardinality, observed_window, observed_provider, lcfl_status,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -519,7 +567,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$28,
 			$29, $30, $31, $32, $33,
 			$34, $35, $36, $37,
-			$38
+			$38, $39, $40, $41,
+			$42
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -529,6 +578,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		f.EngineCommit,
 		f.Classification, f.SSASink, f.MatchedGate, f.APIHint, f.CardinalityClass,
 		f.EngineConfidence, f.WhyRisky, f.TaintPath, f.Evidence,
+		f.ObservedCardinality, observedWindow, observedProvider, lcflStatus,
 		f.CreatedAt,
 	)
 	return err

@@ -63,6 +63,16 @@ type Finding struct {
 	TaintPath        json.RawMessage `json:"taint_path,omitempty"`
 	Evidence         json.RawMessage `json:"evidence,omitempty"`
 
+	// Wave-2 LCFL (Live Cardinality Feedback Loop) sidecars — populated
+	// by the scanner's Step 5i pass and uploaded via SARIF
+	// properties.metricguard.lcfl.*. All four are nullable in the DB so
+	// pre-Wave-2 rows read as nil/empty. Plan ref:
+	// prompts/post_r923/wave2/wave2_lcfl_claude_prompt.md §3 Item 8.
+	ObservedCardinality *int64 `json:"observed_cardinality,omitempty"`
+	ObservedWindow      string `json:"observed_window,omitempty"`
+	ObservedProvider    string `json:"observed_provider,omitempty"`
+	LCFLStatus          string `json:"lcfl_status,omitempty"`
+
 	CreatedAt            time.Time  `json:"created_at"`
 	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`
 }
