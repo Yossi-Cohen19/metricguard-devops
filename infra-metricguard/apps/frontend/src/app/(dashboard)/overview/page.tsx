@@ -1,6 +1,7 @@
 export const experimental_ppr = true;
 
 import { Suspense } from "react";
+import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -17,14 +18,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { SavingsCard } from "@/components/dashboard/savings-card";
 import { SecurityScore } from "@/components/dashboard/security-score";
-import { CostImpactChart } from "@/components/dashboard/cost-impact-chart";
-import { ScanTrendChart } from "@/components/dashboard/scan-trend-chart";
 import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
 import { layoutTreemap } from "@/lib/treemap/layout";
-import { SeverityDonut } from "@/components/dashboard/severity-donut";
-import { LiveActivity } from "@/components/dashboard/live-activity";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
-import { QuickWins } from "@/components/dashboard/quick-wins";
+import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
@@ -35,6 +32,30 @@ import { getOrgLicenseKey } from "@/lib/api";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
 import type { FinOpsOverview, TimelinePoint, RepositoryCost, FindingSummary } from "@/lib/api";
+
+// Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4)
+const FinopsDebtTimeline = dynamic(
+  () => import("@/components/charts/finops-debt-timeline.client").then((m) => m.FinopsDebtTimeline),
+  { ssr: false, loading: () => <div className="h-72 animate-pulse rounded-md bg-muted" /> },
+);
+const SeverityDonut = dynamic(
+  () => import("@/components/charts/severity-donut.client").then((m) => m.SeverityDonut),
+  { ssr: false, loading: () => <div className="h-72 animate-pulse rounded-md bg-muted" /> },
+);
+const FindingsTrend = dynamic(
+  () => import("@/components/charts/findings-trend.client").then((m) => m.FindingsTrend),
+  { ssr: false, loading: () => <div className="h-80 animate-pulse rounded-md bg-muted" /> },
+);
+const ActivityFeed = dynamic(
+  () => import("@/components/live/activity-feed.client").then((m) => m.ActivityFeed),
+  { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-md bg-muted" /> },
+);
+
+const EFFORT_TO_BUCKET: Record<string, QuickWin["effort"]> = {
+  low: "Low",
+  medium: "Med",
+  high: "High",
+};
 
 function getRiskGrade(cost: number, openFindings: number): { grade: "A" | "B" | "C" | "D" | "F"; score: number } {
   if (openFindings === 0) return { grade: "A", score: 100 };
@@ -115,6 +136,27 @@ export default async function OverviewPage() {
     critical_count: r.critical_count,
     high_count: r.high_count,
     estimated_cost: r.total_cost,
+  }));
+
+  // Inc 7 derived series
+  const finopsDebtSeries = timeline.map((t) => ({
+    date: t.date,
+    active: t.open_findings,
+    resolved: t.resolved_findings,
+  }));
+  const findingsTrendSeries = finopsDebtSeries.map((p) => ({
+    date: p.date,
+    open: p.active,
+    resolved: p.resolved,
+  }));
+  const findingsTrendAnnotations: { date: string; label: string }[] = [];
+  const quickWinItems: QuickWin[] = findings.slice(0, 25).map((f) => ({
+    id: f.id,
+    ruleId: f.rule_id,
+    title: f.message,
+    savedPerMo: f.estimated_monthly_cost ?? 0,
+    effort: EFFORT_TO_BUCKET[(f.fix_effort ?? "medium").toLowerCase()] ?? "Med",
+    findingId: f.id,
   }));
 
   const stats = [
@@ -257,86 +299,84 @@ export default async function OverviewPage() {
           </div>
         </AnimateSection>
 
-        {/* Charts Row */}
+        {/* Charts Duo — Inc 7 Tasks 7.1 + 7.2 */}
         <AnimateSection delay={0.24}>
-          <div className="grid gap-6 lg:grid-cols-5">
-            <Card className="lg:col-span-3">
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
+            <Card>
               <CardHeader>
                 <CardTitle className="text-base">FinOps Debt Timeline (30d)</CardTitle>
                 <p className="text-xs text-muted-foreground">Active waste and resolution trend over time</p>
               </CardHeader>
               <CardContent>
-                <CostImpactChart data={timeline.length > 0 ? timeline : []} />
+                <FinopsDebtTimeline data={finopsDebtSeries} />
               </CardContent>
             </Card>
-            <Card className="lg:col-span-2">
+            <Card>
               <CardHeader>
                 <CardTitle className="text-base">Findings by Severity</CardTitle>
               </CardHeader>
               <CardContent>
-                <SeverityDonut {...severityCounts} />
+                <SeverityDonut data={severityCounts} />
               </CardContent>
             </Card>
           </div>
         </AnimateSection>
 
-        {/* Scan Trends Row */}
-        <AnimateSection delay={0.32}>
-          <div className="grid gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Findings Trend (30d)</CardTitle>
-                <p className="text-xs text-muted-foreground">Open vs resolved findings over time</p>
-              </CardHeader>
-              <CardContent>
-                <ScanTrendChart
-                  data={timeline.map(t => ({
-                    date: t.date.slice(5),
-                    issues: t.open_findings,
-                    resolved: t.resolved_findings,
-                  }))}
-                />
-              </CardContent>
-            </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">Cost Hotspot</CardTitle>
-                <p className="text-xs text-muted-foreground">Repositories sized by monthly waste, colored by severity density</p>
-              </CardHeader>
-              <CardContent>
-                <CostHotspotTreemap
-                  rects={layoutTreemap(
-                    hotspotData.map((d) => ({
-                      repository: d.repository,
-                      totalCost: d.estimated_cost,
-                      findingCount: (d.critical_count ?? 0) + (d.high_count ?? 0),
-                      criticalCount: d.critical_count ?? 0,
-                      highCount: d.high_count ?? 0,
-                    })),
-                    { width: 800, height: 320 },
-                  )}
-                  height={320}
-                />
-              </CardContent>
-            </Card>
-          </div>
-        </AnimateSection>
-
-        {/* Activity */}
-        <AnimateSection delay={0.40}>
-          <Card className="glass">
-            <CardContent className="pt-6">
-              <LiveActivity />
+        {/* Findings Trend — Inc 7 Task 7.3 (full-width) */}
+        <AnimateSection delay={0.30}>
+          <Card className="w-full">
+            <CardHeader>
+              <CardTitle className="text-base">Findings Trend</CardTitle>
+              <p className="text-xs text-muted-foreground">Open vs resolved with sprint annotations</p>
+            </CardHeader>
+            <CardContent>
+              <FindingsTrend data={findingsTrendSeries} annotations={findingsTrendAnnotations} />
             </CardContent>
           </Card>
         </AnimateSection>
 
-        {/* Quick Wins */}
-        {findings.length > 0 && (
+        {/* Cost Hotspot Treemap */}
+        <AnimateSection delay={0.36}>
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Cost Hotspot</CardTitle>
+              <p className="text-xs text-muted-foreground">Repositories sized by monthly waste, colored by severity density</p>
+            </CardHeader>
+            <CardContent>
+              <CostHotspotTreemap
+                rects={layoutTreemap(
+                  hotspotData.map((d) => ({
+                    repository: d.repository,
+                    totalCost: d.estimated_cost,
+                    findingCount: (d.critical_count ?? 0) + (d.high_count ?? 0),
+                    criticalCount: d.critical_count ?? 0,
+                    highCount: d.high_count ?? 0,
+                  })),
+                  { width: 800, height: 320 },
+                )}
+                height={320}
+              />
+            </CardContent>
+          </Card>
+        </AnimateSection>
+
+        {/* Live Activity — Inc 7 Task 7.4 */}
+        <AnimateSection delay={0.40}>
+          <Card>
+            <CardHeader><CardTitle className="text-base">Live Activity</CardTitle></CardHeader>
+            <CardContent className="p-0">
+              <ActivityFeed streamUrl="/api/ticker/stream" />
+            </CardContent>
+          </Card>
+        </AnimateSection>
+
+        {/* Quick Wins — Inc 7 Task 7.5 */}
+        {quickWinItems.length > 0 && (
           <AnimateSection delay={0.48}>
-            <Card className="glass">
-              <CardContent className="pt-6">
-                <QuickWins findings={findings} />
+            <Card>
+              <CardHeader><CardTitle className="text-base">Quick Wins</CardTitle></CardHeader>
+              <CardContent className="p-0">
+                <QuickWins items={quickWinItems} />
               </CardContent>
             </Card>
           </AnimateSection>
