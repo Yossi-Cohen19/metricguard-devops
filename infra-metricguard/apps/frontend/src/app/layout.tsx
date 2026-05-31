@@ -66,7 +66,9 @@ export default async function RootLayout({
       nonce={nonce}
     >
       <TooltipProvider delayDuration={0}>
-        {children}
+        <LazyMotion features={domAnimation}>
+          {children}
+        </LazyMotion>
         <ThemeToaster />
       </TooltipProvider>
     </ThemeProvider>
