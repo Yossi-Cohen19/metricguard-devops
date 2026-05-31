@@ -1,0 +1,23 @@
+[
+  {
+    "name": "dashboard-route-initial-js",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/**/*.js",
+    "limit": "200 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
+    "name": "overview-page-bundle",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/overview/*.js",
+    "limit": "130 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
+    "name": "framework-vendor-bundle",
+    "path": ".next/static/chunks/framework-*.js",
+    "limit": "180 KB",
+    "gzip": true,
+    "running": false
+  }
+]
