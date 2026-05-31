@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence } from "motion/react";
 import { Activity, CheckCircle2, Scan, AlertTriangle } from "lucide-react";
 
 interface ActivityItem {
