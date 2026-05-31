@@ -1,22 +1,22 @@
 [
   {
-    "name": "dashboard-route-initial-js",
-    "path": ".next/static/chunks/app/[(]dashboard[)]/**/*.js",
-    "limit": "200 KB",
-    "gzip": true,
-    "running": false
-  },
-  {
-    "name": "overview-page-bundle",
-    "path": ".next/static/chunks/app/[(]dashboard[)]/overview/*.js",
+    "name": "Dashboard /overview first-load JS",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/overview/**/*.js",
     "limit": "130 KB",
     "gzip": true,
     "running": false
   },
   {
-    "name": "framework-vendor-bundle",
+    "name": "Dashboard /cost-hotspot first-load JS",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/cost-hotspot/**/*.js",
+    "limit": "130 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
+    "name": "Shared framework chunks",
     "path": ".next/static/chunks/framework-*.js",
-    "limit": "180 KB",
+    "limit": "45 KB",
     "gzip": true,
     "running": false
   },
