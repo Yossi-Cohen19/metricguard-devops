@@ -10,7 +10,7 @@ describe('size-limit CI gate config — Spec §9.2', () => {
     expect(existsSync(CONFIG)).toBe(true);
   });
 
-  it('dashboard route budget is 130 KB target / 200 KB ceiling', () => {
+  it('dashboard routes budget is 130 KB gzip (Spec §12 ceiling post-Task-7.8)', () => {
     const cfg = JSON.parse(readFileSync(CONFIG, 'utf8')) as Array<{
       name: string;
       path: string | string[];
@@ -18,10 +18,20 @@ describe('size-limit CI gate config — Spec §9.2', () => {
       gzip?: boolean;
     }>;
 
-    const dashboard = cfg.find((e) => e.name === 'dashboard-route-initial-js');
-    expect(dashboard, 'must define dashboard-route-initial-js entry').toBeDefined();
-    expect(dashboard!.limit).toBe('200 KB');
-    expect(dashboard!.gzip).toBe(true);
+    const overview = cfg.find((e) => e.name === 'Dashboard /overview first-load JS');
+    expect(overview, 'must define Dashboard /overview first-load JS entry').toBeDefined();
+    expect(overview!.limit).toBe('130 KB');
+    expect(overview!.gzip).toBe(true);
+
+    const hotspot = cfg.find((e) => e.name === 'Dashboard /cost-hotspot first-load JS');
+    expect(hotspot, 'must define Dashboard /cost-hotspot first-load JS entry').toBeDefined();
+    expect(hotspot!.limit).toBe('130 KB');
+    expect(hotspot!.gzip).toBe(true);
+
+    const framework = cfg.find((e) => e.name === 'Shared framework chunks');
+    expect(framework, 'must define Shared framework chunks entry').toBeDefined();
+    expect(framework!.limit).toBe('45 KB');
+    expect(framework!.gzip).toBe(true);
   });
 
   it('package.json wires size-limit binary + uses preset-app', () => {
