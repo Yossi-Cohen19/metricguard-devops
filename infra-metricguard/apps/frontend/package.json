@@ -14,7 +14,8 @@
     "test:a11y": "playwright test tests/a11y",
     "size": "size-limit",
     "check:danger-glow": "bash scripts/check-danger-glow-scope.sh",
-    "check:danger-glow:node": "node scripts/check-danger-glow-scope.mjs"
+    "check:danger-glow:node": "node scripts/check-danger-glow-scope.mjs",
+    "test:perf": "playwright test tests/perf"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.12.0",
