@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import { ClerkProvider } from "@clerk/nextjs";
+import { LazyMotion, domAnimation } from "motion/react";
+import { LazyMotionProvider } from "@/components/providers/lazy-motion-provider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToaster } from "@/components/ui/theme-toaster";
@@ -48,7 +50,9 @@ export default async function RootLayout({
         nonce={nonce}
       >
         <TooltipProvider delayDuration={0}>
-          {children}
+          <LazyMotion features={domAnimation}>
+            {children}
+          </LazyMotion>
           <ThemeToaster />
         </TooltipProvider>
       </ThemeProvider>

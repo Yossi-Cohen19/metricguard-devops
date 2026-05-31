@@ -1,9 +1,11 @@
 "use client";
 
-import { motion, type HTMLMotionProps } from "motion/react";
+import { m, type HTMLMotionProps } from "motion/react";
 import React from "react";
 
-// Fade-in-up animation for dashboard cards
+// Fade-in-up animation for dashboard cards.
+// IMPORTANT: uses `m` (tree-shakable) — animation features come from the
+// single <LazyMotion features={domAnimation}> mounted in app/layout.tsx.
 export function FadeIn({
   children,
   delay = 0,
@@ -11,7 +13,7 @@ export function FadeIn({
   ...props
 }: { children: React.ReactNode; delay?: number; className?: string } & HTMLMotionProps<"div">) {
   return (
-    <motion.div
+    <m.div
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.4, delay, ease: [0.25, 0.4, 0.25, 1] }}
@@ -19,11 +21,10 @@ export function FadeIn({
       {...props}
     >
       {children}
-    </motion.div>
+    </m.div>
   );
 }
 
-// Stagger container for lists
 export function StaggerContainer({
   children,
   className,
@@ -32,7 +33,7 @@ export function StaggerContainer({
   className?: string;
 }) {
   return (
-    <motion.div
+    <m.div
       initial="hidden"
       animate="visible"
       variants={{
@@ -42,11 +43,10 @@ export function StaggerContainer({
       className={className}
     >
       {children}
-    </motion.div>
+    </m.div>
   );
 }
 
-// Stagger item (use inside StaggerContainer)
 export function StaggerItem({
   children,
   className,
@@ -55,7 +55,7 @@ export function StaggerItem({
   className?: string;
 }) {
   return (
-    <motion.div
+    <m.div
       variants={{
         hidden: { opacity: 0, y: 8 },
         visible: { opacity: 1, y: 0, transition: { duration: 0.3 } },
@@ -63,11 +63,10 @@ export function StaggerItem({
       className={className}
     >
       {children}
-    </motion.div>
+    </m.div>
   );
 }
 
-// Counter animation for numbers
 export function AnimatedNumber({ value, duration = 1 }: { value: number; duration?: number }) {
   const [display, setDisplay] = React.useState(0);
 
@@ -82,7 +81,6 @@ export function AnimatedNumber({ value, duration = 1 }: { value: number; duratio
         setDisplay(to);
         return;
       }
-      // Ease out cubic
       const t = 1 - Math.pow(1 - elapsed, 3);
       setDisplay(Math.round(from + (to - from) * t));
       requestAnimationFrame(tick);
