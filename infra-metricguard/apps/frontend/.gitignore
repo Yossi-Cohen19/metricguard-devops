@@ -1,1 +1,15 @@
 node_modules/
+
+# Increment 3: OG render — raw fonts not committed, only subsets
+/public/fonts/Inter-Regular.ttf
+/public/fonts/Inter-Bold.ttf
+/public/fonts/JetBrainsMono-Regular.ttf
+
+# Playwright traces / screenshots from local runs
+/test-results/
+/playwright-report/
+/tests/visual/__snapshots__/*-actual.png
+/tests/visual/__snapshots__/*-diff.png
+
+# Next.js build artifacts (long-standing repo hygiene followup)
+/.next/
