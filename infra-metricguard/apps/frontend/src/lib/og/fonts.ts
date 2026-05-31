@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import process from 'node:process';
 
 export interface OgFontFace {
   file: string;
@@ -65,3 +66,6 @@ export function defaultProductionFaces(): OgFontFace[] {
     { file: 'JetBrainsMono-Regular.subset.ttf', name: 'JetBrains Mono', weight: 400, style: 'normal' },
   ];
 }
+
+/** Absolute path to the production TTF/OTF directory. */
+export const PRODUCTION_FONT_DIR: string = path.join(process.cwd(), 'public', 'fonts');
