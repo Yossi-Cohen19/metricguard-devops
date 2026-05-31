@@ -29,6 +29,7 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
+import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
 import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api";
 import { loadOverviewData } from "./_data";
@@ -130,6 +131,28 @@ export default async function OverviewPage() {
     C: "text-severity-medium",
     D: "text-severity-high",
     F: "text-severity-critical",
+  };
+
+  // Task 6.10 — Canva footer CTA deck payload.
+  // Real SSR bindings (anonymizer + top wasters from findings) land in a later
+  // task; this task only proves the footer renders + wires the click → share API.
+  const canvaDeck = {
+    orgName: "your-organization",
+    dateLabel: new Date().toLocaleDateString("en-US", {
+      month: "long",
+      day: "numeric",
+      year: "numeric",
+    }),
+    finopsDebtMonthly: overview.total_estimated_cost,
+    riskGrade: grade,
+    monthOverMonthDelta: 0,
+    topWasters: findings.slice(0, 3).map((f, i) => ({
+      rank: i + 1,
+      ruleId: f.rule_id,
+      title: f.message,
+      monthlySavings: f.estimated_monthly_cost ?? 0,
+    })),
+    demoMode: false,
   };
 
   return (
@@ -318,6 +341,11 @@ export default async function OverviewPage() {
             </Card>
           </AnimateSection>
         )}
+
+        {/* Task 6.10 — Canva footer CTA */}
+        <AnimateSection delay={0.56}>
+          <CanvaFooterCta deck={canvaDeck} />
+        </AnimateSection>
       </div>
     </OverviewAnimations>
   );
