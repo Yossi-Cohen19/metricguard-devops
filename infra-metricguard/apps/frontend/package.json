@@ -13,7 +13,8 @@
     "test:e2e": "playwright test",
     "test:a11y": "playwright test tests/a11y",
     "size": "size-limit",
-    "check:danger-glow": "bash scripts/check-danger-glow-scope.sh"
+    "check:danger-glow": "bash scripts/check-danger-glow-scope.sh",
+    "check:danger-glow:node": "node scripts/check-danger-glow-scope.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.12.0",
