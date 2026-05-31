@@ -7,6 +7,7 @@ import { LazyMotionProvider } from "@/components/providers/lazy-motion-provider"
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToaster } from "@/components/ui/theme-toaster";
+import { WebVitalsReporter } from "@/components/analytics/web-vitals-reporter.client";
 import "./globals.css";
 
 const inter = Inter({
@@ -54,6 +55,7 @@ export default async function RootLayout({
             {children}
           </LazyMotion>
           <ThemeToaster />
+          <WebVitalsReporter />
         </TooltipProvider>
       </ThemeProvider>
     </ClerkProvider>
@@ -70,6 +72,7 @@ export default async function RootLayout({
           {children}
         </LazyMotion>
         <ThemeToaster />
+        <WebVitalsReporter />
       </TooltipProvider>
     </ThemeProvider>
   );
