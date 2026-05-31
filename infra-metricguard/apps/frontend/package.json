@@ -12,7 +12,8 @@
     "test:ui": "vitest --ui",
     "test:e2e": "playwright test",
     "test:a11y": "playwright test tests/a11y",
-    "size": "size-limit"
+    "size": "size-limit",
+    "check:danger-glow": "bash scripts/check-danger-glow-scope.sh"
   },
   "dependencies": {
     "@clerk/nextjs": "^6.12.0",
