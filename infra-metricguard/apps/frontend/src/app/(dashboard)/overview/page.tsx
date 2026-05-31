@@ -18,7 +18,8 @@ import { SavingsCard } from "@/components/dashboard/savings-card";
 import { SecurityScore } from "@/components/dashboard/security-score";
 import { CostImpactChart } from "@/components/dashboard/cost-impact-chart";
 import { ScanTrendChart } from "@/components/dashboard/scan-trend-chart";
-import { HotspotChart } from "@/components/dashboard/hotspot-chart";
+import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
+import { layoutTreemap } from "@/lib/treemap/layout";
 import { SeverityDonut } from "@/components/dashboard/severity-donut";
 import { LiveActivity } from "@/components/dashboard/live-activity";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
@@ -262,11 +263,23 @@ export default async function OverviewPage() {
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle className="text-base">Cost by Repository</CardTitle>
-                <p className="text-xs text-muted-foreground">Repositories with highest estimated monthly waste</p>
+                <CardTitle className="text-base">Cost Hotspot</CardTitle>
+                <p className="text-xs text-muted-foreground">Repositories sized by monthly waste, colored by severity density</p>
               </CardHeader>
               <CardContent>
-                <HotspotChart data={hotspotData} />
+                <CostHotspotTreemap
+                  rects={layoutTreemap(
+                    hotspotData.map((d) => ({
+                      repository: d.repository,
+                      totalCost: d.estimated_cost,
+                      findingCount: (d.critical_count ?? 0) + (d.high_count ?? 0),
+                      criticalCount: d.critical_count ?? 0,
+                      highCount: d.high_count ?? 0,
+                    })),
+                    { width: 800, height: 320 },
+                  )}
+                  height={320}
+                />
               </CardContent>
             </Card>
           </div>
