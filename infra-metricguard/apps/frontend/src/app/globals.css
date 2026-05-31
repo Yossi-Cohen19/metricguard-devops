@@ -35,6 +35,34 @@
     --severity-low: 221 83% 53%;
     --severity-info: 215 16% 47%;
     --severity-resolved: 142 72% 32%;
+
+    /* === Spec §8.3 — MetricGuard semantic palette (light) === */
+    --mg-danger-glow: 0 100% 50%;
+    --mg-danger: 0 84% 60%;
+    --mg-warn: 38 92% 50%;
+    --mg-ok: 142 71% 45%;
+    --mg-info: 217 91% 60%;
+
+    /* Severity-density 5-stop (Cost Hotspot Treemap) — light mode */
+    --mg-severity-density-1: 48 96% 89%;
+    --mg-severity-density-2: 38 95% 76%;
+    --mg-severity-density-3: 25 90% 62%;
+    --mg-severity-density-4: 12 82% 52%;
+    --mg-severity-density-5: 0 78% 42%;
+
+    /* === Spec §8.2 — motion duration tokens === */
+    --mg-duration-instant: 50ms;
+    --mg-duration-fast: 120ms;
+    --mg-duration-base: 200ms;
+    --mg-duration-slow: 320ms;
+    --mg-duration-slowest: 480ms;
+
+    /* === Spec §8.2 — motion easing tokens === */
+    --mg-ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    --mg-ease-in-quart: cubic-bezier(0.5, 0, 0.75, 0);
+    --mg-ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
+    --mg-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+    --mg-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   }
 
   .dark {
@@ -69,6 +97,19 @@
     --severity-low: 217 91% 60%;
     --severity-info: 215 20% 65%;
     --severity-resolved: 142 71% 45%;
+
+    /* Spec §8.3 — MetricGuard semantic palette (dark) */
+    --mg-danger-glow: 0 100% 60%;
+    --mg-danger: 0 91% 65%;
+    --mg-warn: 38 95% 56%;
+    --mg-ok: 142 65% 52%;
+    --mg-info: 217 91% 65%;
+
+    --mg-severity-density-1: 48 80% 22%;
+    --mg-severity-density-2: 38 82% 35%;
+    --mg-severity-density-3: 25 86% 48%;
+    --mg-severity-density-4: 12 88% 58%;
+    --mg-severity-density-5: 0 92% 68%;
   }
 }
 
@@ -78,6 +119,22 @@
   }
   body {
     @apply bg-background text-foreground;
+  }
+}
+
+/* === Spec §8.2 — reduced-motion gate ===
+ * Collapses every mg duration token to 0.01ms (NOT 0). The 0.01ms is
+ * load-bearing: 0ms hangs Radix dropdowns in their "closing" state
+ * because transitionend never fires.
+ */
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  .dark {
+    --mg-duration-instant: 0.01ms;
+    --mg-duration-fast: 0.01ms;
+    --mg-duration-base: 0.01ms;
+    --mg-duration-slow: 0.01ms;
+    --mg-duration-slowest: 0.01ms;
   }
 }
 

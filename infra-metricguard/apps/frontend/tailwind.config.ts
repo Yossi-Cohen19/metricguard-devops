@@ -64,6 +64,19 @@ const config: Config = {
           info: "hsl(var(--severity-info))",
           resolved: "hsl(var(--severity-resolved))",
         },
+        /* Spec §8.3 — MetricGuard cinematic palette */
+        mg: {
+          'danger-glow': 'hsl(var(--mg-danger-glow))',
+          danger: 'hsl(var(--mg-danger))',
+          warn: 'hsl(var(--mg-warn))',
+          ok: 'hsl(var(--mg-ok))',
+          info: 'hsl(var(--mg-info))',
+          'severity-1': 'hsl(var(--mg-severity-density-1))',
+          'severity-2': 'hsl(var(--mg-severity-density-2))',
+          'severity-3': 'hsl(var(--mg-severity-density-3))',
+          'severity-4': 'hsl(var(--mg-severity-density-4))',
+          'severity-5': 'hsl(var(--mg-severity-density-5))',
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
@@ -88,6 +101,21 @@ const config: Config = {
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+      },
+      /* Spec §8.2 — motion design tokens bound to CSS vars */
+      transitionDuration: {
+        'mg-instant': 'var(--mg-duration-instant)',
+        'mg-fast': 'var(--mg-duration-fast)',
+        'mg-base': 'var(--mg-duration-base)',
+        'mg-slow': 'var(--mg-duration-slow)',
+        'mg-slowest': 'var(--mg-duration-slowest)',
+      },
+      transitionTimingFunction: {
+        'mg-out-quart': 'var(--mg-ease-out-quart)',
+        'mg-in-quart': 'var(--mg-ease-in-quart)',
+        'mg-in-out-quart': 'var(--mg-ease-in-out-quart)',
+        'mg-snap': 'var(--mg-ease-snap)',
+        'mg-standard': 'var(--mg-ease-standard)',
       },
     },
   },
