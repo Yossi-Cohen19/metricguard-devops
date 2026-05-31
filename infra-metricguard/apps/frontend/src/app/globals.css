@@ -63,6 +63,14 @@
     --mg-ease-in-out-quart: cubic-bezier(0.76, 0, 0.24, 1);
     --mg-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
     --mg-ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+    /* MG treemap density scale (Spec §8.3, Cost Hotspot Treemap §6.4). Lightness DECREASES toward density-5 in light mode. */
+    --mg-density-clean: 142 65% 88%;
+    --mg-density-1: 48 100% 88%;
+    --mg-density-2: 38 95% 70%;
+    --mg-density-3: 25 95% 55%;
+    --mg-density-4: 12 90% 48%;
+    --mg-density-5: 0 84% 38%;
   }
 
   .dark {
@@ -110,6 +118,14 @@
     --mg-severity-density-3: 25 86% 48%;
     --mg-severity-density-4: 12 88% 58%;
     --mg-severity-density-5: 0 92% 68%;
+
+    /* Dark mode: lightness INCREASES toward density-5 so high-severity cells glow against dark grounds. */
+    --mg-density-clean: 142 45% 22%;
+    --mg-density-1: 48 80% 28%;
+    --mg-density-2: 38 85% 42%;
+    --mg-density-3: 25 90% 55%;
+    --mg-density-4: 12 95% 65%;
+    --mg-density-5: 0 100% 72%;
   }
 }
 

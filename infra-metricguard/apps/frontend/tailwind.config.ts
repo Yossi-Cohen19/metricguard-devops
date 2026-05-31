@@ -77,6 +77,12 @@ const config: Config = {
           'severity-4': 'hsl(var(--mg-severity-density-4))',
           'severity-5': 'hsl(var(--mg-severity-density-5))',
         },
+        'mg-density-clean': 'hsl(var(--mg-density-clean))',
+        'mg-density-1': 'hsl(var(--mg-density-1))',
+        'mg-density-2': 'hsl(var(--mg-density-2))',
+        'mg-density-3': 'hsl(var(--mg-density-3))',
+        'mg-density-4': 'hsl(var(--mg-density-4))',
+        'mg-density-5': 'hsl(var(--mg-density-5))',
       },
       borderRadius: {
         lg: "var(--radius)",
