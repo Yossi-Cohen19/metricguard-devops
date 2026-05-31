@@ -213,3 +213,10 @@
 [cmdk-group-heading] {
   @apply px-3 py-2 text-xs font-medium text-muted-foreground;
 }
+
+@keyframes mg-pulse-danger-kf { 0% { background-color: hsl(var(--mg-danger) / 0.18); } 100% { background-color: transparent; } }
+@keyframes mg-pulse-success-kf { 0% { background-color: hsl(var(--mg-success) / 0.18); } 100% { background-color: transparent; } }
+.mg-pulse-danger { animation: mg-pulse-danger-kf 1200ms ease-out; }
+.mg-pulse-success { animation: mg-pulse-success-kf 1200ms ease-out; }
+.mg-pulse-neutral { animation: none; }
+@media (prefers-reduced-motion: reduce) { .mg-pulse-danger, .mg-pulse-success { animation: none; } }

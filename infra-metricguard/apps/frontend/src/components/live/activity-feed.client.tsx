@@ -1,0 +1,52 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+export type ActivityEvent = {
+  id: string;
+  ts: string;
+  kind: 'finding.new' | 'finding.resolved' | 'scan.completed' | 'policy.violation';
+  actor: string;
+  summary: string;
+};
+
+const MAX_EVENTS = 50;
+
+function pulseClass(kind: ActivityEvent['kind']): string {
+  if (kind === 'finding.new' || kind === 'policy.violation') return 'mg-pulse-danger';
+  if (kind === 'finding.resolved') return 'mg-pulse-success';
+  return 'mg-pulse-neutral';
+}
+
+export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
+  const [events, setEvents] = useState<ActivityEvent[]>([]);
+
+  useEffect(() => {
+    const es = new EventSource(streamUrl);
+    es.onmessage = (e) => {
+      try {
+        const ev = JSON.parse(e.data) as ActivityEvent;
+        setEvents((prev) => [ev, ...prev].slice(0, MAX_EVENTS));
+      } catch { /* ignore malformed */ }
+    };
+    return () => es.close();
+  }, [streamUrl]);
+
+  return (
+    <ul aria-live="polite" aria-relevant="additions" className="divide-y divide-border">
+      {events.length === 0 && (
+        <li className="p-4 text-sm text-muted-foreground">Waiting for activity…</li>
+      )}
+      {events.map((ev) => (
+        <li key={ev.id} className={`flex items-center gap-3 px-4 py-2 text-sm ${pulseClass(ev.kind)}`}>
+          <time dateTime={ev.ts} className="font-mono text-xs text-muted-foreground tabular-nums">
+            {new Date(ev.ts).toLocaleTimeString('en-US', { hour12: false })}
+          </time>
+          <span className="font-mono text-xs uppercase tracking-wider text-muted-foreground">{ev.kind}</span>
+          <span className="flex-1">{ev.summary}</span>
+          <span className="text-xs text-muted-foreground">{ev.actor}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
