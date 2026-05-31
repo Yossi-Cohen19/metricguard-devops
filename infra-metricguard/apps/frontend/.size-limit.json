@@ -19,5 +19,20 @@
     "limit": "180 KB",
     "gzip": true,
     "running": false
+  },
+  {
+    "name": "og: share-card route bundle",
+    "path": ".next/server/app/api/og/share-card/[variant]/route.js",
+    "limit": "500 KB"
+  },
+  {
+    "name": "og: deck-slide route bundle",
+    "path": ".next/server/app/api/og/deck-slide/[slide]/route.js",
+    "limit": "500 KB"
+  },
+  {
+    "name": "og: hero route bundle (Playwright excluded — runs on Fly)",
+    "path": ".next/server/app/api/og/hero/route.js",
+    "limit": "500 KB"
   }
 ]
