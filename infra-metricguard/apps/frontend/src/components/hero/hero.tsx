@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
+import { HeroXRay } from "./hero-x-ray.client";
+import { HeroMoneyTicker } from "./hero-money-ticker.client";
 
 export interface HeroFinding {
   id: string;
@@ -20,7 +22,7 @@ export interface HeroFinding {
 }
 
 export type HeroProps =
-  | { variant: "happy"; finding: HeroFinding; totalFindings: number; demoMode: boolean }
+  | { variant: "happy"; finding: HeroFinding; totalFindings: number; demoMode: boolean; initialAtRiskDollars?: number }
   | { variant: "no-scans" }
   | { variant: "all-clean"; savedThisQuarter: number; lastScanRelative: string };
 
@@ -88,6 +90,16 @@ export function Hero(props: HeroProps) {
             see all {totalFindings} <ExternalLink className="h-3 w-3" />
           </Link>
         </aside>
+      </div>
+      {/* Increment 5 cinematic-D zone: X-Ray panel + live money ticker. */}
+      {/* Mounted as client islands; the surrounding RSC shell stays free of */}
+      {/* cookies()/headers()/auth() so PPR does not silently downgrade. */}
+      <div className="px-6 pb-6 -mt-2 grid gap-6 lg:grid-cols-[1.4fr_1fr] items-center">
+        <HeroXRay />
+        <div className="flex flex-col gap-2">
+          <p className="text-xs uppercase tracking-widest text-white/60">At risk right now</p>
+          <HeroMoneyTicker initialAtRiskDollars={props.initialAtRiskDollars ?? 12500} />
+        </div>
       </div>
     </article>
   );

@@ -1,6 +1,19 @@
 import { render, screen } from "@testing-library/react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { Hero } from "@/components/hero/hero";
+
+// Increment 5: Hero now mounts HeroXRay (gsap) + HeroMoneyTicker (SSE) client
+// islands. Mock both so the Increment 4 layout assertions stay isolated.
+vi.mock("@/lib/ticker/sse-client", () => ({
+  createTickerClient: () => ({ start: () => {}, stop: () => {}, getLastBackoffMs: () => 0 }),
+}));
+vi.mock("gsap", () => ({
+  default: {
+    matchMedia: () => ({ add: (_q: string, _cb: () => void) => ({}), revert: () => {} }),
+    timeline: () => ({ to: () => ({ repeat: () => ({}) }), fromTo: () => ({}) }),
+    to: vi.fn(),
+  },
+}));
 
 const happy = {
   variant: "happy" as const,
