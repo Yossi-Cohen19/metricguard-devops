@@ -103,10 +103,15 @@ const config: Config = {
           from: { height: "var(--radix-accordion-content-height)" },
           to: { height: "0" },
         },
+        "mg-live-dot": {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0.35" },
+        },
       },
       animation: {
         "accordion-down": "accordion-down 0.2s ease-out",
         "accordion-up": "accordion-up 0.2s ease-out",
+        "mg-live-dot": "mg-live-dot 1.6s ease-in-out infinite",
       },
       /* Spec §8.2 — motion design tokens bound to CSS vars */
       transitionDuration: {
