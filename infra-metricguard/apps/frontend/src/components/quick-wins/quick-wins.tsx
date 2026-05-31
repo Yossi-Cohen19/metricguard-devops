@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { QuickWinShareButton } from '@/components/quick-wins/share-buttons.client';
+import { QuickWinsStagger } from '@/components/quick-wins/quick-wins-stagger.client';
 
 export type QuickWin = {
   id: string;
@@ -28,9 +29,9 @@ export function QuickWins({ items }: { items: QuickWin[] }) {
     .slice(0, 5);
 
   return (
-    <ol className="divide-y divide-border">
+    <QuickWinsStagger>
       {ranked.map((w, i) => (
-        <li key={w.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+        <div key={w.id} className="flex items-center gap-3 px-4 py-3 text-sm">
           <span className="w-8 font-mono text-xs text-muted-foreground tabular-nums">#{i + 1}</span>
           <div className="flex-1 min-w-0">
             <div className="font-mono text-xs text-muted-foreground">{w.ruleId}</div>
@@ -46,8 +47,8 @@ export function QuickWins({ items }: { items: QuickWin[] }) {
             <Link href={`/findings/${w.findingId}`}>Open</Link>
           </Button>
           <QuickWinShareButton findingId={w.findingId} ruleId={w.ruleId} />
-        </li>
+        </div>
       ))}
-    </ol>
+    </QuickWinsStagger>
   );
 }
