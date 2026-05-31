@@ -470,12 +470,26 @@ export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
-git clone --depth 1 --branch ${BRANCH} \
-  -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \
-  "https://github.com/Yossi-Cohen19/MetricGuard.git"
-unset GH_TOKEN GH_AUTH
+# Phase 6 §1.B.3: detect SHA pins (commit hash) vs branch/tag pins.
+# git clone --depth 1 --branch <X> requires X to be a ref name (branch or tag);
+# it rejects a raw commit SHA. For SHA pins, do a full clone then checkout.
+if [[ "\${BRANCH}" =~ ^[0-9a-fA-F]{7,40}\$ ]]; then
+  echo "BRANCH=\${BRANCH} looks like a commit SHA; doing full clone + checkout"
+  git clone \
+    -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \
+    "https://github.com/Yossi-Cohen19/MetricGuard.git"
+  unset GH_TOKEN GH_AUTH
+  cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone (SHA path)"; exit 2; }
+  git checkout "\${BRANCH}" || { echo "ERROR: git checkout \${BRANCH} failed"; exit 2; }
+  cd /opt
+else
+  git clone --depth 1 --branch \${BRANCH} \
+    -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \
+    "https://github.com/Yossi-Cohen19/MetricGuard.git"
+  unset GH_TOKEN GH_AUTH
+fi
 set -x  # resume tracing — secret no longer in scope
-cd MetricGuard
+cd MetricGuard || { echo "ERROR: cd MetricGuard failed; clone broken"; exit 2; }
 
 # Python venv + install
 python3.11 -m venv .venv
