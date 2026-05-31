@@ -14,6 +14,16 @@ export default defineConfig({
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000',
     trace: 'retain-on-failure',
   },
+  webServer: {
+    // Use `npm run dev` because next.config.ts sets output: "standalone",
+    // which makes `next start` non-functional (it warns and refuses to serve).
+    // Production deploys use `node .next/standalone/server.js` via Docker.
+    // For local + CI a11y gates, `next dev` is the faithful choice.
+    command: 'npm run dev',
+    port: 3000,
+    timeout: 120_000,
+    reuseExistingServer: !process.env.CI,
+  },
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
