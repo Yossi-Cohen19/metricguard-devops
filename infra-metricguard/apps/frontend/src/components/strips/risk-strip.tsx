@@ -21,7 +21,7 @@ const GRADE_COLOR: Record<RiskStripProps["grade"], string> = {
 
 function Delta({ value, suffix = "" }: { value: number; suffix?: string }) {
   const Icon = value > 0 ? ArrowUp : value < 0 ? ArrowDown : Minus;
-  const tone = value > 0 ? "text-emerald-400" : value < 0 ? "text-red-400" : "text-neutral-500";
+  const tone = value > 0 ? "text-emerald-400" : value < 0 ? "text-red-400" : "text-neutral-400";
   const sign = value > 0 ? "+" : value < 0 ? "" : "±";
   return (
     <span data-mg-delta className={`inline-flex items-center gap-1 font-mono text-xs ${tone}`}>
@@ -37,26 +37,26 @@ export function RiskStrip(p: RiskStripProps) {
       <div className="flex items-center gap-3 px-4 py-3">
         <span className={`text-3xl font-black ${GRADE_COLOR[p.grade]}`}>{p.grade}</span>
         <div className="flex flex-col">
-          <span className="text-[10px] uppercase tracking-wider text-neutral-500">Risk Grade</span>
+          <span className="text-[10px] uppercase tracking-wider text-neutral-400">Risk Grade</span>
           <Delta value={p.gradeDelta} />
         </div>
       </div>
       <div className="flex flex-col justify-center px-4 py-3">
-        <span className="text-[10px] uppercase tracking-wider text-neutral-500">Policy Pass Rate</span>
+        <span className="text-[10px] uppercase tracking-wider text-neutral-400">Policy Pass Rate</span>
         <div className="flex items-baseline gap-2 mt-0.5">
           <span className="text-xl font-bold text-neutral-100 tabular-nums">{Math.round(p.policyPassRate * 100)}%</span>
           <Delta value={Math.round(p.policyPassDelta * 100)} suffix="%" />
         </div>
       </div>
       <div className="flex flex-col justify-center px-4 py-3">
-        <span className="text-[10px] uppercase tracking-wider text-neutral-500">Saved This Quarter</span>
+        <span className="text-[10px] uppercase tracking-wider text-neutral-400">Saved This Quarter</span>
         <div className="flex items-baseline gap-2 mt-0.5">
           <span className="text-xl font-bold text-emerald-400 tabular-nums">${p.savedThisQuarter.toLocaleString()}</span>
-          <span data-mg-delta className="font-mono text-xs text-neutral-500">{p.shippedFixes} fixes</span>
+          <span data-mg-delta className="font-mono text-xs text-neutral-400">{p.shippedFixes} fixes</span>
         </div>
       </div>
       <div className="flex flex-col justify-center px-4 py-3">
-        <span className="text-[10px] uppercase tracking-wider text-neutral-500">Active Findings</span>
+        <span className="text-[10px] uppercase tracking-wider text-neutral-400">Active Findings</span>
         <div className="flex items-baseline gap-2 mt-0.5">
           <span className="text-xl font-bold text-neutral-100 tabular-nums">{p.activeFindings}</span>
           <Delta value={p.activeFindingsDelta} />

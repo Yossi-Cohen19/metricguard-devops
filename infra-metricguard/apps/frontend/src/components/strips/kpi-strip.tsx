@@ -16,9 +16,9 @@ export interface KpiStripProps {
 function Cell({ title, value, delta }: { title: string; value: number; delta: string }) {
   return (
     <div className="flex flex-col gap-1 rounded-xl border border-neutral-800 bg-neutral-950 p-4">
-      <span className="text-[10px] uppercase tracking-wider text-neutral-500">{title}</span>
+      <span className="text-[10px] uppercase tracking-wider text-neutral-400">{title}</span>
       <span data-mg-kpi-value className="text-2xl font-bold text-neutral-100 tabular-nums">{value.toLocaleString()}</span>
-      <span className="font-mono text-[11px] text-neutral-500">{delta}</span>
+      <span className="font-mono text-[11px] text-neutral-400">{delta}</span>
     </div>
   );
 }

@@ -47,18 +47,22 @@ export function Hero(props: HeroProps) {
             <Badge variant="outline" className="text-[10px]">{finding.language}</Badge>
             <Badge variant="outline" className="text-[10px]">{finding.ruleId}</Badge>
           </div>
-          <pre className="flex-1 rounded-lg border border-neutral-800 bg-neutral-900 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 overflow-x-auto whitespace-pre">
+          <pre
+            tabIndex={0}
+            aria-label="Hero finding code snippet"
+            className="flex-1 rounded-lg border border-neutral-800 bg-neutral-900 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 overflow-x-auto whitespace-pre focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
+          >
             {highlightDangerVar(finding.code, finding.dangerVar)}
           </pre>
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-amber-900/50 bg-amber-950/30 text-xs font-mono text-amber-300 self-start">
-            <span className="text-amber-500">[SSA]</span>
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-amber-900/50 bg-amber-950/30 text-xs font-mono text-amber-200 self-start">
+            <span className="text-amber-400">[SSA]</span>
             <span>{finding.ssaTrace}</span>
           </div>
         </section>
 
         {/* RIGHT — cost panel */}
         <aside aria-label="Hero finding cost" className="flex flex-col gap-3 items-end text-right">
-          <span className="text-[10px] uppercase tracking-wider text-neutral-500">Projected Monthly Impact</span>
+          <span className="text-[10px] uppercase tracking-wider text-neutral-400">Projected Monthly Impact</span>
           <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
             <DollarSign aria-hidden="true" className="h-12 w-12 text-red-500" />
             <span className="font-black text-neutral-100 tabular-nums text-[84px] leading-none">
@@ -66,7 +70,7 @@ export function Hero(props: HeroProps) {
             </span>
           </p>
           <p className="italic text-sm text-neutral-400">if shipped to production — {finding.vendor} tier</p>
-          <p className="font-mono text-xs text-neutral-500">{finding.costMath}</p>
+          <p className="font-mono text-xs text-neutral-400">{finding.costMath}</p>
           <div className="flex items-center gap-2 mt-4">
             <Button asChild className="bg-neutral-100 text-neutral-950 hover:bg-white">
               <Link href={`/findings/${finding.id}`}>
@@ -79,7 +83,7 @@ export function Hero(props: HeroProps) {
           </div>
           <Link
             href="/findings"
-            className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-500 hover:text-neutral-200"
+            className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
           >
             see all {totalFindings} <ExternalLink className="h-3 w-3" />
           </Link>

@@ -56,6 +56,9 @@ async function getClerkMiddleware() {
     "/sign-in(.*)",
     "/sign-up(.*)",
     "/api/health",
+    // Dev-only a11y harness routes; the page handlers themselves return
+    // notFound() when NODE_ENV === "production", so this matcher is safe.
+    "/devtest/(.*)",
   ]);
 
   const isAdminRoute = createRouteMatcher(["/admin(.*)"]);
