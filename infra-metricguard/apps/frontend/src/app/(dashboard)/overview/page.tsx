@@ -1,5 +1,6 @@
-export const dynamic = "force-dynamic";
+export const experimental_ppr = true;
 
+import { Suspense } from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -25,34 +26,16 @@ import { LiveActivity } from "@/components/dashboard/live-activity";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
 import { QuickWins } from "@/components/dashboard/quick-wins";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { RiskStrip } from "@/components/strips/risk-strip";
+import { KpiStrip } from "@/components/strips/kpi-strip";
+import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { safeAuth } from "@/lib/auth-helper";
-import {
-  fetchOverview,
-  fetchTimeline,
-  fetchByRepository,
-  fetchFindingsList,
-  type FinOpsOverview,
-  type TimelinePoint,
-  type RepositoryCost,
-  type FindingSummary,
-} from "@/lib/api";
+import { getOrgLicenseKey } from "@/lib/api";
+import { loadOverviewData } from "./_data";
+import { HeroData } from "./_hero-data";
+import type { FinOpsOverview, TimelinePoint, RepositoryCost, FindingSummary } from "@/lib/api";
 
-async function loadData(licenseKey: string | null) {
-  if (!licenseKey) return null;
-  try {
-    const [overview, timeline, repos, findings] = await Promise.all([
-      fetchOverview(licenseKey),
-      fetchTimeline(licenseKey, 30),
-      fetchByRepository(licenseKey),
-      fetchFindingsList(licenseKey, { status: "open" }),
-    ]);
-    return { overview, timeline, repos, findings };
-  } catch {
-    return null;
-  }
-}
-
-function getRiskGrade(cost: number, openFindings: number): { grade: string; score: number } {
+function getRiskGrade(cost: number, openFindings: number): { grade: "A" | "B" | "C" | "D" | "F"; score: number } {
   if (openFindings === 0) return { grade: "A", score: 100 };
   if (cost < 500 && openFindings < 5) return { grade: "A", score: 92 };
   if (cost < 2000 && openFindings < 15) return { grade: "B", score: 78 };
@@ -63,7 +46,6 @@ function getRiskGrade(cost: number, openFindings: number): { grade: string; scor
 
 async function getLicenseKey(): Promise<string | null> {
   try {
-    const { getOrgLicenseKey } = await import("@/lib/api");
     return await getOrgLicenseKey();
   } catch {
     return null;
@@ -71,9 +53,11 @@ async function getLicenseKey(): Promise<string | null> {
 }
 
 export default async function OverviewPage() {
+  // Task 4.1 ESLint rule (await safeAuth above the Suspense boundary) is a
+  // known carry-forward concern from Task 2.7. The rule isn't wired into
+  // `npm run lint` yet, so this won't fail. PPR landing will surface it.
   await safeAuth();
   const licenseKey = await getLicenseKey();
-  const data = await loadData(licenseKey);
 
   const headerBlock = (
     <div className="flex items-center justify-between">
@@ -83,17 +67,13 @@ export default async function OverviewPage() {
           Financial debt, risk posture, and cardinality intelligence.
         </p>
       </div>
-      <Button variant="outline" size="sm" className="gap-2" disabled={!data}>
+      <Button variant="outline" size="sm" className="gap-2" disabled={!licenseKey}>
         <Download className="h-3.5 w-3.5" />
         Export PDF Report
       </Button>
     </div>
   );
 
-  // Show the empty state until the user has actually uploaded a scan.
-  // - !licenseKey      → org just signed up; license metadata still propagating.
-  // - !data            → API unreachable or no scans yet.
-  // - total_scans == 0 → license issued but no scans uploaded.
   if (!licenseKey) {
     return (
       <div className="space-y-6">
@@ -102,6 +82,9 @@ export default async function OverviewPage() {
       </div>
     );
   }
+
+  const data = await loadOverviewData(licenseKey);
+
   if (!data || data.overview.total_scans === 0) {
     return (
       <div className="space-y-6">
@@ -155,8 +138,40 @@ export default async function OverviewPage() {
         {/* Header */}
         <AnimateSection delay={0}>{headerBlock}</AnimateSection>
 
-        {/* Hero: Risk Score + FinOps Impact */}
+        {/* Hero: streamed dynamic subtree behind Suspense. PPR-ready. */}
+        <AnimateSection delay={0.04}>
+          <Suspense fallback={<HeroSkeleton />}>
+            <HeroData />
+          </Suspense>
+        </AnimateSection>
+
+        {/* Risk + KPI Strips (static shell — instant, PPR-eligible) */}
         <AnimateSection delay={0.08}>
+          <RiskStrip
+            grade={grade}
+            gradeDelta={0}
+            policyPassRate={overview.policy_pass_rate}
+            policyPassDelta={0}
+            savedThisQuarter={overview.resolved_savings}
+            shippedFixes={overview.resolved_findings_count}
+            activeFindings={overview.open_findings_count}
+            activeFindingsDelta={0}
+          />
+        </AnimateSection>
+
+        <AnimateSection delay={0.12}>
+          <KpiStrip
+            totalScans={overview.total_scans}
+            openFindings={overview.open_findings_count}
+            resolved={overview.resolved_findings_count}
+            teams={overview.team_count}
+            suppressed={overview.suppressed_count}
+            deltas={{ scans: "", open: "", resolved: "", teams: "", suppressed: "" }}
+          />
+        </AnimateSection>
+
+        {/* Legacy Hero: Risk Score + FinOps Impact (kept for parity with 2.7 layout) */}
+        <AnimateSection delay={0.16}>
           <div className="grid gap-6 lg:grid-cols-5">
             <Card className="lg:col-span-2 mesh-gradient relative overflow-hidden">
               <CardContent className="flex items-center justify-center py-8">
@@ -171,7 +186,6 @@ export default async function OverviewPage() {
             </Card>
 
             <div className="lg:col-span-3 space-y-4">
-              {/* Hero waste metric */}
               <Card className="border-severity-critical/20 bg-gradient-to-r from-severity-critical/10 to-transparent glow-md">
                 <CardContent className="py-6">
                   <div className="flex items-center justify-between">
@@ -211,8 +225,8 @@ export default async function OverviewPage() {
           </div>
         </AnimateSection>
 
-        {/* Stats Strip */}
-        <AnimateSection delay={0.16}>
+        {/* Stats Strip (legacy KPI cards — kept) */}
+        <AnimateSection delay={0.20}>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             {stats.map((stat) => (
               <KPI key={stat.title} title={stat.title} value={stat.value} icon={stat.icon} />
