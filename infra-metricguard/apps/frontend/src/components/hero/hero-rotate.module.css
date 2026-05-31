@@ -1,0 +1,33 @@
+@keyframes mg-progress-fill {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
+.progressTrack {
+  position: relative;
+  height: 2px;
+  width: 6rem;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.progressFill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left center;
+  background: rgba(239, 68, 68, 0.9);
+  animation-name: mg-progress-fill;
+  animation-timing-function: linear;
+  animation-iteration-count: 1;
+  animation-fill-mode: forwards;
+  will-change: transform;
+}
+
+.rotateRoot:hover .progressFill { animation-play-state: paused; }
+.rotateRoot[data-paused="true"] .progressFill { animation-play-state: paused; opacity: 0.4; }
+
+@media (prefers-reduced-motion: reduce) {
+  .progressFill { animation: none; }
+  .progressTrack { display: none; }
+}
