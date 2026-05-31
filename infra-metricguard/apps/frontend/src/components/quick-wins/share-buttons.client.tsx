@@ -1,10 +1,16 @@
 'use client';
 
 import { useState } from 'react';
-import { Download, ExternalLink, Link as LinkIcon, Loader2 } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { Download, ExternalLink, Link as LinkIcon, Loader2, Share2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import type { FindingCardInput, SizeKey } from '@/lib/canva/design-builder';
+
+const CanvaShareDialog = dynamic(
+  () => import('@/components/canva/canva-share-dialog.client').then((m) => m.CanvaShareDialog),
+  { ssr: false },
+);
 
 export interface ShareButtonsProps {
   finding: FindingCardInput;
@@ -82,5 +88,46 @@ export function ShareButtons({ finding, size = 'square' }: ShareButtonsProps) {
         {busy === 'copy' ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <LinkIcon className="h-4 w-4" aria-hidden />}
       </Button>
     </div>
+  );
+}
+
+export interface QuickWinShareButtonProps {
+  findingId: string;
+  ruleId: string;
+}
+
+export function QuickWinShareButton({ findingId, ruleId }: QuickWinShareButtonProps) {
+  const [open, setOpen] = useState(false);
+  const finding: FindingCardInput = {
+    ruleId,
+    title: ruleId,
+    monthlySavings: 0,
+    rank: 0,
+    totalCount: 0,
+    snippet: '',
+    dangerousVar: '',
+    demoMode: false,
+  };
+  void findingId;
+  return (
+    <>
+      <Button
+        variant="ghost"
+        size="sm"
+        aria-label="Share to Canva"
+        title={`Share ${ruleId} to Canva`}
+        data-rule-id={ruleId}
+        onClick={() => setOpen(true)}
+      >
+        <Share2 className="h-4 w-4" aria-hidden />
+      </Button>
+      {open && (
+        <CanvaShareDialog
+          open={open}
+          finding={finding}
+          onOpenChange={(o) => setOpen(o)}
+        />
+      )}
+    </>
   );
 }

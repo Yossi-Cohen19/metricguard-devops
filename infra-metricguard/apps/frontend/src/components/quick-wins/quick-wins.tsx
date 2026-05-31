@@ -1,0 +1,53 @@
+import Link from 'next/link';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { QuickWinShareButton } from '@/components/quick-wins/share-buttons.client';
+
+export type QuickWin = {
+  id: string;
+  ruleId: string;
+  title: string;
+  savedPerMo: number;
+  effort: 'Low' | 'Med' | 'High';
+  findingId: string;
+};
+
+const EFFORT_WEIGHT: Record<QuickWin['effort'], number> = { Low: 1, Med: 2, High: 4 };
+const EFFORT_VARIANT: Record<QuickWin['effort'], 'default' | 'secondary' | 'destructive'> = {
+  Low: 'default',
+  Med: 'secondary',
+  High: 'destructive',
+};
+
+const fmtUsd = (n: number) => `$${n.toLocaleString('en-US')}`;
+
+export function QuickWins({ items }: { items: QuickWin[] }) {
+  const ranked = [...items]
+    .map((w) => ({ ...w, roi: w.savedPerMo / EFFORT_WEIGHT[w.effort] }))
+    .sort((a, b) => b.roi - a.roi)
+    .slice(0, 5);
+
+  return (
+    <ol className="divide-y divide-border">
+      {ranked.map((w, i) => (
+        <li key={w.id} className="flex items-center gap-3 px-4 py-3 text-sm">
+          <span className="w-8 font-mono text-xs text-muted-foreground tabular-nums">#{i + 1}</span>
+          <div className="flex-1 min-w-0">
+            <div className="font-mono text-xs text-muted-foreground">{w.ruleId}</div>
+            <div className="truncate">{w.title}</div>
+          </div>
+          <div className="w-24 text-right font-mono tabular-nums text-emerald-500">
+            {fmtUsd(w.savedPerMo)}/mo
+          </div>
+          <Badge variant={EFFORT_VARIANT[w.effort]} className="w-14 justify-center">
+            {w.effort}
+          </Badge>
+          <Button asChild variant="outline" size="sm">
+            <Link href={`/findings/${w.findingId}`}>Open</Link>
+          </Button>
+          <QuickWinShareButton findingId={w.findingId} ruleId={w.ruleId} />
+        </li>
+      ))}
+    </ol>
+  );
+}
