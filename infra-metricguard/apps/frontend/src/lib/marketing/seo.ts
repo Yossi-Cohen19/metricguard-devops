@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 
 export const SITE_ORIGIN = 'https://dashboard.metricguard.io';
 
@@ -22,12 +23,12 @@ export const MARKETING_SEO: Record<MarketingRoute, MarketingSeoEntry> = {
   landing: {
     title: 'MetricGuard — Stop Denial of Wallet Before Production',
     description:
-      'MetricGuard finds unbounded values bound to metric labels across 22 languages, before they crash Prometheus or run up a Datadog overage.',
+      `MetricGuard finds unbounded values bound to metric labels across ${SHARED_TRUST_NUMBERS.languages} languages, before they crash Prometheus or run up a Datadog overage.`,
     canonical: `${SITE_ORIGIN}/`,
     ogImage: '/api/og?route=landing',
   },
   pricing: {
-    title: 'Pricing — MetricGuard | $50/scan PAYG or $999/mo Enterprise',
+    title: `Pricing — MetricGuard | $${CREDIT_BASE_PRICE}/scan PAYG or $${ENTERPRISE_MONTHLY_USD}/mo Enterprise`,
     // $32 volume-bundle floor stays literal — it's computed from CREDIT_BUNDLES
     // and interpolating it here would require importing the full bundles array.
     description:

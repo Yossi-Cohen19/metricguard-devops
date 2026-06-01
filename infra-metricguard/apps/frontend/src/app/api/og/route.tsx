@@ -1,5 +1,6 @@
 import { ImageResponse } from '@vercel/og';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
+import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 
 export const runtime = 'edge';
 export const OG_ROUTE_PARAMS = ['landing', 'pricing', 'faq', 'docs'] as const;
@@ -32,14 +33,14 @@ function PricingCard() {
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>PRICING</div>
       <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
-        <div style={{ fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>$50</div>
+        <div style={{ fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>${CREDIT_BASE_PRICE}</div>
         <div style={{ fontSize: 32, color: MUTED }}>per scan, PAYG</div>
       </div>
       <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
-        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3, textShadow: `0 0 24px ${DANGER}` }}>$999</div>
+        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3, textShadow: `0 0 24px ${DANGER}` }}>${ENTERPRISE_MONTHLY_USD}</div>
         <div style={{ fontSize: 32, color: MUTED }}>per month, Enterprise unlimited</div>
       </div>
-      <div style={{ fontSize: 30, color: MUTED, marginTop: 16 }}>$50 catches what $47,000 misses.</div>
+      <div style={{ fontSize: 30, color: MUTED, marginTop: 16 }}>${CREDIT_BASE_PRICE} catches what $47,000 misses.</div>
     </div>
   );
 }

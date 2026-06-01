@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { CREDIT_BASE_PRICE } from '@/lib/pricing';
 
 export interface FinalCtaBandProps {
   /** UTM source identifying which page rendered the band (e.g. "landing_final", "pricing_final"). */
@@ -17,7 +18,7 @@ export interface FinalCtaBandProps {
 export function FinalCtaBand({
   utmSource,
   headline = 'Stop paying for cardinality you never agreed to.',
-  subline = 'One scan, $50. Catch the line of code before it ships a five-figure invoice.',
+  subline = `One scan, $${CREDIT_BASE_PRICE}. Catch the line of code before it ships a five-figure invoice.`,
 }: FinalCtaBandProps) {
   const signUpHref = `/sign-up?utm_source=${encodeURIComponent(utmSource)}&utm_medium=marketing`;
   const mailHref =
