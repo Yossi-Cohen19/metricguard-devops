@@ -20,8 +20,8 @@
 -- gets the panel content immediately, with no further migration step.
 
 CREATE TABLE IF NOT EXISTS policy_bodies (
-    policy_hash    VARCHAR(64) NOT NULL,
-    org_id         VARCHAR(255) NOT NULL,
+    policy_hash    TEXT NOT NULL,
+    org_id         VARCHAR(255) NOT NULL REFERENCES orgs(org_id) ON DELETE CASCADE,
     body           TEXT NOT NULL,
     first_seen_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_seen_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
