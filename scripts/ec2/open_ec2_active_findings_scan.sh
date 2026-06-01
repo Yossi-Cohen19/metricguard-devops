@@ -24,7 +24,12 @@ NUM_SHARDS=28  # 28 shards × 64 vCPU = 1,792 vCPU
 WORKERS=62                     # 64 cores, 62 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 ROUND="${1:-${MG_SCAN_ROUND:-round72}}"
-BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> for non-main scans (e.g., r914-fix verification)
+BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> or =<commit-sha> for non-main scans (e.g., r914-fix verification).
+# Phase 7 §A BLOCK-1 fix: the user-data heredoc is unquoted so ${BRANCH} interpolates
+# at launcher time when embedded inside (see "BRANCH='${BRANCH}'" line in USER_DATA
+# below). Prior versions only escaped \${BRANCH} for the instance side without ever
+# assigning BRANCH on the instance, so both `--branch <name>` and SHA-pin paths ran
+# with an empty BRANCH value and the clone failed before MetricGuard was cloned.
 SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
 DISK_SIZE=400                  # 400GB — large repos + clone depth
 
@@ -351,6 +356,18 @@ echo ""
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+# Phase 7 §A BLOCK-1 fix: support MG_DRY_RENDER_USERDATA=1 to render shard 1's
+# USER_DATA and exit before any AWS API call. Used by
+# tests/test_followup_phase7_launcher_branch_render.py to prove both
+# MG_SCAN_BRANCH=main and MG_SCAN_BRANCH=<commit-sha> bake a usable BRANCH
+# assignment into the instance user-data.
+if [[ "${MG_DRY_RENDER_USERDATA:-0}" == "1" ]]; then
+  AMI_ID="ami-dryrender"
+  VPC_ID="vpc-dryrender"
+  SG_ID="sg-dryrender"
+  PROFILE_ARN=""
+  echo "DRY-RENDER MODE — skipping AWS prereqs; will render shard 1 USER_DATA and exit"
+else
 AMI_ID=$(aws ec2 describe-images \
   --region "$REGION" \
   --owners amazon \
@@ -412,6 +429,7 @@ if [ -z "$PROFILE_ARN" ] || [ "$PROFILE_ARN" = "None" ]; then
     --output text 2>/dev/null || echo "")
 fi
 echo "IAM Profile: $PROFILE_ARN"
+fi  # end of MG_DRY_RENDER_USERDATA guard for AWS prereqs
 echo ""
 
 # ──────────────────────────────────────────────────────────────────
@@ -438,8 +456,14 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
 set -x
 
+# Phase 7 §A BLOCK-1 fix: bake the launcher-side BRANCH value into the instance
+# script. The SHA-vs-branch detection below uses \${BRANCH}; without this line
+# BRANCH is unset on the instance, so the SHA path is never taken and the branch
+# path runs git clone --branch with an empty ref.
+BRANCH='${BRANCH}'
+
 echo "=== MetricGuard ${ROUND} — Active Findings Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
-echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
+echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH}) | Resolved BRANCH=\${BRANCH}"
 echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 
@@ -595,6 +619,13 @@ echo "=== Active Findings Shard S${SHARD} COMPLETE — shutting down ==="
 shutdown -h now
 USERDATA_EOF
 )
+
+  # Phase 7 §A BLOCK-1 dry-render: emit shard 1's USER_DATA and exit cleanly so the
+  # render can be inspected by tests (BRANCH baking, SHA detection, clone command).
+  if [[ "${MG_DRY_RENDER_USERDATA:-0}" == "1" ]]; then
+    echo "$USER_DATA"
+    exit 0
+  fi
 
   INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
