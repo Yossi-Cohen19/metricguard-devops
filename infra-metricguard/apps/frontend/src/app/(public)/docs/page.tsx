@@ -5,7 +5,6 @@ import {
   ArrowRight,
   Terminal,
   FileText,
-  GitPullRequest,
   ShieldCheck,
   Layers,
   Cpu,
@@ -23,6 +22,9 @@ import { VendorTabs, type VendorTabSpec } from "@/components/docs/vendor-tabs.cl
 import { DOCS_SECTION_MANIFEST } from "./_data/section-manifest";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
 import { LIVE_API_VENDORS } from "./_data/live-api-vendors";
+import { OUTPUT_FORMATS } from "./_data/output-formats";
+import { CI_RECIPES } from "./_data/ci-recipes";
+import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -489,43 +491,33 @@ metricguard health`}</CodeBlock>
               Pick the renderer that matches your downstream tool.
             </SectionHeading>
 
-            <div className="space-y-6">
-              <div>
-                <h3 className="text-base font-semibold">Table (default)</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Human-readable, color-coded, written to stdout. Honors{" "}
-                  <code className="font-mono text-xs">NO_COLOR</code> for non-TTY environments.
-                </p>
-                <CodeBlock>{`metricguard scan .`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="text-base font-semibold">JSON</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Machine-readable structured findings. Used by the SaaS dashboard and any custom
-                  pipeline.
-                </p>
-                <CodeBlock>{`metricguard scan . --format json --output report.json`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="text-base font-semibold">SARIF (GitHub Code Scanning)</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  SARIF 2.1.0 with edition info, scan tier, and engine validation per finding.
-                  Upload via the official <code className="font-mono text-xs">github/codeql-action/upload-sarif</code> action.
-                </p>
-                <CodeBlock>{`metricguard scan . --format sarif --output results.sarif`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="text-base font-semibold">JUnit XML</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Test-style XML for Jenkins, GitLab, and Azure DevOps trend dashboards. Each
-                  finding becomes a failing testcase.
-                </p>
-                <CodeBlock>{`metricguard scan . --format junit --output results.xml`}</CodeBlock>
-              </div>
-            </div>
+            <VendorTabs
+              sectionId="output-formats"
+              tabs={OUTPUT_FORMATS.map((o) => ({
+                id: o.id,
+                label: o.label,
+                panel: (
+                  <div className="space-y-3">
+                    <p className="text-sm text-muted-foreground">{o.description}</p>
+                    <CopyCodeBlock code={o.command} filename={o.filename} />
+                    {o.highlights && (
+                      <ul className="flex flex-wrap gap-1.5 pt-1">
+                        {o.highlights.map((h) => (
+                          <li key={h.key}>
+                            <a
+                              href={h.anchor}
+                              className="rounded-md border border-border/60 bg-muted/30 px-2 py-0.5 font-mono text-[11px] text-primary hover:underline"
+                            >
+                              {h.key} →
+                            </a>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ),
+              }))}
+            />
           </section>
 
           <section>
@@ -533,72 +525,14 @@ metricguard health`}</CodeBlock>
               Drop MetricGuard into any CI system in under five minutes.
             </SectionHeading>
 
-            <div className="space-y-6">
-              <div>
-                <h3 className="mb-2 flex items-center gap-2 text-base font-semibold">
-                  <GitPullRequest className="h-4 w-4 text-primary" /> GitHub Actions
-                </h3>
-                <CodeBlock>{`# .github/workflows/metricguard.yml
-name: MetricGuard
-on: [pull_request]
-jobs:
-  scan:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: pip install metricguard==1.0.0
-      - run: metricguard scan . \\
-            --diff origin/main \\
-            --format sarif \\
-            --output mg.sarif \\
-            --pr-comment-file pr.md \\
-            --fail-on high
-      - uses: github/codeql-action/upload-sarif@v3
-        with: { sarif_file: mg.sarif }`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-base font-semibold">GitLab CI</h3>
-                <CodeBlock>{`# .gitlab-ci.yml
-metricguard:
-  image: python:3.12-slim
-  script:
-    - pip install metricguard==1.0.0
-    - metricguard scan . --format junit --output results.xml --fail-on high
-  artifacts:
-    when: always
-    reports:
-      junit: results.xml`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-base font-semibold">Jenkins</h3>
-                <CodeBlock>{`pipeline {
-  agent any
-  stages {
-    stage('MetricGuard') {
-      steps {
-        sh 'pip install metricguard==1.0.0'
-        sh 'metricguard scan . --format junit --output results.xml --fail-on high'
-        junit 'results.xml'
-      }
-    }
-  }
-}`}</CodeBlock>
-              </div>
-
-              <div>
-                <h3 className="mb-2 text-base font-semibold">Pre-commit hook</h3>
-                <p className="mb-2 text-sm text-muted-foreground">
-                  Scan only files staged for commit so feedback is local and fast.
-                </p>
-                <CodeBlock>{`# .git/hooks/pre-commit (or use the pre-commit framework)
-metricguard scan . --staged --fail-on high`}</CodeBlock>
-              </div>
-            </div>
+            <VendorTabs
+              sectionId="ci-cd"
+              tabs={CI_RECIPES.map((c) => ({
+                id: c.id,
+                label: c.label,
+                panel: <CopyCodeBlock code={c.snippet} filename={c.filename} />,
+              }))}
+            />
           </section>
 
           <section>
