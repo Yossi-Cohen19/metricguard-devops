@@ -210,6 +210,26 @@ type remediation struct {
 	Description flexString `json:"description"`
 	CodeBefore  flexString `json:"code_before"`
 	CodeAfter   flexString `json:"code_after"`
+	// R934-FOLLOWUP Phase 7 §E A4 (REP-002 remediation safety): the
+	// engine's safety-gate verdict on the captured ``code_after``.
+	// Engine sets True only when the patch survived
+	// ``compute_source_context_status(finding) is None`` AND
+	// no ``_UNSAFE_PLACEHOLDERS`` substring is present. Defaults
+	// False on every RemediationSuggestion constructed outside the
+	// engine's safe-patch branch, so a SARIF document built by a
+	// non-MetricGuard tool that happens to set ``code_after`` is
+	// not treated as machine-safe.
+	CodeAfterSafe bool `json:"code_after_safe"`
+	// R934-FOLLOWUP Phase 7 §D A3 (REP-001 reporter parity drift):
+	// sidecar that records WHY ``code_before`` / ``code_after``
+	// were cleared post-emission.  Empty string when the
+	// remediation is intact or was never produced;
+	// ``unsafe_remediation_cleared`` when Step 5a.9's
+	// unsafe-remediation gate pair-cleared both fields.  The SaaS
+	// dashboard can render "machine-fix unavailable (unsafe
+	// context)" rather than treating an absent patch as "no
+	// remediation needed."
+	ReportStatus string `json:"report_status,omitempty"`
 }
 
 // sarifRunProperties holds run-level MetricGuard extensions (policy results, etc.)
@@ -394,6 +414,14 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			f.CodeBefore = string(mg.Remediation.CodeBefore)
 			f.CodeAfter = string(mg.Remediation.CodeAfter)
 			f.RemediationHint = string(mg.Remediation.Description)
+			// R934-FOLLOWUP Phase 7 §E A4: pass the engine's safety
+			// verdict through to findingRow. Persisted to the DB in
+			// a follow-up migration (see findingRow.CodeAfterSafe).
+			f.CodeAfterSafe = bool(mg.Remediation.CodeAfterSafe)
+			// R934-FOLLOWUP Phase 7 §D A3: pass the report status
+			// (e.g. ``unsafe_remediation_cleared``) through to
+			// findingRow.
+			f.ReportStatus = string(mg.Remediation.ReportStatus)
 		}
 		// Top-level hint takes precedence if present
 		if mg.RemediationHint != "" {
@@ -500,6 +528,19 @@ type findingRow struct {
 	DFATrace             json.RawMessage
 	CodeBefore           string
 	CodeAfter            string
+	// R934-FOLLOWUP Phase 7 §E A4 (REP-002): engine safety-gate
+	// verdict on CodeAfter. Mirrors RemediationSuggestion.code_after_safe.
+	// Persisted to the findings table by a follow-up migration; the
+	// current INSERT below does not yet write this column (the field
+	// is plumbed end-to-end so the migration can land without
+	// re-touching the parser).
+	CodeAfterSafe        bool
+	// R934-FOLLOWUP Phase 7 §D A3 (REP-001): sidecar status from
+	// Step 5a.9 unsafe-remediation clear. Mirrors
+	// RemediationSuggestion.report_status. Persisted by a follow-up
+	// migration; the current INSERT below does not yet write the
+	// column.
+	ReportStatus         string
 	RemediationHint      string
 	EstimatedMonthlyCost float64
 	MetricCardinality    int
