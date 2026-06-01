@@ -26,6 +26,7 @@ export default defineConfig({
       'tests/perf/hero-inp.spec.ts',
       'tests/perf/og-bundle-size.spec.ts',
       'tests/perf/credits-bundle-size.spec.ts',
+      'tests/perf/landing-bundle.spec.ts',
       'node_modules/**',
     ],
   },
