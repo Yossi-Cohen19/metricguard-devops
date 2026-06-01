@@ -13,13 +13,13 @@ export function MarketingAnalytics() {
   useEffect(() => {
     const key = process.env.NEXT_PUBLIC_POSTHOG_KEY;
     if (!key) return;
-    if (typeof window === 'undefined') return;
     if ((window as Window).posthog) return; // already initialized
+    // EU deployments: set NEXT_PUBLIC_POSTHOG_HOST=https://eu.i.posthog.com
     posthog.init(key, {
       api_host: process.env.NEXT_PUBLIC_POSTHOG_HOST ?? 'https://us.i.posthog.com',
-      capture_pageview: true,
-      capture_pageleave: true,
-      autocapture: false, // explicit events only — keeps payload tight
+      capture_pageview: false, // explicit events only per Spec 3 §9
+      capture_pageleave: false,
+      autocapture: false,
     });
     (window as Window).posthog = posthog as unknown as Window['posthog'];
   }, []);
