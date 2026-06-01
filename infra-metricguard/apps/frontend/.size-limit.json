@@ -48,5 +48,12 @@
     "limit": "4 KB",
     "gzip": true,
     "running": false
+  },
+  {
+    "name": "/settings (Spec 2 Inc 6: +2 KB ceiling)",
+    "path": ".next/server/app/[(]dashboard[)]/settings/page.js",
+    "limit": "160 KB",
+    "gzip": true,
+    "running": false
   }
 ]

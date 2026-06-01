@@ -9,6 +9,9 @@ export default defineConfig({
     'visual/**/*.spec.tsx',
     'perf/**/*.spec.ts',
   ],
+  // perf/settings-bundle-size.spec.ts is a vitest config-grep test (Plan 2 Inc
+  // 6 Task 6.10), not a Playwright browser test — skip it here.
+  testIgnore: ['perf/settings-bundle-size.spec.ts'],
   snapshotDir: './tests/__snapshots__',
   globalSetup: path.resolve(__dirname, './tests/a11y/global-setup.ts'),
   fullyParallel: true,
