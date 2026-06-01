@@ -1,7 +1,6 @@
 export const experimental_ppr = true;
 
 import { Suspense } from "react";
-import dynamic from "next/dynamic";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -33,23 +32,15 @@ import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
 import type { FinOpsOverview, TimelinePoint, RepositoryCost, FindingSummary } from "@/lib/api";
 
-// Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4)
-const FinopsDebtTimeline = dynamic(
-  () => import("@/components/charts/finops-debt-timeline.client").then((m) => m.FinopsDebtTimeline),
-  { ssr: false, loading: () => <div className="h-72 animate-pulse rounded-md bg-muted" /> },
-);
-const SeverityDonut = dynamic(
-  () => import("@/components/charts/severity-donut.client").then((m) => m.SeverityDonut),
-  { ssr: false, loading: () => <div className="h-72 animate-pulse rounded-md bg-muted" /> },
-);
-const FindingsTrend = dynamic(
-  () => import("@/components/charts/findings-trend.client").then((m) => m.FindingsTrend),
-  { ssr: false, loading: () => <div className="h-80 animate-pulse rounded-md bg-muted" /> },
-);
-const ActivityFeed = dynamic(
-  () => import("@/components/live/activity-feed.client").then((m) => m.ActivityFeed),
-  { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-md bg-muted" /> },
-);
+// Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4).
+// dynamic({ ssr: false }) is disallowed in Server Components on Next 15,
+// so the 4 wrappers live in overview-dynamic-charts.client.ts.
+import {
+  FinopsDebtTimeline,
+  SeverityDonut,
+  FindingsTrend,
+  ActivityFeed,
+} from "./overview-dynamic-charts.client";
 
 const EFFORT_TO_BUCKET: Record<string, QuickWin["effort"]> = {
   low: "Low",
