@@ -252,16 +252,12 @@ export interface CardinalityHotspot {
   top_cardinality: number;
 }
 
-export interface PolicyResult {
-  id: string;
-  report_id: string;
-  org_id: string;
-  policy_hash: string;
-  passed: boolean;
-  violations: unknown[];
-  evaluated_at: string;
-  repository: string;
-}
+// Plan 2 Inc 4 Task 4.1 — canonical Policy types live in `./policies/types`
+// so the violation drilldown drawer + policy-as-code preview panel share one
+// source of truth with this API client. Re-exported here for backwards
+// compatibility with every existing `import { PolicyResult } from '@/lib/api'`.
+import type { PolicyResult, PolicyViolation } from './policies/types';
+export type { PolicyResult, PolicyViolation };
 
 // --- License ---
 
