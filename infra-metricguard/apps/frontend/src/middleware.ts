@@ -52,6 +52,7 @@ async function getClerkMiddleware() {
     "/",
     "/docs",
     "/faq",
+    "/pricing",
     "/preview(.*)",
     "/sign-in(.*)",
     "/sign-up(.*)",
