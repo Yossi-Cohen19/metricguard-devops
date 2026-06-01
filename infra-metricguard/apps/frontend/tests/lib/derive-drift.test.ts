@@ -36,9 +36,9 @@ describe('deriveDrift', () => {
 
   it('detects the most recent hash change per repository', () => {
     const results: PolicyResult[] = [
-      makeResult({ id: 'a', repository: 'acme/web', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z' }),
-      makeResult({ id: 'b', repository: 'acme/web', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z' }),
-      makeResult({ id: 'c', repository: 'acme/api', policy_hash: 'k1', evaluated_at: '2026-05-31T00:00:00Z' }),
+      makeResult({ id: 'a', repository: 'acme/web', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z', policy_body: 'k: 1' }),
+      makeResult({ id: 'b', repository: 'acme/web', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z', policy_body: 'k: 2' }),
+      makeResult({ id: 'c', repository: 'acme/api', policy_hash: 'k1', evaluated_at: '2026-05-31T00:00:00Z', policy_body: 'k: 3' }),
     ];
     const drift = deriveDrift(results);
     expect(drift).toHaveLength(1);
@@ -48,7 +48,7 @@ describe('deriveDrift', () => {
     expect(drift[0].degraded).toBe(false);
   });
 
-  it('marks degraded=true when policy bodies are missing on either side', () => {
+  it('marks degraded=true when policy bodies are missing on either side (partial)', () => {
     const results: PolicyResult[] = [
       makeResult({ id: 'a', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z' }),
       makeResult({ id: 'b', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z', policy_body: 'k: 1' }),
@@ -56,6 +56,22 @@ describe('deriveDrift', () => {
     const drift = deriveDrift(results);
     expect(drift).toHaveLength(1);
     expect(drift[0].degraded).toBe(true);
+    expect(drift[0].previous_body).toBeUndefined();
+    expect(drift[0].current_body).toBe('k: 1');
+  });
+
+  it('marks degraded=true and leaves bodies undefined when ALL bodies are missing', () => {
+    // Both sides of the hash change lack a policy_body — there is no YAML to
+    // diff, so the drawer must fall back to hash-only mode (degraded=true).
+    const results: PolicyResult[] = [
+      makeResult({ id: 'a', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z' }),
+      makeResult({ id: 'b', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z' }),
+    ];
+    const drift = deriveDrift(results);
+    expect(drift).toHaveLength(1);
+    expect(drift[0].degraded).toBe(true);
+    expect(drift[0].previous_body).toBeUndefined();
+    expect(drift[0].current_body).toBeUndefined();
   });
 
   it('honors the lookback window and drops older changes', () => {

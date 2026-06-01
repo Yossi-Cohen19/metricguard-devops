@@ -91,11 +91,11 @@ export function deriveDrift(
       current_evaluated_at: curr.evaluated_at,
       previous_body: prev.policy_body,
       current_body: curr.policy_body,
-      // Degraded == one side has a body and the other doesn't, so the source
-      // diff view is incomplete and the drawer must fall back to hash-only.
-      // When BOTH bodies are missing there is no source view to render either
-      // way (legacy API), so we treat that as the standard hash-only case.
-      degraded: Boolean(prev.policy_body) !== Boolean(curr.policy_body),
+      // Degraded == either side is missing a YAML body, so the drawer cannot
+      // render a complete source diff and must fall back to hash-only mode.
+      // Both-missing is also degraded — there is no YAML to diff at all, and
+      // the drawer must not attempt to render with one side undefined.
+      degraded: !prev.policy_body || !curr.policy_body,
     });
   }
 
