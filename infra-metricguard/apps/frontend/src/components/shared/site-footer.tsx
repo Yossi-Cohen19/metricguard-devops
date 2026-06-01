@@ -1,6 +1,8 @@
-import Link from "next/link";
-import { Shield } from "lucide-react";
-import { Separator } from "@/components/ui/separator";
+import Link from 'next/link';
+import { Shield } from 'lucide-react';
+import { Separator } from '@/components/ui/separator';
+
+const footerUtm = (path: string) => `${path}?utm_source=footer&utm_medium=marketing`;
 
 export function SiteFooter() {
   return (
@@ -14,9 +16,7 @@ export function SiteFooter() {
           {process.env.NEXT_PUBLIC_APP_VERSION && (
             <>
               <Separator orientation="vertical" className="mx-1 h-4" />
-              <span className="font-mono text-xs">
-                v{process.env.NEXT_PUBLIC_APP_VERSION}
-              </span>
+              <span className="font-mono text-xs">v{process.env.NEXT_PUBLIC_APP_VERSION}</span>
             </>
           )}
         </div>
@@ -30,23 +30,32 @@ export function SiteFooter() {
           >
             GitHub
           </a>
-          <a href="/docs" className="hover:text-foreground transition-colors">
-            Documentation
-          </a>
-          <a href="/faq" className="hover:text-foreground transition-colors">
-            FAQ
-          </a>
-          <Link href="/#pricing" className="hover:text-foreground transition-colors">
+          <Link href={footerUtm('/pricing')} className="hover:text-foreground transition-colors">
             Pricing
+          </Link>
+          <Link href={footerUtm('/docs')} className="hover:text-foreground transition-colors">
+            Documentation
+          </Link>
+          <Link href={footerUtm('/faq')} className="hover:text-foreground transition-colors">
+            FAQ
+          </Link>
+          <a
+            href="https://status.metricguard.io"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="hover:text-foreground transition-colors"
+          >
+            Status
+          </a>
+          <Link href="/legal/security" className="hover:text-foreground transition-colors">
+            Security &amp; Privacy
           </Link>
           <a href="mailto:sales@metricguard.io" className="hover:text-foreground transition-colors">
             Contact
           </a>
         </div>
 
-        <p className="text-xs text-muted-foreground">
-          Built for platform engineers.
-        </p>
+        <p className="text-xs text-muted-foreground">Built for platform engineers.</p>
       </div>
     </footer>
   );

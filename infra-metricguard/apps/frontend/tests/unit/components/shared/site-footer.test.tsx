@@ -1,0 +1,44 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { SiteFooter } from '@/components/shared/site-footer';
+
+describe('<SiteFooter />', () => {
+  it('renders the Status link to status.metricguard.io with target=_blank', () => {
+    render(<SiteFooter />);
+    const status = screen.getByRole('link', { name: /^status$/i });
+    expect(status.getAttribute('href')).toBe('https://status.metricguard.io');
+    expect(status.getAttribute('target')).toBe('_blank');
+    expect(status.getAttribute('rel')).toContain('noopener');
+  });
+
+  it('renders Security & Privacy link to /legal/security', () => {
+    render(<SiteFooter />);
+    const security = screen.getByRole('link', { name: /security.*privacy/i });
+    expect(security.getAttribute('href')).toBe('/legal/security');
+  });
+
+  it('routes the Pricing footer link to /pricing (not /#pricing) with footer UTM', () => {
+    render(<SiteFooter />);
+    const pricing = screen.getByRole('link', { name: /^pricing$/i });
+    const href = pricing.getAttribute('href') ?? '';
+    expect(href).toMatch(/^\/pricing\?/);
+    expect(href).toContain('utm_source=footer');
+    expect(href).toContain('utm_medium=marketing');
+  });
+
+  it('routes the Documentation/Docs link to /docs with footer UTM', () => {
+    render(<SiteFooter />);
+    const docs = screen.getByRole('link', { name: /documentation|^docs$/i });
+    const href = docs.getAttribute('href') ?? '';
+    expect(href).toMatch(/^\/docs\?/);
+    expect(href).toContain('utm_source=footer');
+  });
+
+  it('routes the FAQ link to /faq with footer UTM', () => {
+    render(<SiteFooter />);
+    const faq = screen.getByRole('link', { name: /^faq$/i });
+    const href = faq.getAttribute('href') ?? '';
+    expect(href).toMatch(/^\/faq\?/);
+    expect(href).toContain('utm_source=footer');
+  });
+});
