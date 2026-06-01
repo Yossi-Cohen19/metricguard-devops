@@ -52,6 +52,7 @@ export default defineConfig({
     exclude: [
       'tests/a11y/**',
       'tests/visual/**',
+      'tests/e2e/**',
       // tests/perf/** holds Playwright specs (web-vitals, INP, OG bundle, credits
       // bundle smoke). Plan 2 Inc 6 Task 6.10 adds tests/perf/settings-bundle-size.spec.ts
       // as a vitest config-grep test (not Playwright), so we whitelist by
