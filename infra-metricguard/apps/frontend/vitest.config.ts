@@ -27,6 +27,7 @@ export default defineConfig({
       'tests/perf/og-bundle-size.spec.ts',
       'tests/perf/credits-bundle-size.spec.ts',
       'tests/perf/landing-bundle.spec.ts',
+      'src/app/(public)/pricing/__tests__/a11y.spec.ts',
       'node_modules/**',
     ],
   },

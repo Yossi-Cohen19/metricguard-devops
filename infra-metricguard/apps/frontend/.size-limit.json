@@ -73,5 +73,12 @@
     "limit": "9 KB",
     "gzip": true,
     "running": false
+  },
+  {
+    "name": "pricing page client JS",
+    "path": [".next/static/chunks/app/(public)/pricing/**/*.js"],
+    "limit": "35 KB",
+    "gzip": true,
+    "running": false
   }
 ]
