@@ -7,9 +7,10 @@ import type { FindingSummary } from "@/lib/api";
 
 interface Props {
   data: FindingSummary[];
+  licenseKey?: string;
 }
 
-export function FindingsTabs({ data }: Props) {
+export function FindingsTabs({ data, licenseKey }: Props) {
   return (
     <Tabs defaultValue="table">
       <TabsList className="mb-4">
@@ -17,7 +18,7 @@ export function FindingsTabs({ data }: Props) {
         <TabsTrigger value="sprint">Sprint Plan</TabsTrigger>
       </TabsList>
       <TabsContent value="table">
-        <EnhancedFindingsTable data={data} />
+        <EnhancedFindingsTable data={data} licenseKey={licenseKey} />
       </TabsContent>
       <TabsContent value="sprint">
         <SprintPlan findings={data} />

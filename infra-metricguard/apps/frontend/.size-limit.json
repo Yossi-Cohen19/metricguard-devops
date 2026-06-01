@@ -14,6 +14,13 @@
     "running": false
   },
   {
+    "name": "Dashboard /findings first-load JS",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/findings/**/*.js",
+    "limit": "135 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
     "name": "Shared framework chunks",
     "path": ".next/static/chunks/framework-*.js",
     "limit": "45 KB",

@@ -58,7 +58,7 @@ export default async function FindingsPage() {
     <div className="space-y-6">
       {headerBlock}
       <TopOfBacklogRail findings={findings} />
-      <FindingsTabs data={findings} />
+      <FindingsTabs data={findings} licenseKey={licenseKey} />
     </div>
   );
 }

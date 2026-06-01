@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useTransition, useCallback } from "react";
+import { Fragment, useState, useMemo, useTransition, useCallback, useEffect, useRef } from "react";
 import Link from "next/link";
 import {
   useReactTable,
@@ -39,6 +39,7 @@ import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.cl
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
 import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
 import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
+import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-drawer.client";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
 
 const columnHelper = createColumnHelper<FindingSummary>();
@@ -54,9 +55,10 @@ const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "
 
 interface Props {
   data: FindingSummary[];
+  licenseKey?: string;
 }
 
-export function EnhancedFindingsTable({ data }: Props) {
+export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -151,6 +153,37 @@ export function EnhancedFindingsTable({ data }: Props) {
     [router],
   );
   const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
+  // Spec 2 §4.2(e): hover-peek drawer. 300 ms hover-delay opens a thin
+  // drawer under the row. One-at-a-time invariant via single peekId.
+  // Disabled on touch + prefers-reduced-motion.
+  const [peekId, setPeekId] = useState<string | null>(null);
+  const peekTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [peekDisabled, setPeekDisabled] = useState(false);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const touch = window.matchMedia("(pointer: coarse)").matches;
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    setPeekDisabled(touch || reduce);
+  }, []);
+  useEffect(() => () => {
+    if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+  }, []);
+  const onRowEnter = useCallback(
+    (id: string) => {
+      if (peekDisabled || !licenseKey) return;
+      if (peekTimerRef.current) clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = setTimeout(() => setPeekId(id), 300);
+    },
+    [peekDisabled, licenseKey],
+  );
+  const onRowLeave = useCallback(() => {
+    if (peekTimerRef.current) {
+      clearTimeout(peekTimerRef.current);
+      peekTimerRef.current = null;
+    }
+  }, []);
+  const closePeek = useCallback(() => setPeekId(null), []);
 
   const filteredData = useMemo(() => {
     // Spec §4.2(c): cmdk palette drives filters across 7 axes (severity legacy URL
@@ -438,12 +471,16 @@ export function EnhancedFindingsTable({ data }: Props) {
                   ]
                     .filter(Boolean)
                     .join(" ");
+                  const f = row.original;
+                  const showPeek = peekId === f.id && !!licenseKey;
                   return (
+                  <Fragment key={row.id}>
                   <TableRow
-                    key={row.id}
                     className={rowClasses}
                     style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
                     data-ssa-danger={isSsaDanger ? "true" : undefined}
+                    onMouseEnter={() => onRowEnter(f.id)}
+                    onMouseLeave={onRowLeave}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const isCheckbox = cell.column.id === "select";
@@ -467,6 +504,21 @@ export function EnhancedFindingsTable({ data }: Props) {
                       );
                     })}
                   </TableRow>
+                  {showPeek && licenseKey && (
+                    <TableRow>
+                      <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
+                        <FindingRowPeekDrawer
+                          openId={peekId}
+                          licenseKey={licenseKey}
+                          filePath={f.file_path}
+                          startLine={0}
+                          findingId={f.id}
+                          onClose={closePeek}
+                        />
+                      </TableCell>
+                    </TableRow>
+                  )}
+                  </Fragment>
                   );
                 })
               )}
