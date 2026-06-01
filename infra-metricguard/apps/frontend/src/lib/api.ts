@@ -263,7 +263,20 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   if (params?.sort) query.set("sort", params.sort);
   if (params?.limit) query.set("limit", String(params.limit));
   const qs = query.toString();
-  return apiCall(`/api/v1/findings${qs ? `?${qs}` : ""}`, { licenseKey });
+  // The List handler returns a paginated wrapper
+  // `{ findings: [...], total, limit, offset }` (see api/internal/handler/
+  // findings.go:163). Every consumer here expects a bare array, so unwrap
+  // here once instead of in 6 component sites. Defensive — falls back to []
+  // if the backend ever returns an unexpected shape so that downstream
+  // iteration (`[...findings].sort(...)`, `findings.filter(...)`) cannot
+  // throw `TypeError: a is not iterable` and trip the dashboard error
+  // boundary. Root cause of the 2026-06-01 /findings outage.
+  const res = await apiCall<{ findings?: FindingSummary[] } | FindingSummary[]>(
+    `/api/v1/findings${qs ? `?${qs}` : ""}`,
+    { licenseKey },
+  );
+  if (Array.isArray(res)) return res;
+  return Array.isArray(res?.findings) ? res.findings : [];
 }
 
 export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {
