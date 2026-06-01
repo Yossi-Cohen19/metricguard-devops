@@ -1,0 +1,93 @@
+"use client";
+
+import * as React from "react";
+import { m, useReducedMotion } from "motion/react";
+import { AlertTriangle, Crown, Medal, Award } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { DURATION, EASE, SPRING } from "@/lib/motion";
+import { cn } from "@/lib/utils";
+import type { TeamSummary } from "@/lib/api";
+
+// Spec 2 §5 — Teams page cinematic moment. Gold/silver/bronze for ranks 1-3.
+// The page's ONE motion spend: a single mg-danger underline sweep on rank #1,
+// runs once per page load (not on re-renders). prefers-reduced-motion collapses
+// to a static rule. The Overview-only glow token is forbidden here (enforced by
+// the structural test next to this file and the global CI grep gate).
+
+export interface PodiumHeroProps {
+  teams: TeamSummary[];
+  className?: string;
+}
+
+const ICONS = [Crown, Medal, Award] as const;
+const BORDERS = ["border-amber-400/70", "border-zinc-300/60", "border-orange-700/60"] as const;
+const ACCENT_TEXTS = ["text-amber-400", "text-zinc-300", "text-orange-500"] as const;
+const LABELS = ["#1 Gold", "#2 Silver", "#3 Bronze"] as const;
+
+export function PodiumHero({ teams, className }: PodiumHeroProps) {
+  const reduce = useReducedMotion();
+  const top3 = React.useMemo(
+    () => [...teams].filter((t) => t.estimated_cost > 0).sort((a, b) => b.estimated_cost - a.estimated_cost).slice(0, 3),
+    [teams],
+  );
+  if (top3.length === 0) return null;
+
+  return (
+    <section data-testid="podium-hero" aria-label="Top three teams by monthly waste" className={cn("grid gap-4 sm:grid-cols-2 lg:grid-cols-3", className)}>
+      {top3.map((team, i) => {
+        const Icon = ICONS[i];
+        const rankNumber = i + 1;
+        return (
+          <m.div
+            key={team.name}
+            data-testid={`podium-rank-${rankNumber}`}
+            initial={reduce ? false : { opacity: 0, y: 16 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={
+              reduce
+                ? { duration: 0.00001 }
+                : { ...SPRING.soft, delay: i * 0.04 }
+            }
+            className="relative"
+          >
+            <Card className={cn("border-2 bg-card/80 backdrop-blur", BORDERS[i])}>
+              <CardContent className="pt-6">
+                <div className="flex items-center justify-between">
+                  <span className={cn("inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider", ACCENT_TEXTS[i])}>
+                    <Icon aria-hidden="true" className="h-4 w-4" />
+                    {LABELS[i]}
+                  </span>
+                  {team.critical_count > 0 ? (
+                    <span className="inline-flex items-center gap-1 rounded border border-mg-danger/40 bg-mg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-mg-danger">
+                      <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                      {team.critical_count} critical
+                    </span>
+                  ) : null}
+                </div>
+                <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
+                <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
+                <p className="mt-4 text-3xl font-bold tabular-nums">
+                  ${team.estimated_cost.toLocaleString()}
+                  <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
+                </p>
+                {rankNumber === 1 ? (
+                  <p className="mt-2 text-xs text-muted-foreground">Owns the most waste this period.</p>
+                ) : null}
+              </CardContent>
+              {rankNumber === 1 ? (
+                <m.div
+                  data-testid="podium-rank-1-sweep"
+                  aria-hidden="true"
+                  className="absolute bottom-0 left-0 h-[2px] bg-mg-danger"
+                  initial={reduce ? { width: "100%" } : { width: 0 }}
+                  animate={{ width: "100%" }}
+                  transition={reduce ? { duration: 0.00001 } : { duration: DURATION.slowest, ease: EASE.outQuart, delay: 0.16 }}
+                />
+              ) : null}
+            </Card>
+          </m.div>
+        );
+      })}
+    </section>
+  );
+}
