@@ -35,6 +35,7 @@ import { toast } from "sonner";
 import type { FindingSummary } from "@/lib/api";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
+import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 
 const columnHelper = createColumnHelper<FindingSummary>();
 
@@ -151,7 +152,18 @@ export function EnhancedFindingsTable({ data }: Props) {
     }),
     columnHelper.accessor("rule_id", {
       header: "Rule",
-      cell: (info) => <code className="text-xs font-mono">{info.getValue()}</code>,
+      cell: (info) => {
+        const row = info.row.original;
+        return (
+          <span className="inline-flex items-center">
+            <code className="text-xs font-mono">{info.getValue()}</code>
+            <FindingRowSSAChip
+              classification={row.classification}
+              ssaSink={row.ssa_sink}
+            />
+          </span>
+        );
+      },
     }),
     columnHelper.accessor("severity", {
       header: ({ column }) => (
@@ -375,10 +387,24 @@ export function EnhancedFindingsTable({ data }: Props) {
                   </TableCell>
                 </TableRow>
               ) : (
-                table.getRowModel().rows.map((row) => (
+                table.getRowModel().rows.map((row) => {
+                  const isSsaDanger =
+                    row.original.classification === "TRUE_DANGER" &&
+                    !!row.original.ssa_sink;
+                  const isNoise = row.original.classification === "NOISE";
+                  const isSuppressed = row.original.status === "suppressed";
+                  const rowClasses = [
+                    isSuppressed ? "opacity-50" : "",
+                    isNoise ? "opacity-60" : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ");
+                  return (
                   <TableRow
                     key={row.id}
-                    className={row.original.status === "suppressed" ? "opacity-50" : ""}
+                    className={rowClasses}
+                    style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
+                    data-ssa-danger={isSsaDanger ? "true" : undefined}
                   >
                     {row.getVisibleCells().map((cell) => {
                       const isCheckbox = cell.column.id === "select";
@@ -402,7 +428,8 @@ export function EnhancedFindingsTable({ data }: Props) {
                       );
                     })}
                   </TableRow>
-                ))
+                  );
+                })
               )}
             </TableBody>
           </Table>
