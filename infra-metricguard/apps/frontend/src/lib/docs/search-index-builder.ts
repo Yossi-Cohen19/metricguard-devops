@@ -1,4 +1,4 @@
-import type { FlagGroup, EnvVar } from '@/app/(public)/docs/_data/scan-flags';
+import type { FlagGroup, EnvVarSpec as EnvVar } from '@/app/(public)/docs/_data/scan-flags';
 import type { DocsSection } from '@/app/(public)/docs/_data/section-manifest';
 import type { RulePrefix } from '@/app/(public)/docs/_data/rule-prefixes';
 

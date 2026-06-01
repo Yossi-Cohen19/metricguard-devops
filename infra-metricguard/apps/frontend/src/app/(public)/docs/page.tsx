@@ -467,15 +467,18 @@ metricguard health`}</CodeBlock>
             <div className="space-y-10">
               {SCAN_FLAG_GROUPS.map((group) => (
                 <div key={group.id} id={`flags-${group.id}`} className="scroll-mt-24">
-                  <h3 className="text-lg font-semibold">{group.title}</h3>
-                  <p className="mt-1 text-sm text-muted-foreground">{group.description}</p>
-                  <div className="mt-4 rounded-xl border border-border/50 bg-card/30 px-5 py-2">
+                  <div className="sticky top-16 z-10 -mx-1 mb-1 border-b border-border/40 bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+                    <h3 className="text-lg font-semibold">{group.title}</h3>
+                    <p className="mt-0.5 text-xs text-muted-foreground">{group.description}</p>
+                  </div>
+                  <div className="rounded-xl border border-border/50 bg-card/30 px-5 py-2">
                     {group.flags.map((flag) => (
                       <FlagRow
                         key={flag.flag}
                         flag={flag.flag}
                         defaultValue={flag.default}
                         enterpriseOnly={flag.enterpriseOnly}
+                        status={flag.status}
                       >
                         {flag.help}
                       </FlagRow>
@@ -753,6 +756,7 @@ edition:
                   <tr>
                     <th className="px-4 py-3 font-medium">Variable</th>
                     <th className="px-4 py-3 font-medium">Purpose</th>
+                    <th className="px-4 py-3 font-medium">Redaction risk</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -762,6 +766,15 @@ edition:
                         <code className="font-mono text-xs text-primary">{env.name}</code>
                       </td>
                       <td className="px-4 py-3 align-top text-muted-foreground">{env.purpose}</td>
+                      <td className="px-4 py-3 align-top">
+                        {env.redactionRisk ? (
+                          <span className="rounded-full border border-amber-500/40 px-1.5 py-0 text-[10px] uppercase tracking-wider text-amber-300">
+                            {env.redactionRisk} — auto-redacted
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-muted-foreground/60">—</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

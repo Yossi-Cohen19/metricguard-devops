@@ -1,8 +1,11 @@
+export type FlagStatus = "stable" | "preview" | "deprecated";
+
 export type FlagSpec = {
   flag: string;
   default?: string;
   help: string;
   enterpriseOnly?: boolean;
+  status?: FlagStatus;
 };
 
 export type FlagGroup = {
@@ -157,6 +160,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     flags: [
       {
         flag: "--upload",
+        status: "preview",
         help:
           "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Credits-tier uploads consume one credit each; Enterprise uploads are unlimited. Independent of --format — works with any output.",
       },
@@ -175,20 +179,24 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
   },
 ];
 
-export type EnvVar = {
+export type EnvVarSpec = {
   name: string;
   purpose: string;
+  /** When set, LogMasking auto-redacts this env value from scan_errors / SARIF / logs. */
+  redactionRisk?: "jwt" | "api-key" | "webhook-secret" | "path";
 };
 
-export const ENV_VARS: EnvVar[] = [
+export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_LICENSE_KEY",
     purpose:
       "License key for SaaS upload and Enterprise features. Higher priority than METRICGUARD_LICENSE_KEY.",
+    redactionRisk: "jwt",
   },
   {
     name: "METRICGUARD_LICENSE_KEY",
     purpose: "Fallback license key for CI/CD systems that already use this name.",
+    redactionRisk: "jwt",
   },
   {
     name: "METRICGUARD_API_URL",
@@ -199,6 +207,36 @@ export const ENV_VARS: EnvVar[] = [
     name: "MG_FORCE_ENTERPRISE",
     purpose:
       "Force-enable Enterprise tier features even without a license. For testing only.",
+  },
+  {
+    name: "MG_DD_API_KEY",
+    purpose: "Datadog API key for Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_DD_APP_KEY",
+    purpose: "Datadog application key for Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_PROM_TOKEN",
+    purpose: "Bearer token for Prometheus Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "AWS_SECRET_ACCESS_KEY",
+    purpose: "AWS secret access key for CloudWatch Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "AZURE_CLIENT_SECRET",
+    purpose: "Azure client secret for Azure Monitor Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "GOOGLE_APPLICATION_CREDENTIALS",
+    purpose: "Path to GCP service account JSON for GCP Cloud Monitoring Live API integration (Enterprise).",
+    redactionRisk: "path",
   },
   {
     name: "MG_GO_SSA_BINARY",
