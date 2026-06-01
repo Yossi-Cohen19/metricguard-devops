@@ -12,7 +12,10 @@ Disallow: /teams
 Disallow: /policies
 Disallow: /admin
 Allow: /
+Allow: /pricing
 Allow: /docs
 Allow: /faq
+Allow: /faq?audience=dev
+Allow: /faq?audience=manager
 
 Sitemap: https://dashboard.metricguard.io/sitemap.xml
