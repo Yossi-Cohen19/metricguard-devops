@@ -281,6 +281,12 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   owner?: string;
   repository?: string;
   suppressed?: boolean;
+  // Plan 2 Inc 3 Task 3.3 — Teams detail drawer asks for top-cost findings.
+  // `sort` is whitelisted server-side ("cost" is the only accepted value
+  // today); `limit` lets the drawer ask for just the top N. Additive — every
+  // existing caller compiles unchanged.
+  sort?: "cost";
+  limit?: number;
 }): Promise<FindingSummary[]> {
   const query = new URLSearchParams();
   if (params?.severity) query.set("severity", params.severity);
@@ -288,6 +294,8 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   if (params?.owner) query.set("owner", params.owner);
   if (params?.repository) query.set("repository", params.repository);
   if (params?.suppressed) query.set("suppressed", "true");
+  if (params?.sort) query.set("sort", params.sort);
+  if (params?.limit) query.set("limit", String(params.limit));
   const qs = query.toString();
   return apiCall(`/api/v1/findings${qs ? `?${qs}` : ""}`, { licenseKey });
 }

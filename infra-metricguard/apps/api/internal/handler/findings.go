@@ -60,6 +60,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	owner := r.URL.Query().Get("owner")
 	repo := r.URL.Query().Get("repository")
 	showSuppressed := r.URL.Query().Get("suppressed") == "true"
+	sortParam := r.URL.Query().Get("sort")
 
 	limit := defaultFindingsLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -115,12 +116,20 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Plan 2 Inc 3 Task 3.3 — Teams detail drawer asks for the team's top-cost
+	// findings. Whitelisted toggle (only "cost" flips the clause); NULLS LAST so
+	// rows without an estimated cost don't pollute the head of the list. Default
+	// (no sort param) preserves the pre-existing created_at DESC contract.
+	orderBy := ` ORDER BY created_at DESC`
+	if sortParam == "cost" {
+		orderBy = ` ORDER BY estimated_monthly_cost DESC NULLS LAST, created_at DESC`
+	}
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
 	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
 	                 COALESCE(classification, '') AS classification,
 	                 COALESCE(ssa_sink, '')       AS ssa_sink
-	          FROM findings` + whereClause +
-		fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
+	          FROM findings` + whereClause + orderBy +
+		fmt.Sprintf(` LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
 	args = append(args, limit, offset)
 
 	rows, err := h.db.Query(ctx, query, args...)
