@@ -1,0 +1,47 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import Page from "@/app/(public)/page";
+
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => "/",
+}));
+
+beforeAll(() => {
+  if (typeof globalThis.matchMedia !== "function") {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: () => ({ matches: false, media: "", onchange: null, addListener: () => {}, removeListener: () => {}, addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => false }),
+    });
+  }
+  if (typeof globalThis.IntersectionObserver === "undefined") {
+    (globalThis as Record<string, unknown>).IntersectionObserver = class { observe(){} disconnect(){} unobserve(){} };
+  }
+});
+
+import { beforeAll } from "vitest";
+
+describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
+  it("renders the new mid-page sections in spec order", () => {
+    render(<Page />);
+    const text = document.body.textContent ?? "";
+    const idx = (s: string) => text.indexOf(s);
+    expect(idx("Estimated MetricGuard ROI")).toBeGreaterThan(-1);
+    expect(idx("Connect Datadog or Prometheus")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("Compare full pricing")).toBeGreaterThan(idx("Connect Datadog or Prometheus"));
+    expect(idx("Detection Coverage")).toBeGreaterThan(idx("Compare full pricing"));
+  });
+
+  it("does NOT render the deleted inline 14-row pricing volume bundles ladder", () => {
+    render(<Page />);
+    expect(screen.queryByText(/volume bundles/i)).toBeNull();
+    expect(screen.queryByText(/start enterprise trial/i)).toBeNull();
+  });
+
+  it("renders the demoted 36-pill platform coverage section", () => {
+    render(<Page />);
+    expect(screen.getByRole("heading", { name: /detection coverage/i, level: 2 })).toBeInTheDocument();
+  });
+});

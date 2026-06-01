@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
-  Check,
   Globe,
   Target,
   DollarSign,
@@ -13,7 +12,6 @@ import {
   Zap,
   Terminal,
   ShieldCheck,
-  ChevronRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -23,7 +21,10 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
-import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
+import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
+import { LcflTeaser } from "@/components/landing/lcfl-teaser";
+import { PricingPreview } from "@/components/landing/pricing-preview";
+import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 import { JsonLd, softwareApplicationLd, breadcrumbListLd } from "@/components/shared/json-ld";
 
@@ -90,81 +91,23 @@ const FEATURES = [
   },
 ];
 
-const CREDITS_FEATURES = [
-  "2,063 Semgrep rules across 22 languages (mix of AST patterns and Semgrep generic-mode regex matchers; DFA + SSA provide the deeper proof)",
-  "22 DFA engines (backward tracing; 12 tree-sitter-wired, the rest native-parser or regex)",
-  "5 SSA taint analyzers (Go, TypeScript, C#, Java, Python)",
-  "Signal Quality Analysis (97.9% accuracy)",
-  "Semantic Import Gate (94.4% FP suppression)",
-  "YAML, JSON, TOML infra scanners",
-  "AWS / GCP / Azure cloud SDK scanners",
-  "ORM & Schema Awareness — heuristics today; full Prisma / GORM / JPA / EF Core registry queued for a future release",
-  "SARIF + JSON output with evidence + why_risky narrative",
-  "Baseline suppression for legacy debt",
-  "FinOps cost estimates with fix_priority_score",
-  "Policy-as-Code governance",
-  "CODEOWNERS integration & cost attribution",
-  "Compliance attestation artifact (for SOC 2 / ISO 27001 audit folders)",
-];
-
-const ENTERPRISE_EXTRAS = [
-  "Unlimited scans — no credit counting",
-  "CI/CD: --upload, --staged, --pr-comment-file",
-  "GitHub Action with PR comments & SARIF upload",
-  "JUnit XML for Jenkins / GitLab / Azure DevOps",
-  "Jira / Slack scan alerting on critical findings",
-  "SaaS dashboard with findings upload & team leaderboard",
-  "30-day offline JWT + 7-day grace (air-gap compatible on Enterprise)",
-  "Enterprise Impact Calculator (live API pricing)",
-  "Priority support & SLA",
-];
-
-const LIVE_INTEGRATED = new Set([
-  "Prometheus",
-  "Datadog",
-  "CloudWatch",
-  "GCP Monitoring",
-  "Azure Monitor",
-]);
-
-const PLATFORMS = [
-  "Prometheus",
-  "Datadog",
-  "OpenTelemetry",
-  "CloudWatch",
-  "Azure Monitor",
-  "GCP Monitoring",
-  "StatsD",
-  "InfluxDB",
-  "Telegraf",
-  "Micrometer",
-  "New Relic",
-  "Dynatrace",
-  "Splunk",
-  "Honeycomb",
-  "Sentry",
-  "AppDynamics",
-  "Instana",
-  "Elastic APM",
-  "OpenCensus",
-  "OpenTracing",
-  "Dropwizard",
-  "MicroProfile Metrics",
-  "Kamon",
-  "Graphite",
-  "Wavefront",
-  "QuestDB",
-  "AWS X-Ray",
-  "AWS Lambda Powertools",
-  "Cloudflare Analytics Engine",
-  "Mixpanel",
-  "Amplitude",
-  "Segment",
-  "PostHog",
-  "LaunchDarkly",
-  "k6",
-  "Axiom",
-];
+function RoiSnapshotSection() {
+  return (
+    <section id="roi" className="border-b border-border">
+      <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
+        <div className="mb-10 text-center">
+          <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
+            What would MetricGuard save you?
+          </h2>
+          <p className="mt-3 text-muted-foreground">
+            Sliders below recompute as you type. No sign-up required.
+          </p>
+        </div>
+        <RoiSnapshot />
+      </div>
+    </section>
+  );
+}
 
 export default function LandingPage() {
   return (
@@ -330,22 +273,6 @@ export default function LandingPage() {
 
 
       <section className="border-b border-border">
-        <div className="mx-auto max-w-4xl px-4 py-20 md:px-6 md:py-28">
-          <ScrollReveal>
-            <div className="mb-10 text-center">
-              <h2 className="text-3xl font-bold md:text-4xl">See It in Action</h2>
-              <p className="mt-3 text-muted-foreground">
-                Install in seconds. Get actionable findings with dollar-value impact estimates.
-              </p>
-            </div>
-          </ScrollReveal>
-          <ScrollReveal delay={0.1}>
-            <HeroTerminal className="shadow-2xl shadow-primary/5" />
-          </ScrollReveal>
-        </div>
-      </section>
-
-      <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-12 text-center">
@@ -418,129 +345,23 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section id="pricing" className="border-b border-border">
-        <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
-          <ScrollReveal>
-            <div className="mb-12 text-center">
-              <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">Simple, Transparent Pricing</h2>
-              <p className="mt-3 text-muted-foreground">
-                All paid tiers include every engine. Upgrade to Enterprise for unlimited scans and CI/CD integration.
-              </p>
-            </div>
-          </ScrollReveal>
+      <RoiSnapshotSection />
 
-          <div className="grid gap-8 md:grid-cols-2">
-            <ScrollReveal>
-              <Card className="glass h-full flex flex-col">
-                <CardHeader>
-                  <CardTitle className="text-xl">Pay-as-you-Go</CardTitle>
-                  <div className="mt-2 flex items-end gap-1">
-                    <span className="text-4xl font-bold tabular-nums">${CREDIT_BASE_PRICE}</span>
-                    <span className="text-muted-foreground mb-1"> / scan</span>
-                  </div>
-                  <CardDescription className="mt-2">
-                    Full precision scanning. All 22 DFA + 5 SSA engines included. No subscription required.
-                  </CardDescription>
-                  <div className="mt-4 overflow-hidden rounded-lg border border-border/60 bg-muted/30">
-                    <div className="flex items-center justify-between border-b border-border/50 bg-muted/40 px-4 py-2">
-                      <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        Volume bundles
-                      </p>
-                      <p className="text-[10px] text-muted-foreground/70">
-                        Credits never expire
-                      </p>
-                    </div>
-                    <ul className="divide-y divide-border/40">
-                      {CREDIT_BUNDLES.filter((b) => b.size > 1).map((b) => (
-                        <li
-                          key={b.size}
-                          className="grid grid-cols-[auto_1fr_auto] items-center gap-3 px-4 py-2.5 text-sm"
-                        >
-                          <span className="font-semibold tabular-nums text-foreground">
-                            {b.size} credits
-                          </span>
-                          <span className="text-right tabular-nums text-muted-foreground">
-                            <span className="font-medium text-foreground">${b.price}</span>
-                            <span className="mx-1.5 text-muted-foreground/40">&middot;</span>
-                            {b.perScan}/scan
-                          </span>
-                          <Badge
-                            variant="success"
-                            className="shrink-0 px-2 py-0 text-[10px] font-semibold tabular-nums"
-                          >
-                            {b.discount}
-                          </Badge>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                </CardHeader>
-                <CardContent className="flex flex-col flex-1">
-                  <ul className="space-y-2.5 flex-1">
-                    {CREDITS_FEATURES.map((f) => (
-                      <li key={f} className="flex items-start gap-2 text-sm">
-                        <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                        <span className="text-muted-foreground">{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Button variant="outline" size="lg" className="mt-6 w-full cursor-pointer" asChild>
-                    <Link href="/sign-up">
-                      Start with ${CREDIT_BASE_PRICE}
-                      <ChevronRight aria-hidden="true" className="ml-1 h-4 w-4" />
-                    </Link>
-                  </Button>
-                </CardContent>
-              </Card>
-            </ScrollReveal>
+      <LcflTeaser />
 
-            <ScrollReveal delay={0.1}>
-              <Card className="relative h-full flex flex-col border-primary/50 glow-md">
-                <div className="absolute -top-3 right-6">
-                  <Badge className="bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
-                    MOST POPULAR
-                  </Badge>
-                </div>
-                <CardHeader>
-                  <CardTitle className="text-xl">Enterprise</CardTitle>
-                  <div className="mt-2 flex items-end gap-1">
-                    <span className="text-4xl font-bold tabular-nums">${ENTERPRISE_MONTHLY_USD}</span>
-                    <span className="text-muted-foreground mb-1"> / month</span>
-                  </div>
-                  <CardDescription className="mt-2">
-                    Unlimited scans, all CI/CD features, 30-day offline JWT. Enterprise precision that pays for itself.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="flex flex-col flex-1">
-                  <p className="mb-3 text-xs font-medium text-muted-foreground">
-                    Everything in Pay-as-you-Go, plus:
-                  </p>
-                  <ul className="space-y-2.5 flex-1">
-                    {ENTERPRISE_EXTRAS.map((f) => (
-                      <li key={f} className="flex items-start gap-2 text-sm">
-                        <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                        <span className="text-foreground">{f}</span>
-                      </li>
-                    ))}
-                  </ul>
-                  <Button size="lg" className="mt-6 w-full cursor-pointer" asChild>
-                    <Link href="/sign-up">
-                      Start Enterprise Trial
-                      <ChevronRight aria-hidden="true" className="ml-1 h-4 w-4" />
-                    </Link>
-                  </Button>
-                </CardContent>
-              </Card>
-            </ScrollReveal>
+      <section className="border-b border-border">
+        <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
+          <div className="mb-10 text-center">
+            <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
+            <p className="mt-3 text-muted-foreground">The same scanner — invoked from your terminal.</p>
           </div>
-
-          <ScrollReveal>
-            <p className="mt-10 text-center text-xs text-muted-foreground">
-              Trap-corpus benchmark: 13,000+ synthetic traps &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision &middot; 96.53% trap-corpus recall
-            </p>
-          </ScrollReveal>
+          <HeroTerminal className="shadow-2xl shadow-primary/5" />
         </div>
       </section>
+
+      <PricingPreview />
+
+      <PlatformCoverageBand />
 
       <section className="mesh-gradient">
         <div className="mx-auto max-w-4xl px-4 py-20 text-center md:px-6 md:py-28">
