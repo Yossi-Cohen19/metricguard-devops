@@ -27,6 +27,7 @@ import { CI_RECIPES } from "./_data/ci-recipes";
 import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client";
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
+import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -38,6 +39,7 @@ const TOC: TocEntry[] = [
   { id: "live-api", label: "Live API integration (Enterprise)" },
   { id: "install", label: "Install & requirements" },
   { id: "cli-reference", label: "CLI reference" },
+  { id: "rules", label: "Rules by language" },
   { id: "scan-flags", label: "scan flag reference" },
   { id: "output-formats", label: "Output formats" },
   { id: "ci-cd", label: "CI/CD integration" },
@@ -458,6 +460,14 @@ metricguard health`}</CodeBlock>
                 </CardContent>
               </Card>
             </div>
+          </section>
+
+          <section>
+            <SectionHeading id="rules" kicker="Coverage" title="Rules by language">
+              Every MetricGuard rule targets a specific metric sink in a specific language ecosystem.
+              Browse by language to see rule counts, severity distribution, and link to the full index.
+            </SectionHeading>
+            <RulesTeaserGrid />
           </section>
 
           <section>

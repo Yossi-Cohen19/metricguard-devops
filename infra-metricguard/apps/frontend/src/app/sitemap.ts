@@ -1,4 +1,5 @@
 import type { MetadataRoute } from 'next';
+import { DOCS_RULE_PREFIXES } from '@/app/(public)/docs/_data/rule-prefixes';
 
 const SITE_URL = 'https://dashboard.metricguard.io';
 
@@ -14,5 +15,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
     // equality per Spec 3 §6.2.
     { url: `${SITE_URL}/faq?audience=dev`,        lastModified, changeFrequency: 'monthly', priority: 0.5 },
     { url: `${SITE_URL}/faq?audience=manager`,    lastModified, changeFrequency: 'monthly', priority: 0.5 },
+    ...DOCS_RULE_PREFIXES.map((p) => ({
+      url: `${SITE_URL}${p.href}`,
+      lastModified,
+      changeFrequency: 'monthly' as const,
+      priority: 0.6,
+    })),
   ];
 }
