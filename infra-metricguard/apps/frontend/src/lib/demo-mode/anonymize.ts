@@ -16,6 +16,8 @@ export interface Anonymizer {
   scrubIdentifier(id: string): string;
   scrubRepo(repo: string): string;
   scrubFile(file: string): string;
+  scrubBranch(branch: string): string;
+  scrubLedgerReference(ref: string): string;
 }
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
@@ -40,7 +42,9 @@ export function createAnonymizer(): Anonymizer {
   const repoMap = new Map<string, string>();
   const dirMap = new Map<string, string>();
   const idMap = new Map<string, string>();
-  const counters = { repo: 0, dir: 0, fn: 0, label: 0, var: 0 };
+  const branchMap = new Map<string, string>();
+  const refMap = new Map<string, string>();
+  const counters = { repo: 0, dir: 0, fn: 0, label: 0, var: 0, branch: 0, coupon: 0, reservation: 0 };
 
   function scrubRepo(repo: string): string {
     const hit = repoMap.get(repo);
@@ -98,7 +102,38 @@ export function createAnonymizer(): Anonymizer {
     };
   }
 
-  return { scrub, scrubIdentifier, scrubRepo, scrubFile };
+  function scrubBranch(branch: string): string {
+    const hit = branchMap.get(branch);
+    if (hit) return hit;
+    counters.branch += 1;
+    const out = `branch-${counters.branch}`;
+    branchMap.set(branch, out);
+    return out;
+  }
+
+  function scrubLedgerReference(ref: string): string {
+    if (!ref || ref.length < 2) return ref;
+    const hit = refMap.get(ref);
+    if (hit) return hit;
+    let out: string;
+    const stripeMatch = ref.match(/^(cs_(?:live|test))_([a-zA-Z0-9]+)$/);
+    if (stripeMatch) {
+      const tail = stripeMatch[2].slice(-4).toLowerCase();
+      out = `${stripeMatch[1]}_****${tail}`;
+    } else if (/^resv_[0-9a-f-]{8,}$/i.test(ref)) {
+      counters.reservation += 1;
+      out = `reservation-${counters.reservation}`;
+    } else if (/^[A-Z][A-Z0-9_-]{2,}$/.test(ref)) {
+      counters.coupon += 1;
+      out = `coupon-${counters.coupon}`;
+    } else {
+      out = ref; // unknown short shape — pass through (e.g. "—")
+    }
+    refMap.set(ref, out);
+    return out;
+  }
+
+  return { scrub, scrubIdentifier, scrubRepo, scrubFile, scrubBranch, scrubLedgerReference };
 }
 
 // --- YAML policy text anonymization (Spec 2 §6.2(d)) ---
