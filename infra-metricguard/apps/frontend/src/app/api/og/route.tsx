@@ -48,8 +48,9 @@ function FaqCard() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
       <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>FAQ</div>
-      <div style={{ fontSize: 96, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -2 }}>
-        Two audiences.<br />One product.
+      <div style={{ display: 'flex', flexDirection: 'column', fontSize: 96, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -2 }}>
+        <div>Two audiences.</div>
+        <div>One product.</div>
       </div>
       <div style={{ display: 'flex', gap: 16, marginTop: 24 }}>
         <div style={{ padding: '14px 32px', borderRadius: 12, background: DANGER, color: FG, fontSize: 32, fontWeight: 600 }}>I&rsquo;m a developer</div>
