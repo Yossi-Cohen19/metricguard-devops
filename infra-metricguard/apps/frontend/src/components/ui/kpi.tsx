@@ -7,6 +7,7 @@ interface KPIProps extends React.HTMLAttributes<HTMLDivElement> {
   icon?: LucideIcon;
   variant?: "default" | "danger" | "warning" | "success";
   subtext?: string;
+  footer?: React.ReactNode;
 }
 
 const valueStyles: Record<string, string> = {
@@ -23,7 +24,7 @@ const iconStyles: Record<string, string> = {
   success: "text-severity-resolved",
 };
 
-export function KPI({ title, value, icon: Icon, variant = "default", subtext, className, ...props }: KPIProps) {
+export function KPI({ title, value, icon: Icon, variant = "default", subtext, footer, className, ...props }: KPIProps) {
   return (
     <div className={cn("glass rounded-xl p-4", className)} {...props}>
       <div className="flex items-center justify-between space-y-0 pb-1">
@@ -32,6 +33,7 @@ export function KPI({ title, value, icon: Icon, variant = "default", subtext, cl
       </div>
       <p className={cn("text-2xl font-bold tabular-nums tracking-tight", valueStyles[variant])}>{value}</p>
       {subtext && <p className="text-[11px] text-muted-foreground mt-0.5">{subtext}</p>}
+      {footer && <div className="text-xs mt-1">{footer}</div>}
     </div>
   );
 }
