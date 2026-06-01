@@ -36,6 +36,9 @@ import type { FindingSummary } from "@/lib/api";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
+import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
+import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
+import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
 
 const columnHelper = createColumnHelper<FindingSummary>();
 
@@ -83,6 +86,28 @@ export function EnhancedFindingsTable({ data }: Props) {
   const setSeverityFilter = (sev: string) => setQueryParam("severity", sev);
   const setShowSuppressed = (on: boolean) => setQueryParam("suppressed", on ? "1" : null);
 
+  // Spec 2 §4.2(c): URL-backed ActiveFilters across 7 axes.
+  const filters: ActiveFilters = useMemo(
+    () => parseFilters(searchParams),
+    [searchParams],
+  );
+  const writeFilters = useCallback((next: ActiveFilters) => {
+    const qs = serializeFilters(next);
+    startTransition(() => router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }));
+  }, [pathname, router]);
+  const toggleFilter = useCallback((axis: keyof ActiveFilters, value: string | null) => {
+    const next: ActiveFilters = JSON.parse(JSON.stringify(filters));
+    if (value === null) {
+      // Boolean axes — single toggle.
+      next[axis] = !next[axis] as never;
+    } else {
+      const arr = next[axis] as string[];
+      const i = arr.indexOf(value);
+      if (i >= 0) arr.splice(i, 1); else arr.push(value);
+    }
+    writeFilters(next);
+  }, [filters, writeFilters]);
+
   // Spec 2 §4.2(a): default sort = fix-ROI desc (was estimated_monthly_cost desc).
   const [sorting, setSorting] = useState<SortingState>([
     { id: 'fix_roi', desc: true },
@@ -109,15 +134,14 @@ export function EnhancedFindingsTable({ data }: Props) {
   }
 
   const filteredData = useMemo(() => {
-    let result = data;
+    // Spec §4.2(c): cmdk palette drives filters across 7 axes (severity legacy URL
+    // tolerated by parseFilters). showSuppressed remains a separate hide/show toggle.
+    let result = applyFilters(data, filters);
     if (!showSuppressed) {
       result = result.filter(f => f.status !== "suppressed");
     }
-    if (severityFilter !== "all") {
-      result = result.filter(f => f.severity === severityFilter);
-    }
     return result;
-  }, [data, showSuppressed, severityFilter]);
+  }, [data, filters, showSuppressed]);
 
   const columns = useMemo(() => [
     columnHelper.display({
@@ -307,20 +331,9 @@ export function EnhancedFindingsTable({ data }: Props) {
     <div className="space-y-4">
       {/* Toolbar */}
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-2">
-          <Filter aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-          {["all", "critical", "high", "medium", "low"].map((sev) => (
-            <Button
-              key={sev}
-              variant={severityFilter === sev ? "default" : "outline"}
-              size="sm"
-              onClick={() => setSeverityFilter(sev)}
-              className="h-7 text-xs capitalize"
-              aria-pressed={severityFilter === sev}
-            >
-              {sev}
-            </Button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <FindingsFilterPalette data={data} filters={filters} onToggle={toggleFilter} />
+          <FindingsActiveFilterPills filters={filters} onRemove={toggleFilter} />
         </div>
 
         <div className="flex items-center gap-3">
