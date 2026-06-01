@@ -19,8 +19,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlagRow } from "@/components/docs/flag-row";
 import type { TocEntry } from "@/components/docs/toc-sidebar";
 import { DocsShell } from "@/components/docs/docs-shell.client";
+import { VendorTabs, type VendorTabSpec } from "@/components/docs/vendor-tabs.client";
 import { DOCS_SECTION_MANIFEST } from "./_data/section-manifest";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
+import { LIVE_API_VENDORS } from "./_data/live-api-vendors";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -310,83 +312,36 @@ export default function DocsPage() {
               Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as a default Pay-as-you-Go scan.
             </SectionHeading>
 
-            <div className="overflow-x-auto rounded-xl border border-border/50">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Vendor</th>
-                    <th className="px-4 py-3 font-medium">Required env vars</th>
-                    <th className="px-4 py-3 font-medium">Outbound URL</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/40">
-                  <tr>
-                    <td className="px-4 py-3 align-top">Datadog</td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">MG_DD_ENABLED</code>,{" "}
-                      <code className="font-mono text-xs">MG_DD_API_KEY</code>,{" "}
-                      <code className="font-mono text-xs">MG_DD_APP_KEY</code>,{" "}
-                      <code className="font-mono text-xs">MG_DD_SITE</code>
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">api.&#123;site&#125;/api/v2/metrics/&hellip;</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-4 py-3 align-top">Prometheus</td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">MG_PROM_ENABLED</code>,{" "}
-                      <code className="font-mono text-xs">MG_PROM_URL</code>,{" "}
-                      <code className="font-mono text-xs">MG_PROM_TOKEN</code> |{" "}
-                      <code className="font-mono text-xs">MG_PROM_BASIC_AUTH</code>
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">&#123;url&#125;/api/v1/query</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-4 py-3 align-top">AWS CloudWatch</td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">MG_AWS_ENABLED</code>,{" "}
-                      <code className="font-mono text-xs">AWS_ACCESS_KEY_ID</code>,{" "}
-                      <code className="font-mono text-xs">AWS_SECRET_ACCESS_KEY</code>,{" "}
-                      <code className="font-mono text-xs">MG_AWS_COST_EXPLORER_ENABLED</code>{" "}
-                      (chargeback, metered $0.01/query)
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">monitoring.&#123;region&#125;.amazonaws.com</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-4 py-3 align-top">GCP Cloud Monitoring</td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">MG_GCP_ENABLED</code>,{" "}
-                      <code className="font-mono text-xs">GOOGLE_APPLICATION_CREDENTIALS</code>,{" "}
-                      <code className="font-mono text-xs">MG_GCP_PROJECT_ID</code>{" "}
-                      (optional)
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">monitoring.googleapis.com/v3/projects/&hellip;</code>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className="px-4 py-3 align-top">Azure Monitor</td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">MG_AZ_ENABLED</code>,{" "}
-                      <code className="font-mono text-xs">AZURE_TENANT_ID</code>,{" "}
-                      <code className="font-mono text-xs">AZURE_CLIENT_ID</code>,{" "}
-                      <code className="font-mono text-xs">AZURE_CLIENT_SECRET</code>,{" "}
-                      <code className="font-mono text-xs">AZURE_SUBSCRIPTION_ID</code>,{" "}
-                      <code className="font-mono text-xs">MG_AZ_RESOURCE_URI</code>,{" "}
-                      <code className="font-mono text-xs">MG_AZ_RATE</code>
-                    </td>
-                    <td className="px-4 py-3 align-top">
-                      <code className="font-mono text-xs">management.azure.com&#123;resource&#125;/&hellip;/metrics</code>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <VendorTabs
+              sectionId="live-api"
+              tabs={LIVE_API_VENDORS.map<VendorTabSpec>((v) => ({
+                id: v.id,
+                label: v.label,
+                panel: (
+                  <div className="space-y-4">
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Required env vars</h4>
+                      <ul className="mt-2 flex flex-wrap gap-1.5">
+                        {v.envVars.map((e) => (
+                          <li key={e.name} className="rounded-md border border-border/60 bg-muted/30 px-2 py-0.5">
+                            <code className="font-mono text-xs text-primary">{e.name}</code>
+                            {e.note && <span className="ml-1.5 text-[10px] text-muted-foreground">({e.note})</span>}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Outbound URL</h4>
+                      <code className="mt-1 block break-all rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90">{v.outboundUrl}</code>
+                    </div>
+                    <div>
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">cURL test</h4>
+                      <pre className="mt-1 overflow-x-auto rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90"><code>{v.curl}</code></pre>
+                    </div>
+                  </div>
+                ),
+              }))}
+            />
 
             <p className="mt-4 text-sm text-muted-foreground">
               When a live provider returns no data (auth failure, rate limit, network error, missing metric), the scan falls back to static heuristics for that finding and surfaces{" "}
