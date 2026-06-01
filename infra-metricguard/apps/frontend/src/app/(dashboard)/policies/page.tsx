@@ -1,3 +1,22 @@
+// Plan 2 Inc 4 Task 4.8 — /policies orchestrator (RSC).
+//
+// This page is the parent for every Inc 4 client island:
+//   - DriftRibbonWrapper  (Task 4.4 + 4.8 — sticky chip + diff drawer)
+//   - ScopeMatrixCard     (Task 4.5 — pass/fail matrix; RSC w/ client rows)
+//   - PolicySourcePanel   (Task 4.7 — collapsible YAML viewer; demoMode-aware)
+//   - PolicyEmptyState    (Task 4.6 — starter-policy teaching block)
+//   - ViolationToFindings (Task 4.6 — deep-link bridge per violation)
+//
+// The page itself stays RSC: it awaits license + results + demoMode in
+// parallel, computes drift events server-side, and passes the serialized
+// payload to client islands. No "use client" here.
+//
+// Colour tokens follow Plan 1 Inc 1 Task 1.6: `--mg-ok` / `--mg-danger` /
+// `--mg-warn` (consumed via `text-[var(--mg-ok)]` Tailwind arbitrary values).
+// The old `severity-resolved` / `severity-critical` shorthand has been
+// retired here; tokens are theme-aware (dark + light) and match every other
+// Inc-4 component.
+
 export const dynamic = "force-dynamic";
 
 import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock } from "lucide-react";
@@ -7,6 +26,14 @@ import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchPolicyResults, type PolicyResult } from "@/lib/api";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { deriveDrift } from "@/lib/policies/derive-drift";
+import { getDemoMode } from "@/lib/demo-mode/get-demo-mode";
+import { DriftRibbonWrapper } from "@/components/dashboard/policies/drift-ribbon-wrapper.client";
+import { ScopeMatrixCard } from "@/components/dashboard/policies/scope-matrix-card";
+import { PolicySourcePanel } from "@/components/dashboard/policies/policy-source-panel.client";
+import { PolicyEmptyState } from "@/components/dashboard/policies/policy-empty-state.client";
+import { ViolationToFindingsBridge } from "@/components/dashboard/policies/violation-to-findings-bridge";
+import type { DriftEvent } from "@/components/dashboard/policies/policy-drift-ribbon.client";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -25,9 +52,30 @@ async function loadResults(licenseKey: string): Promise<PolicyResult[] | null> {
   }
 }
 
+/**
+ * Pick the canonical "active" policy for the source-panel anchor: the most
+ * recent evaluation that carries a `policy_body`. Falls back to the most
+ * recent evaluation overall when no row has a body — the panel will render
+ * its hash-only degraded view.
+ */
+function pickActivePolicy(
+  results: PolicyResult[],
+): { hash: string; body: string | undefined } | null {
+  if (results.length === 0) return null;
+  const sorted = [...results].sort(
+    (a, b) => new Date(b.evaluated_at).getTime() - new Date(a.evaluated_at).getTime(),
+  );
+  const withBody = sorted.find((r) => typeof r.policy_body === "string" && r.policy_body.length > 0);
+  if (withBody) return { hash: withBody.policy_hash, body: withBody.policy_body };
+  return { hash: sorted[0]!.policy_hash, body: undefined };
+}
+
 export default async function PoliciesPage() {
   await safeAuth();
-  const licenseKey = await getLicenseKey();
+
+  // Parallelize: license read + demo-mode cookie are independent. Results
+  // depend on license, so it joins after.
+  const [licenseKey, demoMode] = await Promise.all([getLicenseKey(), getDemoMode()]);
   const results = licenseKey ? await loadResults(licenseKey) : null;
 
   const headerBlock = (
@@ -51,37 +99,35 @@ export default async function PoliciesPage() {
       </div>
     );
   }
+
   if (!results || results.length === 0) {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState previewHref="/preview/policies"
-          variant="no-scans"
-          title="No policy evaluations yet"
-          description={
-            <>
-              Run{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-                metricguard scan . --policy metricguard-policy.yml --upload
-              </code>{" "}
-              to see your CI gates and cost-budget enforcement here.
-            </>
-          }
-        />
+        <PolicyEmptyState />
       </div>
     );
   }
 
   const totalEvals = results.length;
-  const passCount = results.filter(r => r.passed).length;
+  const passCount = results.filter((r) => r.passed).length;
   const failCount = totalEvals - passCount;
   const passRate = totalEvals > 0 ? Math.round((passCount / totalEvals) * 100) : 0;
+
+  // Derive drift events server-side from the full evaluation series. The
+  // ribbon shows the most recent change per repo (newest first).
+  const driftEntries = deriveDrift(results);
+  const driftEvents: DriftEvent[] = driftEntries.map((e) => ({ ...e }));
+
+  const active = pickActivePolicy(results);
 
   return (
     <div className="space-y-6">
       {headerBlock}
 
-      {/* Summary Cards */}
+      {driftEvents.length > 0 && <DriftRibbonWrapper events={driftEvents} />}
+
+      {/* Summary KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KPI
           title="Pass Rate"
@@ -91,8 +137,25 @@ export default async function PoliciesPage() {
         />
         <KPI title="Total Evaluations" value={totalEvals} icon={Hash} />
         <KPI title="Passed" value={passCount} icon={CheckCircle2} variant="success" />
-        <KPI title="Failed" value={failCount} icon={XCircle} variant={failCount > 0 ? "danger" : "default"} />
+        <KPI
+          title="Failed"
+          value={failCount}
+          icon={XCircle}
+          variant={failCount > 0 ? "danger" : "default"}
+        />
       </div>
+
+      {/* Scope pass/fail matrix (RSC card; rows are client islands for hover). */}
+      <ScopeMatrixCard results={results} />
+
+      {/* Active policy source viewer (demoMode-aware). */}
+      {active && (
+        <PolicySourcePanel
+          policyBody={active.body}
+          policyHash={active.hash}
+          demoMode={demoMode}
+        />
+      )}
 
       {/* Evaluation History */}
       <Card>
@@ -103,27 +166,36 @@ export default async function PoliciesPage() {
         <CardContent>
           <div className="space-y-3">
             {results.map((result) => {
-              const violations = (result.violations as Array<{ rule: string; message: string; threshold?: string; actual?: string }>) || [];
+              const violations = result.violations || [];
               return (
                 <div
                   key={result.id}
                   className={`rounded-lg border p-4 ${
                     result.passed
-                      ? "border-severity-resolved/20 bg-severity-resolved/5"
-                      : "border-severity-critical/20 bg-severity-critical/5"
+                      ? "border-[var(--mg-ok)]/20 bg-[var(--mg-ok)]/5"
+                      : "border-[var(--mg-danger)]/20 bg-[var(--mg-danger)]/5"
                   }`}
                 >
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-3">
                       {result.passed ? (
-                        <CheckCircle2 aria-hidden="true" className="h-5 w-5 text-severity-resolved" />
+                        <CheckCircle2
+                          aria-hidden="true"
+                          className="h-5 w-5 text-[var(--mg-ok)]"
+                        />
                       ) : (
-                        <ShieldAlert aria-hidden="true" className="h-5 w-5 text-severity-critical" />
+                        <ShieldAlert
+                          aria-hidden="true"
+                          className="h-5 w-5 text-[var(--mg-danger)]"
+                        />
                       )}
                       <div>
                         <p className="font-medium font-mono text-sm">{result.repository}</p>
                         <div className="flex items-center gap-2 mt-0.5">
-                          <Clock aria-hidden="true" className="h-3 w-3 text-muted-foreground" />
+                          <Clock
+                            aria-hidden="true"
+                            className="h-3 w-3 text-muted-foreground"
+                          />
                           <span className="text-xs text-muted-foreground">
                             {new Date(result.evaluated_at).toLocaleString()}
                           </span>
@@ -142,19 +214,43 @@ export default async function PoliciesPage() {
                     </div>
                   </div>
 
-                  {/* Violations */}
+                  {/* Violations + per-violation deep link into /findings. */}
                   {violations.length > 0 && (
                     <div className="mt-3 space-y-2 ml-8">
                       {violations.map((v, i) => (
-                        <div key={i} className="rounded border border-severity-critical/10 bg-severity-critical/5 p-2.5 text-sm">
-                          <div className="flex items-center gap-2">
-                            <XCircle aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical shrink-0" />
-                            <span className="text-severity-critical">{v.message}</span>
+                        <div
+                          key={i}
+                          className="rounded border border-[var(--mg-danger)]/10 bg-[var(--mg-danger)]/5 p-2.5 text-sm"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <XCircle
+                                aria-hidden="true"
+                                className="h-3.5 w-3.5 text-[var(--mg-danger)] shrink-0"
+                              />
+                              <span className="text-[var(--mg-danger)]">{v.message}</span>
+                            </div>
+                            <ViolationToFindingsBridge
+                              repository={result.repository}
+                              violation={v}
+                            />
                           </div>
                           <div className="mt-1 ml-6 flex gap-3 text-xs text-muted-foreground">
-                            <span>Rule: <code className="text-foreground">{v.rule}</code></span>
-                            {v.threshold && <span>Limit: <code className="text-foreground">{v.threshold}</code></span>}
-                            {v.actual && <span>Actual: <code className="text-severity-critical">{v.actual}</code></span>}
+                            <span>
+                              Rule: <code className="text-foreground">{v.rule}</code>
+                            </span>
+                            {v.threshold && (
+                              <span>
+                                Limit:{" "}
+                                <code className="text-foreground">{v.threshold}</code>
+                              </span>
+                            )}
+                            {v.actual && (
+                              <span>
+                                Actual:{" "}
+                                <code className="text-[var(--mg-danger)]">{v.actual}</code>
+                              </span>
+                            )}
                           </div>
                         </div>
                       ))}
