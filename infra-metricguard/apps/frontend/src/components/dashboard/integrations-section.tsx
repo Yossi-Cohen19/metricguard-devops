@@ -4,6 +4,8 @@ import { useState, useEffect } from "react";
 import { Loader2, MessageSquare, TicketCheck, Save, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
+import { IntegrationTestButton } from "./integration-test-button.client";
+import { IntegrationLastFired } from "./integration-last-fired.client";
 
 interface Props {
   isAdmin: boolean;
@@ -396,6 +398,15 @@ export function IntegrationsSection({ isAdmin }: Props) {
               </div>
             </div>
           )}
+
+          <div className="mt-3 flex items-center gap-3">
+            <IntegrationTestButton
+              provider="jira"
+              enabled={jira.enabled}
+              hasCredentials={!!jira.jiraTokenMask && !!jira.jiraBaseURL}
+            />
+            <IntegrationLastFired provider="jira" />
+          </div>
         </div>
 
         {/* Slack row */}
@@ -489,6 +500,15 @@ export function IntegrationsSection({ isAdmin }: Props) {
               </div>
             </div>
           )}
+
+          <div className="mt-3 flex items-center gap-3">
+            <IntegrationTestButton
+              provider="slack"
+              enabled={slack.enabled}
+              hasCredentials={!!slack.slackWebhookMask}
+            />
+            <IntegrationLastFired provider="slack" />
+          </div>
         </div>
 
         {!isAdmin && (
