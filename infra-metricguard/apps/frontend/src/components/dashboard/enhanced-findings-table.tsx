@@ -34,6 +34,7 @@ import {
 import { toast } from "sonner";
 import type { FindingSummary } from "@/lib/api";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
+import { fixRoi } from "@/lib/findings/fix-roi";
 
 const columnHelper = createColumnHelper<FindingSummary>();
 
@@ -81,7 +82,10 @@ export function EnhancedFindingsTable({ data }: Props) {
   const setSeverityFilter = (sev: string) => setQueryParam("severity", sev);
   const setShowSuppressed = (on: boolean) => setQueryParam("suppressed", on ? "1" : null);
 
-  const [sorting, setSorting] = useState<SortingState>([{ id: "estimated_monthly_cost", desc: true }]);
+  // Spec 2 §4.2(a): default sort = fix-ROI desc (was estimated_monthly_cost desc).
+  const [sorting, setSorting] = useState<SortingState>([
+    { id: 'fix_roi', desc: true },
+  ]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
   async function handleBulkAction(status: "suppressed" | "resolved") {
@@ -183,6 +187,16 @@ export function EnhancedFindingsTable({ data }: Props) {
           <span className="text-xs text-muted-foreground">—</span>
         );
       },
+    }),
+    columnHelper.accessor((row) => fixRoi(row), {
+      id: 'fix_roi',
+      header: 'Fix-ROI',
+      cell: (info) => (
+        <span className="font-mono tabular-nums text-xs text-muted-foreground">
+          {info.getValue<number>().toFixed(0)} $/min
+        </span>
+      ),
+      sortingFn: (a, b) => fixRoi(a.original) - fixRoi(b.original),
     }),
     columnHelper.accessor("estimated_monthly_cost", {
       header: ({ column }) => (

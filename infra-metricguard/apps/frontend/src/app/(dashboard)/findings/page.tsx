@@ -4,6 +4,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingsList, type FindingSummary } from "@/lib/api";
 import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -56,6 +57,7 @@ export default async function FindingsPage() {
   return (
     <div className="space-y-6">
       {headerBlock}
+      <TopOfBacklogRail findings={findings} />
       <FindingsTabs data={findings} />
     </div>
   );
