@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
   Check,
   Globe,
@@ -22,14 +23,7 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 
-export const metadata: Metadata = {
-  title: "MetricGuard — Stop Denial of Wallet Before Production",
-  description: `Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, ${SHARED_TRUST_NUMBERS.precisionPercent} precision on the synthetic trap corpus. Enterprise-grade from $50/scan.`,
-  openGraph: {
-    title: "MetricGuard — Stop Denial of Wallet Before Production",
-    description: `Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, ${SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. Enterprise-grade from $50/scan.`,
-  },
-};
+export const metadata: Metadata = buildMarketingMetadata('landing');
 
 const STATS_ROW1 = [
   { value: SHARED_TRUST_NUMBERS.languages, label: "Languages" },

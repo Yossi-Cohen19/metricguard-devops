@@ -1,16 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import { ArrowRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FaqItem } from "@/components/faq/faq-item";
 import { FAQ_CATEGORIES } from "./faq-data";
 
-export const metadata: Metadata = {
-  title: "FAQ — MetricGuard",
-  description:
-    "Common questions about MetricGuard: what cardinality explosions are, how the scanner works, install and CI/CD, pricing and credits, privacy and licensing.",
-};
+export const metadata: Metadata = buildMarketingMetadata('faq');
 
 export default function FaqPage() {
   return (

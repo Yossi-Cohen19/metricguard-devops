@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
   ArrowRight,
   Terminal,
@@ -19,11 +20,7 @@ import { FlagRow } from "@/components/docs/flag-row";
 import { TocSidebar, type TocEntry } from "@/components/docs/toc-sidebar";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
 
-export const metadata: Metadata = {
-  title: "Documentation — MetricGuard",
-  description:
-    "Complete reference for the MetricGuard CLI: install, scan flags, output formats, CI/CD integration, suppression, configuration, and troubleshooting.",
-};
+export const metadata: Metadata = buildMarketingMetadata('docs');
 
 const TOC: TocEntry[] = [
   { id: "quickstart", label: "Quickstart" },
