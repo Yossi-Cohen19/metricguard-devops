@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowRight, Clock } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SprintCapacityPanel } from "@/components/findings/sprint-capacity-panel.client";
@@ -57,6 +58,7 @@ export function SprintPlan({ findings }: Props) {
   );
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [submitting, setSubmitting] = useState(false);
   const toggle = useCallback((id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -72,11 +74,29 @@ export function SprintPlan({ findings }: Props) {
     [capacityFindings, selectedIds],
   );
 
-  const handleCreateJiraEpic = useCallback((ids: Set<string>) => {
-    // Task 5 replaces this stub with a fetch to /api/proxy/jira/epic.
-    // Logged here so the wiring is observable during Task 4 dev.
-    console.info("sprint plan: create jira epic", Array.from(ids));
-  }, []);
+  const handleCreateJiraEpic = useCallback(
+    async (ids: Set<string>) => {
+      if (submitting || ids.size === 0) return;
+      setSubmitting(true);
+      try {
+        const res = await fetch("/api/proxy/findings/jira/epic", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ finding_ids: Array.from(ids) }),
+        });
+        if (res.ok) {
+          toast.success(`Created Jira epic with ${ids.size} finding${ids.size !== 1 ? "s" : ""}`);
+        } else {
+          toast.error(`Failed to create Jira epic (HTTP ${res.status})`);
+        }
+      } catch {
+        toast.error("Failed to reach API");
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [submitting],
+  );
 
   if (open.length === 0) {
     return (
