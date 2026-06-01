@@ -7,6 +7,7 @@ import { CrossAudienceNudge } from '@/components/faq/cross-audience-nudge.client
 import { FaqGroup } from '@/components/faq/faq-group';
 import { AUDIENCE_AWARE_FAQ } from '@/app/(public)/faq/faq-data';
 import { resolveAudienceFromSearchParams, type Audience, type FaqSearchParams } from '@/lib/faq/audience';
+import { buildFaqJsonLd } from '@/lib/faq/json-ld';
 
 const TITLE_BY_AUDIENCE: Record<Audience, string> = {
   developer: 'FAQ for developers — MetricGuard',
@@ -42,6 +43,11 @@ export default async function FaqPage({ searchParams }: PageProps) {
   const audience = resolveAudienceFromSearchParams(sp);
   return (
     <>
+      <script
+        type="application/ld+json"
+        // eslint-disable-next-line react/no-danger -- structured-data emission only
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(buildFaqJsonLd()) }}
+      />
       {/* Hero — Spec §6.3 — compact, type-led, NO mesh-gradient */}
       <section className="border-b border-border bg-background">
         <div className="mx-auto max-w-5xl px-4 pb-12 pt-24 md:px-6 md:pb-16 md:pt-28">
