@@ -8,7 +8,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_U
 async function getLicenseContext(): Promise<{ licenseKey: string; orgId: string } | null> {
   try {
     const { auth } = await import("@clerk/nextjs/server");
-    const { getOrgLicenseKey } = await import("@/lib/api");
+    const { getOrgLicenseKey } = await import("@/lib/api-server");
     const session = await auth();
     if (!session.orgId) return null;
     const licenseKey = await getOrgLicenseKey();
@@ -58,7 +58,7 @@ export async function POST() {
     // Component render picks up the rotated key instead of serving the
     // 60-second-stale value.
     try {
-      const { invalidateOrgLicenseKey } = await import("@/lib/api");
+      const { invalidateOrgLicenseKey } = await import("@/lib/api-server");
       invalidateOrgLicenseKey(ctx.orgId);
     } catch {
       // Non-fatal: the cache will expire on its own within 60 s.

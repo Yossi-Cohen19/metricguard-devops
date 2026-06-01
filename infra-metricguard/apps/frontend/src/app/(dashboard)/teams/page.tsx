@@ -2,7 +2,8 @@ export const dynamic = "force-dynamic";
 
 import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchByOwner, getOrgLicenseKey, type TeamSummary } from "@/lib/api";
+import { fetchByOwner, type TeamSummary } from "@/lib/api";
+import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";

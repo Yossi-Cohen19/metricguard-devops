@@ -1,4 +1,4 @@
-import { getOrgLicenseKey } from '@/lib/api';
+import { getOrgLicenseKey } from "@/lib/api-server";
 import {
   fixtureReservations, fixtureLedger, fixtureAutoRefill, validateCouponFixture,
   type AutoRefillState, type CouponValidation,

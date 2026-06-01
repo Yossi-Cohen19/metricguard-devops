@@ -4,7 +4,7 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_U
 
 async function getLicenseKey(): Promise<string | null> {
   try {
-    const { getOrgLicenseKey } = await import("@/lib/api");
+    const { getOrgLicenseKey } = await import("@/lib/api-server");
     return await getOrgLicenseKey();
   } catch (err) {
     console.warn("[integrations] Failed to get org license key:", err);

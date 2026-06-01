@@ -27,7 +27,7 @@ import { KpiStrip } from "@/components/strips/kpi-strip";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
 import { safeAuth } from "@/lib/auth-helper";
-import { getOrgLicenseKey } from "@/lib/api";
+import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
 import type { FinOpsOverview, TimelinePoint, RepositoryCost, FindingSummary } from "@/lib/api";

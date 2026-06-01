@@ -21,7 +21,7 @@ export async function GET() {
     );
   }
   try {
-    const { getOrgLicenseKey } = await import("@/lib/api");
+    const { getOrgLicenseKey } = await import("@/lib/api-server");
     const licenseKey = await getOrgLicenseKey();
     return NextResponse.json({ license_key: licenseKey });
   } catch {

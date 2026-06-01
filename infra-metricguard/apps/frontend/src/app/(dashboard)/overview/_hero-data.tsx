@@ -1,7 +1,8 @@
 import { Hero, type HeroFinding } from "@/components/hero/hero";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { createAnonymizer, type Anonymizer } from "@/lib/demo-mode/anonymize";
-import { fetchFindingsList, getOrgLicenseKey, type FindingSummary } from "@/lib/api";
+import { fetchFindingsList, type FindingSummary } from "@/lib/api";
+import { getOrgLicenseKey } from "@/lib/api-server";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
 
 // FindingSummary on the real API surface (src/lib/api.ts) omits a few

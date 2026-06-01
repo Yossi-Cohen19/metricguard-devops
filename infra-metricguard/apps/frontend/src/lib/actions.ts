@@ -1,6 +1,7 @@
 "use server";
 
-import { bulkUpdateFindings, getOrgLicenseKey } from "@/lib/api";
+import { bulkUpdateFindings } from "@/lib/api";
+import { getOrgLicenseKey } from "@/lib/api-server";
 
 export async function bulkUpdateFindingsAction(
   ids: string[],

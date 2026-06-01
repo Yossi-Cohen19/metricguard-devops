@@ -9,7 +9,7 @@ const MAX_BATCH = 100;
 
 async function getLicenseKey(): Promise<string | null> {
   try {
-    const { getOrgLicenseKey } = await import("@/lib/api");
+    const { getOrgLicenseKey } = await import("@/lib/api-server");
     return await getOrgLicenseKey();
   } catch {
     return null;

@@ -12,7 +12,7 @@
 // single source-of-truth for the cookie / public-metadata swap Inc 6
 // will land.
 
-import { getOrgLicenseKey } from '@/lib/api';
+import { getOrgLicenseKey } from '@/lib/api-server';
 import {
   fetchReservations,
   fetchLedger,

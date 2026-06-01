@@ -17,10 +17,10 @@
 // surfaces.
 // ============================================================================
 
-import { auth } from "@clerk/nextjs/server";
-import { unstable_cache, revalidateTag } from "next/cache";
-
-export const LICENSE_KEY_CACHE_TAG = (orgId: string) => `license-key:${orgId}`;
+// NOTE: This file is imported by both Server and Client Components.
+// Server-only helpers (auth/unstable_cache/revalidateTag) live in
+// @/lib/api-server — keep this module free of next/cache + Clerk
+// server-SDK imports so client bundles don't leak them.
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
@@ -49,39 +49,9 @@ async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
   return res.json();
 }
 
-/**
- * Get the organisation's license key from Clerk org metadata.
- * Set by an Admin in the Settings page and stored in Clerk's organisation
- * publicMetadata. Cached for 60 s per orgId via Next.js unstable_cache;
- * the regenerate flow calls invalidateOrgLicenseKey(orgId) to force the
- * next read to bypass the cache.
- */
-const fetchLicenseKeyFromClerk = async (orgId: string): Promise<string | null> => {
-  const clerkApiKey = process.env.CLERK_SECRET_KEY;
-  const res = await fetch(`https://api.clerk.com/v1/organizations/${orgId}`, {
-    headers: { Authorization: `Bearer ${clerkApiKey}` },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error("Failed to fetch organization");
-  const org = await res.json();
-  return org.public_metadata?.metricguard_license_key || null;
-};
-
-export async function getOrgLicenseKey(): Promise<string | null> {
-  const { orgId } = await auth();
-  if (!orgId) throw new Error("No organization context");
-
-  const cached = unstable_cache(
-    async () => fetchLicenseKeyFromClerk(orgId),
-    [`org-license-key`, orgId],
-    { tags: [LICENSE_KEY_CACHE_TAG(orgId)], revalidate: 60 },
-  );
-  return cached();
-}
-
-export function invalidateOrgLicenseKey(orgId: string): void {
-  revalidateTag(LICENSE_KEY_CACHE_TAG(orgId));
-}
+// Server-only helpers (getOrgLicenseKey, invalidateOrgLicenseKey,
+// LICENSE_KEY_CACHE_TAG, fetchLicenseKeyFromClerk) moved to
+// @/lib/api-server. Server callers import them directly from there.
 
 // --- Typed API methods ---
 
