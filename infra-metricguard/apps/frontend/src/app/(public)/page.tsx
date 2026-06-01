@@ -22,6 +22,7 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
+import { JsonLd, softwareApplicationLd, breadcrumbListLd } from "@/components/shared/json-ld";
 
 export const metadata: Metadata = buildMarketingMetadata('landing');
 
@@ -178,6 +179,8 @@ const PLATFORMS = [
 export default function LandingPage() {
   return (
     <>
+      <JsonLd data={softwareApplicationLd()} />
+      <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
       <section className="relative overflow-hidden mesh-gradient">
         <div className="mx-auto max-w-6xl px-4 pb-16 pt-20 text-center md:px-6 md:pb-24 md:pt-28 lg:pt-32">
           <Badge variant="success" className="mb-6 px-3 py-1">
