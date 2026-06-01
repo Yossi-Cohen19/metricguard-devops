@@ -1,0 +1,157 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { ArrowRight } from 'lucide-react';
+import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
+import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
+import { emitMarketingEvent } from '@/lib/marketing/analytics';
+
+const LANG_ORDER: XraySampleLang[] = ['go', 'py', 'ts', 'java'];
+
+const SEVERITY_STRIP = [
+  { key: 'CRITICAL', count: 0, color: 'var(--mg-muted-fg)' }, // dimmed — "caught before prod"
+  { key: 'HIGH', count: 5, color: 'var(--mg-danger)' },
+  { key: 'MEDIUM', count: 15, color: 'var(--mg-warn)' },
+  { key: 'LOW', count: 18, color: 'var(--mg-info)' },
+  { key: 'INFO', count: 178, color: 'var(--mg-muted-fg)' },
+];
+
+function parseLang(raw: string | null): XraySampleLang {
+  if (raw === 'py' || raw === 'ts' || raw === 'java' || raw === 'go') return raw;
+  return 'go';
+}
+
+export function HeroXray() {
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const [active, setActive] = useState<XraySampleLang>(() => parseLang(searchParams.get('lang')));
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(true);
+
+  useEffect(() => {
+    const node = panelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      ([entry]) => setVisible(entry.isIntersecting),
+      { threshold: 0.1 },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, []);
+
+  const selectLang = useCallback(
+    (lang: XraySampleLang) => {
+      setActive(lang);
+      const params = new URLSearchParams(searchParams.toString());
+      params.set('lang', lang);
+      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      emitMarketingEvent('hero_xray_tab_switch', { lang });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    e.preventDefault();
+    const i = LANG_ORDER.indexOf(active);
+    const next =
+      e.key === 'ArrowRight'
+        ? (i + 1) % LANG_ORDER.length
+        : (i - 1 + LANG_ORDER.length) % LANG_ORDER.length;
+    selectLang(LANG_ORDER[next]);
+  };
+
+  const sample = getXraySample(active);
+  const lines = sample.code.split('\n');
+
+  return (
+    <div className="relative" ref={panelRef}>
+      <div className="overflow-hidden rounded-2xl border border-border bg-[#0a0e14] shadow-2xl">
+        <div
+          role="tablist"
+          aria-label="Language"
+          onKeyDown={onKeyDown}
+          className="flex border-b border-border/60 bg-[#0d1117]"
+        >
+          {LANG_ORDER.map((lang) => (
+            <button
+              key={lang}
+              type="button"
+              role="tab"
+              aria-selected={active === lang}
+              tabIndex={active === lang ? 0 : -1}
+              onClick={() => selectLang(lang)}
+              className={`px-4 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
+                active === lang
+                  ? 'border-b-2 border-[var(--mg-danger)] text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {XRAY_SAMPLES[lang].displayName}
+            </button>
+          ))}
+          <div className="ml-auto px-4 py-2.5 font-mono text-[10px] text-muted-foreground">
+            {sample.filename}
+          </div>
+        </div>
+
+        <div className="relative p-5">
+          <pre className="overflow-x-auto font-mono text-[13px] leading-6">
+            {lines.map((line, i) => {
+              const lineNo = i + 1;
+              const isHighlight = lineNo === sample.highlightLine;
+              return (
+                <div
+                  key={lineNo}
+                  className={`relative flex ${isHighlight ? 'bg-[var(--mg-danger)]/8' : ''}`}
+                  data-testid={isHighlight ? 'xray-highlight-line' : undefined}
+                >
+                  {isHighlight && (
+                    <span
+                      aria-hidden
+                      className={`absolute left-0 top-0 h-full w-[3px] bg-[var(--mg-danger)] ${visible ? 'hero-xray-pulse' : ''}`}
+                    />
+                  )}
+                  <span className="w-8 shrink-0 select-none pr-2 text-right text-muted-foreground/50">
+                    {lineNo}
+                  </span>
+                  <code className={isHighlight ? 'text-[var(--mg-danger)]' : 'text-foreground'}>
+                    {line || ' '}
+                  </code>
+                </div>
+              );
+            })}
+          </pre>
+
+          <HeroXrayAnnotation sample={sample} />
+        </div>
+
+        <div className="flex items-center justify-between border-t border-border/60 bg-[#0d1117] px-5 py-3">
+          <ul className="flex items-center gap-3" aria-label="Severity distribution">
+            {SEVERITY_STRIP.map((s) => (
+              <li
+                key={s.key}
+                aria-label={`${s.key}: ${s.count}`}
+                title={s.key}
+                className="flex items-center gap-1.5 font-mono text-[10px]"
+              >
+                <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} />
+                <span className="tabular-nums text-foreground">{s.count}</span>
+              </li>
+            ))}
+          </ul>
+
+          <Link
+            href="/sign-up?utm_source=hero_xray"
+            className="flex items-center gap-1 rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-[var(--mg-danger)]/50 hover:text-foreground"
+          >
+            Try with your code <ArrowRight aria-hidden="true" className="h-3 w-3" />
+          </Link>
+        </div>
+      </div>
+    </div>
+  );
+}

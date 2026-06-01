@@ -233,3 +233,13 @@
     animation: mg-confetti-fall 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   }
 }
+
+/* Hero X-Ray highlighted-line pulse — 3s loop, IntersectionObserver-gated in component. */
+@keyframes mg-hero-xray-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 hsl(var(--mg-danger-glow)); }
+  50%      { box-shadow: 0 0 12px 2px hsl(var(--mg-danger-glow)); }
+}
+.hero-xray-pulse { animation: mg-hero-xray-pulse 3s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-xray-pulse { animation: none; box-shadow: 0 0 6px 1px hsl(var(--mg-danger-glow)); }
+}
