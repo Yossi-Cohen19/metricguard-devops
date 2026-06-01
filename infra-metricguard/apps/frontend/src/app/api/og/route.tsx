@@ -17,7 +17,7 @@ function LandingCard() {
       <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>SHIFT-LEFT FINOPS FOR OBSERVABILITY</div>
       <div style={{ fontSize: 72, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -1.5 }}>
         Find the line of code that ships a&nbsp;
-        <span style={{ color: DANGER, textShadow: `0 0 32px ${DANGER}` }}>$47,000</span>
+        <span style={{ color: DANGER }}>$47,000</span>
         &nbsp;monitoring bill.
       </div>
       <div style={{ fontSize: 30, color: MUTED }}>
@@ -36,7 +36,7 @@ function PricingCard() {
         <div style={{ fontSize: 32, color: MUTED }}>per scan, PAYG</div>
       </div>
       <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
-        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3, textShadow: `0 0 24px ${DANGER}` }}>${ENTERPRISE_MONTHLY_USD}</div>
+        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3 }}>${ENTERPRISE_MONTHLY_USD}</div>
         <div style={{ fontSize: 32, color: MUTED }}>per month, Enterprise unlimited</div>
       </div>
       <div style={{ fontSize: 30, color: MUTED, marginTop: 16 }}>${CREDIT_BASE_PRICE} catches what $47,000 misses.</div>
