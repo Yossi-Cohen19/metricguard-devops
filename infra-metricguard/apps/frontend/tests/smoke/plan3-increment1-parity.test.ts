@@ -3,7 +3,7 @@ import sitemap from '@/app/sitemap';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 import { MARKETING_SEO, buildMarketingMetadata } from '@/lib/marketing/seo';
 import { MARKETING_EVENT_NAMES } from '@/lib/marketing/analytics';
-import { OG_ROUTE_PARAMS } from '@/app/api/og/route';
+import { OG_ROUTE_PARAMS } from '@/lib/og/route-params';
 
 describe('Plan 3 Increment 1 — increment-level parity', () => {
   it('OG route names, marketing SEO keys, and sitemap canonical entries cover landing/pricing/faq/docs', () => {

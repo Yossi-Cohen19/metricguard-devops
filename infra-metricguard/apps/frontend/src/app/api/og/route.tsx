@@ -1,10 +1,9 @@
 import { ImageResponse } from '@vercel/og';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
+import { OG_ROUTE_PARAMS, type OgRoute } from '@/lib/og/route-params';
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 
 export const runtime = 'edge';
-export const OG_ROUTE_PARAMS = ['landing', 'pricing', 'faq', 'docs'] as const;
-export type OgRoute = (typeof OG_ROUTE_PARAMS)[number];
 
 const BLACK = '#0a0e14';
 const FG = '#f4f4f5';

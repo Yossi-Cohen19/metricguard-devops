@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { GET, OG_ROUTE_PARAMS } from '@/app/api/og/route';
+import { GET } from '@/app/api/og/route';
+import { OG_ROUTE_PARAMS } from '@/lib/og/route-params';
 
 describe('GET /api/og', () => {
   it('accepts the 4 documented route params', () => {
