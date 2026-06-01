@@ -100,6 +100,8 @@ type FindingSummary struct {
 	Owner                string    `json:"owner,omitempty"`
 	Fingerprint          string    `json:"fingerprint,omitempty"`
 	Category             string    `json:"category,omitempty"`
+	Classification       string    `json:"classification,omitempty"` // R934 SSA evidence denorm
+	SSASink              string    `json:"ssa_sink,omitempty"`       // R934 SSA evidence denorm
 	CreatedAt            time.Time `json:"created_at"`
 }
 

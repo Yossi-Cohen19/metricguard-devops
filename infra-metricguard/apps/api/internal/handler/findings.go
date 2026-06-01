@@ -116,7 +116,9 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
-	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at
+	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
+	                 COALESCE(classification, '') AS classification,
+	                 COALESCE(ssa_sink, '')       AS ssa_sink
 	          FROM findings` + whereClause +
 		fmt.Sprintf(` ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
 	args = append(args, limit, offset)
@@ -134,7 +136,8 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		var f model.FindingSummary
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
 			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
-			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt); err != nil {
+			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt,
+			&f.Classification, &f.SSASink); err != nil {
 			h.log.Error("failed to scan finding", "error", err)
 			continue
 		}

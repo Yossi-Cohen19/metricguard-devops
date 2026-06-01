@@ -124,6 +124,11 @@ export interface FindingSummary {
   cluster_id?: string;
   cluster_size?: number;
   cardinality_archetype?: string;
+  // R934 SSA evidence denorm — populated when the engine emitted SSA evidence.
+  // Surfaces the SSA chip + 2px --mg-danger left border on the list row without
+  // a per-row /findings/[id] fetch. See spec 2026-05-31 §4.2(b).
+  classification?: string;
+  ssa_sink?: string;
 }
 
 export interface DFATrace {
