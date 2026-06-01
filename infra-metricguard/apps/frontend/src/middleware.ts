@@ -57,6 +57,18 @@ async function getClerkMiddleware() {
     "/sign-in(.*)",
     "/sign-up(.*)",
     "/api/health",
+    // OG image endpoints — open-graph unfurls (Slack/Discord/Twitter/etc.)
+    // hit these unauthenticated. Single prefix matches /api/og, /api/og/hero,
+    // /api/og/share-card/[variant], /api/og/deck-slide/[slide].
+    "/api/og(.*)",
+    // Canva share-link delivery — the token in the path authorizes via
+    // resolveShareLink + expiry; no Clerk session required.
+    "/api/share/(.*)",
+    // Search-engine crawlers (Google/Bing/etc.) — the route-config matcher
+    // exclusion regex above does not cover xml/txt extensions, so these
+    // need explicit public entries.
+    "/sitemap.xml",
+    "/robots.txt",
     // Dev-only a11y harness routes; the page handlers themselves return
     // notFound() when NODE_ENV === "production", so this matcher is safe.
     "/devtest/(.*)",
