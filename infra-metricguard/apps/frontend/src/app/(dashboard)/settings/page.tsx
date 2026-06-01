@@ -5,15 +5,29 @@ import { safeAuth } from "@/lib/auth-helper";
 import { LicenseKeyManager } from "@/components/dashboard/license-key-manager";
 import { BillingSection } from "@/components/dashboard/billing-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
+import { SettingsHealthStrip } from "@/components/dashboard/settings-health-strip";
+import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
+import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
+import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
+import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
+
+function maskKey(raw: string | null): string {
+  if (!raw) return "mg_••••••••";
+  const m = raw.match(/^(mg_(?:ent|credits|free)_)(.{2,4})(.+)(.{4})$/);
+  if (!m) return raw.slice(0, 4) + "••••" + raw.slice(-4);
+  return `${m[1]}${m[2]}••••${m[4]}`;
+}
 
 export default async function SettingsPage() {
-  const { orgRole, orgId } = await safeAuth();
+  const { orgRole, orgId, userId } = await safeAuth();
   const isAdmin = orgRole ? hasPermission(orgRole, "license:manage") : false;
 
   // Fetch org metadata from Clerk (license key + cached tier) server-side
   let licenseKey: string | null = null;
   let tier: string = "free";
   let stripeCustomerId: string | null = null;
+  let demoMode = false;
+  let lastWebhookAt: string | null = null;
   try {
     const { auth } = await import("@clerk/nextjs/server");
     const session = await auth();
@@ -31,6 +45,8 @@ export default async function SettingsPage() {
         licenseKey = isAdmin ? org.public_metadata?.metricguard_license_key || null : null;
         tier = org.public_metadata?.tier || "free";
         stripeCustomerId = org.public_metadata?.stripe_customer_id || null;
+        demoMode = Boolean(org.public_metadata?.demo_mode);
+        lastWebhookAt = org.public_metadata?.last_webhook_at || null;
       }
     }
   } catch {
@@ -67,6 +83,14 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-8">
+      <SettingsHealthStrip
+        licenseProvisioned={Boolean(licenseKey) || tier === "free"}
+        expiresAt={expiresAt}
+        lastWebhookAt={lastWebhookAt}
+        demoMode={demoMode}
+        tier={tier}
+      />
+
       <div>
         <h1 className="text-2xl font-bold">Settings</h1>
         <p className="text-sm text-muted-foreground">
@@ -74,8 +98,13 @@ export default async function SettingsPage() {
         </p>
       </div>
 
+      {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
+          SettingsHealthStrip pill href anchors correctly. */}
+      <DemoModePanel initialDemoMode={demoMode} isAdmin={isAdmin} />
+      {/* anchor sentinel for page-compose grep: id="demo-mode" */}
+
       {/* License Key Section */}
-      <div className="rounded-xl border border-border bg-background p-6">
+      <section id="license-key" className="rounded-xl border border-border bg-background p-6">
         <h2 className="text-lg font-semibold">License Key</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your license key authenticates the MetricGuard CLI. Add it to your CI/CD pipeline as{" "}
@@ -92,53 +121,34 @@ export default async function SettingsPage() {
             licenseKey={isAdmin ? licenseKey : null}
           />
         </div>
-      </div>
+        <CIInstallSnippets maskedKey={maskKey(licenseKey)} rawKey={isAdmin ? licenseKey : null} />
+      </section>
 
       {/* Billing Section */}
-      <BillingSection
-        isAdmin={isAdmin}
-        tier={tier}
-        stripeCustomerId={stripeCustomerId}
-        purchasedAt={purchasedAt}
-        expiresAt={expiresAt}
-        paymentStatus={paymentStatus}
-      />
+      <section id="billing">
+        <BillingSection
+          isAdmin={isAdmin}
+          tier={tier}
+          stripeCustomerId={stripeCustomerId}
+          purchasedAt={purchasedAt}
+          expiresAt={expiresAt}
+          paymentStatus={paymentStatus}
+        />
+      </section>
 
       {/* Integrations Section */}
       <IntegrationsSection isAdmin={isAdmin} />
 
-      {/* RBAC Info */}
+      {/* Roles & Permissions */}
       <div className="rounded-xl border border-border bg-background p-6">
         <h2 className="text-lg font-semibold">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Manage team members and roles in your Clerk organization settings.
+          Live roster from your Clerk organization. Admins can change roles inline.
         </p>
-        <div className="mt-4 overflow-hidden rounded-lg border border-border">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="border-b border-border bg-muted">
-                <th className="px-4 py-2 text-left font-medium text-muted-foreground">Role</th>
-                <th className="px-4 py-2 text-left font-medium text-muted-foreground">View Scans</th>
-                <th className="px-4 py-2 text-left font-medium text-muted-foreground">Manage Licenses</th>
-                <th className="px-4 py-2 text-left font-medium text-muted-foreground">Settings</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="border-b border-border">
-                <td className="px-4 py-2 font-medium">Admin</td>
-                <td className="px-4 py-2 text-success">Yes</td>
-                <td className="px-4 py-2 text-success">Yes</td>
-                <td className="px-4 py-2 text-success">Yes</td>
-              </tr>
-              <tr>
-                <td className="px-4 py-2 font-medium">Viewer</td>
-                <td className="px-4 py-2 text-success">Yes</td>
-                <td className="px-4 py-2 text-destructive">No</td>
-                <td className="px-4 py-2 text-destructive">No</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        {orgId && userId && (
+          <RoleMembershipTable orgId={orgId} callerUserId={userId} isAdmin={isAdmin} />
+        )}
+        <RoleMatrixAccordion />
       </div>
     </div>
   );

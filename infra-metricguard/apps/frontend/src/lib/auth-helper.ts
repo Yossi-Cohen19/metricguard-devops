@@ -6,6 +6,7 @@ const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.len
 interface AuthResult {
   orgId: string | null;
   orgRole: string | null;
+  userId: string | null;
 }
 
 /**
@@ -23,7 +24,7 @@ export async function safeAuth(): Promise<AuthResult> {
           "Set NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY (a Docker build arg, baked at build time).",
       );
     }
-    return { orgId: "org_local_dev", orgRole: ROLES.VIEWER };
+    return { orgId: "org_local_dev", orgRole: ROLES.VIEWER, userId: "user_local_dev" };
   }
 
   const { auth } = await import("@clerk/nextjs/server");
@@ -31,5 +32,6 @@ export async function safeAuth(): Promise<AuthResult> {
   return {
     orgId: session.orgId ?? null,
     orgRole: session.orgRole ?? null,
+    userId: session.userId ?? null,
   };
 }
