@@ -112,7 +112,40 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
-export default async function FindingDetailPage({
+export default async function FindingDetailPage(props: {
+  params: Promise<{ id: string }>;
+}) {
+  try {
+    return await renderFindingDetailPage(props);
+  } catch {
+    // Last-resort fallback: any unexpected server-render failure (e.g.
+    // CodeDiff/DFATerminal throws on malformed payload) degrades to a
+    // navigable error card instead of tripping (dashboard)/error.tsx.
+    return (
+      <div className="space-y-6">
+        <Link
+          href="/findings"
+          className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Findings
+        </Link>
+        <Card>
+          <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
+            <AlertTriangle className="h-8 w-8 text-warning" aria-hidden="true" />
+            <h1 className="text-lg font-semibold">Could not render finding</h1>
+            <p className="max-w-md text-sm text-muted-foreground">
+              The finding payload was loaded but could not be rendered.
+              Please refresh, or return to the Findings list.
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+}
+
+async function renderFindingDetailPage({
   params,
 }: {
   params: Promise<{ id: string }>;

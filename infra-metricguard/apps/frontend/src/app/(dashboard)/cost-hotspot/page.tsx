@@ -24,11 +24,8 @@ async function loadRepos(licenseKey: string): Promise<RepositoryCost[] | null> {
   }
 }
 
-export default async function CostHotspotPage() {
-  await safeAuth();
-  const licenseKey = await getLicenseKey();
-
-  const headerBlock = (
+function CostHotspotHeader() {
+  return (
     <div>
       <h1 className="text-2xl font-semibold">Cost Hotspot</h1>
       <p className="text-sm text-muted-foreground">
@@ -36,11 +33,29 @@ export default async function CostHotspotPage() {
       </p>
     </div>
   );
+}
+
+export default async function CostHotspotPage() {
+  try {
+    return await renderCostHotspotPage();
+  } catch {
+    return (
+      <div className="space-y-6 p-6">
+        <CostHotspotHeader />
+        <EmptyState variant="no-scans" previewHref="/preview" />
+      </div>
+    );
+  }
+}
+
+async function renderCostHotspotPage() {
+  await safeAuth();
+  const licenseKey = await getLicenseKey();
 
   if (!licenseKey) {
     return (
       <div className="space-y-6 p-6">
-        {headerBlock}
+        <CostHotspotHeader />
         <EmptyState variant="no-license" pending />
       </div>
     );
@@ -50,7 +65,7 @@ export default async function CostHotspotPage() {
   if (!repos || repos.length === 0) {
     return (
       <div className="space-y-6 p-6">
-        {headerBlock}
+        <CostHotspotHeader />
         <EmptyState variant="no-scans" previewHref="/preview" />
       </div>
     );
@@ -60,7 +75,7 @@ export default async function CostHotspotPage() {
 
   return (
     <div className="space-y-6 p-6">
-      {headerBlock}
+      <CostHotspotHeader />
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Where the waste lives</CardTitle>

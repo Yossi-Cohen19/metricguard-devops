@@ -36,15 +36,8 @@ function deriveResolved(teams: TeamSummary[]): ResolvedTeam[] {
     }));
 }
 
-export default async function TeamsPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
-  await safeAuth();
-  const params = await searchParams;
-  const period = parsePeriod(params.period ?? null);
-
-  const licenseKey = await getOrgLicenseKey();
-  const teams = licenseKey ? await loadTeams(licenseKey) : null;
-
-  const headerBlock = (
+function TeamsHeader({ period }: { period: string }) {
+  return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
@@ -58,45 +51,64 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
       <PeriodSelector />
     </div>
   );
+}
 
-  if (!licenseKey) {
+export default async function TeamsPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
+  let period = '30d';
+  try {
+    await safeAuth();
+    const params = await searchParams;
+    period = parsePeriod(params.period ?? null);
+
+    const licenseKey = await getOrgLicenseKey();
+    const teams = licenseKey ? await loadTeams(licenseKey) : null;
+
+    if (!licenseKey) {
+      return (
+        <div className="space-y-6">
+          <TeamsHeader period={period} />
+          <EmptyState variant="no-license" pending />
+        </div>
+      );
+    }
+    if (!teams || teams.length === 0) {
+      return (
+        <div className="space-y-6">
+          <TeamsHeader period={period} />
+          <EmptyState
+            previewHref="/preview/teams"
+            variant="no-scans"
+            description={
+              <>
+                Once you upload a scan with a {" "}
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
+                file in the repo, teams will be ranked here by estimated monthly waste.
+              </>
+            }
+          />
+        </div>
+      );
+    }
+
+    // previousTeams is wired in a future task when a period-aware endpoint lands;
+    // for v1 the chips are omitted (graceful — TeamsKpiStrip handles undefined).
+    const previousTeams = undefined;
+    const resolved = deriveResolved(teams);
+
     return (
       <div className="space-y-6">
-        {headerBlock}
-        <EmptyState variant="no-license" pending />
+        <TeamsHeader period={period} />
+        <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
+        <TeamsShell teams={teams} previousTeams={previousTeams} licenseKey={licenseKey} />
+        <WallOfFame teams={resolved} />
+      </div>
+    );
+  } catch {
+    return (
+      <div className="space-y-6">
+        <TeamsHeader period={period} />
+        <EmptyState variant="no-scans" previewHref="/preview/teams" />
       </div>
     );
   }
-  if (!teams || teams.length === 0) {
-    return (
-      <div className="space-y-6">
-        {headerBlock}
-        <EmptyState
-          previewHref="/preview/teams"
-          variant="no-scans"
-          description={
-            <>
-              Once you upload a scan with a {" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
-              file in the repo, teams will be ranked here by estimated monthly waste.
-            </>
-          }
-        />
-      </div>
-    );
-  }
-
-  // previousTeams is wired in a future task when a period-aware endpoint lands;
-  // for v1 the chips are omitted (graceful — TeamsKpiStrip handles undefined).
-  const previousTeams = undefined;
-  const resolved = deriveResolved(teams);
-
-  return (
-    <div className="space-y-6">
-      {headerBlock}
-      <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
-      <TeamsShell teams={teams} previousTeams={previousTeams} licenseKey={licenseKey} />
-      <WallOfFame teams={resolved} />
-    </div>
-  );
 }

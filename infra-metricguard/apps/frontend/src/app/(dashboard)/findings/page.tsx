@@ -23,12 +23,11 @@ async function loadFindings(licenseKey: string): Promise<FindingSummary[] | null
   }
 }
 
-export default async function FindingsPage() {
-  await safeAuth();
-  const licenseKey = await getLicenseKey();
-  const findings = licenseKey ? await loadFindings(licenseKey) : null;
-
-  const headerBlock = (
+// Render the header in a function so the catch-all fallback below stays
+// identical to the success path — same h1/p shape means zero CLS when the
+// page falls back.
+function FindingsHeader() {
+  return (
     <div>
       <h1 className="text-2xl font-bold tracking-tight">Findings</h1>
       <p className="text-sm text-muted-foreground">
@@ -36,29 +35,47 @@ export default async function FindingsPage() {
       </p>
     </div>
   );
+}
 
-  if (!licenseKey) {
+export default async function FindingsPage() {
+  // Top-level try/catch — anything that escapes safeAuth, the data loaders,
+  // OR the server-render of <TopOfBacklogRail>/<FindingsTabs> degrades to
+  // the no-scans EmptyState instead of tripping (dashboard)/error.tsx.
+  try {
+    await safeAuth();
+    const licenseKey = await getLicenseKey();
+    const findings = licenseKey ? await loadFindings(licenseKey) : null;
+
+    if (!licenseKey) {
+      return (
+        <div className="space-y-6">
+          <FindingsHeader />
+          <EmptyState variant="no-license" pending />
+        </div>
+      );
+    }
+    if (!findings || findings.length === 0) {
+      return (
+        <div className="space-y-6">
+          <FindingsHeader />
+          <EmptyState variant="no-scans" previewHref="/preview/findings" />
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-6">
-        {headerBlock}
-        <EmptyState variant="no-license" pending />
+        <FindingsHeader />
+        <TopOfBacklogRail findings={findings} />
+        <FindingsTabs data={findings} licenseKey={licenseKey} />
       </div>
     );
-  }
-  if (!findings || findings.length === 0) {
+  } catch {
     return (
       <div className="space-y-6">
-        {headerBlock}
+        <FindingsHeader />
         <EmptyState variant="no-scans" previewHref="/preview/findings" />
       </div>
     );
   }
-
-  return (
-    <div className="space-y-6">
-      {headerBlock}
-      <TopOfBacklogRail findings={findings} />
-      <FindingsTabs data={findings} licenseKey={licenseKey} />
-    </div>
-  );
 }

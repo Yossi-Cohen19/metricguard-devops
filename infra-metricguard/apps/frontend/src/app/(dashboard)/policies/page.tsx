@@ -70,15 +70,8 @@ function pickActivePolicy(
   return { hash: sorted[0]!.policy_hash, body: undefined };
 }
 
-export default async function PoliciesPage() {
-  await safeAuth();
-
-  // Parallelize: license read + demo-mode cookie are independent. Results
-  // depend on license, so it joins after.
-  const [licenseKey, demoMode] = await Promise.all([getLicenseKey(), getDemoMode()]);
-  const results = licenseKey ? await loadResults(licenseKey) : null;
-
-  const headerBlock = (
+function PoliciesHeader() {
+  return (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
         <ShieldCheck aria-hidden="true" className="h-6 w-6" />
@@ -90,11 +83,33 @@ export default async function PoliciesPage() {
       </p>
     </div>
   );
+}
+
+export default async function PoliciesPage() {
+  try {
+    return await renderPoliciesPage();
+  } catch {
+    return (
+      <div className="space-y-6">
+        <PoliciesHeader />
+        <PolicyEmptyState />
+      </div>
+    );
+  }
+}
+
+async function renderPoliciesPage() {
+  await safeAuth();
+
+  // Parallelize: license read + demo-mode cookie are independent. Results
+  // depend on license, so it joins after.
+  const [licenseKey, demoMode] = await Promise.all([getLicenseKey(), getDemoMode()]);
+  const results = licenseKey ? await loadResults(licenseKey) : null;
 
   if (!licenseKey) {
     return (
       <div className="space-y-6">
-        {headerBlock}
+        <PoliciesHeader />
         <EmptyState variant="no-license" pending />
       </div>
     );
@@ -103,7 +118,7 @@ export default async function PoliciesPage() {
   if (!results || results.length === 0) {
     return (
       <div className="space-y-6">
-        {headerBlock}
+        <PoliciesHeader />
         <PolicyEmptyState />
       </div>
     );
@@ -123,7 +138,7 @@ export default async function PoliciesPage() {
 
   return (
     <div className="space-y-6">
-      {headerBlock}
+      <PoliciesHeader />
 
       {driftEvents.length > 0 && <DriftRibbonWrapper events={driftEvents} />}
 

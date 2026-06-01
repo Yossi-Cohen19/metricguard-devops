@@ -18,7 +18,40 @@ function maskKey(raw: string | null): string {
   return `${m[1]}${m[2]}••••${m[4]}`;
 }
 
+function SettingsHeader() {
+  return (
+    <div>
+      <h1 className="text-2xl font-bold">Settings</h1>
+      <p className="text-sm text-muted-foreground">
+        Organization settings, billing, and integrations.
+      </p>
+    </div>
+  );
+}
+
 export default async function SettingsPage() {
+  try {
+    return await renderSettingsPage();
+  } catch {
+    return (
+      <div className="space-y-8">
+        <SettingsHeader />
+        <div className="rounded-xl border border-border bg-background p-6">
+          <p className="text-sm text-muted-foreground">
+            Settings are temporarily unavailable. Please refresh the page; if
+            the problem persists, contact{" "}
+            <a href="mailto:support@metricguard.io" className="underline">
+              support@metricguard.io
+            </a>
+            .
+          </p>
+        </div>
+      </div>
+    );
+  }
+}
+
+async function renderSettingsPage() {
   const { orgRole, orgId, userId } = await safeAuth();
   const isAdmin = orgRole ? hasPermission(orgRole, "license:manage") : false;
 
@@ -91,12 +124,7 @@ export default async function SettingsPage() {
         tier={tier}
       />
 
-      <div>
-        <h1 className="text-2xl font-bold">Settings</h1>
-        <p className="text-sm text-muted-foreground">
-          Organization settings, billing, and integrations.
-        </p>
-      </div>
+      <SettingsHeader />
 
       {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
           SettingsHealthStrip pill href anchors correctly. */}
