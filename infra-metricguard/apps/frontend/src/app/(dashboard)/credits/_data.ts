@@ -78,16 +78,33 @@ export async function loadAboveFold(): Promise<PageInitial> {
   }
 }
 
+// All three below-the-fold loaders MUST catch their own throws — they are
+// awaited inside <Suspense> islands and any uncaught reject bubbles past
+// the boundary to (dashboard)/error.tsx, replacing the entire /credits
+// page with "Page failed to load". The asymmetry with loadAboveFold's
+// existing try/catch was the root cause of the 2026-06-01 outage.
 export async function loadLedger(): Promise<LedgerInput> {
-  return fetchLedger();
+  try {
+    return await fetchLedger();
+  } catch {
+    return { purchases: [], coupons: [], reservations: [], balanceNow: 0 };
+  }
 }
 
 export async function loadReservations(): Promise<LedgerReservation[]> {
-  return fetchReservations();
+  try {
+    return await fetchReservations();
+  } catch {
+    return [];
+  }
 }
 
 export async function loadAutoRefill(): Promise<AutoRefillState> {
-  return fetchAutoRefill();
+  try {
+    return await fetchAutoRefill();
+  } catch {
+    return { enabled: false, threshold_credits: 5, payment_method_last4: null };
+  }
 }
 
 // Demo Mode lookup. Reuses the Task 4.8 helper so there is exactly one
