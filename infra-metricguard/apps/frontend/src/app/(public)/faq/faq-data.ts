@@ -1,3 +1,5 @@
+import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
+
 export type FaqEntry = {
   q: string;
   a: string;
@@ -59,7 +61,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "What precision and recall does the scanner achieve?",
-        a: "Two figures, kept separate on purpose. On the synthetic 13,000+ trap corpus (12,081 general-corpus traps across 22 languages plus 1,192 enterprise SSA traps; EC2 2026-04-06 benchmark v11) the scanner measures 93.69% precision, 96.53% recall, and 94.4% false-positive suppression — this is a regression and precision-protection benchmark against purpose-built fixtures, not a production guarantee. On real open-source code, the last fully source-verified audit (R915, 256 repositories source-read) measured 70.94% precision / 84.34% recall; the current aggregate on real repositories is being re-measured and should be treated as unverified until a fresh source-verified scan is published. The SSA-validated subset carries an explicit inter-procedural proof per finding and is held to a higher trust bar than DFA-only findings.",
+        a: `Two figures, kept separate on purpose. On the synthetic 13,000+ trap corpus (12,081 general-corpus traps across 22 languages plus 1,192 enterprise SSA traps; EC2 2026-04-06 benchmark v11) the scanner measures ${SHARED_TRUST_NUMBERS.precisionPercent} precision, 96.53% recall, and 94.4% false-positive suppression — this is a regression and precision-protection benchmark against purpose-built fixtures, not a production guarantee. On real open-source code, the last fully source-verified audit (R915, 256 repositories source-read) measured 70.94% precision / 84.34% recall; the current aggregate on real repositories is being re-measured and should be treated as unverified until a fresh source-verified scan is published. The SSA-validated subset carries an explicit inter-procedural proof per finding and is held to a higher trust bar than DFA-only findings.`,
       },
       {
         q: "Why is precision not 100%?",
@@ -75,7 +77,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         q: "How does MetricGuard differ from Semgrep, SonarQube, or a generic linter?",
-        a: "Semgrep alone matches syntax patterns but produces no proof of boundedness, leading to high false-positive rates. SonarQube is a generalist code-quality and security platform without dedicated cardinality analysis. Linters check style and surface-level correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is the first stage of a five-layer pipeline, and every candidate finding is verified by DFA or SSA before it reaches the report. On the synthetic trap corpus this multi-layer design measures 93.69% precision rather than the 30–40% typical of single-layer pattern matching.",
+        a: `Semgrep alone matches syntax patterns but produces no proof of boundedness, leading to high false-positive rates. SonarQube is a generalist code-quality and security platform without dedicated cardinality analysis. Linters check style and surface-level correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is the first stage of a five-layer pipeline, and every candidate finding is verified by DFA or SSA before it reaches the report. On the synthetic trap corpus this multi-layer design measures ${SHARED_TRUST_NUMBERS.precisionPercent} precision rather than the 30–40% typical of single-layer pattern matching.`,
       },
       {
         q: "Does the scanner support monorepos and changed-files-only mode?",

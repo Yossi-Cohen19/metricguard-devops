@@ -20,30 +20,29 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
+import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 
 export const metadata: Metadata = {
   title: "MetricGuard — Stop Denial of Wallet Before Production",
-  description:
-    "Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, 93.69% precision on the synthetic trap corpus. Enterprise-grade from $50/scan.",
+  description: `Shift-left FinOps scanner that detects metric cardinality explosions across 22 languages. 2,063 Semgrep rules, 22 DFA + 5 SSA engines, ${SHARED_TRUST_NUMBERS.precisionPercent} precision on the synthetic trap corpus. Enterprise-grade from $50/scan.`,
   openGraph: {
     title: "MetricGuard — Stop Denial of Wallet Before Production",
-    description:
-      "Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, 93.69% trap-corpus precision. Enterprise-grade from $50/scan.",
+    description: `Detect metric cardinality explosions before they reach production. 22 languages, 2,063 rules, ${SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. Enterprise-grade from $50/scan.`,
   },
 };
 
 const STATS_ROW1 = [
-  { value: "22", label: "Languages" },
-  { value: "2,063", label: "Semgrep Rules" },
-  { value: "12,000+", label: "Real Cardinality Traps" },
-  { value: "93.69%", label: "Trap-Corpus Precision" },
-  { value: "94.4%", label: "FP Suppression Rate" },
+  { value: SHARED_TRUST_NUMBERS.languages, label: "Languages" },
+  { value: SHARED_TRUST_NUMBERS.rulesCount, label: "Semgrep Rules" },
+  { value: SHARED_TRUST_NUMBERS.trapsCount, label: "Real Cardinality Traps" },
+  { value: SHARED_TRUST_NUMBERS.precisionPercent, label: "Trap-Corpus Precision" },
+  { value: SHARED_TRUST_NUMBERS.fpSuppressionPercent, label: "FP Suppression Rate" },
 ];
 
 const STATS_ROW2 = [
-  { value: "22", label: "DFA Engines" },
-  { value: "5", label: "SSA Deep Taint Analyzers" },
-  { value: "350+", label: "OSS Repos Scanned" },
+  { value: SHARED_TRUST_NUMBERS.dfaEngines, label: "DFA Engines" },
+  { value: SHARED_TRUST_NUMBERS.ssaEngines, label: "SSA Deep Taint Analyzers" },
+  { value: SHARED_TRUST_NUMBERS.ossRepos, label: "OSS Repos Scanned" },
 ];
 
 const STEPS = [
@@ -623,7 +622,7 @@ export default function LandingPage() {
 
           <ScrollReveal>
             <p className="mt-10 text-center text-xs text-muted-foreground">
-              Trap-corpus benchmark: 13,000+ synthetic traps &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; 93.69% trap-corpus precision &middot; 96.53% trap-corpus recall
+              Trap-corpus benchmark: 13,000+ synthetic traps &middot; 350+ OSS repos scanned &middot; 94.4% suppression &middot; {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision &middot; 96.53% trap-corpus recall
             </p>
           </ScrollReveal>
         </div>

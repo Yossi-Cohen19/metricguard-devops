@@ -25,7 +25,7 @@ describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
     expect(SHARED_TRUST_NUMBERS.rulesCount).toBe('2,063');
   });
 
-  it.todo('no marketing-page source file hard-codes the precision literal except trust-numbers.ts', () => {
+  it('no marketing-page source file hard-codes the precision literal except trust-numbers.ts', () => {
     const files = walk(SRC).filter((f) => !f.endsWith('trust-numbers.ts') && !f.includes('/tests/'));
     const offenders = files.filter((f) => /93\.69%/.test(readFileSync(f, 'utf8')));
     expect(offenders, `precision literal hardcoded outside trust-numbers.ts:\n${offenders.join('\n')}`).toEqual([]);
