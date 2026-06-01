@@ -1,0 +1,155 @@
+'use client';
+
+// Spec 2 §8.2(a) — DemoModePanel.
+// Live before/after preview powered by the SAME pure anonymizer the rest of
+// the dashboard + Canva exports use. Module-scope BEFORE/AFTER constants keep
+// the test assertions deterministic AND mean every page render exercises
+// anonymize() as a smoke test.
+//
+// NOTE: the canonical anonymizer is `createAnonymizer()` (factory) — its
+// scrub() takes an `AnonymizableFinding` shape (repo/file/line/identifier/
+// costPerMonth/ruleId), not the preview-fixture shape. We adapt the fixture
+// into that contract once, then map the result back onto a fixture-shaped
+// object for rendering.
+
+import { useState, useTransition } from 'react';
+import { LayoutGroup, m } from 'motion/react';
+import { Switch } from '@/components/ui/switch';
+import { toast } from 'sonner';
+import { PREVIEW_FIXTURE_FINDING, type PreviewFixtureFinding } from '@/lib/demo-mode/preview-fixture';
+import { createAnonymizer } from '@/lib/demo-mode/anonymize';
+import { DURATION, EASE } from '@/lib/motion';
+
+interface Props {
+  initialDemoMode: boolean;
+  isAdmin: boolean;
+}
+
+const BEFORE: PreviewFixtureFinding = PREVIEW_FIXTURE_FINDING;
+
+function buildAfter(before: PreviewFixtureFinding): PreviewFixtureFinding {
+  const anon = createAnonymizer();
+  const scrubbed = anon.scrub({
+    repo: before.repository,
+    file: before.file_path,
+    line: before.start_line,
+    identifier: before.owner,
+    costPerMonth: before.estimated_monthly_cost,
+    ruleId: before.rule_id,
+  });
+  const anonymizedLabel = anon.scrubIdentifier(before.label_name);
+  // Round cost to nearest $100 per spec ("Cost values rounded").
+  const roundedCost = Math.round(before.estimated_monthly_cost / 100) * 100;
+  return {
+    repository: scrubbed.repo,
+    label_name: anonymizedLabel,
+    estimated_monthly_cost: roundedCost,
+    owner: scrubbed.identifier,
+    severity: before.severity,
+    rule_id: scrubbed.ruleId,
+    file_path: scrubbed.file,
+    start_line: before.start_line,
+  };
+}
+
+const AFTER: PreviewFixtureFinding = buildAfter(BEFORE);
+
+export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
+  const [demoMode, setDemoMode] = useState(initialDemoMode);
+  const [isPending, startTransition] = useTransition();
+
+  function handleToggle(next: boolean) {
+    startTransition(async () => {
+      const prev = demoMode;
+      setDemoMode(next);
+      const res = await fetch('/api/proxy/org-metadata', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ demo_mode: next }),
+      });
+      if (!res.ok) {
+        setDemoMode(prev);
+        toast.error('Could not save Demo Mode — please retry.');
+      } else {
+        toast.success(next ? 'Demo Mode ON' : 'Demo Mode OFF');
+      }
+    });
+  }
+
+  return (
+    <section id="demo-mode" className="rounded-xl border border-border bg-background p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold">Demo Mode</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Anonymize repo names, owner handles, file paths, label names, and round $-values for
+            the entire dashboard AND every Canva export.
+          </p>
+        </div>
+        <Switch
+          checked={demoMode}
+          disabled={!isAdmin || isPending}
+          onCheckedChange={handleToggle}
+          aria-label="Demo Mode"
+        />
+      </div>
+
+      <LayoutGroup>
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <m.div
+            layout
+            transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+            data-testid="demo-preview-before"
+            className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
+          >
+            <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+              Authenticated view
+            </div>
+            <div>{BEFORE.repository}</div>
+            <div>label: {BEFORE.label_name}</div>
+            <div>${BEFORE.estimated_monthly_cost.toLocaleString()}/mo</div>
+            <div>owner: {BEFORE.owner}</div>
+          </m.div>
+          <m.div
+            layout
+            transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+            data-testid="demo-preview-after"
+            className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
+          >
+            <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+              Demo Mode view
+            </div>
+            <div>{AFTER.repository}</div>
+            <div>label: {AFTER.label_name}</div>
+            <div>${AFTER.estimated_monthly_cost.toLocaleString()}/mo</div>
+            <div>owner: {AFTER.owner}</div>
+          </m.div>
+        </div>
+      </LayoutGroup>
+
+      <div className="mt-6 grid grid-cols-1 gap-6 text-sm md:grid-cols-2">
+        <div>
+          <h3 className="font-semibold">What gets anonymized</h3>
+          <ul className="mt-2 list-disc pl-5 text-muted-foreground">
+            <li>Repository names</li>
+            <li>Owner emails / handles</li>
+            <li>File paths</li>
+            <li>Cost values (rounded to nearest $100)</li>
+            <li>Label names (hashed then numbered)</li>
+          </ul>
+        </div>
+        <div>
+          <h3 className="font-semibold">What does NOT change</h3>
+          <ul className="mt-2 list-disc pl-5 text-muted-foreground">
+            <li>Severity</li>
+            <li>Rule ID (e.g. MG-PY-DFA-004)</li>
+            <li>Fix recommendation text</li>
+          </ul>
+        </div>
+      </div>
+      <p className="mt-4 text-xs text-muted-foreground">
+        Honored across dashboard reads AND Canva exports.
+      </p>
+    </section>
+  );
+}
