@@ -45,7 +45,6 @@ export default async function FaqPage({ searchParams }: PageProps) {
     <>
       <script
         type="application/ld+json"
-        // eslint-disable-next-line react/no-danger -- structured-data emission only
         dangerouslySetInnerHTML={{ __html: JSON.stringify(buildFaqJsonLd()) }}
       />
       {/* Hero — Spec §6.3 — compact, type-led, NO mesh-gradient */}

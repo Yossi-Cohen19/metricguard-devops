@@ -32,7 +32,6 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
     if (initial?.repos !== undefined) setRepos(initial.repos);
     if (initial?.scansPerPR !== undefined) setScansPerPR(initial.scansPerPR);
     if (initial?.engineers !== undefined) setEngineers(initial.engineers);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.repos, initial?.scansPerPR, initial?.engineers]);
 
   const result = useMemo(() => computeMonthlyCost({
