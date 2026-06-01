@@ -87,5 +87,19 @@
     "limit": "5 KB",
     "gzip": true,
     "running": false
+  },
+  {
+    "name": "app: /docs (route JS, gzipped)",
+    "path": [".next/static/chunks/app/(public)/docs/page-*.js"],
+    "limit": "130 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
+    "name": "docs: search island + index (gzipped)",
+    "path": [".next/static/chunks/**/docs-search*.js", ".next/static/chunks/**/docs-search-index*.js"],
+    "limit": "12 KB",
+    "gzip": true,
+    "running": false
   }
 ]

@@ -5,6 +5,7 @@ import { Command } from 'cmdk';
 import Fuse from 'fuse.js';
 import { Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DOCS_SEARCH_INDEX, type DocsIndexEntry } from './docs-search-index';
 
 const POPULAR_QUERIES = [
@@ -33,6 +34,7 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
+        emitMarketingEvent('docs_search_cmdk_open', { trigger: 'shortcut' });
         onOpenChange(!open);
       }
     }
@@ -119,7 +121,10 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
               <Command.Item
                 key={item.id}
                 value={`${item.kind}:${item.label}`}
-                onSelect={() => onResultSelect(item)}
+                onSelect={() => {
+                  emitMarketingEvent('docs_search_query', { query: q, result_kind: item.kind, result_id: item.id });
+                  onResultSelect(item);
+                }}
                 role="option"
                 aria-label={item.label}
               >

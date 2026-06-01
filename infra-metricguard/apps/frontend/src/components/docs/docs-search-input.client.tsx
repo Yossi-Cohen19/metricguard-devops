@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
+import { emitMarketingEvent } from '@/lib/marketing/analytics';
 
 const PLACEHOLDERS = [
   'Search docs, flags, env vars… try "--diff"',
@@ -17,6 +18,11 @@ type DocsSearchInputProps = {
 export function DocsSearchInput({ onOpen }: DocsSearchInputProps) {
   const [phIdx, setPhIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  function onActivate() {
+    emitMarketingEvent('docs_search_cmdk_open', { trigger: 'hero' });
+    onOpen();
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -35,7 +41,7 @@ export function DocsSearchInput({ onOpen }: DocsSearchInputProps) {
       const tag = a?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || (a && a.isContentEditable)) return;
       e.preventDefault();
-      onOpen();
+      onActivate();
     }
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -53,8 +59,8 @@ export function DocsSearchInput({ onOpen }: DocsSearchInputProps) {
         role="searchbox"
         aria-label="Search docs"
         readOnly
-        onFocus={onOpen}
-        onClick={onOpen}
+        onFocus={onActivate}
+        onClick={onActivate}
         placeholder={PLACEHOLDERS[phIdx]}
         className="h-11 w-full rounded-lg border border-border/60 bg-background/60 pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground/80 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary motion-reduce:transition-none"
       />
