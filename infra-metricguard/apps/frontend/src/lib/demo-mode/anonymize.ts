@@ -100,3 +100,31 @@ export function createAnonymizer(): Anonymizer {
 
   return { scrub, scrubIdentifier, scrubRepo, scrubFile };
 }
+
+// --- YAML policy text anonymization (Spec 2 §6.2(d)) ---
+//
+// Pure function: same input always → same output. Idempotent: anonymize(anonymize(x)) === anonymize(x)
+// because the deterministic numbering scheme produces the same alias for the same handle every time.
+// Governance-legible: rule keys (fail_on, max_cost_per_pr_usd, scope), numeric thresholds, and YAML
+// structure are preserved verbatim — only identifying handles are replaced.
+
+const HANDLE_REGEX = /@[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9][A-Za-z0-9_-]*/g;
+const EMAIL_REGEX = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+
+export function anonymizeYamlPolicy(yaml: string): string {
+  // Pass 1: GitHub-style team handles (@org/team) → @org-A/team-N (deterministic by first-seen order).
+  const handleSeen: Map<string, string> = new Map();
+  let teamCounter = 0;
+  let out = yaml.replace(HANDLE_REGEX, (match) => {
+    if (handleSeen.has(match)) return handleSeen.get(match)!;
+    teamCounter += 1;
+    const alias = `@org-A/team-${teamCounter}`;
+    handleSeen.set(match, alias);
+    // Also pin the alias so anonymize(anonymize(x)) leaves it alone — alias matches HANDLE_REGEX itself.
+    handleSeen.set(alias, alias);
+    return alias;
+  });
+  // Pass 2: bare emails → redacted@example.com (skip already-redacted matches).
+  out = out.replace(EMAIL_REGEX, (match) => (match === 'redacted@example.com' ? match : 'redacted@example.com'));
+  return out;
+}
