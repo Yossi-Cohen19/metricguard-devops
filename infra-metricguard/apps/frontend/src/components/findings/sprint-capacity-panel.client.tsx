@@ -122,7 +122,10 @@ export function SprintCapacityPanel({
           className="relative h-3 w-full overflow-hidden rounded-full bg-secondary"
         >
           <div
-            className={cn("h-full transition-[width]", fillClass)}
+            className={cn(
+              "h-full transition-[width] duration-200 ease-out motion-reduce:transition-none motion-reduce:duration-[0.01ms]",
+              fillClass,
+            )}
             style={{ width: `${fillPct}%` }}
           />
         </div>
