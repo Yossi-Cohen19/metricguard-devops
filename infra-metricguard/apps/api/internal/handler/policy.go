@@ -3,9 +3,13 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/metricguard/api/internal/model"
 )
@@ -137,6 +141,31 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Persist the raw YAML body so the dashboard PolicySourcePanel can
+	// render it inline (Spec 2 §6.2(d), Plan Inc 4 Task 4.7). Content-
+	// addressed by policy_hash + scoped per-org so a starter policy that
+	// collides on hash across tenants stays isolated. ON CONFLICT bumps
+	// last_seen_at and leaves first_seen_at + body untouched (the hash
+	// already implies the body never changes).
+	//
+	// When the CLI does not send policy_body (today's default), this is a
+	// no-op and existing uploads remain byte-identical.
+	if req.PolicyBody != "" && req.PolicyHash != "" {
+		if _, err := h.db.Exec(ctx, `
+			INSERT INTO policy_bodies (policy_hash, org_id, body)
+			VALUES ($1, $2, $3)
+			ON CONFLICT (policy_hash, org_id)
+			DO UPDATE SET last_seen_at = NOW()`,
+			req.PolicyHash, orgID, req.PolicyBody,
+		); err != nil {
+			// Persistence of the YAML body is best-effort — the policy_results
+			// row already committed, and the dashboard falls back to a hash-
+			// only display when the body is absent. Log and continue.
+			h.log.Error("failed to store policy body", "error", err,
+				"policy_hash", req.PolicyHash, "org_id", orgID)
+		}
+	}
+
 	h.log.Info("policy result stored",
 		"id", id, "org_id", orgID, "report_id", req.ReportID,
 		"passed", req.Passed, "violations", len(req.Violations))
@@ -145,5 +174,52 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		"id":         id,
 		"passed":     req.Passed,
 		"violations": len(req.Violations),
+	})
+}
+
+// GetBody returns the raw YAML body for a previously uploaded policy
+// hash, scoped to the authenticated org. The dashboard PolicySourcePanel
+// (Spec 2 §6.2(d), Plan Inc 4 Task 4.7) calls this to render the active
+// policy inline.
+//
+// GET /api/v1/policies/bodies/{policy_hash}
+//
+// Returns 200 {policy_hash, body} on hit, 404 when this org has never
+// uploaded that hash (including the common case where the CLI never sent
+// policy_body — the PolicySourcePanel falls back to a hash-only display).
+func (h *PolicyHandler) GetBody(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+	policyHash := chi.URLParam(r, "policy_hash")
+	if policyHash == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "policy_hash required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	var body string
+	err := h.db.QueryRow(ctx,
+		`SELECT body FROM policy_bodies WHERE policy_hash = $1 AND org_id = $2`,
+		policyHash, orgID,
+	).Scan(&body)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "policy body not found for this org"})
+		return
+	}
+	if err != nil {
+		h.log.Error("failed to fetch policy body", "error", err,
+			"policy_hash", policyHash, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"policy_hash": policyHash,
+		"body":        body,
 	})
 }

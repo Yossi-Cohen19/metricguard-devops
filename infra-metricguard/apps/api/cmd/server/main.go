@@ -320,6 +320,9 @@ func main() {
 			// Policies
 			r.Get("/policies/results", policyH.Results)
 			r.Post("/policies/results", policyH.Upload)
+			// Plan 2 Pre-flight #5 — PolicySourcePanel reads the active
+			// policy YAML by hash (Spec 2 §6.2(d), Plan Inc 4 Task 4.7).
+			r.Get("/policies/bodies/{policy_hash}", policyH.GetBody)
 
 			// Integration config (admin toggles)
 			r.Get("/integrations", integrationsH.List)
