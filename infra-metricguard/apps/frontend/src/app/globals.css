@@ -255,3 +255,9 @@
     transition: none;
   }
 }
+
+/* FAQ persona-CTA hover glow — Spec §6.7 single permitted FAQ --mg-danger-glow location. */
+.faq-persona-glow-hover:hover { box-shadow: 0 0 0 2px var(--mg-danger-glow), 0 0 16px 2px var(--mg-danger-glow); }
+@media (prefers-reduced-motion: reduce) {
+  .faq-persona-glow-hover { transition: none; }
+}
