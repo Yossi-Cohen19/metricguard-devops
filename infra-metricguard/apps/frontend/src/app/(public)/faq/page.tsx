@@ -17,7 +17,7 @@ const TITLE_BY_AUDIENCE: Record<Audience, string> = {
 const DESCRIPTION =
   'Answers to the top questions developers and engineering leaders ask about MetricGuard’s cardinality scanner.';
 
-const SITE_ORIGIN = process.env.NEXT_PUBLIC_SITE_ORIGIN ?? 'https://metricguard.io';
+const SITE_ORIGIN = process.env.NEXT_PUBLIC_SITE_ORIGIN ?? 'https://dashboard.metricguard.io';
 
 type PageProps = {
   searchParams: Promise<FaqSearchParams>;

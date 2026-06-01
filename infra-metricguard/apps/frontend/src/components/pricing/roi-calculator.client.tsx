@@ -75,7 +75,7 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
       </h2>
       <p className="mt-3 max-w-2xl text-muted-foreground">
         Anchored against Datadog&apos;s published $0.05/custom metric/mo.
-        {' '}<a href="/docs#methodology" className="underline-offset-4 hover:underline">Methodology</a>.
+        {' '}<a href="/docs#precision" className="underline-offset-4 hover:underline">Methodology</a>.
       </p>
       <div className="mt-10 grid gap-8 lg:grid-cols-[1fr_1fr]">
         <div className="space-y-8">
@@ -120,7 +120,7 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
                   {crossed && (
                     <motion.a
                       key="switch-cta"
-                      href="#pricing-cards"
+                      href="#pricing-cards-heading"
                       initial={{ opacity: 0, y: 4 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0 }}

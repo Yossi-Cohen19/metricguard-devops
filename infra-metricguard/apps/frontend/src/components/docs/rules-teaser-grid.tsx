@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { DOCS_RULE_PREFIXES } from "@/app/(public)/docs/_data/rule-prefixes";
 
 /** Total width of the SVG severity bar in px. */
@@ -53,10 +52,9 @@ export function RulesTeaserGrid() {
       data-testid="rules-teaser-grid"
     >
       {DOCS_RULE_PREFIXES.map((rp) => (
-        <Link
+        <article
           key={rp.id}
-          href={rp.href}
-          className="group flex flex-col gap-3 rounded-xl border border-border/50 bg-card/30 p-5 transition-colors hover:border-primary/40 hover:bg-card/60"
+          className="flex flex-col gap-3 rounded-xl border border-border/50 bg-card/30 p-5"
           aria-label={`${rp.label} — ${rp.count} rules`}
         >
           {/* Language badge */}
@@ -66,7 +64,7 @@ export function RulesTeaserGrid() {
 
           {/* Label + count */}
           <div className="flex items-baseline justify-between gap-2">
-            <span className="text-sm font-semibold leading-tight text-foreground group-hover:text-primary transition-colors">
+            <span className="text-sm font-semibold leading-tight text-foreground">
               {rp.label}
             </span>
             <span
@@ -89,7 +87,7 @@ export function RulesTeaserGrid() {
               info → critical severity distribution
             </p>
           </div>
-        </Link>
+        </article>
       ))}
     </div>
   );

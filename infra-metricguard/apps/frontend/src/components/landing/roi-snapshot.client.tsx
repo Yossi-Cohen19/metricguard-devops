@@ -67,7 +67,7 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
         >
           {FORMATTER.format(savings)}
         </span>
-        <Link href="/docs#roi-methodology" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
+        <Link href="/docs#precision" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
           How is this calculated?
         </Link>
       </div>

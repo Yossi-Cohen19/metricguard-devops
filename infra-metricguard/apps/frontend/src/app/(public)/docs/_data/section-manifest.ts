@@ -12,6 +12,7 @@ export const DOCS_SECTION_MANIFEST: DocsSection[] = [
   { id: 'how-it-works',    label: 'How it works',                     group: 'Getting Started', blurb: 'Five-layer pipeline: Semgrep, DFA, SSA, infra scanners, reporters.' },
   { id: 'platforms',       label: 'Supported platforms',              group: 'Reference',       blurb: '22 languages and 36 observability platforms.' },
   { id: 'cli-reference',   label: 'CLI reference',                    group: 'Reference',       blurb: 'scan, rules, health, version subcommands.' },
+  { id: 'rules',           label: 'Rules by language',                group: 'Reference',       blurb: 'Per-language rule prefixes with severity distribution.' },
   { id: 'scan-flags',      label: 'scan flag reference',              group: 'Reference',       blurb: 'Every flag accepted by metricguard scan.' },
   { id: 'output-formats',  label: 'Output formats',                   group: 'Reference',       blurb: 'Table, JSON, SARIF, JUnit.' },
   { id: 'live-api',        label: 'Live API integration (Enterprise)', group: 'Integration',    blurb: 'Datadog, Prometheus, CloudWatch, GCP, Azure.' },

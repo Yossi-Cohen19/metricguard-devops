@@ -50,9 +50,12 @@ export function SiteFooter() {
           >
             Status
           </a>
-          <Link href="/legal/security" className="hover:text-foreground transition-colors">
+          <a
+            href="mailto:security@metricguard.io"
+            className="hover:text-foreground transition-colors"
+          >
             Security &amp; Privacy
-          </Link>
+          </a>
           <a href="mailto:sales@metricguard.io" className="hover:text-foreground transition-colors">
             Contact
           </a>
