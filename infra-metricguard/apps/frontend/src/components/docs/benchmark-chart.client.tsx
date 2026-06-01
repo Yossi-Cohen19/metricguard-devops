@@ -42,7 +42,7 @@ export function BenchmarkChart({ samples, caption }: Props) {
       className={cn(
         "rounded-2xl border border-border/50 bg-card/40 p-5",
         "motion-safe:transition-[box-shadow,transform] motion-safe:duration-300 motion-safe:ease-in-out",
-        entered && "motion-safe:shadow-[0_0_24px_-4px_var(--mg-danger-glow)] motion-safe:translate-y-0",
+        entered && "benchmark-chart-glow motion-safe:translate-y-0",
         !entered && "motion-safe:translate-y-2 motion-safe:opacity-90"
       )}
     >
