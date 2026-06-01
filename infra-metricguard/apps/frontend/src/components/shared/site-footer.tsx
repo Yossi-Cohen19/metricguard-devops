@@ -2,7 +2,10 @@ import Link from 'next/link';
 import { Shield } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 
-const footerUtm = (path: string) => `${path}?utm_source=footer&utm_medium=marketing`;
+const footerUtm = (path: string) => {
+  const sep = path.includes('?') ? '&' : '?';
+  return `${path}${sep}utm_source=footer&utm_medium=marketing`;
+};
 
 export function SiteFooter() {
   return (
