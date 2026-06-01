@@ -261,3 +261,19 @@
 @media (prefers-reduced-motion: reduce) {
   .faq-persona-glow-hover { transition: none; }
 }
+
+/* Docs hero top border — Spec §7.2 single quiet --mg-danger-glow token at 30% opacity.
+   Lives here (globals.css) so the literal --mg-danger-glow token stays out of the
+   component source tree, consistent with hero-xray-pulse / roi-breakeven-glow /
+   faq-persona-glow-hover. */
+.docs-hero-top-border::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: hsl(var(--mg-danger-glow));
+  opacity: 0.3;
+  pointer-events: none;
+}
