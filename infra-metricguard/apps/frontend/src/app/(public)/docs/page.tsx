@@ -17,8 +17,11 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FlagRow } from "@/components/docs/flag-row";
-import { TocSidebar, type TocEntry } from "@/components/docs/toc-sidebar";
+import type { TocEntry } from "@/components/docs/toc-sidebar";
+import { DocsShell } from "@/components/docs/docs-shell.client";
+import { DOCS_SECTION_MANIFEST } from "./_data/section-manifest";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
+import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
 
@@ -123,40 +126,13 @@ function SectionHeading({ id, kicker, title, children }: { id: string; kicker?: 
 
 export default function DocsPage() {
   return (
-    <>
-      <section className="relative overflow-hidden mesh-gradient border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 pb-12 pt-16 md:px-6 md:pb-16 md:pt-20">
-          <Badge variant="default" className="mb-4">
-            Documentation
-          </Badge>
-          <h1 className="text-4xl font-extrabold tracking-tight md:text-5xl">
-            MetricGuard Documentation
-          </h1>
-          <p className="mt-4 max-w-3xl text-lg text-muted-foreground">
-            A complete reference for installing, running, and integrating the MetricGuard
-            scanner. The CLI flag tables below are kept in sync with the same argparse definitions
-            that drive{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
-              metricguard --help
-            </code>
-            , so this page and the binary stay in lockstep across releases.
-          </p>
-          <div className="mt-6 flex flex-wrap gap-3">
-            <Button size="sm" asChild>
-              <a href="#quickstart">
-                Quickstart
-                <ArrowRight className="ml-1 h-3.5 w-3.5" />
-              </a>
-            </Button>
-            <Button size="sm" variant="outline" asChild>
-              <Link href="/faq">Read the FAQ</Link>
-            </Button>
-          </div>
-        </div>
-      </section>
-
-      <div className="mx-auto max-w-6xl px-4 py-12 md:px-6 md:py-16 lg:grid lg:grid-cols-[1fr_220px] lg:gap-10">
-        <article className="min-w-0 space-y-20">
+    <DocsShell
+      sections={DOCS_SECTION_MANIFEST}
+      toc={TOC}
+      version={`v${pkg.version}`}
+      lastUpdated={new Date().toISOString()}
+    >
+      <>
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
               Three commands take a repository from zero to a CI-enforced cardinality gate.
@@ -1101,10 +1077,7 @@ edition:
               </Link>
             </Button>
           </section>
-        </article>
-
-        <TocSidebar entries={TOC} />
-      </div>
-    </>
+      </>
+    </DocsShell>
   );
 }

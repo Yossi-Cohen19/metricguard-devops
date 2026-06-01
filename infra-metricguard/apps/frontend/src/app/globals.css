@@ -277,3 +277,15 @@
   opacity: 0.3;
   pointer-events: none;
 }
+
+/* DocsSearch result-jump flash (spec §7.3 — 480ms slow highlight). */
+.mg-docs-search-flash {
+  animation: mg-docs-search-flash 480ms ease-out;
+}
+@keyframes mg-docs-search-flash {
+  0%   { background-color: hsl(var(--primary) / 0.18); }
+  100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-docs-search-flash { animation: none; }
+}
