@@ -134,11 +134,11 @@ export function HeroXray() {
             {SEVERITY_STRIP.map((s) => (
               <li
                 key={s.key}
-                aria-label={`${s.key}: ${s.count}`}
-                title={s.key}
                 className="flex items-center gap-1.5 font-mono text-[10px]"
+                data-severity={s.key}
               >
-                <span className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} />
+                <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} />
+                <span className="uppercase tracking-wider text-muted-foreground">{s.key}</span>
                 <span className="tabular-nums text-foreground">{s.count}</span>
               </li>
             ))}

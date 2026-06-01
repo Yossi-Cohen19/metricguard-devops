@@ -41,7 +41,10 @@ describe('HeroXray', () => {
   it('renders the annotation card and severity strip', () => {
     render(<HeroXray />);
     expect(screen.getByLabelText(/Finding annotation/i)).toBeInTheDocument();
-    expect(screen.getByText(/CRITICAL/)).toBeInTheDocument();
+    // CRITICAL appears in both the annotation badge and the severity strip — verify both.
+    const criticals = screen.getAllByText(/CRITICAL/);
+    expect(criticals.length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByLabelText(/Severity distribution/i)).toBeInTheDocument();
   });
 
   it('renders the Try with your code CTA', () => {
