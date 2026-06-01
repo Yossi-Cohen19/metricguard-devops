@@ -220,3 +220,16 @@
 .mg-pulse-success { animation: mg-pulse-success-kf 1200ms ease-out; }
 .mg-pulse-neutral { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mg-pulse-danger, .mg-pulse-success { animation: none; } }
+
+@layer utilities {
+  @keyframes mg-confetti-fall {
+    from { transform: translate(0, 0) rotate(0); opacity: 1; }
+    to   { transform: translate(var(--mg-confetti-x), var(--mg-confetti-y)) rotate(720deg); opacity: 0; }
+  }
+  .mg-confetti-dot {
+    position: absolute; top: 0; left: 50%;
+    width: 6px; height: 6px; border-radius: 9999px;
+    background: hsl(var(--mg-confetti-hue, 180), 80%, 60%);
+    animation: mg-confetti-fall 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}

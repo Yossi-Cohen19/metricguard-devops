@@ -41,5 +41,12 @@
     "name": "og: hero route bundle (Playwright excluded — runs on Fly)",
     "path": ".next/server/app/api/og/hero/route.js",
     "limit": "500 KB"
+  },
+  {
+    "name": "route: /credits (first-load JS gz)",
+    "path": ".next/server/app/[(]dashboard[)]/credits/page.js",
+    "limit": "4 KB",
+    "gzip": true,
+    "running": false
   }
 ]
