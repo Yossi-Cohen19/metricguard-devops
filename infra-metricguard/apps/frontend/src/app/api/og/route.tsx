@@ -1,0 +1,142 @@
+import { ImageResponse } from '@vercel/og';
+import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
+
+export const runtime = 'edge';
+export const OG_ROUTE_PARAMS = ['landing', 'pricing', 'faq', 'docs'] as const;
+export type OgRoute = (typeof OG_ROUTE_PARAMS)[number];
+
+const BLACK = '#0a0e14';
+const FG = '#f4f4f5';
+const MUTED = '#9ca3af';
+const DANGER = '#ef4444';
+const INFO = '#60a5fa';
+
+function LandingCard() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>SHIFT-LEFT FINOPS FOR OBSERVABILITY</div>
+      <div style={{ fontSize: 72, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -1.5 }}>
+        Find the line of code that ships a&nbsp;
+        <span style={{ color: DANGER, textShadow: `0 0 32px ${DANGER}` }}>$47,000</span>
+        &nbsp;monitoring bill.
+      </div>
+      <div style={{ fontSize: 30, color: MUTED }}>
+        {SHARED_TRUST_NUMBERS.languages} languages · {SHARED_TRUST_NUMBERS.rulesCount} rules · {SHARED_TRUST_NUMBERS.precisionPercent} precision
+      </div>
+    </div>
+  );
+}
+
+function PricingCard() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>PRICING</div>
+      <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
+        <div style={{ fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>$50</div>
+        <div style={{ fontSize: 32, color: MUTED }}>per scan, PAYG</div>
+      </div>
+      <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
+        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3, textShadow: `0 0 24px ${DANGER}` }}>$999</div>
+        <div style={{ fontSize: 32, color: MUTED }}>per month, Enterprise unlimited</div>
+      </div>
+      <div style={{ fontSize: 30, color: MUTED, marginTop: 16 }}>$50 catches what $47,000 misses.</div>
+    </div>
+  );
+}
+
+function FaqCard() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
+      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>FAQ</div>
+      <div style={{ fontSize: 96, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -2 }}>
+        Two audiences.<br />One product.
+      </div>
+      <div style={{ display: 'flex', gap: 16, marginTop: 24 }}>
+        <div style={{ padding: '14px 32px', borderRadius: 12, background: DANGER, color: FG, fontSize: 32, fontWeight: 600 }}>I&rsquo;m a developer</div>
+        <div style={{ padding: '14px 32px', borderRadius: 12, border: `1px solid ${MUTED}`, color: MUTED, fontSize: 32 }}>I&rsquo;m a manager</div>
+      </div>
+    </div>
+  );
+}
+
+function DocsCard() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
+      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>DOCUMENTATION</div>
+      <div style={{ fontSize: 96, color: FG, fontWeight: 800, letterSpacing: -2 }}>Documentation</div>
+      <div style={{ fontSize: 32, color: MUTED }}>
+        CLI reference, scan flags, output formats, CI recipes.
+      </div>
+      <div
+        style={{
+          marginTop: 24,
+          display: 'flex',
+          alignItems: 'center',
+          padding: '24px 32px',
+          borderRadius: 16,
+          border: `1px solid ${MUTED}40`,
+          background: '#11151c',
+          fontSize: 36,
+          color: MUTED,
+        }}
+      >
+        Search docs, flags, env vars&hellip;
+        <div style={{ marginLeft: 'auto', padding: '6px 14px', borderRadius: 8, border: `1px solid ${MUTED}80`, fontSize: 24 }}>/</div>
+      </div>
+    </div>
+  );
+}
+
+function MarkBadge() {
+  return (
+    <div style={{ position: 'absolute', bottom: 48, right: 64, display: 'flex', alignItems: 'center', gap: 12, fontSize: 28, color: FG }}>
+      <div style={{ width: 28, height: 28, borderRadius: 6, background: DANGER }} />
+      <div style={{ fontWeight: 700 }}>MetricGuard</div>
+    </div>
+  );
+}
+
+export async function GET(req: Request): Promise<Response> {
+  const url = new URL(req.url);
+  const raw = (url.searchParams.get('route') ?? 'landing') as OgRoute;
+  if (!(OG_ROUTE_PARAMS as readonly string[]).includes(raw)) {
+    return new Response(`Unknown route: ${raw}`, { status: 400 });
+  }
+
+  const body =
+    raw === 'landing' ? <LandingCard /> :
+    raw === 'pricing' ? <PricingCard /> :
+    raw === 'faq'     ? <FaqCard /> :
+                        <DocsCard />;
+
+  const image = new ImageResponse(
+    (
+      <div
+        style={{
+          width: 1200,
+          height: 630,
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'center',
+          padding: '72px 80px',
+          position: 'relative',
+          background: BLACK,
+          color: FG,
+          fontFamily: 'system-ui, -apple-system, Segoe UI, sans-serif',
+        }}
+      >
+        {body}
+        <MarkBadge />
+      </div>
+    ),
+    { width: 1200, height: 630 },
+  );
+
+  return new Response(image.body, {
+    status: 200,
+    headers: {
+      'content-type': 'image/png',
+      'cache-control': 'public, s-maxage=31536000, immutable',
+    },
+  });
+}
