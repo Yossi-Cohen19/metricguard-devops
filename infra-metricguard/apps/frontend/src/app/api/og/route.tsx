@@ -12,15 +12,19 @@ const DANGER = '#ef4444';
 const INFO = '#60a5fa';
 
 function LandingCard() {
+  // Satori (the JSX-to-SVG renderer behind @vercel/og) does not reliably
+  // handle text mixed with inline <span> children in a non-flex container —
+  // the layout pass throws and the Edge function returns nothing. Restructure
+  // the title as stacked flex rows so each text run is its own block.
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>SHIFT-LEFT FINOPS FOR OBSERVABILITY</div>
-      <div style={{ fontSize: 72, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -1.5 }}>
-        Find the line of code that ships a&nbsp;
-        <span style={{ color: DANGER }}>$47,000</span>
-        &nbsp;monitoring bill.
+      <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>SHIFT-LEFT FINOPS FOR OBSERVABILITY</div>
+      <div style={{ display: 'flex', flexDirection: 'column', fontSize: 72, color: FG, fontWeight: 800, letterSpacing: -1.5 }}>
+        <div style={{ display: 'flex' }}>Find the line of code</div>
+        <div style={{ display: 'flex' }}>that ships a&nbsp;<span style={{ color: DANGER }}>$47,000</span></div>
+        <div style={{ display: 'flex' }}>monitoring bill.</div>
       </div>
-      <div style={{ fontSize: 30, color: MUTED }}>
+      <div style={{ display: 'flex', fontSize: 30, color: MUTED }}>
         {SHARED_TRUST_NUMBERS.languages} languages · {SHARED_TRUST_NUMBERS.rulesCount} rules · {SHARED_TRUST_NUMBERS.precisionPercent} precision
       </div>
     </div>
@@ -28,18 +32,21 @@ function LandingCard() {
 }
 
 function PricingCard() {
+  // alignItems: 'baseline' is not supported by Satori's flex implementation —
+  // swap to 'flex-end' which is visually equivalent for large-font + small-
+  // font pairings at the resolutions used for OG cards.
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>PRICING</div>
-      <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
-        <div style={{ fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>${CREDIT_BASE_PRICE}</div>
-        <div style={{ fontSize: 32, color: MUTED }}>per scan, PAYG</div>
+      <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>PRICING</div>
+      <div style={{ display: 'flex', gap: 64, alignItems: 'flex-end' }}>
+        <div style={{ display: 'flex', fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>${CREDIT_BASE_PRICE}</div>
+        <div style={{ display: 'flex', fontSize: 32, color: MUTED, paddingBottom: 18 }}>per scan, PAYG</div>
       </div>
-      <div style={{ display: 'flex', gap: 64, alignItems: 'baseline' }}>
-        <div style={{ fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3 }}>${ENTERPRISE_MONTHLY_USD}</div>
-        <div style={{ fontSize: 32, color: MUTED }}>per month, Enterprise unlimited</div>
+      <div style={{ display: 'flex', gap: 64, alignItems: 'flex-end' }}>
+        <div style={{ display: 'flex', fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3 }}>${ENTERPRISE_MONTHLY_USD}</div>
+        <div style={{ display: 'flex', fontSize: 32, color: MUTED, paddingBottom: 18 }}>per month, Enterprise unlimited</div>
       </div>
-      <div style={{ fontSize: 30, color: MUTED, marginTop: 16 }}>${CREDIT_BASE_PRICE} catches what $47,000 misses.</div>
+      <div style={{ display: 'flex', fontSize: 30, color: MUTED, marginTop: 16 }}>${CREDIT_BASE_PRICE} catches what $47,000 misses.</div>
     </div>
   );
 }
