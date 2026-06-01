@@ -53,7 +53,7 @@ export function HeroXrayAnnotation({ sample }: { sample: XraySample }) {
         aria-expanded={whyOpen}
       >
         <span>Why is this risky?</span>
-        <ChevronRight className={`h-3 w-3 transition-transform ${whyOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${whyOpen ? 'rotate-90' : ''}`} />
       </button>
       {whyOpen && (
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">{sample.whyRisky}</p>
