@@ -38,6 +38,7 @@ import { fixRoi } from "@/lib/findings/fix-roi";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
 import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
+import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
 
 const columnHelper = createColumnHelper<FindingSummary>();
@@ -133,6 +134,24 @@ export function EnhancedFindingsTable({ data }: Props) {
     });
   }
 
+  // Spec 2 §4.2(d): bulk-action bar onCommit contract — adapts the (ids, status)
+  // shape to the existing bulkUpdateFindingsAction (already returns the
+  // {success, updated, error} envelope). 4 s undo lives inside the bar.
+  const handleBulkCommit = useCallback(
+    async (ids: string[], status: BulkStatus) => {
+      const result = await bulkUpdateFindingsAction(ids, status);
+      if (result.success) {
+        toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
+        setSelectedIds(new Set());
+        router.refresh();
+      } else {
+        toast.error(`Failed to ${status} findings`, { description: result.error });
+      }
+    },
+    [router],
+  );
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+
   const filteredData = useMemo(() => {
     // Spec §4.2(c): cmdk palette drives filters across 7 axes (severity legacy URL
     // tolerated by parseFilters). showSuppressed remains a separate hide/show toggle.
@@ -142,6 +161,13 @@ export function EnhancedFindingsTable({ data }: Props) {
     }
     return result;
   }, [data, filters, showSuppressed]);
+
+  // Spec 2 §4.2(d): the bulk bar reads the intent-preview totals (savings + minutes)
+  // off the selected rows, so we hand it the FindingSummary shape, not just ids.
+  const selectedRows = useMemo(
+    () => filteredData.filter((f) => selectedIds.has(f.id)),
+    [filteredData, selectedIds],
+  );
 
   const columns = useMemo(() => [
     columnHelper.display({
@@ -476,6 +502,12 @@ export function EnhancedFindingsTable({ data }: Props) {
           </Button>
         </div>
       </div>
+
+      <FindingsBulkActionBar
+        selected={selectedRows}
+        onCommit={handleBulkCommit}
+        onClear={clearSelection}
+      />
     </div>
   );
 }
