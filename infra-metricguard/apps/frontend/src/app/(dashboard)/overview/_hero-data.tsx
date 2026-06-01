@@ -59,23 +59,32 @@ function anonymizeHero(f: HeroFinding, anon: Anonymizer): HeroFinding {
 }
 
 export async function HeroData() {
-  const licenseKey = await getOrgLicenseKey();
-  if (!licenseKey) return <Hero variant="no-scans" />;
-  const findings = (await fetchFindingsList(licenseKey, { status: "open" })) as HeroSourceFinding[];
-  if (!findings || findings.length === 0)
-    return <Hero variant="all-clean" savedThisQuarter={0} lastScanRelative="never" />;
+  // Awaited inside <Suspense> in overview/page.tsx; any throw escaping this
+  // function lands in (dashboard)/error.tsx and replaces the entire
+  // overview route with "Page failed to load". Degrade to <Hero
+  // variant="no-scans" /> on any backend failure (API 5xx, auth glitch,
+  // license-key fetch transient).
+  try {
+    const licenseKey = await getOrgLicenseKey();
+    if (!licenseKey) return <Hero variant="no-scans" />;
+    const findings = (await fetchFindingsList(licenseKey, { status: "open" })) as HeroSourceFinding[];
+    if (!findings || findings.length === 0)
+      return <Hero variant="all-clean" savedThisQuarter={0} lastScanRelative="never" />;
 
-  const demoMode = await readDemoModeCookie();
-  const anon = demoMode ? createAnonymizer() : null;
-  const top10 = findings.slice(0, 10).map((f) => {
-    const h = toHero(f);
-    return anon ? anonymizeHero(h, anon) : h;
-  });
-  return (
-    <HeroRotate intervalMs={10_000}>
-      {top10.map((f) => (
-        <Hero key={f.id} variant="happy" finding={f} totalFindings={findings.length} demoMode={demoMode} />
-      ))}
-    </HeroRotate>
-  );
+    const demoMode = await readDemoModeCookie();
+    const anon = demoMode ? createAnonymizer() : null;
+    const top10 = findings.slice(0, 10).map((f) => {
+      const h = toHero(f);
+      return anon ? anonymizeHero(h, anon) : h;
+    });
+    return (
+      <HeroRotate intervalMs={10_000}>
+        {top10.map((f) => (
+          <Hero key={f.id} variant="happy" finding={f} totalFindings={findings.length} demoMode={demoMode} />
+        ))}
+      </HeroRotate>
+    );
+  } catch {
+    return <Hero variant="no-scans" />;
+  }
 }

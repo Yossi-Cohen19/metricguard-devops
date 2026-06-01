@@ -15,14 +15,18 @@ import { unstable_cache, revalidateTag } from "next/cache";
 export const LICENSE_KEY_CACHE_TAG = (orgId: string) => `license-key:${orgId}`;
 
 const fetchLicenseKeyFromClerk = async (orgId: string): Promise<string | null> => {
-  const clerkApiKey = process.env.CLERK_SECRET_KEY;
-  const res = await fetch(`https://api.clerk.com/v1/organizations/${orgId}`, {
-    headers: { Authorization: `Bearer ${clerkApiKey}` },
-    cache: "no-store",
-  });
-  if (!res.ok) throw new Error("Failed to fetch organization");
-  const org = await res.json();
-  return org.public_metadata?.metricguard_license_key || null;
+  try {
+    const clerkApiKey = process.env.CLERK_SECRET_KEY;
+    const res = await fetch(`https://api.clerk.com/v1/organizations/${orgId}`, {
+      headers: { Authorization: `Bearer ${clerkApiKey}` },
+      cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const org = await res.json();
+    return org.public_metadata?.metricguard_license_key || null;
+  } catch {
+    return null;
+  }
 };
 
 /**
@@ -31,10 +35,15 @@ const fetchLicenseKeyFromClerk = async (orgId: string): Promise<string | null> =
  * publicMetadata. Cached for 60 s per orgId via Next.js unstable_cache;
  * the regenerate flow calls invalidateOrgLicenseKey(orgId) to force the
  * next read to bypass the cache.
+ *
+ * Returns null (never throws) so RSC callers can branch on the no-key
+ * case without try/catch — the declared `Promise<string | null>` return
+ * type is the contract. Throwing here previously bubbled to
+ * (dashboard)/error.tsx for users without an org context.
  */
 export async function getOrgLicenseKey(): Promise<string | null> {
   const { orgId } = await auth();
-  if (!orgId) throw new Error("No organization context");
+  if (!orgId) return null;
 
   const cached = unstable_cache(
     async () => fetchLicenseKeyFromClerk(orgId),
