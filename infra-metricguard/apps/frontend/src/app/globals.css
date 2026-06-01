@@ -243,3 +243,15 @@
 @media (prefers-reduced-motion: reduce) {
   .hero-xray-pulse { animation: none; box-shadow: 0 0 6px 1px hsl(var(--mg-danger-glow)); }
 }
+
+/* Pricing ROI calculator break-even glow — Spec §5.3 cinematic-D moment for /pricing. */
+/* Consumes --mg-danger-glow here (globals.css) so the token stays out of       */
+/* components/pricing/ source files, per the Spec §10 Risk 8 hard rule.         */
+.roi-breakeven-glow {
+  box-shadow: 0 0 0 2px hsl(var(--mg-danger-glow)), 0 0 24px 4px color-mix(in oklab, hsl(var(--mg-danger-glow)) 60%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .roi-breakeven-glow {
+    transition: none;
+  }
+}

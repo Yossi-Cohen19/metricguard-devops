@@ -1,0 +1,146 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
+import { Slider } from '@/components/ui/slider';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { computeMonthlyCost, type RoiInputs } from '@/lib/pricing/roi';
+import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { cn } from '@/lib/utils';
+import { DURATION, EASE } from '@/lib/motion';
+import { emitMarketingEvent } from '@/lib/marketing/analytics';
+
+const USD = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+
+export interface RoiCalculatorProps {
+  initial?: Partial<RoiInputs>;
+}
+
+export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
+  const [repos, setRepos] = useState(initial?.repos ?? 0);
+  const [scansPerPR, setScansPerPR] = useState(initial?.scansPerPR ?? 0);
+  const [engineers, setEngineers] = useState(initial?.engineers ?? 0);
+  const reduced = useReducedMotion();
+
+  // Sync initial prop changes into state (supports rerender-driven test scenarios).
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
+    if (initial?.repos !== undefined) setRepos(initial.repos);
+    if (initial?.scansPerPR !== undefined) setScansPerPR(initial.scansPerPR);
+    if (initial?.engineers !== undefined) setEngineers(initial.engineers);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initial?.repos, initial?.scansPerPR, initial?.engineers]);
+
+  const result = useMemo(() => computeMonthlyCost({
+    repos: Math.max(1, repos),
+    scansPerPR: Math.max(1, scansPerPR),
+    engineers: Math.max(1, engineers),
+  }), [repos, scansPerPR, engineers]);
+
+  // Derive crossed using raw (unclamped) values so that state=0 → payg=0 → not crossed.
+  const WORKING_DAYS = 22;
+  const rawPayg = repos * scansPerPR * WORKING_DAYS * CREDIT_BASE_PRICE;
+  const crossed = rawPayg > ENTERPRISE_MONTHLY_USD;
+
+  // Fire analytics event exactly once per component instance when transitioning into crossed.
+  const prevCrossedRef = useRef(crossed);
+  const firedRef = useRef(false);
+  useEffect(() => {
+    const wasNotCrossed = !prevCrossedRef.current;
+    prevCrossedRef.current = crossed;
+    if (crossed && wasNotCrossed && !firedRef.current) {
+      firedRef.current = true;
+      emitMarketingEvent('pricing_roi_breakeven_reached', {});
+    }
+  }, [crossed]);
+
+  const onSliderChange = (key: 'repos' | 'scansPerPR' | 'engineers', value: number) => {
+    if (key === 'repos') setRepos(value);
+    if (key === 'scansPerPR') setScansPerPR(value);
+    if (key === 'engineers') setEngineers(value);
+    emitMarketingEvent('roi_snapshot_input_change', { input: key, value, surface: 'pricing' });
+  };
+
+  const displayRepos = repos > 0 ? repos : (initial?.repos ?? 5);
+  const displayScans = scansPerPR > 0 ? scansPerPR : (initial?.scansPerPR ?? 3);
+  const displayEngineers = engineers > 0 ? engineers : (initial?.engineers ?? 10);
+
+  return (
+    <section id="roi-calculator" aria-labelledby="roi-calc-heading" className="mx-auto w-full max-w-6xl px-4 py-20">
+      <h2 id="roi-calc-heading" className="text-balance text-3xl font-bold tracking-tight md:text-4xl">
+        Drag your numbers. Watch break-even arrive.
+      </h2>
+      <p className="mt-3 max-w-2xl text-muted-foreground">
+        Anchored against Datadog&apos;s published $0.05/custom metric/mo.
+        {' '}<a href="/docs#methodology" className="underline-offset-4 hover:underline">Methodology</a>.
+      </p>
+      <div className="mt-10 grid gap-8 lg:grid-cols-[1fr_1fr]">
+        <div className="space-y-8">
+          {([
+            { key: 'repos', label: 'Repos', min: 1, max: 500, value: displayRepos },
+            { key: 'scansPerPR', label: 'Scans per PR', min: 1, max: 20, value: displayScans },
+            { key: 'engineers', label: 'Engineers', min: 1, max: 200, value: displayEngineers },
+          ] as const).map((s) => (
+            <div key={s.key}>
+              <div className="mb-2 flex items-baseline justify-between">
+                <label htmlFor={`roi-${s.key}`} className="text-sm font-medium">{s.label}</label>
+                <span className="font-mono tabular-nums text-lg">{s.value}</span>
+              </div>
+              <Slider
+                id={`roi-${s.key}`}
+                aria-label={s.label}
+                min={s.min}
+                max={s.max}
+                step={1}
+                value={[s.value]}
+                onValueChange={([v]) => onSliderChange(s.key, v)}
+              />
+            </div>
+          ))}
+        </div>
+        <div className="grid gap-4">
+          <Card>
+            <CardHeader><CardTitle>PAYG monthly</CardTitle></CardHeader>
+            <CardContent className="font-mono tabular-nums text-4xl">{USD(result.payg)}</CardContent>
+          </Card>
+          <motion.div
+            data-testid="roi-enterprise-card"
+            layout
+            transition={{ duration: reduced ? 0.00001 : DURATION.slow, ease: EASE.outQuart }}
+            className={cn('rounded-xl border bg-card transition-shadow', crossed && 'roi-breakeven-glow')}
+          >
+            <Card className="border-0 bg-transparent shadow-none">
+              <CardHeader><CardTitle>Enterprise monthly</CardTitle></CardHeader>
+              <CardContent>
+                <div className="font-mono tabular-nums text-4xl">{USD(result.enterprise)}</div>
+                <AnimatePresence>
+                  {crossed && (
+                    <motion.a
+                      key="switch-cta"
+                      href="#pricing-cards"
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0 }}
+                      transition={{ duration: reduced ? 0.00001 : DURATION.base, ease: EASE.outQuart }}
+                      className="mt-3 inline-block text-sm font-medium text-primary underline-offset-4 hover:underline"
+                    >
+                      Switch to Enterprise →
+                    </motion.a>
+                  )}
+                </AnimatePresence>
+              </CardContent>
+            </Card>
+          </motion.div>
+          <p className="text-sm text-muted-foreground">
+            Pays for itself after <strong>{result.vsIncident.paybackScans}</strong> scans vs a single {USD(47_000)} incident.
+            <span className="ml-1 text-xs">(Base ${CREDIT_BASE_PRICE}/scan, Enterprise ${ENTERPRISE_MONTHLY_USD}/mo.)</span>
+          </p>
+        </div>
+      </div>
+    </section>
+  );
+}
