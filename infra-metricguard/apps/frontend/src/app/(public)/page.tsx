@@ -20,25 +20,15 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
+import { HeroXray } from "@/components/landing/hero-xray.client";
+import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
+import { ProofStrip } from "@/components/landing/proof-strip";
 import { CREDIT_BASE_PRICE, CREDIT_BUNDLES, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 import { JsonLd, softwareApplicationLd, breadcrumbListLd } from "@/components/shared/json-ld";
 
 export const metadata: Metadata = buildMarketingMetadata('landing');
 
-const STATS_ROW1 = [
-  { value: SHARED_TRUST_NUMBERS.languages, label: "Languages" },
-  { value: SHARED_TRUST_NUMBERS.rulesCount, label: "Semgrep Rules" },
-  { value: SHARED_TRUST_NUMBERS.trapsCount, label: "Real Cardinality Traps" },
-  { value: SHARED_TRUST_NUMBERS.precisionPercent, label: "Trap-Corpus Precision" },
-  { value: SHARED_TRUST_NUMBERS.fpSuppressionPercent, label: "FP Suppression Rate" },
-];
-
-const STATS_ROW2 = [
-  { value: SHARED_TRUST_NUMBERS.dfaEngines, label: "DFA Engines" },
-  { value: SHARED_TRUST_NUMBERS.ssaEngines, label: "SSA Deep Taint Analyzers" },
-  { value: SHARED_TRUST_NUMBERS.ossRepos, label: "OSS Repos Scanned" },
-];
 
 const STEPS = [
   {
@@ -181,74 +171,52 @@ export default function LandingPage() {
     <>
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
-      <section className="relative overflow-hidden mesh-gradient">
-        <div className="mx-auto max-w-6xl px-4 pb-16 pt-20 text-center md:px-6 md:pb-24 md:pt-28 lg:pt-32">
-          <Badge variant="success" className="mb-6 px-3 py-1">
-            Now scanning 22 languages
-          </Badge>
+      <section className="relative overflow-hidden bg-[var(--mg-bg)]">
+        <div className="mx-auto grid max-w-7xl gap-10 px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-24 lg:grid-cols-12 lg:gap-8 lg:pt-28">
+          {/* Left column — 5/12 */}
+          <div className="flex flex-col justify-center lg:col-span-5">
+            <Badge variant="outline" className="mb-5 w-fit border-[var(--mg-info)]/40 bg-[var(--mg-info)]/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-[var(--mg-info)]">
+              Shift-Left FinOps for Observability
+            </Badge>
 
-          <h1 className="mx-auto max-w-4xl text-4xl font-extrabold tracking-tight md:text-5xl lg:text-6xl">
-            Stop Metric Cardinality Explosions{" "}
-            <span className="bg-gradient-to-r from-primary to-blue-300 bg-clip-text text-transparent">
-              Before Production
-            </span>
-          </h1>
+            <h1 className="text-balance font-extrabold leading-[1.05] tracking-tight" style={{ fontSize: 'clamp(40px, 5vw, 64px)' }}>
+              Find the line of code that ships a <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
+            </h1>
 
-          <p className="mx-auto mt-6 max-w-2xl text-lg text-muted-foreground md:text-xl">
-            MetricGuard catches Denial-of-Wallet issues{" "}
-            <span className="font-semibold text-foreground">locally in your CLI</span>, and acts as a{" "}
-            <span className="font-semibold text-foreground">bulletproof gate in your CI pipeline</span> &mdash;
-            across Prometheus, Datadog, OTel, CloudWatch, and 30+ more platforms.
-          </p>
-          <p className="mx-auto mt-4 max-w-2xl text-base text-muted-foreground/80 md:text-lg">
-            The only FinOps static scanner that traces unbounded runtime values from source to sink.
-          </p>
+            <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
+              MetricGuard traces unbounded runtime values from source to metric sink across 22 languages — before they reach Datadog, Prometheus, CloudWatch or OTel. {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. {SHARED_TRUST_NUMBERS.fpSuppressionPercent} false-positive suppression.
+            </p>
 
-          <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
-            <Button size="lg" asChild>
-              <Link href="/sign-up">
-                Get Started
-                <ArrowRight className="ml-1 h-4 w-4" />
-              </Link>
-            </Button>
-            <Button variant="outline" size="lg" asChild>
-              <a
-                href="https://github.com/Yossi-Cohen19/MetricGuard"
-                target="_blank"
-                rel="noopener noreferrer"
-              >
-                View on GitHub
-              </a>
-            </Button>
+            <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+              <Button size="lg" className="bg-[var(--mg-danger)] text-white hover:bg-[var(--mg-danger)]/90" asChild>
+                <Link href="/sign-up">
+                  Get Started — $50/scan
+                  <ArrowRight aria-hidden="true" className="ml-1 h-4 w-4" />
+                </Link>
+              </Button>
+              <Button variant="outline" size="lg" asChild>
+                <a href="mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20inquiry&body=Source%3A%20landing-hero">
+                  Talk to Sales
+                </a>
+              </Button>
+            </div>
+
+            <p className="mt-4 font-mono text-xs text-muted-foreground">
+              <code className="rounded bg-card/60 px-2 py-1">pip install metricguard</code>
+            </p>
+
+            <p className="mt-3 text-xs text-muted-foreground">
+              No credit card. Credits never expire. SOC 2 attestation artifact included.
+            </p>
           </div>
 
-          <div className="mt-12">
-            <p className="mb-4 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
-              Detects cardinality risks across
-            </p>
-            <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-center gap-2">
-              {PLATFORMS.map((p) => (
-                <span
-                  key={p}
-                  className="rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
-                >
-                  {p}
-                  {LIVE_INTEGRATED.has(p) && (
-                    <span className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-400">
-                      Live API
-                    </span>
-                  )}
-                </span>
-              ))}
-            </div>
-            <p className="mx-auto mt-6 max-w-2xl text-xs text-muted-foreground/70">
-              <span className="inline-block rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-400 mr-1.5">
-                Live API
-              </span>
-              On Enterprise: pull live cardinality and pricing from Datadog, Prometheus, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. The remaining {PLATFORMS.length - LIVE_INTEGRATED.size} platforms ship as static SDK-call detection.
-            </p>
+          {/* Right column — 7/12 */}
+          <div className="lg:col-span-7">
+            <HeroXray />
           </div>
         </div>
+
+        <ProofStrip />
       </section>
 
       <section className="border-b border-border">
@@ -360,57 +328,6 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 py-16 md:px-6">
-          <ScrollReveal>
-            <div className="glass rounded-2xl p-6 md:p-8">
-              <div className="grid grid-cols-2 gap-6 md:grid-cols-5">
-                {STATS_ROW1.map((stat) => (
-                  <div key={stat.label} className="text-center">
-                    <p className="text-3xl font-bold text-primary md:text-4xl">
-                      {stat.value}
-                    </p>
-                    <p className="mt-1 text-sm text-muted-foreground">{stat.label}</p>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-6 border-t border-border/30 pt-6">
-                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
-                  Deep Scan Analysis
-                </p>
-                <div className="grid grid-cols-3 gap-6">
-                  {STATS_ROW2.map((stat) => (
-                    <div key={stat.label} className="text-center">
-                      <p className="text-2xl font-bold text-primary md:text-3xl">
-                        {stat.value}
-                      </p>
-                      <p className="mt-1 text-sm text-muted-foreground">{stat.label}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="mt-6 border-t border-border/30 pt-6">
-                <p className="mb-4 text-center text-xs font-medium uppercase tracking-wider text-muted-foreground/60">
-                  Detection Coverage
-                </p>
-                <div className="text-center">
-                  <p className="text-2xl font-bold text-primary md:text-3xl">
-                    {PLATFORMS.length}
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Observability platforms supported
-                  </p>
-                </div>
-              </div>
-            </div>
-            <p className="mx-auto mt-6 max-w-3xl text-center text-sm text-muted-foreground md:text-base">
-              Validated against <span className="font-medium text-foreground">13,000+ real-world cardinality traps</span>.
-              Proven in production with <span className="font-medium text-foreground">350+ OSS repos scanned</span>.
-            </p>
-          </ScrollReveal>
-        </div>
-      </section>
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-4xl px-4 py-20 md:px-6 md:py-28">
