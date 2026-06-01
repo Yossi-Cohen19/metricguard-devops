@@ -28,6 +28,7 @@ import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client"
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
+import { DocsCopyAnalytics } from "@/components/docs/docs-copy-analytics.client";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -141,6 +142,7 @@ export default function DocsPage() {
       lastUpdated={new Date().toISOString()}
     >
       <>
+          <DocsCopyAnalytics />
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
               Three commands take a repository from zero to a CI-enforced cardinality gate.
