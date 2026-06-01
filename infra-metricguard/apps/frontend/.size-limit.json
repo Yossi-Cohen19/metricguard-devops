@@ -80,5 +80,12 @@
     "limit": "35 KB",
     "gzip": true,
     "running": false
+  },
+  {
+    "name": "/faq route client JS",
+    "path": [".next/static/chunks/app/(public)/faq/**/*.js"],
+    "limit": "5 KB",
+    "gzip": true,
+    "running": false
   }
 ]
