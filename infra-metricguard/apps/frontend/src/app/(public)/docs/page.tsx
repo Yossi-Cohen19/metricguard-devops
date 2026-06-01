@@ -25,6 +25,8 @@ import { LIVE_API_VENDORS } from "./_data/live-api-vendors";
 import { OUTPUT_FORMATS } from "./_data/output-formats";
 import { CI_RECIPES } from "./_data/ci-recipes";
 import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client";
+import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
+import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -861,110 +863,7 @@ edition:
               Common pitfalls and how to recover.
             </SectionHeading>
 
-            <ul className="space-y-4 text-sm text-muted-foreground">
-              <li>
-                <p className="font-medium text-foreground">
-                  &ldquo;tree-sitter&rdquo; wheel fails to install on ARM64 Linux
-                </p>
-                <p className="mt-1">
-                  Older base images may lack a prebuilt wheel. Use{" "}
-                  <code className="font-mono text-xs">python:3.12-slim-bookworm</code> or newer,
-                  or fall back to Semgrep-only mode by setting{" "}
-                  <code className="font-mono text-xs">MG_NO_DEEP_SCAN=1</code>.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">Semgrep version conflicts on EC2 ARM64</p>
-                <p className="mt-1">
-                  Pin <code className="font-mono text-xs">semgrep&lt;1.158.0</code> while the
-                  upstream wheel is fixed. The CLI logs the active Semgrep version on{" "}
-                  <code className="font-mono text-xs">--verbose</code>.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">Go SSA times out on a monorepo</p>
-                <p className="mt-1">
-                  Increase the per-module budget with{" "}
-                  <code className="font-mono text-xs">--ssa-timeout 18000</code> (18,000s) or set{" "}
-                  <code className="font-mono text-xs">MG_NO_DEEP_SCAN=1</code> for an emergency
-                  pass while you triage.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">
-                  Java SSA can&apos;t resolve a third-party class
-                </p>
-                <p className="mt-1">
-                  Append your Maven/Gradle classpath via{" "}
-                  <code className="font-mono text-xs">MG_JAVA_CLASSPATH</code> so the analyzer can
-                  see external bytecode.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">CI exits 0 even though I see findings</p>
-                <p className="mt-1">
-                  By default, scans don&apos;t fail builds. Add{" "}
-                  <code className="font-mono text-xs">--fail-on high</code> (or set{" "}
-                  <code className="font-mono text-xs">fail_on_severity</code> in{" "}
-                  <code className="font-mono text-xs">metricguard.yml</code>) to gate the pipeline.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">
-                  TypeScript SSA reports &ldquo;tsconfig not found&rdquo;
-                </p>
-                <p className="mt-1">
-                  The TS SSA engine walks up from each scanned file looking for{" "}
-                  <code className="font-mono text-xs">package.json</code> or{" "}
-                  <code className="font-mono text-xs">tsconfig.json</code>. If your repo uses a
-                  non-standard layout, point it at the right root by passing the directory that
-                  contains the config to <code className="font-mono text-xs">metricguard scan</code>.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">
-                  An internal wrapper library isn&apos;t getting flagged
-                </p>
-                <p className="mt-1">
-                  Add it to{" "}
-                  <code className="font-mono text-xs">go.extra_sink_packages</code> /{" "}
-                  <code className="font-mono text-xs">csharp.extra_sink_namespaces</code> /{" "}
-                  <code className="font-mono text-xs">java.extra_sink_packages</code> in{" "}
-                  <code className="font-mono text-xs">metricguard.yml</code>. See the{" "}
-                  <a
-                    href="#precision"
-                    className="text-primary underline-offset-2 hover:underline"
-                  >
-                    Precision controls
-                  </a>{" "}
-                  section.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">
-                  License JWT expired and CI is offline
-                </p>
-                <p className="mt-1">
-                  Enterprise JWTs are valid 30 days with a 7-day grace period after expiry — the
-                  CLI keeps scanning during the grace window and only blocks after day 37.
-                  Refresh the token from the dashboard and the cache at{" "}
-                  <code className="font-mono text-xs">~/.metricguard/license.jwt</code>{" "}
-                  re-validates automatically.
-                </p>
-              </li>
-              <li>
-                <p className="font-medium text-foreground">
-                  Output JSON is missing the <code className="font-mono text-xs">ssa_engines</code> block on cache hit
-                </p>
-                <p className="mt-1">
-                  The v2 cache schema preserves engine summaries on hit, so this shouldn&apos;t
-                  happen on current builds. If you see it, run with{" "}
-                  <code className="font-mono text-xs">--verbose</code> and clear{" "}
-                  <code className="font-mono text-xs">~/.metricguard/cache/</code>; please file
-                  an issue with the verbose log.
-                </p>
-              </li>
-            </ul>
+            <TroubleshootAccordion items={TROUBLESHOOT_ITEMS} />
           </section>
 
           <section className="rounded-2xl border border-border/50 bg-muted/20 p-8 text-center">
