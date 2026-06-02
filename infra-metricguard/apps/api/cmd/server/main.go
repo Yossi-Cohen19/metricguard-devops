@@ -132,15 +132,32 @@ func main() {
 	// MG_DB_APP_USER is set, tenant handlers run as this role with SET LOCAL
 	// app.org_id so the database enforces tenant isolation; otherwise scoping is
 	// inert and `scopedDB` is just the master pool (identical behavior to today).
+	//
+	// Audit batch rank=32 — the request-role pool now uses the same
+	// ParseConfig + tuning + NewWithConfig pattern as the master pool above,
+	// so the pgx default (MaxConns = max(4, NumCPU())) does not silently cap
+	// tenant concurrency at 4 on a small node. Tenant traffic is the hot path
+	// and should match the master pool's headroom (25 conns) with the same
+	// lifetime ceilings.
 	var appPool *pgxpool.Pool
 	if cfg.AppDBUser != "" {
-		appPool, err = pgxpool.New(ctx, cfg.AppDSN())
+		appPoolConfig, perr := pgxpool.ParseConfig(cfg.AppDSN())
+		if perr != nil {
+			log.Error("failed to parse RLS request-role pool config", "error", perr)
+			os.Exit(1)
+		}
+		appPoolConfig.MaxConns = 25
+		appPoolConfig.MinConns = 5
+		appPoolConfig.MaxConnLifetime = 30 * time.Minute
+		appPoolConfig.MaxConnIdleTime = 5 * time.Minute
+		appPool, err = pgxpool.NewWithConfig(ctx, appPoolConfig)
 		if err != nil {
 			log.Error("failed to connect RLS request-role pool", "error", err)
 			os.Exit(1)
 		}
 		defer appPool.Close()
-		log.Info("RLS request-role pool configured", "user", cfg.AppDBUser)
+		log.Info("RLS request-role pool configured", "user", cfg.AppDBUser,
+			"max_conns", appPoolConfig.MaxConns, "min_conns", appPoolConfig.MinConns)
 	}
 	// INFRA-004: when RLS enforcement is required, refuse to fall back to the
 	// BYPASSRLS master pool for tenant handlers. config.Validate already gates
@@ -154,7 +171,11 @@ func main() {
 	// Handlers. Purely org-scoped handlers (all routes behind LicenseAuth) use
 	// scopedDB so RLS enforces; public/mixed/cross-org handlers (license, billing,
 	// sarif, onboarding, admin) + the auth middleware use the master pool.
-	healthH := handler.NewHealthHandler(pool)
+	// Audit batch rank=32 — Readiness now pings BOTH pools when RLS is
+	// configured, so a credentials-rotation or pool-exhaustion event on
+	// the request-role pool removes the pod from k8s rotation instead of
+	// silently routing tenant traffic at a broken pool.
+	healthH := handler.NewHealthHandler(pool, appPool)
 	licenseH := handler.NewLicenseHandler(pool, log, signer, clerkClient, cryptoEngine)
 	sarifH := handler.NewSARIFHandler(pool, scopedDB, log, notifier, cryptoEngine)
 	billingH := handler.NewBillingHandler(cfg, pool, log, clerkClient, founderAlerts, signer, cryptoEngine)
