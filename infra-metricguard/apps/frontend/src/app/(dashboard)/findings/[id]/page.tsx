@@ -4,7 +4,12 @@ import Link from "next/link";
 import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield, AlertTriangle, ChevronDown, Layers, Clock, Hash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { CodeDiff } from "@/components/dashboard/code-diff";
+// Audit batch rank=17 — was a direct import. The dynamic wrapper defers
+// the react-syntax-highlighter + Prism bundle (~85 KB gzip) until the
+// component actually mounts, instead of including it in the initial
+// /findings/[id] chunk. Findings with no code_before/code_after never
+// mount it (gated below around line 470), so they never fetch the chunk.
+import { CodeDiff } from "./code-diff-dynamic.client";
 import { ConfidenceGauge } from "@/components/dashboard/confidence-gauge";
 import { DFATerminal } from "@/components/dashboard/dfa-terminal";
 import { JiraButton } from "@/components/dashboard/jira-button";
