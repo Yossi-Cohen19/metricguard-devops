@@ -1,12 +1,26 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { reportWebVital, type RumMetric } from '@/lib/analytics/web-vitals';
 
 describe('lib/analytics/web-vitals — RUM reporter (Spec §9.2)', () => {
+  // Audit batch rank=31 — transport is opt-in. These tests set
+  // NEXT_PUBLIC_RUM_ENABLED='1' so they exercise the emit path; the
+  // off-by-default behaviour gets its own test below.
+  const ORIGINAL_RUM_ENV = process.env.NEXT_PUBLIC_RUM_ENABLED;
+
   beforeEach(() => {
     vi.restoreAllMocks();
+    process.env.NEXT_PUBLIC_RUM_ENABLED = '1';
     // jsdom doesn't ship sendBeacon
     // @ts-expect-error — augment for test
     navigator.sendBeacon = vi.fn(() => true);
+  });
+
+  afterEach(() => {
+    if (ORIGINAL_RUM_ENV === undefined) {
+      delete process.env.NEXT_PUBLIC_RUM_ENABLED;
+    } else {
+      process.env.NEXT_PUBLIC_RUM_ENABLED = ORIGINAL_RUM_ENV;
+    }
   });
 
   it('posts LCP via sendBeacon when available', () => {
@@ -61,5 +75,39 @@ describe('lib/analytics/web-vitals — RUM reporter (Spec §9.2)', () => {
         navigationType: 'navigate',
       }),
     ).not.toThrow();
+  });
+
+  // Audit batch rank=31 — opt-in gate. When NEXT_PUBLIC_RUM_ENABLED !== '1'
+  // the reporter must NOT call sendBeacon or fetch, so the /api/vitals
+  // route (which is not yet implemented — Loki/Prom sink batch) never
+  // receives spurious POSTs.
+  it('does not emit when NEXT_PUBLIC_RUM_ENABLED is unset', () => {
+    delete process.env.NEXT_PUBLIC_RUM_ENABLED;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    reportWebVital({
+      name: 'LCP',
+      value: 1234,
+      id: 'v3-1700000000000-1234567890',
+      rating: 'good',
+      delta: 1234,
+      navigationType: 'navigate',
+    });
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('does not emit when NEXT_PUBLIC_RUM_ENABLED is "0"', () => {
+    process.env.NEXT_PUBLIC_RUM_ENABLED = '0';
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    reportWebVital({
+      name: 'INP',
+      value: 142,
+      id: 'v3-1700000000000-9999999999',
+      rating: 'good',
+      delta: 142,
+      navigationType: 'navigate',
+    });
+    expect(navigator.sendBeacon).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

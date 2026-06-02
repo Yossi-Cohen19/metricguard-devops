@@ -30,7 +30,27 @@ export interface ReportOptions {
 
 const DEFAULT_ENDPOINT = '/api/vitals';
 
+// Audit batch rank=31 — RUM transport is now opt-in. The /api/vitals
+// route is not implemented yet (the Loki/Prometheus sink lands in a
+// separate observability batch), so every page emitting a beacon to it
+// produced a noisy POST that 404s on marketing routes and 405s on the
+// dashboard, polluting browser DevTools and pod access logs. Gate every
+// emit on NEXT_PUBLIC_RUM_ENABLED='1' so the reporter is a clean no-op
+// until the sink lands. The mount in app/layout.tsx is intentionally
+// retained — it's a single mount per RootLayout. The two occurrences
+// (lines 58 + 75) are mutually-exclusive branches of the ternary that
+// chooses between Clerk-wrapped and non-Clerk-wrapped body trees; only
+// one ever renders at runtime, so this is NOT the "double mount" the
+// audit estimate suggested.
+function rumEnabled(): boolean {
+  return (
+    typeof process !== 'undefined' &&
+    process.env?.NEXT_PUBLIC_RUM_ENABLED === '1'
+  );
+}
+
 export function reportWebVital(metric: RumMetric, opts: ReportOptions = {}): void {
+  if (!rumEnabled()) return;
   const endpoint = opts.endpoint ?? DEFAULT_ENDPOINT;
   const payload = JSON.stringify({
     name: metric.name,
