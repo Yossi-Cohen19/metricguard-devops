@@ -312,6 +312,9 @@ func main() {
 			r.Patch("/findings/bulk", findingsH.BulkUpdate)
 			r.Get("/findings/{id}", findingsH.GetByID)
 			r.Post("/findings/{id}/jira", findingsH.CreateJiraIssue)
+			// Audit batch rank=11 — Sprint Planner bulk-ship endpoint.
+			// Creates one Jira epic + a child Task per finding (max 100).
+			r.Post("/findings/jira/epic", findingsH.CreateJiraEpic)
 
 			// Baselines
 			r.Get("/baselines", baselineH.List)

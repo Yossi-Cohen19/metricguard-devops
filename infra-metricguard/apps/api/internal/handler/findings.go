@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -699,5 +701,236 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"updated": tag.RowsAffected(),
 		"status":  req.Status,
+	})
+}
+
+// Audit batch rank=11 — CreateJiraEpic bulk-ships a Sprint Planner selection
+// as one Jira epic + one child issue per finding. The frontend proxy at
+// `apps/frontend/src/app/api/proxy/findings/jira/epic/route.ts` enforces
+// MAX_BATCH=100; this handler mirrors that ceiling.
+const (
+	epicCreateMaxBytes    = 4 << 10
+	epicCreateMaxFindings = 100
+	// epicCreateConcurrency keeps Jira API latency under the 30s server
+	// WriteTimeout even when creating ~100 child issues (~0.5–1.0s each).
+	epicCreateConcurrency = 10
+)
+
+// CreateJiraEpicRequest is the request body for POST /findings/jira/epic.
+type CreateJiraEpicRequest struct {
+	FindingIDs []string `json:"finding_ids"`
+}
+
+// CreateJiraEpicResponse is the response body shape. issue_keys is aligned
+// with the de-duplicated finding_ids order; an empty string at position i
+// means that finding's child issue creation failed (the epic was still
+// created and is returned in epic_key).
+type CreateJiraEpicResponse struct {
+	EpicKey   string   `json:"epic_key"`
+	IssueKeys []string `json:"issue_keys"`
+}
+
+// CreateJiraEpic creates a Jira epic for a Sprint Planner bulk-ship selection
+// and a child Task issue per finding linked to the epic. POST /api/v1/findings/jira/epic.
+//
+// Cross-tenant guard: SELECT WHERE id = ANY($1) AND org_id = $2 — any
+// requested ID that doesn't belong to the caller's org is treated as
+// "not found" and the entire request is rejected with 404 before any
+// Jira call is made. Concurrency-bounded (10) Jira create calls keep
+// the handler under the 30s server WriteTimeout for the 100-row max batch.
+//
+// For findings that already have a jira_issue_key, the existing key is
+// echoed in issue_keys and no new child issue is created (the epic does
+// not subsume pre-existing tickets).
+func (h *FindingsHandler) CreateJiraEpic(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	if !h.jira.Enabled() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"error": "Jira integration not configured. Set JIRA_BASE_URL, JIRA_EMAIL, and JIRA_API_TOKEN.",
+		})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, epicCreateMaxBytes)
+	var req CreateJiraEpicRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large (max 4KiB)"})
+		return
+	}
+
+	if len(req.FindingIDs) == 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_ids must be a non-empty array"})
+		return
+	}
+	if len(req.FindingIDs) > epicCreateMaxFindings {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": fmt.Sprintf("max %d finding IDs per request", epicCreateMaxFindings),
+		})
+		return
+	}
+
+	// De-duplicate request IDs while preserving caller-supplied order so the
+	// response issue_keys array stays index-aligned with the unique inputs.
+	seen := make(map[string]struct{}, len(req.FindingIDs))
+	uniqueIDs := make([]string, 0, len(req.FindingIDs))
+	for _, id := range req.FindingIDs {
+		if id == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "finding_ids must not contain empty strings"})
+			return
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+
+	type loaded struct {
+		ID, RuleID, Severity, Message, Repository, FilePath, JiraIssueKey string
+	}
+	loadedByID := make(map[string]loaded, len(uniqueIDs))
+	rows, err := h.db.Query(ctx,
+		`SELECT id, rule_id, severity, message, repository, file_path,
+		        COALESCE(jira_issue_key, '') AS jira_issue_key
+		 FROM findings WHERE id = ANY($1) AND org_id = $2`,
+		uniqueIDs, orgID,
+	)
+	if err != nil {
+		h.log.Error("findings: CreateJiraEpic load failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	for rows.Next() {
+		var f loaded
+		if scanErr := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message,
+			&f.Repository, &f.FilePath, &f.JiraIssueKey); scanErr != nil {
+			rows.Close()
+			h.log.Error("findings: CreateJiraEpic scan failed", "error", scanErr, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+			return
+		}
+		loadedByID[f.ID] = f
+	}
+	rowsErr := rows.Err()
+	rows.Close()
+	if rowsErr != nil {
+		h.log.Error("findings: CreateJiraEpic rows iteration error", "error", rowsErr, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+
+	// 404 if any unique ID is missing from the org-scoped result set —
+	// covers cross-tenant probing and stale IDs in a single response.
+	if len(loadedByID) != len(uniqueIDs) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "one or more findings not found"})
+		return
+	}
+
+	// Summarize the selection for the epic's summary + description.
+	critical, high := 0, 0
+	repoSet := make(map[string]struct{}, len(loadedByID))
+	for _, f := range loadedByID {
+		switch f.Severity {
+		case "critical":
+			critical++
+		case "high":
+			high++
+		}
+		repoSet[f.Repository] = struct{}{}
+	}
+	repoList := make([]string, 0, len(repoSet))
+	for repo := range repoSet {
+		repoList = append(repoList, repo)
+	}
+	sort.Strings(repoList)
+	epicSummary := fmt.Sprintf(
+		"[MetricGuard Sprint] %d findings across %d repos (%d critical, %d high)",
+		len(loadedByID), len(repoList), critical, high,
+	)
+	epicDescription := fmt.Sprintf(
+		"MetricGuard sprint epic — %d findings.\n\nRepositories: %s",
+		len(loadedByID), strings.Join(repoList, ", "),
+	)
+
+	epicKey, err := h.jira.CreateEpic(epicSummary, epicDescription)
+	if err != nil {
+		// G1-08 mirror — log full upstream error internally, return a
+		// fixed message so the customer's Jira topology never leaks.
+		h.log.Error("failed to create Jira epic", "error", err, "org_id", orgID, "n_findings", len(loadedByID))
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Jira API call failed — check integration settings"})
+		return
+	}
+
+	// Concurrently create child issues, bounded by epicCreateConcurrency.
+	issueKeys := make([]string, len(uniqueIDs))
+	sem := make(chan struct{}, epicCreateConcurrency)
+	var wg sync.WaitGroup
+	for i, id := range uniqueIDs {
+		select {
+		case <-ctx.Done():
+			h.log.Warn("CreateJiraEpic context canceled before all children created",
+				"epic_key", epicKey, "completed", i, "total", len(uniqueIDs), "org_id", orgID)
+			goto wait
+		default:
+		}
+		f := loadedByID[id]
+		// Findings with an existing key are not re-ticketed; their
+		// existing key is echoed so the caller has a complete mapping.
+		if f.JiraIssueKey != "" {
+			issueKeys[i] = f.JiraIssueKey
+			continue
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(idx int, finding loaded) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			childKey, cerr := h.jira.CreateIssueOfType(integration.CriticalFinding{
+				RuleID:     finding.RuleID,
+				Severity:   finding.Severity,
+				Repository: finding.Repository,
+				FilePath:   finding.FilePath,
+				Message:    finding.Message,
+			}, "Task", epicKey)
+			if cerr != nil {
+				h.log.Error("failed to create child Jira issue",
+					"error", cerr, "finding_id", finding.ID, "epic_key", epicKey, "org_id", orgID)
+				return
+			}
+			// Persist with the rank=10 empty-key guard so a concurrent
+			// CreateJiraIssue cannot orphan this child silently.
+			tag, uerr := h.db.Exec(ctx,
+				`UPDATE findings SET jira_issue_key = $1
+				 WHERE id = $2 AND org_id = $3
+				   AND (jira_issue_key IS NULL OR jira_issue_key = '')`,
+				childKey, finding.ID, orgID,
+			)
+			if uerr != nil {
+				h.log.Error("failed to save child jira issue key",
+					"error", uerr, "key", childKey, "finding_id", finding.ID, "org_id", orgID)
+			} else if tag.RowsAffected() == 0 {
+				h.log.Warn("epic child Jira issue orphaned by concurrent op",
+					"orphan_key", childKey, "finding_id", finding.ID, "epic_key", epicKey, "org_id", orgID)
+			}
+			issueKeys[idx] = childKey
+		}(i, f)
+	}
+wait:
+	wg.Wait()
+
+	h.log.Info("Jira epic created",
+		"epic_key", epicKey, "issue_count", len(issueKeys), "org_id", orgID)
+
+	writeJSON(w, http.StatusCreated, CreateJiraEpicResponse{
+		EpicKey:   epicKey,
+		IssueKeys: issueKeys,
 	})
 }
