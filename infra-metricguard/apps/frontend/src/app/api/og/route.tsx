@@ -52,27 +52,35 @@ function PricingCard() {
 }
 
 function FaqCard() {
+  // Audit batch rank=14 — every direct text child of a flex parent gets its
+  // own `display: 'flex'`, matching the LandingCard fix landed in 77df7fed5.
+  // Without this, Satori's layout pass throws on the bare-text-in-flex-parent
+  // pattern and the Edge function returns an empty image for /faq share
+  // unfurls (Slack, X, LinkedIn, Discord).
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 32 }}>
-      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>FAQ</div>
+      <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>FAQ</div>
       <div style={{ display: 'flex', flexDirection: 'column', fontSize: 96, color: FG, fontWeight: 800, lineHeight: 1.05, letterSpacing: -2 }}>
-        <div>Two audiences.</div>
-        <div>One product.</div>
+        <div style={{ display: 'flex' }}>Two audiences.</div>
+        <div style={{ display: 'flex' }}>One product.</div>
       </div>
       <div style={{ display: 'flex', gap: 16, marginTop: 24 }}>
-        <div style={{ padding: '14px 32px', borderRadius: 12, background: DANGER, color: FG, fontSize: 32, fontWeight: 600 }}>I&rsquo;m a developer</div>
-        <div style={{ padding: '14px 32px', borderRadius: 12, border: `1px solid ${MUTED}`, color: MUTED, fontSize: 32 }}>I&rsquo;m a manager</div>
+        <div style={{ display: 'flex', padding: '14px 32px', borderRadius: 12, background: DANGER, color: FG, fontSize: 32, fontWeight: 600 }}>I&rsquo;m a developer</div>
+        <div style={{ display: 'flex', padding: '14px 32px', borderRadius: 12, border: `1px solid ${MUTED}`, color: MUTED, fontSize: 32 }}>I&rsquo;m a manager</div>
       </div>
     </div>
   );
 }
 
 function DocsCard() {
+  // Audit batch rank=14 — same Satori fix as FaqCard. Three text rows of
+  // the flex-column parent each get their own `display: 'flex'`; the
+  // search-pill wrapper below already has `display: 'flex'` and is fine.
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 28 }}>
-      <div style={{ fontSize: 28, color: INFO, letterSpacing: 1 }}>DOCUMENTATION</div>
-      <div style={{ fontSize: 96, color: FG, fontWeight: 800, letterSpacing: -2 }}>Documentation</div>
-      <div style={{ fontSize: 32, color: MUTED }}>
+      <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>DOCUMENTATION</div>
+      <div style={{ display: 'flex', fontSize: 96, color: FG, fontWeight: 800, letterSpacing: -2 }}>Documentation</div>
+      <div style={{ display: 'flex', fontSize: 32, color: MUTED }}>
         CLI reference, scan flags, output formats, CI recipes.
       </div>
       <div
