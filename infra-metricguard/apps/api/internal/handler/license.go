@@ -134,10 +134,30 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if claims.JTI != "" {
+			// Audit batch rank=9 — fail CLOSED on a DB error while reading
+			// revoked_jwts. The prior `err == nil && revoked` short-circuit
+			// silently fell through to Valid:true whenever the EXISTS query
+			// failed, so a transient infra blip accepted revoked JWTs for
+			// the duration of the outage. Mirrors the line ~86 fail-closed
+			// shape (503 ServiceUnavailable + Valid:false) used for the
+			// license-key lookup above.
 			var revoked bool
-			if err := h.db.QueryRow(ctx,
+			err := h.db.QueryRow(ctx,
 				`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`, claims.JTI,
-			).Scan(&revoked); err == nil && revoked {
+			).Scan(&revoked)
+			if err != nil {
+				h.log.Error("validate: revoked_jwts EXISTS lookup",
+					"error", err,
+					"org_id", lic.OrgID,
+					"jti_prefix", safePrefix(claims.JTI),
+				)
+				writeJSON(w, http.StatusServiceUnavailable, model.LicenseValidationResponse{
+					Valid:   false,
+					Message: "service temporarily unavailable",
+				})
+				return
+			}
+			if revoked {
 				h.log.Info("validate: presented JWT is revoked", "org_id", lic.OrgID)
 				writeJSON(w, http.StatusOK, model.LicenseValidationResponse{
 					Valid:   false,
