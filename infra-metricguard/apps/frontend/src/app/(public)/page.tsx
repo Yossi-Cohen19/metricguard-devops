@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
@@ -155,7 +156,14 @@ export default function LandingPage() {
 
           {/* Right column — 7/12 */}
           <div className="lg:col-span-7">
-            <HeroXray />
+            {/* Audit batch rank=16 — HeroXray uses useSearchParams which Next 15
+                requires to be wrapped in a Suspense boundary, and the wrapper
+                lets the rest of the hero stream while the client hook resolves
+                the URL. Fallback height matches the rendered panel so the page
+                does not jump on hydration. */}
+            <Suspense fallback={<div className="h-[420px] rounded-lg border border-border bg-muted/10" aria-hidden="true" />}>
+              <HeroXray />
+            </Suspense>
           </div>
         </div>
 

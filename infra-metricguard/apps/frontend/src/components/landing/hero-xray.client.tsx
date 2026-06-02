@@ -27,7 +27,15 @@ export function HeroXray() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [active, setActive] = useState<XraySampleLang>(() => parseLang(searchParams.get('lang')));
+  // Audit batch rank=16 — server-rendered HTML must be identical regardless
+  // of `?lang=` so React does not see a hydration mismatch. SSR has no
+  // searchParams; initialize to the canonical default ('go') and sync from
+  // the URL in an effect that runs only client-side.
+  const [active, setActive] = useState<XraySampleLang>('go');
+  useEffect(() => {
+    const lang = parseLang(searchParams.get('lang'));
+    setActive((prev) => (prev === lang ? prev : lang));
+  }, [searchParams]);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(true);
 

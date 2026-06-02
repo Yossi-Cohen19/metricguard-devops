@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DURATION, EASE, SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { TeamSummary } from "@/lib/api";
+import { formatUsd } from "@/lib/format/usd";
 
 // Spec 2 §5 — Teams page cinematic moment. Gold/silver/bronze for ranks 1-3.
 // The page's ONE motion spend: a single mg-danger underline sweep on rank #1,
@@ -67,7 +68,10 @@ export function PodiumHero({ teams, className }: PodiumHeroProps) {
                 <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
                 <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
                 <p className="mt-4 text-3xl font-bold tabular-nums">
-                  ${team.estimated_cost.toLocaleString()}
+                  {/* Audit batch rank=16 — locale-locked en-US formatter so
+                      SSR and client-hydration render the same thousands
+                      separator regardless of the user's browser locale. */}
+                  {formatUsd(team.estimated_cost)}
                   <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
                 </p>
                 {rankNumber === 1 ? (

@@ -33,6 +33,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import type { FindingSummary } from "@/lib/api";
+import { formatUsd } from "@/lib/format/usd";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
@@ -305,7 +306,9 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       ),
       cell: (info) => (
         <span className="font-mono text-sm text-severity-critical font-medium tabular-nums">
-          ${info.getValue().toLocaleString()}
+          {/* Audit batch rank=16 — locale-locked en-US formatter avoids SSR
+              vs client-hydration thousands-separator divergence. */}
+          {formatUsd(info.getValue())}
         </span>
       ),
     }),
