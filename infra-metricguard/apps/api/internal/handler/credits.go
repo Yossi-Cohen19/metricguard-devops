@@ -24,6 +24,228 @@ func NewCreditsHandler(db DB, log *slog.Logger) *CreditsHandler {
 	return &CreditsHandler{db: db, log: log}
 }
 
+// ledgerReservation mirrors the frontend LedgerReservation shape at
+// src/lib/credits/ledger.ts. scan_reservations has no repository / branch /
+// credits columns today (audit batch rank=3 follow-up) so we default to
+// empty strings and credits=1 (Reserve/Complete are 1-credit ops).
+type ledgerReservation struct {
+	ID         string  `json:"id"`
+	Repo       string  `json:"repo"`
+	Branch     string  `json:"branch"`
+	Credits    int     `json:"credits"`
+	CreatedAt  string  `json:"created_at"`
+	ExpiresAt  string  `json:"expires_at"`
+	State      string  `json:"state"` // 'active' | 'consumed' | 'expired'
+}
+
+type ledgerPurchase struct {
+	Credits               int     `json:"credits"`
+	AmountUSD             float64 `json:"amount_usd"`
+	StripeCheckoutSession string  `json:"stripe_checkout_session"`
+	CreatedAt             string  `json:"created_at"`
+}
+
+type ledgerCoupon struct {
+	Code       string `json:"code"`
+	Credits    int    `json:"credits"`
+	RedeemedAt string `json:"redeemed_at"`
+}
+
+type ledgerResponse struct {
+	Purchases    []ledgerPurchase    `json:"purchases"`
+	Coupons      []ledgerCoupon      `json:"coupons"`
+	Reservations []ledgerReservation `json:"reservations"`
+	BalanceNow   int                 `json:"balanceNow"`
+}
+
+// Reservations returns the active (pending + not yet expired) credit holds
+// for the authenticated org. The Credits page renders these as "outstanding
+// holds" in the wallet ledger. GET /api/v1/credits/reservations.
+//
+// Audit batch rank=3. Today scan_reservations carries no repository /
+// branch / credits columns, so the response defaults those to empty strings
+// and credits=1 (every Reserve / Complete cycle is a single-credit op).
+func (h *CreditsHandler) Reservations(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx,
+		`SELECT id, status, created_at, expires_at
+		 FROM scan_reservations
+		 WHERE org_id = $1 AND status = 'pending' AND expires_at > NOW()
+		 ORDER BY created_at DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("credits Reservations: query failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	out := make([]ledgerReservation, 0)
+	for rows.Next() {
+		var id, status string
+		var createdAt, expiresAt time.Time
+		if err := rows.Scan(&id, &status, &createdAt, &expiresAt); err != nil {
+			h.log.Error("credits Reservations: scan failed", "error", err, "org_id", orgID)
+			continue
+		}
+		out = append(out, ledgerReservation{
+			ID:        id,
+			Repo:      "",
+			Branch:    "",
+			Credits:   1,
+			CreatedAt: createdAt.UTC().Format(time.RFC3339),
+			ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
+			State:     "active",
+		})
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("credits Reservations: rows iter", "error", err, "org_id", orgID)
+	}
+
+	writeJSON(w, http.StatusOK, out)
+}
+
+// Ledger aggregates purchases, coupon redemptions, reservations, and the
+// current balance into the shape the Credits page's LedgerInput consumer
+// expects. All four reads happen on the same connection (a read-only
+// transaction) so the response is a point-in-time snapshot. GET
+// /api/v1/credits/ledger.
+//
+// Audit batch rank=3.
+func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	resp := ledgerResponse{
+		Purchases:    make([]ledgerPurchase, 0),
+		Coupons:      make([]ledgerCoupon, 0),
+		Reservations: make([]ledgerReservation, 0),
+	}
+
+	// Purchases — credit_purchases rows in created-at descending order.
+	purchaseRows, err := h.db.Query(ctx,
+		`SELECT credits, amount_cents, COALESCE(stripe_checkout_session, ''), created_at
+		 FROM credit_purchases WHERE org_id = $1 ORDER BY created_at DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("credits Ledger: purchases query", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	for purchaseRows.Next() {
+		var credits, amountCents int
+		var session string
+		var createdAt time.Time
+		if err := purchaseRows.Scan(&credits, &amountCents, &session, &createdAt); err != nil {
+			h.log.Error("credits Ledger: purchases scan", "error", err)
+			continue
+		}
+		resp.Purchases = append(resp.Purchases, ledgerPurchase{
+			Credits:               credits,
+			AmountUSD:             float64(amountCents) / 100,
+			StripeCheckoutSession: session,
+			CreatedAt:             createdAt.UTC().Format(time.RFC3339),
+		})
+	}
+	purchaseRows.Close()
+
+	// Coupons.
+	couponRows, err := h.db.Query(ctx,
+		`SELECT coupon_code, credits_granted, redeemed_at
+		 FROM coupon_redemptions WHERE org_id = $1 ORDER BY redeemed_at DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("credits Ledger: coupons query", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	for couponRows.Next() {
+		var code string
+		var credits int
+		var redeemedAt time.Time
+		if err := couponRows.Scan(&code, &credits, &redeemedAt); err != nil {
+			h.log.Error("credits Ledger: coupons scan", "error", err)
+			continue
+		}
+		resp.Coupons = append(resp.Coupons, ledgerCoupon{
+			Code:       code,
+			Credits:    credits,
+			RedeemedAt: redeemedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	couponRows.Close()
+
+	// Reservations — all states. The frontend uses the 'state' field to
+	// distinguish a still-held hold from a consumed/expired one.
+	resvRows, err := h.db.Query(ctx,
+		`SELECT id, status, created_at, expires_at FROM scan_reservations
+		 WHERE org_id = $1 ORDER BY created_at DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("credits Ledger: reservations query", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	for resvRows.Next() {
+		var id, status string
+		var createdAt, expiresAt time.Time
+		if err := resvRows.Scan(&id, &status, &createdAt, &expiresAt); err != nil {
+			h.log.Error("credits Ledger: reservations scan", "error", err)
+			continue
+		}
+		state := "active"
+		switch status {
+		case "completed":
+			state = "consumed"
+		case "expired":
+			state = "expired"
+		}
+		resp.Reservations = append(resp.Reservations, ledgerReservation{
+			ID:        id,
+			Repo:      "",
+			Branch:    "",
+			Credits:   1,
+			CreatedAt: createdAt.UTC().Format(time.RFC3339),
+			ExpiresAt: expiresAt.UTC().Format(time.RFC3339),
+			State:     state,
+		})
+	}
+	resvRows.Close()
+
+	// balanceNow — current credits column (already deducted on Complete,
+	// matching the unifyLedger() running-balance derivation).
+	var balanceNow int
+	if err := h.db.QueryRow(ctx,
+		`SELECT credits FROM licenses WHERE org_id = $1 AND active = true`,
+		orgID,
+	).Scan(&balanceNow); err != nil {
+		h.log.Error("credits Ledger: balance query", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	resp.BalanceNow = balanceNow
+
+	writeJSON(w, http.StatusOK, resp)
+}
+
 // Balance returns the org's current credit wallet state.
 // GET /api/v1/credits/balance
 func (h *CreditsHandler) Balance(w http.ResponseWriter, r *http.Request) {

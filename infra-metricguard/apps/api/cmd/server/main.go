@@ -336,6 +336,9 @@ func main() {
 			// scan abort (crash/Ctrl-C) instead of waiting for the 1-hour
 			// expiry sweep. The CLI's release_credit already POSTs here.
 			r.Post("/credits/release", creditsH.Release)
+			// Audit batch rank=3 — Credits page wallet ledger.
+			r.Get("/credits/reservations", creditsH.Reservations)
+			r.Get("/credits/ledger", creditsH.Ledger)
 
 			// License rotation — requires the current valid key, so it
 			// lives under the authenticated group.
