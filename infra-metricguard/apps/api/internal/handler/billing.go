@@ -904,9 +904,15 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	if err != nil {
 		return nil, fmt.Errorf("encrypt credits JWT on downgrade: %w", err)
 	}
+	// Audit batch rank=1 — preserve existing credits balance on Enterprise
+	// downgrade. The prior SET included `credits = 0`, which silently destroyed
+	// coupon-granted and bundle-purchased balances every time a subscription
+	// cancelled (a refund-dispute trigger). The wallet now survives the tier
+	// transition; an empty wallet stays at credits = 0, a populated wallet keeps
+	// its coupons + bundles + grandfathered balance.
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'credits', credits = 0, key_hash = $2,
+		 SET tier = 'credits', key_hash = $2,
 		     jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
 		     grace_until = NULL
 		 WHERE org_id = $1`,
@@ -921,7 +927,7 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 				h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
 			}
 		}
-		h.log.Info("org downgraded to credits tier (credits=0)", "org_id", orgID)
+		h.log.Info("org downgraded to credits tier (wallet preserved)", "org_id", orgID)
 
 		if h.founder != nil {
 			notifyCtx, notifyCancel := context.WithTimeout(context.Background(), 10*time.Second)
