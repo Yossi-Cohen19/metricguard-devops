@@ -25,6 +25,10 @@ describe('ProofStrip', () => {
     const { renderToString } = await import('react-dom/server');
     const { ProofStrip } = await import('@/components/landing/proof-strip');
     const html = renderToString(<ProofStrip />);
-    expect(html).toContain('93.69% precision');
+    // colorizeDigits wraps numeric runs in a <span>, so the raw HTML splits
+    // "93.69% precision" across two adjacent spans — verify both halves are
+    // present rather than the whole literal string.
+    expect(html).toContain('93.69%');
+    expect(html).toContain('precision');
   });
 });

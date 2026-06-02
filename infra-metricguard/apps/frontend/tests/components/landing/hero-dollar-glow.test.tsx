@@ -29,20 +29,23 @@ describe('HeroDollarGlow', () => {
     expect(screen.getByText('$47,000')).toBeInTheDocument();
   });
 
-  it('applies the glow class on first mount of the session', () => {
+  it('applies the glow class on every mount (no sessionStorage gate)', () => {
+    const first = render(<HeroDollarGlow>$47,000</HeroDollarGlow>);
+    expect(screen.getByText('$47,000')).toHaveClass('hero-dollar-glow-fire');
+    first.unmount();
     render(<HeroDollarGlow>$47,000</HeroDollarGlow>);
     expect(screen.getByText('$47,000')).toHaveClass('hero-dollar-glow-fire');
   });
 
-  it('writes mg-hero-dollar-glow-fired to sessionStorage after firing', () => {
+  it('does NOT write or read mg-hero-dollar-glow-fired sessionStorage (gate removed)', () => {
     render(<HeroDollarGlow>$47,000</HeroDollarGlow>);
-    expect(sessionStorage.getItem('mg-hero-dollar-glow-fired')).toBe('1');
+    expect(sessionStorage.getItem('mg-hero-dollar-glow-fired')).toBeNull();
   });
 
-  it('does NOT apply the glow class when sessionStorage flag is set', () => {
+  it('applies the glow class even when the legacy sessionStorage flag is set', () => {
     sessionStorage.setItem('mg-hero-dollar-glow-fired', '1');
     render(<HeroDollarGlow>$47,000</HeroDollarGlow>);
-    expect(screen.getByText('$47,000')).not.toHaveClass('hero-dollar-glow-fire');
+    expect(screen.getByText('$47,000')).toHaveClass('hero-dollar-glow-fire');
   });
 
   it('does NOT apply the glow class when prefers-reduced-motion is reduce', () => {

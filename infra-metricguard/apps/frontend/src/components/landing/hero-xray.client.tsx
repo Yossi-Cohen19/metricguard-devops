@@ -130,16 +130,25 @@ export function HeroXray() {
         </div>
 
         <div className="flex items-center justify-between border-t border-border/60 bg-[#0d1117] px-5 py-3">
-          <ul className="flex items-center gap-3" aria-label="Severity distribution">
+          <ul className="flex items-baseline gap-3.5" aria-label="Severity distribution">
             {SEVERITY_STRIP.map((s) => (
               <li
                 key={s.key}
-                className="flex items-center gap-1.5 font-mono text-[10px]"
+                className="flex items-baseline gap-1.5 font-mono text-[10px]"
                 data-severity={s.key}
               >
-                <span aria-hidden className="h-1.5 w-1.5 rounded-full" style={{ background: s.color }} />
+                <span
+                  aria-hidden
+                  className="h-2 w-2 shrink-0 translate-y-px rounded-full"
+                  style={{ background: s.color, boxShadow: `0 0 8px ${s.color}` }}
+                />
                 <span className="uppercase tracking-wider text-muted-foreground">{s.key}</span>
-                <span className="tabular-nums text-foreground">{s.count}</span>
+                <span
+                  className="text-[13px] font-bold leading-none tabular-nums"
+                  style={{ color: s.color }}
+                >
+                  {s.count}
+                </span>
               </li>
             ))}
           </ul>

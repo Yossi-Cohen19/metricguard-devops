@@ -10,6 +10,24 @@ const TOKENS = [
   `${S.trapsCount} traps`,
 ] as const;
 
+// Split a token on numeric sequences so we can emphasise the digits without
+// touching the surrounding label. `'22 DFA + 5 SSA engines'` →
+// ['', '22', ' DFA + ', '5', ' SSA engines'] — odd indices are digit runs.
+const DIGIT_RE = /(\d[\d,.]*[+%]?)/g;
+
+function colorizeDigits(tok: string) {
+  const parts = tok.split(DIGIT_RE);
+  return parts.map((part, i) =>
+    i % 2 === 1 ? (
+      <span key={i} className="font-semibold text-foreground">
+        {part}
+      </span>
+    ) : (
+      <Fragment key={i}>{part}</Fragment>
+    ),
+  );
+}
+
 export function ProofStrip() {
   return (
     <div
@@ -25,7 +43,7 @@ export function ProofStrip() {
             </span>
           )}
           <span data-testid="proof-strip-token" className="whitespace-nowrap">
-            {tok}
+            {colorizeDigits(tok)}
           </span>
         </Fragment>
       ))}

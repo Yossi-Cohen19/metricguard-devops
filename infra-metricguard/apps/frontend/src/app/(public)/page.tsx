@@ -188,7 +188,7 @@ export default function LandingPage() {
                   </div>
                   <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
                 </div>
-                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
                   <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
                   <div className="mt-2 text-foreground">
                     counter.labels(
@@ -210,7 +210,7 @@ export default function LandingPage() {
                   </div>
                   <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
                 </div>
-                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
                   <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
                   <div className="mt-2 text-foreground">
                     counter.labels(
@@ -232,7 +232,7 @@ export default function LandingPage() {
                   </div>
                   <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
                 </div>
-                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
                   <div className="text-muted-foreground">// Go &mdash; Datadog</div>
                   <div className="mt-2 text-foreground">
                     statsd.Incr(&quot;api.requests&quot;,
@@ -254,7 +254,7 @@ export default function LandingPage() {
                   </div>
                   <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
                 </div>
-                <div className="bg-[#0a0e14] p-5 font-mono text-sm leading-relaxed">
+                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
                   <div className="text-muted-foreground">// Go &mdash; Datadog</div>
                   <div className="mt-2 text-foreground">
                     statsd.Incr(&quot;api.requests&quot;,
@@ -374,7 +374,7 @@ export default function LandingPage() {
               and save your team from 3 AM pages and surprise invoices.
             </p>
             <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
-              <Button size="lg" asChild>
+              <Button size="lg" className="mg-cta-glow" asChild>
                 <Link href="/sign-up">
                   Get Started
                   <ArrowRight className="ml-1 h-4 w-4" />

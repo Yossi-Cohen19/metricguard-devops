@@ -296,3 +296,35 @@
 @media (prefers-reduced-motion: reduce) {
   .benchmark-chart-glow { box-shadow: none; }
 }
+
+/* Hero $47,000 dollar glow — fires on every mount, ~2.4s finite radial flare.
+   Lives in globals.css per hard rule #1 (--mg-danger-glow stays out of components). */
+@keyframes mg-hero-dollar-glow-fire-kf {
+  0%   { text-shadow: 0 0 0 transparent; }
+  18%  { text-shadow: 0 0 28px hsl(var(--mg-danger-glow)); }
+  100% { text-shadow: 0 0 0 transparent; }
+}
+.hero-dollar-glow-fire { animation: mg-hero-dollar-glow-fire-kf 2.4s ease-out 0.2s 1; }
+@media (prefers-reduced-motion: reduce) {
+  .hero-dollar-glow-fire { animation: none; }
+}
+
+/* Bottom-CTA halo — single mg-info glow ring on the Stop-Paying Get-Started button. */
+.mg-cta-glow {
+  box-shadow: 0 0 0 1px hsl(var(--mg-info) / 0.25), 0 0 32px hsl(var(--mg-info) / 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-cta-glow { box-shadow: 0 0 0 1px hsl(var(--mg-info) / 0.25); }
+}
+
+/* Code-panel diagonal red-tinge — subtle danger tinge on the marketing code blocks. */
+.mg-code-panel-tinted {
+  background: linear-gradient(135deg, #0a0e14 0%, #0a0e14 65%, #150a0c 100%);
+}
+
+/* Detection Coverage ambient glow — subtle radial info halo around the chip grid. */
+.mg-detection-coverage-ambient {
+  background-image:
+    radial-gradient(at 18% 50%, hsl(var(--mg-info) / 0.05) 0%, transparent 55%),
+    radial-gradient(at 82% 50%, hsl(var(--mg-ok) / 0.04) 0%, transparent 55%);
+}

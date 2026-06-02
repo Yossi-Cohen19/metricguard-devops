@@ -52,7 +52,7 @@ export const LIVE_INTEGRATED = new Set<string>([
 
 export function PlatformCoverageBand() {
   return (
-    <section id="detection-coverage" className="border-b border-border">
+    <section id="detection-coverage" className="relative border-b border-border mg-detection-coverage-ambient">
       <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-24">
         <div className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
@@ -68,23 +68,30 @@ export function PlatformCoverageBand() {
           aria-label={`Detection coverage across ${PLATFORMS.length} observability platforms`}
           className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-2"
         >
-          {PLATFORMS.map((p) => (
-            <span
-              key={p}
-              data-platform-pill
-              className="rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground"
-            >
-              {p}
-              {LIVE_INTEGRATED.has(p) && (
-                <span
-                  data-live-api-badge
-                  className="ml-1.5 rounded bg-emerald-500/15 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-400"
-                >
-                  Live API
-                </span>
-              )}
-            </span>
-          ))}
+          {PLATFORMS.map((p) => {
+            const isLive = LIVE_INTEGRATED.has(p);
+            return (
+              <span
+                key={p}
+                data-platform-pill
+                className={
+                  isLive
+                    ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
+                    : 'rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground'
+                }
+              >
+                {p}
+                {isLive && (
+                  <span
+                    data-live-api-badge
+                    className="ml-1.5 rounded bg-emerald-500/25 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300"
+                  >
+                    Live API
+                  </span>
+                )}
+              </span>
+            );
+          })}
         </div>
         <p className="mx-auto mt-6 max-w-2xl text-center text-xs text-muted-foreground/70">
           Live API on Enterprise: cardinality + pricing pulled from
