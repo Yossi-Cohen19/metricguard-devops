@@ -419,13 +419,35 @@ func (h *FindingsHandler) CreateJiraIssue(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// Persist the issue key on the finding
-	_, err = h.db.Exec(ctx,
-		`UPDATE findings SET jira_issue_key = $1 WHERE id = $2 AND org_id = $3`,
+	// Persist the issue key on the finding.
+	//
+	// Audit batch rank=10 — empty-key guard prevents orphan tickets when a
+	// user double-clicks Create-Jira. Without the WHERE jira_issue_key=''
+	// predicate, two concurrent requests would both pass the line 394 read
+	// (both see an empty key), both call CreateIssue (two real Jira tickets
+	// created), and both UPDATE — the second UPDATE overwrites the first,
+	// leaving the first ticket orphaned. With the predicate the second
+	// UPDATE matches zero rows and we log + 409 instead of clobbering.
+	tag, err := h.db.Exec(ctx,
+		`UPDATE findings SET jira_issue_key = $1
+		 WHERE id = $2 AND org_id = $3
+		   AND (jira_issue_key IS NULL OR jira_issue_key = '')`,
 		issueKey, findingID, orgID,
 	)
 	if err != nil {
-		h.log.Error("failed to save jira issue key", "error", err, "key", issueKey)
+		h.log.Error("failed to save jira issue key", "error", err, "key", issueKey, "finding_id", findingID, "org_id", orgID)
+	} else if tag.RowsAffected() == 0 {
+		// A parallel CreateJiraIssue won. Surface the orphan in the log so
+		// the operator can reconcile in Jira; the caller still gets a 409
+		// rather than a misleading 200 with the orphan ticket key.
+		h.log.Warn("jira issue orphaned by concurrent CreateJiraIssue (key not persisted)",
+			"orphan_key", issueKey, "finding_id", findingID, "org_id", orgID)
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":               "Jira issue already exists (concurrent request won)",
+			"orphan_jira_issue":   issueKey,
+			"reconcile_in_jira":   true,
+		})
+		return
 	}
 
 	h.log.Info("Jira issue created manually", "key", issueKey, "finding_id", findingID, "org_id", orgID)
