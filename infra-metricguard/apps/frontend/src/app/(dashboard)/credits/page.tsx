@@ -10,6 +10,7 @@ import { BundleLadder } from '@/components/credits/bundle-ladder';
 import { LedgerTable } from '@/components/credits/ledger-table.client';
 import { AutoRefillToggle } from '@/components/credits/auto-refill-toggle.client';
 import { CreditsBalanceShell } from '@/components/credits/credits-balance-shell.client';
+import { ServiceUnavailable } from '@/components/dashboard/service-unavailable';
 
 // Plan 2 Inc 5 Task 5.12 — Credits RSC shell with Suspense islands.
 //
@@ -48,7 +49,14 @@ function AutoRefillSkeleton() {
 }
 
 async function HeroIsland({ demoMode }: { demoMode: boolean }) {
+  // Audit batch rank=30 — outage discriminator. When loadAboveFold's
+  // kind is 'unavailable' we render the outage placeholder rather than
+  // pretending the wallet has balance:0 (which silently misrepresents
+  // paying customers' state during transient API errors).
   const initial = await loadAboveFold();
+  if (initial.kind === 'unavailable') {
+    return <ServiceUnavailable surface="Credits" />;
+  }
   const reservations = await loadReservations();
   return (
     <CreditsBalanceShell
@@ -71,10 +79,15 @@ async function AutoRefillIsland() {
     loadAutoRefill(),
     loadAboveFold(),
   ]);
+  // Audit batch rank=30 — when loadAboveFold is unavailable we cannot
+  // truthfully claim "no prior purchase" (would suppress the upsell);
+  // default to true so the toggle stays accessible. The HeroIsland's
+  // ServiceUnavailable banner above already communicates the outage.
+  const hasPriorPurchase = above.kind === 'ok' ? above.hasPriorPurchase : true;
   return (
     <AutoRefillToggle
       initial={auto}
-      hasPriorPurchase={above.hasPriorPurchase}
+      hasPriorPurchase={hasPriorPurchase}
     />
   );
 }

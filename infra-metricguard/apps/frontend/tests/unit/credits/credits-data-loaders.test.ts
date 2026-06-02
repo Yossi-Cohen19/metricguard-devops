@@ -78,7 +78,7 @@ async function freshLoaders() {
 }
 
 describe('loadAboveFold', () => {
-  it('happy path — returns wired balance + scans30d + hasPriorPurchase=true', async () => {
+  it('happy path — returns kind:"ok" with wired balance + scans30d + hasPriorPurchase=true', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 12, reserved: 3 });
       if (path.endsWith('/api/v1/findings/overview')) return okJson({ scans_30d: 42 });
@@ -93,13 +93,17 @@ describe('loadAboveFold', () => {
     const { loadAboveFold } = await freshLoaders();
     const out = await loadAboveFold();
     expect(out).toEqual({
+      kind: 'ok',
       balance: { available: 12, reserved: 3 },
       scans30d: 42,
       hasPriorPurchase: true,
     });
   });
 
-  it('getOrgLicenseKey returns null → safe default', async () => {
+  // Audit batch rank=30 — getOrgLicenseKey returning null trips the
+  // outer catch (call() throws 'no_license'), so the discriminated
+  // shape is kind:'unavailable' rather than the pre-fix zeroed PageInitial.
+  it('getOrgLicenseKey returns null → kind:"unavailable"', async () => {
     mocks.getOrgLicenseKey.mockResolvedValue(null);
     stubFetch(async () => {
       throw new Error('should not reach fetch when license is null');
@@ -107,14 +111,13 @@ describe('loadAboveFold', () => {
     mocks.fetchLedger.mockResolvedValue({ purchases: [], coupons: [], reservations: [], balanceNow: 0 });
     const { loadAboveFold } = await freshLoaders();
     const out = await loadAboveFold();
-    expect(out).toEqual({
-      balance: { available: 0, reserved: 0 },
-      scans30d: 0,
-      hasPriorPurchase: false,
-    });
+    expect(out).toEqual({ kind: 'unavailable' });
   });
 
-  it('outer-catch — balance fetch throws → all-zero safe default', async () => {
+  // Audit batch rank=30 — balance fetch throw also produces kind:'unavailable'
+  // because the credits page must show "Balance temporarily unavailable" for
+  // paying customers, not balance:0.
+  it('outer-catch — balance fetch throws → kind:"unavailable"', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) throw new Error('econn_reset');
       return okJson({});
@@ -122,18 +125,14 @@ describe('loadAboveFold', () => {
     mocks.fetchLedger.mockResolvedValue({ purchases: [], coupons: [], reservations: [], balanceNow: 0 });
     const { loadAboveFold } = await freshLoaders();
     const out = await loadAboveFold();
-    expect(out).toEqual({
-      balance: { available: 0, reserved: 0 },
-      scans30d: 0,
-      hasPriorPurchase: false,
-    });
+    expect(out).toEqual({ kind: 'unavailable' });
   });
 
   // Inner-vs-outer catch nuance — fetchLedger throws but balance + overview
   // succeed. The inner `.catch` on the fetchLedger row keeps the above-fold
   // alive with hasPriorPurchase=false rather than collapsing the whole
-  // PageInitial to zeros.
-  it('inner-catch — fetchLedger throws but balance+overview succeed → above-fold stays green with hasPriorPurchase=false', async () => {
+  // PageInitial to kind:'unavailable'.
+  it('inner-catch — fetchLedger throws but balance+overview succeed → kind:"ok" with hasPriorPurchase=false', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 7, reserved: 1 });
       if (path.endsWith('/api/v1/findings/overview')) return okJson({ scans_30d: 9 });
@@ -143,13 +142,14 @@ describe('loadAboveFold', () => {
     const { loadAboveFold } = await freshLoaders();
     const out = await loadAboveFold();
     expect(out).toEqual({
+      kind: 'ok',
       balance: { available: 7, reserved: 1 },
       scans30d: 9,
       hasPriorPurchase: false,
     });
   });
 
-  it('inner-catch — overview returns non-OK → scans30d safe default 0', async () => {
+  it('inner-catch — overview returns non-OK → kind:"ok" with scans30d:0', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 4, reserved: 0 });
       if (path.endsWith('/api/v1/findings/overview')) {
@@ -160,8 +160,11 @@ describe('loadAboveFold', () => {
     mocks.fetchLedger.mockResolvedValue({ purchases: [], coupons: [], reservations: [], balanceNow: 4 });
     const { loadAboveFold } = await freshLoaders();
     const out = await loadAboveFold();
-    expect(out.scans30d).toBe(0);
-    expect(out.balance).toEqual({ available: 4, reserved: 0 });
+    expect(out.kind).toBe('ok');
+    if (out.kind === 'ok') {
+      expect(out.scans30d).toBe(0);
+      expect(out.balance).toEqual({ available: 4, reserved: 0 });
+    }
   });
 });
 

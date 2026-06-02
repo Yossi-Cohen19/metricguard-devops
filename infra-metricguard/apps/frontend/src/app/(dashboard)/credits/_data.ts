@@ -27,11 +27,20 @@ const API_URL =
   process.env.METRICGUARD_API_URL ||
   'https://api.metricguard.io';
 
+// Audit batch rank=30 — discriminated return so the page can tell
+// "wallet legitimately at zero / no prior purchases" apart from
+// "the API failed". Pre-fix the catch returned balance:0, which
+// MISREPRESENTED paying customers' wallets when transient API errors hit.
 export interface PageInitial {
+  kind: "ok";
   balance: { available: number; reserved: number };
   scans30d: number;
   hasPriorPurchase: boolean;
 }
+export interface PageUnavailable {
+  kind: "unavailable";
+}
+export type PageInitialResult = PageInitial | PageUnavailable;
 
 async function call<T>(path: string): Promise<T> {
   const key = await getOrgLicenseKey();
@@ -44,7 +53,7 @@ async function call<T>(path: string): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-export async function loadAboveFold(): Promise<PageInitial> {
+export async function loadAboveFold(): Promise<PageInitialResult> {
   try {
     const [balance, overview, ledger] = await Promise.all([
       call<{ available: number; reserved: number }>('/api/v1/credits/balance'),
@@ -62,6 +71,7 @@ export async function loadAboveFold(): Promise<PageInitial> {
       ),
     ]);
     return {
+      kind: 'ok',
       balance: {
         available: balance.available ?? 0,
         reserved: balance.reserved ?? 0,
@@ -69,12 +79,22 @@ export async function loadAboveFold(): Promise<PageInitial> {
       scans30d: overview.scans_30d ?? 0,
       hasPriorPurchase: ledger.purchases.length > 0,
     };
-  } catch {
-    return {
-      balance: { available: 0, reserved: 0 },
-      scans30d: 0,
-      hasPriorPurchase: false,
-    };
+  } catch (err) {
+    // Audit batch rank=30 — structured pod-stdout line so the outage is
+    // visible in logs without a Sentry dependency. Page renders
+    // <ServiceUnavailable/> via the kind:'unavailable' discriminator
+    // instead of returning balance:0 (which misrepresents paying
+    // customers' wallets during transient API errors).
+    // eslint-disable-next-line no-console
+    console.error(
+      '[dashboard:credits] render fallback',
+      JSON.stringify({
+        route: '/credits',
+        loader: 'loadAboveFold',
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return { kind: 'unavailable' };
   }
 }
 

@@ -4,6 +4,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingsList, type FindingSummary } from "@/lib/api";
 import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
 
 async function getLicenseKey(): Promise<string | null> {
@@ -18,7 +19,20 @@ async function getLicenseKey(): Promise<string | null> {
 async function loadFindings(licenseKey: string): Promise<FindingSummary[] | null> {
   try {
     return await fetchFindingsList(licenseKey, { suppressed: true });
-  } catch {
+  } catch (err) {
+    // Audit batch rank=30 — structured fallback line so the outage is
+    // visible in pod stdout. The page now distinguishes a thrown
+    // fetch (null) from an empty successful response ([]) — the former
+    // renders <ServiceUnavailable/>, the latter keeps the EmptyState.
+    // eslint-disable-next-line no-console
+    console.error(
+      "[dashboard:findings] render fallback",
+      JSON.stringify({
+        route: "/findings",
+        loader: "loadFindings",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
     return null;
   }
 }
@@ -54,7 +68,18 @@ export default async function FindingsPage() {
         </div>
       );
     }
-    if (!findings || findings.length === 0) {
+    // Audit batch rank=30 — distinguish loader-throw (findings === null)
+    // from explicit empty-success ([]). The pre-fix shape conflated both
+    // into EmptyState, hiding outages behind a "no findings yet" frame.
+    if (findings === null) {
+      return (
+        <div className="space-y-6">
+          <FindingsHeader />
+          <ServiceUnavailable surface="Findings" />
+        </div>
+      );
+    }
+    if (findings.length === 0) {
       return (
         <div className="space-y-6">
           <FindingsHeader />
@@ -70,11 +95,22 @@ export default async function FindingsPage() {
         <FindingsTabs data={findings} licenseKey={licenseKey} />
       </div>
     );
-  } catch {
+  } catch (err) {
+    // Audit batch rank=30 — render the outage banner, not an EmptyState,
+    // and log a structured stdout line so the catch is visible in logs.
+    // eslint-disable-next-line no-console
+    console.error(
+      "[dashboard:findings] render fallback",
+      JSON.stringify({
+        route: "/findings",
+        loader: "render",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
     return (
       <div className="space-y-6">
         <FindingsHeader />
-        <EmptyState variant="no-scans" previewHref="/preview/findings" />
+        <ServiceUnavailable surface="Findings" />
       </div>
     );
   }

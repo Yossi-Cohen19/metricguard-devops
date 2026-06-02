@@ -3,6 +3,31 @@
 import { useEffect } from "react";
 import Link from "next/link";
 
+// Audit batch rank=30 — see app/error.tsx for the Sentry gating contract.
+interface SentryLike {
+  captureException?: (err: unknown, opts: { tags: Record<string, string> }) => void;
+}
+
+function reportToSentry(
+  error: Error & { digest?: string },
+  boundary: string,
+): void {
+  if (!process.env.NEXT_PUBLIC_SENTRY_DSN) return;
+  (async () => {
+    try {
+      const sentry = (await import(
+        // @ts-expect-error — SDK is install-on-demand per batch rank=30/31.
+        "@sentry/nextjs"
+      )) as SentryLike;
+      sentry.captureException?.(error, {
+        tags: { boundary, digest: error.digest ?? "" },
+      });
+    } catch {
+      // SDK not installed yet — no-op.
+    }
+  })();
+}
+
 export default function DashboardError({
   error,
   reset,
@@ -12,6 +37,7 @@ export default function DashboardError({
 }) {
   useEffect(() => {
     console.error("Dashboard error boundary caught:", error);
+    reportToSentry(error, "dashboard");
   }, [error]);
 
   return (
@@ -25,6 +51,11 @@ export default function DashboardError({
           An error occurred while loading this page. The sidebar and navigation
           are still available.
         </p>
+        {error.digest ? (
+          <p className="mt-2 font-mono text-xs text-muted-foreground">
+            Reference: {error.digest}
+          </p>
+        ) : null}
         {process.env.NODE_ENV === "development" && (
           <pre className="mt-4 max-h-40 overflow-auto rounded-lg bg-muted p-3 text-left text-xs text-destructive">
             {error.message}
