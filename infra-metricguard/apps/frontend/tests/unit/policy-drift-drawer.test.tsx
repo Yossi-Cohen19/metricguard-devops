@@ -62,9 +62,12 @@ describe('<PolicyDriftDrawer />', () => {
   });
 
   it('fires onClose when the close button is clicked', async () => {
+    // Audit batch rank=18 — was hand-rolled <div role="dialog"> with a header
+    // <Button aria-label="Close drift drawer"/>. Now wraps Radix Dialog via
+    // <Sheet>, whose built-in close button uses the sr-only label "Close".
     const onClose = vi.fn();
     render(<PolicyDriftDrawer event={BASE} open={true} onClose={onClose} />);
-    await userEvent.click(screen.getByRole('button', { name: /close drift drawer/i }));
+    await userEvent.click(screen.getByRole('button', { name: /^close$/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

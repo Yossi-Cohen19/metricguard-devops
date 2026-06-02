@@ -202,24 +202,33 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
         <div className="flex-1 rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-sm">
           {revealed ? licenseKey : maskedKey}
         </div>
+        {/* Audit batch rank=18 — icon-only buttons need a programmatic label
+            for screen readers; the title attribute is a tooltip, not a name.
+            aria-pressed mirrors the reveal toggle's state so AT users hear
+            "pressed"/"not pressed" instead of just "button". */}
         <button
           onClick={() => setRevealed(!revealed)}
+          aria-label={revealed ? "Hide license key" : "Reveal license key"}
+          aria-pressed={revealed}
           className="rounded-lg border border-border p-2.5 text-muted-foreground transition-colors hover:bg-muted"
           title={revealed ? "Hide" : "Reveal"}
         >
-          {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+          {revealed ? <EyeOff aria-hidden="true" className="h-4 w-4" /> : <Eye aria-hidden="true" className="h-4 w-4" />}
         </button>
         <button
           onClick={handleCopy}
+          aria-label="Copy license key to clipboard"
           className="rounded-lg border border-border p-2.5 text-muted-foreground transition-colors hover:bg-muted"
           title="Copy to clipboard"
         >
-          <Copy className="h-4 w-4" />
+          <Copy aria-hidden="true" className="h-4 w-4" />
         </button>
       </div>
 
+      {/* Audit batch rank=18 — aria-live so the transient confirmation is
+          announced when it appears (the toast is visual-only at this size). */}
       {copied && (
-        <p className="text-xs text-success">Copied to clipboard</p>
+        <p aria-live="polite" className="text-xs text-success">Copied to clipboard</p>
       )}
 
       {isAdmin && (
