@@ -674,7 +674,16 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	query := `UPDATE findings SET status = $1, suppression_reason = $2`
+	// Audit batch rank=8 — preserve the existing suppression_reason when
+	// the caller doesn't supply a new one. The prior `suppression_reason = $2`
+	// unconditional set blanked audit-trail data on every status-only bulk
+	// update (e.g. a Resolve-N click after a triage Suppress-with-reason),
+	// silently destroying the per-row triage history.
+	//
+	// NULLIF + COALESCE: an empty reason ($2 = '') maps to NULL via NULLIF,
+	// then COALESCE falls back to the existing column value. A non-empty
+	// reason overrides as before.
+	query := `UPDATE findings SET status = $1, suppression_reason = COALESCE(NULLIF($2, ''), suppression_reason)`
 	if req.Status == "resolved" {
 		query += `, resolved_at = NOW()`
 	}
