@@ -356,7 +356,11 @@ export default async function OverviewPage() {
           <Card>
             <CardHeader><CardTitle className="text-base">Live Activity</CardTitle></CardHeader>
             <CardContent className="p-0">
-              <ActivityFeed streamUrl="/api/ticker/stream" />
+              {/* Audit batch rank=15 — was /api/ticker/stream which emits
+                  `event: tick` named frames the ActivityFeed could not
+                  consume. /api/activity/stream emits unnamed ActivityEvent
+                  frames matching the component's onmessage contract. */}
+              <ActivityFeed streamUrl="/api/activity/stream" />
             </CardContent>
           </Card>
         </AnimateSection>

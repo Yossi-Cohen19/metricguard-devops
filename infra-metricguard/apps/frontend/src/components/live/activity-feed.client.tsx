@@ -25,8 +25,14 @@ export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
     const es = new EventSource(streamUrl);
     es.onmessage = (e) => {
       try {
-        const ev = JSON.parse(e.data) as ActivityEvent;
-        setEvents((prev) => [ev, ...prev].slice(0, MAX_EVENTS));
+        const ev = JSON.parse(e.data) as Partial<ActivityEvent>;
+        // Audit batch rank=15 — defensive schema guard. The pre-fix wire
+        // format from /api/ticker/stream returned a {atRiskDollars,timestamp}
+        // payload that produced an undefined-keyed React row + a noisy
+        // console error. Drop any frame missing the required ActivityEvent
+        // fields silently rather than rendering garbage.
+        if (!ev?.id || !ev?.kind || !ev?.ts) return;
+        setEvents((prev) => [ev as ActivityEvent, ...prev].slice(0, MAX_EVENTS));
       } catch { /* ignore malformed */ }
     };
     return () => es.close();
