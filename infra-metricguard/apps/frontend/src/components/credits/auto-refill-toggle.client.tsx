@@ -25,6 +25,25 @@ export function AutoRefillToggle({ initial, hasPriorPurchase }: AutoRefillToggle
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patchBody),
       });
+
+      // Audit batch rank=5 — the prior code skipped past res.ok and tried
+      // to setState with whatever JSON the error page returned, so a 404
+      // (route not deployed) or 502 (backend down) silently set state to
+      // {error: "..."} and showed a misleading "Auto-refill enabled"
+      // toast. Guard the response status before consuming it.
+      if (!res.ok) {
+        let message = 'Auto-refill is unavailable right now — try again.';
+        try {
+          const errBody = (await res.json()) as { error?: string; message?: string };
+          if (errBody?.message) message = errBody.message;
+          else if (errBody?.error) message = errBody.error;
+        } catch {
+          // Non-JSON error body — fall through to the default message.
+        }
+        toast.error(message);
+        return;
+      }
+
       const data: AutoRefillState = await res.json();
       setState(data);
       setThreshold(data.threshold_credits);
