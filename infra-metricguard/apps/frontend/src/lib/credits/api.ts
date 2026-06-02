@@ -48,7 +48,19 @@ export async function validateCoupon(code: string): Promise<CouponValidation> {
 
 export async function releaseReservation(id: string): Promise<{ released: boolean }> {
   if (useFixtures()) return { released: true };
-  return call<{ released: boolean }>(`/api/v1/credits/reservations/${encodeURIComponent(id)}/release`, { method: 'POST' });
+  // Audit batch rank=4 — was POST /credits/reservations/{id}/release which
+  // 404s; the Go handler at credits.go:223 (CreditsHandler.Release) is
+  // POST /credits/release with body {reservation_id: id}. The upstream
+  // returns {ok: true}; map it to the {released: boolean} the frontend
+  // already consumes.
+  const out = await call<{ ok?: boolean; released?: boolean }>(
+    '/api/v1/credits/release',
+    {
+      method: 'POST',
+      body: JSON.stringify({ reservation_id: id }),
+    },
+  );
+  return { released: out.released ?? out.ok ?? false };
 }
 
 export async function updateAutoRefill(patch: Partial<AutoRefillState>): Promise<AutoRefillState> {

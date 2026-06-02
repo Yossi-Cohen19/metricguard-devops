@@ -196,6 +196,121 @@ func (h *CouponsHandler) Redeem(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Validate runs the same pre-flight checks as Redeem WITHOUT mutating any
+// state. The CouponRedeemForm calls this on input to surface the coupon's
+// metadata (credits, expires_at) AND any pre-flight rejection reason
+// (already-redeemed / capped / inactive / expired / not-found) before the
+// user clicks Redeem.
+//
+// POST /api/v1/coupons/validate.
+// Body: {"code": "CELEBRATING_METRICGUARD_LAUNCH"}.
+//
+// Success: 200 {"valid": true, "credits": N, "expires_at": "…",
+//                "redemptions_left": N | null}.
+// Rejection: 200 {"valid": false, "reason": "<machine-readable>"}.
+//
+// 200 for the rejection path because the form needs to render the message
+// the same way regardless of cause; only schema-shape problems return 4xx.
+//
+// Audit batch rank=4. Uses the master pool (not RLS) to match Redeem's
+// cross-org COUNT(*) against coupon_redemptions.
+func (h *CouponsHandler) Validate(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, couponRedeemMaxBytes)
+	var req struct {
+		Code string `json:"code"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
+		return
+	}
+	code := strings.ToUpper(strings.TrimSpace(req.Code))
+	if code == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "code is required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	var (
+		credits        int
+		expiresAt      time.Time
+		active         bool
+		maxRedemptions *int
+	)
+	err := h.db.QueryRow(ctx,
+		`SELECT credits, expires_at, active, max_redemptions
+		 FROM coupons WHERE code = $1`,
+		code,
+	).Scan(&credits, &expiresAt, &active, &maxRedemptions)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "reason": "coupon_not_found"})
+		return
+	}
+	if err != nil {
+		h.log.Error("coupon validate: lookup", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	if !active {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "reason": "coupon_inactive"})
+		return
+	}
+	if time.Now().After(expiresAt) {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "reason": "coupon_expired"})
+		return
+	}
+
+	// Per-org already-redeemed check — matches Redeem's UNIQUE-violation path.
+	var alreadyRedeemed bool
+	if err := h.db.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM coupon_redemptions WHERE coupon_code = $1 AND org_id = $2)`,
+		code, orgID,
+	).Scan(&alreadyRedeemed); err != nil {
+		h.log.Error("coupon validate: exists", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if alreadyRedeemed {
+		writeJSON(w, http.StatusOK, map[string]any{"valid": false, "reason": "already_redeemed"})
+		return
+	}
+
+	// Global cap check — same shape as Redeem.
+	var redemptionsLeft *int
+	if maxRedemptions != nil {
+		var used int
+		if err := h.db.QueryRow(ctx,
+			`SELECT COUNT(*) FROM coupon_redemptions WHERE coupon_code = $1`,
+			code,
+		).Scan(&used); err != nil {
+			h.log.Error("coupon validate: count", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		if used >= *maxRedemptions {
+			writeJSON(w, http.StatusOK, map[string]any{"valid": false, "reason": "coupon_limit_reached"})
+			return
+		}
+		left := *maxRedemptions - used
+		redemptionsLeft = &left
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"valid":            true,
+		"credits":          credits,
+		"expires_at":       expiresAt.UTC().Format(time.RFC3339),
+		"redemptions_left": redemptionsLeft,
+	})
+}
+
 // AdminStats returns redemption stats for a coupon code. Behind AdminGuard.
 // GET /api/v1/admin/coupons/{code}/stats
 func (h *CouponsHandler) AdminStats(w http.ResponseWriter, r *http.Request) {

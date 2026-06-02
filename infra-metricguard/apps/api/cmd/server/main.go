@@ -351,6 +351,8 @@ func main() {
 			// Promotional coupon redemption — requires the user to be
 			// signed in (have an active license) before they can redeem.
 			r.Post("/coupons/redeem", couponsH.Redeem)
+			// Audit batch rank=4 — pre-flight check for the CouponRedeemForm.
+			r.Post("/coupons/validate", couponsH.Validate)
 
 			// Free + PRO: basic findings access. Audit batch rank=13 — five
 			// aggregation endpoints (overview/timeline/by-owner/by-repository/
