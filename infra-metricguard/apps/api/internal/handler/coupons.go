@@ -80,9 +80,17 @@ func (h *CouponsHandler) Redeem(w http.ResponseWriter, r *http.Request) {
 		active         bool
 		maxRedemptions *int
 	)
+	// Audit batch rank=7 — FOR UPDATE serializes concurrent redemptions of
+	// the same coupon code across orgs. Without it, N goroutines racing on
+	// a coupon with max_redemptions = K can all observe `used < K` before
+	// any INSERT lands, then all succeed — direct revenue loss whenever a
+	// capped promo bursts. The row lock holds for the rest of this tx (the
+	// COUNT + INSERT below), so all redemptions of the same coupon block
+	// behind whoever holds the lock and re-read `used` consistently.
 	err = tx.QueryRow(ctx,
 		`SELECT credits, expires_at, active, max_redemptions
-		 FROM coupons WHERE code = $1`,
+		 FROM coupons WHERE code = $1
+		 FOR UPDATE`,
 		code,
 	).Scan(&credits, &expiresAt, &active, &maxRedemptions)
 	if errors.Is(err, pgx.ErrNoRows) {
