@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/metricguard/api/internal/crypto"
+	"github.com/metricguard/api/internal/integration"
 )
 
 // integrationsToggleMaxBytes caps the PUT /api/v1/integrations/{provider}
@@ -354,6 +356,139 @@ type JiraConfig struct {
 // by the SARIF handler to decide whether to attempt a Jira call at all.
 func (j JiraConfig) IsComplete() bool {
 	return j.BaseURL != "" && j.Email != "" && j.APIToken != "" && j.ProjectKey != ""
+}
+
+// integrationTestMaxBytes caps the POST /api/v1/integrations/{provider}/test
+// body. The proxy at apps/frontend/src/app/api/proxy/integrations/[provider]/test/route.ts
+// sends a tiny `{test_mode, subject_prefix, severity, synthetic}` envelope —
+// 4 KiB is the existing small-POST pattern. (Audit batch rank=12)
+const integrationTestMaxBytes = 4 << 10
+
+// IntegrationTestRequest is the request body for POST /integrations/{provider}/test.
+// All fields are optional; defaults are applied below so a body-less POST from
+// the Settings "Send test alert" button still works.
+type IntegrationTestRequest struct {
+	TestMode      bool   `json:"test_mode"`
+	SubjectPrefix string `json:"subject_prefix"`
+	Severity      string `json:"severity"`
+	Synthetic     bool   `json:"synthetic"`
+}
+
+// IntegrationTestResponse is the response body for a successful test dispatch.
+type IntegrationTestResponse struct {
+	Success  bool   `json:"success"`
+	Provider string `json:"provider"`
+	SentAt   string `json:"sent_at"`
+	DryRun   bool   `json:"dry_run"`
+}
+
+// Test dispatches a synthetic [TEST]-prefixed alert through the per-org
+// integration so the Settings "Send test alert" button can verify the
+// webhook URL / API token actually work end-to-end.
+//
+// POST /api/v1/integrations/{provider}/test  (LicenseAuth + ProGuard)
+//
+// Audit batch rank=12 — without this endpoint the Settings test button
+// 404s and customers cannot validate their integration setup before
+// their first real critical finding fires.
+//
+// Behavior:
+//   - provider ∈ {slack, jira} (mirrors proxy ALLOWED_PROVIDERS); else 400.
+//   - 412 integration_not_configured if the per-org config is missing /
+//     incomplete / disabled — this is the signal the proxy surfaces to the
+//     UI as "Configure Slack/Jira first."
+//   - On success returns {success:true, provider, sent_at, dry_run:true}.
+//     dry_run=true is permanent for this endpoint: the alert IS sent, but
+//     it never triggers downstream founder fanout (we directly invoke the
+//     per-org Slack/Jira client, bypassing any global Notifier path).
+//   - Upstream errors (slack 4xx/5xx, jira API failure) are masked at the
+//     handler boundary the same way CreateJiraIssue does (G1-08).
+func (h *IntegrationsHandler) Test(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	provider := chi.URLParam(r, "provider")
+	if provider != "slack" && provider != "jira" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_provider"})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, integrationTestMaxBytes)
+	var req IntegrationTestRequest
+	// Tolerate an empty body — the proxy sends a payload, but a direct
+	// curl-from-CLI may not. Defaults below cover both paths.
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &req); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large (max 4KiB)"})
+			return
+		}
+	}
+	if req.SubjectPrefix == "" {
+		req.SubjectPrefix = "[TEST]"
+	}
+	if req.Severity == "" {
+		req.Severity = "critical"
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	synthetic := integration.CriticalFinding{
+		RuleID:     "MG-TEST-001",
+		Severity:   req.Severity,
+		Repository: "metricguard/test",
+		FilePath:   "test/synthetic.go",
+		Message: fmt.Sprintf(
+			"%s MetricGuard integration test. This is a synthetic finding to verify your %s integration works end-to-end. No action required.",
+			req.SubjectPrefix, provider,
+		),
+	}
+
+	switch provider {
+	case "slack":
+		cfg := GetSlackConfig(h.db, ctx, orgID, h.cr)
+		if !cfg.Enabled || cfg.WebhookURL == "" {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+				"error":  "integration_not_configured",
+				"detail": "Slack integration is disabled or webhook URL is missing. Enable Slack in Settings and save a webhook URL first.",
+			})
+			return
+		}
+		sc := integration.NewSlackClient(cfg.WebhookURL)
+		if err := sc.SendCardinalityAlert(synthetic); err != nil {
+			h.log.Error("integration test slack send failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "slack test send failed — check webhook URL"})
+			return
+		}
+	case "jira":
+		cfg := GetJiraConfig(h.db, ctx, orgID, h.cr)
+		if !cfg.Enabled || !cfg.IsComplete() {
+			writeJSON(w, http.StatusPreconditionFailed, map[string]string{
+				"error":  "integration_not_configured",
+				"detail": "Jira integration is disabled or credentials are incomplete. Enable Jira and supply base_url, email, api_token, and project_key first.",
+			})
+			return
+		}
+		jc := integration.NewJiraClient(cfg.BaseURL, cfg.Email, cfg.APIToken, cfg.ProjectKey)
+		if _, err := jc.CreateIssue(synthetic); err != nil {
+			h.log.Error("integration test jira create failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "jira test failed — check integration settings"})
+			return
+		}
+	}
+
+	h.log.Info("integration test dispatched",
+		"provider", provider, "org_id", orgID, "test_mode", req.TestMode)
+
+	writeJSON(w, http.StatusOK, IntegrationTestResponse{
+		Success:  true,
+		Provider: provider,
+		SentAt:   time.Now().UTC().Format(time.RFC3339),
+		DryRun:   true,
+	})
 }
 
 // GetJiraConfig returns per-tenant Jira credentials for an org. Caller falls

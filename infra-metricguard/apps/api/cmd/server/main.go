@@ -330,6 +330,10 @@ func main() {
 			// Integration config (admin toggles)
 			r.Get("/integrations", integrationsH.List)
 			r.Put("/integrations/{provider}", integrationsH.Toggle)
+			// Audit batch rank=12 — Settings "Send test alert" endpoint.
+			// Dispatches a synthetic [TEST]-prefixed finding through the
+			// per-org webhook/Jira so users can verify config before relying on it.
+			r.Post("/integrations/{provider}/test", integrationsH.Test)
 
 			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces)
 			r.With(middleware.RequirePro).Get("/findings/hotspots", findingsH.Hotspots)
