@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/metricguard/api/internal/handler"
 )
 
 // IPRateLimiter is a thread-safe sliding-window counter keyed by IP.
@@ -117,6 +119,162 @@ func RateLimitByIP(l *IPRateLimiter) func(http.Handler) http.Handler {
 				_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
 				return
 			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// OrgRateLimiter is a sliding-window counter keyed by org_id (set by
+// LicenseAuth). Used for authenticated read-heavy endpoints where per-IP
+// limits are too coarse — multiple users behind a corporate egress can
+// share an IP, and the org_id is the contractual quota carrier.
+//
+// Audit batch rank=13.
+type OrgRateLimiter struct {
+	mu            sync.Mutex
+	hits          map[string][]time.Time
+	limit         int
+	window        time.Duration
+	maxOrgs       int
+	sweepInterval time.Duration
+	lastSwep      time.Time
+}
+
+// NewOrgRateLimiter returns a per-org sliding-window limiter. Caller must
+// install it AFTER middleware.LicenseAuth so the org_id is in context.
+func NewOrgRateLimiter(limit int, window time.Duration) *OrgRateLimiter {
+	return &OrgRateLimiter{
+		hits:          make(map[string][]time.Time),
+		limit:         limit,
+		window:        window,
+		maxOrgs:       10_000,
+		sweepInterval: maxDuration(window, time.Minute),
+	}
+}
+
+// Allow returns true and records a hit for `orgID` if it is under cap.
+// Mirrors IPRateLimiter.Allow including the periodic-sweep memory bound.
+func (l *OrgRateLimiter) Allow(orgID string) bool {
+	now := time.Now()
+	cutoff := now.Add(-l.window)
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if len(l.hits) > l.maxOrgs || now.Sub(l.lastSwep) > l.sweepInterval {
+		for k, ts := range l.hits {
+			pruned := pruneBefore(ts, cutoff)
+			if len(pruned) == 0 {
+				delete(l.hits, k)
+			} else {
+				l.hits[k] = pruned
+			}
+		}
+		l.lastSwep = now
+	}
+
+	pruned := pruneBefore(l.hits[orgID], cutoff)
+	if len(pruned) >= l.limit {
+		l.hits[orgID] = pruned
+		return false
+	}
+	l.hits[orgID] = append(pruned, now)
+	return true
+}
+
+// RateLimitByOrg returns a chi-compatible middleware that gates the request
+// by the org-keyed limiter. Must run AFTER LicenseAuth so r.Context()
+// already carries the orgIDKey value. Requests with no org context (which
+// should not occur under LicenseAuth) fall through with 401.
+func RateLimitByOrg(l *OrgRateLimiter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
+			if orgID == "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"org context required"}`))
+				return
+			}
+			if !l.Allow(orgID) {
+				w.Header().Set("Retry-After", "60")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"rate limit exceeded"}`))
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// OrgInflightSemaphore bounds CONCURRENT in-flight requests per org for
+// expensive endpoints. Audit batch rank=13 wires it on POST /sarif/upload —
+// credit reservation bounds the count of uploads but not their concurrency,
+// so a single org cannot consume the entire pgx pool / disk-I/O bandwidth
+// by paying for many parallel uploads.
+//
+// Implementation: per-org integer counter. Acquire returns false when the
+// org is at cap; the response middleware surfaces 429 with Retry-After. On
+// success the request runs and Release decrements (deferred in the wrapper).
+type OrgInflightSemaphore struct {
+	mu       sync.Mutex
+	inflight map[string]int
+	limit    int
+}
+
+// NewOrgInflightSemaphore returns a per-org concurrency limiter. The map
+// is sized lazily; release deletes the key when the counter drops to zero
+// so memory is bounded by the number of orgs WITH active requests, not the
+// number of orgs that have ever called.
+func NewOrgInflightSemaphore(limit int) *OrgInflightSemaphore {
+	return &OrgInflightSemaphore{
+		inflight: make(map[string]int),
+		limit:    limit,
+	}
+}
+
+func (s *OrgInflightSemaphore) acquire(orgID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inflight[orgID] >= s.limit {
+		return false
+	}
+	s.inflight[orgID]++
+	return true
+}
+
+func (s *OrgInflightSemaphore) release(orgID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c := s.inflight[orgID]; c > 1 {
+		s.inflight[orgID] = c - 1
+	} else {
+		delete(s.inflight, orgID)
+	}
+}
+
+// InflightLimitByOrg returns a chi-compatible middleware that rejects a
+// request with 429 if the org is at the concurrency cap; otherwise it runs
+// and releases the slot when the handler returns. Must run AFTER LicenseAuth.
+func InflightLimitByOrg(s *OrgInflightSemaphore) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
+			if orgID == "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"org context required"}`))
+				return
+			}
+			if !s.acquire(orgID) {
+				w.Header().Set("Retry-After", "30")
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = w.Write([]byte(`{"error":"too many concurrent requests for this org"}`))
+				return
+			}
+			defer s.release(orgID)
 			next.ServeHTTP(w, r)
 		})
 	}

@@ -227,12 +227,33 @@ func main() {
 	// helm-history record carries; no secret material.
 	r.Get("/version", handler.VersionHandler(Version))
 
+	// Audit batch rank=13 — pre-auth probing limiter for the license endpoints.
+	// 30 hits / minute / IP closes the surface against bulk key_hash / revoked_jwts
+	// probing without affecting legitimate CLI usage (one JWT refresh per scan,
+	// activate is one-shot, validate is rare). Shared instance across the three
+	// routes so a single attacker IP cannot rotate endpoints to bypass the cap.
+	licenseProbeLimiter := middleware.NewIPRateLimiter(30, time.Minute)
+
+	// Audit batch rank=13 — per-org sliding-window limiters for the read-heavy
+	// dashboard endpoints. 60/min covers a tab open + drill-down click pattern
+	// comfortably; bulk-update gets a tighter 10/min cap because each PATCH can
+	// touch 1000 findings.
+	dashboardReadLimiter := middleware.NewOrgRateLimiter(60, time.Minute)
+	bulkUpdateLimiter := middleware.NewOrgRateLimiter(10, time.Minute)
+
+	// Audit batch rank=13 — per-org concurrency cap on /sarif/upload. Credits
+	// gate the COUNT but not the CONCURRENCY: a single org could otherwise
+	// open dozens of parallel uploads and starve the pgx pool / disk-I/O
+	// across the fleet. Three concurrent uploads per org keeps a small CI
+	// fleet productive while preventing pathological parallelism.
+	sarifUploadConcurrency := middleware.NewOrgInflightSemaphore(3)
+
 	// API v1
 	r.Route("/api/v1", func(r chi.Router) {
 		// Public: license validation + JWT refresh (CLI uses these — no
 		// org-context middleware because the request itself carries the key).
-		r.Post("/license/validate", licenseH.Validate)
-		r.Post("/license/refresh", licenseH.Refresh)
+		r.With(middleware.RateLimitByIP(licenseProbeLimiter)).Post("/license/validate", licenseH.Validate)
+		r.With(middleware.RateLimitByIP(licenseProbeLimiter)).Post("/license/refresh", licenseH.Refresh)
 		// /license/activate is the first-time-setup variant of /license/refresh.
 		// The CLI's `metricguard activate <KEY>` (metricguard/core/license.py
 		// `activate_license`) POSTs the license key here and caches the returned
@@ -243,7 +264,7 @@ func main() {
 		// org+tier, return {"token", "expires_at", "tier"}); the semantic
 		// distinction is purely client-side ("I have no cached JWT" vs.
 		// "my cached JWT is near expiry"). Alias so both spellings work.
-		r.Post("/license/activate", licenseH.Refresh)
+		r.With(middleware.RateLimitByIP(licenseProbeLimiter)).Post("/license/activate", licenseH.Refresh)
 		// G4-14: published list of revoked license-JWT jtis. Public —
 		// CLI verifier pulls on each refresh, no license auth needed.
 		r.Get("/license/revoked-jtis", licenseH.RevokedJTIs)
@@ -274,8 +295,12 @@ func main() {
 
 			// SARIF upload — Pro/Enterprise pass through, credits-tier
 			// reserves a credit which the handler then completes on success
-			// or releases on failure.
-			r.With(middleware.RequireCreditOrPro(pool, log)).Post("/sarif/upload", sarifH.Upload)
+			// or releases on failure. Audit batch rank=13 — per-org inflight
+			// semaphore caps concurrent uploads at 3 so no single org can
+			// saturate the pgx pool / disk-I/O across the fleet.
+			r.With(middleware.InflightLimitByOrg(sarifUploadConcurrency)).
+				With(middleware.RequireCreditOrPro(pool, log)).
+				Post("/sarif/upload", sarifH.Upload)
 
 			// Free + PRO: billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
@@ -303,13 +328,18 @@ func main() {
 			// signed in (have an active license) before they can redeem.
 			r.Post("/coupons/redeem", couponsH.Redeem)
 
-			// Free + PRO: basic findings access
+			// Free + PRO: basic findings access. Audit batch rank=13 — five
+			// aggregation endpoints (overview/timeline/by-owner/by-repository/
+			// hotspots) and the bulk PATCH share per-org sliding-window limits
+			// so a runaway dashboard tab or scripted client cannot saturate
+			// the DB. The non-aggregated GETs (list, by id) stay uncapped to
+			// preserve existing pagination / detail-drawer UX.
 			r.Get("/findings", findingsH.List)
-			r.Get("/findings/overview", findingsH.Overview)
-			r.Get("/findings/timeline", findingsH.Timeline)
-			r.Get("/findings/by-owner", findingsH.ByOwner)
-			r.Get("/findings/by-repository", findingsH.ByRepository)
-			r.Patch("/findings/bulk", findingsH.BulkUpdate)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/overview", findingsH.Overview)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/timeline", findingsH.Timeline)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner", findingsH.ByOwner)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-repository", findingsH.ByRepository)
+			r.With(middleware.RateLimitByOrg(bulkUpdateLimiter)).Patch("/findings/bulk", findingsH.BulkUpdate)
 			r.Get("/findings/{id}", findingsH.GetByID)
 			r.Post("/findings/{id}/jira", findingsH.CreateJiraIssue)
 			// Audit batch rank=11 — Sprint Planner bulk-ship endpoint.
@@ -335,8 +365,12 @@ func main() {
 			// per-org webhook/Jira so users can verify config before relying on it.
 			r.Post("/integrations/{provider}/test", integrationsH.Test)
 
-			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces)
-			r.With(middleware.RequirePro).Get("/findings/hotspots", findingsH.Hotspots)
+			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
+			// Audit batch rank=13 — same per-org dashboard read cap as the
+			// other aggregation endpoints.
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).
+				With(middleware.RequirePro).
+				Get("/findings/hotspots", findingsH.Hotspots)
 		})
 
 		// Admin-only: super admin metrics (protected by ADMIN_USER_ID check)
