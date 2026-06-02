@@ -30,6 +30,9 @@ func TestBodyCap(t *testing.T) {
 		{"credits.Complete", creditsBodyMaxBytes, http.MethodPost, NewCreditsHandler(nil, log).Complete},
 		{"integrations.Toggle", integrationsToggleMaxBytes, http.MethodPut, NewIntegrationsHandler(nil, log, nil).Toggle},
 		{"policy.Upload", policyUploadMaxBytes, http.MethodPost, NewPolicyHandler(nil, log).Upload},
+		// Audit batch rank=21 — baseline upload trips MaxBytesReader at 1 MiB
+		// before any DB access, mirroring the other authenticated JSON endpoints.
+		{"baseline.Upload", baselineUploadMaxBytes, http.MethodPost, NewBaselineHandler(nil, log).Upload},
 	}
 
 	for _, tc := range cases {
