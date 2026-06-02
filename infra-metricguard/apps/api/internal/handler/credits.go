@@ -291,6 +291,7 @@ func (h *CreditsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		h.log.Error("credits Reserve: begin tx", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -323,6 +324,7 @@ func (h *CreditsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 		orgID,
 	)
 	if err != nil {
+		h.log.Error("credits Reserve: increment reserved", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -334,11 +336,13 @@ func (h *CreditsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 		orgID,
 	).Scan(&reservationID)
 	if err != nil {
+		h.log.Error("credits Reserve: create reservation", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
 
 	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("credits Reserve: commit", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -371,6 +375,7 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		h.log.Error("credits Complete: begin tx", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -384,6 +389,7 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		req.ReservationID, orgID,
 	)
 	if err != nil {
+		h.log.Error("credits Complete: update status", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -404,6 +410,7 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 			// Idempotent: the credit was already deducted on the first call.
 			// Commit the (no-op) tx so the connection is returned cleanly.
 			if err := tx.Commit(ctx); err != nil {
+				h.log.Error("credits Complete: idempotent commit", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 				return
 			}
@@ -425,11 +432,13 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		orgID,
 	)
 	if err != nil {
+		h.log.Error("credits Complete: deduct credits", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
 
 	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("credits Complete: commit", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -471,6 +480,7 @@ func (h *CreditsHandler) Release(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		h.log.Error("credits Release: begin tx", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -485,6 +495,7 @@ func (h *CreditsHandler) Release(w http.ResponseWriter, r *http.Request) {
 		req.ReservationID, orgID,
 	)
 	if err != nil {
+		h.log.Error("credits Release: update status", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
@@ -503,11 +514,13 @@ func (h *CreditsHandler) Release(w http.ResponseWriter, r *http.Request) {
 		 WHERE org_id = $1`,
 		orgID,
 	); err != nil {
+		h.log.Error("credits Release: release hold", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
 
 	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("credits Release: commit", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
