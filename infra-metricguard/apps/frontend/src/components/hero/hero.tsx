@@ -35,8 +35,22 @@ export function Hero(props: HeroProps) {
   return (
     <article
       data-hero-variant="happy"
+      data-testid="hero-region"
       className="relative w-full min-h-[400px] rounded-2xl border border-neutral-800 bg-neutral-950 overflow-hidden"
     >
+      {/* Floating money ticker chip — Spec §5.1 + Plan 4 Phase 1 Task 6.11.
+          Click-through to /findings?at_risk=true so the chip is a real CTA,
+          not just decoration. */}
+      <Link
+        href="/findings?at_risk=true"
+        data-testid="hero-money-ticker-chip"
+        className="absolute top-3 right-3 z-10 inline-flex items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/80 px-3 py-1.5 font-mono text-sm tabular-nums backdrop-blur hover:border-neutral-600"
+      >
+        <span className="text-[10px] uppercase tracking-widest text-white/60">
+          At risk right now
+        </span>
+        <HeroMoneyTicker initialAtRiskDollars={props.initialAtRiskDollars ?? 12500} />
+      </Link>
       <div
         data-hero-grid
         className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 p-6"
@@ -91,15 +105,10 @@ export function Hero(props: HeroProps) {
           </Link>
         </aside>
       </div>
-      {/* Increment 5 cinematic-D zone: X-Ray panel + live money ticker. */}
-      {/* Mounted as client islands; the surrounding RSC shell stays free of */}
-      {/* cookies()/headers()/auth() so PPR does not silently downgrade. */}
-      <div className="px-6 pb-6 -mt-2 grid gap-6 lg:grid-cols-[1.4fr_1fr] items-center">
+      {/* Increment 5 cinematic-D zone: X-Ray panel. The live money ticker
+          moved up to the floating top-right chip (Task 6.11). */}
+      <div className="px-6 pb-6 -mt-2">
         <HeroXRay />
-        <div className="flex flex-col gap-2">
-          <p className="text-xs uppercase tracking-widest text-white/60">At risk right now</p>
-          <HeroMoneyTicker initialAtRiskDollars={props.initialAtRiskDollars ?? 12500} />
-        </div>
       </div>
     </article>
   );
