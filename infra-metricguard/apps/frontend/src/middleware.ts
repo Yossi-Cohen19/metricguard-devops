@@ -44,35 +44,43 @@ function applySecurityHeaders(response: NextResponse, nonce: string, csp: string
   return response;
 }
 
+// rank=53: PUBLIC_ROUTE_PATTERNS is exported as a top-level const so the
+// matcher's source-of-truth lives in a single, importable place. The
+// clerk-public-matcher.test.ts vitest exercises every entry against the
+// same createRouteMatcher used at runtime, so a delete-by-accident in
+// this list fails a specific named test rather than silently locking a
+// public surface behind Clerk.
+export const PUBLIC_ROUTE_PATTERNS: string[] = [
+  "/",
+  "/docs",
+  "/faq",
+  "/pricing",
+  "/preview(.*)",
+  "/sign-in(.*)",
+  "/sign-up(.*)",
+  "/api/health",
+  // OG image endpoints — open-graph unfurls (Slack/Discord/Twitter/etc.)
+  // hit these unauthenticated. Single prefix matches /api/og, /api/og/hero,
+  // /api/og/share-card/[variant], /api/og/deck-slide/[slide].
+  "/api/og(.*)",
+  // Canva share-link delivery — the token in the path authorizes via
+  // resolveShareLink + expiry; no Clerk session required.
+  "/api/share/(.*)",
+  // Search-engine crawlers (Google/Bing/etc.) — the route-config matcher
+  // exclusion regex above does not cover xml/txt extensions, so these
+  // need explicit public entries.
+  "/sitemap.xml",
+  "/robots.txt",
+  // Dev-only a11y harness routes; the page handlers themselves return
+  // notFound() when NODE_ENV === "production", so this matcher is safe.
+  "/devtest/(.*)",
+];
+
 // Dynamic import to avoid Clerk validation when key is not configured
 async function getClerkMiddleware() {
   const { clerkMiddleware, createRouteMatcher } = await import("@clerk/nextjs/server");
 
-  const isPublicRoute = createRouteMatcher([
-    "/",
-    "/docs",
-    "/faq",
-    "/pricing",
-    "/preview(.*)",
-    "/sign-in(.*)",
-    "/sign-up(.*)",
-    "/api/health",
-    // OG image endpoints — open-graph unfurls (Slack/Discord/Twitter/etc.)
-    // hit these unauthenticated. Single prefix matches /api/og, /api/og/hero,
-    // /api/og/share-card/[variant], /api/og/deck-slide/[slide].
-    "/api/og(.*)",
-    // Canva share-link delivery — the token in the path authorizes via
-    // resolveShareLink + expiry; no Clerk session required.
-    "/api/share/(.*)",
-    // Search-engine crawlers (Google/Bing/etc.) — the route-config matcher
-    // exclusion regex above does not cover xml/txt extensions, so these
-    // need explicit public entries.
-    "/sitemap.xml",
-    "/robots.txt",
-    // Dev-only a11y harness routes; the page handlers themselves return
-    // notFound() when NODE_ENV === "production", so this matcher is safe.
-    "/devtest/(.*)",
-  ]);
+  const isPublicRoute = createRouteMatcher(PUBLIC_ROUTE_PATTERNS);
 
   const isAdminRoute = createRouteMatcher(["/admin(.*)"]);
 
