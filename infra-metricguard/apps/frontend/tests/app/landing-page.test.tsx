@@ -9,7 +9,22 @@ vi.mock("next/navigation", () => ({
   usePathname: () => "/",
 }));
 
+function installLocalStoragePolyfill() {
+  const store = new Map<string, string>();
+  const ls = {
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    setItem: (k: string, v: string) => { store.set(k, String(v)); },
+    removeItem: (k: string) => { store.delete(k); },
+    clear: () => { store.clear(); },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    get length() { return store.size; },
+  };
+  Object.defineProperty(window, "localStorage", { value: ls, writable: true, configurable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: ls, writable: true, configurable: true });
+}
+
 beforeAll(() => {
+  installLocalStoragePolyfill();
   if (typeof globalThis.matchMedia !== "function") {
     Object.defineProperty(window, "matchMedia", {
       writable: true,

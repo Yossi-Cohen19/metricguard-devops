@@ -22,6 +22,7 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
 import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
+import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -173,6 +174,65 @@ export default function LandingPage() {
         </div>
 
         <ProofStrip />
+      </section>
+
+      {/* Recent cardinality bombs — auto-rotating gallery (Spec §4 GAP 2) */}
+      <section
+        aria-labelledby="recent-bombs-heading"
+        className="border-b border-border bg-background/40"
+      >
+        <div className="mx-auto max-w-6xl px-4 py-12 md:px-6 md:py-16">
+          <h2
+            id="recent-bombs-heading"
+            className="mb-6 text-2xl font-semibold tracking-tight md:text-3xl"
+          >
+            Recent cardinality bombs
+          </h2>
+          <p className="mb-8 max-w-2xl text-sm text-muted-foreground md:text-base">
+            Real patterns we&apos;ve traced in the wild. Each one is one source line away from a
+            five-figure invoice.
+          </p>
+          <div className="relative">
+            <HeroRotate>
+              <article className="rounded-2xl border border-border bg-card p-6 md:p-8">
+                <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                  Datadog · runtime label
+                </p>
+                <h3 className="mt-2 text-xl font-semibold">
+                  request_id leaks into a Datadog tag
+                </h3>
+                <p className="mt-3 text-sm text-muted-foreground md:text-base">
+                  A per-request UUID lands inside <code>tags=[&quot;request_id:&quot;+req.id]</code> on
+                  a counter — 7,200 new time series per minute, $47,000/mo at list price.
+                </p>
+              </article>
+              <article className="rounded-2xl border border-border bg-card p-6 md:p-8">
+                <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                  CloudWatch · EMF dimension
+                </p>
+                <h3 className="mt-2 text-xl font-semibold">
+                  user_id used as an EMF dimension
+                </h3>
+                <p className="mt-3 text-sm text-muted-foreground md:text-base">
+                  A high-cardinality identifier emitted as a CloudWatch EMF dimension — 1.2M unique
+                  metric names, $32,000/mo overage on the Embedded Metric Format ingest.
+                </p>
+              </article>
+              <article className="rounded-2xl border border-border bg-card p-6 md:p-8">
+                <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+                  Prometheus · histogram label
+                </p>
+                <h3 className="mt-2 text-xl font-semibold">
+                  URL path used as a histogram label
+                </h3>
+                <p className="mt-3 text-sm text-muted-foreground md:text-base">
+                  A raw path (with query string) used as a label on a request-latency histogram —
+                  unbounded label set causes the Prometheus server to OOM after 14 days.
+                </p>
+              </article>
+            </HeroRotate>
+          </div>
+        </div>
       </section>
 
       <section className="border-b border-border">
