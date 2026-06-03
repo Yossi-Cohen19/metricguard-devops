@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 )
@@ -193,15 +195,48 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	// rank=46: wrap read + UPSERT in a single tx with SELECT … FOR UPDATE so
+	// two concurrent PUTs against the same (org, provider) row serialize
+	// behind the row lock instead of clobbering each other (last-writer-wins
+	// would silently drop the field the other PUT was setting). FOR UPDATE
+	// is a no-op on a missing row (pgx.ErrNoRows) so the new-row path stays
+	// the same; existing-row PUTs serialize behind the lock for the rest of
+	// this tx (the UPSERT below).
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("integrations toggle: begin tx", "error", err, "provider", provider, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	// Load existing config so we can merge — caller only sends fields
 	// they want to change. B-1: read from the encrypted column only.
 	var existingEnc []byte
-	_ = h.db.QueryRow(ctx,
-		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2`,
+	if err := tx.QueryRow(ctx,
+		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2
+		 FOR UPDATE`,
 		orgID, provider,
-	).Scan(&existingEnc)
+	).Scan(&existingEnc); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		// Transient DB error reading the existing row — surface as 503 so the
+		// caller can retry instead of silently overwriting with a blank merge
+		// blob (which would wipe Slack webhook URL / Jira API token).
+		h.log.Error("integrations toggle: read existing", "error", err, "provider", provider, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
+		return
+	}
 	cfg := map[string]string{}
-	_ = json.Unmarshal(decodeConfig(h.cr, existingEnc, nil), &cfg)
+	if len(existingEnc) > 0 {
+		decoded := decodeConfig(h.cr, existingEnc, nil)
+		if err := json.Unmarshal(decoded, &cfg); err != nil {
+			// Existing row had bytes but the unmarshal failed — refuse to
+			// overwrite a corrupt blob with a merge that would silently drop
+			// every preserved-by-omission field. 500 surfaces it for ops.
+			h.log.Error("integrations toggle: existing config did not unmarshal", "error", err, "provider", provider, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "toggle failed"})
+			return
+		}
+	}
 
 	if req.MinSeverity != nil {
 		cfg["min_severity"] = normalizeMinSeverity(*req.MinSeverity)
@@ -260,14 +295,19 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_, err := h.db.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`INSERT INTO integration_configs (org_id, provider, enabled, config_enc, updated_at)
 		 VALUES ($1, $2, $3, $4, NOW())
 		 ON CONFLICT (org_id, provider) DO UPDATE SET enabled = $3, config_enc = $4, updated_at = NOW()`,
 		orgID, provider, req.Enabled, encCfg,
-	)
-	if err != nil {
+	); err != nil {
 		h.log.Error("failed to toggle integration", "error", err, "provider", provider)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "toggle failed"})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("integrations toggle: commit", "error", err, "provider", provider, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "toggle failed"})
 		return
 	}
