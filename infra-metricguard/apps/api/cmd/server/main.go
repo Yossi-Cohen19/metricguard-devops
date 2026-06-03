@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 
@@ -709,9 +710,38 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 			continue
 		}
 
-		sql, err := os.ReadFile(f)
+		sqlBytes, err := os.ReadFile(f)
 		if err != nil {
 			return fmt.Errorf("reading %s: %w", name, err)
+		}
+
+		// Audit batch rank=33 — NO TRANSACTION marker. `CREATE INDEX
+		// CONCURRENTLY` cannot run inside a transaction; PostgreSQL
+		// rejects it with `SQLSTATE 25001 — CREATE INDEX CONCURRENTLY
+		// cannot run inside a transaction block`. Two opt-in shapes:
+		//
+		//   1. First line of the file is exactly the marker comment
+		//      `-- metricguard:no-transaction` (case-insensitive).
+		//   2. Filename ends in `_nontx.sql`.
+		//
+		// When detected, the runner bypasses pool.Begin / tx.Commit and
+		// executes via pool.Exec, then records the bookkeeping row in a
+		// separate single-statement Exec. After the migration body runs
+		// successfully, a `pg_index.indisvalid` sweep flags any invalid
+		// indexes loudly — the deploy log is the only place an operator
+		// would see a half-built CONCURRENTLY index.
+		if isNoTransactionMigration(name, sqlBytes) {
+			if _, err := pool.Exec(ctx, string(sqlBytes)); err != nil {
+				return fmt.Errorf("executing %s (no-tx): %w", name, err)
+			}
+			if _, err := pool.Exec(ctx, "INSERT INTO schema_migrations (filename) VALUES ($1)", name); err != nil {
+				return fmt.Errorf("recording %s (no-tx): %w", name, err)
+			}
+			if err := checkInvalidIndexes(ctx, pool, log, name); err != nil {
+				return fmt.Errorf("post-%s invalid index check: %w", name, err)
+			}
+			log.Info("migration applied (no-tx)", "file", name)
+			continue
 		}
 
 		tx, err := pool.Begin(ctx)
@@ -719,7 +749,7 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 			return fmt.Errorf("begin tx for %s: %w", name, err)
 		}
 
-		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+		if _, err := tx.Exec(ctx, string(sqlBytes)); err != nil {
 			tx.Rollback(ctx)
 			return fmt.Errorf("executing %s: %w", name, err)
 		}
@@ -736,6 +766,83 @@ func runMigrations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) er
 		log.Info("migration applied", "file", name)
 	}
 
+	return nil
+}
+
+// isNoTransactionMigration reports whether a migration file opts out of the
+// runner's per-file transaction. Two shapes are accepted:
+//
+//   - filename suffix `_nontx.sql` (e.g. `025_metric_index_concurrently_nontx.sql`)
+//   - first non-empty line equal to `-- metricguard:no-transaction` (case-insensitive)
+//
+// Anything else uses the default tx-wrapped path. A migration that mixes
+// CREATE INDEX CONCURRENTLY with anything else must still opt in — the
+// CONCURRENTLY statement bombs SQLSTATE 25001 the moment a tx is open.
+func isNoTransactionMigration(filename string, body []byte) bool {
+	if strings.HasSuffix(filename, "_nontx.sql") {
+		return true
+	}
+	for _, line := range strings.SplitN(string(body), "\n", 8) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		return strings.EqualFold(trimmed, "-- metricguard:no-transaction")
+	}
+	return false
+}
+
+// checkInvalidIndexes runs after a no-transaction migration completes and
+// flags any index in the current DB that pg_index marks `indisvalid = false`.
+// A failed CREATE INDEX CONCURRENTLY leaves a half-built index in this state;
+// without surfacing it loudly, query planners pick it up but readers see
+// "row is missing from index" errors — the kind of failure that gets blamed
+// on an unrelated deploy weeks later. We do not REINDEX automatically; the
+// operator decides whether to retry or drop, both safe under live load.
+func checkInvalidIndexes(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger, migration string) error {
+	rows, err := pool.Query(ctx, `
+		SELECT
+			c.relname AS index_name,
+			t.relname AS table_name
+		FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indexrelid
+		JOIN pg_class t ON t.oid = i.indrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE NOT i.indisvalid
+		  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+		ORDER BY c.relname
+	`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var invalid []string
+	for rows.Next() {
+		var idx, tbl string
+		if err := rows.Scan(&idx, &tbl); err != nil {
+			return err
+		}
+		invalid = append(invalid, tbl+"."+idx)
+		log.Error("invalid index after no-tx migration",
+			"migration", migration,
+			"table", tbl,
+			"index", idx,
+		)
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(invalid) > 0 {
+		// Loud, but non-fatal. The operator must decide whether to
+		// REINDEX (in-place, takes ACCESS EXCLUSIVE) or drop + re-run a
+		// fresh CONCURRENTLY pass (no lock, but takes minutes). Failing
+		// the migrate Job here would block every subsequent migration
+		// behind it.
+		log.Warn("post-migration invalid index sweep — manual remediation required",
+			"migration", migration,
+			"invalid_indexes", invalid,
+		)
+	}
 	return nil
 }
 

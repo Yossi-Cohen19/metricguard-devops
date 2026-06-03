@@ -1,0 +1,91 @@
+name: Migration Safety Lint
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "infra-metricguard/apps/api/migrations/**"
+      - ".github/workflows/migration-safety-lint.yml"
+  pull_request:
+    paths:
+      - "infra-metricguard/apps/api/migrations/**"
+      - ".github/workflows/migration-safety-lint.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  # Audit batch rank=33 (R934-followup infra-metricguard audit, HIGH).
+  #
+  # Blocks NEW `CREATE INDEX` (non-CONCURRENTLY) against the three hot
+  # multi-tenant tables. CREATE INDEX takes an ACCESS EXCLUSIVE lock on
+  # the table for the duration of the build — minutes on `findings`,
+  # which would freeze every SARIF upload + dashboard read until the
+  # index finishes. The runner now supports `CREATE INDEX CONCURRENTLY`
+  # via the `-- metricguard:no-transaction` marker; this lint pins that
+  # convention so a future migration cannot silently regress to the
+  # locking form.
+  #
+  # Diff-scoped: historical migrations (001/003/004/016/017/023) created
+  # their indexes at table-creation time on empty tables — those are
+  # safe and stay grandfathered. Only files added/modified vs the base
+  # ref get scanned.
+  block-non-concurrent-create-index-on-hot-tables:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout (full history needed for diff)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine changed migration files
+        id: changed
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"
+            head="${{ github.event.pull_request.head.sha }}"
+          else
+            # push event — diff against the commit before the push.
+            # `${{ github.event.before }}` is the parent of the new HEAD;
+            # falls back to HEAD~1 for the first-ever commit on a branch.
+            base="${{ github.event.before }}"
+            head="${{ github.sha }}"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then
+              base="$(git rev-parse HEAD~1 2>/dev/null || true)"
+            fi
+          fi
+          if [ -z "${base:-}" ]; then
+            echo "Could not determine base ref for diff — passing through (no historical files re-scanned)."
+            echo "files=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$(git diff --name-only --diff-filter=AM "$base...$head" -- 'infra-metricguard/apps/api/migrations/*.sql' | tr '\n' ' ')"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+          echo "Changed migration files: $files"
+
+      - name: Scan changed migrations for risky CREATE INDEX
+        if: steps.changed.outputs.files != ''
+        run: |
+          set -euo pipefail
+          violations=0
+          for f in ${{ steps.changed.outputs.files }}; do
+            [ -f "$f" ] || continue
+            # Skip pure comment lines so a description that mentions
+            # "CREATE INDEX on findings" does not trip the gate.
+            stripped="$(grep -v -E '^\s*--' "$f" || true)"
+            if echo "$stripped" \
+              | tr '\n' ' ' \
+              | grep -iE 'CREATE[[:space:]]+(UNIQUE[[:space:]]+)?INDEX' \
+              | grep -ivE 'CREATE[[:space:]]+(UNIQUE[[:space:]]+)?INDEX[[:space:]]+(IF[[:space:]]+NOT[[:space:]]+EXISTS[[:space:]]+)?CONCURRENTLY' \
+              | grep -iqE '\b(findings|sarif_reports|policy_results)\b'; then
+              echo "::error file=$f::non-CONCURRENTLY CREATE INDEX on a hot multi-tenant table (findings|sarif_reports|policy_results). Add '-- metricguard:no-transaction' as the first line and use CREATE INDEX CONCURRENTLY."
+              violations=$((violations+1))
+            fi
+          done
+
+          if [ "$violations" -gt 0 ]; then
+            echo "::error::$violations migration file(s) violate the hot-table CREATE INDEX rule. See per-file annotations above."
+            exit 1
+          fi
+          echo "Migration safety lint passed."
