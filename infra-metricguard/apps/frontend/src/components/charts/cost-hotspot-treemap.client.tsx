@@ -87,7 +87,15 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
   };
 
   return (
-    <div onKeyDown={onKeyDown}>
+    <div
+      onKeyDown={onKeyDown}
+      role="application"
+      aria-label="Cost hotspot treemap. Arrow keys navigate, Enter opens, Home/End jump to first/last."
+      aria-describedby="cost-hotspot-instructions"
+    >
+      <p id="cost-hotspot-instructions" className="text-xs text-muted-foreground">
+        Arrow keys navigate · Enter opens · Home/End jump to first/last
+      </p>
       <ResponsiveContainer width="100%" height={height}>
         <Treemap
           data={rects}

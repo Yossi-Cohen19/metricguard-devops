@@ -13,16 +13,22 @@ export function MobileNav() {
   return (
     <div className="md:hidden">
       <button
+        type="button"
         onClick={() => setOpen(!open)}
         className="p-2 text-muted-foreground hover:text-foreground"
         aria-label="Toggle menu"
+        aria-expanded={open}
+        aria-controls="mobile-nav-panel"
       >
-        {open ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        {open ? <X className="h-5 w-5" aria-hidden="true" /> : <Menu className="h-5 w-5" aria-hidden="true" />}
       </button>
 
       <AnimatePresence>
         {open && (
           <motion.div
+            id="mobile-nav-panel"
+            role="navigation"
+            aria-label="Mobile navigation"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
