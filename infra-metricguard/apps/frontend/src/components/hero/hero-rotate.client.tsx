@@ -16,9 +16,17 @@ export function HeroRotate({
   const slides = useMemo(() => Children.toArray(children), [children]);
   const total = slides.length;
   const [index, setIndex] = useState(0);
-  const [paused, setPaused] = useState<boolean>(() =>
-    typeof window !== "undefined" && localStorage.getItem(LS_KEY) === "1",
-  );
+  // rank=57: lazy initializer reading localStorage runs at SSR with no
+  // localStorage available, so the server-rendered HTML always had
+  // paused=false while the client's first paint could read paused=true
+  // → hydration mismatch. Initialize to false (matches SSR), then sync
+  // from localStorage in useEffect. Mirrors sprint-capacity-panel.client.tsx:51-55.
+  const [paused, setPaused] = useState<boolean>(false);
+  useEffect(() => {
+    if (typeof window !== "undefined" && localStorage.getItem(LS_KEY) === "1") {
+      setPaused(true);
+    }
+  }, []);
   const reducedMotion = useReducedMotion();
   const rootRef = useRef<HTMLDivElement | null>(null);
 

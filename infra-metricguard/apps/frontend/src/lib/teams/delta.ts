@@ -21,7 +21,11 @@ export function computeDelta(current: number, previous: number): Delta {
 
 function shortMoney(absAmount: number): string {
   if (absAmount >= 1000) return `$${(absAmount / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-  return `$${absAmount.toLocaleString()}`;
+  // rank=57: lock to en-US so server (k8s pod LANG=C) and client (user
+  // locale) format identically. Without this, a Spanish-locale client
+  // renders "$123,45" while the SSR'd HTML had "$123.45" → hydration
+  // mismatch on every team delta cell.
+  return `$${absAmount.toLocaleString('en-US')}`;
 }
 
 export function formatDelta(d: Delta, kind: 'currency' | 'count'): string {

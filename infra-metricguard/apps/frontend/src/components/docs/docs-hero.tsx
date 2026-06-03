@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { VersionDropdown } from './version-dropdown.client';
 import { DocsSearchInput } from './docs-search-input.client';
@@ -27,6 +28,17 @@ function relative(iso: string): string {
 }
 
 export function DocsHero({ version, lastUpdated, onOpenSearch }: DocsHeroProps) {
+  // rank=57: relative(lastUpdated) calls Date.now() which differs between
+  // SSR and client → hydration mismatch on the "Last updated …" line.
+  // Seed with the ISO date slice (stable across SSR/client) and swap to
+  // the relative form post-mount.
+  const [updatedLabel, setUpdatedLabel] = useState<string>(() =>
+    lastUpdated ? lastUpdated.slice(0, 10) : '',
+  );
+  useEffect(() => {
+    setUpdatedLabel(relative(lastUpdated));
+  }, [lastUpdated]);
+
   return (
     <section className="relative docs-hero-top-border border-b border-border bg-background">
       <div className="mx-auto flex max-w-[1280px] flex-col gap-4 px-6 py-12 md:py-14">
@@ -39,7 +51,7 @@ export function DocsHero({ version, lastUpdated, onOpenSearch }: DocsHeroProps) 
             <VersionDropdown current={version} />
           </div>
           <span className="text-xs text-muted-foreground/70" title={lastUpdated}>
-            Last updated {relative(lastUpdated)}
+            Last updated {updatedLabel}
           </span>
         </div>
 
