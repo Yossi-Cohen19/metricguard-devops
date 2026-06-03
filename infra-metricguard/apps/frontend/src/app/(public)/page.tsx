@@ -26,6 +26,7 @@ import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
+import { FinalCtaBand } from "@/components/shared/final-cta-band";
 import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 import { JsonLd, softwareApplicationLd, breadcrumbListLd } from "@/components/shared/json-ld";
 
@@ -371,30 +372,7 @@ export default function LandingPage() {
 
       <PlatformCoverageBand />
 
-      <section className="mesh-gradient">
-        <div className="mx-auto max-w-4xl px-4 py-20 text-center md:px-6 md:py-28">
-          <ScrollReveal>
-            <h2 className="text-3xl font-bold md:text-4xl">
-              Stop Paying for Metric Explosions
-            </h2>
-            <p className="mx-auto mt-4 max-w-xl text-muted-foreground md:text-lg">
-              Start scanning in 30 seconds. Catch cardinality bombs before they reach production
-              and save your team from 3 AM pages and surprise invoices.
-            </p>
-            <div className="mt-8 flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
-              <Button size="lg" className="mg-cta-glow" asChild>
-                <Link href="/sign-up">
-                  Get Started
-                  <ArrowRight className="ml-1 h-4 w-4" />
-                </Link>
-              </Button>
-              <Button variant="outline" size="lg" asChild>
-                <a href="mailto:sales@metricguard.io">Talk to Sales</a>
-              </Button>
-            </div>
-          </ScrollReveal>
-        </div>
-      </section>
+      <FinalCtaBand sourceTag="landing-final" />
     </>
   );
 }

@@ -44,4 +44,13 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     render(<Page />);
     expect(screen.getByRole("heading", { name: /detection coverage/i, level: 2 })).toBeInTheDocument();
   });
+
+  it("renders <FinalCtaBand /> immediately after Detection Coverage as the page closer (Gap 1)", () => {
+    render(<Page />);
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("Stop Paying for Metric Explosions"))
+      .toBeGreaterThan(text.indexOf("Detection Coverage"));
+    expect(screen.getAllByRole("link", { name: /talk to sales/i }).length)
+      .toBeGreaterThanOrEqual(1);
+  });
 });
