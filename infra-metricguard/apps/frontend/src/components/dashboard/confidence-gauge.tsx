@@ -1,4 +1,5 @@
-"use client";
+// rank=82: pure SVG with no hooks — drop 'use client' so the RSC build
+// keeps this on the server boundary.
 
 interface Props {
   confidence: number; // 0-1

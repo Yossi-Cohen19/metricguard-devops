@@ -1,4 +1,5 @@
-"use client";
+// rank=82: pure JSX with no hooks — drop 'use client' so the RSC build
+// keeps this on the server boundary.
 
 import { DollarSign, TrendingDown, TrendingUp } from "lucide-react";
 
