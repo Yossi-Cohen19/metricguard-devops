@@ -124,7 +124,7 @@ export default function LandingPage() {
               Shift-Left FinOps for Observability
             </Badge>
 
-            <h1 className="text-balance font-extrabold leading-[1.05] tracking-tight" style={{ fontSize: 'clamp(40px, 5vw, 64px)' }}>
+            <h1 className="text-balance break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight" style={{ fontSize: 'clamp(32px, 5vw, 64px)', overflowWrap: 'break-word' }}>
               Find the line of code that ships a <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
             </h1>
 
