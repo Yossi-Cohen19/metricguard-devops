@@ -61,7 +61,12 @@ export default function PricingPage() {
 
       {/* Section 5 — Trust strip parity with landing (full content lands in Task 2.3) */}
       <section aria-labelledby="trust-strip-heading" className="mb-20 md:mb-28">
-        <h2 id="trust-strip-heading" className="sr-only">MetricGuard at a glance</h2>
+        <h2
+          id="trust-strip-heading"
+          className="mb-6 text-2xl font-semibold tracking-tight text-center md:text-3xl"
+        >
+          MetricGuard at a glance
+        </h2>
         <ProofStrip />
       </section>
 

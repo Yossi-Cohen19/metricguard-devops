@@ -77,8 +77,12 @@ function TierChip({
   // brand, sourced from /api/proxy/billing/tier-check (DB tier column,
   // not the key prefix). Without this, an Enterprise org keyed mg_basic_*
   // sees "mg_basic" everywhere and no tier label anywhere (Yossi-flagged).
-  if (!tier || tier === "free") return null;
-  const label = tierLabelLocal(tier);
+  //
+  // ITERATION 2: render even for "free" tier so the user always knows what
+  // their current tier is. The prior "hide on free" gate was opinionated
+  // sidebar cleanliness but it left free orgs with no tier indicator at
+  // all, defeating the Yossi-flagged bug fix.
+  const label = tierLabelLocal(tier ?? "free");
   if (collapsed) {
     return (
       <span

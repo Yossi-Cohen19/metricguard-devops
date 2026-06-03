@@ -42,8 +42,8 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(SIDEBAR_SRC).toContain('data-testid="sidebar-tier-dot"');
   });
 
-  it('TierChip renders nothing when tier is "free" or null (no-op for free orgs)', () => {
-    expect(SIDEBAR_SRC).toMatch(/if\s*\(\s*!tier\s*\|\|\s*tier\s*===\s*"free"\s*\)\s*return null/);
+  it('TierChip renders Free label when tier is null/undefined/free (iteration 2: chip always shows)', () => {
+    expect(SIDEBAR_SRC).toMatch(/tierLabelLocal\(tier\s*\?\?\s*"free"\)/);
   });
 
   it('TierChip maps enterprise/pro tier to "Enterprise" label', () => {
@@ -66,13 +66,13 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     tier: string | null | undefined;
     collapsed: boolean;
   }) {
-    if (!tier || tier === 'free') return null;
+    const t = tier ?? 'free';
     const label =
-      tier === 'enterprise' || tier === 'pro'
+      t === 'enterprise' || t === 'pro'
         ? 'Enterprise'
-        : tier === 'credits'
+        : t === 'credits'
           ? 'Pay-as-you-Go'
-          : tier === 'basic'
+          : t === 'basic'
             ? 'Basic'
             : 'Free';
     if (collapsed) {
@@ -94,9 +94,13 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(dot.getAttribute('aria-label')).toMatch(/license tier:\s*enterprise/i);
   });
 
-  it('tier=free → renders null (no chip, no dot)', () => {
-    const { container } = render(<StandaloneTierChip tier="free" collapsed={false} />);
-    expect(container.querySelector('[data-testid="sidebar-tier-chip"]')).toBeNull();
-    expect(container.querySelector('[data-testid="sidebar-tier-dot"]')).toBeNull();
+  it('tier=free → renders "Free" chip (iteration 2: chip always shows)', () => {
+    render(<StandaloneTierChip tier="free" collapsed={false} />);
+    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('Free');
+  });
+
+  it('tier=null → renders "Free" chip (no fallback to null)', () => {
+    render(<StandaloneTierChip tier={null} collapsed={false} />);
+    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('Free');
   });
 });
