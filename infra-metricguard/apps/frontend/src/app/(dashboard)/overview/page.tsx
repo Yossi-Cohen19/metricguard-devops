@@ -1,22 +1,10 @@
 export const experimental_ppr = true;
 
 import { Suspense } from "react";
-import {
-  AlertTriangle,
-  ArrowDownRight,
-  CheckCircle2,
-  DollarSign,
-  Download,
-  Shield,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+import { Download } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { SavingsCard } from "@/components/dashboard/savings-card";
-import { SecurityScore } from "@/components/dashboard/security-score";
 import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
 import { layoutTreemap } from "@/lib/treemap/layout";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
@@ -120,7 +108,7 @@ export default async function OverviewPage() {
     { critical: 0, high: 0, medium: 0, low: 0 }
   );
 
-  const { grade, score } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
+  const { grade } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
 
   const hotspotData = repos.map(r => ({
     repository: r.repository,
@@ -149,22 +137,6 @@ export default async function OverviewPage() {
     effort: EFFORT_TO_BUCKET[(f.fix_effort ?? "medium").toLowerCase()] ?? "Med",
     findingId: f.id,
   }));
-
-  const stats = [
-    { title: "Total Scans", value: overview.total_scans.toLocaleString(), icon: Shield },
-    { title: "Open Findings", value: overview.open_findings_count.toString(), icon: AlertTriangle },
-    { title: "Resolved", value: overview.resolved_findings_count.toString(), icon: CheckCircle2 },
-    { title: "Teams", value: overview.team_count.toString(), icon: Users },
-    { title: "Suppressed", value: overview.suppressed_count.toString(), icon: ShieldCheck },
-  ];
-
-  const gradeColors: Record<string, string> = {
-    A: "text-severity-resolved",
-    B: "text-severity-low",
-    C: "text-severity-medium",
-    D: "text-severity-high",
-    F: "text-severity-critical",
-  };
 
   // Task 6.10 — Canva footer CTA deck payload.
   // Real SSR bindings (anonymizer + top wasters from findings) land in a later
@@ -224,70 +196,6 @@ export default async function OverviewPage() {
             suppressed={overview.suppressed_count}
             deltas={{ scans: "", open: "", resolved: "", teams: "", suppressed: "" }}
           />
-        </AnimateSection>
-
-        {/* Legacy Hero: Risk Score + FinOps Impact (kept for parity with 2.7 layout) */}
-        <AnimateSection delay={0.16}>
-          <div className="grid gap-6 lg:grid-cols-5">
-            <Card className="lg:col-span-2 mesh-gradient relative overflow-hidden">
-              <CardContent className="flex items-center justify-center py-8">
-                <div className="text-center">
-                  <SecurityScore score={score} trend={overview.resolved_savings > 0 ? 5 : 0} />
-                  <div className="mt-3">
-                    <span className={`text-4xl font-black ${gradeColors[grade]}`}>{grade}</span>
-                    <p className="text-xs text-muted-foreground mt-1">Risk Grade</p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-
-            <div className="lg:col-span-3 space-y-4">
-              <Card className="border-severity-critical/20 bg-gradient-to-r from-severity-critical/10 to-transparent glow-md">
-                <CardContent className="py-6">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <p className="text-sm text-muted-foreground flex items-center gap-2">
-                        <DollarSign aria-hidden="true" className="h-4 w-4 text-severity-critical" />
-                        Monthly FinOps Debt
-                      </p>
-                      <p className="text-4xl font-black text-severity-critical mt-1 tracking-tight tabular-nums">
-                        ${overview.total_estimated_cost.toLocaleString()}
-                        <span className="text-lg font-normal text-severity-critical/60">/mo</span>
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      {overview.resolved_savings > 0 && (
-                        <div className="flex items-center gap-1 text-severity-resolved text-sm">
-                          <ArrowDownRight aria-hidden="true" className="h-4 w-4" />
-                          <span>${overview.resolved_savings.toLocaleString()} saved</span>
-                        </div>
-                      )}
-                      {overview.policy_pass_rate > 0 && (
-                        <Badge variant="outline" className="mt-2">
-                          {Math.round(overview.policy_pass_rate * 100)}% Policy Pass Rate
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-
-              <SavingsCard
-                totalCost={overview.total_estimated_cost}
-                potentialSavings={overview.potential_savings}
-                resolvedSavings={overview.resolved_savings}
-              />
-            </div>
-          </div>
-        </AnimateSection>
-
-        {/* Stats Strip (legacy KPI cards — kept) */}
-        <AnimateSection delay={0.20}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-            {stats.map((stat) => (
-              <KPI key={stat.title} title={stat.title} value={stat.value} icon={stat.icon} />
-            ))}
-          </div>
         </AnimateSection>
 
         {/* Charts Duo — Inc 7 Tasks 7.1 + 7.2 */}
