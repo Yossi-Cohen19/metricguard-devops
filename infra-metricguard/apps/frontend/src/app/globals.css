@@ -290,12 +290,9 @@
   .mg-docs-search-flash { animation: none; }
 }
 
-/* Docs Benchmark chart cinematic-D entrance — Spec §7.4 Performance section.
-   Single --mg-danger-glow usage kept in globals.css per hard rule #1. */
-.benchmark-chart-glow { box-shadow: 0 0 24px -4px var(--mg-danger-glow); }
-@media (prefers-reduced-motion: reduce) {
-  .benchmark-chart-glow { box-shadow: none; }
-}
+/* rank=83: .benchmark-chart-glow removed — BenchmarkChart scaffold
+   deferred from 9f2dd2ee0 was never wired into docs/page.tsx and has
+   been deleted. */
 
 /* Hero $47,000 dollar glow — fires on every mount, ~2.4s finite radial flare.
    Lives in globals.css per hard rule #1 (--mg-danger-glow stays out of components). */
