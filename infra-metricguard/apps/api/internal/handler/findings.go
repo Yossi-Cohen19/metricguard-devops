@@ -155,7 +155,17 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		findings = append(findings, f)
 	}
 	if err := rows.Err(); err != nil {
+		// rank=44: surface stream interruption instead of returning a partial
+		// 200. A timeout mid-scan would silently truncate the findings list
+		// and the dashboard would render "47 of 1000 findings" as the truth.
 		h.log.Error("rows iteration error in List", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
 	}
 
 	if findings == nil {
@@ -287,7 +297,15 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 		hotspots = append(hotspots, hs)
 	}
 	if err := rows.Err(); err != nil {
+		// rank=44: same partial-200 trap as List.
 		h.log.Error("rows iteration error in Hotspots", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
 	}
 
 	if hotspots == nil {
@@ -509,7 +527,15 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 		points = append(points, p)
 	}
 	if err := rows.Err(); err != nil {
+		// rank=44: same partial-200 trap as List.
 		h.log.Error("rows iteration error in Timeline", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
 	}
 
 	if points == nil {
@@ -571,7 +597,15 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 		teams = append(teams, t)
 	}
 	if err := rows.Err(); err != nil {
+		// rank=44: same partial-200 trap as List.
 		h.log.Error("rows iteration error in ByOwner", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
 	}
 
 	if teams == nil {
@@ -623,7 +657,15 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 		repos = append(repos, rc)
 	}
 	if err := rows.Err(); err != nil {
+		// rank=44: same partial-200 trap as List.
 		h.log.Error("rows iteration error in ByRepository", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
 	}
 
 	if repos == nil {
