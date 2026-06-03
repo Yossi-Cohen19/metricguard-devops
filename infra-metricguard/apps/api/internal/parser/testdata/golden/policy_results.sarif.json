@@ -1,0 +1,51 @@
+{
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MetricGuard",
+          "version": "1.0.0"
+        }
+      },
+      "properties": {
+        "metricguard": {
+          "edition": "enterprise",
+          "engine_commit": "policy_run_commit",
+          "engine_version": "1.0.0",
+          "policy_result": {
+            "passed": false,
+            "violations": [
+              {"rule": "fail_on_critical", "count": 2},
+              {"rule": "fail_on_high", "count": 1}
+            ]
+          }
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "policy-driven critical"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "internal/policy/policy.go"},
+                "region": {"startLine": 17, "endLine": 17}
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.92,
+              "engine": "go-ssa",
+              "engine_version": "1.0.0",
+              "severity": "critical",
+              "fingerprint": "fp_policy_one",
+              "classification": "true_danger"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

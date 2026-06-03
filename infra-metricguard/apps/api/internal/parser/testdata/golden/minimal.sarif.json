@@ -1,0 +1,45 @@
+{
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MetricGuard",
+          "version": "1.0.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "dynamic label from request param"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "internal/handler/http.go"},
+                "region": {"startLine": 42, "endLine": 42}
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.95,
+              "engine": "go-ssa",
+              "engine_version": "1.0.0",
+              "engine_commit": "abc12345",
+              "severity": "critical",
+              "label_name": "user_id",
+              "metric_name": "http_requests_total",
+              "category": "TRUE_DANGER",
+              "classification": "true_danger",
+              "fingerprint": "fp_minimal_one",
+              "economic_impact": {
+                "estimated_monthly_cost": 1200.00,
+                "metric_cardinality": 10000
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

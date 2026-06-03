@@ -1,0 +1,275 @@
+package parser
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Golden-fixture integration tests for SARIFParser.Parse. These exercise
+// end-to-end code paths that the in-process unit tests in sarif_test.go
+// cannot reach because Parse begins a transaction and inserts rows.
+//
+// Gated on MG_TEST_DB_DSN to keep CI bypassing them; mirrors the
+// b1TestPool pattern under internal/handler/. Run via:
+//   make local-up
+//   MG_TEST_DB_DSN=postgres://… go test ./internal/parser -run TestParseGolden -v
+//
+// Audit batch rank=50 (R934-followup infra-metricguard audit, MEDIUM).
+
+func goldenTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	dsn := os.Getenv("MG_TEST_DB_DSN")
+	if dsn == "" {
+		t.Skip("MG_TEST_DB_DSN not set — skipping parser golden-fixture integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		t.Skipf("cannot connect to MG_TEST_DB_DSN: %v", err)
+	}
+	if err := pool.Ping(ctx); err != nil {
+		pool.Close()
+		t.Skipf("cannot ping MG_TEST_DB_DSN: %v", err)
+	}
+	return pool
+}
+
+// seedGoldenRun creates a sarif_reports row + org so the FK from findings
+// has somewhere to point. Returns a cleanup that wipes the row's findings
+// + the report itself.
+func seedGoldenRun(t *testing.T, pool *pgxpool.Pool, org, repo string) (reportID string, cleanup func()) {
+	t.Helper()
+	ctx := context.Background()
+	reportID = uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org,
+	); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_reports (id, org_id, repository, raw_report)
+		 VALUES ($1, $2, $3, '{}'::jsonb)`,
+		reportID, org, repo,
+	); err != nil {
+		t.Fatalf("seed sarif_reports: %v", err)
+	}
+	return reportID, func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM findings WHERE report_id = $1`, reportID)
+		_, _ = pool.Exec(ctx, `DELETE FROM policy_results WHERE report_id = $1`, reportID)
+		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1`, reportID)
+	}
+}
+
+func loadFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	path := filepath.Join("testdata", "golden", name)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read fixture %s: %v", path, err)
+	}
+	return raw
+}
+
+func newGoldenParser(pool *pgxpool.Pool) *SARIFParser {
+	return NewSARIFParser(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// TestParseGolden_Minimal proves the smallest valid SARIF doc round-trips
+// through Parse: one finding, ParseResult.FindingsInserted == 1, the
+// expected critical severity bucket counts up, the DB has the row.
+func TestParseGolden_Minimal(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_min_" + uuid.NewString()[:8]
+	repo := "metricguard/minimal"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	p := newGoldenParser(pool)
+	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "minimal.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 1 {
+		t.Fatalf("FindingsInserted = %d, want 1", result.FindingsInserted)
+	}
+	if result.CriticalCount != 1 {
+		t.Fatalf("CriticalCount = %d, want 1", result.CriticalCount)
+	}
+
+	// Verify the row landed with the expected fingerprint.
+	var count int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM findings WHERE report_id = $1 AND fingerprint = $2`,
+		reportID, "fp_minimal_one",
+	).Scan(&count); err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 finding row with fp_minimal_one, got %d", count)
+	}
+}
+
+// TestParseGolden_PolicyResults proves parseRunProperties writes a
+// policy_results row from properties.metricguard.policy_result and
+// ParseResult.PolicyPassed reflects the fixture's passed=false.
+func TestParseGolden_PolicyResults(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_pol_" + uuid.NewString()[:8]
+	repo := "metricguard/policy"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	p := newGoldenParser(pool)
+	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "policy_results.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 1 {
+		t.Fatalf("FindingsInserted = %d, want 1", result.FindingsInserted)
+	}
+	if result.PolicyPassed == nil {
+		t.Fatalf("PolicyPassed must not be nil when policy_result is present in the SARIF run")
+	}
+	if *result.PolicyPassed {
+		t.Fatalf("PolicyPassed = true, want false (fixture sets passed=false)")
+	}
+
+	// Confirm the policy_results row landed with passed=false.
+	var passed bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT passed FROM policy_results WHERE report_id = $1`, reportID,
+	).Scan(&passed); err != nil {
+		t.Fatalf("select policy_results: %v", err)
+	}
+	if passed {
+		t.Fatalf("policy_results.passed = true, want false")
+	}
+}
+
+// TestParseGolden_Baselined proves loadBaseline + the per-finding
+// fingerprint check suppress the matching row and leave the non-matching
+// row open. Suppressed count and FindingsInserted should reflect that.
+func TestParseGolden_Baselined(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	org := "org_pg_base_" + uuid.NewString()[:8]
+	repo := "metricguard/baselined"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM baselines WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	// Seed a baseline that matches the first fingerprint in the fixture but
+	// NOT the second. Insert the fingerprints array directly.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO baselines (org_id, repository, fingerprints)
+		 VALUES ($1, $2, $3)`,
+		org, repo, []string{"fp_baselined_match"},
+	); err != nil {
+		t.Fatalf("seed baseline: %v", err)
+	}
+
+	p := newGoldenParser(pool)
+	result, err := p.Parse(ctx, reportID, org, repo, loadFixture(t, "baselined.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 2 {
+		t.Fatalf("FindingsInserted = %d, want 2 (both rows insert; one is suppressed)", result.FindingsInserted)
+	}
+	if result.Suppressed != 1 {
+		t.Fatalf("Suppressed = %d, want 1 (only fp_baselined_match)", result.Suppressed)
+	}
+
+	// Verify the matched row is status=suppressed and the other stays open.
+	rows, err := pool.Query(ctx,
+		`SELECT fingerprint, status FROM findings WHERE report_id = $1 ORDER BY fingerprint`, reportID,
+	)
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var fp, status string
+		if err := rows.Scan(&fp, &status); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got[fp] = status
+	}
+	if got["fp_baselined_match"] != "suppressed" {
+		t.Errorf("fp_baselined_match status = %q, want suppressed", got["fp_baselined_match"])
+	}
+	if got["fp_baselined_nomatch"] != "open" {
+		t.Errorf("fp_baselined_nomatch status = %q, want open", got["fp_baselined_nomatch"])
+	}
+}
+
+// TestParseGolden_MultiEngine proves the run-level engine_commit fallback:
+// a result with its own engine_commit keeps it; a result that omits
+// engine_commit inherits the run-level value.
+func TestParseGolden_MultiEngine(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_eng_" + uuid.NewString()[:8]
+	repo := "metricguard/engine"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	p := newGoldenParser(pool)
+	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "multi_engine.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 2 {
+		t.Fatalf("FindingsInserted = %d, want 2", result.FindingsInserted)
+	}
+
+	rows, err := pool.Query(context.Background(),
+		`SELECT fingerprint, engine_commit FROM findings WHERE report_id = $1 ORDER BY fingerprint`, reportID,
+	)
+	if err != nil {
+		t.Fatalf("select: %v", err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var fp, commit string
+		if err := rows.Scan(&fp, &commit); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got[fp] = commit
+	}
+	// Result-level commit wins for the explicit one.
+	if got["fp_multi_result_commit"] != "result_level_specific" {
+		t.Errorf("result-level engine_commit lost the precedence battle: got %q want result_level_specific", got["fp_multi_result_commit"])
+	}
+	// Run-level commit fills in for the one that omits it.
+	if got["fp_multi_run_fallback"] != "run_level_fallback_commit" {
+		t.Errorf("run-level engine_commit fallback did not apply: got %q want run_level_fallback_commit", got["fp_multi_run_fallback"])
+	}
+}

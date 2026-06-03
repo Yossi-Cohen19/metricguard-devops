@@ -1,0 +1,60 @@
+{
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MetricGuard",
+          "version": "1.0.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "fingerprint matches pre-seeded baseline"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "internal/handler/http.go"},
+                "region": {"startLine": 50, "endLine": 50}
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.85,
+              "engine": "go-ssa",
+              "engine_version": "1.0.0",
+              "severity": "high",
+              "fingerprint": "fp_baselined_match",
+              "classification": "needs_review"
+            }
+          }
+        },
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "warning",
+          "message": {"text": "fingerprint does NOT match baseline (must stay open)"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "internal/handler/http.go"},
+                "region": {"startLine": 99, "endLine": 99}
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.7,
+              "engine": "go-ssa",
+              "engine_version": "1.0.0",
+              "severity": "medium",
+              "fingerprint": "fp_baselined_nomatch",
+              "classification": "needs_review"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
