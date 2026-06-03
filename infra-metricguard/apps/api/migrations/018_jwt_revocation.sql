@@ -2,19 +2,23 @@
 --
 -- G4 Issue 14 (P1) — no JTI revocation table.
 --
+-- Scope note (rank=41 correction): this table closes the
+-- /license/validate echo path ONLY. The paid surface (LicenseAuth on
+-- /sarif/upload, /credits/*, /findings/*) revokes by rotating
+-- licenses.key_hash — once the SHA256(old_key) no longer matches any
+-- row, the old key cannot reach those routes regardless of whether its
+-- JTI lands here. Without revoked_jwts a stolen JWT could still be
+-- probed against /license/validate, which echoes Valid:true for any
+-- signature-valid, non-expired token even after a key_hash rotation;
+-- this table fixes that probe path.
+--
 -- Every signed license JWT carries a unique `jti` claim
 -- (`internal/license/jwt.go:190, 218`), but nothing persists which
--- jtis have been revoked. When a customer rotates their license
--- (regenerate, subscription.deleted, or after a leak) the OLD JWT
--- remains cryptographically valid until its `exp` — 30 days for
--- license tokens. A stolen CI runner keeps Enterprise access for up
--- to a month post-rotation.
---
--- Fix: track revoked jtis in a small table. The license validation
--- handler can reject a presented JWT whose jti is here. The CLI
--- pulls a "revoked since X" list lazily on each license refresh so
--- the offline-validation property is preserved with a bounded
--- staleness window.
+-- jtis have been revoked. The license validation handler can now
+-- reject a presented JWT whose jti is here. The CLI pulls a
+-- "revoked since X" list lazily on each license refresh so the
+-- offline-validation property is preserved with a bounded staleness
+-- window.
 --
 -- Indexed on revoked_at so the "since=X" published-list endpoint can
 -- range-scan instead of full-scan.

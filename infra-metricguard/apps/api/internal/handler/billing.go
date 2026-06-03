@@ -954,9 +954,16 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		return nil, fmt.Errorf("sign credits JWT on downgrade: %w", err)
 	}
 
-	// G4-14: revoke the old enterprise JWT's JTI before swap so the
-	// downgraded customer's cached enterprise token can't keep working
-	// for the remainder of its 30-day exp (or grace window).
+	// G4-14 (rank=41 corrected): rotating key_hash a few lines below is
+	// the binding revocation for the paid surface (LicenseAuth on
+	// /sarif/upload, /credits/*, /findings/* looks up by SHA256(key) →
+	// the old key cannot reach those routes once key_hash flips).
+	// The revoked_jwts INSERT here additionally closes the
+	// validate-echo path: without the JTI on the revoked list, a stolen
+	// JWT could still be probed against /license/validate (which echoes
+	// Valid:true on a signature-valid, non-revoked, non-expired JWT
+	// regardless of the underlying license row's key_hash). Belt + suspenders;
+	// the key_hash rotation is the load-bearing half.
 	var oldJWTEnc []byte
 	if err := tx.QueryRow(ctx,
 		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,

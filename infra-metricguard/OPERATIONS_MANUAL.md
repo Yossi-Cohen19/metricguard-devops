@@ -390,6 +390,31 @@ FROM licenses WHERE active = true ORDER BY created_at DESC;
 UPDATE licenses SET active = false WHERE org_id = 'org_XXXXX';
 ```
 
+### JWT revocation — paid surface vs validate echo (rank=41)
+
+**Any future admin "revoke JWT" tool MUST rotate `licenses.key_hash` to
+be effective on the paid surface — never INSERT into `revoked_jwts`
+alone.**
+
+The paid surface (`LicenseAuth` on `/sarif/upload`, `/credits/*`,
+`/findings/*`) looks up the calling license by `SHA256(key)` against
+`licenses.key_hash`. Once `key_hash` rotates, the old key cannot reach
+those routes regardless of whether its JTI lands in `revoked_jwts`. The
+`revoked_jwts` row additionally closes the `/license/validate` echo
+path so a stolen JWT cannot be probed against `/license/validate`,
+which echoes `Valid:true` for any signature-valid, non-expired token
+even after a `key_hash` rotation.
+
+In short:
+- `key_hash` rotation = binding revocation for the paid surface.
+- `revoked_jwts` INSERT = additional closure of the validate-echo
+  probe path.
+
+The existing `downgradeToCredits` (`billing.go`) and
+`handleSubscriptionUpgrade` (rank=39) do both atomically; any new admin
+tool must do the same. A "JTI-only" revoke tool would leave the paid
+surface reachable by the rotated-but-not-revoked key.
+
 After a manual tier change, re-sync Clerk metadata so the dashboard reflects it
 (the DB is the source of truth, but the UI reads Clerk): trigger a
 `POST /api/v1/license/regenerate` for the org, or update the org's
