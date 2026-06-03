@@ -1,9 +1,17 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { Header } from "@/components/dashboard/header";
-import { CommandPalette } from "@/components/dashboard/command-palette";
+
+// rank=63: CommandPalette returns null until ⌘K is pressed. Defer its
+// chunk + the cmdk vendor bundle so the initial dashboard payload is
+// lighter.
+const CommandPalette = dynamic(
+  () => import("@/components/dashboard/command-palette").then((m) => m.CommandPalette),
+  { ssr: false },
+);
 
 export default function DashboardLayout({
   children,
