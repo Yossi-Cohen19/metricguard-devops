@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion, useInView } from "motion/react";
+import { motion } from "motion/react";
 import { Terminal } from "lucide-react";
 
 type LineType =
@@ -134,27 +134,33 @@ const COLOR_MAP: Record<LineType, string> = {
 export function HeroTerminal({ className }: { className?: string }) {
   const [visibleLines, setVisibleLines] = useState(0);
   const ref = useRef<HTMLDivElement>(null);
-  const isInView = useInView(ref, { once: true, margin: "-50px" });
   const started = useRef(false);
 
   useEffect(() => {
-    if (!isInView || started.current) return;
+    if (started.current) return;
     started.current = true;
-
+    let cancelled = false;
     let line = 0;
     function showNext() {
+      if (cancelled) return;
       line++;
       if (line >= SCAN_LINES.length) {
         setVisibleLines(SCAN_LINES.length);
         return;
       }
       setVisibleLines(line);
-      const currentLine = SCAN_LINES[line - 1];
-      const nextDelay = currentLine?.delay ?? (currentLine?.type === "blank" ? 100 : 180);
+      const cur = SCAN_LINES[line - 1];
+      const nextDelay = cur?.delay ?? (cur?.type === "blank" ? 100 : 180);
       setTimeout(showNext, nextDelay);
     }
-    setTimeout(showNext, 400);
-  }, [isInView]);
+    // First line lands at 400ms whether IntersectionObserver fires or not —
+    // jsdom + hydration mismatches both must not strand the typewriter.
+    const t = setTimeout(showNext, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, []);
 
   return (
     <div ref={ref} className={`overflow-hidden rounded-xl border border-border shadow-2xl ${className ?? ""}`}>
@@ -172,7 +178,10 @@ export function HeroTerminal({ className }: { className?: string }) {
       </div>
 
       {/* Terminal body */}
-      <div className="bg-[#0a0e14] p-5 font-mono text-[12px] leading-relaxed overflow-x-auto min-h-[480px]">
+      <div
+        data-testid="hero-terminal-body"
+        className="bg-[#0a0e14] p-5 font-mono text-[12px] leading-relaxed overflow-x-auto min-h-[480px]"
+      >
         {SCAN_LINES.slice(0, visibleLines).map((line, i) => (
           <motion.div
             key={i}
@@ -184,7 +193,7 @@ export function HeroTerminal({ className }: { className?: string }) {
             {line.text || "\u00A0"}
           </motion.div>
         ))}
-        {visibleLines < SCAN_LINES.length && isInView && (
+        {visibleLines > 0 && visibleLines < SCAN_LINES.length && (
           <span className="inline-block w-2 h-4 bg-primary/70 animate-pulse" />
         )}
       </div>
