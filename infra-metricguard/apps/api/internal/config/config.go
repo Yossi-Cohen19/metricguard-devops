@@ -42,6 +42,18 @@ type Config struct {
 	StripeCreditPrice25 string // 25 credits = $800
 	StripeCreditPrice50 string // 50 credits = $1600
 
+	// rank=40: configured cents per bundle, cross-checked against Stripe's
+	// AmountTotal in handleCreditPurchase. A mismatch logs ERROR + flags the
+	// credit_purchases row verified=false + skips the wallet UPDATE, so a
+	// mis-billed customer never lands in the wallet for free. Sourced from
+	// STRIPE_CREDIT_CENTS_{1,5,10,25,50}. Zero (env unset) means "no check"
+	// — back-compat for dev/staging stacks that haven't set the cents yet.
+	StripeCreditCents1  int
+	StripeCreditCents5  int
+	StripeCreditCents10 int
+	StripeCreditCents25 int
+	StripeCreditCents50 int
+
 	// Integrations
 	JiraBaseURL  string
 	JiraEmail    string
@@ -123,6 +135,12 @@ func Load() (*Config, error) {
 		StripeCreditPrice25: os.Getenv("STRIPE_CREDIT_PRICE_25"),
 		StripeCreditPrice50: os.Getenv("STRIPE_CREDIT_PRICE_50"),
 
+		StripeCreditCents1:  envInt("STRIPE_CREDIT_CENTS_1"),
+		StripeCreditCents5:  envInt("STRIPE_CREDIT_CENTS_5"),
+		StripeCreditCents10: envInt("STRIPE_CREDIT_CENTS_10"),
+		StripeCreditCents25: envInt("STRIPE_CREDIT_CENTS_25"),
+		StripeCreditCents50: envInt("STRIPE_CREDIT_CENTS_50"),
+
 		JiraBaseURL:  os.Getenv("JIRA_BASE_URL"),
 		JiraEmail:    os.Getenv("JIRA_EMAIL"),
 		JiraToken:    os.Getenv("JIRA_API_TOKEN"),
@@ -200,6 +218,21 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// envInt parses an integer env var. Returns 0 if unset, blank, or unparseable
+// — callers (CreditBundleCents) treat 0 as "not configured" and fall through
+// to the legacy uncrossed path.
+func envInt(key string) int {
+	v := os.Getenv(key)
+	if v == "" {
+		return 0
+	}
+	var n int
+	if _, err := fmt.Sscanf(v, "%d", &n); err != nil {
+		return 0
+	}
+	return n
 }
 
 // Validate checks required configuration invariants. Returns an error if the
@@ -343,6 +376,28 @@ func (c *Config) CreditBundlePriceID(bundle int) string {
 		return c.StripeCreditPrice50
 	default:
 		return ""
+	}
+}
+
+// CreditBundleCents returns the configured Stripe AmountTotal (cents) for a
+// bundle size, used by handleCreditPurchase to verify cs.AmountTotal against
+// the configured per-bundle price (rank=40). Returns 0 when the env var is
+// unset — handleCreditPurchase treats that as "no check" so dev/staging
+// stacks that haven't backfilled STRIPE_CREDIT_CENTS_{N} still work.
+func (c *Config) CreditBundleCents(bundle int) int {
+	switch bundle {
+	case 1:
+		return c.StripeCreditCents1
+	case 5:
+		return c.StripeCreditCents5
+	case 10:
+		return c.StripeCreditCents10
+	case 25:
+		return c.StripeCreditCents25
+	case 50:
+		return c.StripeCreditCents50
+	default:
+		return 0
 	}
 }
 

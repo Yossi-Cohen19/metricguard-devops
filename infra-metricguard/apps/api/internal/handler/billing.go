@@ -417,19 +417,41 @@ func (h *BillingHandler) handleCreditPurchase(ctx context.Context, tx pgx.Tx, or
 
 	amountCents := int(cs.AmountTotal)
 
+	// rank=40: cross-check cs.AmountTotal against the configured per-bundle
+	// price. Stripe AmountTotal is integer cents, so an exact match is the
+	// right policy here — any drift is a real misconfiguration (wrong price
+	// ID, replayed older session, etc.) and crediting the wallet anyway would
+	// give the customer free credits. expectedCents == 0 means
+	// STRIPE_CREDIT_CENTS_{N} is unset (back-compat path for dev/staging that
+	// hasn't backfilled the env yet — log a warning, but keep crediting).
+	expectedCents := h.cfg.CreditBundleCents(bundle)
+	verified := true
+	if expectedCents > 0 && amountCents != expectedCents {
+		verified = false
+		h.log.Error("credit purchase amount drift — skipping wallet credit",
+			"org_id", orgID, "session", cs.ID, "bundle", bundle,
+			"expected_cents", expectedCents, "actual_cents", amountCents)
+	} else if expectedCents == 0 {
+		h.log.Warn("STRIPE_CREDIT_CENTS_N unset for bundle — amount drift check skipped",
+			"org_id", orgID, "bundle", bundle, "actual_cents", amountCents)
+	}
+
 	// G2-Issue-4: ON CONFLICT (stripe_checkout_session) DO NOTHING.
 	// If the row already exists, RETURNING is empty and we treat the
 	// delivery as duplicate (the wallet UPDATE is skipped). The UNIQUE
 	// constraint from migration 014 backs this guarantee. This per-row
 	// belt is now redundant with the processed_stripe_events claim in the
 	// same tx, but kept as defense-in-depth against a re-keyed event id.
+	//
+	// rank=40: verified=false rows are recorded so the admin Stripe-drift
+	// view can surface them; the wallet UPDATE below is gated on verified.
 	var insertedID string
 	err := tx.QueryRow(ctx,
-		`INSERT INTO credit_purchases (org_id, credits, amount_cents, stripe_checkout_session)
-		 VALUES ($1, $2, $3, $4)
+		`INSERT INTO credit_purchases (org_id, credits, amount_cents, stripe_checkout_session, verified)
+		 VALUES ($1, $2, $3, $4, $5)
 		 ON CONFLICT (stripe_checkout_session) DO NOTHING
 		 RETURNING id`,
-		orgID, bundle, amountCents, cs.ID,
+		orgID, bundle, amountCents, cs.ID, verified,
 	).Scan(&insertedID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Duplicate delivery — already credited. The outer tx commits the
@@ -439,6 +461,13 @@ func (h *BillingHandler) handleCreditPurchase(ctx context.Context, tx pgx.Tx, or
 	}
 	if err != nil {
 		return nil, fmt.Errorf("log credit purchase: %w", err)
+	}
+
+	if !verified {
+		// Amount drift: row recorded for admin reconciliation, wallet stays
+		// untouched. Return early so the outer tx still commits the
+		// processed_stripe_events claim + the verified=false row.
+		return nil, nil
 	}
 
 	if _, err := tx.Exec(ctx,
