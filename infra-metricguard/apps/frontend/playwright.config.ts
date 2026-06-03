@@ -8,6 +8,7 @@ export default defineConfig({
     'visual/**/*.spec.ts',
     'visual/**/*.spec.tsx',
     'perf/**/*.spec.ts',
+    'e2e/**/*.spec.ts',
   ],
   // perf/settings-bundle-size.spec.ts is a vitest config-grep test (Plan 2 Inc
   // 6 Task 6.10), not a Playwright browser test — skip it here.
