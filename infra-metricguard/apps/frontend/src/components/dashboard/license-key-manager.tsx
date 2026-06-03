@@ -251,6 +251,13 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="license-regen-title"
+          aria-describedby="license-regen-desc"
+          // rank=58: NO onClick close handler on the overlay so an outside
+          // click during 'rotating' cannot abandon an in-flight JWT
+          // rotation. The 'confirming' and 'success' stages have their
+          // own explicit close buttons; 'rotating' has no close affordance
+          // by design.
           className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm p-4"
         >
           <div className="w-full max-w-lg rounded-xl border border-border bg-card p-6 shadow-2xl">
@@ -261,8 +268,8 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
                     <Shield className="h-5 w-5 text-warning" />
                   </div>
                   <div className="space-y-1">
-                    <h2 className="text-lg font-semibold">Regenerate license key?</h2>
-                    <p className="text-sm text-muted-foreground">
+                    <h2 id="license-regen-title" className="text-lg font-semibold">Regenerate license key?</h2>
+                    <p id="license-regen-desc" className="text-sm text-muted-foreground">
                       The current key will stop working <span className="text-foreground font-medium">immediately</span>.
                       Update your CI/CD secrets, GitHub Action, and any local <code className="font-mono text-xs">~/.metricguard/license.jwt</code> to the new value.
                     </p>

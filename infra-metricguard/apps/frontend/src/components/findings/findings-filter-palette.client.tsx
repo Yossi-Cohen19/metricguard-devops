@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { Command } from "cmdk";
 import { Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,17 +37,33 @@ export function FindingsFilterPalette({
   const [open, setOpen] = useState(false);
   const [activeAxis, setActiveAxis] = useState<keyof ActiveFilters | null>(null);
 
-  // ⌘K / Ctrl-K opens, Esc closes.
+  // ⌘K / Ctrl-K opens, Esc closes. rank=58: also capture the element
+  // that had focus before open so we can restore it on close (a11y:
+  // user shouldn't lose their place when the palette dismisses).
+  const lastFocusedRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setOpen((o) => !o);
+      } else if (e.key === 'Escape' && open) {
+        e.preventDefault();
+        setOpen(false);
+        setActiveAxis(null);
       }
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  }, [open]);
+
+  // Restore focus on close to where it was on open (rank=58 a11y).
+  useEffect(() => {
+    if (open) {
+      lastFocusedRef.current = (document.activeElement as HTMLElement) ?? null;
+    } else {
+      lastFocusedRef.current?.focus?.();
+    }
+  }, [open]);
 
   const values = useMemo(
     () => (activeAxis && activeAxis !== 'has_ssa' ? valuesFor(data, activeAxis) : []),
@@ -66,6 +82,7 @@ export function FindingsFilterPalette({
       {open && (
         <div
           role="dialog"
+          aria-modal="true"
           aria-label="Filter findings"
           className="fixed inset-0 z-50 flex items-start justify-center bg-background/60 backdrop-blur-sm pt-24"
           onClick={close}
