@@ -23,6 +23,7 @@ import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
 import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
+import { DetectionCoverageShowcase } from "@/components/landing/detection-coverage-showcase.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -433,6 +434,8 @@ export default function LandingPage() {
       </section>
 
       <PricingPreview />
+
+      <DetectionCoverageShowcase />
 
       <PlatformCoverageBand />
 
