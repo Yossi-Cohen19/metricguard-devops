@@ -297,8 +297,19 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		"teams", parseResult.TeamsUpserted,
 	)
 
-	// Increment scan_count on the license
-	if _, err := h.db.Exec(ctx, `UPDATE licenses SET scan_count = scan_count + 1 WHERE org_id = $1 AND active = true`, orgID); err != nil {
+	// Increment scan_count on the license. rank=72: the outer ctx was created
+	// with a 10s timeout that started ticking before parser.Parse, which
+	// itself can run up to 60s under its own detached parseCtx (G1-17). For
+	// any non-trivial Enterprise scan the outer ctx is already expired by the
+	// time we get here, silently no-op'ing this UPDATE (pg DEADLINE EXCEEDED
+	// returns 0 rows affected). Detach via context.WithoutCancel so the
+	// chimw.RequestID/RealIP/logger context values are still threaded — only
+	// the 10s deadline is dropped — then give this one statement its own 5s
+	// budget. Do NOT move parser.Parse inside the sarif_reports tx: G1-17
+	// explicitly detached it to escape the global chimw.Timeout(30s) clamp.
+	scanCountCtx, scanCountCancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer scanCountCancel()
+	if _, err := h.db.Exec(scanCountCtx, `UPDATE licenses SET scan_count = scan_count + 1 WHERE org_id = $1 AND active = true`, orgID); err != nil {
 		h.log.Error("failed to increment scan count", "error", err, "org_id", orgID)
 	}
 
