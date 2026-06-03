@@ -13,8 +13,11 @@ export function CostHotspotTooltip({ active, payload }: CostHotspotTooltipProps)
   if (!rect) return null;
 
   return (
+    // rank=84: drop the orphan role='tooltip'. The CostHotspotTreemap
+    // wrapper already carries aria-label + role=application + the
+    // sr-only CostHotspotSrTable so AT users get the numbers without
+    // this visual-only mouse-enrichment tooltip needing its own role.
     <div
-      role="tooltip"
       className="rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground shadow-md text-xs"
       style={{ minWidth: 200 }}
     >

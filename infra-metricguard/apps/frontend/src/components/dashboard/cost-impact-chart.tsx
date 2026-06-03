@@ -32,7 +32,19 @@ export function CostImpactChart({ data }: Props) {
     : DEMO_DATA;
 
   return (
-    <ResponsiveContainer width="100%" height={280}>
+    <figure
+      role="img"
+      aria-labelledby="cost-impact-caption"
+      aria-describedby="cost-impact-summary"
+      className="m-0"
+    >
+      <figcaption id="cost-impact-caption" className="sr-only">
+        Cost impact over time: open findings cost vs resolved findings savings.
+      </figcaption>
+      <div id="cost-impact-summary" className="sr-only">
+        {chartData.length} data points showing waste and recovered cost per date.
+      </div>
+      <ResponsiveContainer width="100%" height={280}>
       <AreaChart data={chartData}>
         <defs>
           <linearGradient id="wasteGrad" x1="0" y1="0" x2="0" y2="1">
@@ -79,6 +91,23 @@ export function CostImpactChart({ data }: Props) {
         <Area type="monotone" dataKey="total_cost" stroke="#ef4444" fill="url(#wasteGrad)" strokeWidth={2} />
         <Area type="monotone" dataKey="resolved_findings" stroke="#22c55e" fill="url(#resolvedGrad)" strokeWidth={2} />
       </AreaChart>
-    </ResponsiveContainer>
+      </ResponsiveContainer>
+      <table className="sr-only">
+        <caption>Cost impact by date</caption>
+        <thead>
+          <tr><th>Date</th><th>Total cost</th><th>Open</th><th>Resolved</th></tr>
+        </thead>
+        <tbody>
+          {chartData.map((d) => (
+            <tr key={d.date}>
+              <td>{d.date}</td>
+              <td>${d.total_cost.toLocaleString('en-US')}</td>
+              <td>{d.open_findings}</td>
+              <td>{d.resolved_findings}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
   );
 }
