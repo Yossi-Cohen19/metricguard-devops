@@ -263,9 +263,23 @@ func (h *OnboardingHandler) provision(
 		return
 	}
 
+	// rank=73: wrap the orgs+licenses INSERTs in a single tx so a licenses
+	// failure (FK miss, pool exhaustion, statement timeout) rolls back the
+	// orgs row instead of leaving a half-provisioned backbone with no
+	// license. Per the rank=73 approval-matrix decision, the Clerk PATCH
+	// below stays OUTSIDE the tx — Clerk is best-effort and the existing
+	// pattern keeps DB as the source of truth.
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("provision: begin tx", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	// B-2 / G4-5: the orgs backbone row must exist before the licenses FK
 	// (020b adds licenses.org_id -> orgs.org_id ON DELETE CASCADE).
-	if _, err := h.db.Exec(ctx,
+	if _, err := tx.Exec(ctx,
 		`INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT (org_id) DO NOTHING`, orgID,
 	); err != nil {
 		h.log.Error("failed to insert orgs row", "error", err, "org_id", orgID)
@@ -283,15 +297,17 @@ func (h *OnboardingHandler) provision(
 		RETURNING org_id
 	`
 	var insertedOrg string
-	err = h.db.QueryRow(ctx, insertSQL,
+	err = tx.QueryRow(ctx, insertSQL,
 		license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtExp,
 	).Scan(&insertedOrg)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Row already existed — concurrent webhook delivery or a
-		// post-signup proxy fallback. Return the existing key shape
-		// for backward compat with the dashboard; do NOT trigger a
-		// Clerk PATCH from this branch — G3-03.
+		// post-signup proxy fallback. Roll back the orgs INSERT (it was a
+		// no-op via ON CONFLICT but the tx still has to release) and
+		// return the existing key shape for backward compat with the
+		// dashboard; do NOT trigger a Clerk PATCH from this branch — G3-03.
+		_ = tx.Rollback(ctx)
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":  "already_provisioned",
 			"message": "organization already has a license",
@@ -300,6 +316,12 @@ func (h *OnboardingHandler) provision(
 	}
 	if err != nil {
 		h.log.Error("failed to provision org", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("provision: commit tx", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "provisioning failed"})
 		return
 	}
