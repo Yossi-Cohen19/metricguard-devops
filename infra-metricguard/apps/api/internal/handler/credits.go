@@ -424,10 +424,17 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Deduct 1 credit and release the reservation hold
+	// Deduct 1 credit and release the reservation hold. Floor reserved_credits
+	// with GREATEST(0, …) so a stray Complete on a reservation whose hold was
+	// already released (e.g. expiry sweep raced with the CLI) does not violate
+	// the CHECK (reserved_credits >= 0) and 500 the request. credits stays
+	// unfloored — its DB CHECK is a real safety net for spend accounting and
+	// going negative there means we already mis-billed the customer. Matches
+	// the Release/RequireCreditOrPro/sarif refund floor (rank=36 follow-up).
 	_, err = tx.Exec(ctx,
 		`UPDATE licenses
-		 SET credits = credits - 1, reserved_credits = reserved_credits - 1
+		 SET credits = credits - 1,
+		     reserved_credits = GREATEST(0, reserved_credits - 1)
 		 WHERE org_id = $1`,
 		orgID,
 	)

@@ -140,6 +140,44 @@ func TestCredits_Complete_AlreadyCompleted_Idempotent200(t *testing.T) {
 	}
 }
 
+// TestCredits_Complete_FloorsReservedAtZero proves the rank=37 fix: when
+// Complete runs against a reservation whose hold was already released (e.g.
+// the expiry sweep raced with the CLI's complete call), the wallet UPDATE
+// must NOT drive reserved_credits negative. GREATEST(0, reserved_credits - 1)
+// keeps the CHECK constraint happy and lets the deduction (credits = credits
+// - 1) succeed instead of 500-ing on a CHECK violation. credits itself stays
+// unfloored — going negative there means we mis-billed and should fail loud.
+func TestCredits_Complete_FloorsReservedAtZero(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := NewCreditsHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	const org = "org_creditfloor"
+	// credits=1 so the credits - 1 = 0 update succeeds the CHECK (credits >= 0);
+	// reserved_credits=0 simulates "hold already released" — Complete should
+	// floor the decrement instead of raising CHECK (reserved_credits >= 0).
+	seedCreditsOrg(t, h, org, 1, 0)
+	resID := newReservation(t, h, org, "pending")
+
+	rec := callCredits(h.Complete, org, `{"reservation_id":"`+resID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Complete with reserved=0: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	// Wallet state: credits deducted to 0, reserved_credits floored at 0.
+	var credits, reserved int
+	if err := h.db.QueryRow(context.Background(),
+		`SELECT credits, reserved_credits FROM licenses WHERE org_id = $1`, org,
+	).Scan(&credits, &reserved); err != nil {
+		t.Fatalf("read wallet: %v", err)
+	}
+	if credits != 0 {
+		t.Fatalf("credits after Complete = %d, want 0", credits)
+	}
+	if reserved != 0 {
+		t.Fatalf("reserved_credits after Complete = %d, want 0 (not -1)", reserved)
+	}
+}
+
 // TestCredits_Complete_NotFound_409 proves a genuine miss (no such
 // reservation for this org) still returns 409 — the disambiguation must not
 // swallow real failures.
