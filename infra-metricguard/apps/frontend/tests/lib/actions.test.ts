@@ -1,0 +1,63 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+
+// Audit batch rank=52 (R934-followup infra-metricguard audit, MEDIUM).
+// Cover bulkUpdateFindingsAction's 4 branches: happy path, no-license
+// short-circuit, Error throw mapped to user-facing string, non-Error
+// throw still mapped.
+
+const mocks = vi.hoisted(() => ({
+  getOrgLicenseKey: vi.fn(),
+  bulkUpdateFindings: vi.fn(),
+}));
+
+vi.mock('@/lib/api-server', () => ({
+  getOrgLicenseKey: mocks.getOrgLicenseKey,
+}));
+
+vi.mock('@/lib/api', () => ({
+  bulkUpdateFindings: mocks.bulkUpdateFindings,
+}));
+
+beforeEach(() => {
+  Object.values(mocks).forEach((m) => m.mockReset());
+});
+
+describe('bulkUpdateFindingsAction', () => {
+  it('returns success on happy path', async () => {
+    mocks.getOrgLicenseKey.mockResolvedValueOnce('mg_credits_fake');
+    mocks.bulkUpdateFindings.mockResolvedValueOnce({ updated: 3 });
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+    const res = await bulkUpdateFindingsAction(['a', 'b', 'c'], 'suppressed');
+    expect(res.success).toBe(true);
+    expect(res.updated).toBe(3);
+  });
+
+  it('returns no-license error when getOrgLicenseKey returns null', async () => {
+    mocks.getOrgLicenseKey.mockResolvedValueOnce(null);
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+    const res = await bulkUpdateFindingsAction(['a'], 'resolved');
+    expect(res.success).toBe(false);
+    expect(res.error).toMatch(/license/i);
+    expect(mocks.bulkUpdateFindings).not.toHaveBeenCalled();
+  });
+
+  it('returns user-facing error when bulkUpdateFindings throws Error', async () => {
+    mocks.getOrgLicenseKey.mockResolvedValueOnce('mg_credits_fake');
+    mocks.bulkUpdateFindings.mockRejectedValueOnce(new Error('upstream 502'));
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+    const res = await bulkUpdateFindingsAction(['a'], 'open');
+    expect(res.success).toBe(false);
+    expect(typeof res.error).toBe('string');
+    // Generic user-facing string; raw upstream message must NOT leak.
+    expect(res.error).not.toContain('502');
+  });
+
+  it('returns user-facing error on non-Error throw (string)', async () => {
+    mocks.getOrgLicenseKey.mockResolvedValueOnce('mg_credits_fake');
+    mocks.bulkUpdateFindings.mockRejectedValueOnce('weird non-Error throw');
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+    const res = await bulkUpdateFindingsAction(['a'], 'resolved');
+    expect(res.success).toBe(false);
+    expect(typeof res.error).toBe('string');
+  });
+});
