@@ -585,12 +585,19 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 	}
 	defer rows.Close()
 
-	// Count expired per org
+	// Count expired per org. rank=71: log the row-level Scan failures
+	// instead of silently dropping them — pre-rank=71 a corrupt row would
+	// be skipped without trace and the final "expired N reservations"
+	// summary line would silently undercount.
 	counts := map[string]int{}
+	scanErrors := 0
 	for rows.Next() {
 		var orgID string
 		if err := rows.Scan(&orgID); err == nil {
 			counts[orgID]++
+		} else {
+			scanErrors++
+			log.Warn("expireReservations: row scan failed", "error", err)
 		}
 	}
 	// Must close rows before issuing further queries on the same transaction.
@@ -619,7 +626,7 @@ func expireReservations(ctx context.Context, pool *pgxpool.Pool, log *slog.Logge
 		return
 	}
 
-	log.Info("expired stale reservations", "orgs_affected", len(counts))
+	log.Info("expired stale reservations", "orgs_affected", len(counts), "scan_errors", scanErrors)
 }
 
 // sweepSarifRetention deletes sarif_reports rows whose retain_until

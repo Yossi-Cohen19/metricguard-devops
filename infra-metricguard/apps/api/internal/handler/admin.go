@@ -132,69 +132,88 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("admin: tier breakdown", "error", err)
 	}
 
+	// rank=71: replace 14 swallowed _ = QueryRow().Scan() calls with the
+	// existing clerkTotalUsers -1 sentinel pattern. Pre-rank=71 a transient
+	// DB blip during admin.Metrics would silently leave each field at 0,
+	// and the admin dashboard would render "$0 MRR" / "0 critical open"
+	// indistinguishable from genuine zero. Warn + sentinel keeps a debug
+	// trail and lets the dashboard render "—" for the unreachable fields.
+	scanOrSentinel := func(label string, dst any, sql string, args ...any) {
+		if err := h.db.QueryRow(ctx, sql, args...).Scan(dst); err != nil {
+			h.log.Warn("admin metrics: scalar query failed", "label", label, "error", err)
+			switch v := dst.(type) {
+			case *int:
+				*v = -1
+			case *int64:
+				*v = -1
+			case *float64:
+				*v = -1
+			}
+		}
+	}
+
 	// --- Past-due licenses ---
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM licenses WHERE active = true AND payment_status = 'past_due'`,
-	).Scan(&m.PastDue)
+	scanOrSentinel("past_due", &m.PastDue,
+		`SELECT COUNT(*) FROM licenses WHERE active = true AND payment_status = 'past_due'`)
 
 	// --- Growth: new orgs in 7d / 30d ---
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM licenses WHERE active = true AND created_at > NOW() - INTERVAL '7 days'`,
-	).Scan(&m.NewOrgs7d)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM licenses WHERE active = true AND created_at > NOW() - INTERVAL '30 days'`,
-	).Scan(&m.NewOrgs30d)
+	scanOrSentinel("new_orgs_7d", &m.NewOrgs7d,
+		`SELECT COUNT(*) FROM licenses WHERE active = true AND created_at > NOW() - INTERVAL '7 days'`)
+	scanOrSentinel("new_orgs_30d", &m.NewOrgs30d,
+		`SELECT COUNT(*) FROM licenses WHERE active = true AND created_at > NOW() - INTERVAL '30 days'`)
 
 	// --- Revenue ---
 	m.MRRUSD = float64(m.TierEnterprise) * MRRPerEnterpriseSeat
 	m.ARRUSD = m.MRRUSD * 12
 
 	var amountAllCents, amount30dCents int64
-	_ = h.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(amount_cents), 0) FROM credit_purchases`,
-	).Scan(&amountAllCents)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(amount_cents), 0) FROM credit_purchases WHERE created_at > NOW() - INTERVAL '30 days'`,
-	).Scan(&amount30dCents)
-	m.CreditRevenueAllTime = float64(amountAllCents) / 100.0
-	m.CreditRevenue30dUSD = float64(amount30dCents) / 100.0
+	scanOrSentinel("credit_revenue_all_cents", &amountAllCents,
+		`SELECT COALESCE(SUM(amount_cents), 0) FROM credit_purchases`)
+	scanOrSentinel("credit_revenue_30d_cents", &amount30dCents,
+		`SELECT COALESCE(SUM(amount_cents), 0) FROM credit_purchases WHERE created_at > NOW() - INTERVAL '30 days'`)
+	if amountAllCents >= 0 {
+		m.CreditRevenueAllTime = float64(amountAllCents) / 100.0
+	} else {
+		m.CreditRevenueAllTime = -1
+	}
+	if amount30dCents >= 0 {
+		m.CreditRevenue30dUSD = float64(amount30dCents) / 100.0
+	} else {
+		m.CreditRevenue30dUSD = -1
+	}
 
-	_ = h.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(credits), 0) FROM credit_purchases`,
-	).Scan(&m.TotalCreditsPurchased)
+	scanOrSentinel("total_credits_purchased", &m.TotalCreditsPurchased,
+		`SELECT COALESCE(SUM(credits), 0) FROM credit_purchases`)
 
 	// --- Scan engagement ---
-	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports`).Scan(&m.TotalScans)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '7 days'`,
-	).Scan(&m.Scans7d)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '30 days'`,
-	).Scan(&m.Scans30d)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(DISTINCT org_id) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '30 days'`,
-	).Scan(&m.ActiveOrgs30d)
+	scanOrSentinel("total_scans", &m.TotalScans, `SELECT COUNT(*) FROM sarif_reports`)
+	scanOrSentinel("scans_7d", &m.Scans7d,
+		`SELECT COUNT(*) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '7 days'`)
+	scanOrSentinel("scans_30d", &m.Scans30d,
+		`SELECT COUNT(*) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '30 days'`)
+	scanOrSentinel("active_orgs_30d", &m.ActiveOrgs30d,
+		`SELECT COUNT(DISTINCT org_id) FROM sarif_reports WHERE created_at > NOW() - INTERVAL '30 days'`)
 
 	// --- Findings ---
-	_ = h.db.QueryRow(ctx, `SELECT COUNT(*) FROM findings`).Scan(&m.TotalFindings)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM findings WHERE status = 'open'`,
-	).Scan(&m.OpenFindings)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COUNT(*) FROM findings WHERE status = 'open' AND severity = 'critical'`,
-	).Scan(&m.CriticalOpen)
+	scanOrSentinel("total_findings", &m.TotalFindings, `SELECT COUNT(*) FROM findings`)
+	scanOrSentinel("open_findings", &m.OpenFindings,
+		`SELECT COUNT(*) FROM findings WHERE status = 'open'`)
+	scanOrSentinel("critical_open", &m.CriticalOpen,
+		`SELECT COUNT(*) FROM findings WHERE status = 'open' AND severity = 'critical'`)
 
-	_ = h.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'open'`,
-	).Scan(&m.TotalEstimatedWasteUSD)
-	_ = h.db.QueryRow(ctx,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'resolved'`,
-	).Scan(&m.TotalSavedUSD)
+	scanOrSentinel("total_estimated_waste_usd", &m.TotalEstimatedWasteUSD,
+		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'open'`)
+	scanOrSentinel("total_saved_usd", &m.TotalSavedUSD,
+		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'resolved'`)
 
 	// --- Coupons ---
-	_ = h.db.QueryRow(ctx,
+	if err := h.db.QueryRow(ctx,
 		`SELECT COUNT(*), COALESCE(SUM(credits_granted), 0) FROM coupon_redemptions`,
-	).Scan(&m.TotalCouponRedemptions, &m.CreditsGrantedByCoupons)
+	).Scan(&m.TotalCouponRedemptions, &m.CreditsGrantedByCoupons); err != nil {
+		h.log.Warn("admin metrics: scalar query failed", "label", "coupon_redemptions", "error", err)
+		m.TotalCouponRedemptions = -1
+		m.CreditsGrantedByCoupons = -1
+	}
 
 	rows, err = h.db.Query(ctx, `
 		SELECT
