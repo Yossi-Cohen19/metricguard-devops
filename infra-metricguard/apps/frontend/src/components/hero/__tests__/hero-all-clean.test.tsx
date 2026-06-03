@@ -14,9 +14,28 @@ describe('<HeroAllClean /> (Plan 4 Phase 1 Task 6.3 — X-Ray geometry + sample 
     expect(article!.className).toMatch(/min-h-\[400px\]/);
   });
 
+  it('outer container uses a two-column grid at lg breakpoints (Spec §5.6 geometry)', () => {
+    const { container } = render(
+      <HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />,
+    );
+    const article = container.querySelector('[data-hero-variant="all-clean"]');
+    expect(article!.className).toMatch(/grid-cols-1/);
+    expect(article!.className).toMatch(/lg:grid-cols-\[3fr_2fr\]/);
+  });
+
+  it('outer container is an article tag with hero-region test id (parity with happy variant)', () => {
+    const { container } = render(
+      <HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />,
+    );
+    const article = container.querySelector('[data-hero-variant="all-clean"]');
+    expect(article!.tagName).toBe('ARTICLE');
+    expect(article!.getAttribute('data-testid')).toBe('hero-region');
+  });
+
   it('renders Saved this quarter and Last scan values', () => {
     render(<HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />);
-    expect(screen.getByText(/saved this quarter:\s*\$12,400/i)).toBeInTheDocument();
+    expect(screen.getByText(/saved this quarter/i)).toBeInTheDocument();
+    expect(screen.getByText(/\$12,400/)).toBeInTheDocument();
     expect(screen.getByText(/last scan:\s*2h ago/i)).toBeInTheDocument();
   });
 
