@@ -147,6 +147,7 @@ async function renderSettingsPage() {
             isAdmin={isAdmin}
             orgId={orgId || ""}
             licenseKey={isAdmin ? licenseKey : null}
+            tier={tier}
           />
         </div>
         <CIInstallSnippets maskedKey={maskKey(licenseKey)} rawKey={isAdmin ? licenseKey : null} />

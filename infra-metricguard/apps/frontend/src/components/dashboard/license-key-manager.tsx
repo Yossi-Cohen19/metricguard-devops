@@ -3,16 +3,22 @@
 import { useState, useEffect, useRef } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-react";
 import { toast } from "sonner";
+import { LicenseBadge } from "@/components/dashboard/license-badge";
 
 interface Props {
   isAdmin: boolean;
   orgId: string;
   licenseKey: string | null;
+  /**
+   * Tier from licenses.tier DB column (NOT inferred from key prefix).
+   * See lib/license/tier.ts for the contract — Plan 4 Phase 1 Task 6.15.
+   */
+  tier?: string | null;
 }
 
 const REGENERATE_CONFIRM_TOKEN = "ROTATE";
 
-export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Props) {
+export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [licenseKey, setLicenseKey] = useState(initialKey);
@@ -198,6 +204,10 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey }: Pr
 
   return (
     <div className="space-y-3">
+      {/* Plan 4 Phase 1 Task 6.15 — tier badge sourced from licenses.tier DB
+          column, NOT from the key prefix. A mg_basic_* key linked to an
+          enterprise tier still renders "Enterprise" here. */}
+      <LicenseBadge tier={tier} maskedKey={maskedKey} />
       <div className="flex items-center gap-2">
         <div className="flex-1 rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-sm">
           {revealed ? licenseKey : maskedKey}
