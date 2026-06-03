@@ -124,8 +124,16 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	err := h.db.QueryRow(ctx,
 		`SELECT org_id FROM sarif_reports WHERE id = $1`, req.ReportID,
 	).Scan(&reportOrg)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "report not found"})
+		return
+	}
+	if err != nil {
+		// G1-21 (rank=43): don't mask infra failures as 404. A transient DB
+		// blip would otherwise look identical to a legitimate "wrong report
+		// id" to the CLI's caller, sending ops down the wrong path.
+		h.log.Error("policy upload: report lookup failed", "error", err, "report_id", req.ReportID, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
 		return
 	}
 	if reportOrg != orgID {
