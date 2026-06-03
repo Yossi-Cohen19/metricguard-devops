@@ -87,6 +87,35 @@ serviceAccount:
 migrations:
   enabled: false
 
+# Audit batch rank=35 — one-shot label_name backfill Job.
+# Disabled by default. To run on staging/prod:
+#   helm upgrade --reuse-values --set backfill.labelName.enabled=true
+#   kubectl -n metricguard wait --for=condition=complete \
+#     job/metricguard-api-metricguard-api-backfill-label-name-<rev> --timeout=30m
+#   helm upgrade --reuse-values --set backfill.labelName.enabled=false
+# The binary is idempotent — re-runs are safe.
+backfill:
+  labelName:
+    enabled: false
+    # Per-batch keyset LIMIT. 1000 keeps per-tx work bounded and lets
+    # other tenants' SARIF uploads through.
+    batch: 1000
+    # Sleep between batches. 100ms holds steady-state CPU+I/O low.
+    sleep: 100ms
+    # 30-minute Job ceiling. Far above the migrate Job's 120s ceiling so
+    # multi-minute backfill cannot fail a deploy.
+    activeDeadlineSeconds: 1800
+    backoffLimit: 1
+    # Keep the completed Pod for 1 day so the operator can `kubectl logs`
+    # after the fact without re-running.
+    ttlSecondsAfterFinished: 86400
+    # Optional resume cursor — set to the `cursor` value from a prior
+    # run's "batch complete" log line to skip already-processed reports.
+    startAfter: ""
+    # Optional batch limit for a canary run (e.g. `maxBatches: 5` runs
+    # 5 batches then exits). 0 = no limit.
+    maxBatches: 0
+
 # Pod disruption budget
 pdb:
   enabled: true

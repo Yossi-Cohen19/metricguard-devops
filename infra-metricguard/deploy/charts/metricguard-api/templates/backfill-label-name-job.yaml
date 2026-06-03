@@ -1,0 +1,101 @@
+{{- if .Values.backfill.labelName.enabled }}
+# Audit batch rank=35 (R934-followup infra-metricguard audit, HIGH).
+#
+# One-shot label_name backfill. INTENTIONALLY NOT a helm.sh/hook:
+# pre-install/pre-upgrade hooks share the migration Job's
+# activeDeadlineSeconds=120 ceiling AND fail the entire release on
+# timeout, which would block every API roll behind a multi-minute
+# backfill. The operator renders this Job on demand by upgrading with
+# `--set backfill.labelName.enabled=true`, watches the Job to
+# completion, then disables the flag again so a subsequent
+# `helm upgrade` does not re-create the Job.
+#
+# Idempotent — the binary's COALESCE(NULLIF(f.label_name,''))=''
+# predicate makes re-runs no-ops on already-backfilled rows.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  # Revision-suffixed so consecutive `helm upgrade --set
+  # backfill.labelName.enabled=true` runs each produce a distinct Job
+  # (Kubernetes Jobs are immutable; re-using the name fails).
+  name: {{ include "metricguard-api.fullname" . }}-backfill-label-name-{{ .Release.Revision }}
+  labels:
+    {{- include "metricguard-api.labels" . | nindent 4 }}
+    app.kubernetes.io/component: backfill-label-name
+spec:
+  # Multi-minute runtime is normal; the binary keyset-cursors 1 000 rows
+  # at a time with a 100 ms inter-batch sleep, so total runtime scales
+  # with sarif_reports row count. 30 minutes covers staging today and a
+  # large headroom for production growth.
+  activeDeadlineSeconds: {{ .Values.backfill.labelName.activeDeadlineSeconds | default 1800 }}
+  backoffLimit: {{ .Values.backfill.labelName.backoffLimit | default 1 }}
+  ttlSecondsAfterFinished: {{ .Values.backfill.labelName.ttlSecondsAfterFinished | default 86400 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: backfill-label-name
+        {{- include "metricguard-api.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "metricguard-api.fullname" . }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: backfill-label-name
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /usr/local/bin/metricguard-backfill-label-name
+            - -batch={{ .Values.backfill.labelName.batch | default 1000 }}
+            - -sleep={{ .Values.backfill.labelName.sleep | default "100ms" }}
+            {{- with .Values.backfill.labelName.startAfter }}
+            - -start-after={{ . }}
+            {{- end }}
+            {{- with .Values.backfill.labelName.maxBatches }}
+            - -max-batches={{ . }}
+            {{- end }}
+          env:
+            - name: MG_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: host
+            - name: MG_DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: port
+            - name: MG_DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: dbname
+            - name: MG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: username
+            - name: MG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: password
+            - name: MG_DB_SSLMODE
+              value: {{ .Values.db.sslMode }}
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+{{- end }}
