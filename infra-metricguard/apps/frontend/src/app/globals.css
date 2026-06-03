@@ -262,6 +262,16 @@
   .faq-persona-glow-hover { transition: none; }
 }
 
+/* Pricing credit-bundle pill hover glow — Spec §5.2 PAYG bundle-row glow.
+   Token consumed here (globals.css) so components/pricing/ stays free of
+   the literal --mg-danger-glow identifier per Spec §10 Risk 8. */
+.bundle-pill-glow:hover {
+  box-shadow: 0 0 24px hsl(var(--mg-danger-glow) / 0.45), 0 0 0 1px hsl(var(--mg-danger-glow) / 0.6);
+}
+@media (prefers-reduced-motion: reduce) {
+  .bundle-pill-glow { transition: none; }
+}
+
 /* Docs hero top border — Spec §7.2 single quiet --mg-danger-glow token at 30% opacity.
    Lives here (globals.css) so the literal --mg-danger-glow token stays out of the
    component source tree, consistent with hero-xray-pulse / roi-breakeven-glow /
