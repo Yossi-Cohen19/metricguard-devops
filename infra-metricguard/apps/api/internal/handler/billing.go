@@ -531,6 +531,31 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		return nil, fmt.Errorf("sign enterprise JWT: %w", err)
 	}
 
+	// G4-14 / rank=39: revoke the old JTI before the swap, mirroring the
+	// downgradeToCredits pattern. Without this, an org that was previously on
+	// a credits/legacy tier (or re-upgrading after a downgrade) carries an
+	// old JWT whose `jti` /license/validate would still echo as Valid:true
+	// until its 30-day exp — a stale token outlives the upgrade. Reading
+	// jwt_token_enc on the same tx and INSERT…ON CONFLICT DO NOTHING is
+	// idempotent and adds one round-trip per upgrade.
+	var oldJWTEnc []byte
+	if err := tx.QueryRow(ctx,
+		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
+		orgID,
+	).Scan(&oldJWTEnc); err == nil {
+		oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
+		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+			if _, err := tx.Exec(ctx,
+				`INSERT INTO revoked_jwts (jti, org_id, reason)
+				 VALUES ($1, $2, 'reupgrade_rotation')
+				 ON CONFLICT (jti) DO NOTHING`,
+				oldJTI, orgID,
+			); err != nil {
+				return nil, fmt.Errorf("revoke old jti on upgrade: %w", err)
+			}
+		}
+	}
+
 	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
 	if err != nil {
