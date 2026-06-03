@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
+	"github.com/metricguard/api/internal/metrics"
 	"github.com/metricguard/api/internal/model"
 	"github.com/metricguard/api/internal/parser"
 )
@@ -126,6 +127,20 @@ func NewSARIFHandler(db *pgxpool.Pool, scoped DB, log *slog.Logger, notifier *in
 // releases it if storage / parse fails — guaranteeing a credit is never
 // spent for a failed upload.
 func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
+	// Audit batch rank=28 — domain RED counters. tier label is read once
+	// here so every exit path uses the same value (Context().Value is
+	// constant for the lifetime of the request anyway).
+	uploadStart := time.Now()
+	tierLabel, _ := r.Context().Value(tierKey).(string)
+	if tierLabel == "" {
+		tierLabel = "free"
+	}
+	uploadOutcome := "success"
+	defer func() {
+		metrics.SARIFUploadTotal.WithLabelValues(tierLabel, uploadOutcome).Inc()
+		metrics.SARIFUploadDuration.WithLabelValues(tierLabel).Observe(time.Since(uploadStart).Seconds())
+	}()
+
 	reservationID, _ := r.Context().Value(reservationIDKey).(string)
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	// billedAtGate: the middleware already atomically claimed + deducted the
@@ -171,6 +186,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		if err.Error() == "http: request body too large" {
 			kind = "payload_too_large"
 		}
+		uploadOutcome = kind
 		h.recordScanError(orgID, "", kind, err.Error())
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "invalid request body or payload too large",
@@ -179,6 +195,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if req.Repository == "" || req.Report == nil {
+		uploadOutcome = "missing_fields"
 		h.recordScanError(orgID, req.Repository, "missing_fields", "repository or report missing")
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "repository and report fields are required",
@@ -188,6 +205,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	rawReport, err := json.Marshal(req.Report)
 	if err != nil {
+		uploadOutcome = "marshal_error"
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "failed to serialize report",
 		})
@@ -195,6 +213,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if orgID == "" {
+		uploadOutcome = "no_org"
 		writeJSON(w, http.StatusUnauthorized, model.SARIFUploadResponse{
 			Message: "organization context required",
 		})
@@ -215,6 +234,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport, time.Now().UTC(),
 	)
 	if err != nil {
+		uploadOutcome = "storage_error"
 		h.log.Error("failed to store SARIF report", "error", err, "org_id", orgID)
 		h.recordScanError(orgID, req.Repository, "storage", err.Error())
 		writeJSON(w, http.StatusInternalServerError, model.SARIFUploadResponse{
@@ -255,6 +275,10 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
 	if parseErr != nil {
+		// Report row is durably stored but findings extraction failed —
+		// we still respond 201 (the data is not lost), so the metric
+		// outcome is `parse_error` rather than `success`.
+		uploadOutcome = "parse_error"
 		h.log.Error("failed to parse SARIF findings", "error", parseErr, "report_id", reportID)
 		h.recordScanError(orgID, req.Repository, "parse", parseErr.Error())
 		// Report is stored but findings extraction failed — return partial success

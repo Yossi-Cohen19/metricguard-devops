@@ -1,0 +1,35 @@
+{{- if .Values.metrics.enabled }}
+# Audit batch rank=28 (R934-followup infra-metricguard audit, HIGH).
+#
+# Separate ClusterIP Service for the Prometheus /metrics endpoint. By design
+# this Service is NOT referenced by templates/ingress.yaml, so the public
+# ALB / nginx-ingress cannot reach it. Only in-cluster scrapers that target
+# this Service name (or the pod IPs directly) can scrape — when the
+# monitoring stack is deployed, point the scrape config at
+# {{ include "metricguard-api.fullname" . }}-metrics:{{ .Values.metrics.port }}/metrics.
+#
+# A NetworkPolicy allowlisting the scraper's namespace/podSelector lands as
+# a follow-up batch once the scraper exists (Yossi 2026-06-03 — option A).
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "metricguard-api.fullname" . }}-metrics
+  labels:
+    {{- include "metricguard-api.labels" . | nindent 4 }}
+    app.kubernetes.io/component: metrics
+  annotations:
+    # Hint for any future Prometheus that uses standard pod-scrape
+    # annotations. Harmless when no scraper is present.
+    prometheus.io/scrape: "true"
+    prometheus.io/port: {{ .Values.metrics.port | quote }}
+    prometheus.io/path: "/metrics"
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.metrics.port }}
+      targetPort: metrics
+      protocol: TCP
+      name: metrics
+  selector:
+    {{- include "metricguard-api.selectorLabels" . | nindent 4 }}
+{{- end }}

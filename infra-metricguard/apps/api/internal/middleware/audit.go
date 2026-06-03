@@ -3,12 +3,14 @@ package middleware
 import (
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 
 	"github.com/metricguard/api/internal/handler"
+	"github.com/metricguard/api/internal/metrics"
 )
 
 // auditedPaths defines which routes produce audit log entries.
@@ -44,6 +46,13 @@ var auditedPaths = map[string]string{
 
 // AuditLog is middleware that emits structured audit log entries for
 // security-sensitive and admin actions. Designed for SOC2 compliance.
+//
+// Audit batch rank=28 — this is also the single integration point for the
+// HTTP RED metrics (metricguard_http_requests_total /
+// metricguard_http_request_duration_seconds). The audit action acts as the
+// bounded `route` label, so dynamic ids in `/api/v1/admin/orgs/{org_id}`
+// cannot inflate the series count: only paths in the auditedPaths map are
+// recorded.
 func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +73,13 @@ func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
 
 			duration := time.Since(start)
 			status := ww.Status()
+
+			// RED metrics — partitioned by method + bounded action +
+			// status code so cardinality stays predictable. Done before
+			// the audit log so a slog panic can never starve the
+			// counters of the truth.
+			metrics.HTTPRequestsTotal.WithLabelValues(r.Method, action, strconv.Itoa(status)).Inc()
+			metrics.HTTPRequestDuration.WithLabelValues(r.Method, action).Observe(duration.Seconds())
 
 			// Extract org context if available
 			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)

@@ -16,6 +16,16 @@ service:
   type: ClusterIP
   port: 8080
 
+# Audit batch rank=28 — Prometheus /metrics endpoint baseline.
+# Served on a separate listener inside the API pod (cmd/server/main.go) and
+# exposed through a dedicated ClusterIP Service (templates/service-metrics.yaml)
+# that the public Ingress does NOT reference. NetworkPolicy / scrape config
+# lands when a Prometheus scraper is deployed; until then the endpoint is
+# silently in-cluster-only.
+metrics:
+  enabled: true
+  port: 9090
+
 ingress:
   enabled: true
   className: nginx

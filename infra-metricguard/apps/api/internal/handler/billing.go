@@ -21,6 +21,7 @@ import (
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
+	"github.com/metricguard/api/internal/metrics"
 )
 
 // webhookBodyMaxBytes caps the Stripe webhook body.
@@ -227,8 +228,19 @@ func (h *BillingHandler) CreateCreditCheckout(w http.ResponseWriter, r *http.Req
 // env-configurable. Pre-S30 it was hard-coded true, which silently
 // nulled any renamed field across a Stripe API version bump.
 func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
+	// Audit batch rank=28 — domain RED counter. event_type stays "unknown"
+	// for outcomes that fail before signature verification (so we still
+	// see a paged signal when Stripe spams bad payloads), and is replaced
+	// by event.Type as soon as ConstructEventWithOptions succeeds.
+	eventType := "unknown"
+	outcome := "success"
+	defer func() {
+		metrics.StripeWebhookTotal.WithLabelValues(eventType, outcome).Inc()
+	}()
+
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, webhookBodyMaxBytes))
 	if err != nil {
+		outcome = "read_error"
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "failed to read body"})
 		return
 	}
@@ -237,10 +249,12 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		IgnoreAPIVersionMismatch: h.cfg.StripeIgnoreAPIVersionMismatch,
 	})
 	if err != nil {
+		outcome = "bad_signature"
 		h.log.Warn("stripe webhook signature verification failed", "error", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid signature"})
 		return
 	}
+	eventType = string(event.Type)
 
 	// G2-Issue-2 / G2-Issue-7: claim the event.id AND run the business
 	// write in ONE transaction. A fresh background context (not the
@@ -255,6 +269,7 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
+		outcome = "db_unavailable"
 		h.log.Error("stripe webhook begin tx failed", "error", err, "event_id", event.ID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db unavailable"})
 		return
@@ -263,6 +278,7 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 
 	claimed, err := h.claimEvent(ctx, tx, event.ID, string(event.Type))
 	if err != nil {
+		outcome = "idempotency_error"
 		h.log.Error("stripe webhook idempotency insert failed", "error", err, "event_id", event.ID)
 		// 500 — Stripe will retry. Better to retry on DB unavailability
 		// than swallow the event.
@@ -270,6 +286,7 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !claimed {
+		outcome = "duplicate"
 		// Already processed by a prior committed delivery — 200 silences
 		// Stripe's retry loop.
 		h.log.Info("stripe webhook duplicate event ignored", "event_id", event.ID, "type", event.Type)
@@ -300,10 +317,14 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 	case "invoice.payment_succeeded":
 		postCommit, handleErr = h.handleInvoicePaymentSucceeded(ctx, tx, event)
 	default:
+		// `unhandled` is distinct from `success` so dashboards can flag a
+		// growing tail of Stripe event types we are not yet processing.
+		outcome = "unhandled"
 		h.log.Debug("unhandled stripe event", "type", event.Type)
 	}
 
 	if handleErr != nil {
+		outcome = "handler_error"
 		// The deferred Rollback un-claims the event AND undoes any partial
 		// business write atomically — Stripe's retry re-runs the whole unit.
 		h.log.Error("stripe webhook handler failed", "event_id", event.ID, "type", event.Type, "error", handleErr)
@@ -312,6 +333,7 @@ func (h *BillingHandler) Webhook(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := tx.Commit(ctx); err != nil {
+		outcome = "commit_error"
 		// Commit failed → the claim is rolled back with the business write,
 		// so Stripe's retry safely re-processes. 500 triggers that retry.
 		h.log.Error("stripe webhook commit failed", "error", err, "event_id", event.ID, "type", event.Type)

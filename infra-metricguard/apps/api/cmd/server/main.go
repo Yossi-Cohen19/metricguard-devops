@@ -15,12 +15,16 @@ import (
 	"github.com/go-chi/chi/v5"
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/stripe/stripe-go/v82"
 
 	"github.com/metricguard/api/internal/config"
 	"github.com/metricguard/api/internal/handler"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
+	// Side-effect import: registers all Prometheus collectors on the default
+	// registry so promhttp.Handler() returns them on the :9090 listener.
+	_ "github.com/metricguard/api/internal/metrics"
 	"github.com/metricguard/api/internal/middleware"
 )
 
@@ -418,6 +422,26 @@ func main() {
 		IdleTimeout:  120 * time.Second,
 	}
 
+	// Audit batch rank=28 — Prometheus /metrics on a separate listener.
+	// Bound to a distinct port so the public Ingress (path `/` Prefix → API
+	// service port 8080) cannot reach it; only in-cluster scrapers that
+	// target the new metricguard-api-metrics ClusterIP Service can scrape.
+	// CORS / AuditLog are not in this mux's middleware chain by
+	// construction. MG_METRICS_PORT overrides the default for local dev.
+	metricsAddr := ":9090"
+	if v := os.Getenv("MG_METRICS_PORT"); v != "" {
+		metricsAddr = ":" + v
+	}
+	metricsMux := http.NewServeMux()
+	metricsMux.Handle("/metrics", promhttp.Handler())
+	metricsSrv := &http.Server{
+		Addr:         metricsAddr,
+		Handler:      metricsMux,
+		ReadTimeout:  5 * time.Second,
+		WriteTimeout: 10 * time.Second,
+		IdleTimeout:  120 * time.Second,
+	}
+
 	// B-1: one-shot backfill of legacy plaintext secrets into the encrypted
 	// columns + key_hash, and removal of every plaintext value (idempotent —
 	// only touches rows not yet migrated). Runs SYNCHRONOUSLY *before* the HTTP
@@ -448,6 +472,15 @@ func main() {
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			log.Error("server error", "error", err)
 			os.Exit(1)
+		}
+	}()
+
+	// Audit batch rank=28 — metrics listener. Non-fatal on error so a
+	// port conflict during local dev does not bring down the public API.
+	go func() {
+		log.Info("metrics server starting", "addr", metricsSrv.Addr)
+		if err := metricsSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("metrics server error", "error", err)
 		}
 	}()
 
@@ -516,6 +549,9 @@ func main() {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Error("shutdown error", "error", err)
+	}
+	if err := metricsSrv.Shutdown(shutdownCtx); err != nil {
+		log.Error("metrics shutdown error", "error", err)
 	}
 
 	log.Info("server stopped")
