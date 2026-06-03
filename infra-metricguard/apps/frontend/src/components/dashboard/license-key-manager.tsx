@@ -24,6 +24,25 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
   const [licenseKey, setLicenseKey] = useState(initialKey);
   // Only users with license:manage (isAdmin) ever poll/reveal the raw key.
   const [retrying, setRetrying] = useState(isAdmin && !initialKey);
+
+  // Plan 4 Phase 1 Task 6.15 iteration — client-side tier-check fallback.
+  // The server-rendered `tier` prop comes from Clerk public_metadata, which
+  // can lag the DB by 60s+ on tier changes. /api/proxy/billing/tier-check
+  // hits the same endpoint the sidebar uses (DB-backed). When both sources
+  // disagree, the client-side value wins because it's the most recent.
+  const [clientTier, setClientTier] = useState<string | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/proxy/billing/tier-check", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d || controller.signal.aborted) return;
+        if (typeof d.tier === "string") setClientTier(d.tier);
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
+  const effectiveTier = clientTier ?? tier ?? null;
   const [regenState, setRegenState] = useState<
     | { stage: "idle" }
     | { stage: "confirming" }
@@ -90,15 +109,21 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
   // The key is not even sent to their browser (settings/page.tsx passes null).
   if (!isAdmin) {
     return (
-      <div className="flex items-center gap-3 rounded-lg border border-border bg-muted px-4 py-3">
-        <Shield className="h-4 w-4 text-muted-foreground" />
-        <div>
-          <p className="text-sm font-medium text-foreground">
-            License key is managed by organization admins
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Ask an admin (Manage Licenses permission) to view or rotate the key.
-          </p>
+      <div className="space-y-3">
+        {/* Plan 4 Phase 1 Task 6.15 iteration — viewers ALSO see the tier
+            badge. Without this, a viewer on an Enterprise org sees no
+            tier indicator anywhere (Yossi-flagged). */}
+        <LicenseBadge tier={effectiveTier} />
+        <div className="flex items-center gap-3 rounded-lg border border-border bg-muted px-4 py-3">
+          <Shield className="h-4 w-4 text-muted-foreground" />
+          <div>
+            <p className="text-sm font-medium text-foreground">
+              License key is managed by organization admins
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Ask an admin (Manage Licenses permission) to view or rotate the key.
+            </p>
+          </div>
         </div>
       </div>
     );
@@ -205,9 +230,10 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
   return (
     <div className="space-y-3">
       {/* Plan 4 Phase 1 Task 6.15 — tier badge sourced from licenses.tier DB
-          column, NOT from the key prefix. A mg_basic_* key linked to an
-          enterprise tier still renders "Enterprise" here. */}
-      <LicenseBadge tier={tier} maskedKey={maskedKey} />
+          column (via /api/proxy/billing/tier-check), with the server-rendered
+          Clerk metadata as fallback. A mg_basic_* key linked to an enterprise
+          tier still renders "Enterprise" here. */}
+      <LicenseBadge tier={effectiveTier} maskedKey={maskedKey} />
       <div className="flex items-center gap-2">
         <div className="flex-1 rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-sm">
           {revealed ? licenseKey : maskedKey}

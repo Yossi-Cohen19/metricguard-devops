@@ -3,8 +3,11 @@ import { tierLabel } from '@/lib/license/tier';
 export interface LicenseBadgeProps {
   /** Tier string as stored in licenses.tier (basic | enterprise | credits | pro | free). */
   tier: string | null | undefined;
-  /** Masked license key (e.g. mg_basi*****) — display-only. */
-  maskedKey: string;
+  /**
+   * Masked license key (e.g. mg_basi*****) — display-only. Optional: when omitted
+   * the badge collapses to just the tier pill (for viewer-mode or no-key states).
+   */
+  maskedKey?: string;
 }
 
 /**
@@ -15,11 +18,19 @@ export interface LicenseBadgeProps {
  */
 export function LicenseBadge({ tier, maskedKey }: LicenseBadgeProps) {
   return (
-    <div className="inline-flex items-center gap-2 text-sm">
-      <span className="rounded-md border border-border bg-card px-2 py-0.5 text-xs font-medium tracking-wide text-foreground">
+    <div
+      data-testid="license-badge"
+      className="inline-flex items-center gap-2 text-sm"
+    >
+      <span
+        data-testid="license-badge-tier"
+        className="rounded-md border border-[color:var(--mg-info)]/40 bg-[color:var(--mg-info)]/10 px-2 py-0.5 text-xs font-semibold tracking-wide text-[color:var(--mg-info)]"
+      >
         {tierLabel(tier)}
       </span>
-      <code className="font-mono text-xs text-muted-foreground">{maskedKey}</code>
+      {maskedKey && (
+        <code className="font-mono text-xs text-muted-foreground">{maskedKey}</code>
+      )}
     </div>
   );
 }

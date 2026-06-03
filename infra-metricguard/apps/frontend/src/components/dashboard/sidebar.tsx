@@ -66,6 +66,48 @@ interface SidebarProps {
   onMobileClose?: () => void;
 }
 
+function TierChip({
+  tier,
+  collapsed,
+}: {
+  tier: string | null | undefined;
+  collapsed: boolean;
+}) {
+  // Plan 4 Phase 1 Task 6.15 iteration — durable tier indicator under the
+  // brand, sourced from /api/proxy/billing/tier-check (DB tier column,
+  // not the key prefix). Without this, an Enterprise org keyed mg_basic_*
+  // sees "mg_basic" everywhere and no tier label anywhere (Yossi-flagged).
+  if (!tier || tier === "free") return null;
+  const label = tierLabelLocal(tier);
+  if (collapsed) {
+    return (
+      <span
+        data-testid="sidebar-tier-dot"
+        title={label}
+        aria-label={`License tier: ${label}`}
+        className="mx-auto block h-1.5 w-1.5 rounded-full bg-severity-medium"
+      />
+    );
+  }
+  return (
+    <span
+      data-testid="sidebar-tier-chip"
+      aria-label={`License tier: ${label}`}
+      className="mx-3 mb-2 inline-flex w-fit items-center rounded-full border border-border bg-card px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-foreground"
+    >
+      {label}
+    </span>
+  );
+}
+
+function tierLabelLocal(tier: string): string {
+  const t = tier.toLowerCase();
+  if (t === "enterprise" || t === "pro") return "Enterprise";
+  if (t === "credits") return "Pay-as-you-Go";
+  if (t === "basic") return "Basic";
+  return "Free";
+}
+
 function NavItems({
   collapsed,
   pathname,
@@ -230,6 +272,9 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
           <Shield aria-hidden="true" className="h-7 w-7 shrink-0 text-primary" />
           {!collapsed && <span className="text-lg font-bold tracking-tight">MetricGuard</span>}
         </Link>
+
+        {/* Plan 4 Phase 1 Task 6.15 — tier chip below brand */}
+        <TierChip tier={tierInfo?.tier} collapsed={collapsed} />
 
         {/* Org Switcher */}
         {!collapsed && (
