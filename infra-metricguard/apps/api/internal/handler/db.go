@@ -134,6 +134,14 @@ type txRows struct {
 
 func (r *txRows) Close() {
 	r.Rows.Close()
+	// rank=74: rollback on error keeps the abstraction honest. For SELECT-only
+	// flow, commit-vs-rollback is semantically equivalent, but if a future
+	// caller wraps a write tx through this path, rollback-on-error stops the
+	// silent commit of a partial write.
+	if r.Rows.Err() != nil {
+		_ = r.tx.Rollback(r.ctx)
+		return
+	}
 	_ = r.tx.Commit(r.ctx)
 }
 
@@ -146,8 +154,15 @@ type txRow struct {
 }
 
 func (r *txRow) Scan(dest ...any) error {
-	defer r.tx.Commit(r.ctx)
-	return r.tx.QueryRow(r.ctx, r.sql, r.args...).Scan(dest...)
+	// rank=74: rollback on Scan error keeps the abstraction honest. Same
+	// rationale as txRows.Close — read-only commit-vs-rollback is equivalent
+	// today, but if a future write path ever wraps through here, rollback
+	// stops the silent commit of a torn write.
+	if err := r.tx.QueryRow(r.ctx, r.sql, r.args...).Scan(dest...); err != nil {
+		_ = r.tx.Rollback(r.ctx)
+		return err
+	}
+	return r.tx.Commit(r.ctx)
 }
 
 // errRow carries a deferred error (e.g. missing org context) to Scan time so
