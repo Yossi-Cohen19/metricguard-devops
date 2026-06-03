@@ -35,6 +35,16 @@ export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
         setEvents((prev) => [ev as ActivityEvent, ...prev].slice(0, MAX_EVENTS));
       } catch { /* ignore malformed */ }
     };
+    // rank=67: log SSE errors at WARN level. The browser EventSource will
+    // auto-reconnect on transport drops; surfacing the error lets ops
+    // distinguish "user closed the tab" from "stream is genuinely broken".
+    // Avoid swapping in createTickerClient — sse-client.ts listens for
+    // 'tick' events while this producer emits the default 'message' event;
+    // a literal swap would silently break the feed.
+    es.onerror = (errEvent) => {
+      // eslint-disable-next-line no-console
+      console.warn('[activity-feed] sse error', errEvent);
+    };
     return () => es.close();
   }, [streamUrl]);
 
