@@ -21,6 +21,7 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
+import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -153,6 +154,9 @@ export default function LandingPage() {
             <p className="mt-3 text-xs text-muted-foreground">
               No credit card. Credits never expire. SOC 2 attestation artifact included.
             </p>
+
+            {/* Cinematic-D dollar moment — Spec §4 GAP 1: 84px / weight-900 glow */}
+            <HeroCostPanel amount={47000} />
           </div>
 
           {/* Right column — 7/12 */}

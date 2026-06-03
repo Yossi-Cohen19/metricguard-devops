@@ -316,6 +316,20 @@
   .hero-dollar-glow-fire { animation: none; }
 }
 
+/* HeroCostPanel cinematic-D display — Spec §4 GAP 1 84px/weight-900 dollar amount.
+   Paired with .hero-dollar-glow-fire above; token consumed here (globals.css). */
+.hero-cost-amount--display {
+  font-size: 84px;
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: hsl(var(--mg-danger));
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .hero-cost-amount--display { font-size: 64px; }
+}
+
 /* Bottom-CTA halo — single mg-info glow ring on the Stop-Paying Get-Started button. */
 .mg-cta-glow {
   box-shadow: 0 0 0 1px hsl(var(--mg-info) / 0.25), 0 0 32px hsl(var(--mg-info) / 0.35);
