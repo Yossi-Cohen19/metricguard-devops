@@ -31,6 +31,10 @@ type Finding struct {
 	CodeBefore           []string   `json:"code_before"`
 	CodeAfter            []string   `json:"code_after"`
 	RemediationHint      string     `json:"remediation_hint"`
+	// rank=49: scanner-emitted ROI hint (low|medium|high). Empty when
+	// the scanner did not declare one; the dashboard treats absent / unknown
+	// values as 'medium' for Quick Wins ranking.
+	FixEffort            string     `json:"fix_effort,omitempty"`
 
 	// FinOps
 	EstimatedMonthlyCost float64    `json:"estimated_monthly_cost"`
@@ -102,6 +106,7 @@ type FindingSummary struct {
 	Category             string    `json:"category,omitempty"`
 	Classification       string    `json:"classification,omitempty"` // R934 SSA evidence denorm
 	SSASink              string    `json:"ssa_sink,omitempty"`       // R934 SSA evidence denorm
+	FixEffort            string    `json:"fix_effort,omitempty"`     // rank=49 Quick Wins ROI bucket
 	CreatedAt            time.Time `json:"created_at"`
 }
 
@@ -149,6 +154,10 @@ type FinOpsOverview struct {
 	ResolvedFindingsCount int     `json:"resolved_findings_count"`
 	SuppressedCount       int     `json:"suppressed_count"`
 	TotalScans            int     `json:"total_scans"`
+	// rank=49: rolling 30-day scan count, handler-derived per request (no
+	// materialized view). Drives the credits/_data.ts runway upsell ("you've
+	// run N scans this month") and the burn-rate card on /overview.
+	Scans30d              int     `json:"scans_30d"`
 	TeamCount             int     `json:"team_count"`
 	PolicyPassRate        float64 `json:"policy_pass_rate"`    // 0.0-1.0
 	BaselineCoverage      int     `json:"baseline_coverage"`   // repos with baselines

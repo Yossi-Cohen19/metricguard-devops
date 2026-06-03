@@ -129,7 +129,8 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
 	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
 	                 COALESCE(classification, '') AS classification,
-	                 COALESCE(ssa_sink, '')       AS ssa_sink
+	                 COALESCE(ssa_sink, '')       AS ssa_sink,
+	                 COALESCE(fix_effort, '')     AS fix_effort
 	          FROM findings` + whereClause + orderBy +
 		fmt.Sprintf(` LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
 	args = append(args, limit, offset)
@@ -148,7 +149,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
 			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
 			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt,
-			&f.Classification, &f.SSASink); err != nil {
+			&f.Classification, &f.SSASink, &f.FixEffort); err != nil {
 			h.log.Error("failed to scan finding", "error", err)
 			continue
 		}
@@ -351,6 +352,18 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 	// Total scans
 	if err := h.db.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, orgID).Scan(&ov.TotalScans); err != nil {
 		h.log.Warn("failed to query total scans", "error", err)
+	}
+
+	// rank=49: rolling 30-day scan count for the credits/_data.ts runway
+	// upsell and the burn-rate card. Handler-derived (no materialized view)
+	// per the rank=49 approval-matrix decision — recomputes per request,
+	// no new infra to operate, and the indexed sarif_reports.created_at
+	// makes the predicate cheap.
+	if err := h.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1 AND created_at >= NOW() - INTERVAL '30 days'`,
+		orgID,
+	).Scan(&ov.Scans30d); err != nil {
+		h.log.Warn("failed to query 30d scans", "error", err)
 	}
 
 	// Team count

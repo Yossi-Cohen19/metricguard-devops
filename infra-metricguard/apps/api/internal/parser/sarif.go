@@ -149,6 +149,10 @@ type metricGuardProps struct {
 	EngineConfidence string          `json:"engine_confidence,omitempty"`
 	WhyRisky         string          `json:"why_risky,omitempty"`
 	Evidence         json.RawMessage `json:"evidence,omitempty"`
+	// rank=49: scanner-emitted ROI bucket (low|medium|high). Drives the
+	// dashboard Quick Wins ranking; absent / unknown values fall through to
+	// 'medium'.
+	FixEffort        string          `json:"fix_effort,omitempty"`
 	// Wave-2 LCFL — live observed cardinality bag stamped by the
 	// scanner's Step 5i pass. See engines/lcfl/pass_runner.py and the
 	// SARIF exporter for the emission contract. Pre-Wave-2 SARIFs omit
@@ -464,6 +468,8 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		f.EngineConfidence = mg.EngineConfidence
 		f.WhyRisky = mg.WhyRisky
 		f.Classification = mg.Classification
+		// rank=49: persist fix_effort so /overview can rank Quick Wins.
+		f.FixEffort = mg.FixEffort
 		if len(mg.TaintPath) > 0 {
 			f.TaintPath = mg.TaintPath
 		}
@@ -568,6 +574,10 @@ type findingRow struct {
 	ObservedWindow      string
 	ObservedProvider    string
 	LCFLStatus          string
+	// rank=49: scanner-emitted Quick Wins ROI bucket ("low"|"medium"|"high").
+	// Empty means "scanner did not declare one" — the dashboard treats
+	// absent / unknown values as "medium" when ranking.
+	FixEffort           string
 	CreatedAt           time.Time
 }
 
@@ -598,6 +608,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			classification, ssa_sink, matched_gate, api_hint, cardinality_class,
 			engine_confidence, why_risky, taint_path, evidence,
 			observed_cardinality, observed_window, observed_provider, lcfl_status,
+			fix_effort,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -609,7 +620,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$29, $30, $31, $32, $33,
 			$34, $35, $36, $37,
 			$38, $39, $40, $41,
-			$42
+			$42,
+			$43
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -620,6 +632,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		f.Classification, f.SSASink, f.MatchedGate, f.APIHint, f.CardinalityClass,
 		f.EngineConfidence, f.WhyRisky, f.TaintPath, f.Evidence,
 		f.ObservedCardinality, observedWindow, observedProvider, lcflStatus,
+		f.FixEffort,
 		f.CreatedAt,
 	)
 	return err
