@@ -32,15 +32,27 @@ export function ShareButtons({ finding, size = 'square' }: ShareButtonsProps) {
   async function editInCanva() {
     setBusy('edit');
     try {
+      // rank=92: short-circuit a known 402 (connect-required) without
+      // the round-trip. Cleared in Settings → Canva connect or on the
+      // next successful share.
+      if (typeof sessionStorage !== 'undefined'
+          && sessionStorage.getItem('mg.canva.connect_required') === '1') {
+        toast.error('Connect your Canva organization in Settings to enable Edit in Canva.');
+        return;
+      }
       const res = await fetch('/api/canva/share', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ kind: 'card', size, finding }),
       });
       if (res.status === 402) {
+        try { sessionStorage.setItem('mg.canva.connect_required', '1'); } catch { /* SSR / disabled storage */ }
         toast.error('Connect your Canva organization in Settings to enable Edit in Canva.');
         return;
       }
+      // Successful response — drop any stale connect_required flag so a
+      // user who connected Canva mid-session resumes immediately.
+      try { sessionStorage.removeItem('mg.canva.connect_required'); } catch { /* SSR */ }
       if (res.status === 429) {
         toast.error('Daily Canva export cap reached. Try again tomorrow.');
         return;
