@@ -2,11 +2,17 @@
 
 import { useEffect } from "react";
 
+import { reportClientError } from "@/lib/observability/report-client-error";
+
 // Audit batch rank=30 — Sentry hook is gated on NEXT_PUBLIC_SENTRY_DSN
 // and dynamic-imported with a swallow-catch so the SDK install can land
 // in a follow-up batch without breaking the build. The error.digest is
 // also surfaced in the user copy so support can correlate a report with
 // the server-side log line.
+//
+// rank=78 — also call the cross-boundary reportClientError stub so a
+// future single-point wiring (Sentry, PostHog, /api/vitals-style sink)
+// reaches both this and global-error.tsx with one change.
 interface SentryLike {
   captureException?: (err: unknown, opts: { tags: Record<string, string> }) => void;
 }
@@ -41,6 +47,7 @@ export default function RootError({
   useEffect(() => {
     console.error("Root error boundary caught:", error);
     reportToSentry(error, "root");
+    reportClientError(error, "root");
   }, [error]);
 
   return (

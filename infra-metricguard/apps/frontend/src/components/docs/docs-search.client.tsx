@@ -122,7 +122,18 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
                 key={item.id}
                 value={`${item.kind}:${item.label}`}
                 onSelect={() => {
-                  emitMarketingEvent('docs_search_query', { query: q, result_kind: item.kind, result_id: item.id });
+                  // rank=78: sanitize at emission. A docs-search query can
+                  // contain a copy-pasted email / customer name / internal
+                  // path — never ship the raw string to PostHog. Only the
+                  // length + a one-bit "@" signal (used to detect mis-pasted
+                  // emails) leave the browser.
+                  emitMarketingEvent('docs_search_query', {
+                    query: q.length > 64 ? '[truncated]' : q,
+                    query_length: q.length,
+                    has_at_sign: q.includes('@'),
+                    result_kind: item.kind,
+                    result_id: item.id,
+                  });
                   onResultSelect(item);
                 }}
                 role="option"
