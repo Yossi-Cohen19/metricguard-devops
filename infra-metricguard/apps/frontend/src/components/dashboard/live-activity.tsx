@@ -58,7 +58,15 @@ export function LiveActivity() {
         </span>
       </div>
 
-      <div className="space-y-1">
+      {/* rank=59: role=log + aria-live so AT announces new activity rows
+          as they're prepended. aria-relevant="additions text" keeps it
+          terse — only the new row's text is announced, not the full feed. */}
+      <div
+        className="space-y-1"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions text"
+      >
         <AnimatePresence mode="popLayout">
           {activities.map((item) => {
             const config = typeConfig[item.type];

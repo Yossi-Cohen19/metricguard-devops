@@ -18,8 +18,15 @@ export function ConfidenceGauge({ confidence, isTruePositive }: Props) {
 
   return (
     <div className="flex items-center gap-4">
-      <div className="relative h-24 w-24">
-        <svg className="h-24 w-24 -rotate-90" viewBox="0 0 100 100">
+      <div
+        className="relative h-24 w-24"
+        role="meter"
+        aria-valuenow={pct}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`Engine confidence: ${pct} percent`}
+      >
+        <svg className="h-24 w-24 -rotate-90" viewBox="0 0 100 100" aria-hidden="true">
           <circle
             cx="50" cy="50" r={radius}
             fill="none"

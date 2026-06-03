@@ -55,14 +55,24 @@ export function SecurityScore({ score, trend, label = "Global Security Score" }:
 
   return (
     <div className="flex items-center gap-8">
-      {/* Gauge */}
-      <div className="relative">
+      {/* Gauge — rank=59: role=meter so AT announces the score value
+          alongside its min/max bounds. The SVG itself is purely visual
+          (the SR uses the meter's aria-valuetext). */}
+      <div
+        className="relative"
+        role="meter"
+        aria-valuenow={score}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${label}: ${score} out of 100`}
+      >
         <svg
           width={200}
           height={200}
           viewBox={`0 0 ${(radius + stroke) * 2} ${(radius + stroke) * 2}`}
           className="-rotate-90"
           style={{ filter: glowColor }}
+          aria-hidden="true"
         >
           {/* Background track */}
           <circle

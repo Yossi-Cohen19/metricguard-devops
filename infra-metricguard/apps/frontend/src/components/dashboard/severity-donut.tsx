@@ -26,8 +26,9 @@ export function SeverityDonut({ critical = 8, high = 15, medium = 12, low = 6 }:
   const total = data.reduce((sum, d) => sum + d.value, 0);
 
   return (
-    <div className="relative">
-      <ResponsiveContainer width="100%" height={260}>
+    <figure aria-label={`Severity breakdown — ${total} findings total`} className="m-0">
+      <div role="img" className="relative">
+        <ResponsiveContainer width="100%" height={260}>
         <PieChart>
           <Pie
             data={data}
@@ -68,6 +69,13 @@ export function SeverityDonut({ critical = 8, high = 15, medium = 12, low = 6 }:
           <p className="text-xs text-muted-foreground">Total</p>
         </div>
       </div>
-    </div>
+      </div>
+      {/* rank=59: sr-only slice mirror so AT users get the actual numbers. */}
+      <ul className="sr-only">
+        {data.map((d) => (
+          <li key={d.name}>{d.name}: {d.value}</li>
+        ))}
+      </ul>
+    </figure>
   );
 }

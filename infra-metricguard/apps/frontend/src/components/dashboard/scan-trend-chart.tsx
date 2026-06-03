@@ -19,8 +19,10 @@ interface TrendPoint {
 
 export function ScanTrendChart({ data }: { data: TrendPoint[] }) {
   return (
-    <ResponsiveContainer width="100%" height={300}>
-      <AreaChart data={data}>
+    <figure aria-label="Scan trend over time" className="m-0">
+      <div role="img">
+        <ResponsiveContainer width="100%" height={300}>
+          <AreaChart data={data}>
         <defs>
           <linearGradient id="issuesGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3} />
@@ -59,7 +61,25 @@ export function ScanTrendChart({ data }: { data: TrendPoint[] }) {
           strokeWidth={2}
           name="Resolved"
         />
-      </AreaChart>
-    </ResponsiveContainer>
+        </AreaChart>
+      </ResponsiveContainer>
+      </div>
+      {/* rank=59: sr-only table mirror so AT users get the numbers. */}
+      <table className="sr-only">
+        <caption>Findings issues vs resolved by date</caption>
+        <thead>
+          <tr><th>Date</th><th>Issues</th><th>Resolved</th></tr>
+        </thead>
+        <tbody>
+          {data.map((p) => (
+            <tr key={p.date}>
+              <td>{p.date}</td>
+              <td>{p.issues}</td>
+              <td>{p.resolved}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </figure>
   );
 }
