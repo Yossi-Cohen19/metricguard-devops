@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useInView } from "motion/react";
+import { motion, useInView, useReducedMotion } from "motion/react";
 import { useRef } from "react";
 
 export function ScrollReveal({
@@ -14,6 +14,14 @@ export function ScrollReveal({
 }) {
   const ref = useRef(null);
   const isInView = useInView(ref, { once: true, margin: "-80px" });
+  // rank=85: short-circuit to a plain div under prefers-reduced-motion
+  // so users with vestibular sensitivities don't get the 24px translate
+  // entrance animation. The wrapper still passes through className for
+  // layout parity.
+  const reducedMotion = useReducedMotion();
+  if (reducedMotion) {
+    return <div className={className}>{children}</div>;
+  }
 
   return (
     <motion.div
