@@ -40,7 +40,29 @@ const fmtUSD = (n: number) =>
 const fmtUSDPrecise = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export default async function AdminPage() {
+function AdminFallback() {
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-3">
+        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
+          <p className="text-sm text-muted-foreground">
+            KPI feed temporarily unavailable. Refresh in a moment.
+          </p>
+        </div>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="h-24 rounded-lg border bg-muted/20" />
+        <div className="h-24 rounded-lg border bg-muted/20" />
+        <div className="h-24 rounded-lg border bg-muted/20" />
+        <div className="h-24 rounded-lg border bg-muted/20" />
+      </div>
+    </div>
+  );
+}
+
+async function renderAdminPage() {
   const userId = await getAdminUserId();
   if (!userId) {
     notFound();
@@ -492,4 +514,17 @@ export default async function AdminPage() {
       </Card>
     </div>
   );
+}
+
+// rank=56: wrap the render in a top-level try/catch so a downstream
+// component throw or a sudden RSC error keeps the Super Admin shell
+// visible with the skeleton fallback instead of bubbling into
+// app/(dashboard)/error.tsx. Mirrors the settings/page.tsx +
+// findings/[id]/page.tsx pattern landed in a3160aaf4.
+export default async function AdminPage() {
+  try {
+    return await renderAdminPage();
+  } catch {
+    return <AdminFallback />;
+  }
 }

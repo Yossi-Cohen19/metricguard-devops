@@ -41,7 +41,7 @@ interface PageProps {
   params: Promise<{ orgId: string }>;
 }
 
-export default async function OrgDetailPage({ params }: PageProps) {
+async function renderOrgDetailPage({ params }: PageProps) {
   const userId = await getAdminUserId();
   if (!userId) {
     notFound();
@@ -336,4 +336,16 @@ export default async function OrgDetailPage({ params }: PageProps) {
       </Card>
     </div>
   );
+}
+
+// rank=56: wrap the render in a top-level try/catch so a downstream
+// component throw on the org-detail page returns notFound() (matching
+// the existing if(!detail) notFound() semantics) instead of bubbling
+// into app/(dashboard)/error.tsx.
+export default async function OrgDetailPage(props: PageProps) {
+  try {
+    return await renderOrgDetailPage(props);
+  } catch {
+    notFound();
+  }
 }
