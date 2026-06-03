@@ -43,11 +43,21 @@ func (h *PolicyHandler) Results(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
+	// rank=42: LEFT JOIN policy_bodies so the dashboard's policy-history list
+	// can render the policy YAML inline without a per-row GetBody round-trip.
+	// LEFT (not INNER) because the CLI may upload a policy_result without the
+	// policy_body — the existing Upload path writes the body best-effort and
+	// can also fail-silent on the policy_bodies insert; an INNER JOIN would
+	// drop those policy_results from the list entirely. NULL bodies serialize
+	// out via the omitempty *string. Scoped on pb.org_id = pr.org_id so a
+	// hash collision across tenants stays isolated.
 	rows, err := h.db.Query(ctx, `
 		SELECT pr.id, pr.report_id, pr.org_id, pr.policy_hash, pr.passed, pr.violations, pr.evaluated_at,
-		       sr.repository
+		       sr.repository,
+		       pb.body
 		FROM policy_results pr
 		JOIN sarif_reports sr ON sr.id = pr.report_id
+		LEFT JOIN policy_bodies pb ON pb.policy_hash = pr.policy_hash AND pb.org_id = pr.org_id
 		WHERE pr.org_id = $1
 		ORDER BY pr.evaluated_at DESC
 		LIMIT 50`,
@@ -62,14 +72,15 @@ func (h *PolicyHandler) Results(w http.ResponseWriter, r *http.Request) {
 
 	type PolicyResultWithRepo struct {
 		model.PolicyResult
-		Repository string `json:"repository"`
+		Repository string  `json:"repository"`
+		PolicyBody *string `json:"policy_body,omitempty"`
 	}
 
 	var results []PolicyResultWithRepo
 	for rows.Next() {
 		var r PolicyResultWithRepo
 		if err := rows.Scan(&r.ID, &r.ReportID, &r.OrgID, &r.PolicyHash, &r.Passed,
-			&r.Violations, &r.EvaluatedAt, &r.Repository); err != nil {
+			&r.Violations, &r.EvaluatedAt, &r.Repository, &r.PolicyBody); err != nil {
 			continue
 		}
 		results = append(results, r)
