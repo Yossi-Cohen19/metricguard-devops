@@ -69,6 +69,14 @@ func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
 			// Wrap response writer to capture status code
 			ww := chimw.NewWrapResponseWriter(w, r.ProtoMajor)
 
+			// rank=75: pre-allocate the AdminGuard sink so a rejected admin
+			// attempt downstream can leave the SafePrefix(X-Admin-User-ID)
+			// here for the audit line to pick up after the chain returns.
+			// Filled in only when AdminGuard's failure branch ran;
+			// otherwise the empty string is logged.
+			ctxWithSink, adminAttempted := WithAdminAttemptedIDSink(r.Context())
+			r = r.WithContext(ctxWithSink)
+
 			next.ServeHTTP(ww, r)
 
 			duration := time.Since(start)
@@ -97,6 +105,7 @@ func AuditLog(log *slog.Logger) func(http.Handler) http.Handler {
 					slog.String("user_agent", r.UserAgent()),
 					slog.String("org_id", orgID),
 					slog.String("license_key_prefix", SafePrefix(r.Header.Get("X-License-Key"))),
+					slog.String("admin_user_id_prefix", *adminAttempted),
 				),
 				slog.Group("request",
 					slog.String("request_id", chimw.GetReqID(r.Context())),

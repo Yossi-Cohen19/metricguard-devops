@@ -41,10 +41,12 @@ func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 	defer cancel()
 
+	// rank=75: distinguish "master pool down" from "app pool down" so the
+	// operator can tell which credentials/network/pool needs attention.
 	if err := h.db.Ping(ctx); err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 			"status": "not ready",
-			"error":  "database unreachable",
+			"error":  "master_unreachable",
 		})
 		return
 	}
@@ -53,7 +55,7 @@ func (h *HealthHandler) Readiness(w http.ResponseWriter, r *http.Request) {
 		if err := h.appPool.Ping(ctx); err != nil {
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 				"status": "not ready",
-				"error":  "rls request-role pool unreachable",
+				"error":  "app_pool_unreachable",
 			})
 			return
 		}
