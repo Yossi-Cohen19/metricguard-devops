@@ -99,18 +99,33 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     const qs = serializeFilters(next);
     startTransition(() => router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false }));
   }, [pathname, router]);
-  const toggleFilter = useCallback((axis: keyof ActiveFilters, value: string | null) => {
-    const next: ActiveFilters = JSON.parse(JSON.stringify(filters));
-    if (value === null) {
-      // Boolean axes — single toggle.
-      next[axis] = !next[axis] as never;
-    } else {
-      const arr = next[axis] as string[];
-      const i = arr.indexOf(value);
-      if (i >= 0) arr.splice(i, 1); else arr.push(value);
-    }
-    writeFilters(next);
+  // rank=69: split the boolean toggle and the array-axis toggle into
+  // discriminated branches so the type checker can see that
+  // toggleBooleanAxis sets a boolean field and toggleArrayAxis pushes/
+  // pulls a string from an array field. Drops the as-never + as-string[]
+  // casts. JSON.parse(JSON.stringify) is replaced with a shallow spread
+  // for the array fields (boolean fields don't need deep copies).
+  const toggleBooleanAxis = useCallback((axis: 'has_ssa') => {
+    writeFilters({ ...filters, [axis]: !filters[axis] });
   }, [filters, writeFilters]);
+  const toggleArrayAxis = useCallback(
+    (axis: Exclude<keyof ActiveFilters, 'has_ssa'>, value: string) => {
+      const current = filters[axis];
+      const i = current.indexOf(value);
+      const updated = i >= 0
+        ? [...current.slice(0, i), ...current.slice(i + 1)]
+        : [...current, value];
+      writeFilters({ ...filters, [axis]: updated });
+    },
+    [filters, writeFilters],
+  );
+  const toggleFilter = useCallback((axis: keyof ActiveFilters, value: string | null) => {
+    if (value === null) {
+      if (axis === 'has_ssa') toggleBooleanAxis(axis);
+      return;
+    }
+    if (axis !== 'has_ssa') toggleArrayAxis(axis, value);
+  }, [toggleBooleanAxis, toggleArrayAxis]);
 
   // Spec 2 §4.2(a): default sort = fix-ROI desc (was estimated_monthly_cost desc).
   const [sorting, setSorting] = useState<SortingState>([
