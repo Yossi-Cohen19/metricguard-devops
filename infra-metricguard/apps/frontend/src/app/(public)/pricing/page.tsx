@@ -4,6 +4,9 @@ import { FeatureMatrix } from '@/components/pricing/feature-matrix';
 import { FeatureMatrixSticky } from '@/components/pricing/feature-matrix-sticky.client';
 import { BillingToggle } from '@/components/pricing/billing-toggle.client';
 import { EnterpriseCardScaleIn } from '@/components/pricing/enterprise-card-scale-in.client';
+import { CreditBundlesStrip } from '@/components/pricing/credit-bundles-strip';
+import { BuildVsBuy } from '@/components/pricing/build-vs-buy';
+import { ProofStrip } from '@/components/landing/proof-strip';
 import { buildMarketingMetadata } from '@/lib/marketing/seo';
 import { PricingJsonLd } from './json-ld';
 import { RoiCalculator } from '@/components/pricing/roi-calculator.client';
@@ -53,6 +56,19 @@ export default function PricingPage() {
         </FeatureMatrixSticky>
       </section>
 
+      {/* Section 4 — Volume credit bundles */}
+      <CreditBundlesStrip />
+
+      {/* Section 5 — Trust strip parity with landing (full content lands in Task 2.3) */}
+      <section aria-labelledby="trust-strip-heading" className="mb-20 md:mb-28">
+        <h2 id="trust-strip-heading" className="sr-only">MetricGuard at a glance</h2>
+        <ProofStrip />
+      </section>
+
+      {/* Section 7 — Build vs Buy */}
+      <BuildVsBuy />
+
+      {/* Section 6 — ROI calculator (kept after BvB so the $999 anchor primes break-even) */}
       <RoiCalculator />
       <PricingFaq items={PRICING_FAQ} />
       <EnterpriseContactCta />
