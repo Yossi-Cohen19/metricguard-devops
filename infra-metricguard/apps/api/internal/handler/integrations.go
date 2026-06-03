@@ -344,6 +344,14 @@ func IsAutoCreateEnabled(db DB, ctx context.Context, orgID string) bool {
 		orgID,
 	).Scan(&enabled)
 	if err != nil {
+		// rank=47: distinguish "no row" (legitimate not-configured) from a
+		// transient DB error (worth a warn so an outage that silently
+		// suppresses every Jira auto-create is debuggable). slog.Default()
+		// keeps these helpers logger-free so call sites in sarif.go don't
+		// need to thread h.log through.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("integration config lookup failed", "error", err, "org_id", orgID, "provider", "jira")
+		}
 		return false
 	}
 	return enabled
@@ -374,7 +382,13 @@ func GetSlackConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto)
 		orgID,
 	).Scan(&enabled, &encCfg)
 	if err != nil {
-		// No row → not configured. Stay quiet.
+		// rank=47: no row → not configured (quiet); transient error → warn
+		// + still return disabled. Pre-rank=47 the swallowed-error path
+		// looked identical to "user never enabled Slack" — a DB blip would
+		// silently mute every scan-summary alert until the pool recovered.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("integration config lookup failed", "error", err, "org_id", orgID, "provider", "slack")
+		}
 		return SlackConfig{Enabled: false}
 	}
 	cfg := map[string]string{}
@@ -550,6 +564,10 @@ func GetJiraConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto) 
 		orgID,
 	).Scan(&enabled, &encCfg)
 	if err != nil {
+		// rank=47: same partial-quiet trap as GetSlackConfig.
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("integration config lookup failed", "error", err, "org_id", orgID, "provider", "jira")
+		}
 		return JiraConfig{Enabled: false}
 	}
 	cfg := map[string]string{}
