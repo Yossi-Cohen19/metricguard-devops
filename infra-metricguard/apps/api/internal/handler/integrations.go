@@ -187,7 +187,12 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	provider := chi.URLParam(r, "provider")
-	if provider != "jira" && provider != "slack" && provider != "teams" {
+	// rank=45: "teams" was in the allowlist but no MS Teams notifier exists
+	// under internal/integration/, and sarif.go's alert dispatcher only
+	// dispatches to Slack + Jira. Accepting a teams config silently dropped
+	// every alert; better to refuse the PUT so the dashboard surfaces the
+	// "unsupported provider" error and the customer doesn't think it's wired.
+	if provider != "jira" && provider != "slack" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid provider"})
 		return
 	}
