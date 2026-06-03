@@ -471,8 +471,11 @@ async function renderFindingDetailPage({
         );
       })()}
 
-      {/* Code Diff */}
-      {finding.code_before?.length > 0 && finding.code_after?.length > 0 && (
+      {/* Code Diff. rank=86: guard with Array.isArray so a Go null
+          (or a parser regression returning a non-array) doesn't crash
+          the page on `.length` of null. */}
+      {Array.isArray(finding.code_before) && finding.code_before.length > 0
+        && Array.isArray(finding.code_after) && finding.code_after.length > 0 && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Remediation</CardTitle>
