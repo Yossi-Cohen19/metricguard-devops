@@ -55,21 +55,9 @@ async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
 
 // --- Typed API methods ---
 
-export interface LicenseValidation {
-  valid: boolean;
-  tier?: string;
-  org_id?: string;
-  message?: string;
-}
-
-export interface SARIFSummary {
-  id: string;
-  repository: string;
-  commit_sha: string;
-  branch: string;
-  tool_name: string;
-  created_at: string;
-}
+// rank=80: LicenseValidation + SARIFSummary types removed — zero callers
+// across src/ and the only return-type references were the dead
+// validateLicense / fetchFindings exports below, also deleted.
 
 export interface FindingSummary {
   id: string;
@@ -213,14 +201,8 @@ export interface RepositoryCost {
   high_count: number;
 }
 
-export interface CardinalityHotspot {
-  repository: string;
-  total_findings: number;
-  critical_count: number;
-  high_count: number;
-  estimated_cost: number;
-  top_cardinality: number;
-}
+// rank=80: CardinalityHotspot type removed — only the dead fetchHotspots
+// export referenced it; both deleted.
 
 // Plan 2 Inc 4 Task 4.1 — canonical Policy types live in `./policies/types`
 // so the violation drilldown drawer + policy-as-code preview panel share one
@@ -228,16 +210,6 @@ export interface CardinalityHotspot {
 // compatibility with every existing `import { PolicyResult } from '@/lib/api'`.
 import type { PolicyResult, PolicyViolation } from './policies/types';
 export type { PolicyResult, PolicyViolation };
-
-// --- License ---
-
-export async function validateLicense(licenseKey: string): Promise<LicenseValidation> {
-  return apiCall("/api/v1/license/validate", {
-    method: "POST",
-    body: { license_key: licenseKey },
-    licenseKey,
-  });
-}
 
 // --- Findings ---
 
@@ -299,10 +271,6 @@ export async function fetchByRepository(licenseKey: string): Promise<RepositoryC
   return apiCall("/api/v1/findings/by-repository", { licenseKey });
 }
 
-export async function fetchHotspots(licenseKey: string): Promise<CardinalityHotspot[]> {
-  return apiCall("/api/v1/findings/hotspots", { licenseKey });
-}
-
 // --- Policies ---
 
 export async function fetchPolicyResults(licenseKey: string): Promise<PolicyResult[]> {
@@ -315,15 +283,6 @@ export async function bulkUpdateFindings(licenseKey: string, findingIds: string[
   return apiCall("/api/v1/findings/bulk", {
     method: "PATCH",
     body: { finding_ids: findingIds, status, reason },
-    licenseKey,
-  });
-}
-
-// --- Jira ---
-
-export async function createJiraIssue(licenseKey: string, findingId: string): Promise<{ jira_issue_key: string }> {
-  return apiCall(`/api/v1/findings/${findingId}/jira`, {
-    method: "POST",
     licenseKey,
   });
 }
@@ -488,8 +447,5 @@ export const fetchAdminStripeDrift = (userId: string) =>
 export const fetchAdminOrgDetail = (userId: string, orgId: string) =>
   adminGet<AdminOrgDetail>(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}`, userId);
 
-// --- Legacy ---
-
-export async function fetchFindings(licenseKey: string): Promise<SARIFSummary[]> {
-  return apiCall("/api/v1/sarif/reports", { licenseKey });
-}
+// rank=80: --- Legacy --- section removed (fetchFindings + SARIFSummary
+// had zero callers).
