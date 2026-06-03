@@ -3,11 +3,34 @@ package handler
 import (
 	"context"
 	"errors"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// writeError emits a structured 4xx/5xx error envelope. The shape is the
+// flat existing {"error": <code>, "message": <human>, ...kv} contract every
+// frontend client (lib/api-server.ts, the CLI's license endpoints) already
+// parses, so callers can migrate one-by-one without coordinated frontend
+// changes. Extra fields are appended via key/value pairs: writeError(w, 429,
+// "license_rotation_cooldown", "license keys can be rotated …", "retry_after_s", n).
+// Odd-length kv is silently dropped to keep the call site forgiving.
+//
+// Pre-existing bespoke map[string]any sites can migrate to writeError 1:1;
+// typed model.* 2xx responses stay on writeJSON. (rank=70)
+func writeError(w http.ResponseWriter, status int, code, message string, kv ...any) {
+	body := map[string]any{"error": code, "message": message}
+	for i := 0; i+1 < len(kv); i += 2 {
+		k, ok := kv[i].(string)
+		if !ok || k == "" {
+			continue
+		}
+		body[k] = kv[i+1]
+	}
+	writeJSON(w, status, body)
+}
 
 // DB is the subset of *pgxpool.Pool the handlers use. *pgxpool.Pool satisfies it
 // directly (used for the bypass/master path: auth, public endpoints, background

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"time"
 
+	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
@@ -307,11 +308,18 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	slackCfg := GetSlackConfig(h.db, ctx, orgID, h.cr)
 	jiraCfg := GetJiraConfig(h.db, ctx, orgID, h.cr)
 
+	// rank=70: capture chi RequestID once at the call site and pass it into
+	// every async goroutine so the per-tenant Jira / Slack failure logs carry
+	// the same request_id as the synchronous response — without this the
+	// async logs are unreachable from the inbound request and ops can't tie
+	// "your scan failed silently" to the original upload.
+	reqID := chimw.GetReqID(r.Context())
+
 	// Auto-create Jira tickets for findings at-or-above the org's configured
 	// minimum severity (default: critical-only). Per-tenant Jira credentials
 	// must be present and the toggle on.
 	if parseResult.FindingsInserted > 0 && jiraCfg.Enabled && jiraCfg.IsComplete() {
-		go h.autoCreateJiraForCriticals(orgID, reportID, req.Repository, slackCfg, jiraCfg)
+		go h.autoCreateJiraForCriticals(reqID, orgID, reportID, req.Repository, slackCfg, jiraCfg)
 	}
 
 	// Scan summary Slack alert — gated by per-tenant Slack toggle + URL.
@@ -327,12 +335,12 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 				TotalCostUSD:  parseResult.TotalCost,
 				DashboardURL:  "https://dashboard.metricguard.io/overview",
 			}
-			go func(url string, s integration.ScanSummary) {
+			go func(url, rid string, s integration.ScanSummary) {
 				c := integration.NewSlackClient(url)
 				if err := c.SendScanSummary(s); err != nil {
-					h.log.Error("per-tenant slack scan summary failed", "error", err, "org_id", orgID)
+					h.log.Error("per-tenant slack scan summary failed", "error", err, "org_id", orgID, "request_id", rid)
 				}
-			}(slackCfg.WebhookURL, summary)
+			}(slackCfg.WebhookURL, reqID, summary)
 		}
 	}
 
@@ -537,7 +545,7 @@ func (h *SARIFHandler) refundReservation(reservationID, orgID string) {
 //
 // The per-finding Slack alert was removed — the scan-summary card is enough,
 // and per-finding alerts were just channel spam in practice.
-func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository string, slackCfg SlackConfig, jiraCfg JiraConfig) {
+func (h *SARIFHandler) autoCreateJiraForCriticals(reqID, orgID, reportID, repository string, slackCfg SlackConfig, jiraCfg JiraConfig) {
 	_ = slackCfg // retained for signature compat — no per-finding Slack alerts
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -551,7 +559,7 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 		reportID, orgID, severities,
 	)
 	if err != nil {
-		h.log.Error("failed to query findings for auto-jira", "error", err, "min_severity", jiraCfg.MinSeverity)
+		h.log.Error("failed to query findings for auto-jira", "error", err, "min_severity", jiraCfg.MinSeverity, "org_id", orgID, "request_id", reqID)
 		return
 	}
 
@@ -567,7 +575,7 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 		batch = append(batch, p)
 	}
 	if err := rows.Err(); err != nil {
-		h.log.Error("rows iteration error in autoCreateJiraForCriticals", "error", err)
+		h.log.Error("rows iteration error in autoCreateJiraForCriticals", "error", err, "org_id", orgID, "request_id", reqID)
 	}
 	rows.Close()
 
@@ -610,7 +618,7 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 			// First sighting of this fingerprint — create the issue.
 			created, cerr := jiraC.CreateIssue(finding)
 			if cerr != nil {
-				h.log.Error("auto-jira: create failed", "error", cerr, "fingerprint", p.fingerprint)
+				h.log.Error("auto-jira: create failed", "error", cerr, "fingerprint", p.fingerprint, "org_id", orgID, "request_id", reqID)
 				continue
 			}
 			key = created
@@ -623,7 +631,7 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(orgID, reportID, repository st
 				 WHERE org_id = $2 AND fingerprint = $3 AND jira_issue_key = ''`,
 				key, orgID, p.fingerprint,
 			); err != nil {
-				h.log.Error("auto-jira: persist issue key", "error", err, "key", key)
+				h.log.Error("auto-jira: persist issue key", "error", err, "key", key, "org_id", orgID, "request_id", reqID)
 			}
 		}
 	}

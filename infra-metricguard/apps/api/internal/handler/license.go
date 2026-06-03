@@ -417,11 +417,11 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		if elapsed < licenseRotationCooldown {
 			retry := licenseRotationCooldown - elapsed
 			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
-			writeJSON(w, http.StatusTooManyRequests, map[string]any{
-				"error":         "license_rotation_cooldown",
-				"message":       "license keys can be rotated at most once per 24 hours",
-				"retry_after_s": int(retry.Seconds()),
-			})
+			writeError(w, http.StatusTooManyRequests,
+				"license_rotation_cooldown",
+				"license keys can be rotated at most once per 24 hours",
+				"retry_after_s", int(retry.Seconds()),
+			)
 			return
 		}
 	}
