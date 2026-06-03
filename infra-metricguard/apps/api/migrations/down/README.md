@@ -54,11 +54,23 @@ has already executed is a no-op (DROP IF EXISTS / similar guards).
 | 020_encrypt_jwt_and_integration_secrets.sql          | 020_encrypt_jwt_and_integration_secrets_down.sql           |
 | 020b_orgs_fk.sql                                     | 020b_orgs_fk_down.sql                                      |
 | 020c_relax_key_constraints.sql                       | 020c_relax_key_constraints_down.sql                        |
+| 022_finding_evidence_fields.sql                      | 022_finding_evidence_fields_down.sql                       |
+| 023_lcfl_finding_fields.sql                          | 023_lcfl_finding_fields_down.sql                           |
+| 024_lcfl_provider_configs.sql                        | 024_lcfl_provider_configs_down.sql (PARTIAL — see file)    |
+| 025_policy_bodies.sql                                | 025_policy_bodies_down.sql                                 |
+| 026_sarif_size_cap_not_valid.sql                     | 026_sarif_size_cap_not_valid_down.sql                      |
+| 027_validate_sarif_size_cap.sql                      | 027_validate_sarif_size_cap_down.sql                       |
 
 Note on 012: the forward migration only UPDATEs existing rows
 (`findings.label_name` back-fill) — there is no schema change to
 reverse. The DOWN file documents the no-op explicitly so a reader
 doesn't go searching.
+
+Note on 024 (rank=77): the CHECK tightening fails if any Wave-2 LCFL
+provider rows (`prometheus`, `datadog`, `cloudwatch`, `gcp`, `azure`)
+exist. The DOWN file documents the pre-step (DELETE matching rows in
+the same tx as the constraint swap) and the data-loss boundary
+(per-tenant LCFL credentials cannot be recovered without RDS PITR).
 
 Note on 017: dropping `licenses.scan_limit` is a one-way schema
 change. The DOWN file re-adds the column with DEFAULT 0 (matching
