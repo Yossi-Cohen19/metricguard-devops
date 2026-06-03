@@ -18,7 +18,19 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await req.json();
+  // rank=68: object-shape guard before forwarding. Upstream Go API
+  // does deeper validation; this stops a non-JSON payload or a primitive
+  // (string/number) body from being JSON.stringify'd and forwarded as
+  // garbage.
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+  }
+  if (typeof body !== 'object' || body === null) {
+    return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+  }
 
   const resp = await fetch(`${API_URL}/api/v1/billing/credits/checkout`, {
     method: "POST",

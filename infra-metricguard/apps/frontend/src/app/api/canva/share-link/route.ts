@@ -10,7 +10,18 @@ interface Body { kind: 'card' | 'deck'; size?: 'square' | 'link' | 'story'; find
 export async function POST(req: Request): Promise<Response> {
   const { orgId } = await auth();
   if (!orgId) return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
-  const body = (await req.json()) as Body;
+  // rank=68: narrow body.kind before using it; an unexpected shape
+  // (or non-JSON body) should 400, not crash on the buildShare path.
+  let body: Body;
+  try {
+    const raw = (await req.json()) as Partial<Body>;
+    if (raw.kind !== 'card' && raw.kind !== 'deck') {
+      return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+    }
+    body = raw as Body;
+  } catch {
+    return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+  }
   const payloadUrl = body.kind === 'card'
     ? `/api/og/share-card/${body.size ?? 'square'}${body.findingId ? `?id=${encodeURIComponent(body.findingId)}` : ''}`
     : `/api/og/deck-slide/headline`;

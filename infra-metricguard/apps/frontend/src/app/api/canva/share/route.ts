@@ -38,10 +38,31 @@ export async function POST(req: Request): Promise<Response> {
   const token = await loadToken(orgId);
   if (!token) return NextResponse.json({ error: 'canva not connected for this organization' }, { status: 402 });
 
+  // rank=68: validate the body BEFORE burning a rate-limit slot. A
+  // malformed POST used to consume one of the 24h export slots even
+  // though it returned 400, which let a noisy client lock the org out
+  // of legitimate shares. Narrow {kind} and per-variant fields here;
+  // upstream Canva API handles deeper validation.
+  let body: ShareBody;
+  try {
+    const raw = (await req.json()) as { kind?: string; size?: unknown; finding?: { ruleId?: string }; deck?: unknown };
+    if (raw.kind !== 'card' && raw.kind !== 'deck') {
+      return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+    }
+    if (raw.kind === 'card') {
+      if (!raw.finding?.ruleId || typeof raw.size !== 'string') {
+        return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+      }
+    } else if (!raw.deck) {
+      return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+    }
+    body = raw as ShareBody;
+  } catch {
+    return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+  }
+
   const rl = await recordExport(orgId);
   if (rl.blocked) return NextResponse.json({ error: 'canva 24h export cap reached', cap: rl.cap }, { status: 429 });
-
-  const body = (await req.json()) as ShareBody;
 
   if (body.kind === 'card') {
     const variant = body.size;
