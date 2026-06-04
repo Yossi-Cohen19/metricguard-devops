@@ -18,10 +18,15 @@ export function AnimateSection({
   children,
   delay = 0,
   className,
+  // Plan 4 Phase 3 Inc 13 Task 13.5 — passthrough so /overview/page.tsx can
+  // tag each section with `data-testid="overview-section-*"` for the
+  // vertical-stack ordering Playwright spec. Default undefined = no attribute.
+  "data-testid": dataTestId,
 }: {
   children: React.ReactNode;
   delay?: number;
   className?: string;
+  "data-testid"?: string;
 }) {
   return (
     <motion.div
@@ -29,6 +34,7 @@ export function AnimateSection({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.45, delay, ease: [0.25, 0.4, 0.25, 1] }}
       className={className}
+      data-testid={dataTestId}
     >
       {children}
     </motion.div>

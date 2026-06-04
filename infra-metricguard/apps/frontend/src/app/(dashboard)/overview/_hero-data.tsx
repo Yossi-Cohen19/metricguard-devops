@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
+import { SYNTHETIC_HERO_FINDING } from "@/lib/hero/synthetic-finding";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -124,16 +125,20 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     }
 
     if (findings.length === 0) {
-      const savedThisQuarter = overview?.resolved_savings ?? 0;
-      const latestTs = timeline.length > 0 ? timeline[timeline.length - 1].date : null;
-      const lastScanRelative = latestTs
-        ? formatRelative(new Date(latestTs), now ?? new Date())
-        : "never";
+      // Plan 4 Phase 3 Inc 13 Task 13.1 — synthetic happy-variant X-Ray
+      // fallback (Yossi's V-or-E escalation reply: 13.1 wins over 13.2 on
+      // the empty branch). When there are zero real findings, route to the
+      // happy-variant X-Ray with the canned SYNTHETIC_HERO_FINDING and
+      // forward `demoData={true}` so hero.tsx overlays the DEMO DATA ribbon.
+      // Replaces the previous <Hero variant="all-clean" /> branch — 13.2
+      // (which would have beefed up AllClean) is SKIPPED per the same reply.
       return (
         <Hero
-          variant="all-clean"
-          savedThisQuarter={savedThisQuarter}
-          lastScanRelative={lastScanRelative}
+          variant="happy"
+          finding={SYNTHETIC_HERO_FINDING}
+          totalFindings={0}
+          demoMode={false}
+          demoData
         />
       );
     }

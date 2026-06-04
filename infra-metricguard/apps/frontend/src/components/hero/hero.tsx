@@ -25,7 +25,22 @@ export interface HeroFinding {
 }
 
 export type HeroProps =
-  | { variant: "happy"; finding: HeroFinding; totalFindings: number; demoMode: boolean; initialAtRiskDollars?: number }
+  | {
+      variant: "happy";
+      finding: HeroFinding;
+      totalFindings: number;
+      demoMode: boolean;
+      initialAtRiskDollars?: number;
+      /**
+       * Plan 4 Phase 3 Inc 13 Task 13.1 — when true, overlay a "DEMO DATA"
+       * ribbon on the happy-variant X-Ray. Used by `_hero-data.tsx` when
+       * `findings.length === 0` and we route the empty branch to a synthetic
+       * `SYNTHETIC_HERO_FINDING` so the moat hero ALWAYS renders.
+       *
+       * Real findings render WITHOUT the ribbon (default false).
+       */
+      demoData?: boolean;
+    }
   | { variant: "no-scans" }
   | { variant: "all-clean"; savedThisQuarter: number; lastScanRelative: string };
 
@@ -35,12 +50,28 @@ export function Hero(props: HeroProps) {
     return <HeroAllClean savedThisQuarter={props.savedThisQuarter} lastScanRelative={props.lastScanRelative} />;
 
   const { finding, totalFindings, demoMode } = props;
+  const showDemoRibbon = props.demoData === true;
   return (
     <article
       data-hero-variant="happy"
       data-testid="hero-region"
       className="relative w-full min-h-[400px] rounded-2xl border border-neutral-800 bg-neutral-950 overflow-hidden"
     >
+      {/* Plan 4 Phase 3 Inc 13 Task 13.1 — DEMO DATA ribbon, top-right.
+          Renders only when the happy variant is showing the synthetic
+          SYNTHETIC_HERO_FINDING (i.e. there were zero real findings and
+          `_hero-data.tsx` routed the empty branch here instead of to the
+          all-clean variant). Positioned just under the money-ticker chip
+          so the chip stays the primary affordance for real findings. */}
+      {showDemoRibbon && (
+        <span
+          data-testid="hero-demo-data-ribbon"
+          aria-label="Demo data — no real findings to display"
+          className="absolute top-12 right-3 z-10 inline-flex items-center rounded-full border border-[hsl(var(--mg-info)/0.4)] bg-[hsl(var(--mg-info)/0.15)] px-2 py-0.5 font-mono text-[11px] uppercase tracking-widest text-[hsl(var(--mg-info))] backdrop-blur"
+        >
+          DEMO DATA
+        </span>
+      )}
       {/* Floating money ticker chip — Spec §5.1 + Plan 4 Phase 1 Task 6.11.
           Click-through to /findings?at_risk=true so the chip is a real CTA,
           not just decoration. */}
