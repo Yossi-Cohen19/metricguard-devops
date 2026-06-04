@@ -97,3 +97,48 @@ describe('Findings page populated branch — Phase 2 integration pin', () => {
     expect(container.querySelectorAll('[data-testid="top-of-backlog-card"]').length).toBeGreaterThan(0);
   });
 });
+
+// Plan 4 Phase 3 C-6 / Task 7.2 + 7.3 + 7.4 — empty-branch integration pin.
+//
+// Pins all four empty-state polish changes together so a future refactor
+// of /findings can't silently regress any single one:
+//   - 7.2: Spec 1 §5 page-specific pitch line override
+//   - 7.3: 3-card ghost-rail mounted above the EmptyState
+//   - 7.4: mobile-safe CLI snippet with `\` continuation + whitespace-pre-wrap
+//   - 7.4: GitHub Action CTA promoted to bordered tertiary on mobile
+describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.3 + 7.4)', () => {
+  it('mounts ghost-rail + Spec 1 §5 pitch + two-line snippet + bordered GitHub CTA', async () => {
+    vi.resetModules();
+    vi.doMock('@/lib/api', async () => {
+      const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
+      return {
+        ...actual,
+        fetchFindingsList: vi.fn().mockResolvedValue([]),
+      };
+    });
+    const Page = (await import('@/app/(dashboard)/findings/page')).default;
+    const ui = await Page();
+    const { container, getByRole } = render(ui as React.ReactElement);
+
+    // 7.3 — ghost rail mounted above EmptyState
+    expect(container.querySelector('[data-testid="findings-empty-ghost-rail"]')).toBeTruthy();
+    expect(container.querySelectorAll('[data-testid="ghost-backlog-card"]').length).toBe(3);
+
+    // 7.2 — Spec 1 §5 pitch line override
+    expect(container.textContent).toMatch(/highest-cost finding/i);
+    expect(container.textContent).not.toMatch(/No scans uploaded yet/i);
+
+    // 7.4 — two-line CLI snippet + mobile-safe wrap classes
+    const pre = container.querySelector('[data-testid="empty-state-cli-snippet"]');
+    expect(pre).toBeTruthy();
+    expect(pre!.textContent).toContain('--upload \\');
+    expect(pre!.textContent).toContain('--license-key $MG_LICENSE_KEY');
+    expect((pre as HTMLElement).className).toMatch(/whitespace-pre-wrap/);
+    expect((pre as HTMLElement).className).not.toMatch(/overflow-x-auto/);
+
+    // 7.4 — GitHub Action bordered tertiary on mobile
+    const gh = getByRole('link', { name: /GitHub Action/i });
+    expect(gh.className).toMatch(/border/);
+    expect(gh.className).toMatch(/text-foreground\/80/);
+  });
+});
