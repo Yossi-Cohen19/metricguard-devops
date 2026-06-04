@@ -211,6 +211,11 @@ export interface RepositoryCost {
 import type { PolicyResult, PolicyViolation } from './policies/types';
 export type { PolicyResult, PolicyViolation };
 
+// Plan 4 Phase 2 Task 8.9 — re-export the WallOfFame row shape so callers
+// (RSC pages, tests) can import it from the same module as the fetcher.
+import type { ResolvedTeam } from './teams/resolved';
+export type { ResolvedTeam };
+
 // --- Findings ---
 
 export async function fetchFindingsList(licenseKey: string, params?: {
@@ -313,6 +318,15 @@ export async function fetchOwnerTrend(
     params.set('owners', q.owners.join(','));
   }
   return apiCall(`/api/v1/findings/by-owner/trend?${params.toString()}`, { licenseKey });
+}
+
+// Plan 4 Phase 2 Task 8.9 — historical dollars-eliminated + median
+// time-to-fix per team. Drives the /teams WallOfFame card, replacing
+// the deriveResolved(teams) heuristic. Backend at GET
+// /api/v1/findings/by-owner/resolved returns an array of
+// `ResolvedTeam`-shaped rows ordered by resolved_cost_per_month DESC.
+export async function fetchByOwnerResolved(licenseKey: string): Promise<ResolvedTeam[]> {
+  return apiCall("/api/v1/findings/by-owner/resolved", { licenseKey });
 }
 
 export async function fetchByRepository(licenseKey: string): Promise<RepositoryCost[]> {

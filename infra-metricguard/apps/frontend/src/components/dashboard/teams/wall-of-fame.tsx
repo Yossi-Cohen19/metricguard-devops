@@ -19,9 +19,35 @@ export function WallOfFame({ teams }: WallOfFameProps) {
       </CardHeader>
       <CardContent>
         {ranked.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            No fixes shipped yet — be the first team on the wall.
-          </p>
+          // Plan 4 Phase 2 Task 8.9 — teaching empty state. The card now
+          // sources from /api/v1/findings/by-owner/resolved instead of the
+          // deriveResolved() heuristic, which means an org with zero
+          // resolved findings will see this branch on first load. Rather
+          // than render a bare "no data" line, teach the card's purpose
+          // (quarterly-review use case) AND show a sample placeholder row
+          // so the visual rhythm of the populated state is communicated.
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              No fixes shipped yet — be the first team on the wall. The Wall of Fame
+              ranks teams by dollars eliminated, ideal for the quarterly review deck.
+            </p>
+            <div
+              aria-hidden="true"
+              className="rounded-md border border-dashed border-border/50 p-3 opacity-60"
+            >
+              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
+                Sample (what your wall will look like)
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-mg-ok">#1</span>
+                <span className="font-medium">Team Alpha</span>
+                <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-mg-ok" />
+              </div>
+              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                $4,200 eliminated · 8 findings closed · 3 days median time-to-fix
+              </p>
+            </div>
+          </div>
         ) : (
           <ol className="space-y-3">
             {ranked.map((t, i) => (

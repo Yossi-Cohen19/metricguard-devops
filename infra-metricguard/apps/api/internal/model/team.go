@@ -21,3 +21,17 @@ type TeamSummary struct {
 	EstimatedCost     float64 `json:"estimated_cost"`
 	TopRepository     string  `json:"top_repository"`
 }
+
+// ResolvedTeamSummary is a projection for the /teams Wall of Fame card.
+// Plan 4 Phase 2 Task 8.9 — owners ranked by SUM(estimated_monthly_cost)
+// over RESOLVED findings in the lookback window, with median_days_to_fix
+// computed via percentile_cont(0.5) WITHIN GROUP for the per-team median.
+// Field names mirror the frontend's `ResolvedTeam` interface so the JSON
+// envelope deserializes verbatim.
+type ResolvedTeamSummary struct {
+	Name                 string  `json:"name"`
+	DisplayName          string  `json:"display_name"`
+	ResolvedCostPerMonth float64 `json:"resolved_cost_per_month"`
+	FindingsClosed       int     `json:"findings_closed"`
+	MedianDaysToFix      float64 `json:"median_days_to_fix"`
+}

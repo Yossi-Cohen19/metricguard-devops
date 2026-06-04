@@ -373,6 +373,10 @@ func main() {
 			// PodiumSparkline strip on /teams). Same per-org read limiter as
 			// the other dashboard aggregation endpoints.
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner/trend", findingsH.ByOwnerTrend)
+			// Plan 4 Phase 2 Task 8.9 — historical dollars-eliminated +
+			// median time-to-fix per team. Drives the WallOfFame card,
+			// replacing the deriveResolved(teams) heuristic on /teams.
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner/resolved", findingsH.ByOwnerResolved)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-repository", findingsH.ByRepository)
 			r.With(middleware.RateLimitByOrg(bulkUpdateLimiter)).Patch("/findings/bulk", findingsH.BulkUpdate)
 			r.Get("/findings/{id}", findingsH.GetByID)

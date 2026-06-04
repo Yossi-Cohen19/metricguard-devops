@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchByOwner, fetchByOwnerAt, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
+import { fetchByOwner, fetchByOwnerAt, fetchByOwnerResolved, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
@@ -22,20 +22,19 @@ async function loadTeams(licenseKey: string): Promise<TeamSummary[] | null> {
   }
 }
 
-// Resolved-teams source: until a /api/v1/findings/by-owner/resolved endpoint
-// lands (Spec 2 §5.2(b) — same data, no schema change), derive from existing
-// /by-owner snapshot by treating teams with zero current debt as 'recently
-// cleaned'. Real source flips on without touching this page's contract.
-function deriveResolved(teams: TeamSummary[]): ResolvedTeam[] {
-  return teams
-    .filter((t) => t.estimated_cost === 0 && t.total_findings > 0)
-    .map((t) => ({
-      name: t.name,
-      display_name: t.display_name,
-      resolved_cost_per_month: 0, // placeholder until backend provides historical cost
-      findings_closed: t.total_findings,
-      median_days_to_fix: 0,
-    }));
+// Plan 4 Phase 2 Task 8.9 — real resolved-teams source. The Go handler
+// GET /api/v1/findings/by-owner/resolved returns owners ranked by SUM of
+// estimated_monthly_cost over RESOLVED findings in the lookback window
+// (default 90 days, matches the WallOfFame card subtitle), with
+// median_days_to_fix computed via percentile_cont(0.5). On network or parse
+// failure we fall back to an empty array → WallOfFame renders its teaching
+// empty state (sample row + quarterly-review framing) rather than crashing.
+async function loadResolved(licenseKey: string): Promise<ResolvedTeam[]> {
+  try {
+    return await fetchByOwnerResolved(licenseKey);
+  } catch {
+    return [];
+  }
 }
 
 function TeamsHeader({ period }: { period: string }) {
@@ -129,7 +128,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
       }
     }
 
-    const resolved = deriveResolved(teams);
+    const resolved = await loadResolved(licenseKey);
 
     return (
       <div className="space-y-6">

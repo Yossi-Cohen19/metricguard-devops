@@ -24,4 +24,20 @@ describe('<WallOfFame />', () => {
     render(<WallOfFame teams={[]} />);
     expect(screen.getByText(/No fixes shipped yet/i)).toBeInTheDocument();
   });
+
+  // Plan 4 Phase 2 Task 8.9 — empty-state teaching copy + sample row so a new
+  // org understands what will appear here once teams start resolving findings.
+  // Pins:
+  //   1. quarterly-review framing copy is present (the "why" of the card).
+  //   2. a sample placeholder row appears so the visual rhythm of the card
+  //      is taught even when empty.
+  //   3. sample row is visually marked as a sample (not real data) — uses
+  //      either an "example" / "sample" label or aria-hidden treatment.
+  it('teaches the card purpose with a sample row when empty (Task 8.9)', () => {
+    render(<WallOfFame teams={[]} />);
+    // The card explains WHY it exists — quarterly-review framing.
+    expect(screen.getByText(/quarterly review/i)).toBeInTheDocument();
+    // A sample row anchors the visual rhythm so the empty state isn't a void.
+    expect(screen.getByText(/sample|example/i)).toBeInTheDocument();
+  });
 });

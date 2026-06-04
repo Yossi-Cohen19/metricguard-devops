@@ -744,6 +744,94 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, repos)
 }
 
+// ByOwnerResolved returns owners ranked by the SUM of estimated_monthly_cost
+// over RESOLVED findings in the lookback window (default: last 90 days, to
+// match the WallOfFame card subtitle). Includes findings_closed count and
+// median_days_to_fix (percentile_cont(0.5) on the resolved_at - created_at
+// interval, expressed in days). Drives the /teams Wall of Fame card.
+//
+// GET /api/v1/findings/by-owner/resolved
+//
+// Plan 4 Phase 2 Task 8.9 — replaces the deriveResolved(teams) heuristic on
+// the /teams page (which surfaced teams with zero CURRENT debt but no
+// historical cost signal) with a real per-team historical dollars-eliminated
+// figure. Returns `[]` (not null) when no resolved rows exist so the
+// frontend can render the teaching empty state cleanly.
+func (h *FindingsHandler) ByOwnerResolved(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	// SQL: aggregate resolved rows over the last 90 days. percentile_cont(0.5)
+	// WITHIN GROUP returns the per-team median days-to-fix; we divide the
+	// epoch-seconds interval by 86400 to get days. Status='resolved' AND
+	// resolved_at IS NOT NULL is defensive — the CHECK constraint pins
+	// status values, but resolved_at can lag on hand-edits.
+	rows, err := h.db.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(f.owner, ''), 'unassigned') AS team,
+			t.display_name AS display_name,
+			COALESCE(SUM(f.estimated_monthly_cost), 0) AS resolved_cost,
+			COUNT(*) AS findings_closed,
+			COALESCE(
+				percentile_cont(0.5) WITHIN GROUP (
+					ORDER BY EXTRACT(EPOCH FROM (f.resolved_at - f.created_at)) / 86400.0
+				), 0
+			) AS median_days_to_fix
+		FROM findings f
+		LEFT JOIN teams t ON t.org_id = f.org_id AND t.name = f.owner
+		WHERE f.org_id = $1
+		  AND f.status = 'resolved'
+		  AND f.resolved_at IS NOT NULL
+		  AND f.resolved_at >= NOW() - INTERVAL '90 days'
+		GROUP BY f.owner, t.display_name
+		ORDER BY resolved_cost DESC`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("failed to query by-owner resolved", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	teams := []model.ResolvedTeamSummary{}
+	for rows.Next() {
+		var rt model.ResolvedTeamSummary
+		var displayName *string
+		if err := rows.Scan(&rt.Name, &displayName, &rt.ResolvedCostPerMonth,
+			&rt.FindingsClosed, &rt.MedianDaysToFix); err != nil {
+			continue
+		}
+		if displayName != nil && *displayName != "" {
+			rt.DisplayName = *displayName
+		} else if rt.Name == "unassigned" {
+			rt.DisplayName = "Unassigned"
+		} else {
+			rt.DisplayName = rt.Name
+		}
+		teams = append(teams, rt)
+	}
+	if err := rows.Err(); err != nil {
+		// rank=44 — same partial-200 trap as List / ByOwner.
+		h.log.Error("rows iteration error in ByOwnerResolved", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusOK, teams)
+}
+
 // Plan 4 Phase 2 Task 8.7 — bounds on the trend endpoint window + owners.
 // weeks=4 default mirrors the PodiumSparkline strip width (4 markers); 26
 // caps the worst-case window at half a year so a single request cannot fan
