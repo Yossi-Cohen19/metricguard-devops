@@ -252,16 +252,35 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
     return () => controller.abort();
   }, []);
 
+  // Plan 4 Phase 3 Inc 13 Task 13.14 — long org/repo names overflow the
+  // sidebar trigger and clip on narrow viewports. The wrappers now carry
+  // `min-w-0` (the canonical flex-child fix) + `truncate` on the visible
+  // text so the names ellipsis-truncate at the trigger edge. Hover
+  // surfaces the full name via the title attribute on the fallback (the
+  // Clerk-controlled OrganizationSwitcher renders its own tooltip via
+  // appearance.elements).
   const orgFallback = (
-    <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
+    <div
+      data-testid="sidebar-org-name"
+      title="Local Dev Org"
+      className="min-w-0 truncate rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground"
+    >
       Local Dev Org
     </div>
   );
 
   const userFallback = (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
       <User aria-hidden="true" className="h-5 w-5 shrink-0" />
-      {!collapsed && <span>Dev User</span>}
+      {!collapsed && (
+        <span
+          data-testid="sidebar-user-name"
+          title="Dev User"
+          className="min-w-0 truncate"
+        >
+          Dev User
+        </span>
+      )}
     </div>
   );
 
@@ -288,13 +307,23 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
 
         {/* Org Switcher */}
         {!collapsed && (
-          <div className="px-3 pb-3">
+          <div
+            data-testid="sidebar-org-switcher"
+            className="min-w-0 px-3 pb-3"
+          >
             {isClerkConfigured ? (
               <OrganizationSwitcher
                 appearance={{
                   elements: {
-                    rootBox: "w-full",
-                    organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                    // Plan 4 Phase 3 Inc 13 Task 13.14 — `min-w-0` on the
+                    // rootBox + `truncate` on the trigger label so long
+                    // org names ellipsis-truncate instead of overflowing
+                    // the sidebar gutter.
+                    rootBox: "w-full min-w-0",
+                    organizationSwitcherTrigger:
+                      "w-full min-w-0 justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                    organizationSwitcherTriggerIcon: "shrink-0",
+                    organizationPreviewMainIdentifier: "truncate min-w-0",
                   },
                 }}
               />

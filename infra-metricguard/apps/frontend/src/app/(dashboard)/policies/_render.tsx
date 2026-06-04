@@ -23,6 +23,7 @@ import { DriftRibbonWrapper } from "@/components/dashboard/policies/drift-ribbon
 import { ScopeMatrixCard } from "@/components/dashboard/policies/scope-matrix-card";
 import { PolicySourcePanel } from "@/components/dashboard/policies/policy-source-panel.client";
 import { PolicyEmptyState } from "@/components/dashboard/policies/policy-empty-state.client";
+import { PolicyTemplateGallery } from "@/components/dashboard/policies/policy-template-gallery";
 import { ViolationToFindingsBridge } from "@/components/dashboard/policies/violation-to-findings-bridge";
 import type { DriftEvent } from "@/components/dashboard/policies/policy-drift-ribbon.client";
 import { getPoliciesFixture } from "@/lib/policies/fixtures";
@@ -120,6 +121,8 @@ export async function renderPoliciesPage() {
       <div className="space-y-6">
         <PoliciesHeader />
         <PolicyEmptyState />
+        {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity. */}
+        <PolicyTemplateGallery />
       </div>
     );
   }

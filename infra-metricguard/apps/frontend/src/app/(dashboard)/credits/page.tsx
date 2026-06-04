@@ -11,6 +11,7 @@ import { LedgerTable } from '@/components/credits/ledger-table.client';
 import { AutoRefillToggle } from '@/components/credits/auto-refill-toggle.client';
 import { CreditsBalanceShell } from '@/components/credits/credits-balance-shell.client';
 import { ServiceUnavailable } from '@/components/dashboard/service-unavailable';
+import { PageH1 } from '@/components/dashboard/page-h1';
 
 // Plan 2 Inc 5 Task 5.12 — Credits RSC shell with Suspense islands.
 //
@@ -102,7 +103,13 @@ export default async function CreditsPage() {
   return (
     <div className="max-w-5xl mx-auto py-12 px-4 space-y-10">
       <header className="space-y-2">
-        <h1 className="text-5xl font-bold tracking-tighter">Credits</h1>
+        {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+        <PageH1
+          icon="credits"
+          className="flex items-center gap-2 text-5xl font-bold tracking-tighter"
+        >
+          Credits
+        </PageH1>
         <p className="text-base text-muted-foreground">
           Manage your MetricGuard scan wallet.
         </p>

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { CanvaFooterCta } from '@/components/canva/canva-footer-cta';
 
@@ -12,9 +12,18 @@ const deck = {
   demoMode: false,
 };
 
+// Plan 4 Phase 3 Inc 13 Task 13.13 — CanvaFooterCta is gated by the
+// NEXT_PUBLIC_FEATURE_CANVA feature flag (default off). These tests assert
+// the populated path, so we set the flag for the duration of the describe.
+const originalFlag = process.env.NEXT_PUBLIC_FEATURE_CANVA;
 beforeEach(() => {
+  process.env.NEXT_PUBLIC_FEATURE_CANVA = '1';
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ edit_url: 'https://www.canva.com/design/DECK/edit' }), { status: 200 })));
   vi.stubGlobal('open', vi.fn());
+});
+afterEach(() => {
+  if (originalFlag === undefined) delete process.env.NEXT_PUBLIC_FEATURE_CANVA;
+  else process.env.NEXT_PUBLIC_FEATURE_CANVA = originalFlag;
 });
 
 describe('<CanvaFooterCta>', () => {

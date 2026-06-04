@@ -7,14 +7,24 @@ const PAGE = resolve(__dirname, '../../src/app/(dashboard)/settings/page.tsx');
 describe('Settings page composition (Spec 2 §8)', () => {
   const src = readFileSync(PAGE, 'utf8');
 
-  it('imports SettingsHealthStrip and renders it before <h1>', () => {
+  it('imports SettingsHealthStrip and renders it before the SettingsHeader in renderSettingsPage', () => {
     expect(src).toMatch(
       /import\s*\{[^}]*SettingsHealthStrip[^}]*\}\s*from\s*['"]@\/components\/dashboard\/settings-health-strip['"]/,
     );
-    const stripIdx = src.indexOf('<SettingsHealthStrip');
-    const h1Idx = src.indexOf('<h1');
+    // Plan 4 Phase 3 Inc 13 Task 13.9 — H1 is now wrapped by <PageH1>
+    // inside <SettingsHeader />. Compare source positions relative to the
+    // RENDER call inside renderSettingsPage(). There's also a fallback
+    // <SettingsHeader /> rendered above the strip in the error catch
+    // (page.tsx:~40), so we explicitly anchor on the renderSettingsPage
+    // function body's positions.
+    const renderFnIdx = src.indexOf('async function renderSettingsPage');
+    expect(renderFnIdx).toBeGreaterThan(0);
+    const renderBody = src.slice(renderFnIdx);
+    const stripIdx = renderBody.indexOf('<SettingsHealthStrip');
+    const headerIdx = renderBody.indexOf('<SettingsHeader />');
     expect(stripIdx).toBeGreaterThan(0);
-    expect(stripIdx).toBeLessThan(h1Idx);
+    expect(headerIdx).toBeGreaterThan(0);
+    expect(stripIdx).toBeLessThan(headerIdx);
   });
 
   it('imports and renders DemoModePanel with initialDemoMode + isAdmin', () => {

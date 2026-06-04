@@ -17,6 +17,7 @@ import { fetchByOwner, fetchByOwnerAt, fetchByOwnerResolved, fetchOwnerTrend, ty
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
+import { TeamOnboardingProgress } from "@/components/dashboard/teams/team-onboarding-progress";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PageHeaderKebab } from "@/components/dashboard/teams/page-header-kebab.client";
 import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
@@ -115,6 +116,8 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
         <div className="space-y-6">
           <TeamsHeader period={period} />
           <EmptyStateTeams />
+          {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity. */}
+          <TeamOnboardingProgress />
           <div className="mt-6">
             <EmptyState
               previewHref="/preview/teams"

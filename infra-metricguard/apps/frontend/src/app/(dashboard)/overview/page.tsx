@@ -14,6 +14,7 @@ import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
+import { PageH1 } from "@/components/dashboard/page-h1";
 import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
@@ -63,7 +64,8 @@ export default async function OverviewPage() {
   const headerBlock = (
     <div className="flex items-center justify-between">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">FinOps Overview</h1>
+        {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+        <PageH1 icon="overview">FinOps Overview</PageH1>
         <p className="text-sm text-muted-foreground">
           Financial debt, risk posture, and cardinality intelligence.
         </p>

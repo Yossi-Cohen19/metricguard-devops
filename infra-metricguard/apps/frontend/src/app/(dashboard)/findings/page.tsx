@@ -8,6 +8,7 @@ import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
 import { FindingsHeader } from "@/components/findings/findings-header";
 import { FindingsEmptyGhostRail } from "@/components/findings/findings-empty-ghost-rail";
+import { RecentScansTimeline } from "@/components/findings/recent-scans-timeline";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -77,6 +78,10 @@ export default async function FindingsPage() {
             previewHref="/preview/findings"
             title="Run your first scan to see your highest-cost finding"
           />
+          {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity
+              supporting widget. Renders below the EmptyState so the above-
+              the-fold density matches /overview and /teams (Spec §5.6). */}
+          <RecentScansTimeline scans={[]} />
         </div>
       );
     }

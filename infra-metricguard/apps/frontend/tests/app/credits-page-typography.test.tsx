@@ -12,7 +12,13 @@ describe('credits page typography (Plan 4 Inc 10 Task 9)', () => {
   const ladder = readFileSync(BUNDLE_LADDER, 'utf8');
 
   it('page H1 is display-tier: text-5xl or text-6xl with tracking-tight or tracking-tighter', () => {
-    expect(page).toMatch(/<h1\s+className="(?:[^"]*\s)?text-(?:5xl|6xl)(?:[^"]*\s)?tracking-(?:tight|tighter)/);
+    // Plan 4 Phase 3 Inc 13 Task 13.9 — H1 is now wrapped by <PageH1> so
+    // it carries a lucide icon prefix. The display-tier type ramp is
+    // forwarded via the className override. Match either the literal
+    // <h1 ...> (pre-Inc-13) or <PageH1 ... className="..."> (post-Inc-13).
+    expect(page).toMatch(
+      /<(?:h1|PageH1)[^>]*\bclassName=["'][^"']*\btext-(?:5xl|6xl)\b[^"']*\btracking-(?:tight|tighter)\b/,
+    );
   });
 
   it('outer container uses py-12 (generous whitespace) not py-8', () => {

@@ -2,6 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { hasPermission } from "@/lib/roles";
 import { safeAuth } from "@/lib/auth-helper";
+import { PageH1 } from "@/components/dashboard/page-h1";
 import { LicenseKeyManager } from "@/components/dashboard/license-key-manager";
 import { BillingSection } from "@/components/dashboard/billing-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
@@ -16,7 +17,13 @@ import { maskKeyToken } from "@/lib/settings/mask-key";
 function SettingsHeader() {
   return (
     <header>
-      <h1 className="text-4xl font-bold tracking-tight md:text-5xl">Settings</h1>
+      {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+      <PageH1
+        icon="settings"
+        className="flex items-center gap-2 text-4xl font-bold tracking-tight md:text-5xl"
+      >
+        Settings
+      </PageH1>
       <p className="mt-3 max-w-prose text-base text-muted-foreground md:text-lg">
         Your operational console — license, billing, integrations, and the people who can change them.
       </p>
