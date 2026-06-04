@@ -3,7 +3,16 @@ import type { ReactNode } from "react";
 export type EnvVar = { name: string; note?: string };
 
 export type LiveApiVendor = {
-  id: "datadog" | "prometheus" | "aws" | "gcp" | "azure";
+  id:
+    | "datadog"
+    | "prometheus"
+    | "aws"
+    | "gcp"
+    | "azure"
+    | "mimir"
+    | "tempo"
+    | "signoz"
+    | "otel";
   label: string;
   envVars: EnvVar[];
   outboundUrl: string;
@@ -63,6 +72,51 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_AZ_RATE" },
     ],
     outboundUrl: "https://management.azure.com{resource}/…/metrics",
-    curl: "curl -sH \"Authorization: Bearer $AZ_TOKEN\" \"https://management.azure.com$MG_AZ_RESOURCE_URI/providers/microsoft.insights/metrics?api-version=2018-01-01\"",
+    curl: "curl -sH \"Authorization: Bearer $AZ_TOKEN\" \"https://management.azure.com$MG_AZ_RESOURCE_URI/providers/microsoft.insights/metrics?api-version=2023-10-01\"",
+  },
+  // ── Wave-2.5 OTel-routed backends ──────────────────────────────────
+  {
+    id: "mimir",
+    label: "Grafana Mimir",
+    envVars: [
+      { name: "MG_MIMIR_ENABLED" }, { name: "MG_MIMIR_URL" },
+      { name: "MG_MIMIR_TENANT_ID", note: "X-Scope-OrgID; recommended for multi-tenant" },
+      { name: "MG_MIMIR_TOKEN", note: "optional Bearer" },
+    ],
+    outboundUrl: "{MG_MIMIR_URL}/api/v1/cardinality/label_values",
+    curl: "curl -sH \"X-Scope-OrgID: $MG_MIMIR_TENANT_ID\" -H \"Authorization: Bearer $MG_MIMIR_TOKEN\" \"$MG_MIMIR_URL/api/v1/cardinality/label_values?label_names%5B%5D=user_id&selector=up\"",
+  },
+  {
+    id: "tempo",
+    label: "Grafana Tempo",
+    envVars: [
+      { name: "MG_TEMPO_ENABLED" }, { name: "MG_TEMPO_URL" },
+      { name: "MG_TEMPO_TENANT_ID", note: "optional X-Scope-OrgID" },
+      { name: "MG_TEMPO_TOKEN", note: "Bearer XOR MG_TEMPO_BASIC_AUTH" },
+      { name: "MG_TEMPO_SPAN_ATTR_GUARD", note: "opt-in: =1 to enable span-attr cardinality" },
+    ],
+    outboundUrl: "{MG_TEMPO_URL}/api/metrics/query_range",
+    curl: "curl -sH \"X-Scope-OrgID: $MG_TEMPO_TENANT_ID\" -H \"Authorization: Bearer $MG_TEMPO_TOKEN\" \"$MG_TEMPO_URL/api/metrics/query_range?q=%7B%7D%20%7C%20count_over_time()%20by(service.name)&since=1h\"",
+  },
+  {
+    id: "signoz",
+    label: "SigNoz",
+    envVars: [
+      { name: "MG_SIGNOZ_ENABLED" }, { name: "MG_SIGNOZ_URL" },
+      { name: "MG_SIGNOZ_API_KEY", note: "SIGNOZ-API-KEY header — NOT Authorization: Bearer" },
+    ],
+    outboundUrl: "{MG_SIGNOZ_URL}/api/v5/query_range",
+    curl: "curl -sX POST -H \"SIGNOZ-API-KEY: $MG_SIGNOZ_API_KEY\" -H 'Content-Type: application/json' \"$MG_SIGNOZ_URL/api/v5/query_range\" -d '{\"start\":0,\"end\":0,\"requestType\":\"scalar\",\"compositeQuery\":{\"queries\":[{\"type\":\"builder_query\",\"spec\":{\"name\":\"A\",\"signal\":\"metrics\",\"aggregations\":[{\"expression\":\"count_distinct(user_id)\"}],\"filter\":{\"expression\":\"__name__=\\\"http_requests_total\\\"\"}}}]}}'",
+  },
+  {
+    id: "otel",
+    label: "OpenTelemetry (router)",
+    envVars: [
+      { name: "MG_OTEL_ENABLED" },
+      { name: "MG_OTEL_BACKEND", note: "mimir | tempo | signoz | prometheus" },
+    ],
+    outboundUrl: "(routed) — see backend row above",
+    curl: "# OTLP is push-only — there is no query endpoint to curl.\n# Set MG_OTEL_BACKEND=mimir and configure the Mimir backend row above:\nMG_OTEL_ENABLED=1 MG_OTEL_BACKEND=mimir \\\n  MG_MIMIR_ENABLED=1 MG_MIMIR_URL=https://mimir.example.com \\\n  MG_MIMIR_TENANT_ID=tenant-a metricguard scan .",
+    notes: "OTLP is push-only — there is no rpc Query in the spec. \"OTel live provider\" is implemented as a backend router: for findings whose platform=otel/opentelemetry, MG_OTEL_BACKEND picks which downstream store (Mimir / Tempo / SigNoz / Prometheus) answers the LCFL cardinality query. Defense-in-depth: requires both MG_OTEL_BACKEND=<X> AND MG_<X>_ENABLED=1 — setting one without the other never triggers outbound HTTPS. Default (unset) routes through the Prometheus backend (matches the dominant 2026 OTel→remote_write→Prom topology).",
   },
 ];

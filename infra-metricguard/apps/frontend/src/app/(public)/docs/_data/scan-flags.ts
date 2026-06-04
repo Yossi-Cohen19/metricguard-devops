@@ -238,6 +238,35 @@ export const ENV_VARS: EnvVarSpec[] = [
     purpose: "Path to GCP service account JSON for GCP Cloud Monitoring Live API integration (Enterprise).",
     redactionRisk: "path",
   },
+  // ── Wave-2.5 OTel-routed backends ─────────────────────────────────
+  {
+    name: "MG_OTEL_BACKEND",
+    purpose: "For findings with platform=otel/opentelemetry, override the default Prometheus-delegation routing to pick a specific backend: mimir / tempo / signoz / prometheus. Defense-in-depth: requires both this AND MG_<VENDOR>_ENABLED=1.",
+  },
+  {
+    name: "MG_MIMIR_TOKEN",
+    purpose: "Bearer token for Grafana Mimir LCFL integration (Enterprise, Wave-2.5).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_MIMIR_TENANT_ID",
+    purpose: "X-Scope-OrgID multi-tenant header for Grafana Mimir LCFL integration (Enterprise, Wave-2.5). May carry PII; masked in error logs.",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_TEMPO_TOKEN",
+    purpose: "Bearer token for Grafana Tempo TraceQL-Metrics LCFL integration (Enterprise, Wave-2.5). Mutually exclusive with MG_TEMPO_BASIC_AUTH.",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_TEMPO_SPAN_ATTR_GUARD",
+    purpose: "Opt-in flag (=1) to enable span-attribute cardinality queries on Tempo. OFF by default so the default OSS output stays byte-identical when disabled (Enterprise, Wave-2.5).",
+  },
+  {
+    name: "MG_SIGNOZ_API_KEY",
+    purpose: "SigNoz API key — sent in the proprietary SIGNOZ-API-KEY header (NOT Authorization: Bearer). v5-only path (Enterprise, Wave-2.5).",
+    redactionRisk: "api-key",
+  },
   {
     name: "MG_GO_SSA_BINARY",
     purpose: "Override the path to the bundled mg-go-ssa binary.",

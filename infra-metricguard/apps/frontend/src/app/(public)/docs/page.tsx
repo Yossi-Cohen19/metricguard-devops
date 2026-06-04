@@ -346,6 +346,12 @@ export default function DocsPage() {
                       <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">cURL test</h4>
                       <pre className="mt-1 overflow-x-auto rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90"><code>{v.curl}</code></pre>
                     </div>
+                    {v.notes && (
+                      <div>
+                        <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Notes</h4>
+                        <div className="mt-1 text-xs text-muted-foreground">{v.notes}</div>
+                      </div>
+                    )}
                   </div>
                 ),
               }))}
