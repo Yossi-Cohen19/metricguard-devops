@@ -9,8 +9,8 @@ export const SHARED_TRUST_NUMBERS = {
   rulesCount: '2,063',
   dfaEngines: '22',
   ssaEngines: '5',
-  ossRepos: '350+',
-  trapsCount: '13,000+',
+  ossRepos: '1,500+',
+  trapsCount: '20,000+',
   precisionPercent: '93.69%',
   fpSuppressionPercent: '94.4%',
 } as const;

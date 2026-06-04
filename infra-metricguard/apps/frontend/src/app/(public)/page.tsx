@@ -21,7 +21,6 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
-import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
 import { HeroMoneyTickerChip } from "@/components/hero/hero-money-ticker.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
@@ -124,67 +123,58 @@ export default function LandingPage() {
             top-right position + chip frame + `data-testid="hero-money-chip"`
             selector used by hero-money-chip.test.tsx. */}
         <HeroMoneyTickerChip initialAtRiskDollars={47283} />
-        <div className="mx-auto grid max-w-7xl gap-10 px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-24 lg:grid-cols-12 lg:gap-8 lg:pt-28">
-          {/* Left column — 5/12 */}
-          <div className="flex flex-col justify-center lg:col-span-5">
-            <Badge variant="outline" className="mb-5 w-fit border-[var(--mg-info)]/40 bg-[var(--mg-info)]/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-[var(--mg-info)]">
-              Shift-Left FinOps for Observability
-            </Badge>
 
-            <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-              Find the line of code that ships a <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
-            </h1>
+        {/* Hero text — vertical, centered single column. */}
+        <div className="mx-auto flex max-w-4xl flex-col items-center px-4 pb-10 pt-20 text-center md:px-6 md:pb-12 md:pt-24 lg:pt-28">
+          <Badge variant="outline" className="mb-5 border-[var(--mg-info)]/40 bg-[var(--mg-info)]/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-[var(--mg-info)]">
+            Shift-Left FinOps for Observability
+          </Badge>
 
-            <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
-              MetricGuard traces unbounded runtime values from source to metric sink across 22 languages — before they reach Datadog, Prometheus, CloudWatch or OTel. {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. {SHARED_TRUST_NUMBERS.fpSuppressionPercent} false-positive suppression.
-            </p>
+          <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+            Find the line of code that ships a <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
+          </h1>
 
-            <div className="mt-7 flex flex-col gap-3 sm:flex-row">
-              <Button size="lg" className="bg-[var(--mg-danger)] text-white hover:bg-[var(--mg-danger)]/90" asChild>
-                <Link href="/sign-up">
-                  Get Started — $50/scan
-                  <ArrowRight aria-hidden="true" className="ml-1 h-4 w-4" />
-                </Link>
-              </Button>
-              <Button variant="outline" size="lg" asChild>
-                <a href="mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20inquiry&body=Source%3A%20landing-hero">
-                  Talk to Sales
-                </a>
-              </Button>
-            </div>
+          <p className="mx-auto mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
+            MetricGuard traces unbounded runtime values from source to metric sink across 22 languages — before they reach Datadog, Prometheus, CloudWatch or OTel. {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. {SHARED_TRUST_NUMBERS.fpSuppressionPercent} false-positive suppression.
+          </p>
 
-            <p className="mt-4 font-mono text-xs text-muted-foreground">
-              <code className="rounded bg-card/60 px-2 py-1">pip install metricguard</code>
-            </p>
-
-            <p className="mt-3 text-xs text-muted-foreground">
-              No credit card. Credits never expire. SOC 2 attestation artifact included.
-            </p>
-
-            {/* Cinematic-D dollar moment — Spec §4 GAP 1: 84px / weight-900 glow.
-                Plan 4 Phase 3 Inc 5 Task 5.4 (GAP 8) — math prop renders the
-                "1.4M users × $0.006/series/mo = $8,400" line under the
-                headline so the $47,000 isn't a bare claim. */}
-            <HeroCostPanel
-              amount={47000}
-              math={{ users: 1_400_000, perSeries: 0.006, total: 8400 }}
-            />
+          <div className="mt-7 flex flex-col gap-3 sm:flex-row">
+            <Button size="lg" className="bg-[var(--mg-danger)] text-white hover:bg-[var(--mg-danger)]/90" asChild>
+              <Link href="/sign-up">
+                Get Started — $50/scan
+                <ArrowRight aria-hidden="true" className="ml-1 h-4 w-4" />
+              </Link>
+            </Button>
+            <Button variant="outline" size="lg" asChild>
+              <a href="mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20inquiry&body=Source%3A%20landing-hero">
+                Talk to Sales
+              </a>
+            </Button>
           </div>
 
-          {/* Right column — 7/12 */}
-          <div className="lg:col-span-7">
-            {/* Audit batch rank=16 — HeroXray uses useSearchParams which Next 15
-                requires to be wrapped in a Suspense boundary, and the wrapper
-                lets the rest of the hero stream while the client hook resolves
-                the URL. Fallback height matches the rendered panel so the page
-                does not jump on hydration. */}
-            <Suspense fallback={<div className="h-[420px] rounded-lg border border-border bg-muted/10" aria-hidden="true" />}>
-              <HeroXray />
-            </Suspense>
-          </div>
+          <p className="mt-4 font-mono text-xs text-muted-foreground">
+            <code className="rounded bg-card/60 px-2 py-1">pip install metricguard</code>
+          </p>
+
+          <p className="mt-3 text-xs text-muted-foreground">
+            No credit card. Credits never expire. SOC 2 attestation artifact included.
+          </p>
         </div>
 
+        {/* Stats row between hero text and X-Ray card. */}
         <ProofStrip />
+
+        {/* Hero X-Ray card — full-width centered demo of the 22 platform rules. */}
+        <div className="mx-auto max-w-6xl px-4 py-10 md:px-6 md:py-14">
+          {/* Audit batch rank=16 — HeroXray uses useSearchParams which Next 15
+              requires to be wrapped in a Suspense boundary, and the wrapper
+              lets the rest of the hero stream while the client hook resolves
+              the URL. Fallback height matches the rendered panel so the page
+              does not jump on hydration. */}
+          <Suspense fallback={<div className="h-[420px] rounded-lg border border-border bg-muted/10" aria-hidden="true" />}>
+            <HeroXray />
+          </Suspense>
+        </div>
       </section>
 
       <section className="border-b border-border">

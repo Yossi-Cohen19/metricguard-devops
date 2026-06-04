@@ -43,17 +43,18 @@ describe('LandingPage hero integration', () => {
     expect(screen.getByTestId('hero-dollar-glow').textContent).toContain('$47,000');
   });
 
-  it('renders the HeroXray 4-tab panel above the fold', () => {
+  it('renders the HeroXray 22-tab panel above the fold', () => {
     render(<LandingPage />);
     expect(screen.getByRole('tab', { name: /^Go$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Python$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Java$/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(22);
   });
 
-  it('renders the ProofStrip with all 6 tokens', () => {
+  it('renders the ProofStrip with all 5 tokens', () => {
     render(<LandingPage />);
-    expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(6);
+    expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(5);
   });
 
   it('primary CTA Get Started — $50/scan links to /sign-up', () => {

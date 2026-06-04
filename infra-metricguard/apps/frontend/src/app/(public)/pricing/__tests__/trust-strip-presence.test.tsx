@@ -11,9 +11,9 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
     expect(screen.getByRole('complementary', { name: /metricguard at a glance/i })).toBeInTheDocument();
   });
 
-  it('TrustStrip tokens carry the 13,000+ traps anchor (single source of truth from trust-numbers.ts)', () => {
+  it('TrustStrip tokens carry the 20,000+ traps anchor (single source of truth from trust-numbers.ts)', () => {
     render(<PricingPage />);
-    expect(screen.getByText(/13,000\+/)).toBeInTheDocument();
+    expect(screen.getByText(/20,000\+/)).toBeInTheDocument();
     expect(screen.getByText(/93\.69%/)).toBeInTheDocument();
   });
 });

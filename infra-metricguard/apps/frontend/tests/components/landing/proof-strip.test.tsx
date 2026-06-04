@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { ProofStrip } from '@/components/landing/proof-strip';
 
 describe('ProofStrip', () => {
-  it('renders all 6 spec-mandated tokens in order', () => {
+  it('renders the 5 spec-mandated tokens in order', () => {
     render(<ProofStrip />);
     const tokens = screen.getAllByTestId('proof-strip-token').map((el) => el.textContent);
     expect(tokens).toEqual([
@@ -11,14 +11,13 @@ describe('ProofStrip', () => {
       '2,063 rules',
       '22 DFA + 5 SSA engines',
       '93.69% precision',
-      '350+ OSS repos',
-      '13,000+ traps',
+      'validated with 20,000+ traps and 1,500+ OSS repos',
     ]);
   });
 
-  it('renders 5 middle-dot separators between the 6 tokens', () => {
+  it('renders 4 middle-dot separators between the 5 tokens', () => {
     render(<ProofStrip />);
-    expect(screen.getAllByTestId('proof-strip-sep')).toHaveLength(5);
+    expect(screen.getAllByTestId('proof-strip-sep')).toHaveLength(4);
   });
 
   it('has no client-side hooks (RSC-safe — no "use client" import)', async () => {

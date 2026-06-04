@@ -17,8 +17,8 @@ function walk(dir: string, out: string[] = []): string[] {
 
 describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
   it('exports the locked headline metrics', () => {
-    expect(SHARED_TRUST_NUMBERS.trapsCount).toBe('13,000+');
-    expect(SHARED_TRUST_NUMBERS.ossRepos).toBe('350+');
+    expect(SHARED_TRUST_NUMBERS.trapsCount).toBe('20,000+');
+    expect(SHARED_TRUST_NUMBERS.ossRepos).toBe('1,500+');
     expect(SHARED_TRUST_NUMBERS.precisionPercent).toBe('93.69%');
     expect(SHARED_TRUST_NUMBERS.fpSuppressionPercent).toBe('94.4%');
     expect(SHARED_TRUST_NUMBERS.languages).toBe('22');

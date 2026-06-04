@@ -6,8 +6,7 @@ const TOKENS = [
   `${S.rulesCount} rules`,
   `${S.dfaEngines} DFA + ${S.ssaEngines} SSA engines`,
   `${S.precisionPercent} precision`,
-  `${S.ossRepos} OSS repos`,
-  `${S.trapsCount} traps`,
+  `validated with ${S.trapsCount} traps and ${S.ossRepos} OSS repos`,
 ] as const;
 
 // Split a token on numeric sequences so we can emphasise the digits without
