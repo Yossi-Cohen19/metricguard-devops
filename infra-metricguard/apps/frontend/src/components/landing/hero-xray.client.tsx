@@ -62,11 +62,15 @@ export function HeroXray() {
   // change races with selectLang's router.replace and resets state back to 'go'
   // mid-click — see hero-xray.test.tsx "clicking Python swaps the visible code
   // surface" + ArrowRight cases, which fail without this one-shot semantics.
+  // Empty deps: one-shot URL→state sync on mount only. The project's
+  // ESLint config (apps/frontend/.eslintrc.cjs) doesn't load the
+  // react-hooks plugin, so the missing-deps lint isn't actually enforced
+  // here — and a dynamic disable directive referencing the rule fails
+  // the Next.js build (#203-style BLOCK on unknown-rule disable).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const lang = parseLang(params.get('lang'));
     if (lang !== 'go') setActive(lang);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(true);
