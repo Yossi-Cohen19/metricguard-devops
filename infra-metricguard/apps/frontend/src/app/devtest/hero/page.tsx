@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { Hero } from "@/components/hero/hero";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { HERO_FIXTURE } from "../../../../tests/a11y/fixtures/hero-mock-overview";
+import { isDevtestAccessible } from "../_gate";
 
 export const dynamic = "force-dynamic";
 
@@ -10,7 +11,7 @@ export default async function TestHeroPage({
 }: {
   searchParams: Promise<{ variant?: string }>;
 }) {
-  if (process.env.NODE_ENV === "production") notFound();
+  if (!isDevtestAccessible()) notFound();
   const { variant = "happy" } = await searchParams;
   if (variant === "loading") return <HeroSkeleton />;
   if (variant === "no-scans") return <Hero variant="no-scans" />;
