@@ -39,6 +39,19 @@ var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`prod_\w+`),  // Stripe product IDs
 	regexp.MustCompile(`pm_\w+`),    // Stripe payment methods
 	regexp.MustCompile(`card_\w+`),  // Stripe card tokens
+	// Codex round-3 R3-6: Wave-2.5 live-provider credentials. The
+	// Python-side metricguard/core/log_masking.py covers these, but
+	// the SaaS API's slog handler also writes credentials at request-
+	// dump time (e.g. when a webhook handler logs forwarded headers).
+	// Mirror the regex shape so the same secrets are masked on both
+	// sides.
+	regexp.MustCompile(`(?i)Authorization['"]?\s*[:=]\s*['"]?(?:Bearer|Basic)\s+[^\s'"]{8,}`),           // Authorization: Bearer/Basic
+	regexp.MustCompile(`(?i)X-Scope-OrgID['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),                              // Mimir/Tempo multi-tenant header
+	regexp.MustCompile(`(?i)SIGNOZ-API-KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                             // SigNoz proprietary header
+	regexp.MustCompile(`(?i)(?:MG_MIMIR_TOKEN|MG_MIMIR_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),     // Mimir env vars
+	regexp.MustCompile(`(?i)(?:MG_TEMPO_TOKEN|MG_TEMPO_BASIC_AUTH|MG_TEMPO_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`), // Tempo env vars
+	regexp.MustCompile(`(?i)MG_SIGNOZ_API_KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                          // SigNoz env var
+	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`), // Wave-2 LCFL env vars (back-fill: not previously masked Go-side)
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.

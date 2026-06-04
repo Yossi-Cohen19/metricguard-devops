@@ -52,6 +52,17 @@ var scanErrorMaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`prod_\w+`),
 	regexp.MustCompile(`pm_\w+`),
 	regexp.MustCompile(`card_\w+`),
+	// Codex round-3 R3-6: Wave-2.5 live-provider credentials. Upstream
+	// SDK error strings can echo back environment-variable settings or
+	// request-header dumps that include LCFL credentials. Mask before
+	// INSERT into scan_errors.error_message — mirrors logmask.go.
+	regexp.MustCompile(`(?i)Authorization['"]?\s*[:=]\s*['"]?(?:Bearer|Basic)\s+[^\s'"]{8,}`),
+	regexp.MustCompile(`(?i)X-Scope-OrgID['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
+	regexp.MustCompile(`(?i)SIGNOZ-API-KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
+	regexp.MustCompile(`(?i)(?:MG_MIMIR_TOKEN|MG_MIMIR_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
+	regexp.MustCompile(`(?i)(?:MG_TEMPO_TOKEN|MG_TEMPO_BASIC_AUTH|MG_TEMPO_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
+	regexp.MustCompile(`(?i)MG_SIGNOZ_API_KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
+	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
 }
 
 func maskScanErrorMessage(s string) string {

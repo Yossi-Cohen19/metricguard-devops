@@ -11,12 +11,18 @@
 --     'jira', 'slack', 'teams',                              -- pre-LCFL
 --     'prometheus', 'datadog', 'cloudwatch', 'gcp', 'azure'  -- Wave-2 LCFL
 --
--- This migration appends the Wave-2.5 entries so a customer can connect
--- their OTel-routed telemetry vendor via the dashboard Settings page.
--- The integration_configs.config_enc BYTEA column (added in 020) carries
--- the encrypted credential material as before (MG_MIMIR_TOKEN, X-Scope-
--- OrgID, SIGNOZ-API-KEY, etc.) — no schema change needed beyond the
--- CHECK relaxation.
+-- This migration extends the CHECK constraint so the four new vendor
+-- strings are accepted at the schema layer. Per-tenant credential
+-- storage via the dashboard Settings page is NOT delivered in this
+-- migration — the integrations.go handler is still jira/slack-only at
+-- Wave-2 parity, and the dashboard form for LCFL providers is a
+-- separate Wave-3 SaaS feature. Until Wave-3 ships, customers
+-- configure these providers via scanner-side env vars
+-- (MG_MIMIR_*, MG_TEMPO_*, MG_SIGNOZ_*, MG_OTEL_BACKEND) — see
+-- README "Live API providers (Enterprise)" + the public /docs page.
+-- The integration_configs.config_enc BYTEA column (added in 020) is
+-- ready to receive the encrypted credential material when the Wave-3
+-- handler lands; no schema change needed beyond this CHECK relaxation.
 --
 -- Plan ref: prompts/wave2_5_otel_live_api_handover.md §4.10 + Yossi
 -- decision D4 (2026-06-04): include the migration in the same PR as

@@ -267,6 +267,65 @@ export const ENV_VARS: EnvVarSpec[] = [
     purpose: "SigNoz API key — sent in the proprietary SIGNOZ-API-KEY header (NOT Authorization: Bearer). v5-only path (Enterprise, Wave-2.5).",
     redactionRisk: "api-key",
   },
+  // ── Codex round-3 R3-7: complete the Wave-2.5 env-var coverage ────
+  {
+    name: "MG_MIMIR_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for the Grafana Mimir LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=mimir per the defense-in-depth contract.",
+  },
+  {
+    name: "MG_MIMIR_URL",
+    purpose: "HTTPS base URL of the Grafana Mimir endpoint (Enterprise, Wave-2.5).",
+  },
+  {
+    name: "MG_TEMPO_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for the Grafana Tempo LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=tempo.",
+  },
+  {
+    name: "MG_TEMPO_URL",
+    purpose: "HTTPS base URL of the Grafana Tempo endpoint (Enterprise, Wave-2.5). Requires Tempo >= v2.0 for TraceQL-Metrics.",
+  },
+  {
+    name: "MG_TEMPO_TENANT_ID",
+    purpose: "X-Scope-OrgID multi-tenant header for Grafana Tempo (Enterprise, Wave-2.5). May carry PII; masked in error logs.",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_TEMPO_BASIC_AUTH",
+    purpose: "user:pass for Grafana Tempo HTTP Basic auth (Enterprise, Wave-2.5). Mutually exclusive with MG_TEMPO_TOKEN.",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_SIGNOZ_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for the SigNoz LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=signoz.",
+  },
+  {
+    name: "MG_SIGNOZ_URL",
+    purpose: "HTTPS base URL of the SigNoz endpoint (Enterprise, Wave-2.5). v5-only.",
+  },
+  {
+    name: "MG_LCFL_BOUNDED_THRESHOLD",
+    purpose: "Distinct-series count at/below which a finding is OBSERVED_BOUNDED (default 1000). Invalid values silently fall back to the default; the env var is advisory.",
+  },
+  {
+    name: "MG_AWS_INCLUDE_LINKED_ACCOUNTS",
+    purpose: "Opt-in flag (=1) for AWS CloudWatch cross-account observability — enables IncludeLinkedAccounts + OwningAccounts on ListMetrics so monitoring-account customers see linked-account metrics.",
+  },
+  {
+    name: "MG_AWS_CREDENTIAL_PROVIDER",
+    purpose: "Force a specific AWS credential chain (env | imds | ecs | eks | irsa | auto). Set-but-invalid values fail closed (refuses to silently fall back to auto).",
+  },
+  {
+    name: "MG_GCP_CREDENTIAL_PROVIDER",
+    purpose: "Force a specific GCP credential chain (file | adc | wif | metadata | auto). Set-but-invalid values fail closed.",
+  },
+  {
+    name: "MG_AZ_CREDENTIAL_PROVIDER",
+    purpose: "Force a specific Azure credential chain (client_secret | federated | imds | auto). Set-but-invalid values fail closed.",
+  },
+  {
+    name: "MG_AZ_METRIC_NAMESPACE",
+    purpose: "Optional metricnamespace parameter for Azure Monitor — required to disambiguate when a resource exposes metrics from multiple providers (e.g. Microsoft.Storage/storageAccounts/blobServices).",
+  },
   {
     name: "MG_GO_SSA_BINARY",
     purpose: "Override the path to the bundled mg-go-ssa binary.",
