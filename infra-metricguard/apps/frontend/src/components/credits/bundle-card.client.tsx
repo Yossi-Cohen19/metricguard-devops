@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from 'react';
+import { motion, useReducedMotion } from 'motion/react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { DURATION, EASE } from '@/lib/motion';
 
 export interface BundleCardProps {
   size: number;
@@ -17,6 +19,7 @@ export interface BundleCardProps {
 
 export function BundleCard({ size, price, label, perScan, recommended, demoted, savingsUsd }: BundleCardProps) {
   const [buying, setBuying] = useState(false);
+  const reduce = useReducedMotion();
   async function buy() {
     setBuying(true);
     try {
@@ -30,15 +33,15 @@ export function BundleCard({ size, price, label, perScan, recommended, demoted, 
       else toast.error(data.error ?? 'Purchase failed');
     } finally { setBuying(false); }
   }
-  return (
-    <div
-      data-testid={`bundle-card-${size}`}
-      className={[
-        'flex flex-col gap-3 rounded-xl border bg-card p-5 h-full',
-        recommended ? 'border-mg-info border-2 shadow-md' : 'border-border',
-        demoted ? 'opacity-60' : '',
-      ].join(' ').trim()}
-    >
+
+  const rootClass = [
+    'flex flex-col gap-3 rounded-xl border bg-card p-5 h-full',
+    recommended ? 'border-mg-info border-2 shadow-md' : 'border-border',
+    demoted ? 'opacity-60' : '',
+  ].join(' ').trim();
+
+  const body = (
+    <>
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">{label}</p>
         {recommended && (
@@ -65,6 +68,26 @@ export function BundleCard({ size, price, label, perScan, recommended, demoted, 
       <Button onClick={buy} disabled={buying} className="mt-auto" variant={recommended ? 'default' : 'secondary'}>
         {buying ? 'Redirecting…' : `Buy ${label}`}
       </Button>
+    </>
+  );
+
+  if (recommended && !reduce) {
+    return (
+      <motion.div
+        data-testid={`bundle-card-${size}`}
+        data-motion-layout-id="bundle-card-recommended"
+        layoutId="bundle-card-recommended"
+        whileHover={{ scale: 1.04 }}
+        transition={{ duration: DURATION.fast, ease: EASE.outQuart }}
+        className={rootClass}
+      >
+        {body}
+      </motion.div>
+    );
+  }
+  return (
+    <div data-testid={`bundle-card-${size}`} className={rootClass}>
+      {body}
     </div>
   );
 }
