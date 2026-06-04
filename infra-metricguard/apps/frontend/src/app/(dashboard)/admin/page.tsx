@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Crown,
   DollarSign,
-  Gift,
   ShieldAlert,
   TrendingUp,
   UserPlus,
@@ -21,6 +20,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AdminKPI } from "@/components/admin/admin-kpi";
 import { FinOpsDebtHero } from "@/components/admin/finops-debt-hero";
+import { CouponTable } from "@/components/admin/coupon-table";
+import { AdminHeader } from "@/components/admin/admin-header";
 import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import {
   fetchAdminMetrics,
@@ -44,15 +45,7 @@ const fmtUSDPrecise = (n: number) =>
 function AdminFallback() {
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
-          <p className="text-sm text-muted-foreground">
-            KPI feed temporarily unavailable. Refresh in a moment.
-          </p>
-        </div>
-      </div>
+      <AdminHeader />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="h-24 rounded-lg border bg-muted/20" />
         <div className="h-24 rounded-lg border bg-muted/20" />
@@ -132,15 +125,7 @@ async function renderAdminPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
-          <p className="text-sm text-muted-foreground">
-            Founder-only platform metrics: revenue, growth, engagement, FinOps impact.
-          </p>
-        </div>
-      </div>
+      <AdminHeader />
 
       {/* Revenue — Inc 12 editorial 3-col grid; Credit Revenue (30d)
           folded into the all-time card subtext to preserve the rhythm. */}
@@ -186,12 +171,14 @@ async function renderAdminPage() {
             value={m.total_users < 0 ? "—" : m.total_users.toLocaleString()}
             icon={Users}
             subtext={m.total_users < 0 ? "Clerk unreachable" : "All Clerk-registered users"}
+            href="/admin/orgs"
           />
           <AdminKPI
             title="Total Organisations"
             value={m.total_orgs.toLocaleString()}
             icon={Building2}
             subtext="Active licensed orgs"
+            href="/admin/orgs"
           />
           <AdminKPI
             title="New Orgs (7d)"
@@ -200,6 +187,7 @@ async function renderAdminPage() {
             subtext={`Past 7 days · ${m.new_orgs_30d} in last 30d`}
             variant={m.new_orgs_7d > 0 ? "success" : "default"}
             zeroState={{ label: lastSignupChip }}
+            href="/admin/orgs?sort=created_at"
           />
         </div>
       </div>
@@ -221,6 +209,7 @@ async function renderAdminPage() {
             value={m.total_scans.toLocaleString()}
             icon={BarChart3}
             subtext={`${m.scans_30d} in last 30d, ${m.scans_7d} in last 7d`}
+            href="/admin/orgs"
           />
           <AdminKPI
             title="Active Orgs (30d)"
@@ -232,6 +221,7 @@ async function renderAdminPage() {
                 : ""
             }
             variant={m.active_orgs_30d > 0 ? "success" : "default"}
+            href="/admin/orgs?filter=active"
           />
           <AdminKPI
             title="Open Findings"
@@ -239,6 +229,7 @@ async function renderAdminPage() {
             icon={AlertTriangle}
             subtext={`${m.critical_open} critical, of ${m.total_findings} ever found`}
             variant={m.critical_open > 0 ? "warning" : "default"}
+            href="/findings?status=open"
           />
         </div>
       </div>
@@ -257,12 +248,14 @@ async function renderAdminPage() {
             icon={Crown}
             subtext={fmtUSDPrecise(m.tier_enterprise * 800) + "/mo"}
             variant="success"
+            href="/admin/orgs?tier=enterprise"
           />
           <AdminKPI
             title="Credits (Pay-as-you-Go)"
             value={m.tier_credits.toLocaleString()}
             icon={Zap}
             subtext="Per-scan billing"
+            href="/admin/orgs?tier=credits"
           />
           <AdminKPI
             title="Past Due"
@@ -274,68 +267,18 @@ async function renderAdminPage() {
                 : `All current · Legacy/Free: ${m.tier_free_legacy}`
             }
             variant={m.past_due > 0 ? "danger" : "default"}
+            href="/admin/orgs?filter=past_due"
           />
         </div>
       </div>
 
-      {/* Coupons */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Gift aria-hidden="true" className="h-4 w-4 text-primary" />
-            Coupon Redemptions
-          </CardTitle>
-          <span className="text-xs text-muted-foreground">
-            {m.total_coupon_redemptions} total · {m.credits_granted_by_coupons} credits granted
-          </span>
-        </CardHeader>
-        <CardContent>
-          {m.coupon_breakdown.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
-              No coupons defined yet.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
-                    <th className="text-left font-medium pb-2">Code</th>
-                    <th className="text-right font-medium pb-2">Credits / use</th>
-                    <th className="text-right font-medium pb-2">Redeemed</th>
-                    <th className="text-right font-medium pb-2">Granted</th>
-                    <th className="text-left font-medium pb-2 pl-4">Status</th>
-                    <th className="text-left font-medium pb-2 pl-4">Expires</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {m.coupon_breakdown.map((c) => (
-                    <tr key={c.code} className="border-b border-border/50">
-                      <td className="py-3 font-mono text-xs">{c.code}</td>
-                      <td className="py-3 text-right tabular-nums">{c.credits_per_use}</td>
-                      <td className="py-3 text-right tabular-nums font-semibold">{c.redeemed}</td>
-                      <td className="py-3 text-right tabular-nums">{c.credits_granted}</td>
-                      <td className="py-3 pl-4">
-                        {c.expired ? (
-                          <Badge variant="outline" className="border-muted-foreground/30 text-muted-foreground">
-                            Expired
-                          </Badge>
-                        ) : c.active ? (
-                          <Badge variant="success">Active</Badge>
-                        ) : (
-                          <Badge variant="outline">Disabled</Badge>
-                        )}
-                      </td>
-                      <td className="py-3 pl-4 text-xs text-muted-foreground">
-                        {new Date(c.expires_at).toLocaleDateString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Coupons — Inc 12 Task 12.5: extracted into <CouponTable/> with
+          scroll affordance + above-fold first-row preview. */}
+      <CouponTable
+        rows={m.coupon_breakdown}
+        totalRedemptions={m.total_coupon_redemptions}
+        totalCreditsGranted={m.credits_granted_by_coupons}
+      />
 
       {/* Stripe drift indicator */}
       {drift && drift.stripe_reachable && (
