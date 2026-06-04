@@ -95,4 +95,26 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(text.indexOf("Three Steps to Zero Cardinality Debt"))
       .toBeGreaterThan(text.indexOf("$47,000/month"));
   });
+
+  it("renders Capabilities Grid with all 6 feature tiles (Gap 7)", () => {
+    render(<Page />);
+    for (const title of [
+      "22 Languages",
+      "DFA + SSA Precision",
+      "FinOps Calculator",
+      "Policy-as-Code",
+      "CODEOWNERS",
+      "CI/CD Native",
+    ]) {
+      expect(
+        screen.getByRole("heading", { name: title, level: 3 })
+      ).toBeInTheDocument();
+    }
+    // Order: How-It-Works -> Capabilities Grid -> ROI Snapshot
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("Enterprise-Grade Detection"))
+      .toBeGreaterThan(text.indexOf("Three Steps to Zero"));
+    expect(text.indexOf("Estimated MetricGuard ROI"))
+      .toBeGreaterThan(text.indexOf("Enterprise-Grade Detection"));
+  });
 });
