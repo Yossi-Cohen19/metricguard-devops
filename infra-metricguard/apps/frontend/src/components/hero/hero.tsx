@@ -107,7 +107,18 @@ export function Hero(props: HeroProps) {
             </span>
           </p>
           <p className="italic text-sm text-neutral-400">if shipped to production — {finding.vendor} tier</p>
-          <p className="font-mono text-xs text-neutral-400">{finding.costMath}</p>
+          {/* Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — cost-math at text-sm,
+              "users" wording (set in _hero-data.tsx), and hidden entirely
+              when the impact rounds to $0 so we never render the confusing
+              "0.0M users × $0.006 = $0" line. */}
+          {finding.monthlyCost > 0 && (
+            <p
+              data-testid="hero-cost-math"
+              className="font-mono text-sm text-neutral-400"
+            >
+              {finding.costMath}
+            </p>
+          )}
           <div className="flex items-center gap-2 mt-4">
             <Button asChild className="bg-neutral-100 text-neutral-950 hover:bg-white">
               <Link href={`/findings/${finding.id}`}>

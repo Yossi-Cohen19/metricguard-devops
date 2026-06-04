@@ -56,7 +56,10 @@ function toHero(f: HeroSourceFinding): HeroFinding {
     dangerVar,
     ssaTrace: f.ssa_trace ?? `${dangerVar} → label → [∞ cardinality]`,
     monthlyCost,
-    costMath: `~${(monthlyCost / 0.006 / 1e6).toFixed(1)}M series × $0.006/series/mo = $${monthlyCost.toLocaleString()}`,
+    // Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — visible wording is "users"
+    // (CFO credibility hook from Spec §5.1) while the underlying math still
+    // multiplies series at the $0.006/series/mo Datadog list rate.
+    costMath: `~${(monthlyCost / 0.006 / 1e6).toFixed(1)}M users × $0.006/series/mo = $${monthlyCost.toLocaleString()}`,
     vendor: "Datadog",
   };
 }

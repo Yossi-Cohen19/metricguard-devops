@@ -1,6 +1,8 @@
 'use client';
+import { useEffect, useRef } from 'react';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import oneDark from 'react-syntax-highlighter/dist/cjs/styles/prism/one-dark';
+import gsap from 'gsap';
 
 export interface HeroCodePanelProps {
   code: string;
@@ -9,8 +11,53 @@ export interface HeroCodePanelProps {
 }
 
 export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps) {
+  // Plan 4 Phase 3 Inc 6 Task 6.9 (GAP 12) — vertical sweep band animated by
+  // GSAP, gated by prefers-reduced-motion. The static repeating-linear-gradient
+  // overlay (1px line / 3px period at 1.2% opacity) layers underneath it for
+  // the cinematic CRT-scanline look from Spec §5.2 #1.
+  const sweepRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = sweepRef.current;
+    if (!node) return;
+    const mql =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    if (mql?.matches) return;
+    const tween = gsap.to(node, {
+      yPercent: 2200,
+      duration: 6,
+      repeat: -1,
+      ease: 'none',
+      yoyo: false,
+    });
+    // gsap.to may be mocked in tests to return undefined — guard the cleanup
+    // so unmount doesn't crash sibling assertions.
+    return () => {
+      if (tween && typeof (tween as { kill?: () => void }).kill === 'function') {
+        (tween as { kill: () => void }).kill();
+      }
+    };
+  }, []);
+
   return (
-    <SyntaxHighlighter
+    <div className="relative overflow-hidden">
+      <div
+        data-testid="hero-scanlines-static"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            'repeating-linear-gradient(0deg, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
+        }}
+      />
+      <div
+        ref={sweepRef}
+        data-testid="hero-scanlines-sweep"
+        aria-hidden="true"
+        className="pointer-events-none absolute left-0 right-0 top-0 h-px bg-gradient-to-b from-transparent via-red-500/30 to-transparent"
+      />
+      <SyntaxHighlighter
       language={language}
       style={oneDark}
       customStyle={{ background: 'transparent', padding: 0, margin: 0, fontSize: '14px' }}
@@ -85,5 +132,6 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
     >
       {code}
     </SyntaxHighlighter>
+    </div>
   );
 }
