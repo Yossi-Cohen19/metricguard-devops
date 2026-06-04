@@ -80,4 +80,16 @@ describe('HeroXray', () => {
     expect(info?.textContent).toMatch(/178/);
     expect(info?.textContent).not.toMatch(/17%/);
   });
+
+  it('code <pre> has a right-edge mask + responsive mobile font (Gap 12)', () => {
+    const { container } = render(<HeroXray />);
+    const pre = container.querySelector('pre');
+    expect(pre).not.toBeNull();
+    // Smaller base font on mobile that scales up on md+
+    expect(pre!.className).toMatch(/text-\[11px\]/);
+    expect(pre!.className).toMatch(/md:text-\[13px\]/);
+    // Fade-right mask
+    const style = pre!.getAttribute('style') ?? '';
+    expect(style).toMatch(/mask-image|maskImage/i);
+  });
 });

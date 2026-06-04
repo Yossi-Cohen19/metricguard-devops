@@ -116,7 +116,15 @@ export function HeroXray() {
                 'repeating-linear-gradient(to bottom, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
             }}
           />
-          <pre className="overflow-x-auto font-mono text-[13px] leading-6">
+          <pre
+            className="overflow-x-auto font-mono text-[11px] leading-6 md:text-[13px]"
+            style={{
+              maskImage:
+                'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)',
+              WebkitMaskImage:
+                'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)',
+            }}
+          >
             {lines.map((line, i) => {
               const lineNo = i + 1;
               const isHighlight = lineNo === sample.highlightLine;
