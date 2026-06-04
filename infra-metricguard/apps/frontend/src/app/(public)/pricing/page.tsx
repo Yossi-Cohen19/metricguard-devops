@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { PricingCards } from '@/components/pricing/pricing-cards';
 import { FeatureMatrix } from '@/components/pricing/feature-matrix';
 import { FeatureMatrixSticky } from '@/components/pricing/feature-matrix-sticky.client';
-import { BillingToggle } from '@/components/pricing/billing-toggle.client';
 import { EnterpriseCardScaleIn } from '@/components/pricing/enterprise-card-scale-in.client';
 import { CreditBundlesStrip } from '@/components/pricing/credit-bundles-strip';
 import { BuildVsBuy } from '@/components/pricing/build-vs-buy';
@@ -13,8 +12,6 @@ import { RoiCalculator } from '@/components/pricing/roi-calculator.client';
 import { PricingFaq } from '@/components/pricing/pricing-faq.client';
 import { EnterpriseContactCta } from '@/components/pricing/enterprise-contact-cta';
 import { PRICING_FAQ } from '@/app/(public)/pricing/_data/pricing-faq';
-
-const ANNUAL_SKU_AVAILABLE = false; // flip to env-driven once STRIPE_PRICE_ENTERPRISE_ANNUAL ships
 
 export const metadata: Metadata = buildMarketingMetadata('pricing');
 
@@ -30,9 +27,9 @@ export default function PricingPage() {
         <p className="mt-4 text-[clamp(20px,2vw,24px)] text-muted-foreground">
           $50 catches what $47,000 misses.
         </p>
-        <div className="mt-8">
-          <BillingToggle annualSkuAvailable={ANNUAL_SKU_AVAILABLE} />
-        </div>
+        {/* Plan 4 Phase 3 C-3: the canonical BillingToggle lives inside
+            PricingCards and is wired to its Monthly/Annual state. The prior
+            header-level standalone BillingToggle was visual noise. */}
       </header>
 
       <section aria-labelledby="pricing-cards-heading" className="mb-20 md:mb-28">

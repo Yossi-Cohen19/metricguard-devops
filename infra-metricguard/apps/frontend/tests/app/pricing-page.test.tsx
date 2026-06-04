@@ -29,4 +29,14 @@ describe('/pricing page (Increment 5 wiring)', () => {
     const og = metadata.openGraph as { images: Array<{ url: string }> };
     expect(og.images[0].url).toContain('/api/og?route=pricing');
   });
+
+  // Plan 4 Phase 3 / Carry-over C-3 — single source of truth for billing toggle.
+  // Prior to C-3 the page rendered TWO BillingToggle instances (one standalone in
+  // the header, one wired inside PricingCards). The standalone one was visual
+  // noise and not wired to any price. This pin guards against a regression.
+  it('renders exactly one BillingToggle (the one wired inside PricingCards) — C-3', () => {
+    render(<PricingPage />);
+    const billingPeriodGroups = screen.getAllByRole('group', { name: /billing period/i });
+    expect(billingPeriodGroups).toHaveLength(1);
+  });
 });
