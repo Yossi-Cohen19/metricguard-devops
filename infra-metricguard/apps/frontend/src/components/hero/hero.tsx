@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
-import { HeroXRay } from "./hero-x-ray.client";
 import { HeroMoneyTicker } from "./hero-money-ticker.client";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
@@ -126,11 +125,11 @@ export function Hero(props: HeroProps) {
           </Link>
         </aside>
       </div>
-      {/* Increment 5 cinematic-D zone: X-Ray panel. The live money ticker
-          moved up to the floating top-right chip (Task 6.11). */}
-      <div className="px-6 pb-6 -mt-2">
-        <HeroXRay />
-      </div>
+      {/* Plan 4 Phase 2 Task 6.10 (GAP 8) — removed the standalone HeroXRay
+          sidecar. It rendered a hardcoded `loki/distributor.go` snippet that
+          bypassed Demo Mode anonymization. The rotated finding flows through
+          HeroData → HeroCodePanel (Demo-Mode-aware) in the main panel above
+          and is the single source of code-shape truth for the hero. */}
     </article>
   );
 }
