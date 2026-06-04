@@ -1,8 +1,17 @@
 // Public preview of the Findings page — sample SARIF findings.
+//
+// Plan 4 Phase 2 Task 7.6 — populated-state audit harness for Spec 2 §4.2.
+// This page is the single fixture-backed mount point where all six §4.2
+// surfaces (a Top-of-Backlog rail, b SSA chip, c cmdk palette, d bulk action
+// bar, e peek drawer trigger, f sprint capacity panel) are present in the
+// DOM at once so the populated-state behaviour can be audited end-to-end.
 import Link from "next/link";
 import { ArrowRight, Shield } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { FindingsHeader } from "@/components/findings/findings-header";
+import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
+import { SprintCapacityPanel } from "@/components/findings/sprint-capacity-panel.client";
 import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import type { FindingSummary } from "@/lib/api";
 
@@ -12,15 +21,18 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
+// Plan 4 Phase 2 Task 7.6 — at least one demo row is stamped TRUE_DANGER +
+// non-empty ssa_sink so the §4.2(b) SSA chip mounts in the populated-state
+// audit harness. Same shape /findings receives from the SaaS API.
 const findings: FindingSummary[] = [
-  { id: "f-001", rule_id: "MG-GO-001", severity: "critical", message: "Prometheus metric uses unbounded label 'user_id'", repository: "billing-service", file_path: "internal/metrics/prometheus.go", confidence: 0.94, estimated_monthly_cost: 1420, status: "open", owner: "@platform-team", fingerprint: "abc123de", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-27T10:00:00Z" },
-  { id: "f-002", rule_id: "MG-GO-003", severity: "critical", message: "OpenTelemetry span attribute 'db.statement' contains raw SQL", repository: "data-pipeline", file_path: "internal/db/tracing.go", confidence: 0.89, estimated_monthly_cost: 890, status: "open", owner: "@data-eng", fingerprint: "def456gh", category: "UNBOUNDED_TAG", created_at: "2026-03-27T09:30:00Z" },
-  { id: "f-003", rule_id: "MG-GO-002", severity: "high", message: "Metric registered but never observed", repository: "billing-service", file_path: "internal/metrics/payment.go", confidence: 0.91, estimated_monthly_cost: 340, status: "open", owner: "@platform-team", fingerprint: "ijk789lm", category: "UNUSED_METRIC", created_at: "2026-03-26T14:00:00Z" },
-  { id: "f-004", rule_id: "MG-TS-005", severity: "high", message: "Dynamic label in prom-client counter", repository: "api-gateway", file_path: "src/metrics.ts", confidence: 0.88, estimated_monthly_cost: 720, status: "open", owner: "@backend", fingerprint: "nop012qr", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-26T11:00:00Z" },
-  { id: "f-005", rule_id: "MG-PY-001", severity: "medium", message: "CloudWatch EMF dimension uses request ID", repository: "user-service", file_path: "metrics/cw.py", confidence: 0.82, estimated_monthly_cost: 220, status: "open", owner: "@backend", fingerprint: "stu345vw", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T16:00:00Z" },
-  { id: "f-006", rule_id: "MG-GO-001", severity: "medium", message: "gRPC metadata used as metric label", repository: "order-service", file_path: "internal/metrics.go", confidence: 0.76, estimated_monthly_cost: 190, status: "open", owner: "@backend", fingerprint: "xyz678ab", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T10:00:00Z" },
-  { id: "f-007", rule_id: "MG-GO-001", severity: "critical", message: "Unbounded user_email in Datadog tag", repository: "data-pipeline", file_path: "metrics/dd.go", confidence: 0.96, estimated_monthly_cost: 1100, status: "suppressed", owner: "@data-eng", fingerprint: "cde901fg", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-24T09:00:00Z" },
-  { id: "f-008", rule_id: "MG-YAML-003", severity: "low", message: "Grafana dashboard panel with unused metric", repository: "infra-configs", file_path: "dashboards/api.json", confidence: 0.95, estimated_monthly_cost: 30, status: "resolved", owner: "@devops", fingerprint: "hij234kl", category: "UNUSED_METRIC", created_at: "2026-03-23T14:00:00Z" },
+  { id: "f-001", rule_id: "MG-GO-001", severity: "critical", message: "Prometheus metric uses unbounded label 'user_id'", repository: "billing-service", file_path: "internal/metrics/prometheus.go", confidence: 0.94, estimated_monthly_cost: 1420, status: "open", owner: "@platform-team", fingerprint: "abc123de", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-27T10:00:00Z", classification: "TRUE_DANGER", ssa_sink: "prometheus.NewCounterVec → user_id label", estimated_fix_minutes: 15, fix_effort: "SIMPLE" },
+  { id: "f-002", rule_id: "MG-GO-003", severity: "critical", message: "OpenTelemetry span attribute 'db.statement' contains raw SQL", repository: "data-pipeline", file_path: "internal/db/tracing.go", confidence: 0.89, estimated_monthly_cost: 890, status: "open", owner: "@data-eng", fingerprint: "def456gh", category: "UNBOUNDED_TAG", created_at: "2026-03-27T09:30:00Z", estimated_fix_minutes: 30, fix_effort: "MODERATE" },
+  { id: "f-003", rule_id: "MG-GO-002", severity: "high", message: "Metric registered but never observed", repository: "billing-service", file_path: "internal/metrics/payment.go", confidence: 0.91, estimated_monthly_cost: 340, status: "open", owner: "@platform-team", fingerprint: "ijk789lm", category: "UNUSED_METRIC", created_at: "2026-03-26T14:00:00Z", estimated_fix_minutes: 5, fix_effort: "TRIVIAL" },
+  { id: "f-004", rule_id: "MG-TS-005", severity: "high", message: "Dynamic label in prom-client counter", repository: "api-gateway", file_path: "src/metrics.ts", confidence: 0.88, estimated_monthly_cost: 720, status: "open", owner: "@backend", fingerprint: "nop012qr", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-26T11:00:00Z", estimated_fix_minutes: 60, fix_effort: "MODERATE" },
+  { id: "f-005", rule_id: "MG-PY-001", severity: "medium", message: "CloudWatch EMF dimension uses request ID", repository: "user-service", file_path: "metrics/cw.py", confidence: 0.82, estimated_monthly_cost: 220, status: "open", owner: "@backend", fingerprint: "stu345vw", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T16:00:00Z", estimated_fix_minutes: 15, fix_effort: "SIMPLE" },
+  { id: "f-006", rule_id: "MG-GO-001", severity: "medium", message: "gRPC metadata used as metric label", repository: "order-service", file_path: "internal/metrics.go", confidence: 0.76, estimated_monthly_cost: 190, status: "open", owner: "@backend", fingerprint: "xyz678ab", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T10:00:00Z", estimated_fix_minutes: 45, fix_effort: "MODERATE" },
+  { id: "f-007", rule_id: "MG-GO-001", severity: "critical", message: "Unbounded user_email in Datadog tag", repository: "data-pipeline", file_path: "metrics/dd.go", confidence: 0.96, estimated_monthly_cost: 1100, status: "suppressed", owner: "@data-eng", fingerprint: "cde901fg", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-24T09:00:00Z", estimated_fix_minutes: 20, fix_effort: "SIMPLE" },
+  { id: "f-008", rule_id: "MG-YAML-003", severity: "low", message: "Grafana dashboard panel with unused metric", repository: "infra-configs", file_path: "dashboards/api.json", confidence: 0.95, estimated_monthly_cost: 30, status: "resolved", owner: "@devops", fingerprint: "hij234kl", category: "UNUSED_METRIC", created_at: "2026-03-23T14:00:00Z", estimated_fix_minutes: 10, fix_effort: "TRIVIAL" },
 ];
 
 export default function PreviewFindingsPage() {
@@ -43,14 +55,32 @@ export default function PreviewFindingsPage() {
       </div>
 
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Findings · Preview</h1>
-          <p className="text-sm text-muted-foreground">
-            SARIF findings enriched with DFA engine confidence and FinOps impact scores.
-          </p>
-        </div>
+        {/*
+          §4.2 surface mount order (Plan 4 Phase 2 Task 7.6):
+            FindingsHeader → TopOfBacklogRail (a) →
+            { SprintCapacityPanel (f) | FindingsTabs ⊃ EnhancedFindingsTable
+              ⊃ FindingsFilterPalette (c) + finding-row-peek-trigger (e) +
+              finding-row-ssa-chip (b) + findings-bulk-action-bar slot (d) }.
 
-        <FindingsTabs data={findings} />
+          Sprint capacity panel is mounted standalone (rather than inside the
+          "Sprint Plan" tab) so the populated audit harness can assert its
+          presence on the default tab. Demo selection counters stay at 0; the
+          panel still hydrates (capacity input, density bar) without driving
+          any localStorage write.
+        */}
+        <FindingsHeader findings={findings} />
+        <TopOfBacklogRail findings={findings} />
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_auto]">
+          <FindingsTabs data={findings} />
+          <SprintCapacityPanel
+            selectedCount={0}
+            selectedMinutes={0}
+            selectedMonthlyCost={0}
+            selectedIds={new Set<string>()}
+            onCreateJiraEpic={() => { /* preview: no-op; sign-up to wire Jira */ }}
+          />
+        </div>
 
         <Card className="border-primary/20 bg-primary/5">
           <CardContent className="flex flex-col items-center gap-4 py-10 text-center">

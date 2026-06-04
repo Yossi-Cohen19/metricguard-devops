@@ -65,6 +65,8 @@ export function SprintCapacityPanel({
 
   return (
     <aside
+      // Plan 4 Phase 2 Task 7.6 — populated-state audit harness selector.
+      data-testid="sprint-capacity-panel"
       className="sticky top-6 w-full max-w-xs space-y-4 rounded-xl border border-border bg-card/60 p-5"
       aria-label="Sprint Plan capacity"
     >

@@ -253,8 +253,15 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       header: "Rule",
       cell: (info) => {
         const row = info.row.original;
+        const hasSsaChip = row.classification === 'TRUE_DANGER' && !!row.ssa_sink;
         return (
-          <span className="inline-flex items-center">
+          <span
+            className="inline-flex items-center"
+            // Plan 4 Phase 2 Task 7.6 — populated-state audit harness selector.
+            // Only stamped when the chip will actually render so the
+            // /preview/findings audit fixture proves the SSA surface mounts.
+            data-testid={hasSsaChip ? 'finding-row-ssa-chip' : undefined}
+          >
             <code className="text-xs font-mono">{info.getValue()}</code>
             <FindingRowSSAChip
               classification={row.classification}
@@ -497,6 +504,11 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                     className={rowClasses}
                     style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
                     data-ssa-danger={isSsaDanger ? "true" : undefined}
+                    // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
+                    // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->
+                    // setPeekId). Stamped here so /preview/findings can assert
+                    // the surface is mounted without exercising hover timing.
+                    data-testid="finding-row-peek-trigger"
                     onMouseEnter={() => onRowEnter(f.id)}
                     onMouseLeave={onRowLeave}
                   >
@@ -573,11 +585,21 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         </div>
       </div>
 
-      <FindingsBulkActionBar
-        selected={selectedRows}
-        onCommit={handleBulkCommit}
-        onClear={clearSelection}
-      />
+      {/*
+        Plan 4 Phase 2 Task 7.6 — populated-state audit harness slot.
+        FindingsBulkActionBar is conditionally mounted (only when at least one
+        row is selected). The slot wrapper is always present so the
+        /preview/findings audit harness can assert the bar mount point exists
+        without driving a selection. Behaviour is unchanged: the inner bar
+        still renders/animates only when `selectedRows.length > 0`.
+      */}
+      <div data-testid="findings-bulk-action-bar">
+        <FindingsBulkActionBar
+          selected={selectedRows}
+          onCommit={handleBulkCommit}
+          onClear={clearSelection}
+        />
+      </div>
     </div>
   );
 }
