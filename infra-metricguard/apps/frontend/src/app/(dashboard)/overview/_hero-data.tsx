@@ -1,9 +1,34 @@
 import { Hero, type HeroFinding } from "@/components/hero/hero";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { createAnonymizer, type Anonymizer } from "@/lib/demo-mode/anonymize";
-import { fetchFindingsList, type FindingSummary } from "@/lib/api";
+import {
+  fetchFindingsList,
+  fetchOverview,
+  fetchTimeline,
+  type FindingSummary,
+} from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
+
+// Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
+// date-fns is not in our bundle, so we ship a tiny pure helper that matches
+// the assertions in the data-piping test ('2h ago' / '5m ago' / 'just now' /
+// 'never'). Deterministic via the optional `now` injection.
+function formatRelative(then: Date, now: Date): string {
+  const diffMs = now.getTime() - then.getTime();
+  if (!Number.isFinite(diffMs) || diffMs < 0) return "just now";
+  const min = Math.floor(diffMs / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  if (day < 30) return `${day}d ago`;
+  const mo = Math.floor(day / 30);
+  if (mo < 12) return `${mo}mo ago`;
+  const yr = Math.floor(mo / 12);
+  return `${yr}y ago`;
+}
 
 // FindingSummary on the real API surface (src/lib/api.ts) omits a few
 // hero-only enrichment fields (line_number, monthly_cost, code_snippet,
@@ -58,7 +83,16 @@ function anonymizeHero(f: HeroFinding, anon: Anonymizer): HeroFinding {
   };
 }
 
-export async function HeroData() {
+export interface HeroDataProps {
+  /**
+   * Inject "now" for deterministic relative-time assertions in tests.
+   * Production code never passes this; the real Server Component reads the
+   * server clock at request time.
+   */
+  now?: Date;
+}
+
+export async function HeroData({ now }: HeroDataProps = {}) {
   // Awaited inside <Suspense> in overview/page.tsx; any throw escaping this
   // function lands in (dashboard)/error.tsx and replaces the entire
   // overview route with "Page failed to load". Degrade to <Hero
@@ -67,9 +101,39 @@ export async function HeroData() {
   try {
     const licenseKey = await getOrgLicenseKey();
     if (!licenseKey) return <Hero variant="no-scans" />;
-    const findings = (await fetchFindingsList(licenseKey, { status: "open" })) as HeroSourceFinding[];
-    if (!findings || findings.length === 0)
-      return <Hero variant="all-clean" savedThisQuarter={0} lastScanRelative="never" />;
+
+    // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) + Task 6.4 (GAP 15) — fetch in
+    // parallel so the no-scans + all-clean branches both have real
+    // resolved_savings + last-scan timestamps to render. Failures degrade to
+    // the no-scans hero instead of throwing.
+    const [findingsRaw, overview, timeline] = await Promise.all([
+      fetchFindingsList(licenseKey, { status: "open" }) as Promise<HeroSourceFinding[]>,
+      fetchOverview(licenseKey).catch(() => null),
+      fetchTimeline(licenseKey, 30).catch(() => [] as { date: string }[]),
+    ]);
+    const findings = findingsRaw ?? [];
+
+    // No scans yet — render the no-scans hero through the full shell
+    // (Plan 4 Phase 3 Inc 6 Task 6.2 / GAP 11). Replaces the legacy
+    // <EmptyState variant="no-scans"/> early return in overview/page.tsx.
+    if (overview && overview.total_scans === 0) {
+      return <Hero variant="no-scans" />;
+    }
+
+    if (findings.length === 0) {
+      const savedThisQuarter = overview?.resolved_savings ?? 0;
+      const latestTs = timeline.length > 0 ? timeline[timeline.length - 1].date : null;
+      const lastScanRelative = latestTs
+        ? formatRelative(new Date(latestTs), now ?? new Date())
+        : "never";
+      return (
+        <Hero
+          variant="all-clean"
+          savedThisQuarter={savedThisQuarter}
+          lastScanRelative={lastScanRelative}
+        />
+      );
+    }
 
     const demoMode = await readDemoModeCookie();
     const anon = demoMode ? createAnonymizer() : null;

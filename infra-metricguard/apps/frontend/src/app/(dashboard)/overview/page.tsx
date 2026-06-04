@@ -86,19 +86,28 @@ export default async function OverviewPage() {
 
   const data = await loadOverviewData(licenseKey);
 
-  if (!data || data.overview.total_scans === 0) {
-    return (
-      <div className="space-y-6">
-        {headerBlock}
-        <EmptyState variant="no-scans" previewHref="/preview" />
-      </div>
-    );
-  }
+  // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) — no-scans state now flows through
+  // the full hero+strips shell. <HeroData/> detects total_scans === 0 and
+  // renders <Hero variant="no-scans"/> at the same 400px geometry, so the
+  // layout doesn't shift when the first scan lands. The Risk + KPI strips
+  // render with zeroed values from the empty overview snapshot below when
+  // the API fails or returns no data.
+  const overview: FinOpsOverview = data?.overview ?? {
+    total_estimated_cost: 0,
+    potential_savings: 0,
+    resolved_savings: 0,
+    open_findings_count: 0,
+    resolved_findings_count: 0,
+    suppressed_count: 0,
+    total_scans: 0,
+    team_count: 0,
+    policy_pass_rate: 1,
+    baseline_coverage: 0,
+  };
 
-  const overview: FinOpsOverview = data.overview;
-  const timeline: TimelinePoint[] = data.timeline;
-  const repos: RepositoryCost[] = data.repos;
-  const findings: FindingSummary[] = data.findings;
+  const timeline: TimelinePoint[] = data?.timeline ?? [];
+  const repos: RepositoryCost[] = data?.repos ?? [];
+  const findings: FindingSummary[] = data?.findings ?? [];
 
   const severityCounts = findings.reduce(
     (acc, f) => {
