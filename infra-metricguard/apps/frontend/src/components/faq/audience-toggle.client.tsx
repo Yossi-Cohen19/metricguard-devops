@@ -5,7 +5,7 @@ import { motion } from 'motion/react';
 import { useRouter, usePathname } from 'next/navigation';
 import { AUDIENCES, STORAGE_KEY, type Audience } from '@/lib/faq/audience';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
-import { SPRING } from '@/lib/motion';
+import { DURATION, EASE, SPRING } from '@/lib/motion';
 
 const URL_SHORT: Record<Audience, string> = {
   developer: 'dev',
@@ -90,6 +90,16 @@ export function AudienceToggle({ current }: { current: Audience }) {
             );
           })}
         </div>
+        {!sticky && (
+          <motion.div
+            data-testid="faq-toggle-underline"
+            initial={{ scaleX: 0 }}
+            animate={{ scaleX: 1 }}
+            transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+            className="mx-auto mt-2 h-[3px] w-24 origin-center rounded-full bg-[var(--mg-danger,theme(colors.red.600))]"
+            aria-hidden="true"
+          />
+        )}
       </div>
     </>
   );

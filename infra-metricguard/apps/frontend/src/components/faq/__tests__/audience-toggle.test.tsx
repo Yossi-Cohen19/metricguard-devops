@@ -81,3 +81,16 @@ describe('<AudienceToggle>', () => {
     expect(emitSpy).not.toHaveBeenCalled();
   });
 });
+
+describe('Toggle red underline accent — Spec §6.3', () => {
+  beforeEach(() => { installLocalStoragePolyfill(); routerReplace.mockReset(); });
+  it('renders a 3px red underline below the toggle in non-sticky mode', () => {
+    const { container } = render(<AudienceToggle current="developer" />);
+    const underline = container.querySelector('[data-testid="faq-toggle-underline"]');
+    expect(underline).not.toBeNull();
+    const cls = underline!.className;
+    expect(cls).toMatch(/h-\[3px\]/);
+    expect(cls).toMatch(/bg-\[var\(--mg-danger/);
+    expect(underline!.getAttribute('aria-hidden')).toBe('true');
+  });
+});
