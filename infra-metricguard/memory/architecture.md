@@ -77,8 +77,7 @@ infra-metricguard/
 │   ├── local/                  # kind-config, docker-compose, argocd-install, eso-install, connect-registry
 │   └── build-community.sh      # Community edition cross-compile script
 ├── Makefile                    # local-up, api-build, frontend-build, tofu-*, status, clean-cluster
-├── OPERATIONS_MANUAL.md        # Full production runbook (10 sections)
-└── SAAS_BUILD_TRACKER.md       # Sprint board + decision log
+└── OPERATIONS_MANUAL.md        # Full production runbook (10 sections)
 ```
 
 ## Data Flow
