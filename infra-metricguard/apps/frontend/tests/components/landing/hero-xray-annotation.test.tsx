@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
-import { XRAY_SAMPLES } from '@/lib/marketing/xray-samples';
+import { XRAY_SAMPLES, getXraySample } from '@/lib/marketing/xray-samples';
 
 describe('HeroXrayAnnotation', () => {
   it('renders the 3 taint hops with role labels', () => {
@@ -27,5 +28,15 @@ describe('HeroXrayAnnotation', () => {
     expect(screen.queryByText(/X-User-ID is unbounded/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /why/i }));
     expect(screen.getByText(/X-User-ID is unbounded/)).toBeInTheDocument();
+  });
+
+  it('renders a linear SSA pill "[SSA] source → param → sink" (Gap 9)', () => {
+    const sample = getXraySample('go');
+    render(<HeroXrayAnnotation sample={sample} />);
+    const pill = screen.getByTestId('xray-ssa-pill');
+    expect(pill).toHaveTextContent(/\[SSA\]/);
+    expect(pill).toHaveTextContent(/X-User-ID/);
+    expect(pill).toHaveTextContent(/→/);
+    expect(pill).toHaveTextContent(/Histogram/);
   });
 });

@@ -58,6 +58,18 @@ export function HeroXrayAnnotation({ sample }: { sample: XraySample }) {
       {whyOpen && (
         <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">{sample.whyRisky}</p>
       )}
+
+      <div
+        data-testid="xray-ssa-pill"
+        className="mt-2 inline-flex max-w-full items-center gap-2 overflow-hidden rounded-full border border-border/60 bg-card/60 px-3 py-1 font-mono text-[10px] text-muted-foreground"
+      >
+        <span className="text-[var(--mg-info)]">[SSA]</span>
+        <span className="truncate">{sample.taintHops[0].symbol}</span>
+        <span aria-hidden>→</span>
+        <span className="truncate">{sample.taintHops[1].symbol}</span>
+        <span aria-hidden>→</span>
+        <span className="truncate text-[var(--mg-danger)]">{sample.taintHops[2].symbol}</span>
+      </div>
     </motion.aside>
   );
 }
