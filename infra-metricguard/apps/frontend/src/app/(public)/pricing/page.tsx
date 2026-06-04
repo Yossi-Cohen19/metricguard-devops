@@ -17,14 +17,25 @@ export const metadata: Metadata = buildMarketingMetadata('pricing');
 
 export default function PricingPage() {
   return (
-    <main className="mx-auto max-w-6xl px-6 py-16 md:py-24">
+    <main className="mx-auto max-w-6xl px-6 pt-16 pb-16 md:pt-24 md:pb-24">
       <PricingJsonLd />
 
-      <header className="mb-12 md:mb-16">
+      <header className="mb-20 md:mb-32">
+        {/* Task 2.6 — Spec §5.1 row 1 + §5.2 editorial eyebrow.
+            --mg-danger kicker + uppercase tagline above the H1. */}
+        <div className="mb-6 flex items-center gap-3">
+          <span
+            aria-hidden
+            className="inline-block h-[2px] w-12 bg-[color:var(--mg-danger)]"
+          />
+          <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+            Pay for the scan. Save the incident.
+          </p>
+        </div>
         <h1 className="font-extrabold leading-[1.05] tracking-tighter text-[clamp(48px,6vw,84px)]">
           Pricing
         </h1>
-        <p className="mt-4 text-[clamp(20px,2vw,24px)] text-muted-foreground">
+        <p className="mt-6 text-[clamp(20px,2vw,24px)] text-muted-foreground">
           $50 catches what $47,000 misses.
         </p>
         {/* Plan 4 Phase 3 C-3: the canonical BillingToggle lives inside

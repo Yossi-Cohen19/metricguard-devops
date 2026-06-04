@@ -1,36 +1,36 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { cn } from '@/lib/utils';
+import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 
-export function FeatureMatrixSticky({ children }: { children: ReactNode }) {
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  const [pinned, setPinned] = useState(false);
+export interface FeatureMatrixStickyProps {
+  children: ReactNode;
+}
 
-  useEffect(() => {
-    const node = sentinelRef.current;
-    if (!node || typeof IntersectionObserver === 'undefined') return;
-    const obs = new IntersectionObserver(
-      ([entry]) => setPinned(!entry.isIntersecting),
-      { rootMargin: '-1px 0px 0px 0px', threshold: [0, 1] },
-    );
-    obs.observe(node);
-    return () => obs.disconnect();
-  }, []);
+// Task 2.9 — Spec §5.4 sticky header. Replaces an IntersectionObserver-based
+// approach (untestable in jsdom + not visibly firing) with a pure CSS sticky
+// applied to the inner <thead>. top-16 clears the 4rem global nav (same
+// pattern as shadcn DataTable headers).
+const STICKY_CLS = 'sticky top-16 z-20 bg-[var(--mg-bg)] backdrop-blur';
 
+function injectStickyClass(node: ReactNode): ReactNode {
+  if (!isValidElement(node)) return node;
+  const el = node as ReactElement<{ className?: string; children?: ReactNode }>;
+  if (el.type === 'thead') {
+    const existing = el.props.className ?? '';
+    return cloneElement(el, { className: `${existing} ${STICKY_CLS}`.trim() });
+  }
+  if (el.props?.children) {
+    return cloneElement(el, {
+      children: Children.map(el.props.children, injectStickyClass),
+    } as Partial<typeof el.props>);
+  }
+  return el;
+}
+
+export function FeatureMatrixSticky({ children }: FeatureMatrixStickyProps) {
   return (
-    <div className="relative">
-      <div ref={sentinelRef} aria-hidden className="absolute -top-px h-px w-px" />
-      <div
-        data-pinned={pinned}
-        className={cn(
-          'sticky top-0 z-20 transition-shadow',
-          pinned && 'shadow-[0_1px_0_0_var(--border)]',
-        )}
-      >
-        {/* The first child is expected to be the matrix; the sticky shadow only fires when scrolled. */}
-      </div>
-      {children}
+    <div className="feature-matrix-sticky-wrapper">
+      {Children.map(children, injectStickyClass)}
     </div>
   );
 }

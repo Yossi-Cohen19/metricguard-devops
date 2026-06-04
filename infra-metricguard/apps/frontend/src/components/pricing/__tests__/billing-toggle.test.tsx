@@ -57,3 +57,25 @@ describe('<BillingToggle /> (legacy uncontrolled API)', () => {
     expect(annual).toHaveAttribute('aria-pressed', 'true');
   });
 });
+
+// Task 2.5 — Spec §5.2 last line: when no Annual SKU exists, hide the
+// entire Period segmented control (kill the visible single-button Monthly stub).
+describe('<BillingToggle /> — annual SKU contingency (Spec §5.2 last line)', () => {
+  it('hides the Period segmented control entirely when annualSkuAvailable=false', () => {
+    render(<BillingToggle annualSkuAvailable={false} />);
+    expect(screen.queryByRole('group', { name: /billing period/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^monthly$/i })).toBeNull();
+  });
+
+  it('still shows Currency group (USD/EUR/GBP) when annualSkuAvailable=false', () => {
+    render(<BillingToggle annualSkuAvailable={false} />);
+    expect(screen.getByRole('group', { name: /currency/i })).toBeInTheDocument();
+  });
+
+  it('shows the full Monthly/Annual toggle when annualSkuAvailable=true', () => {
+    render(<BillingToggle annualSkuAvailable={true} />);
+    expect(screen.getByRole('group', { name: /billing period/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^monthly$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^annual$/i })).toBeInTheDocument();
+  });
+});
