@@ -1,14 +1,26 @@
 // Public preview of the Teams (CODEOWNERS Leaderboard) page.
-// Same sample data as the dashboard had pre-launch — frozen, no API calls.
+//
+// Plan 4 Phase 3 Task 8.10 — this page now renders the EXACT populated
+// branch of the authenticated /teams surface so screenshot audits + the
+// teams-preview-parity Playwright spec can lock all five Spec 5 surfaces
+// (TeamsKpiStrip + PodiumHero + TeamsTable + drawer trigger + WallOfFame)
+// against a deterministic demo fixture. No API calls; the public preview
+// must work without a Clerk session or license key.
+//
+// The drawer's per-team findings list fetch is fed an empty licenseKey
+// inside TeamsShell — the fetch resolves to [] and the drawer renders the
+// empty-findings copy, which is the right preview affordance (Canva share
+// targets the aggregate, not individual findings).
 import Link from "next/link";
-import { ArrowRight, Users, Trophy, AlertTriangle, DollarSign, GitBranch, CheckCircle2, Shield } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { KPI } from "@/components/ui/kpi";
-import { Badge } from "@/components/ui/badge";
+import { ArrowRight, Users, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { TeamLeaderboardChart } from "@/components/dashboard/team-leaderboard-chart";
-import { PodiumHero } from "@/components/dashboard/teams/podium-hero.client";
-import { demoTeams } from "@/lib/teams/demo-fixture";
+import { PageHeader } from "@/components/dashboard/page-header";
+import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
+import { PageHeaderKebab } from "@/components/dashboard/teams/page-header-kebab.client";
+import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
+import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
+import { WallOfFame } from "@/components/dashboard/teams/wall-of-fame";
+import { demoTeams, demoPreviousTeams, demoResolved } from "@/lib/teams/demo-fixture";
 
 export const metadata = {
   title: "MetricGuard — Teams Leaderboard Preview",
@@ -16,15 +28,12 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-// Plan 4 Phase 2 Task 8.8 — shared sample data lives in
-// src/lib/teams/demo-fixture.ts so the Playwright sweep-video spec hits
-// the same deterministic podium ordering as this page.
-const teams = demoTeams;
-
 export default function PreviewTeamsPage() {
-  const totalWaste = teams.reduce((s, t) => s + t.estimated_cost, 0);
-  const totalFindings = teams.reduce((s, t) => s + t.total_findings, 0);
-  const cleanTeams = teams.filter(t => t.estimated_cost === 0).length;
+  const teams = demoTeams;
+  const previousTeams = demoPreviousTeams;
+  const resolved = demoResolved;
+  const totalCost = teams.reduce((s, t) => s + t.estimated_cost, 0);
+  const prevTotalCost = previousTeams.reduce((s, t) => s + t.estimated_cost, 0);
 
   return (
     <div className="min-h-screen bg-background">
@@ -46,106 +55,32 @@ export default function PreviewTeamsPage() {
       </div>
 
       <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-            <Users aria-hidden="true" className="h-6 w-6" />
-            CODEOWNERS Leaderboard · Preview
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            FinOps debt by team, ranked by estimated monthly waste.
-          </p>
-        </div>
+        <PageHeader
+          eyebrow="FINOPS · TEAMS"
+          title="CODEOWNERS Leaderboard"
+          icon={Users}
+          subtitle={<>FinOps debt by team, ranked by estimated monthly waste. Period: <span className="font-mono">quarter</span>.</>}
+          actions={
+            <>
+              <PeriodSelector />
+              <PageHeaderKebab
+                period="quarter"
+                aggregateContext={{ totalCost, teamsCount: teams.length, weekOverWeekDelta: totalCost - prevTotalCost }}
+              />
+            </>
+          }
+        />
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPI title="Total Team Debt" value={`$${totalWaste.toLocaleString()}/mo`} icon={DollarSign} variant="danger" />
-          <KPI title="Teams Tracked" value={teams.length} icon={Users} />
-          <KPI title="Open Findings" value={totalFindings} icon={AlertTriangle} variant="warning" />
-          <KPI title="Clean Teams" value={cleanTeams} icon={CheckCircle2} variant="success" />
-        </div>
+        <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
 
-        {/* Plan 4 Phase 2 Task 8.8 — cinematic podium hero (gold/silver/bronze
-            for the top 3 teams by monthly waste). The rank-1 card paints a
-            mg-danger underline sweep once on mount; the Playwright video
-            artifact spec at tests/e2e/teams-podium-sweep.spec.ts records
-            that sweep so reviewers can see the motion without spinning up
-            the dev server. */}
-        <PodiumHero teams={teams} />
+        {/* TeamsShell mounts PodiumHero (with rank-1/2/3 testids the parity
+            spec asserts) + TeamsTable (role=table) + TeamDetailDrawer. The
+            empty licenseKey is intentional — the drawer's findings fetch
+            falls back to [] on auth failure so the demo surface remains
+            interactive without needing a real session. */}
+        <TeamsShell teams={teams} previousTeams={previousTeams} licenseKey="" />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base flex items-center gap-2">
-              <Trophy aria-hidden="true" className="h-4 w-4 text-severity-medium" />
-              Waste by Team
-            </CardTitle>
-            <CardDescription>Horizontal bars ranked by estimated monthly cost impact</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <TeamLeaderboardChart teams={teams} />
-          </CardContent>
-        </Card>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {teams.map((team, i) => (
-            <Card key={team.name} className={team.estimated_cost === 0 ? "border-severity-resolved/30" : ""}>
-              <CardHeader className="pb-3">
-                <div className="flex items-center justify-between">
-                  <CardTitle className="text-base font-semibold">{team.display_name}</CardTitle>
-                  {team.estimated_cost === 0 ? (
-                    <Badge variant="success" className="gap-1">
-                      <CheckCircle2 aria-hidden="true" className="h-3 w-3" /> Clean
-                    </Badge>
-                  ) : i === 0 ? (
-                    <Badge variant="destructive" className="gap-1">
-                      <AlertTriangle aria-hidden="true" className="h-3 w-3" /> #1 Debt
-                    </Badge>
-                  ) : null}
-                </div>
-                <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-3 gap-3 text-center">
-                  <div>
-                    <p className="text-lg font-bold tabular-nums text-severity-critical">
-                      ${team.estimated_cost.toLocaleString()}
-                    </p>
-                    <p className="text-[10px] text-muted-foreground">Monthly Waste</p>
-                  </div>
-                  <div>
-                    <p className="text-lg font-bold tabular-nums">{team.total_findings}</p>
-                    <p className="text-[10px] text-muted-foreground">Findings</p>
-                  </div>
-                  <div>
-                    <p className="text-lg font-bold tabular-nums text-severity-critical">{team.critical_count}</p>
-                    <p className="text-[10px] text-muted-foreground">Critical</p>
-                  </div>
-                </div>
-                {team.top_repository && (
-                  <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <GitBranch aria-hidden="true" className="h-3 w-3" />
-                    Top repo:{" "}
-                    <span className="font-mono text-foreground">{team.top_repository}</span>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-
-        <Card className="border-primary/20 bg-primary/5">
-          <CardContent className="flex flex-col items-center gap-4 py-10 text-center">
-            <h2 className="text-2xl font-bold tracking-tight">See your own team leaderboard</h2>
-            <p className="max-w-xl text-sm text-muted-foreground">
-              Add a <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code> file
-              to your repo and run a scan — teams populate automatically from the file.
-            </p>
-            <Button asChild size="lg" className="gap-2">
-              <Link href="/sign-up">
-                Get started
-                <ArrowRight aria-hidden="true" className="h-4 w-4" />
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
+        <WallOfFame teams={resolved} />
       </div>
     </div>
   );

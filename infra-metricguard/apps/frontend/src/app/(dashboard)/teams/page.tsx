@@ -1,5 +1,16 @@
 export const dynamic = "force-dynamic";
 
+/*
+ * SPEC 5.1 DECISION (GAP 10, Plan 4): The "demoted Ranks 4-10 Recharts
+ * horizontal bar" option was intentionally collapsed into <TeamsTable>.
+ * The dense table already conveys relative size via the $/mo column with
+ * tabular-nums, and adding a Recharts island would breach the 130KB route
+ * JS budget once recharts is bundled (Spec 1 perf token). If a
+ * compressed visual at-a-glance is needed for ranks 4-10, prefer adding
+ * an inline SVG <PodiumSparkline>-style mini-bar inside TeamsTable's $/mo
+ * cell rather than re-introducing recharts.
+ */
+
 import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, fetchByOwnerAt, fetchByOwnerResolved, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
@@ -7,6 +18,7 @@ import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
 import { PageHeader } from "@/components/dashboard/page-header";
+import { PageHeaderKebab } from "@/components/dashboard/teams/page-header-kebab.client";
 import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
 import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
@@ -37,10 +49,34 @@ async function loadResolved(licenseKey: string): Promise<ResolvedTeam[]> {
   }
 }
 
-function TeamsHeader({ period }: { period: string }) {
+interface TeamsHeaderProps {
+  period: string;
+  /**
+   * Plan 4 Phase 3 Task 8.4 — aggregate KPI context for the page-level
+   * Share quarterly snapshot kebab. Only the populated branch passes it;
+   * empty/no-license branches omit the kebab so there is no aggregate to
+   * share yet.
+   */
+  shareContext?: {
+    period: Period;
+    aggregateContext: { totalCost: number; teamsCount: number; weekOverWeekDelta: number };
+  };
+}
+
+function TeamsHeader({ period, shareContext }: TeamsHeaderProps) {
   // Plan 4 Phase 2 Task 8.1 — adopt shared Bold-Editorial <PageHeader />.
   // Preserves dynamic period text + PeriodSelector actions; visual ramp
   // upgrades to 3xl/md:4xl + mono eyebrow per GAP 2.
+  // Plan 4 Phase 3 Task 8.4 — when a populated branch passes shareContext,
+  // append PageHeaderKebab to the actions slot for Canva share / link copy.
+  const actions = shareContext ? (
+    <>
+      <PeriodSelector />
+      <PageHeaderKebab period={shareContext.period} aggregateContext={shareContext.aggregateContext} />
+    </>
+  ) : (
+    <PeriodSelector />
+  );
   return (
     <PageHeader
       eyebrow="FINOPS · TEAMS"
@@ -51,7 +87,7 @@ function TeamsHeader({ period }: { period: string }) {
           FinOps debt by team, ranked by estimated monthly waste. Period: <span className="font-mono">{period}</span>.
         </>
       }
-      actions={<PeriodSelector />}
+      actions={actions}
     />
   );
 }
@@ -130,9 +166,24 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
 
     const resolved = await loadResolved(licenseKey);
 
+    // Plan 4 Phase 3 Task 8.4 — synthesize the page-level Share kebab
+    // aggregate. totalCost mirrors TeamsKpiStrip's "Total Team Debt" tile so
+    // the Canva quarterly-snapshot card always carries the same anchor
+    // number the user just read at the top of the page.
+    const totalCost = teams.reduce((s, t) => s + t.estimated_cost, 0);
+    const prevTotalCost = previousTeams ? previousTeams.reduce((s, t) => s + t.estimated_cost, 0) : totalCost;
+    const shareContext = {
+      period: period as Period,
+      aggregateContext: {
+        totalCost,
+        teamsCount: teams.length,
+        weekOverWeekDelta: totalCost - prevTotalCost,
+      },
+    };
+
     return (
       <div className="space-y-6">
-        <TeamsHeader period={period} />
+        <TeamsHeader period={period} shareContext={shareContext} />
         <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
         <TeamsShell
           teams={teams}

@@ -49,3 +49,46 @@ describe('<PolicyEmptyState />', () => {
     expect(written).toMatch(/max_cost_per_pr_usd:/);
   });
 });
+
+// Plan 4 Phase 3 Task 9.6 — split Copy button into mobile (sm:hidden in
+// CardHeader) and desktop (hidden sm:inline-flex, absolute-positioned over
+// the YAML <pre>). At 375 px the desktop button was occluding the first
+// YAML line; the split lets us preserve the cinematic absolute placement
+// on desktop while pushing the action above the YAML on mobile.
+describe('PolicyEmptyState mobile Copy-button placement', () => {
+  it('renders both mobile (sm:hidden) and desktop (hidden sm:inline-flex) Copy buttons', () => {
+    const { container } = render(<PolicyEmptyState />);
+    const headerCopy = container.querySelector('[data-testid="copy-policy-mobile"]');
+    const desktopCopy = container.querySelector('[data-testid="copy-policy-desktop"]');
+    expect(headerCopy).not.toBeNull();
+    expect(desktopCopy).not.toBeNull();
+    expect(headerCopy!.className).toContain('sm:hidden');
+    expect(desktopCopy!.className).toContain('hidden');
+    expect(desktopCopy!.className).toContain('sm:inline-flex');
+  });
+
+  it('the YAML wrapper has no bare-`absolute` button child (mobile would overlap)', () => {
+    const { container } = render(<PolicyEmptyState />);
+    const yaml = container.querySelector('[data-testid="policy-starter-yaml"]')!;
+    const wrapper = yaml.parentElement!;
+    const absoluteChildren = wrapper.querySelectorAll('[class*="absolute"]');
+    for (const el of Array.from(absoluteChildren)) {
+      // Allow `sm:absolute` (desktop only). Reject bare `absolute`.
+      const cls = el.className;
+      expect(cls).toMatch(/sm:absolute/);
+    }
+  });
+});
+
+// Plan 4 Phase 3 Task 9.5 — YamlTriColor wired in. The CSS-only tokenizer
+// adds three distinct color spans (comment / key / value) without
+// reaching for shiki. Bundle stays inside the +3 KB Spec §6.2 budget.
+describe('PolicyEmptyState YAML colorization (Task 9.5)', () => {
+  it('renders comment / key / value tokens inside policy-starter-yaml', () => {
+    const { container } = render(<PolicyEmptyState />);
+    const yaml = container.querySelector('[data-testid="policy-starter-yaml"]')!;
+    expect(yaml.querySelectorAll('[data-token="comment"]').length).toBeGreaterThan(0);
+    expect(yaml.querySelectorAll('[data-token="key"]').length).toBeGreaterThan(0);
+    expect(yaml.querySelectorAll('[data-token="value"]').length).toBeGreaterThan(0);
+  });
+});
