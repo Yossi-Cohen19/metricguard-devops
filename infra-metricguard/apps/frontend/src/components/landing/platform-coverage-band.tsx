@@ -104,6 +104,8 @@ export const PLATFORMS: readonly string[] = [
   "Cortex",
   "Mimir",
   "M3",
+  "Tempo",
+  "SigNoz",
   "OpenObserve",
   "Telegraf",
   "StatsD",
@@ -125,12 +127,19 @@ export const PLATFORMS: readonly string[] = [
   "Segment",
 ];
 
+// Codex round-5 R5-3: extended with the Wave-2.5 OTel-routed backends
+// so the Detection Coverage band tags them with the "Live API" badge.
+// The OTel router itself isn't a standalone platform tag — it dispatches
+// to one of the four backends below (Mimir / Tempo / SigNoz / Prom).
 export const LIVE_INTEGRATED = new Set<string>([
   "Datadog",
   "Prometheus",
   "AWS CloudWatch",
   "GCP Cloud Monitoring",
   "Azure Monitor",
+  "Mimir",
+  "Tempo",
+  "SigNoz",
 ]);
 
 export function PlatformCoverageBand() {
@@ -186,7 +195,10 @@ export function PlatformCoverageBand() {
         </div>
         <p className="mx-auto mt-6 max-w-2xl text-center text-xs text-muted-foreground/70">
           Live API on Enterprise: cardinality + pricing pulled from
-          Datadog · Prometheus · CloudWatch · GCP Monitoring · Azure Monitor. The remaining{" "}
+          Datadog · Prometheus · CloudWatch · GCP Monitoring · Azure Monitor (Wave-2),
+          plus Grafana Mimir · Grafana Tempo · SigNoz with an OpenTelemetry router
+          dispatching <code className="font-mono text-[10px]">platform=otel</code> findings
+          (Wave-2.5). The remaining{" "}
           {PLATFORMS.length - LIVE_INTEGRATED.size} ship as static SDK-call detection.
         </p>
       </div>

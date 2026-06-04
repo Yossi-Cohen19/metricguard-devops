@@ -177,6 +177,33 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       },
     ],
   },
+  {
+    // Codex round-5 R5-2: previously the --lcfl-* CLI flags appeared
+    // only as env-var notes deeper in the page. The docs search index
+    // is built from SCAN_FLAG_GROUPS, so the real CLI flags were
+    // unsearchable. Surface them here under a dedicated Wave-2 LCFL
+    // group alongside their per-vendor env-var equivalents.
+    id: "lcfl",
+    title: "Live Cardinality Feedback Loop (Enterprise)",
+    description:
+      "Override or tune the post-classification live-cardinality query against the customer's telemetry vendor.",
+    flags: [
+      {
+        flag: "--lcfl-window",
+        default: "7d",
+        enterpriseOnly: true,
+        help:
+          "Observation window for the LCFL pass. Grammar: ^\\d+[smhdwy]$. Equivalent env var: MG_LCFL_WINDOW.",
+      },
+      {
+        flag: "--lcfl-provider",
+        default: "auto",
+        enterpriseOnly: true,
+        help:
+          "Force a specific live provider when multiple are enabled. Accepts: auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | gcp | azure | otel | opentelemetry. 'otel' and 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. Equivalent env var: MG_LCFL_PROVIDER.",
+      },
+    ],
+  },
 ];
 
 export type EnvVarSpec = {
