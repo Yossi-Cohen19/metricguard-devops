@@ -10,13 +10,7 @@ import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
 import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
-
-function maskKey(raw: string | null): string {
-  if (!raw) return "mg_••••••••";
-  const m = raw.match(/^(mg_(?:ent|credits|free)_)(.{2,4})(.+)(.{4})$/);
-  if (!m) return raw.slice(0, 4) + "••••" + raw.slice(-4);
-  return `${m[1]}${m[2]}••••${m[4]}`;
-}
+import { maskKey } from "@/lib/settings/mask-key";
 
 function SettingsHeader() {
   return (
@@ -150,7 +144,7 @@ async function renderSettingsPage() {
             tier={tier}
           />
         </div>
-        <CIInstallSnippets maskedKey={maskKey(licenseKey)} rawKey={isAdmin ? licenseKey : null} />
+        <CIInstallSnippets maskedKey={maskKey(licenseKey, tier)} rawKey={isAdmin ? licenseKey : null} />
       </section>
 
       {/* Billing Section */}
