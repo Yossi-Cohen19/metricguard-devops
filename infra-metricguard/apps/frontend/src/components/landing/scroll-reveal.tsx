@@ -1,7 +1,24 @@
 "use client";
 
 import { motion, useInView, useReducedMotion } from "motion/react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+
+// Detect screenshot-harness snapshot mode set by the capture tool via
+// addInitScript: `document.documentElement.dataset.snapshot = 'true'`.
+// SSR-safe — server-side returns false; client re-checks on mount so the
+// first interactive render bypasses opacity-0 IntersectionObserver gating.
+function useSnapshotMode(): boolean {
+  const [snapshot, setSnapshot] = useState<boolean>(false);
+  useEffect(() => {
+    if (
+      typeof document !== "undefined" &&
+      document.documentElement.dataset.snapshot === "true"
+    ) {
+      setSnapshot(true);
+    }
+  }, []);
+  return snapshot;
+}
 
 export function ScrollReveal({
   children,
@@ -14,12 +31,13 @@ export function ScrollReveal({
 }) {
   const ref = useRef(null);
   const isInView = useInView(ref, { once: true, margin: "-80px" });
-  // rank=85: short-circuit to a plain div under prefers-reduced-motion
-  // so users with vestibular sensitivities don't get the 24px translate
-  // entrance animation. The wrapper still passes through className for
-  // layout parity.
+  // Short-circuit to a plain div under EITHER (a) prefers-reduced-motion
+  // — vestibular safety; rank=85 — OR (b) data-snapshot harness mode so
+  // static PNG captures show the full page without IntersectionObserver
+  // gating. The wrapper still passes through className for layout parity.
   const reducedMotion = useReducedMotion();
-  if (reducedMotion) {
+  const snapshot = useSnapshotMode();
+  if (reducedMotion || snapshot) {
     return <div className={className}>{children}</div>;
   }
 
