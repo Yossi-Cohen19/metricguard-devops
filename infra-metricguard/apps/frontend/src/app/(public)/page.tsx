@@ -121,6 +121,15 @@ export default function LandingPage() {
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
       <section className="relative overflow-hidden bg-[var(--mg-bg)]">
+        {/* Spec §4 Gap 8 — static at-risk money chip (no live re-roll: motion-budget safe, prefers-reduced-motion safe) */}
+        <div data-testid="hero-money-chip" className="pointer-events-none absolute right-4 top-4 z-10 md:right-8 md:top-8">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[var(--mg-danger)]/30 bg-card/80 px-3 py-1.5 font-mono text-[11px] backdrop-blur">
+            <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--mg-danger)]" />
+            <span className="text-muted-foreground uppercase tracking-wider">at risk</span>
+            <span className="tabular-nums text-foreground">$47,283</span>
+            <span aria-hidden className="text-[var(--mg-danger)]">↑</span>
+          </span>
+        </div>
         <div className="mx-auto grid max-w-7xl gap-10 px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-24 lg:grid-cols-12 lg:gap-8 lg:pt-28">
           {/* Left column — 5/12 */}
           <div className="flex flex-col justify-center lg:col-span-5">
