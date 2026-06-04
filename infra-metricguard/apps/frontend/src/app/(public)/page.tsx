@@ -286,6 +286,16 @@ export default function LandingPage() {
         </div>
       </section>
 
+      <section className="border-b border-border">
+        <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
+          <div className="mb-10 text-center">
+            <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
+            <p className="mt-3 text-muted-foreground">The same scanner — invoked from your terminal.</p>
+          </div>
+          <HeroTerminal className="shadow-2xl shadow-primary/5" />
+        </div>
+      </section>
+
       <section id="features" className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
@@ -325,16 +335,6 @@ export default function LandingPage() {
       <RoiSnapshotSection />
 
       <LcflTeaser />
-
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
-          <div className="mb-10 text-center">
-            <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
-            <p className="mt-3 text-muted-foreground">The same scanner — invoked from your terminal.</p>
-          </div>
-          <HeroTerminal className="shadow-2xl shadow-primary/5" />
-        </div>
-      </section>
 
       <PricingPreview />
 

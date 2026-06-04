@@ -117,4 +117,28 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(text.indexOf("Estimated MetricGuard ROI"))
       .toBeGreaterThan(text.indexOf("Enterprise-Grade Detection"));
   });
+
+  it('renders all Spec §4.1 sections in the canonical row order 1→11 (overall guard)', () => {
+    render(<Page />);
+    const text = document.body.textContent ?? '';
+    const order = [
+      'Find the line of code',                  // row 1 — Hero H1
+      'OSS repos',                               // row 2 — ProofStrip unique token (plan's 'precision' collides with JSON-LD <script> textContent)
+      '$47,000/month',                          // row 3 — ProblemSection
+      'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
+      'See it run',                              // row 5 — HeroTerminal mid-page
+      'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
+      'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
+      'Connect Datadog or Prometheus',           // row 8 — LCFL teaser
+      'Compare full pricing',                    // row 9 — PricingPreview
+      'Detection Coverage',                      // row 10 — PlatformCoverageBand
+      'Stop Paying for Metric Explosions',       // row 11 — FinalCtaBand
+    ];
+    let last = -1;
+    for (const phrase of order) {
+      const idx = text.indexOf(phrase);
+      expect(idx, `"${phrase}" must appear after the previous section`).toBeGreaterThan(last);
+      last = idx;
+    }
+  });
 });
