@@ -1,0 +1,64 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { LicenseKeyManager } from '@/components/dashboard/license-key-manager';
+
+// Plan 4 Phase 3 Inc 13 Task 13.4 (CRITICAL GAP-2) — pin the visible mask
+// format on LicenseKeyManager's main display. The previous prefix-mask
+// (mg_basi*****) leaked the literal "basi" body even for Enterprise orgs.
+// The new mask is sourced from src/lib/settings/mask-key.ts (maskKey()) and
+// renders as "<TierLabel> key · mg_••••<last4>" with U+2022 BULLETs and the
+// mg_ prefix preserved.
+
+describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
+  beforeEach(() => {
+    // Stub the fetch the client-side tier-check effect issues. We want the
+    // server-rendered tier prop to be used (no client override), so resolve
+    // with an empty body.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({}) })),
+    );
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('renders "Enterprise key · mg_••••3d4e" for an Enterprise org with a legacy mg_basic_ key (the Yossi bug)', () => {
+    render(
+      <LicenseKeyManager
+        isAdmin
+        orgId="org_x"
+        licenseKey="mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e"
+        tier="enterprise"
+      />,
+    );
+    // LicenseKeyManager renders the masked label in both the LicenseBadge
+    // pill block and the main raw-key display row — both must use the new
+    // format. getAllByText ensures we don't trip on multiple matches.
+    const matches = screen.getAllByText('Enterprise key · mg_••••3d4e');
+    expect(matches.length).toBeGreaterThan(0);
+    // Defensive: the literal "basi" body must NOT appear anywhere on screen.
+    const all = document.body.textContent ?? '';
+    expect(all).not.toMatch(/basi/i);
+    // Defensive: no ASCII asterisks anywhere in the masked-display block.
+    expect(all).not.toContain('mg_basi*');
+  });
+
+  it('uses U+2022 BULLETs, never ASCII asterisks, in the masked-display string', () => {
+    render(
+      <LicenseKeyManager
+        isAdmin
+        orgId="org_x"
+        licenseKey="mg_credits_AAAAAAAAAAAAAAAAAAAAAAAAwxyz"
+        tier="credits"
+      />,
+    );
+    const labels = screen.getAllByText(/Credits key · mg_/);
+    expect(labels.length).toBeGreaterThan(0);
+    for (const label of labels) {
+      expect(label.textContent).toContain('•');
+      expect(label.textContent).not.toContain('*');
+    }
+  });
+});

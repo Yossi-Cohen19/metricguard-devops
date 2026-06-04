@@ -85,6 +85,16 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
             Anonymize repo names, owner handles, file paths, label names, and round $-values for
             the entire dashboard AND every Canva export.
           </p>
+          {/* Plan 4 Phase 3 Inc 13 Task 13.7 — point users at the canonical
+              control surface in the header. The /settings switch below is
+              kept so admins can review what's anonymized; the top-right
+              toggle is the everyday on/off. */}
+          <p
+            data-testid="demo-mode-panel-header-toggle-hint"
+            className="mt-2 text-xs text-muted-foreground"
+          >
+            → Use the Demo toggle in the top-right header for one-click on/off.
+          </p>
         </div>
         <Switch
           checked={demoMode}

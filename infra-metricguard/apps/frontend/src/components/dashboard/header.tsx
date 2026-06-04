@@ -1,10 +1,27 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { usePathname } from "next/navigation";
 import { ChevronRight, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { HeroDemoModeToggle } from "@/components/hero/hero-demo-mode-toggle.client";
+
+// Plan 4 Phase 3 Inc 13 Task 13.7 — Clerk UserButton relocated from the
+// sidebar footer to the header right cluster (Yossi's V-or-E escalation
+// reply, Reading B). The DemoModePanel in /settings keeps its own switch
+// but adds a "→ Use the Demo toggle in the top-right" link so users
+// discover the canonical control. We deliberately do NOT create a separate
+// UserMenuDemoToggle component — the existing HeroDemoModeToggle (cookie
+// backed) is the single canonical control surface.
+const UserButton = dynamic(
+  () => import("@clerk/nextjs").then((mod) => mod.UserButton),
+  { ssr: false },
+);
+
+const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+const isClerkConfigured =
+  typeof clerkKey === "string" && clerkKey.startsWith("pk_") && clerkKey.length > 20;
 
 const breadcrumbMap: Record<string, string> = {
   "/overview": "Overview",
@@ -78,9 +95,15 @@ export function Header({ onMobileMenuOpen, initialDemoMode = false }: HeaderProp
           <kbd className="rounded border bg-background px-1.5 py-0.5 text-[10px] font-mono">⌘K</kbd>
         </button>
         {/* Task 6.14 — one-click anonymize toggle, hydrates with the cookie
-            value the (dashboard) layout fetched server-side. */}
+            value the (dashboard) layout fetched server-side. Inc 13 Task 13.7
+            keeps this toggle here (canonical control) and adds the Clerk
+            UserButton as its right-side neighbour so the avatar + Demo
+            toggle live in the same cluster (Yossi V-or-E Reading B). */}
         <HeroDemoModeToggle initialEnabled={initialDemoMode} />
         <ThemeToggle />
+        {isClerkConfigured && (
+          <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
+        )}
       </div>
     </header>
   );

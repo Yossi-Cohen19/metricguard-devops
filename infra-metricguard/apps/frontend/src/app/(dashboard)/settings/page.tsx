@@ -6,11 +6,12 @@ import { LicenseKeyManager } from "@/components/dashboard/license-key-manager";
 import { BillingSection } from "@/components/dashboard/billing-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
 import { SettingsHealthStrip } from "@/components/dashboard/settings-health-strip";
+import { StripeWebhookDrought } from "@/components/dashboard/stripe-webhook-drought.client";
 import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
 import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
-import { maskKey } from "@/lib/settings/mask-key";
+import { maskKeyToken } from "@/lib/settings/mask-key";
 
 function SettingsHeader() {
   return (
@@ -144,7 +145,11 @@ async function renderSettingsPage() {
             tier={tier}
           />
         </div>
-        <CIInstallSnippets maskedKey={maskKey(licenseKey, tier)} rawKey={isAdmin ? licenseKey : null} />
+        {/* Inc 13 Task 13.4 — CI snippets need the token-only mask
+            (`mg_••••5f3a`) so the shell `export METRICGUARD_LICENSE_KEY=…`
+            stays pasteable on display. The full `Enterprise key · mg_••••5f3a`
+            label belongs above in LicenseKeyManager / LicenseBadge. */}
+        <CIInstallSnippets maskedKey={maskKeyToken(licenseKey)} rawKey={isAdmin ? licenseKey : null} />
       </section>
 
       {/* Billing Section */}
@@ -157,6 +162,15 @@ async function renderSettingsPage() {
           expiresAt={expiresAt}
           paymentStatus={paymentStatus}
         />
+        {/* Plan 4 Phase 3 Inc 13 Task 13.8 — Stripe webhook drought
+            self-diagnosis: surfaces days-since-last-event, fires a
+            role="alert" + monitoring breadcrumb on > 7d silence, and
+            exposes an admin-only "Test webhook" button that hits the new
+            /api/proxy/admin/test-stripe-webhook route. The upstream Go
+            handler ships in a parallel SaaS LCFL session — until then,
+            the route degrades to a structured "stripe_unreachable" 502
+            and the panel surfaces an admin-friendly hint. */}
+        <StripeWebhookDrought isAdmin={isAdmin} lastWebhookAt={lastWebhookAt} />
       </section>
 
       {/* Integrations Section */}

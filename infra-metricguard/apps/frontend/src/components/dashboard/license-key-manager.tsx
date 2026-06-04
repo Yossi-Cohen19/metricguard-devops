@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-react";
 import { toast } from "sonner";
 import { LicenseBadge } from "@/components/dashboard/license-badge";
+import { maskKey } from "@/lib/settings/mask-key";
 
 interface Props {
   isAdmin: boolean;
@@ -171,7 +172,12 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
     );
   }
 
-  const maskedKey = licenseKey.slice(0, 7) + "*".repeat(licenseKey.length - 7);
+  // Plan 4 Phase 3 Inc 13 Task 13.4 (CRITICAL GAP-2) — fixes the "mg_basi*****"
+  // support-ticket bug. The previous prefix-mask leaked the literal `mg_basic`
+  // body even for orgs whose DB tier was already Enterprise. The new
+  // tier-decoupled maskKey() emits `Enterprise key · mg_••••5f3a`, sourcing
+  // the tier from licenses.tier (DB) and showing only the last-4 of the key.
+  const maskedKey = maskKey(licenseKey, effectiveTier ?? "free");
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(licenseKey);
