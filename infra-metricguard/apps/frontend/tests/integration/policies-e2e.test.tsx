@@ -45,7 +45,7 @@ describe('/policies end-to-end render (dev fixture path) — Phase 2 HIGH gaps',
   });
 
   it('renders all 4 Spec §6.2 HIGH surfaces in a single SSR pass', async () => {
-    const mod = await import('@/app/(dashboard)/policies/page');
+    const mod = await import('@/app/(dashboard)/policies/_render');
     expect(typeof mod.renderPoliciesPage).toBe('function');
     const ui = (await mod.renderPoliciesPage()) as React.ReactElement;
     const html = renderToString(ui);
@@ -72,7 +72,7 @@ describe('/policies end-to-end render (dev fixture path) — Phase 2 HIGH gaps',
   });
 
   it('all violation-bridge links target /findings with repository + finding_ids', async () => {
-    const mod = await import('@/app/(dashboard)/policies/page');
+    const mod = await import('@/app/(dashboard)/policies/_render');
     const ui = (await mod.renderPoliciesPage()) as React.ReactElement;
     const html = renderToString(ui);
 

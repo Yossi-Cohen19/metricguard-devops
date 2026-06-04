@@ -36,7 +36,7 @@ describe('renderPoliciesPage — dev-only fixture fallback (Plan 4 Phase 2 Task 
   });
 
   it('renders Evaluation History + fixture row + Active policy + bridge + drift ribbon when upstream is empty in dev', async () => {
-    const mod = await import('@/app/(dashboard)/policies/page');
+    const mod = await import('@/app/(dashboard)/policies/_render');
     expect(typeof mod.renderPoliciesPage).toBe('function');
     const ui = (await mod.renderPoliciesPage()) as React.ReactElement;
     const html = renderToString(ui);
