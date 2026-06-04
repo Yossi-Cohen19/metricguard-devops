@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, ExternalLink, Share2 } from "lucide-react";
+import { ArrowRight, ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
@@ -8,6 +8,7 @@ import { HeroMoneyTicker } from "./hero-money-ticker.client";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
 import { HeroBeam } from "./hero-beam.client";
+import { HeroCanvaShare } from "./hero-canva-share.client";
 
 export interface HeroFinding {
   id: string;
@@ -33,7 +34,7 @@ export function Hero(props: HeroProps) {
   if (props.variant === "all-clean")
     return <HeroAllClean savedThisQuarter={props.savedThisQuarter} lastScanRelative={props.lastScanRelative} />;
 
-  const { finding, totalFindings } = props;
+  const { finding, totalFindings, demoMode } = props;
   return (
     <article
       data-hero-variant="happy"
@@ -113,9 +114,11 @@ export function Hero(props: HeroProps) {
                 Open finding <ArrowRight className="ml-1.5 h-4 w-4" />
               </Link>
             </Button>
-            <Button variant="outline" size="icon" aria-label="Share to Canva (coming in Increment 6)" disabled>
-              <Share2 className="h-4 w-4" />
-            </Button>
+            {/* Plan 4 Phase 2 Task 6.13 (GAP 9) — Share-to-Canva button is
+                now live. Opens <CanvaShareDialog> with the currently rotated
+                finding; Demo Mode is forwarded so anonymized output is
+                preserved on the shareable surface. */}
+            <HeroCanvaShare finding={finding} totalFindings={totalFindings} demoMode={demoMode} />
           </div>
           <Link
             href="/findings"
