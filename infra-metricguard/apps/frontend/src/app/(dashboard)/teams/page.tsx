@@ -5,6 +5,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { PageHeader } from "@/components/dashboard/page-header";
 import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
 import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
@@ -37,19 +38,21 @@ function deriveResolved(teams: TeamSummary[]): ResolvedTeam[] {
 }
 
 function TeamsHeader({ period }: { period: string }) {
+  // Plan 4 Phase 2 Task 8.1 — adopt shared Bold-Editorial <PageHeader />.
+  // Preserves dynamic period text + PeriodSelector actions; visual ramp
+  // upgrades to 3xl/md:4xl + mono eyebrow per GAP 2.
   return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-          <Users aria-hidden="true" className="h-6 w-6" />
-          CODEOWNERS Leaderboard
-        </h1>
-        <p className="text-sm text-muted-foreground mt-1">
+    <PageHeader
+      eyebrow="FINOPS · TEAMS"
+      title="CODEOWNERS Leaderboard"
+      icon={Users}
+      subtitle={
+        <>
           FinOps debt by team, ranked by estimated monthly waste. Period: <span className="font-mono">{period}</span>.
-        </p>
-      </div>
-      <PeriodSelector />
-    </div>
+        </>
+      }
+      actions={<PeriodSelector />}
+    />
   );
 }
 

@@ -125,10 +125,17 @@ function NavItems({
 }) {
   return (
     <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
-      {navSections.map((section) => (
-        <div key={section.title}>
+      {navSections.map((section, idx) => (
+        // Plan 4 Phase 2 Task 8.1 (GAP 11) — divider + spacing between
+        // sections (not before the first one) to give the eyebrow real
+        // chrome instead of floating un-grouped labels.
+        <div key={section.title} className={cn(idx > 0 && "border-t border-border/30 pt-3 mt-3")}>
           {!collapsed && (
-            <p className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/60">
+            // Plan 4 Phase 2 Task 8.1 (GAP 11) — bump section eyebrow to
+            // Bold-Editorial type ramp: mono + wider tracking + slightly
+            // higher-contrast muted so the label reads at the same beat as
+            // the new PageHeader eyebrow.
+            <p className="px-3 mb-1 text-[0.7rem] font-mono uppercase tracking-[0.16em] text-muted-foreground/80">
               {section.title}
             </p>
           )}
