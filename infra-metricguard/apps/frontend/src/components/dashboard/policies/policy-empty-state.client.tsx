@@ -19,7 +19,8 @@
 import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Check, Copy, FileCode } from 'lucide-react';
+import { KPI } from '@/components/ui/kpi';
+import { Check, Copy, FileCode, ShieldCheck, Hash, CheckCircle2, XCircle } from 'lucide-react';
 
 const STARTER_POLICY = `# metricguard-policy.yml — starter
 # Gate CI on cardinality + cost rules.
@@ -48,45 +49,65 @@ export function PolicyEmptyState() {
   }
 
   return (
-    <Card className="border-dashed">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base">
-          <FileCode aria-hidden="true" className="h-4 w-4" />
-          Define your first policy
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Start with this 12-line policy. Drop it at the root of your repo, then run:
-        </p>
-        <pre className="rounded-md bg-muted p-3 font-mono text-xs">{INSTALL_CMD}</pre>
-        <div className="relative">
-          <Button
-            size="sm"
-            variant="outline"
-            className="absolute right-2 top-2 z-10"
-            onClick={copyPolicy}
-          >
-            {copied ? (
-              <>
-                <Check aria-hidden="true" className="mr-1 h-3 w-3" />
-                Copied
-              </>
-            ) : (
-              <>
-                <Copy aria-hidden="true" className="mr-1 h-3 w-3" />
-                Copy starter policy
-              </>
-            )}
-          </Button>
-          <pre
-            data-testid="policy-starter-yaml"
-            className="max-h-80 overflow-auto rounded-md border bg-card p-4 font-mono text-xs leading-relaxed"
-          >
-            {STARTER_POLICY}
-          </pre>
-        </div>
-      </CardContent>
-    </Card>
+    <div className="space-y-6">
+      {/*
+        Plan 4 Phase 3 C-7 / Task 9.4 — placeholder KPI quad.
+        Spec 2 §6.1 lists the KPI quad as Kept; the pre-fix empty state
+        suppressed it entirely so /policies looked ~40% lighter than the
+        other dashboard surfaces before the first scan landed. Zero values
+        + an "Awaiting first scan" subtitle make the page feel intentional,
+        not bare, without claiming data that doesn't exist.
+      */}
+      <div
+        data-testid="policy-empty-kpi-quad"
+        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      >
+        <KPI title="Pass Rate" value="0%" icon={ShieldCheck} subtext="Awaiting first scan" />
+        <KPI title="Total Evaluations" value={0} icon={Hash} subtext="Awaiting first scan" />
+        <KPI title="Passed" value={0} icon={CheckCircle2} subtext="Awaiting first scan" />
+        <KPI title="Failed" value={0} icon={XCircle} subtext="Awaiting first scan" />
+      </div>
+
+      <Card className="border-dashed">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2 text-base">
+            <FileCode aria-hidden="true" className="h-4 w-4" />
+            Define your first policy
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Start with this 12-line policy. Drop it at the root of your repo, then run:
+          </p>
+          <pre className="rounded-md bg-muted p-3 font-mono text-xs">{INSTALL_CMD}</pre>
+          <div className="relative">
+            <Button
+              size="sm"
+              variant="outline"
+              className="absolute right-2 top-2 z-10"
+              onClick={copyPolicy}
+            >
+              {copied ? (
+                <>
+                  <Check aria-hidden="true" className="mr-1 h-3 w-3" />
+                  Copied
+                </>
+              ) : (
+                <>
+                  <Copy aria-hidden="true" className="mr-1 h-3 w-3" />
+                  Copy starter policy
+                </>
+              )}
+            </Button>
+            <pre
+              data-testid="policy-starter-yaml"
+              className="max-h-80 overflow-auto rounded-md border bg-card p-4 font-mono text-xs leading-relaxed"
+            >
+              {STARTER_POLICY}
+            </pre>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
   );
 }
