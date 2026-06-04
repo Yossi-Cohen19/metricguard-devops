@@ -65,6 +65,16 @@ function pickActivePolicy(
 export function PoliciesHeader() {
   return (
     <div>
+      {/*
+        Plan 4 Phase 3 C-7 / Task 9.1 — Bold-Editorial eyebrow.
+        Matches the "POLICY AS CODE" / "FINOPS · TEAMS" eyebrow pattern used
+        on the other dashboard surfaces and the marketing landing. Renders
+        before the H1 so the page reads as deliberately composed rather than
+        utility-app generic.
+      */}
+      <p className="text-xs uppercase tracking-widest text-muted-foreground mb-2">
+        Policy as Code
+      </p>
       <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
         <ShieldCheck aria-hidden="true" className="h-6 w-6" />
         Policy Governance

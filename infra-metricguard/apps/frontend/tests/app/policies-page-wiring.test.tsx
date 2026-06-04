@@ -73,6 +73,7 @@ vi.mock('@/lib/demo-mode/actions', () => ({
 }));
 
 import PoliciesPage from '@/app/(dashboard)/policies/page';
+import { PoliciesHeader } from '@/app/(dashboard)/policies/_render';
 import { fetchPolicyResults, getOrgLicenseKey } from '@/lib/api';
 
 async function renderPage() {
@@ -117,5 +118,24 @@ describe('PoliciesPage (Inc 4 Task 4.8 wiring)', () => {
     // ViolationToFindingsBridge surfaces a "View N findings" link with the
     // finding_ids count from the fixture (2).
     expect(screen.getByRole('link', { name: /view 2 findings/i })).toBeInTheDocument();
+  });
+});
+
+// Plan 4 Phase 3 C-7 / Task 9.1 — Bold-Editorial "Policy as Code" eyebrow.
+//
+// Spec 2 §6.1 calls for a small uppercase eyebrow above the H1, the same
+// editorial detail used on the marketing surfaces and the Findings page.
+// Pre-fix the PoliciesHeader jumped straight to the Shield + H1 with no
+// preamble — the page felt utility-app, not Bold-Editorial.
+describe('PoliciesHeader Bold-Editorial eyebrow (Plan 4 Phase 3 C-7 / Task 9.1)', () => {
+  it('renders "Policy as Code" eyebrow above the H1', () => {
+    render(<PoliciesHeader />);
+    const eyebrow = screen.getByText('Policy as Code');
+    expect(eyebrow.tagName).toBe('P');
+    expect(eyebrow).toHaveClass('uppercase');
+    expect(eyebrow).toHaveClass('tracking-widest');
+    const h1 = screen.getByRole('heading', { level: 1, name: /policy governance/i });
+    // Eyebrow must precede H1 in document order.
+    expect(eyebrow.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
