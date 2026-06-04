@@ -21,6 +21,13 @@
     "running": false
   },
   {
+    "name": "Dashboard /policies first-load JS (Plan 4 Phase 2 Task 9.7)",
+    "path": ".next/static/chunks/app/[(]dashboard[)]/policies/**/*.js",
+    "limit": "130 KB",
+    "gzip": true,
+    "running": false
+  },
+  {
     "name": "Shared framework chunks",
     "path": ".next/static/chunks/framework-*.js",
     "limit": "45 KB",
