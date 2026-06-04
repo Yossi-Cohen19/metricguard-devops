@@ -53,4 +53,13 @@ describe('HeroXray', () => {
     expect(cta).toHaveAttribute('href', expect.stringContaining('/sign-up'));
     expect(cta).toHaveAttribute('href', expect.stringContaining('utm_source=hero_xray'));
   });
+
+  it('renders a static scanlines overlay on the code panel (Gap 10 — no motion budget cost)', () => {
+    const { container } = render(<HeroXray />);
+    const overlay = container.querySelector('[data-testid="hero-xray-scanlines"]');
+    expect(overlay).not.toBeNull();
+    expect((overlay as HTMLElement).getAttribute('aria-hidden')).toBe('true');
+    // Pure CSS, no animation classes
+    expect((overlay as HTMLElement).className).not.toMatch(/animate-/);
+  });
 });
