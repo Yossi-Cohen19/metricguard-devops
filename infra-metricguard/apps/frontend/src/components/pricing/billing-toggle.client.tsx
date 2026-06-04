@@ -4,27 +4,60 @@ import { useState } from 'react';
 import { cn } from '@/lib/utils';
 
 type Currency = 'usd';
-type Period = 'monthly' | 'annual';
+export type Billing = 'monthly' | 'annual';
 
 export interface BillingToggleProps {
-  /** True when STRIPE_PRICE_ENTERPRISE_ANNUAL is set in the API env. */
-  annualSkuAvailable: boolean;
-  onPeriodChange?: (period: Period) => void;
+  /**
+   * Controlled mode (Task 5.8): parent owns the billing period state and gets
+   * notified via `onChange`. When `value`/`onChange` are provided, both Monthly
+   * and Annual buttons always render (the Annual toggle is the whole point) and
+   * `annualSkuAvailable` is ignored.
+   */
+  value?: Billing;
+  onChange?: (next: Billing) => void;
+
+  /**
+   * Legacy uncontrolled mode (pre-Task-5.8 standalone page-level toggle).
+   * When `value`/`onChange` are not provided, the component owns its own
+   * `period` state and only renders the Annual button when
+   * `annualSkuAvailable` is true (gating it on `STRIPE_PRICE_ENTERPRISE_ANNUAL`).
+   */
+  annualSkuAvailable?: boolean;
+  onPeriodChange?: (period: Billing) => void;
 }
 
-export function BillingToggle({ annualSkuAvailable, onPeriodChange }: BillingToggleProps) {
+export function BillingToggle({
+  value,
+  onChange,
+  annualSkuAvailable = false,
+  onPeriodChange,
+}: BillingToggleProps) {
+  const controlled = value !== undefined && onChange !== undefined;
   const [currency] = useState<Currency>('usd');
-  const [period, setPeriod] = useState<Period>('monthly');
+  const [internalPeriod, setInternalPeriod] = useState<Billing>('monthly');
+  const period: Billing = controlled ? (value as Billing) : internalPeriod;
 
-  function selectPeriod(next: Period) {
-    setPeriod(next);
-    onPeriodChange?.(next);
+  function selectPeriod(next: Billing) {
+    if (controlled) {
+      onChange?.(next);
+    } else {
+      setInternalPeriod(next);
+      onPeriodChange?.(next);
+    }
   }
+
+  // In controlled mode both buttons always render. In legacy uncontrolled mode
+  // we honor the SKU gate.
+  const showAnnual = controlled ? true : annualSkuAvailable;
 
   return (
     <div className="inline-flex items-center gap-4">
       {/* Currency segmented control */}
-      <div role="group" aria-label="Currency" className="inline-flex overflow-hidden rounded-lg border border-border">
+      <div
+        role="group"
+        aria-label="Currency"
+        className="inline-flex overflow-hidden rounded-lg border border-border"
+      >
         <button
           type="button"
           aria-pressed={currency === 'usd'}
@@ -52,8 +85,12 @@ export function BillingToggle({ annualSkuAvailable, onPeriodChange }: BillingTog
         </button>
       </div>
 
-      {/* Period segmented control — Annual only rendered when SKU exists */}
-      <div role="group" aria-label="Billing period" className="inline-flex overflow-hidden rounded-lg border border-border">
+      {/* Period segmented control */}
+      <div
+        role="group"
+        aria-label="Billing period"
+        className="inline-flex items-center overflow-hidden rounded-lg border border-border"
+      >
         <button
           type="button"
           aria-pressed={period === 'monthly'}
@@ -65,7 +102,7 @@ export function BillingToggle({ annualSkuAvailable, onPeriodChange }: BillingTog
         >
           Monthly
         </button>
-        {annualSkuAvailable && (
+        {showAnnual && (
           <button
             type="button"
             aria-pressed={period === 'annual'}
@@ -79,6 +116,13 @@ export function BillingToggle({ annualSkuAvailable, onPeriodChange }: BillingTog
           </button>
         )}
       </div>
+
+      {/* Discount hint — only meaningful when the Annual option is reachable.
+          Rendered as a sibling so the Annual button's accessible name stays
+          exactly "Annual" (Task 5.8 contract). */}
+      {showAnnual && (
+        <span className="text-xs text-[color:var(--mg-ok)]">save 20%</span>
+      )}
     </div>
   );
 }

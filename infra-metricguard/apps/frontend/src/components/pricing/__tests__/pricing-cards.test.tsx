@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, within, fireEvent } from '@testing-library/react';
 import { PricingCards } from '../pricing-cards';
 
 describe('<PricingCards />', () => {
@@ -40,5 +40,39 @@ describe('<PricingCards />', () => {
     const enterprise = screen.getByTestId('pricing-card-enterprise');
     // glow-md is the locked class from Spec 1 brand kit (rationed: 1 per page)
     expect(enterprise.className).toMatch(/glow-md/);
+  });
+
+  // Task 5.8 — Annual toggle actually recomputes prices.
+  describe('Annual billing toggle (Task 5.8)', () => {
+    it('Enterprise price drops from $999/mo to $799/mo when Annual is selected', () => {
+      render(<PricingCards />);
+      const enterprisePrice = screen.getByTestId('tier-enterprise-price');
+      expect(enterprisePrice).toHaveTextContent('$999');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Annual$/ }));
+
+      expect(enterprisePrice).toHaveTextContent('$799');
+    });
+
+    it('Enterprise price returns to $999/mo when Monthly is reselected', () => {
+      render(<PricingCards />);
+      const enterprisePrice = screen.getByTestId('tier-enterprise-price');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Annual$/ }));
+      expect(enterprisePrice).toHaveTextContent('$799');
+
+      fireEvent.click(screen.getByRole('button', { name: /^Monthly$/ }));
+      expect(enterprisePrice).toHaveTextContent('$999');
+    });
+
+    it('PAYG per-scan price stays at $50 regardless of billing period', () => {
+      render(<PricingCards />);
+      const payg = screen.getByTestId('pricing-card-payg');
+      expect(within(payg).getByText('$50')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: /^Annual$/ }));
+
+      expect(within(payg).getByText('$50')).toBeInTheDocument();
+    });
   });
 });

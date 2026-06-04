@@ -26,6 +26,21 @@ export const CREDIT_BASE_PRICE = 50;
 /** Enterprise subscription, USD per month. */
 export const ENTERPRISE_MONTHLY_USD = 999;
 
+/**
+ * Annual-prepay discount applied to month-billed list prices when the user
+ * picks the "Annual" period in the BillingToggle (Task 5.8). 20% off matches
+ * the credit-bundle 20%-off tier and the marketing copy "save 20%".
+ *
+ * Display-only: actual annual checkout uses the `STRIPE_PRICE_ENTERPRISE_ANNUAL`
+ * SKU when it ships.
+ */
+export const ANNUAL_DISCOUNT = 0.2;
+
+/** Return the annual-billed equivalent monthly price (rounded to nearest USD). */
+export function annualMonthly(monthly: number): number {
+  return Math.round(monthly * (1 - ANNUAL_DISCOUNT));
+}
+
 export const CREDIT_BUNDLES: readonly CreditBundle[] = [
   { size: 1, price: 50, label: "1 credit", perScan: "$50.00", discount: null },
   { size: 5, price: 200, label: "5 credits", perScan: "$40.00", discount: "Save 20%" },
