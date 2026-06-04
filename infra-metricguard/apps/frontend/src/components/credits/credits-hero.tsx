@@ -1,5 +1,9 @@
+"use client";
+
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Card, CardContent } from '@/components/ui/card';
 import { estimateRunway, formatRunwayLabel } from '@/lib/credits/runway';
+import { DURATION, EASE } from '@/lib/motion';
 import { Wallet, AlertCircle } from 'lucide-react';
 
 export interface CreditsHeroProps {
@@ -13,6 +17,7 @@ export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps)
   const availablePct = (available / total) * 100;
   const reservedPct = 100 - availablePct;
   const runway = estimateRunway({ availableCredits: available, scans30d });
+  const reduce = useReducedMotion();
   return (
     <Card>
       <CardContent className="pt-6 pb-6 flex flex-col lg:flex-row gap-6 lg:items-end">
@@ -23,9 +28,30 @@ export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps)
           </div>
           <p
             data-testid="credits-hero-available"
-            className="text-6xl font-bold tracking-tight tabular-nums"
+            data-motion-keyed="true"
+            data-motion-key={String(available)}
+            className="text-6xl font-bold tracking-tight tabular-nums leading-none"
           >
-            {available.toLocaleString('en-US')}
+            {/*
+              Plan 4 Inc 10 Task 6 — Coupon redemption shared-layout slide.
+              AnimatePresence mode="popLayout" + motion.span keyed by the
+              available value drives an old→new tabular-nums slide on
+              successful coupon redemption (CreditsBalanceShell's
+              setAvailable(newBalance) re-renders this with the new value).
+              Reduced-motion users get an opacity-only crossfade.
+            */}
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.span
+                key={available}
+                initial={reduce ? false : { opacity: 0, y: 16 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reduce ? { opacity: 0 } : { opacity: 0, y: -16 }}
+                transition={{ duration: reduce ? 0.00001 : DURATION.base, ease: EASE.outQuart }}
+                className="inline-block tabular-nums"
+              >
+                {available.toLocaleString('en-US')}
+              </motion.span>
+            </AnimatePresence>
           </p>
           <p className="text-sm text-muted-foreground mt-1">credits available</p>
           {runway.sufficient ? (

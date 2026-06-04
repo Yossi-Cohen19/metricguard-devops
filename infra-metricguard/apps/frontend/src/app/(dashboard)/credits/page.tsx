@@ -100,10 +100,10 @@ export default async function CreditsPage() {
   // truth swap Inc 6 will land in one place.
   const demoMode = await isDemoMode();
   return (
-    <div className="max-w-5xl mx-auto py-8 px-4 space-y-8">
-      <header>
-        <h1 className="text-3xl font-bold tracking-tight">Credits</h1>
-        <p className="text-sm text-muted-foreground mt-1">
+    <div className="max-w-5xl mx-auto py-12 px-4 space-y-10">
+      <header className="space-y-2">
+        <h1 className="text-5xl font-bold tracking-tighter">Credits</h1>
+        <p className="text-base text-muted-foreground">
           Manage your MetricGuard scan wallet.
         </p>
       </header>

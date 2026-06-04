@@ -159,7 +159,7 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
   return (
     <section aria-labelledby="ledger-h">
       <div className="flex items-center justify-between mb-3">
-        <h2 id="ledger-h" className="text-xl font-semibold">Ledger</h2>
+        <h2 id="ledger-h" className="text-2xl font-bold tracking-tight">Ledger</h2>
         <div className="flex items-center gap-2">
           <label className="text-xs text-muted-foreground" htmlFor="ledger-type">Filter by type</label>
           <select
