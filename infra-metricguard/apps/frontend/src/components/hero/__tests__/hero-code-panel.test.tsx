@@ -1,0 +1,35 @@
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { HeroCodePanel } from '@/components/hero/hero-code-panel.client';
+
+describe('<HeroCodePanel /> (Task 6.6 — hero syntax highlight)', () => {
+  it('renders a Prism-highlighted Go code block', () => {
+    const { container } = render(
+      <HeroCodePanel
+        code="counter.WithLabelValues(req.TenantID).Inc()"
+        language="go"
+        dangerVar="req.TenantID"
+      />
+    );
+    // react-syntax-highlighter sets className containing 'language-go'
+    const code = container.querySelector('code.language-go, code[class*="language-go"]');
+    expect(code).not.toBeNull();
+    // At least one span with inline style color exists (proves tokenizer ran)
+    const colored = container.querySelectorAll('span[style*="color"]');
+    expect(colored.length).toBeGreaterThan(0);
+  });
+  it('highlights the danger-var with amber + red underline', () => {
+    render(
+      <HeroCodePanel
+        code="counter.WithLabelValues(req.TenantID).Inc()"
+        language="go"
+        dangerVar="req.TenantID"
+      />
+    );
+    const dangerSpan = screen.getByTestId('hero-danger-var');
+    expect(dangerSpan).toHaveTextContent('req.TenantID');
+    expect(dangerSpan.className).toMatch(/text-amber/);
+    expect(dangerSpan.className).toMatch(/underline/);
+  });
+});

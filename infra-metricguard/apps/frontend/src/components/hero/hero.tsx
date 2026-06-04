@@ -6,6 +6,7 @@ import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
 import { HeroXRay } from "./hero-x-ray.client";
 import { HeroMoneyTicker } from "./hero-money-ticker.client";
+import { HeroCodePanel } from "./hero-code-panel.client";
 
 export interface HeroFinding {
   id: string;
@@ -63,13 +64,17 @@ export function Hero(props: HeroProps) {
             <Badge variant="outline" className="text-[10px]">{finding.language}</Badge>
             <Badge variant="outline" className="text-[10px]">{finding.ruleId}</Badge>
           </div>
-          <pre
+          <div
             tabIndex={0}
             aria-label="Hero finding code snippet"
             className="flex-1 rounded-lg border border-neutral-800 bg-neutral-900 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 overflow-x-auto whitespace-pre focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
           >
-            {highlightDangerVar(finding.code, finding.dangerVar)}
-          </pre>
+            <HeroCodePanel
+              code={finding.code}
+              language={finding.language ?? "go"}
+              dangerVar={finding.dangerVar}
+            />
+          </div>
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full border border-amber-900/50 bg-amber-950/30 text-xs font-mono text-amber-200 self-start">
             <span className="text-amber-400">[SSA]</span>
             <span>{finding.ssaTrace}</span>
@@ -114,21 +119,3 @@ export function Hero(props: HeroProps) {
   );
 }
 
-// Splits the code at the dangerous variable so we can underline / colorize it.
-// react-syntax-highlighter wiring lands in Increment 5 alongside GSAP scanlines.
-function highlightDangerVar(code: string, dangerVar: string): React.ReactNode {
-  const parts = code.split(dangerVar);
-  return parts.flatMap((part, i) =>
-    i < parts.length - 1
-      ? [
-          part,
-          <span
-            key={`d-${i}`}
-            className="bg-gradient-to-r from-red-500/20 to-transparent text-amber-300 underline decoration-red-500 decoration-2 underline-offset-2"
-          >
-            {dangerVar}
-          </span>,
-        ]
-      : [part],
-  );
-}
