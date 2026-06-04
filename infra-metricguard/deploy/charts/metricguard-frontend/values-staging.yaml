@@ -35,6 +35,12 @@ clerkSecretName: metricguard-clerk-credentials
 
 apiUrl: http://metricguard-api-metricguard-api:8080
 
+# Plan 4 Phase 3 / Carry-over C-2 — enable /devtest/* routes in staging only.
+# Production stays default-deny (no devtestEnabled value → templates omit the
+# env var → src/app/devtest/_gate.ts returns 404). Required for the screenshot
+# harness's happy-variant captures against dashboard.metricguard.io.
+devtestEnabled: true
+
 pdb:
   enabled: true
   minAvailable: 1

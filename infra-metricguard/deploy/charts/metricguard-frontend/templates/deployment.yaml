@@ -64,6 +64,15 @@ spec:
                   name: {{ .Values.clerkSecretName }}
                   key: admin-user-id
                   optional: true
+            {{- if .Values.devtestEnabled }}
+            # Plan 4 Phase 3 / Carry-over C-2 — opt-in flag for /devtest/*
+            # routes (hero, overview) used by the screenshot harness to
+            # capture cinematic happy-variant surfaces against deployed
+            # code. Default-deny in prod (only set in staging values).
+            # See src/app/devtest/_gate.ts — strict equality on "1".
+            - name: MG_DEVTEST_ENABLED
+              value: "1"
+            {{- end }}
           startupProbe:
             httpGet:
               path: {{ .Values.health.livenessPath }}
