@@ -7,6 +7,8 @@ import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TeamLeaderboardChart } from "@/components/dashboard/team-leaderboard-chart";
+import { PodiumHero } from "@/components/dashboard/teams/podium-hero.client";
+import { demoTeams } from "@/lib/teams/demo-fixture";
 
 export const metadata = {
   title: "MetricGuard — Teams Leaderboard Preview",
@@ -14,14 +16,10 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-const teams = [
-  { name: "@platform-team", display_name: "Platform Team", total_findings: 12, critical_count: 3, high_count: 5, estimated_cost: 2840, top_repository: "billing-service" },
-  { name: "@data-eng", display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, top_repository: "data-pipeline" },
-  { name: "@backend", display_name: "Backend", total_findings: 6, critical_count: 1, high_count: 3, estimated_cost: 1120, top_repository: "api-gateway" },
-  { name: "@frontend", display_name: "Frontend", total_findings: 3, critical_count: 0, high_count: 2, estimated_cost: 480, top_repository: "dashboard-app" },
-  { name: "@devops", display_name: "DevOps", total_findings: 1, critical_count: 0, high_count: 0, estimated_cost: 120, top_repository: "infra-configs" },
-  { name: "@ml-team", display_name: "ML Team", total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, top_repository: "" },
-];
+// Plan 4 Phase 2 Task 8.8 — shared sample data lives in
+// src/lib/teams/demo-fixture.ts so the Playwright sweep-video spec hits
+// the same deterministic podium ordering as this page.
+const teams = demoTeams;
 
 export default function PreviewTeamsPage() {
   const totalWaste = teams.reduce((s, t) => s + t.estimated_cost, 0);
@@ -64,6 +62,14 @@ export default function PreviewTeamsPage() {
           <KPI title="Open Findings" value={totalFindings} icon={AlertTriangle} variant="warning" />
           <KPI title="Clean Teams" value={cleanTeams} icon={CheckCircle2} variant="success" />
         </div>
+
+        {/* Plan 4 Phase 2 Task 8.8 — cinematic podium hero (gold/silver/bronze
+            for the top 3 teams by monthly waste). The rank-1 card paints a
+            mg-danger underline sweep once on mount; the Playwright video
+            artifact spec at tests/e2e/teams-podium-sweep.spec.ts records
+            that sweep so reviewers can see the motion without spinning up
+            the dev server. */}
+        <PodiumHero teams={teams} />
 
         <Card>
           <CardHeader>

@@ -82,6 +82,27 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Plan 4 Phase 2 Task 8.8 — record a video of the /preview/teams
+      # podium rank-1 underline sweep so reviewers can see the cinematic
+      # moment without spinning up the dev server. The spec lives at
+      # tests/e2e/teams-podium-sweep.spec.ts and overrides video: 'on'
+      # (the default in playwright.config.ts is 'retain-on-failure' so we
+      # don't blow up artifact storage with every other spec).
+      - name: Install Playwright browsers (chromium only)
+        run: npx playwright install --with-deps chromium
+
+      - name: Playwright e2e — podium sweep video artifact
+        run: npx playwright test tests/e2e/teams-podium-sweep.spec.ts --reporter=github
+
+      - name: Upload podium sweep video artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: teams-podium-sweep-video
+          path: apps/frontend/test-results/**/*.webm
+          if-no-files-found: warn
+          retention-days: 14
+
   # =========================================================================
   # Tofu Validate — all modules
   # =========================================================================

@@ -26,6 +26,11 @@ export default defineConfig({
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://localhost:3000',
     trace: 'retain-on-failure',
+    // Plan 4 Phase 2 Task 8.8 — keep videos only when a test fails so the
+    // shared default doesn't accumulate gigabytes across a11y/visual/e2e
+    // runs. The teams-podium-sweep spec deliberately overrides to
+    // `video: 'on'` because its video IS the deliverable artifact.
+    video: 'retain-on-failure',
   },
   webServer: {
     // Use `npm run dev` because next.config.ts sets output: "standalone",
