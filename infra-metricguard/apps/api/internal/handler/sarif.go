@@ -350,7 +350,13 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 				c := integration.NewSlackClient(url)
 				if err := c.SendScanSummary(s); err != nil {
 					h.log.Error("per-tenant slack scan summary failed", "error", err, "org_id", orgID, "request_id", rid)
+					return
 				}
+				// Plan 4 Phase 3 Inc 11.5 — stamp last_alert_at on
+				// successful dispatch so the Settings IntegrationLastFired
+				// widget reflects the most-recent real fire. Best-effort,
+				// detached context.
+				recordIntegrationFire(h.db, context.Background(), orgID, "slack", h.log)
 			}(slackCfg.WebhookURL, reqID, summary)
 		}
 	}
@@ -633,6 +639,14 @@ func (h *SARIFHandler) autoCreateJiraForCriticals(reqID, orgID, reportID, reposi
 				continue
 			}
 			key = created
+			// Plan 4 Phase 3 Inc 11.5 — stamp last_alert_at on the first
+			// successful Jira fire in this batch so the Settings
+			// IntegrationLastFired widget reflects the most-recent real
+			// fire. Best-effort, detached context. Only fires when a NEW
+			// issue is created (not when an existing fingerprint is
+			// re-linked), to keep the heartbeat aligned with actual
+			// outbound network calls.
+			recordIntegrationFire(h.db, context.Background(), orgID, "jira", h.log)
 		}
 
 		if key != "" {

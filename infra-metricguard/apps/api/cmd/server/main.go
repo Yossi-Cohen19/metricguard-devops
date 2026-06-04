@@ -403,6 +403,12 @@ func main() {
 			// Dispatches a synthetic [TEST]-prefixed finding through the
 			// per-org webhook/Jira so users can verify config before relying on it.
 			r.Post("/integrations/{provider}/test", integrationsH.Test)
+			// Plan 4 Phase 3 Inc 11.5 — last-fired heartbeat. Powers the
+			// Settings IntegrationLastFired SWR widget. Returns the most-
+			// recent dispatch wall-clock for slack/jira, or null when the
+			// integration is configured but has never fired, or 404 when
+			// there is no integration_configs row for (org, provider).
+			r.Get("/integrations/{provider}/last", integrationsH.Last)
 
 			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
 			// Audit batch rank=13 — same per-org dashboard read cap as the
