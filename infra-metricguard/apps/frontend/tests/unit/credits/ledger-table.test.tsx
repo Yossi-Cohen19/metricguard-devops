@@ -23,7 +23,7 @@ beforeEach(() => {
 describe('LedgerTable', () => {
   it('renders one row per unified ledger entry, newest first', () => {
     render(<LedgerTable input={INPUT} demoMode={false} />);
-    const rows = screen.getAllByRole('row').slice(1); // skip header
+    const rows = screen.getAllByTestId('ledger-row');
     expect(rows.length).toBe(3);
     // newest = reservation refund at 2026-05-30
     expect(rows[0].textContent).toMatch(/reservation/i);
@@ -39,7 +39,7 @@ describe('LedgerTable', () => {
     const user = userEvent.setup();
     render(<LedgerTable input={INPUT} demoMode={false} />);
     await user.selectOptions(screen.getByLabelText(/filter by type/i), 'coupon');
-    const rows = screen.getAllByRole('row').slice(1);
+    const rows = screen.getAllByTestId('ledger-row');
     expect(rows.length).toBe(1);
     expect(rows[0].textContent).toMatch(/LAUNCH50/);
   });

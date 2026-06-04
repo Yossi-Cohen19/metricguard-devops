@@ -1,7 +1,17 @@
 "use client";
 
 import { useMemo, useState } from 'react';
-import { unifyLedger, applyDemoMode, toCsv, type LedgerInput, type LedgerType } from '@/lib/credits/ledger';
+import {
+  useReactTable,
+  getCoreRowModel,
+  getSortedRowModel,
+  getFilteredRowModel,
+  flexRender,
+  createColumnHelper,
+  type SortingState,
+  type ColumnFiltersState,
+} from '@tanstack/react-table';
+import { unifyLedger, applyDemoMode, toCsv, type LedgerInput, type LedgerRow, type LedgerType } from '@/lib/credits/ledger';
 import { createAnonymizer } from '@/lib/demo-mode/anonymize';
 import { LedgerRowTypeChip } from './ledger-row-type-chip';
 import { Button } from '@/components/ui/button';
@@ -20,13 +30,119 @@ export interface LedgerTableProps {
   open?: boolean; // for tests
 }
 
+const columnHelper = createColumnHelper<LedgerRow>();
+
 export function LedgerTable({ input, demoMode }: LedgerTableProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | LedgerType>('all');
+  const [sorting, setSorting] = useState<SortingState>([{ id: 'date', desc: true }]);
+  const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
+
   const rows = useMemo(() => unifyLedger(input), [input]);
-  const visible = typeFilter === 'all' ? rows : rows.filter((r) => r.type === typeFilter);
+  const visible = useMemo(
+    () => (typeFilter === 'all' ? rows : rows.filter((r) => r.type === typeFilter)),
+    [rows, typeFilter],
+  );
+
+  const columns = useMemo(
+    () => [
+      columnHelper.accessor('date', {
+        id: 'date',
+        header: ({ column }) => (
+          <button
+            type="button"
+            onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
+            className="inline-flex items-center gap-1 uppercase tracking-wider text-xs text-muted-foreground"
+          >
+            Date
+            {column.getIsSorted() === 'asc' ? ' ▲' : column.getIsSorted() === 'desc' ? ' ▼' : ''}
+          </button>
+        ),
+        cell: (info) => formatDate(info.getValue()),
+        enableSorting: true,
+        enableColumnFilter: false,
+      }),
+      columnHelper.accessor('type', {
+        id: 'type',
+        header: () => <span className="uppercase tracking-wider text-xs text-muted-foreground">Type</span>,
+        cell: (info) => <LedgerRowTypeChip type={info.getValue()} />,
+        enableSorting: false,
+        enableColumnFilter: false,
+      }),
+      columnHelper.accessor('delta', {
+        id: 'delta',
+        header: ({ column }) => (
+          <button
+            type="button"
+            onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
+            className="inline-flex items-center gap-1 uppercase tracking-wider text-xs text-muted-foreground"
+          >
+            Δ
+            {column.getIsSorted() === 'asc' ? ' ▲' : column.getIsSorted() === 'desc' ? ' ▼' : ''}
+          </button>
+        ),
+        cell: (info) => {
+          const v = info.getValue();
+          return (
+            <span className={v > 0 ? 'text-mg-ok' : v < 0 ? 'text-muted-foreground' : ''}>
+              {v > 0 ? '+' : ''}
+              {v}
+            </span>
+          );
+        },
+        enableSorting: true,
+        enableColumnFilter: false,
+      }),
+      columnHelper.accessor('balance_after', {
+        id: 'balance_after',
+        header: () => <span className="uppercase tracking-wider text-xs text-muted-foreground">Balance</span>,
+        cell: (info) => info.getValue(),
+        enableSorting: false,
+        enableColumnFilter: false,
+      }),
+      columnHelper.accessor('reference', {
+        id: 'reference',
+        header: () => <span className="uppercase tracking-wider text-xs text-muted-foreground">Reference</span>,
+        cell: (info) => {
+          const row = info.row.original;
+          const ref = info.getValue();
+          if (row.type === 'purchase' && ref.startsWith('cs_')) {
+            return (
+              <a href={stripeUrl(ref)} target="_blank" rel="noreferrer" className="underline">
+                Receipt
+              </a>
+            );
+          }
+          return ref;
+        },
+        enableSorting: false,
+        enableColumnFilter: true,
+        filterFn: 'includesString',
+      }),
+      columnHelper.accessor('context', {
+        id: 'context',
+        header: () => <span className="uppercase tracking-wider text-xs text-muted-foreground">Context</span>,
+        cell: (info) => info.getValue(),
+        enableSorting: false,
+        enableColumnFilter: false,
+      }),
+    ],
+    [],
+  );
+
+  const table = useReactTable({
+    data: visible,
+    columns,
+    state: { sorting, columnFilters },
+    onSortingChange: setSorting,
+    onColumnFiltersChange: setColumnFilters,
+    getCoreRowModel: getCoreRowModel(),
+    getSortedRowModel: getSortedRowModel(),
+    getFilteredRowModel: getFilteredRowModel(),
+  });
 
   function exportCsv() {
     const anon = createAnonymizer();
+    // CSV exports the FULL unifyLedger row set, NOT the filtered view.
     const exportRows = demoMode ? applyDemoMode(rows, anon) : rows;
     const csv = toCsv(exportRows);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -37,6 +153,8 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  const referenceColumn = table.getColumn('reference');
 
   return (
     <section aria-labelledby="ledger-h">
@@ -56,36 +174,56 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
             <option value="reservation">Reservation</option>
             <option value="refund">Refund</option>
           </select>
+          <input
+            type="text"
+            placeholder="Filter reference"
+            value={(referenceColumn?.getFilterValue() as string) ?? ''}
+            onChange={(e) => referenceColumn?.setFilterValue(e.target.value)}
+            className="text-sm rounded-md border border-border bg-background px-2 py-1"
+            aria-label="Filter reference"
+          />
           <Button variant="secondary" size="sm" onClick={exportCsv}>Export CSV</Button>
         </div>
       </div>
       <div className="overflow-x-auto rounded-lg border border-border">
         <table role="table" className="w-full text-sm">
           <thead className="bg-muted/50 text-xs text-muted-foreground uppercase tracking-wider">
-            <tr role="row">
-              <th className="text-left px-3 py-2">Date</th>
-              <th className="text-left px-3 py-2">Type</th>
-              <th className="text-right px-3 py-2">Δ</th>
-              <th className="text-right px-3 py-2">Balance</th>
-              <th className="text-left px-3 py-2">Reference</th>
-              <th className="text-left px-3 py-2">Context</th>
-            </tr>
+            {table.getHeaderGroups().map((hg) => (
+              <tr role="row" key={hg.id}>
+                {hg.headers.map((header) => {
+                  const align = header.column.id === 'delta' || header.column.id === 'balance_after' ? 'text-right' : 'text-left';
+                  return (
+                    <th key={header.id} className={`${align} px-3 py-2`}>
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
+                    </th>
+                  );
+                })}
+              </tr>
+            ))}
           </thead>
           <tbody>
-            {visible.map((r, i) => (
-              <tr role="row" key={`${r.date}-${r.reference}-${i}`} className="border-t border-border">
-                <td className="px-3 py-2 whitespace-nowrap">{formatDate(r.date)}</td>
-                <td className="px-3 py-2"><LedgerRowTypeChip type={r.type} /></td>
-                <td className={`px-3 py-2 text-right tabular-nums ${r.delta > 0 ? 'text-mg-ok' : r.delta < 0 ? 'text-muted-foreground' : ''}`}>{r.delta > 0 ? '+' : ''}{r.delta}</td>
-                <td className="px-3 py-2 text-right tabular-nums">{r.balance_after}</td>
-                <td className="px-3 py-2 font-mono text-xs">
-                  {r.type === 'purchase' && r.reference.startsWith('cs_') ? (
-                    <a href={stripeUrl(r.reference)} target="_blank" rel="noreferrer" className="underline">Receipt</a>
-                  ) : (
-                    r.reference
-                  )}
-                </td>
-                <td className="px-3 py-2 text-xs text-muted-foreground">{r.context}</td>
+            {table.getRowModel().rows.map((row) => (
+              <tr
+                role="row"
+                data-testid="ledger-row"
+                key={row.id}
+                className="border-t border-border"
+              >
+                {row.getVisibleCells().map((cell) => {
+                  const id = cell.column.id;
+                  let cls = 'px-3 py-2';
+                  if (id === 'date') cls += ' whitespace-nowrap';
+                  if (id === 'delta' || id === 'balance_after') cls += ' text-right tabular-nums';
+                  if (id === 'reference') cls += ' font-mono text-xs';
+                  if (id === 'context') cls += ' text-xs text-muted-foreground';
+                  return (
+                    <td key={cell.id} className={cls}>
+                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
