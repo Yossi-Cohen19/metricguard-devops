@@ -8,6 +8,7 @@ import { HeroXRay } from "./hero-x-ray.client";
 import { HeroMoneyTicker } from "./hero-money-ticker.client";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
+import { HeroBeam } from "./hero-beam.client";
 
 export interface HeroFinding {
   id: string;
@@ -55,8 +56,14 @@ export function Hero(props: HeroProps) {
       </Link>
       <div
         data-hero-grid
-        className="grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 p-6"
+        className="relative grid grid-cols-1 lg:grid-cols-[1.25fr_1fr] gap-6 p-6"
       >
+        {/* Plan 4 Phase 2 Task 6.8 (GAP 6) — connecting red SVG beam from
+            the danger-var token (HeroCodePanel) to the cost amount
+            (HeroDollarGlow wrapper below). Mounted as the first child of
+            the relative grid so its absolute-inset-0 SVG fills the grid
+            and getBoundingClientRect math is grid-relative. */}
+        <HeroBeam />
         {/* LEFT — code panel */}
         <section aria-label="Hero finding code" className="flex flex-col gap-3 min-w-0">
           <div className="flex items-center gap-2 text-xs font-mono">
@@ -89,8 +96,15 @@ export function Hero(props: HeroProps) {
             {/* Plan 4 Phase 2 Task 6.7 (GAP 7) — multi-layer neon-red glow
                 + GSAP sine-pulse on the danger-dollar. Replaces the prior
                 plain DollarSign+span pair; rendered only in the happy
-                (populated) variant. */}
-            <HeroDollarGlow amount={finding.monthlyCost} />
+                (populated) variant.
+
+                Plan 4 Phase 2 Task 6.8 (GAP 6) — `data-cost-anchor` is the
+                terminal anchor for the connecting red beam drawn by
+                <HeroBeam/>. Beam starts at the highlighted danger-var token
+                in HeroCodePanel and ends at this wrapper's left edge. */}
+            <span data-cost-anchor>
+              <HeroDollarGlow amount={finding.monthlyCost} />
+            </span>
           </p>
           <p className="italic text-sm text-neutral-400">if shipped to production — {finding.vendor} tier</p>
           <p className="font-mono text-xs text-neutral-400">{finding.costMath}</p>
