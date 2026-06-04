@@ -5,10 +5,12 @@ import { Loader2, MessageSquare, TicketCheck, Save, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { IntegrationTestButton } from "./integration-test-button.client";
-// rank=48: IntegrationLastFired removed — the /api/v1/integrations/{provider}/last
-// backend route never existed, so every settings render burnt a guaranteed-404
-// proxy request. The component rendered null on null last_fired_at anyway,
-// so visible UI is byte-identical.
+import { IntegrationLastFired } from "./integration-last-fired.client";
+// Plan 4 Phase 3 Inc 11.5 (DELTA): IntegrationLastFired re-mounted as a
+// frontend-only widget. Backend column (integration_configs.last_alert_at)
+// + GET /api/v1/integrations/{provider}/last endpoint deferred to the
+// parallel SaaS session (migration 030). Until those land, the upstream
+// returns 404 and the widget gracefully shows its empty-state placeholder.
 
 interface Props {
   isAdmin: boolean;
@@ -408,6 +410,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
               enabled={jira.enabled}
               hasCredentials={!!jira.jiraTokenMask && !!jira.jiraBaseURL}
             />
+            <IntegrationLastFired provider="jira" />
           </div>
         </div>
 
@@ -509,6 +512,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
               enabled={slack.enabled}
               hasCredentials={!!slack.slackWebhookMask}
             />
+            <IntegrationLastFired provider="slack" />
           </div>
         </div>
 
