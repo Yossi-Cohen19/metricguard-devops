@@ -48,4 +48,18 @@ describe('/docs page after Inc 7 shell swap', () => {
     expect(screen.getByRole('article')).toBeInTheDocument();
     expect(screen.getByText(/on this page/i)).toBeInTheDocument();
   });
+
+  // Plan 4 Phase 3 / Carry-over C-4 — extend ruleId chip usage on docs.
+  // Before C-4 only the `metricguard rules explain MG-PY-001` snippet near
+  // the CLI reference used the red-dot ruleId treatment. The inline-suppression
+  // example is the most representative rule-specific snippet on the page;
+  // wiring it to ruleId="MG-PY-001" gives the docs page at least two
+  // ruleId chips, matching the chip-pattern parity called out in Phase 2.
+  it('renders the ruleId red-dot chip on at least two CopyCodeBlock instances (C-4)', () => {
+    render(<DocsPage />);
+    const chips = screen.getAllByTestId('docs-codeblock-rule-id');
+    expect(chips.length).toBeGreaterThanOrEqual(2);
+    // Both current chips reference MG-PY-001 (rules-explain CLI demo + inline-suppression snippet).
+    chips.forEach((c) => expect(c.textContent).toMatch(/MG-PY-001/));
+  });
 });

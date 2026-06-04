@@ -569,7 +569,12 @@ metricguard health`}</CodeBlock>
                   <code className="font-mono text-xs"># noqa: MG-*</code> are honored across every
                   language.
                 </p>
-                <CodeBlock>{`counter.labels(user_id=request.user.id).inc()  # metricguard:ignore`}</CodeBlock>
+                {/* Plan 4 Phase 3 C-4 — extend ruleId chip to docs page so rule-specific
+                    snippets show the red-dot identity treatment matching the landing X-Ray. */}
+                <CopyCodeBlock
+                  code={`counter.labels(user_id=request.user.id).inc()  # metricguard:ignore`}
+                  ruleId="MG-PY-001"
+                />
               </div>
 
               <div>
