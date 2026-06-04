@@ -25,6 +25,7 @@ import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { DetectionCoverageShowcase } from "@/components/landing/detection-coverage-showcase.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
+import { ProblemSection } from "@/components/landing/problem-section";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 import { PricingPreview } from "@/components/landing/pricing-preview";
@@ -236,114 +237,7 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
-          <ScrollReveal>
-            <div className="text-center">
-              <h2 className="text-3xl font-bold md:text-4xl">
-                One Line of Code.{" "}
-                <span className="text-red-400">$47,000/month.</span>
-              </h2>
-              <p className="mx-auto mt-4 max-w-2xl text-muted-foreground">
-                When a runtime value like a user ID, UUID, or request path leaks into a metric label,
-                it creates one time series per unique value. At scale, that is a cardinality explosion.
-              </p>
-            </div>
-          </ScrollReveal>
-
-          <ScrollReveal delay={0.15}>
-            <div className="mt-12 grid gap-6 md:grid-cols-2">
-              <div className="overflow-hidden rounded-xl border border-red-500/20">
-                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
-                  <div className="flex gap-1.5">
-                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
-                  </div>
-                  <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
-                </div>
-                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
-                  <div className="mt-2 text-foreground">
-                    counter.labels(
-                  </div>
-                  <div className="text-red-400">
-                    {"    "}user_id=request.user.id{"  "}
-                    <span className="text-red-400/60"># &larr; 1M users = 1M series</span>
-                  </div>
-                  <div className="text-foreground">).inc()</div>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-emerald-500/20">
-                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
-                  <div className="flex gap-1.5">
-                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
-                  </div>
-                  <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
-                </div>
-                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-muted-foreground"># Python &mdash; Prometheus</div>
-                  <div className="mt-2 text-foreground">
-                    counter.labels(
-                  </div>
-                  <div className="text-emerald-400">
-                    {"    "}endpoint=&quot;/api/users&quot;{"  "}
-                    <span className="text-emerald-400/60"># &larr; fixed, bounded value</span>
-                  </div>
-                  <div className="text-foreground">).inc()</div>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-red-500/20">
-                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
-                  <div className="flex gap-1.5">
-                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
-                  </div>
-                  <Badge variant="critical" className="text-[10px]">UNBOUNDED</Badge>
-                </div>
-                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-muted-foreground">// Go &mdash; Datadog</div>
-                  <div className="mt-2 text-foreground">
-                    statsd.Incr(&quot;api.requests&quot;,
-                  </div>
-                  <div className="text-red-400">
-                    {"    "}[]string&#123;&quot;user_id:&quot; + req.UserID&#125;,{"  "}
-                    <span className="text-red-400/60"># &larr; 1M users = 1M tag values</span>
-                  </div>
-                  <div className="text-foreground">{"    "}1)</div>
-                </div>
-              </div>
-
-              <div className="overflow-hidden rounded-xl border border-emerald-500/20">
-                <div className="flex items-center justify-between border-b border-border/50 bg-[#0d1117] px-4 py-2">
-                  <div className="flex gap-1.5">
-                    <div className="h-3 w-3 rounded-full bg-red-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-                    <div className="h-3 w-3 rounded-full bg-green-500/80" />
-                  </div>
-                  <Badge variant="success" className="text-[10px]">BOUNDED</Badge>
-                </div>
-                <div className="mg-code-panel-tinted p-5 font-mono text-sm leading-relaxed">
-                  <div className="text-muted-foreground">// Go &mdash; Datadog</div>
-                  <div className="mt-2 text-foreground">
-                    statsd.Incr(&quot;api.requests&quot;,
-                  </div>
-                  <div className="text-emerald-400">
-                    {"    "}[]string&#123;&quot;region:&quot; + region&#125;,{"  "}
-                    <span className="text-emerald-400/60"># &larr; bounded enum (us-east, eu-west, &hellip;)</span>
-                  </div>
-                  <div className="text-foreground">{"    "}1)</div>
-                </div>
-              </div>
-            </div>
-          </ScrollReveal>
-        </div>
-      </section>
+      <ProblemSection />
 
 
       <section className="border-b border-border">

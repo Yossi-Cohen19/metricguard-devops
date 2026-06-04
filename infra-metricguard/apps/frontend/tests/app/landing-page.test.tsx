@@ -68,4 +68,13 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.getAllByRole("link", { name: /talk to sales/i }).length)
       .toBeGreaterThanOrEqual(1);
   });
+
+  it("renders ProblemSection between ProofStrip and Three-Steps section (Gap 5)", () => {
+    render(<Page />);
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("$47,000/month"))
+      .toBeGreaterThan(text.indexOf("precision")); // proof-strip numbers
+    expect(text.indexOf("Three Steps to Zero"))
+      .toBeGreaterThan(text.indexOf("$47,000/month"));
+  });
 });
