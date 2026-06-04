@@ -146,12 +146,12 @@ export function HeroXray() {
           <HeroXrayAnnotation sample={sample} />
         </div>
 
-        <div className="flex items-center justify-between border-t border-border/60 bg-[#0d1117] px-5 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-[#0d1117] px-5 py-3">
           <ul className="flex items-baseline gap-3.5" aria-label="Severity distribution">
             {SEVERITY_STRIP.map((s) => (
               <li
                 key={s.key}
-                className="flex items-baseline gap-1.5 font-mono text-[10px]"
+                className="flex shrink-0 items-baseline gap-1.5 font-mono text-[10px]"
                 data-severity={s.key}
               >
                 <span

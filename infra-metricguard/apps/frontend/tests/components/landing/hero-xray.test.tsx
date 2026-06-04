@@ -62,4 +62,22 @@ describe('HeroXray', () => {
     // Pure CSS, no animation classes
     expect((overlay as HTMLElement).className).not.toMatch(/animate-/);
   });
+
+  it('severity-strip items have flex-shrink-0 so the Go filename never clips the INFO count (Gap 11)', () => {
+    const { container } = render(<HeroXray />);
+    const strip = container.querySelector('[aria-label="Severity distribution"]');
+    expect(strip).not.toBeNull();
+    const items = Array.from(strip!.querySelectorAll('li'));
+    expect(items.length).toBeGreaterThanOrEqual(5);
+    for (const li of items) {
+      expect(li.className).toMatch(/(shrink-0|flex-shrink-0)/);
+    }
+  });
+
+  it('INFO count renders as full 178, not 17% truncation', () => {
+    render(<HeroXray />);
+    const info = screen.getByText('INFO').closest('li');
+    expect(info?.textContent).toMatch(/178/);
+    expect(info?.textContent).not.toMatch(/17%/);
+  });
 });
