@@ -558,6 +558,13 @@ REPOS_DIR="/opt/MetricGuard/repos"
 mkdir -p "\$REPOS_DIR"
 
 echo "=== Cloning \${#SHARD_REPOS[@]} repos for shard S${SHARD} ==="
+# R934 Sprint 1 Lane G — capture per-shard repo HEAD SHAs into
+# repo_shas.json so round94X+ scorecards / ledger xrefs can bind to
+# the exact commit each repo was scanned at.  Eliminates the
+# snippet-match fallback the ledger sync had to use for round941+.
+SHAS_FILE=/tmp/repo_shas.json
+echo "{" > "\$SHAS_FILE"
+shas_first=1
 for url in "\${SHARD_REPOS[@]}"; do
   name=\$(basename "\$url" .git)
   for collision in \$COLLISION_NAMES; do
@@ -570,12 +577,24 @@ for url in "\${SHARD_REPOS[@]}"; do
   dest="\$REPOS_DIR/\$name"
   if [ -d "\$dest/.git" ]; then
     echo "[SKIP] \$name"
-    continue
+  else
+    echo "[CLONE] \$name ..."
+    git clone --depth 1 "\$url" "\$dest" || echo "[FAIL] \$name — clone failed"
   fi
-  echo "[CLONE] \$name ..."
-  git clone --depth 1 "\$url" "\$dest" || echo "[FAIL] \$name — clone failed"
+  # Record the HEAD SHA whether the clone was new or pre-existing.
+  if [ -d "\$dest/.git" ]; then
+    sha=\$(git -C "\$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
+    if [ "\$shas_first" -eq 1 ]; then
+      shas_first=0
+    else
+      echo "," >> "\$SHAS_FILE"
+    fi
+    printf '  "%s": "%s"' "\$name" "\$sha" >> "\$SHAS_FILE"
+  fi
 done
-echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l) ==="
+echo "" >> "\$SHAS_FILE"
+echo "}" >> "\$SHAS_FILE"
+echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
@@ -605,6 +624,10 @@ else
   echo "SHARD_S${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT} commit=${GIT_COMMIT}" > /tmp/shard_done
 fi
 aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
+# R934 Sprint 1 Lane G — sync per-shard repo HEAD SHAs sidecar.
+if [ -f /tmp/repo_shas.json ]; then
+  aws s3 cp /tmp/repo_shas.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/repo_shas.json --region ${REGION}
+fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
 echo "=== Active Findings Shard S${SHARD} COMPLETE — shutting down ==="
