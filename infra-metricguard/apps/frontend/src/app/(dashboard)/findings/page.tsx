@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
 import { FindingsHeader } from "@/components/findings/findings-header";
+import { FindingsEmptyGhostRail } from "@/components/findings/findings-empty-ghost-rail";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -70,6 +71,7 @@ export default async function FindingsPage() {
       return (
         <div className="space-y-6">
           <FindingsHeader />
+          <FindingsEmptyGhostRail />
           <EmptyState
             variant="no-scans"
             previewHref="/preview/findings"
