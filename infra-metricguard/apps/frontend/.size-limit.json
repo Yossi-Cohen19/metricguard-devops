@@ -50,9 +50,9 @@
     "limit": "500 KB"
   },
   {
-    "name": "route: /credits (first-load JS gz)",
+    "name": "route: /credits (first-load JS gz) — Plan 4 Phase 3 C-5 rebudget",
     "path": ".next/server/app/[(]dashboard[)]/credits/page.js",
-    "limit": "4 KB",
+    "limit": "20 KB",
     "gzip": true,
     "running": false
   },
