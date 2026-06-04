@@ -256,8 +256,13 @@
   }
 }
 
-/* FAQ persona-CTA hover glow — Spec §6.7 single permitted FAQ --mg-danger-glow location. */
-.faq-persona-glow-hover:hover { box-shadow: 0 0 0 2px var(--mg-danger-glow), 0 0 16px 2px var(--mg-danger-glow); }
+/* FAQ persona-CTA hover glow — Spec §6.7 single permitted FAQ --mg-danger-glow location.
+   Inc 3 Task 3.8: --mg-danger-glow is defined as the HSL channel triplet
+   ("0 100% 50%"); the bare var(--mg-danger-glow) form yields an INVALID
+   box-shadow color slot (browser drops the rule and no glow renders). Wrap
+   in hsl(...) so the shadow actually paints — same pattern as the
+   hero-xray-pulse keyframes above. */
+.faq-persona-glow-hover:hover { box-shadow: 0 0 0 2px hsl(var(--mg-danger-glow)), 0 0 16px 2px hsl(var(--mg-danger-glow)); }
 @media (prefers-reduced-motion: reduce) {
   .faq-persona-glow-hover { transition: none; }
 }
