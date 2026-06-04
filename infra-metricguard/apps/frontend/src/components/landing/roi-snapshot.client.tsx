@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Slider } from "@/components/ui/slider";
 import {
   ROI_SNAPSHOT_DEFAULTS,
   ROI_SNAPSHOT_LIMITS,
@@ -17,6 +18,8 @@ const FORMATTER = new Intl.NumberFormat("en-US", {
   currency: "USD",
   maximumFractionDigits: 0,
 });
+
+const INT_FMT = new Intl.NumberFormat("en-US");
 
 type FieldName = keyof RoiSnapshotInput;
 
@@ -44,30 +47,52 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
     };
   }, [values]);
 
-  function update(field: FieldName, raw: string) {
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
+  function update(field: FieldName, next: number) {
+    if (!Number.isFinite(next)) return;
     lastTrackedField.current = field;
-    setValues((prev) => ({ ...prev, [field]: parsed }));
+    setValues((prev) => ({ ...prev, [field]: next }));
   }
 
   return (
-    <div className="grid gap-6 rounded-2xl border border-border bg-card/40 p-6 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end">
-      <NumberInput id="roi-team-size" label="Team size" value={values.teamSize} limits={ROI_SNAPSHOT_LIMITS.teamSize} onChange={(v) => update("teamSize", v)} />
-      <NumberInput id="roi-current-spend" label="Monthly observability spend (USD)" value={values.currentSpendUSD} limits={ROI_SNAPSHOT_LIMITS.currentSpendUSD} onChange={(v) => update("currentSpendUSD", v)} />
-      <NumberInput id="roi-services" label="# services" value={values.services} limits={ROI_SNAPSHOT_LIMITS.services} onChange={(v) => update("services", v)} />
-      <div className="flex flex-col gap-1">
+    <div className="grid gap-7 rounded-2xl border border-border bg-card/40 p-6 md:grid-cols-2 md:items-center">
+      <div className="flex flex-col gap-6">
+        <SliderRow
+          label="Team size"
+          value={values.teamSize}
+          format={INT_FMT}
+          limits={ROI_SNAPSHOT_LIMITS.teamSize}
+          onChange={(v) => update("teamSize", v)}
+        />
+        <SliderRow
+          label="Monthly observability spend"
+          value={values.currentSpendUSD}
+          format={FORMATTER}
+          limits={ROI_SNAPSHOT_LIMITS.currentSpendUSD}
+          onChange={(v) => update("currentSpendUSD", v)}
+        />
+        <SliderRow
+          label="# services"
+          value={values.services}
+          format={INT_FMT}
+          limits={ROI_SNAPSHOT_LIMITS.services}
+          onChange={(v) => update("services", v)}
+        />
+      </div>
+      <div className="flex flex-col items-start gap-2 md:items-end">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
           Estimated MetricGuard ROI / month
         </span>
         <span
           data-testid="roi-savings-output"
-          className="text-3xl font-bold tabular-nums text-foreground"
+          className="text-4xl font-bold tabular-nums text-foreground"
           aria-live="polite"
         >
           {FORMATTER.format(savings)}
         </span>
-        <Link href="/docs#precision" className="text-xs text-muted-foreground underline-offset-4 hover:underline">
+        <Link
+          href="/docs#roi-methodology"
+          className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+        >
           How is this calculated?
         </Link>
       </div>
@@ -75,32 +100,35 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
   );
 }
 
-function NumberInput({
-  id,
+function SliderRow({
   label,
   value,
+  format,
   limits,
   onChange,
 }: {
-  id: string;
   label: string;
   value: number;
+  format: Intl.NumberFormat;
   limits: { min: number; max: number; step: number };
-  onChange: (raw: string) => void;
+  onChange: (v: number) => void;
 }) {
   return (
-    <label htmlFor={id} className="flex flex-col gap-2 text-sm">
-      <span className="font-medium text-foreground">{label}</span>
-      <input
-        id={id}
-        type="number"
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between">
+        <span className="text-sm font-medium text-foreground">{label}</span>
+        <span className="font-mono text-sm tabular-nums text-muted-foreground">
+          {label}: {format.format(value)}
+        </span>
+      </div>
+      <Slider
+        aria-label={label}
+        value={[value]}
         min={limits.min}
         max={limits.max}
         step={limits.step}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-10 rounded-md border border-border bg-background px-3 font-mono text-sm tabular-nums"
+        onValueChange={(v) => onChange(v[0] ?? value)}
       />
-    </label>
+    </div>
   );
 }
