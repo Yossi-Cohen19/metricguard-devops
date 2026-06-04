@@ -3,10 +3,11 @@ import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 
-// Codex round-5 R5-3: extended to the 8 Wave-2.5 live-integrated
-// providers. The OTel router (a 9th LCFL surface) is not a standalone
-// platform pill — it dispatches platform=otel findings to one of the
-// four downstream backends already on this list.
+// Codex round-5 R5-3: extended to the 9 Wave-2.5 live-integrated
+// providers — 5 Wave-2 (Datadog/Prom/CW/GCP/Azure) plus 4 Wave-2.5
+// (Mimir/Tempo/SigNoz/OpenTelemetry router). The OpenTelemetry pill
+// represents the router pseudo-vendor that dispatches platform=otel
+// findings to whichever downstream backend MG_OTEL_BACKEND selects.
 const LIVE = [
   "Datadog",
   "Prometheus",
@@ -16,6 +17,7 @@ const LIVE = [
   "Mimir",
   "Tempo",
   "SigNoz",
+  "OpenTelemetry",
 ];
 
 describe("<PlatformCoverageBand /> (Spec 3 §4.1 row 10 — demoted)", () => {
@@ -31,7 +33,7 @@ describe("<PlatformCoverageBand /> (Spec 3 §4.1 row 10 — demoted)", () => {
     expect(pills.length).toBeGreaterThanOrEqual(36);
   });
 
-  it("tags the 8 live providers with a Live API badge", () => {
+  it("tags the 9 live providers with a Live API badge", () => {
     render(<PlatformCoverageBand />);
     for (const provider of LIVE) {
       const pill = screen.getByText(provider).closest("[data-platform-pill]");

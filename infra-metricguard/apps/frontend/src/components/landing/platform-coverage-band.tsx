@@ -54,6 +54,9 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'Cortex': 4,
   'Mimir': 4,
   'M3': 4,
+  'Tempo': 4,
+  'SigNoz': 4,
+  'OpenTelemetry': 4,
   'OpenObserve': 4,
   'StatsD': 4,
   'Vector': 4,
@@ -106,6 +109,7 @@ export const PLATFORMS: readonly string[] = [
   "M3",
   "Tempo",
   "SigNoz",
+  "OpenTelemetry",
   "OpenObserve",
   "Telegraf",
   "StatsD",
@@ -129,8 +133,11 @@ export const PLATFORMS: readonly string[] = [
 
 // Codex round-5 R5-3: extended with the Wave-2.5 OTel-routed backends
 // so the Detection Coverage band tags them with the "Live API" badge.
-// The OTel router itself isn't a standalone platform tag — it dispatches
-// to one of the four backends below (Mimir / Tempo / SigNoz / Prom).
+// The OpenTelemetry entry is the router pseudo-vendor — for findings
+// with platform=otel it dispatches to whichever downstream backend
+// MG_OTEL_BACKEND selects (Mimir / Tempo / SigNoz / Prometheus). Tagging
+// it as Live API in its own right makes the customer-facing surface
+// match migration 030's accepted provider set.
 export const LIVE_INTEGRATED = new Set<string>([
   "Datadog",
   "Prometheus",
@@ -140,6 +147,7 @@ export const LIVE_INTEGRATED = new Set<string>([
   "Mimir",
   "Tempo",
   "SigNoz",
+  "OpenTelemetry",
 ]);
 
 export function PlatformCoverageBand() {
@@ -196,9 +204,9 @@ export function PlatformCoverageBand() {
         <p className="mx-auto mt-6 max-w-2xl text-center text-xs text-muted-foreground/70">
           Live API on Enterprise: cardinality + pricing pulled from
           Datadog · Prometheus · CloudWatch · GCP Monitoring · Azure Monitor (Wave-2),
-          plus Grafana Mimir · Grafana Tempo · SigNoz with an OpenTelemetry router
+          plus Grafana Mimir · Grafana Tempo · SigNoz · OpenTelemetry router
           dispatching <code className="font-mono text-[10px]">platform=otel</code> findings
-          (Wave-2.5). The remaining{" "}
+          to any of the four backends above (Wave-2.5). The remaining{" "}
           {PLATFORMS.length - LIVE_INTEGRATED.size} ship as static SDK-call detection.
         </p>
       </div>
