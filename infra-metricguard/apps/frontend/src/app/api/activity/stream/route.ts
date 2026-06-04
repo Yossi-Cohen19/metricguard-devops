@@ -19,6 +19,16 @@ export const fetchCache = 'force-no-store';
 
 const TICK_MS = 4_000;
 
+// Plan 4 Phase 2 Task 6.16 — periodic comment-frame heartbeat keeps the SSE
+// connection alive across proxies (nginx default proxy_read_timeout=60s,
+// CloudFront 60s, ALB idle 60s) even when data ticks are sparse or the
+// data-fetch path throws. Test override via MG_SSE_HEARTBEAT_MS.
+const HEARTBEAT_MS = (() => {
+  const raw = Number.parseInt(process.env.MG_SSE_HEARTBEAT_MS ?? '', 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 15_000;
+})();
+const HEARTBEAT_FRAME = new TextEncoder().encode(':\n\n');
+
 type ActivityKind =
   | 'finding.new'
   | 'finding.resolved'
@@ -60,6 +70,7 @@ function encodeFrame(payload: ActivityEvent): Uint8Array {
 export async function GET(request: Request): Promise<Response> {
   let seq = 0;
   let interval: ReturnType<typeof setInterval> | null = null;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
 
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -71,13 +82,25 @@ export async function GET(request: Request): Promise<Response> {
           // Controller already closed (client navigated away).
         }
       };
+      const beat = () => {
+        try {
+          controller.enqueue(HEARTBEAT_FRAME);
+        } catch {
+          // Controller already closed.
+        }
+      };
       emit();
       interval = setInterval(emit, TICK_MS);
+      heartbeat = setInterval(beat, HEARTBEAT_MS);
 
       const abort = () => {
         if (interval) {
           clearInterval(interval);
           interval = null;
+        }
+        if (heartbeat) {
+          clearInterval(heartbeat);
+          heartbeat = null;
         }
         try {
           controller.close();
@@ -95,6 +118,10 @@ export async function GET(request: Request): Promise<Response> {
       if (interval) {
         clearInterval(interval);
         interval = null;
+      }
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        heartbeat = null;
       }
     },
   });
