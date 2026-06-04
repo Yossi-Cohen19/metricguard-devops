@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { FindingsHeader } from '@/components/findings/findings-header';
+import type { FindingSummary } from '@/lib/api';
+
+function f(partial: Partial<FindingSummary>): FindingSummary {
+  return {
+    id: 'x',
+    rule_id: 'MG-GO-001',
+    severity: 'high',
+    message: '',
+    repository: 'r',
+    file_path: 'f',
+    confidence: 0.9,
+    estimated_monthly_cost: 0,
+    status: 'open',
+    owner: '',
+    fingerprint: 'fp',
+    category: '',
+    created_at: '2026-05-01',
+    ...partial,
+  };
+}
+
+describe('FindingsHeader', () => {
+  it('renders H1 and subtitle on the empty (no-findings-prop) branch', () => {
+    render(<FindingsHeader />);
+    expect(
+      screen.getByRole('heading', { level: 1, name: /findings/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/SARIF findings enriched with DFA engine confidence/i),
+    ).toBeInTheDocument();
+    // Meta line MUST NOT render when findings prop is absent.
+    expect(screen.queryByTestId('findings-header-meta')).toBeNull();
+  });
+
+  it('renders the meta line with N open and $X/mo at risk when findings prop is provided', () => {
+    const findings: FindingSummary[] = [
+      f({ id: 'a', estimated_monthly_cost: 400 }),
+      f({ id: 'b', estimated_monthly_cost: 2000 }),
+      f({ id: 'c', estimated_monthly_cost: 1500 }),
+    ];
+    render(<FindingsHeader findings={findings} />);
+    const meta = screen.getByTestId('findings-header-meta');
+    expect(meta).toHaveTextContent('3 open');
+    expect(meta).toHaveTextContent('$3,900/mo at risk');
+  });
+
+  it('renders "0 open · $0/mo at risk" when findings array is empty', () => {
+    render(<FindingsHeader findings={[]} />);
+    const meta = screen.getByTestId('findings-header-meta');
+    expect(meta).toHaveTextContent('0 open');
+    expect(meta).toHaveTextContent('$0/mo at risk');
+  });
+
+  it('applies --mg-danger color to the dollar amount when total > 0', () => {
+    const findings: FindingSummary[] = [f({ id: 'a', estimated_monthly_cost: 500 })];
+    render(<FindingsHeader findings={findings} />);
+    const dollars = screen.getByTestId('findings-header-meta-dollars');
+    expect(dollars).toBeInTheDocument();
+    // Component uses inline style with var(--mg-danger).
+    expect(dollars.getAttribute('style') || '').toMatch(/var\(--mg-danger\)/);
+  });
+
+  it('uses muted color (not --mg-danger) on the dollar amount when total is 0', () => {
+    render(<FindingsHeader findings={[]} />);
+    const dollars = screen.getByTestId('findings-header-meta-dollars');
+    expect(dollars).toBeInTheDocument();
+    expect(dollars.getAttribute('style') || '').not.toMatch(/var\(--mg-danger\)/);
+  });
+});

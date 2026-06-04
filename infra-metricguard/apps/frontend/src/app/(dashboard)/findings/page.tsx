@@ -6,6 +6,7 @@ import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
+import { FindingsHeader } from "@/components/findings/findings-header";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -35,20 +36,6 @@ async function loadFindings(licenseKey: string): Promise<FindingSummary[] | null
     );
     return null;
   }
-}
-
-// Render the header in a function so the catch-all fallback below stays
-// identical to the success path — same h1/p shape means zero CLS when the
-// page falls back.
-function FindingsHeader() {
-  return (
-    <div>
-      <h1 className="text-2xl font-bold tracking-tight">Findings</h1>
-      <p className="text-sm text-muted-foreground">
-        SARIF findings enriched with DFA engine confidence and FinOps impact scores.
-      </p>
-    </div>
-  );
 }
 
 export default async function FindingsPage() {
@@ -90,7 +77,7 @@ export default async function FindingsPage() {
 
     return (
       <div className="space-y-6">
-        <FindingsHeader />
+        <FindingsHeader findings={findings} />
         <TopOfBacklogRail findings={findings} />
         <FindingsTabs data={findings} licenseKey={licenseKey} />
       </div>
