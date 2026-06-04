@@ -112,11 +112,16 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
     id: "otel",
     label: "OpenTelemetry (router)",
     envVars: [
-      { name: "MG_OTEL_ENABLED" },
       { name: "MG_OTEL_BACKEND", note: "mimir | tempo | signoz | prometheus" },
     ],
     outboundUrl: "(routed) — see backend row above",
-    curl: "# OTLP is push-only — there is no query endpoint to curl.\n# Set MG_OTEL_BACKEND=mimir and configure the Mimir backend row above:\nMG_OTEL_ENABLED=1 MG_OTEL_BACKEND=mimir \\\n  MG_MIMIR_ENABLED=1 MG_MIMIR_URL=https://mimir.example.com \\\n  MG_MIMIR_TENANT_ID=tenant-a metricguard scan .",
-    notes: "OTLP is push-only — there is no rpc Query in the spec. \"OTel live provider\" is implemented as a backend router: for findings whose platform=otel/opentelemetry, MG_OTEL_BACKEND picks which downstream store (Mimir / Tempo / SigNoz / Prometheus) answers the LCFL cardinality query. Defense-in-depth: requires both MG_OTEL_BACKEND=<X> AND MG_<X>_ENABLED=1 — setting one without the other never triggers outbound HTTPS. Default (unset) routes through the Prometheus backend (matches the dominant 2026 OTel→remote_write→Prom topology).",
+    // Codex round-2 D3: the OTel router is a routing meta-config, not an
+    // independently enabled provider. There is no `MG_OTEL_ENABLED`
+    // env var in the scanner; the router fires whenever the per-backend
+    // gate (e.g. `MG_MIMIR_ENABLED=1`) is set AND `MG_OTEL_BACKEND` is
+    // set to a built backend. Documenting a non-existent flag was a
+    // genuine spec drift the previous round-1 pass introduced.
+    curl: "# OTLP is push-only — there is no query endpoint to curl.\n# Set MG_OTEL_BACKEND=<backend> and configure the backend row above:\nMG_OTEL_BACKEND=mimir \\\n  MG_MIMIR_ENABLED=1 MG_MIMIR_URL=https://mimir.example.com \\\n  MG_MIMIR_TENANT_ID=tenant-a metricguard scan .",
+    notes: "OTLP is push-only — there is no rpc Query in the spec. \"OTel live provider\" is implemented as a backend router: for findings whose platform=otel/opentelemetry, MG_OTEL_BACKEND picks which downstream store (Mimir / Tempo / SigNoz / Prometheus) answers the LCFL cardinality query. Defense-in-depth: setting MG_OTEL_BACKEND alone never triggers outbound HTTPS; the per-backend gate MG_<X>_ENABLED=1 is the real switch. Default (unset MG_OTEL_BACKEND) routes through the Prometheus backend (matches the dominant 2026 OTel→remote_write→Prom topology).",
   },
 ];

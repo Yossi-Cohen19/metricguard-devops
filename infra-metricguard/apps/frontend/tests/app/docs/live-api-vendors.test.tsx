@@ -4,9 +4,15 @@ import { LIVE_API_VENDORS } from "@/app/(public)/docs/_data/live-api-vendors";
 import { VendorTabs } from "@/components/docs/vendor-tabs.client";
 
 describe("LIVE_API_VENDORS", () => {
-  it("contains exactly the 5 spec'd vendors in order", () => {
+  it("contains the 5 Wave-2 LCFL vendors + the 4 Wave-2.5 OTel-routed vendors in order", () => {
+    // Codex round-2 D2: pre-Wave-2.5 the list had exactly 5 vendors.
+    // Wave-2.5 added Grafana Mimir / Tempo / SigNoz + the OTel router
+    // pseudo-vendor (which is documented as a routing meta-config that
+    // points at one of the three concrete backends above). Migration
+    // 030 accepts these 4 new strings in integration_configs.provider.
     expect(LIVE_API_VENDORS.map(v => v.id)).toEqual([
       "datadog", "prometheus", "aws", "gcp", "azure",
+      "mimir", "tempo", "signoz", "otel",
     ]);
   });
   it.each(LIVE_API_VENDORS)("vendor $id has env vars, outbound URL, and cURL snippet", (v) => {
@@ -14,7 +20,13 @@ describe("LIVE_API_VENDORS", () => {
     expect(typeof v.outboundUrl).toBe("string");
     expect(v.outboundUrl.length).toBeGreaterThan(0);
     expect(typeof v.curl).toBe("string");
-    expect(v.curl).toMatch(/^curl /);
+    // OTel router cURL starts with a `#` comment explaining that OTLP
+    // is push-only; all other vendor cURL probes start with `curl `.
+    if (v.id === "otel") {
+      expect(v.curl).toMatch(/push-only/i);
+    } else {
+      expect(v.curl).toMatch(/^curl /);
+    }
   });
   it("renders every vendor LABEL into the DOM when used inside VendorTabs (SEO)", () => {
     const tabs = LIVE_API_VENDORS.map(v => ({
