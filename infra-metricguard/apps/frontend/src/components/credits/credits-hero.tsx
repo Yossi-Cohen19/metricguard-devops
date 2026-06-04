@@ -28,14 +28,21 @@ export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps)
             {available.toLocaleString('en-US')}
           </p>
           <p className="text-sm text-muted-foreground mt-1">credits available</p>
-          {runway.sufficient && (
+          {runway.sufficient ? (
             <p
               data-testid="credits-hero-runway"
               className="text-xs text-muted-foreground mt-3"
             >
               {formatRunwayLabel(runway)}
             </p>
-          )}
+          ) : scans30d === 0 ? (
+            <p
+              data-testid="credits-hero-empty-runway"
+              className="text-xs text-muted-foreground mt-3"
+            >
+              Run your first scan to see your runway estimate.
+            </p>
+          ) : null}
         </div>
         <div className="flex-1 lg:max-w-sm w-full">
           <div className="flex justify-between text-xs text-muted-foreground mb-1.5 tabular-nums">
