@@ -68,12 +68,12 @@ export function EmptyState({
 
         {!pending && variant === "no-scans" && (
           <div className="w-full max-w-xl space-y-3">
-            <pre className="rounded-lg border bg-muted/40 px-4 py-3 text-left text-xs font-mono leading-relaxed text-foreground/90 overflow-x-auto">
+            <pre className="rounded-lg border bg-muted/40 px-4 py-3 text-left text-xs font-mono leading-relaxed text-foreground/90 whitespace-pre break-normal overflow-x-auto">
               <span className="text-muted-foreground">$ </span>pip install metricguard
               {"\n"}
               <span className="text-muted-foreground">$ </span>metricguard scan . --upload --license-key $MG_LICENSE_KEY
             </pre>
-            <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-center gap-3">
               <Button asChild variant="default" size="sm" className="gap-2">
                 <Link href="/settings">
                   Get license key

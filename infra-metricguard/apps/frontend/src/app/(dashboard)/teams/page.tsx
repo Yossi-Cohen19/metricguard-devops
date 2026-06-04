@@ -5,6 +5,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
 import { PageHeader } from "@/components/dashboard/page-header";
 import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
@@ -78,17 +79,20 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
       return (
         <div className="space-y-6">
           <TeamsHeader period={period} />
-          <EmptyState
-            previewHref="/preview/teams"
-            variant="no-scans"
-            description={
-              <>
-                Once you upload a scan with a {" "}
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
-                file in the repo, teams will be ranked here by estimated monthly waste.
-              </>
-            }
-          />
+          <EmptyStateTeams />
+          <div className="mt-6">
+            <EmptyState
+              previewHref="/preview/teams"
+              variant="no-scans"
+              description={
+                <>
+                  Once you upload a scan with a {" "}
+                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
+                  file in the repo, teams will be ranked here by estimated monthly waste.
+                </>
+              }
+            />
+          </div>
         </div>
       );
     }
