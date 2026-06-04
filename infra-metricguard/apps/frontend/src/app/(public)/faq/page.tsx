@@ -85,7 +85,17 @@ export default async function FaqPage({ searchParams }: PageProps) {
           ))}
         </section>
 
-        <hr className="my-12 border-border/50" />
+        <div
+          data-testid="faq-section-divider"
+          className="my-8 flex items-center gap-4"
+          aria-hidden="true"
+        >
+          <span className="h-px flex-1 bg-border/60" />
+          <span className="text-xs uppercase tracking-widest text-muted-foreground">
+            Now pick your lens →
+          </span>
+          <span className="h-px flex-1 bg-border/60" />
+        </div>
 
         {/* Both audience blocks render in DOM; inactive visibility:hidden (Spec §6.2) */}
         <AudienceAwareList current={audience} />

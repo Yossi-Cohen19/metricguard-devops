@@ -39,7 +39,7 @@ export function AudienceAwareList({ current }: { current: Audience }) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -8 }}
         transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-        className="space-y-16"
+        className="space-y-10"
       >
         {AUDIENCE_BLOCKS.map((aud) => (
           <Block
