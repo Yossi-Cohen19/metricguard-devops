@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, DollarSign, ExternalLink, Share2 } from "lucide-react";
+import { ArrowRight, ExternalLink, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
@@ -7,6 +7,7 @@ import { HeroAllClean } from "./hero-all-clean";
 import { HeroXRay } from "./hero-x-ray.client";
 import { HeroMoneyTicker } from "./hero-money-ticker.client";
 import { HeroCodePanel } from "./hero-code-panel.client";
+import { HeroDollarGlow } from "./hero-dollar-glow.client";
 
 export interface HeroFinding {
   id: string;
@@ -85,10 +86,11 @@ export function Hero(props: HeroProps) {
         <aside aria-label="Hero finding cost" className="flex flex-col gap-3 items-end text-right">
           <span className="text-[10px] uppercase tracking-wider text-neutral-400">Projected Monthly Impact</span>
           <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
-            <DollarSign aria-hidden="true" className="h-12 w-12 text-red-500" />
-            <span className="font-black text-neutral-100 tabular-nums text-[84px] leading-none">
-              {finding.monthlyCost.toLocaleString()}
-            </span>
+            {/* Plan 4 Phase 2 Task 6.7 (GAP 7) — multi-layer neon-red glow
+                + GSAP sine-pulse on the danger-dollar. Replaces the prior
+                plain DollarSign+span pair; rendered only in the happy
+                (populated) variant. */}
+            <HeroDollarGlow amount={finding.monthlyCost} />
           </p>
           <p className="italic text-sm text-neutral-400">if shipped to production — {finding.vendor} tier</p>
           <p className="font-mono text-xs text-neutral-400">{finding.costMath}</p>

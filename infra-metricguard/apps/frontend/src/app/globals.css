@@ -361,3 +361,18 @@
 .severity-density-3 { background-color: hsl(var(--mg-severity-density-3)); }
 .severity-density-4 { background-color: hsl(var(--mg-severity-density-4)); }
 .severity-density-5 { background-color: hsl(var(--mg-severity-density-5)); }
+
+/* Plan 4 Phase 2 Task 6.7 (GAP 7) — multi-layer neon-red text-shadow glow
+   for the /overview hero "danger-dollar" amount. Consumed by
+   <HeroDollarGlow /> in src/components/hero/hero-dollar-glow.client.tsx;
+   paired with a GSAP sine-pulse drop-shadow on the wrapper span (the GSAP
+   animation respects prefers-reduced-motion at the component level). The
+   text-shadow itself is static and a11y-safe. Hard-coded rgba(239,68,68)
+   (Tailwind red-500) — NOT --mg-danger-glow, which is rationed elsewhere. */
+@layer utilities {
+  .mg-dollar-glow {
+    text-shadow:
+      0 0 20px rgba(239, 68, 68, 0.8),
+      0 0 40px rgba(239, 68, 68, 0.5);
+  }
+}
