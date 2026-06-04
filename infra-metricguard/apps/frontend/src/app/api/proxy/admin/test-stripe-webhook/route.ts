@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 
+import { getAdminUserId } from "@/lib/admin-auth";
 import { safeAuth } from "@/lib/auth-helper";
 import { hasPermission } from "@/lib/roles";
 
@@ -43,6 +44,15 @@ export async function POST() {
       return NextResponse.json({ error: "unauthorized" }, { status: 401 });
     }
 
+    // Backend AdminGuard expects X-Admin-User-ID alongside the license key.
+    // Phase 3 Deferred Item 5 shipped POST /api/v1/admin/test-stripe-webhook
+    // (commit d3638a082) — the matching frontend admin auth header is added
+    // here so the Test webhook button reaches success against an admin.
+    const adminUserId = await getAdminUserId();
+    if (!adminUserId) {
+      return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    }
+
     let upstream: Response;
     try {
       upstream = await fetch(`${API_URL}/api/v1/admin/test-stripe-webhook`, {
@@ -50,6 +60,7 @@ export async function POST() {
         headers: {
           "Content-Type": "application/json",
           "X-License-Key": licenseKey,
+          "X-Admin-User-ID": adminUserId,
         },
         body: "{}",
         cache: "no-store",
