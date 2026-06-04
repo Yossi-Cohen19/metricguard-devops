@@ -15,7 +15,7 @@ export interface BundleCardProps {
   savingsUsd: number; // 0 for single-credit (no ghost line)
 }
 
-export function BundleCard({ size, price, label, perScan, discount, recommended, demoted, savingsUsd }: BundleCardProps) {
+export function BundleCard({ size, price, label, perScan, recommended, demoted, savingsUsd }: BundleCardProps) {
   const [buying, setBuying] = useState(false);
   async function buy() {
     setBuying(true);
@@ -47,6 +47,14 @@ export function BundleCard({ size, price, label, perScan, discount, recommended,
           </span>
         )}
       </div>
+      {savingsUsd > 0 && (
+        <p
+          data-testid={`bundle-card-${size}-savings`}
+          className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+        >
+          Save ${savingsUsd} vs single-credit pricing
+        </p>
+      )}
       <p
         data-testid={`bundle-card-${size}-lead-price`}
         className={recommended ? 'text-4xl font-bold tabular-nums' : 'text-3xl font-bold tabular-nums'}
@@ -54,14 +62,6 @@ export function BundleCard({ size, price, label, perScan, discount, recommended,
         {perScan}
       </p>
       <p className="text-xs text-muted-foreground">per scan · ${price} total</p>
-      {savingsUsd > 0 && (
-        <p data-testid={`bundle-card-${size}-savings`} className="text-xs text-mg-ok">
-          Save ${savingsUsd} vs single-credit pricing
-        </p>
-      )}
-      {discount && (
-        <span className="self-start text-[10px] font-medium px-1.5 py-0.5 rounded bg-mg-ok/15 text-mg-ok">{discount}</span>
-      )}
       <Button onClick={buy} disabled={buying} className="mt-auto" variant={recommended ? 'default' : 'secondary'}>
         {buying ? 'Redirecting…' : `Buy ${label}`}
       </Button>
