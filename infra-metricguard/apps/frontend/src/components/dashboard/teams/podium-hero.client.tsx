@@ -2,9 +2,10 @@
 
 import * as React from "react";
 import { m, useReducedMotion } from "motion/react";
-import { AlertTriangle, Crown, Medal, Award } from "lucide-react";
+import { AlertTriangle, Crown, Medal, Award, type LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { DURATION, EASE, SPRING } from "@/lib/motion";
+import { useCountUp } from "@/lib/motion/use-count-up";
 import { cn } from "@/lib/utils";
 import type { TeamSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
@@ -25,8 +26,82 @@ const BORDERS = ["border-amber-400/70", "border-zinc-300/60", "border-orange-700
 const ACCENT_TEXTS = ["text-amber-400", "text-zinc-300", "text-orange-500"] as const;
 const LABELS = ["#1 Gold", "#2 Silver", "#3 Bronze"] as const;
 
+interface PodiumCardProps {
+  team: TeamSummary;
+  rank: 1 | 2 | 3;
+  index: number;
+  icon: LucideIcon;
+  border: string;
+  accentText: string;
+  label: string;
+  reduce: boolean;
+}
+
+// Inner component so the per-card `useCountUp` call sits at the top level
+// of its own component — keeps React rules-of-hooks happy even though the
+// parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
+function PodiumCard({ team, rank, index, icon: Icon, border, accentText, label, reduce }: PodiumCardProps) {
+  const display = useCountUp(team.estimated_cost, { durationMs: 320 });
+  return (
+    <m.div
+      data-testid={`podium-rank-${rank}`}
+      initial={reduce ? false : { opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={
+        reduce
+          ? { duration: 0.00001 }
+          : { ...SPRING.soft, delay: index * 0.04 }
+      }
+      className="relative"
+    >
+      <Card className={cn("border-2 bg-card/80 backdrop-blur", border)}>
+        <CardContent className="pt-6">
+          <div className="flex items-center justify-between">
+            <span className={cn("inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider", accentText)}>
+              <Icon aria-hidden="true" className="h-4 w-4" />
+              {label}
+            </span>
+            {team.critical_count > 0 ? (
+              <span className="inline-flex items-center gap-1 rounded border border-mg-danger/40 bg-mg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-mg-danger">
+                <AlertTriangle aria-hidden="true" className="h-3 w-3" />
+                {team.critical_count} critical
+              </span>
+            ) : null}
+          </div>
+          <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
+          <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
+          <p className="mt-4 text-3xl font-bold tabular-nums">
+            {/* Audit batch rank=16 — locale-locked en-US formatter so
+                SSR and client-hydration render the same thousands
+                separator regardless of the user's browser locale.
+                Plan 4 Phase 2 Task 8.6 — `display` rolls from $0 to
+                team.estimated_cost via useCountUp (320ms EASE.outQuart);
+                tabular-nums above keeps glyph widths fixed during the
+                roll so the layout never reflows. */}
+            {formatUsd(display)}
+            <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
+          </p>
+          {rank === 1 ? (
+            <p className="mt-2 text-xs text-muted-foreground">Owns the most waste this period.</p>
+          ) : null}
+        </CardContent>
+        {rank === 1 ? (
+          <m.div
+            data-testid="podium-rank-1-sweep"
+            aria-hidden="true"
+            className="absolute bottom-0 left-0 h-[2px] bg-mg-danger"
+            initial={reduce ? { width: "100%" } : { width: 0 }}
+            animate={{ width: "100%" }}
+            transition={reduce ? { duration: 0.00001 } : { duration: DURATION.slowest, ease: EASE.outQuart, delay: 0.16 }}
+          />
+        ) : null}
+      </Card>
+    </m.div>
+  );
+}
+
 export function PodiumHero({ teams, className }: PodiumHeroProps) {
-  const reduce = useReducedMotion();
+  const reduce = useReducedMotion() ?? false;
   const top3 = React.useMemo(
     () => [...teams].filter((t) => t.estimated_cost > 0).sort((a, b) => b.estimated_cost - a.estimated_cost).slice(0, 3),
     [teams],
@@ -35,63 +110,19 @@ export function PodiumHero({ teams, className }: PodiumHeroProps) {
 
   return (
     <section data-testid="podium-hero" aria-label="Top three teams by monthly waste" className={cn("grid gap-4 sm:grid-cols-2 lg:grid-cols-3", className)}>
-      {top3.map((team, i) => {
-        const Icon = ICONS[i];
-        const rankNumber = i + 1;
-        return (
-          <m.div
-            key={team.name}
-            data-testid={`podium-rank-${rankNumber}`}
-            initial={reduce ? false : { opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={
-              reduce
-                ? { duration: 0.00001 }
-                : { ...SPRING.soft, delay: i * 0.04 }
-            }
-            className="relative"
-          >
-            <Card className={cn("border-2 bg-card/80 backdrop-blur", BORDERS[i])}>
-              <CardContent className="pt-6">
-                <div className="flex items-center justify-between">
-                  <span className={cn("inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider", ACCENT_TEXTS[i])}>
-                    <Icon aria-hidden="true" className="h-4 w-4" />
-                    {LABELS[i]}
-                  </span>
-                  {team.critical_count > 0 ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-mg-danger/40 bg-mg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-mg-danger">
-                      <AlertTriangle aria-hidden="true" className="h-3 w-3" />
-                      {team.critical_count} critical
-                    </span>
-                  ) : null}
-                </div>
-                <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
-                <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
-                <p className="mt-4 text-3xl font-bold tabular-nums">
-                  {/* Audit batch rank=16 — locale-locked en-US formatter so
-                      SSR and client-hydration render the same thousands
-                      separator regardless of the user's browser locale. */}
-                  {formatUsd(team.estimated_cost)}
-                  <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
-                </p>
-                {rankNumber === 1 ? (
-                  <p className="mt-2 text-xs text-muted-foreground">Owns the most waste this period.</p>
-                ) : null}
-              </CardContent>
-              {rankNumber === 1 ? (
-                <m.div
-                  data-testid="podium-rank-1-sweep"
-                  aria-hidden="true"
-                  className="absolute bottom-0 left-0 h-[2px] bg-mg-danger"
-                  initial={reduce ? { width: "100%" } : { width: 0 }}
-                  animate={{ width: "100%" }}
-                  transition={reduce ? { duration: 0.00001 } : { duration: DURATION.slowest, ease: EASE.outQuart, delay: 0.16 }}
-                />
-              ) : null}
-            </Card>
-          </m.div>
-        );
-      })}
+      {top3.map((team, i) => (
+        <PodiumCard
+          key={team.name}
+          team={team}
+          rank={(i + 1) as 1 | 2 | 3}
+          index={i}
+          icon={ICONS[i]}
+          border={BORDERS[i]}
+          accentText={ACCENT_TEXTS[i]}
+          label={LABELS[i]}
+          reduce={reduce}
+        />
+      ))}
     </section>
   );
 }

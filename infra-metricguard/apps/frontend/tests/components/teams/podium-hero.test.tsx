@@ -1,7 +1,52 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, within } from '@testing-library/react';
+import { hasReducedMotionListener, prefersReducedMotion } from 'motion-dom';
 import { PodiumHero } from '@/components/dashboard/teams/podium-hero.client';
 import type { TeamSummary } from '@/lib/api';
+
+function setReducedMotion(value: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: vi.fn().mockImplementation((q: string) => ({
+      matches: q.includes('prefers-reduced-motion') && value,
+      media: q,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })),
+  });
+  hasReducedMotionListener.current = false;
+  prefersReducedMotion.current = null;
+}
+
+// jsdom rAF polyfill timestamps barely advance under fake timers — stub rAF
+// with a setTimeout-driven scheduler whose DOMHighResTimeStamp tracks the
+// fake clock. Same shape as tests/lib/motion/use-count-up.test.ts.
+function stubAnimationFrame() {
+  let nextId = 1;
+  const handles = new Map<number, ReturnType<typeof setTimeout>>();
+  const FRAME_MS = 16;
+  let clock = 0;
+  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+    const id = nextId++;
+    const handle = setTimeout(() => {
+      clock += FRAME_MS;
+      handles.delete(id);
+      cb(clock);
+    }, FRAME_MS);
+    handles.set(id, handle);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+    const handle = handles.get(id);
+    if (handle) {
+      clearTimeout(handle);
+      handles.delete(id);
+    }
+  });
+}
 
 const teams: TeamSummary[] = [
   { name: 'team-payments', display_name: 'Payments', total_findings: 12, critical_count: 4, high_count: 6, estimated_cost: 5200, top_repository: 'orders-api' },
@@ -11,6 +56,14 @@ const teams: TeamSummary[] = [
 ];
 
 describe('<PodiumHero />', () => {
+  // Default: reduced-motion ON so the count-up snaps to target on first
+  // render — keeps the existing snapshot/structural assertions (which check
+  // the formatted $ value) stable. The inner `count-up roll` sub-describe
+  // overrides this to exercise the animation pathway.
+  beforeEach(() => {
+    setReducedMotion(true);
+  });
+
   it('renders ranks 1, 2, 3 from teams sorted by cost desc', () => {
     render(<PodiumHero teams={teams} />);
     const podium = screen.getByTestId('podium-hero');
@@ -48,6 +101,43 @@ describe('<PodiumHero />', () => {
   it('renders nothing when teams array is empty', () => {
     const { container } = render(<PodiumHero teams={[]} />);
     expect(container.firstChild).toBeNull();
+  });
+
+  describe('count-up roll on $/mo (Plan 4 Phase 2 Task 8.6)', () => {
+    beforeEach(() => {
+      setReducedMotion(false);
+      vi.useFakeTimers();
+      stubAnimationFrame();
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    });
+
+    it('rank #1 $/mo starts at $0 and rolls up to formatted target', () => {
+      render(<PodiumHero teams={teams} />);
+      const rank1 = screen.getByTestId('podium-rank-1');
+
+      // Before any rAF tick — display reads $0.
+      expect(within(rank1).getByText(/\$0/)).toBeInTheDocument();
+      expect(within(rank1).queryByText(/\$5,200/)).toBeNull();
+
+      // After the animation completes — display reads the target.
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(within(rank1).getByText(/\$5,200/)).toBeInTheDocument();
+    });
+
+    it('under prefers-reduced-motion the podium $/mo renders the target immediately', () => {
+      setReducedMotion(true);
+      render(<PodiumHero teams={teams} />);
+      const rank1 = screen.getByTestId('podium-rank-1');
+
+      // No animation — first paint already shows the formatted target.
+      expect(within(rank1).getByText(/\$5,200/)).toBeInTheDocument();
+    });
   });
 
   it('NEVER imports --mg-danger-glow (cinematic-D boundary, enforced by CI grep)', () => {
