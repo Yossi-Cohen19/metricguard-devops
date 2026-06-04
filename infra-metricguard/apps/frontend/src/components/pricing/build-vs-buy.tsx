@@ -1,4 +1,5 @@
 import { ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { formatCurrency } from '@/lib/format/currency';
 
 interface BvBColumn {
   testid: string;
@@ -14,7 +15,7 @@ const COLUMNS: readonly BvBColumn[] = [
     testid: 'build-col-diy',
     eyebrow: 'Roll your own',
     title: 'Internal tooling',
-    cost: '$4,000+ to build · weeks to maintain',
+    cost: `${formatCurrency(4000)}+ to build · weeks to maintain`,
     bullets: [
       '~1 day senior eng to scaffold',
       'No DFA/SSA — only regex hits',
@@ -26,7 +27,7 @@ const COLUMNS: readonly BvBColumn[] = [
     testid: 'build-col-sca',
     eyebrow: 'Generic SCA tool',
     title: 'Snyk / Semgrep / Sonar',
-    cost: 'From $200/mo per dev',
+    cost: `From ${formatCurrency(200)}/mo per dev`,
     bullets: [
       'Vuln/license scanning, not metric cardinality',
       'No CREATE-METRIC tracing across packages',
@@ -38,7 +39,7 @@ const COLUMNS: readonly BvBColumn[] = [
     testid: 'build-col-mg',
     eyebrow: 'MetricGuard Enterprise',
     title: 'Purpose-built for cardinality',
-    cost: `$${ENTERPRISE_MONTHLY_USD}/mo · unlimited scans`,
+    cost: `${formatCurrency(ENTERPRISE_MONTHLY_USD)}/mo · unlimited scans`,
     bullets: [
       '22 languages, 5 SSA engines, 2,063 rules',
       'Live cardinality feedback (LCFL)',

@@ -12,18 +12,12 @@
 // design decision, not a personalization. Components import these helpers
 // instead of calling `toLocaleString()` directly.
 
-const usdInteger = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 0,
-});
-
-const usdWithCents = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+// Plan 4 Phase 3 Inc 5 Task 5.5 (GAP 12) — `formatUsd` / `formatUsdCents`
+// now delegate to the canonical `formatCurrency` helper so every marketing
+// USD render goes through one Intl.NumberFormat path. `formatUsdCompact`
+// keeps its own compact-notation formatter (no equivalent in formatCurrency
+// since compact notation is dashboard-only).
+import { formatCurrency } from './currency';
 
 const usdCompact = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -34,12 +28,12 @@ const usdCompact = new Intl.NumberFormat('en-US', {
 
 /** Format a USD value with thousands separators and no decimal — e.g. $12,345. */
 export function formatUsd(value: number): string {
-  return usdInteger.format(value);
+  return formatCurrency(value);
 }
 
 /** Format a USD value with two decimals — e.g. $12,345.67. */
 export function formatUsdCents(value: number): string {
-  return usdWithCents.format(value);
+  return formatCurrency(value, { withCents: true });
 }
 
 /** Format a USD value in compact notation — e.g. $12.3K, $1.2M. */

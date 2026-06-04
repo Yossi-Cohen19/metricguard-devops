@@ -22,6 +22,7 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
 import { HeroCostPanel } from "@/components/landing/hero-cost-panel.client";
+import { HeroMoneyTickerChip } from "@/components/hero/hero-money-ticker.client";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { DetectionCoverageShowcase } from "@/components/landing/detection-coverage-showcase.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
@@ -121,15 +122,11 @@ export default function LandingPage() {
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
       <section className="relative overflow-hidden bg-[var(--mg-bg)]">
-        {/* Spec §4 Gap 8 — static at-risk money chip (no live re-roll: motion-budget safe, prefers-reduced-motion safe) */}
-        <div data-testid="hero-money-chip" className="pointer-events-none absolute right-4 top-4 z-10 md:right-8 md:top-8">
-          <span className="inline-flex items-center gap-2 rounded-full border border-[var(--mg-danger)]/30 bg-card/80 px-3 py-1.5 font-mono text-[11px] backdrop-blur">
-            <span aria-hidden className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--mg-danger)]" />
-            <span className="text-muted-foreground uppercase tracking-wider">at risk</span>
-            <span className="tabular-nums text-foreground">$47,283</span>
-            <span aria-hidden className="text-[var(--mg-danger)]">↑</span>
-          </span>
-        </div>
+        {/* Plan 4 Phase 3 Inc 5 Task 5.3 (GAP 9) — live SSE-driven money chip,
+            replaces the Inc 1 Task 1.8 static chip while preserving the same
+            top-right position + chip frame + `data-testid="hero-money-chip"`
+            selector used by hero-money-chip.test.tsx. */}
+        <HeroMoneyTickerChip initialAtRiskDollars={47283} />
         <div className="mx-auto grid max-w-7xl gap-10 px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-24 lg:grid-cols-12 lg:gap-8 lg:pt-28">
           {/* Left column — 5/12 */}
           <div className="flex flex-col justify-center lg:col-span-5">
@@ -167,8 +164,14 @@ export default function LandingPage() {
               No credit card. Credits never expire. SOC 2 attestation artifact included.
             </p>
 
-            {/* Cinematic-D dollar moment — Spec §4 GAP 1: 84px / weight-900 glow */}
-            <HeroCostPanel amount={47000} />
+            {/* Cinematic-D dollar moment — Spec §4 GAP 1: 84px / weight-900 glow.
+                Plan 4 Phase 3 Inc 5 Task 5.4 (GAP 8) — math prop renders the
+                "1.4M users × $0.006/series/mo = $8,400" line under the
+                headline so the $47,000 isn't a bare claim. */}
+            <HeroCostPanel
+              amount={47000}
+              math={{ users: 1_400_000, perSeries: 0.006, total: 8400 }}
+            />
           </div>
 
           {/* Right column — 7/12 */}

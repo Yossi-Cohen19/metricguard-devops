@@ -9,8 +9,9 @@ import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 import { DURATION, EASE } from '@/lib/motion';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
+import { formatCurrency } from '@/lib/format/currency';
 
-const USD = (n: number) => `$${n.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+const USD = (n: number) => formatCurrency(n);
 
 export interface RoiCalculatorProps {
   initial?: Partial<RoiInputs>;
@@ -56,6 +57,15 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
       emitMarketingEvent('pricing_roi_breakeven_reached', {});
     }
   }, [crossed]);
+
+  // Plan 4 Phase 3 Inc 5 Task 5.11 (GAP 11) — apply the canonical hero glow
+  // (.hero-cost-amount--display + .hero-dollar-glow-fire) on the Enterprise
+  // break-even dollar so pricing gets its own "one cinematic moment"
+  // matching the landing hero treatment. Reduced motion gates the glow off.
+  // `useReducedMotion` (already imported above) reads the same media query,
+  // works in jsdom without matchMedia polyfill, and stays in sync with the
+  // existing motion-budget hook used by the AnimatePresence transitions.
+  const heroGlow = crossed && !reduced;
 
   const onSliderChange = (key: 'repos' | 'scansPerPR' | 'engineers', value: number) => {
     if (key === 'repos') setRepos(value);
@@ -111,7 +121,15 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
             <Card className="border-0 bg-transparent shadow-none">
               <CardHeader><CardTitle>Enterprise monthly</CardTitle></CardHeader>
               <CardContent>
-                <div className="font-mono tabular-nums text-4xl">{USD(result.enterprise)}</div>
+                <div
+                  data-testid="roi-break-even"
+                  className={cn(
+                    'font-mono tabular-nums hero-cost-amount--display',
+                    heroGlow && 'hero-dollar-glow-fire',
+                  )}
+                >
+                  {USD(result.enterprise)}
+                </div>
                 <AnimatePresence>
                   {crossed && (
                     <motion.a
