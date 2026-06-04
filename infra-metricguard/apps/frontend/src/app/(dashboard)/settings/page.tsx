@@ -14,12 +14,12 @@ import { maskKey } from "@/lib/settings/mask-key";
 
 function SettingsHeader() {
   return (
-    <div>
-      <h1 className="text-2xl font-bold">Settings</h1>
-      <p className="text-sm text-muted-foreground">
-        Organization settings, billing, and integrations.
+    <header>
+      <h1 className="text-4xl font-bold tracking-tight md:text-5xl">Settings</h1>
+      <p className="mt-3 max-w-prose text-base text-muted-foreground md:text-lg">
+        Your operational console — license, billing, integrations, and the people who can change them.
       </p>
-    </div>
+    </header>
   );
 }
 
@@ -28,7 +28,7 @@ export default async function SettingsPage() {
     return await renderSettingsPage();
   } catch {
     return (
-      <div className="space-y-8">
+      <div className="space-y-12">
         <SettingsHeader />
         <div className="rounded-xl border border-border bg-background p-6">
           <p className="text-sm text-muted-foreground">
@@ -109,7 +109,7 @@ async function renderSettingsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-12">
       <SettingsHealthStrip
         licenseProvisioned={Boolean(licenseKey) || tier === "free"}
         expiresAt={expiresAt}
@@ -127,7 +127,7 @@ async function renderSettingsPage() {
 
       {/* License Key Section */}
       <section id="license-key" className="rounded-xl border border-border bg-background p-6">
-        <h2 className="text-lg font-semibold">License Key</h2>
+        <h2 className="text-xl font-semibold tracking-tight">License Key</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your license key authenticates the MetricGuard CLI. Add it to your CI/CD pipeline as{" "}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">METRICGUARD_LICENSE_KEY</code>.
@@ -163,8 +163,8 @@ async function renderSettingsPage() {
       <IntegrationsSection isAdmin={isAdmin} />
 
       {/* Roles & Permissions */}
-      <div className="rounded-xl border border-border bg-background p-6">
-        <h2 className="text-lg font-semibold">Roles & Permissions</h2>
+      <div className="rounded-xl border border-border bg-card/60 p-6">
+        <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Live roster from your Clerk organization. Admins can change roles inline.
         </p>
