@@ -68,10 +68,22 @@ export function EmptyState({
 
         {!pending && variant === "no-scans" && (
           <div className="w-full max-w-xl space-y-3">
-            <pre className="rounded-lg border bg-muted/40 px-4 py-3 text-left text-xs font-mono leading-relaxed text-foreground/90 whitespace-pre break-normal overflow-x-auto">
+            {/*
+              Plan 4 Phase 3 C-6 / Task 7.4 — mobile-safe CLI snippet.
+              Two-line continuation (`\`) plus `whitespace-pre-wrap` +
+              `break-words` so iPhone-SE users see the full
+              `--license-key $MG_LICENSE_KEY` flag without horizontal
+              scrolling. Replaces the old `whitespace-pre overflow-x-auto`
+              pair which truncated on narrow viewports.
+            */}
+            <pre
+              data-testid="empty-state-cli-snippet"
+              className="rounded-lg border bg-muted/40 px-4 py-3 text-left text-xs font-mono leading-relaxed text-foreground/90 whitespace-pre-wrap break-words"
+            >
               <span className="text-muted-foreground">$ </span>pip install metricguard
               {"\n"}
-              <span className="text-muted-foreground">$ </span>metricguard scan . --upload --license-key $MG_LICENSE_KEY
+              <span className="text-muted-foreground">$ </span>metricguard scan . --upload \
+              {"\n  "}--license-key $MG_LICENSE_KEY
             </pre>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-center gap-3">
               <Button asChild variant="default" size="sm" className="gap-2">
@@ -86,7 +98,18 @@ export function EmptyState({
                   <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
                 </Link>
               </Button>
-              <Button asChild variant="ghost" size="sm" className="gap-2">
+              {/*
+                Plan 4 Phase 3 C-6 / Task 7.4 — GitHub Action CTA hierarchy.
+                On mobile the ghost variant reads as body text; promote it
+                to a bordered tertiary action so it doesn't disappear. At
+                ≥640px (`sm:`) restore the original borderless ghost.
+              */}
+              <Button
+                asChild
+                variant="ghost"
+                size="sm"
+                className="gap-2 border border-border text-foreground/80 sm:border-0 sm:text-foreground"
+              >
                 <a
                   href="https://github.com/Yossi-Cohen19/MetricGuard#github-action"
                   target="_blank"
