@@ -19,8 +19,12 @@ describe('<RoiCalculator>', () => {
     expect(screen.getByRole('slider', { name: /engineers/i })).toHaveAttribute('aria-valuemax', '200');
   });
 
-  it('initial state shows PAYG below Enterprise → no break-even glow', () => {
-    render(<RoiCalculator />);
+  it('explicit-zero initial opts out of the default-pose cinematic moment → no glow', () => {
+    // Default pose now crosses break-even on first paint (Spec §5.3 cinematic moment —
+    // see roi-calculator-default-pose.test.tsx). Hosts that need an unanimated
+    // first-paint can opt out by passing explicit zeros; rawPayg goes to 0 < $999
+    // so crossed=false and the rationed glow stays dark.
+    render(<RoiCalculator initial={{ repos: 0, scansPerPR: 0, engineers: 0 }} />);
     const enterprise = screen.getByTestId('roi-enterprise-card');
     expect(enterprise).not.toHaveClass('roi-breakeven-glow');
     expect(screen.queryByRole('link', { name: /switch to enterprise/i })).not.toBeInTheDocument();
@@ -30,14 +34,13 @@ describe('<RoiCalculator>', () => {
     render(<RoiCalculator initial={{ repos: 50, scansPerPR: 20, engineers: 50 }} />);
     const enterprise = screen.getByTestId('roi-enterprise-card');
     expect(enterprise).toHaveClass('roi-breakeven-glow');
-    expect(screen.getByRole('link', { name: /switch to enterprise/i })).toHaveAttribute('href', '#pricing-cards');
+    expect(screen.getByRole('link', { name: /switch to enterprise/i })).toHaveAttribute('href', '#pricing-cards-heading');
   });
 
   it('fires pricing_roi_breakeven_reached exactly once per session on first crossing', () => {
-    // Start below breakeven (no initial → internal state starts at zero-repos/scans, not crossed).
-    // With CREDIT_BASE_PRICE=$50 and ENTERPRISE=$999, breakeven is at repos×scansPerPR≈0.9,
-    // so any positive value exceeds it; the zero-state prevents an immediate crossing on mount.
-    const { rerender } = render(<RoiCalculator />);
+    // Mount in opt-out (explicit-zero) pose so the breakeven event has not yet fired,
+    // then rerender past break-even twice and confirm the event fires exactly once.
+    const { rerender } = render(<RoiCalculator initial={{ repos: 0, scansPerPR: 0, engineers: 0 }} />);
     expect(emitSpy).not.toHaveBeenCalledWith('pricing_roi_breakeven_reached', expect.anything());
     rerender(<RoiCalculator initial={{ repos: 50, scansPerPR: 20, engineers: 50 }} />);
     rerender(<RoiCalculator initial={{ repos: 60, scansPerPR: 20, engineers: 50 }} />);

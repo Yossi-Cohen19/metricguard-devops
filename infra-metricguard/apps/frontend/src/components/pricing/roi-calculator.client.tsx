@@ -17,9 +17,9 @@ export interface RoiCalculatorProps {
 }
 
 export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
-  const [repos, setRepos] = useState(initial?.repos ?? 0);
-  const [scansPerPR, setScansPerPR] = useState(initial?.scansPerPR ?? 0);
-  const [engineers, setEngineers] = useState(initial?.engineers ?? 0);
+  const [repos, setRepos] = useState(initial?.repos ?? 15);
+  const [scansPerPR, setScansPerPR] = useState(initial?.scansPerPR ?? 3);
+  const [engineers, setEngineers] = useState(initial?.engineers ?? 20);
   const reduced = useReducedMotion();
 
   // Sync initial prop changes into state (supports rerender-driven test scenarios).
@@ -64,10 +64,6 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
     emitMarketingEvent('roi_snapshot_input_change', { input: key, value, surface: 'pricing' });
   };
 
-  const displayRepos = repos > 0 ? repos : (initial?.repos ?? 5);
-  const displayScans = scansPerPR > 0 ? scansPerPR : (initial?.scansPerPR ?? 3);
-  const displayEngineers = engineers > 0 ? engineers : (initial?.engineers ?? 10);
-
   return (
     <section id="roi-calculator" aria-labelledby="roi-calc-heading" className="mx-auto w-full max-w-6xl px-4 py-20">
       <h2 id="roi-calc-heading" className="text-balance text-3xl font-bold tracking-tight md:text-4xl">
@@ -80,9 +76,9 @@ export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
       <div className="mt-10 grid gap-8 lg:grid-cols-[1fr_1fr]">
         <div className="space-y-8">
           {([
-            { key: 'repos', label: 'Repos', min: 1, max: 500, value: displayRepos },
-            { key: 'scansPerPR', label: 'Scans per PR', min: 1, max: 20, value: displayScans },
-            { key: 'engineers', label: 'Engineers', min: 1, max: 200, value: displayEngineers },
+            { key: 'repos', label: 'Repos', min: 1, max: 500, value: repos },
+            { key: 'scansPerPR', label: 'Scans per PR', min: 1, max: 20, value: scansPerPR },
+            { key: 'engineers', label: 'Engineers', min: 1, max: 200, value: engineers },
           ] as const).map((s) => (
             <div key={s.key}>
               <div className="mb-2 flex items-baseline justify-between">
