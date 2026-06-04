@@ -70,7 +70,11 @@ export default async function FindingsPage() {
       return (
         <div className="space-y-6">
           <FindingsHeader />
-          <EmptyState variant="no-scans" previewHref="/preview/findings" />
+          <EmptyState
+            variant="no-scans"
+            previewHref="/preview/findings"
+            title="Run your first scan to see your highest-cost finding"
+          />
         </div>
       );
     }
