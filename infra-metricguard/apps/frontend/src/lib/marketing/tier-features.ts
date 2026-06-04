@@ -50,7 +50,7 @@ export const TIER_FEATURES: readonly TierFeatureRow[] = [
   { id: 'comp-evidence', group: 'compliance', label: 'Compliance evidence bundle', values: { payg: false, enterprise: true, oss: false } },
   { id: 'comp-codeowners', group: 'compliance', label: 'CODEOWNERS team routing', values: { payg: true, enterprise: true, oss: false } },
   { id: 'comp-policy', group: 'compliance', label: 'Policy YAML (severity + budgets)', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Datadog, Prom, CloudWatch, GCP, Azure', values: { payg: false, enterprise: true, oss: false } },
+  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Datadog, Prom, CloudWatch, GCP, Azure, Mimir, Tempo, SigNoz, OTel router', values: { payg: false, enterprise: true, oss: false } },
   // --- Support (3 rows) ---
   { id: 'sup-community', group: 'support', label: 'Community (GitHub issues)', values: { payg: true, enterprise: true, oss: true } },
   { id: 'sup-slack', group: 'support', label: 'Shared Slack channel', values: { payg: false, enterprise: true, oss: false } },

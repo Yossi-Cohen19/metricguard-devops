@@ -34,7 +34,7 @@ var scanErrorMaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
 	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),
 	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),
-	regexp.MustCompile(`whsec_[a-zA-Z0-9]+`),
+	regexp.MustCompile(`whsec_[a-zA-Z0-9/+=]+`), // Codex round-4 R4-6: parity with logmask.go (base64 +/= allowed)
 	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),
 	// G2-Issue-14: same Stripe object-ID prefixes added to
 	// middleware/logmask.go. \w+ spans Stripe's test/live infixes

@@ -307,6 +307,14 @@ export const ENV_VARS: EnvVarSpec[] = [
     purpose: "Distinct-series count at/below which a finding is OBSERVED_BOUNDED (default 1000). Invalid values silently fall back to the default; the env var is advisory.",
   },
   {
+    name: "MG_LCFL_WINDOW",
+    purpose: "Observation window for the LCFL pass (default 7d). Grammar: ^\\d+[smhdwy]$. CLI flag equivalent: --lcfl-window.",
+  },
+  {
+    name: "MG_LCFL_PROVIDER",
+    purpose: "Force a specific LCFL vendor (auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | gcp | azure | otel | opentelemetry). 'otel' / 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. CLI flag equivalent: --lcfl-provider.",
+  },
+  {
     name: "MG_AWS_INCLUDE_LINKED_ACCOUNTS",
     purpose: "Opt-in flag (=1) for AWS CloudWatch cross-account observability — enables IncludeLinkedAccounts + OwningAccounts on ListMetrics so monitoring-account customers see linked-account metrics.",
   },

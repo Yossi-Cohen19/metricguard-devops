@@ -143,8 +143,9 @@ export function PlatformCoverageBand() {
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
             MetricGuard finds cardinality risk across {PLATFORMS.length}+ observability
-            platforms. The five Live-API providers also feed runtime cardinality back into
-            the scanner on Enterprise.
+            platforms. Nine Live-API providers also feed runtime cardinality back into
+            the scanner on Enterprise (Datadog, Prometheus, AWS CloudWatch, GCP Monitoring,
+            Azure Monitor, Grafana Mimir, Grafana Tempo, SigNoz, and an OpenTelemetry router).
           </p>
         </div>
         <div
