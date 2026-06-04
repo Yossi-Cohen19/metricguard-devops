@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { AudienceToggle } from '@/components/faq/audience-toggle.client';
 
 const routerReplace = vi.fn();
@@ -95,6 +95,73 @@ describe('Toggle red underline accent — Spec §6.3', () => {
     expect(cls).toMatch(/h-\[3px\]/);
     expect(cls).toMatch(/bg-\[var\(--mg-danger/);
     expect(underline!.getAttribute('aria-hidden')).toBe('true');
+  });
+});
+
+// Task 3.2 — Spec §6.1 toggle pill sizing: text-base in h-12 pills + mobile-fit
+// container width (w-full px-4 outer, max-w-lg inner so 3 pills breathe).
+describe('Toggle pill sizing — Spec §6.1 (Inc 3 Task 3.2)', () => {
+  beforeEach(() => { installLocalStoragePolyfill(); routerReplace.mockReset(); });
+  it('all pill labels use text-base font-medium (not text-sm)', () => {
+    render(<AudienceToggle current="developer" />);
+    const buttons = screen.getAllByRole('radio');
+    expect(buttons.length).toBeGreaterThanOrEqual(2);
+    for (const b of buttons) {
+      expect(b.className).toMatch(/\btext-base\b/);
+      expect(b.className).not.toMatch(/\btext-sm\b/);
+      expect(b.className).toMatch(/font-medium/);
+    }
+  });
+  it('outer wrapper is mobile-fit (w-full px-4) so toggle breathes on small screens', () => {
+    const { container } = render(<AudienceToggle current="developer" />);
+    const radiogroup = container.querySelector('[role="radiogroup"]');
+    expect(radiogroup).not.toBeNull();
+    // Inner pill keeps max-w-lg + p-1; outer sticky wrapper carries w-full + px-4.
+    const outer = radiogroup!.parentElement;
+    expect(outer).not.toBeNull();
+    expect(outer!.className).toMatch(/\bw-full\b/);
+    expect(outer!.className).toMatch(/\bpx-4\b/);
+    expect(radiogroup!.className).toMatch(/\bmax-w-lg\b/);
+    expect(radiogroup!.className).toMatch(/\bp-1\b/);
+  });
+});
+
+// Task 3.4 — Spec §6.1 first-visit Radix Tooltip nudge ("New here? Pick the lens…")
+// Radix renders the tooltip copy in two nodes (visible + aria-live span); use
+// role="tooltip" to target the single canonical tooltip element.
+describe('First-visit tooltip — Spec §6.1 (Inc 3 Task 3.4)', () => {
+  beforeEach(() => {
+    installLocalStoragePolyfill();
+    routerReplace.mockReset();
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it('shows tooltip copy when firstVisit=true', () => {
+    render(<AudienceToggle current="developer" firstVisit />);
+    const tt = screen.getByRole('tooltip');
+    expect(tt.textContent ?? '').toMatch(/New here\? Pick the lens that matches your job/i);
+  });
+  it('auto-dismisses after 6 seconds', () => {
+    render(<AudienceToggle current="developer" firstVisit />);
+    expect(screen.queryByRole('tooltip')).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(6001); });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+  it('dismisses on first toggle interaction', () => {
+    render(<AudienceToggle current="developer" firstVisit />);
+    expect(screen.queryByRole('tooltip')).not.toBeNull();
+    fireEvent.click(screen.getByText(/i.?m a manager/i));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+  it('does NOT show tooltip when firstVisit=false', () => {
+    render(<AudienceToggle current="developer" firstVisit={false} />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+  it('does NOT show tooltip when firstVisit is unset (default)', () => {
+    render(<AudienceToggle current="developer" />);
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
 

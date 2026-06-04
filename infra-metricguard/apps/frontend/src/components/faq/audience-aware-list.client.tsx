@@ -23,6 +23,10 @@ function Block({ block, active }: { block: FaqAudienceBlock; active: boolean }) 
   const inactiveStyle = !active
     ? { visibility: 'hidden' as const, height: 0, overflow: 'hidden' as const, marginTop: 0 }
     : undefined;
+  // Inc 3 Task 3.6 — Spec §6.4: clarify the shared "For everyone" block is
+  // visible to every audience by stamping a muted eyebrow above its heading.
+  // Closes "GAP 4 — Shared block reads as missing third toggle state".
+  const isShared = block.audience === 'shared';
   return (
     <section
       data-audience={block.audience}
@@ -31,6 +35,14 @@ function Block({ block, active }: { block: FaqAudienceBlock; active: boolean }) 
       style={inactiveStyle}
       className="space-y-12"
     >
+      {isShared && (
+        <div
+          data-testid="faq-shared-eyebrow"
+          className="text-xs uppercase tracking-widest text-muted-foreground"
+        >
+          Common questions — visible to both audiences
+        </div>
+      )}
       <h2 className="text-2xl font-bold tracking-tight text-foreground md:text-3xl">
         {block.label}
       </h2>

@@ -6,6 +6,12 @@ export type FlagSpec = {
   help: string;
   enterpriseOnly?: boolean;
   status?: FlagStatus;
+  /**
+   * Optional in-page anchor (e.g. "#ci-cd") to a recipe section that actually
+   * uses this flag. Powers the "↗ See in example" jump link on FlagRow.
+   * Spec §7.4 Inc 4 — populated on the 5 highest-traffic flags only.
+   */
+  exampleHref?: string;
 };
 
 export type FlagGroup = {
@@ -52,6 +58,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     flags: [
       {
         flag: "--baseline",
+        exampleHref: "#suppression",
         help:
           "Path to a baseline JSON created with --create-baseline. Only findings NOT in the baseline are reported. Lets teams suppress pre-existing debt and fail only on new issues.",
       },
@@ -75,6 +82,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--format",
         default: "table",
+        exampleHref: "#output-formats",
         help: "Output format: table (default), json, sarif, or junit.",
       },
       {
@@ -115,11 +123,13 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     flags: [
       {
         flag: "--fail-on",
+        exampleHref: "#ci-cd",
         help:
           "Minimum severity that produces a non-zero exit code (critical, high, medium, low, info). Overrides the value in metricguard.yml.",
       },
       {
         flag: "--policy",
+        exampleHref: "#suppression",
         help:
           "Path to a metricguard-policy.yml with FinOps cost budgets, severity gates, and per-team / per-directory scoped rules. Policy violations cause a non-zero exit code.",
       },
@@ -133,6 +143,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--workers",
         default: "auto",
+        exampleHref: "#performance",
         help:
           "Number of parallel worker processes. Default is auto-tuned: min(CPU cores, (RAM × 0.75) / 3GB per worker), floor 2.",
       },

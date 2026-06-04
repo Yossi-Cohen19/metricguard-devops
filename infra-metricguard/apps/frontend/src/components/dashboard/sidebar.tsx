@@ -27,10 +27,9 @@ const OrganizationSwitcher = dynamic(
   { ssr: false }
 );
 
-const UserButton = dynamic(
-  () => import("@clerk/nextjs").then((mod) => mod.UserButton),
-  { ssr: false }
-);
+// Plan 4 Phase 3 Inc 13 Task 13.7 — UserButton moved to header right
+// cluster. The sidebar no longer imports it; the import was removed to
+// avoid pulling Clerk into the sidebar bundle for no reason.
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
@@ -253,16 +252,35 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
     return () => controller.abort();
   }, []);
 
+  // Plan 4 Phase 3 Inc 13 Task 13.14 — long org/repo names overflow the
+  // sidebar trigger and clip on narrow viewports. The wrappers now carry
+  // `min-w-0` (the canonical flex-child fix) + `truncate` on the visible
+  // text so the names ellipsis-truncate at the trigger edge. Hover
+  // surfaces the full name via the title attribute on the fallback (the
+  // Clerk-controlled OrganizationSwitcher renders its own tooltip via
+  // appearance.elements).
   const orgFallback = (
-    <div className="rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground">
+    <div
+      data-testid="sidebar-org-name"
+      title="Local Dev Org"
+      className="min-w-0 truncate rounded-md border bg-background px-3 py-2 text-sm text-muted-foreground"
+    >
       Local Dev Org
     </div>
   );
 
   const userFallback = (
-    <div className="flex items-center gap-2 text-sm text-muted-foreground">
+    <div className="flex min-w-0 items-center gap-2 text-sm text-muted-foreground">
       <User aria-hidden="true" className="h-5 w-5 shrink-0" />
-      {!collapsed && <span>Dev User</span>}
+      {!collapsed && (
+        <span
+          data-testid="sidebar-user-name"
+          title="Dev User"
+          className="min-w-0 truncate"
+        >
+          Dev User
+        </span>
+      )}
     </div>
   );
 
@@ -289,13 +307,23 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
 
         {/* Org Switcher */}
         {!collapsed && (
-          <div className="px-3 pb-3">
+          <div
+            data-testid="sidebar-org-switcher"
+            className="min-w-0 px-3 pb-3"
+          >
             {isClerkConfigured ? (
               <OrganizationSwitcher
                 appearance={{
                   elements: {
-                    rootBox: "w-full",
-                    organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                    // Plan 4 Phase 3 Inc 13 Task 13.14 — `min-w-0` on the
+                    // rootBox + `truncate` on the trigger label so long
+                    // org names ellipsis-truncate instead of overflowing
+                    // the sidebar gutter.
+                    rootBox: "w-full min-w-0",
+                    organizationSwitcherTrigger:
+                      "w-full min-w-0 justify-start rounded-md border bg-background px-3 py-2 text-sm",
+                    organizationSwitcherTriggerIcon: "shrink-0",
+                    organizationPreviewMainIdentifier: "truncate min-w-0",
                   },
                 }}
               />
@@ -311,13 +339,13 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
 
         <Separator />
 
-        {/* Footer */}
+        {/* Footer — Plan 4 Phase 3 Inc 13 Task 13.7: UserButton relocated
+            to the dashboard header right cluster (Yossi V-or-E Reading B).
+            Sidebar footer now only carries the collapse-toggle. The
+            local-dev fallback avatar still renders so non-Clerk dev mode
+            doesn't look broken. */}
         <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
-          {isClerkConfigured ? (
-            <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
-          ) : (
-            userFallback
-          )}
+          {!isClerkConfigured && userFallback}
           <Button variant="ghost" size="icon" onClick={onToggle} className="h-8 w-8">
             {collapsed ? <ChevronRight aria-hidden="true" className="h-4 w-4" /> : <ChevronLeft aria-hidden="true" className="h-4 w-4" />}
           </Button>
@@ -373,13 +401,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
 
             <Separator />
 
-            {/* Footer */}
+            {/* Footer — Inc 13 Task 13.7: UserButton moved to header
+                right cluster. Mobile drawer footer left empty when Clerk
+                is configured (the avatar lives in the header); the
+                local-dev fallback still renders so dev mode looks right. */}
             <div className="flex items-center justify-between p-3">
-              {isClerkConfigured ? (
-                <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
-              ) : (
-                userFallback
-              )}
+              {!isClerkConfigured && userFallback}
             </div>
           </aside>
         </>

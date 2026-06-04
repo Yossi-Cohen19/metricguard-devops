@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   Crown,
   DollarSign,
-  Gift,
   ShieldAlert,
   TrendingUp,
   UserPlus,
@@ -18,8 +17,11 @@ import {
   Zap,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { KPI } from "@/components/ui/kpi";
 import { Badge } from "@/components/ui/badge";
+import { AdminKPI } from "@/components/admin/admin-kpi";
+import { FinOpsDebtHero } from "@/components/admin/finops-debt-hero";
+import { CouponTable } from "@/components/admin/coupon-table";
+import { AdminHeader } from "@/components/admin/admin-header";
 import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import {
   fetchAdminMetrics,
@@ -43,15 +45,7 @@ const fmtUSDPrecise = (n: number) =>
 function AdminFallback() {
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
-          <p className="text-sm text-muted-foreground">
-            KPI feed temporarily unavailable. Refresh in a moment.
-          </p>
-        </div>
-      </div>
+      <AdminHeader />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="h-24 rounded-lg border bg-muted/20" />
         <div className="h-24 rounded-lg border bg-muted/20" />
@@ -107,6 +101,20 @@ async function renderAdminPage() {
       top_orgs: [],
     };
 
+  // Inc 12 Task 12.4 — empathetic "Last signup: Nd ago" chip text for
+  // the New Orgs (7d) zero-state. Derived from the newest recentOrgs row.
+  const lastSignupChip = (() => {
+    if (recentOrgs.length === 0) return "No signups yet";
+    const newest = recentOrgs[0];
+    const daysAgo = Math.max(
+      0,
+      Math.floor(
+        (Date.now() - new Date(newest.created_at).getTime()) / 86_400_000,
+      ),
+    );
+    return daysAgo === 0 ? "Last signup: today" : `Last signup: ${daysAgo}d ago`;
+  })();
+
   const tierColors: Record<string, string> = {
     pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
     enterprise: "bg-severity-medium/20 text-severity-medium border-severity-medium/30",
@@ -117,97 +125,93 @@ async function renderAdminPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Crown aria-hidden="true" className="h-6 w-6 text-severity-medium" />
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Super Admin</h1>
-          <p className="text-sm text-muted-foreground">
-            Founder-only platform metrics: revenue, growth, engagement, FinOps impact.
-          </p>
-        </div>
-      </div>
+      <AdminHeader />
 
-      {/* Revenue */}
+      {/* Revenue — Inc 12 editorial 3-col grid; Credit Revenue (30d)
+          folded into the all-time card subtext to preserve the rhythm. */}
       <div>
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
           Revenue
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPI
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <AdminKPI
             title="MRR"
             value={fmtUSD(m.mrr_usd)}
             icon={TrendingUp}
             subtext={`${m.tier_enterprise} Enterprise × $${ENTERPRISE_MONTHLY_USD}/mo`}
             variant="success"
+            animatedNumeric={{ value: m.mrr_usd, prefix: "$" }}
           />
-          <KPI
+          <AdminKPI
             title="ARR (run-rate)"
             value={fmtUSD(m.arr_usd)}
             icon={DollarSign}
             subtext="MRR × 12"
+            animatedNumeric={{ value: m.arr_usd, prefix: "$" }}
           />
-          <KPI
+          <AdminKPI
             title="Credit Revenue (all-time)"
             value={fmtUSD(m.credit_revenue_all_time_usd)}
             icon={Zap}
-            subtext={`${m.total_credits_purchased} credits sold`}
-          />
-          <KPI
-            title="Credit Revenue (30d)"
-            value={fmtUSD(m.credit_revenue_30d_usd)}
-            icon={Zap}
-            subtext="Last 30 days"
+            subtext={`${m.total_credits_purchased} credits sold · ${fmtUSD(m.credit_revenue_30d_usd)} in last 30d`}
+            animatedNumeric={{ value: m.credit_revenue_all_time_usd, prefix: "$" }}
           />
         </div>
       </div>
 
-      {/* Growth */}
+      {/* Growth — Inc 12 editorial 3-col grid; 30d signups folded into
+          the 7d card subtext so the headline reads as the recent pulse. */}
       <div>
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
           Growth
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPI
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <AdminKPI
             title="Total Users"
             value={m.total_users < 0 ? "—" : m.total_users.toLocaleString()}
             icon={Users}
             subtext={m.total_users < 0 ? "Clerk unreachable" : "All Clerk-registered users"}
+            href="/admin/orgs"
           />
-          <KPI
+          <AdminKPI
             title="Total Organisations"
             value={m.total_orgs.toLocaleString()}
             icon={Building2}
             subtext="Active licensed orgs"
+            href="/admin/orgs"
           />
-          <KPI
+          <AdminKPI
             title="New Orgs (7d)"
             value={m.new_orgs_7d.toLocaleString()}
             icon={UserPlus}
-            subtext="Past 7 days"
+            subtext={`Past 7 days · ${m.new_orgs_30d} in last 30d`}
             variant={m.new_orgs_7d > 0 ? "success" : "default"}
-          />
-          <KPI
-            title="New Orgs (30d)"
-            value={m.new_orgs_30d.toLocaleString()}
-            icon={UserPlus}
-            subtext="Past 30 days"
+            zeroState={{ label: lastSignupChip }}
+            href="/admin/orgs?sort=created_at"
           />
         </div>
       </div>
 
-      {/* Engagement */}
+      {/* Engagement — Inc 12 cinematic-D moment. FinOpsDebtHero spans two
+          columns inside the 4-col grid, leaving room for three sibling
+          KPIs at the editorial scale. */}
       <div>
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
           Engagement
         </h2>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPI
+          <FinOpsDebtHero
+            wasteUsd={m.total_estimated_waste_usd}
+            savedUsd={m.total_saved_usd}
+          />
+          <AdminKPI
             title="Total Scans"
             value={m.total_scans.toLocaleString()}
             icon={BarChart3}
             subtext={`${m.scans_30d} in last 30d, ${m.scans_7d} in last 7d`}
+            href="/admin/orgs"
           />
-          <KPI
+          <AdminKPI
             title="Active Orgs (30d)"
             value={m.active_orgs_30d.toLocaleString()}
             icon={CheckCircle2}
@@ -217,117 +221,64 @@ async function renderAdminPage() {
                 : ""
             }
             variant={m.active_orgs_30d > 0 ? "success" : "default"}
+            href="/admin/orgs?filter=active"
           />
-          <KPI
+          <AdminKPI
             title="Open Findings"
             value={m.open_findings.toLocaleString()}
             icon={AlertTriangle}
             subtext={`${m.critical_open} critical, of ${m.total_findings} ever found`}
             variant={m.critical_open > 0 ? "warning" : "default"}
-          />
-          <KPI
-            title="FinOps Debt Detected"
-            value={fmtUSD(m.total_estimated_waste_usd)}
-            icon={DollarSign}
-            subtext={`$${m.total_saved_usd.toLocaleString()} resolved → savings`}
-            variant="danger"
+            href="/findings?status=open"
           />
         </div>
       </div>
 
-      {/* Customer mix */}
+      {/* Customer mix — Inc 12 editorial 3-col grid; Legacy/Free folded
+          into the Past Due card subtext so the headline emphasizes
+          actionable revenue states. */}
       <div>
         <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
           Customer Mix
         </h2>
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <KPI
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <AdminKPI
             title="Enterprise"
             value={m.tier_enterprise.toLocaleString()}
             icon={Crown}
             subtext={fmtUSDPrecise(m.tier_enterprise * 800) + "/mo"}
             variant="success"
+            href="/admin/orgs?tier=enterprise"
           />
-          <KPI
+          <AdminKPI
             title="Credits (Pay-as-you-Go)"
             value={m.tier_credits.toLocaleString()}
             icon={Zap}
             subtext="Per-scan billing"
+            href="/admin/orgs?tier=credits"
           />
-          <KPI
-            title="Legacy / Free"
-            value={m.tier_free_legacy.toLocaleString()}
-            icon={Building2}
-            subtext="Pre-launch grandfathered"
-          />
-          <KPI
+          <AdminKPI
             title="Past Due"
             value={m.past_due.toLocaleString()}
             icon={AlertTriangle}
-            subtext={m.past_due > 0 ? "Payment failed — needs attention" : "All current"}
+            subtext={
+              m.past_due > 0
+                ? `Payment failed — needs attention · Legacy/Free: ${m.tier_free_legacy}`
+                : `All current · Legacy/Free: ${m.tier_free_legacy}`
+            }
             variant={m.past_due > 0 ? "danger" : "default"}
+            href="/admin/orgs?filter=past_due"
           />
         </div>
       </div>
 
-      {/* Coupons */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Gift aria-hidden="true" className="h-4 w-4 text-primary" />
-            Coupon Redemptions
-          </CardTitle>
-          <span className="text-xs text-muted-foreground">
-            {m.total_coupon_redemptions} total · {m.credits_granted_by_coupons} credits granted
-          </span>
-        </CardHeader>
-        <CardContent>
-          {m.coupon_breakdown.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
-              No coupons defined yet.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
-                    <th className="text-left font-medium pb-2">Code</th>
-                    <th className="text-right font-medium pb-2">Credits / use</th>
-                    <th className="text-right font-medium pb-2">Redeemed</th>
-                    <th className="text-right font-medium pb-2">Granted</th>
-                    <th className="text-left font-medium pb-2 pl-4">Status</th>
-                    <th className="text-left font-medium pb-2 pl-4">Expires</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {m.coupon_breakdown.map((c) => (
-                    <tr key={c.code} className="border-b border-border/50">
-                      <td className="py-3 font-mono text-xs">{c.code}</td>
-                      <td className="py-3 text-right tabular-nums">{c.credits_per_use}</td>
-                      <td className="py-3 text-right tabular-nums font-semibold">{c.redeemed}</td>
-                      <td className="py-3 text-right tabular-nums">{c.credits_granted}</td>
-                      <td className="py-3 pl-4">
-                        {c.expired ? (
-                          <Badge variant="outline" className="border-muted-foreground/30 text-muted-foreground">
-                            Expired
-                          </Badge>
-                        ) : c.active ? (
-                          <Badge variant="success">Active</Badge>
-                        ) : (
-                          <Badge variant="outline">Disabled</Badge>
-                        )}
-                      </td>
-                      <td className="py-3 pl-4 text-xs text-muted-foreground">
-                        {new Date(c.expires_at).toLocaleDateString()}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* Coupons — Inc 12 Task 12.5: extracted into <CouponTable/> with
+          scroll affordance + above-fold first-row preview. */}
+      <CouponTable
+        rows={m.coupon_breakdown}
+        totalRedemptions={m.total_coupon_redemptions}
+        totalCreditsGranted={m.credits_granted_by_coupons}
+      />
 
       {/* Stripe drift indicator */}
       {drift && drift.stripe_reachable && (

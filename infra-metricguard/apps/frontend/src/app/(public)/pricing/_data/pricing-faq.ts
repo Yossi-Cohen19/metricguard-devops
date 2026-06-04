@@ -4,6 +4,11 @@ export interface PricingFaqItem {
   answer: string;
 }
 
+// Spec §5.5 8-question mandate. Replaces the prior shipping set that drifted
+// from spec (faq-free-tier / faq-ci-integration / faq-sarif-upload /
+// faq-team-billing). The 4 spec-mandated buyer-objection rows are
+// faq-trial-enterprise / faq-enterprise-billing / faq-air-gap /
+// faq-self-hosted (Plan 4 Phase 3 Inc 2 Task 2.7).
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
   {
     id: 'faq-what-is-a-scan',
@@ -18,28 +23,28 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'Pay-as-you-Go credits never expire — they stay in your account until used. Enterprise flat-rate plans are per-month and reset on your billing date.',
   },
   {
-    id: 'faq-volume-pricing',
-    question: 'Is there volume pricing above 50 scans per month?',
+    id: 'faq-trial-enterprise',
+    question: 'Can I trial Enterprise?',
     answer:
-      'Yes. Enterprise plans start at $800/mo for unlimited scans. For very high-volume requirements (500+ scans/day) contact us for a custom quote.',
+      'Yes — a 14-day Enterprise trial is available on request. Email sales@metricguard.io with your org and we will provision a temporary license that unlocks LCFL, compliance evidence, and the executive report. No credit card required during the trial.',
   },
   {
-    id: 'faq-free-tier',
-    question: 'Is there a free tier?',
+    id: 'faq-enterprise-billing',
+    question: 'How does Enterprise billing work?',
     answer:
-      'The Community (OSS) edition is free forever — Semgrep layer only, no DFA/SSA analysis, no SARIF upload. A 14-day Enterprise trial is available on request.',
+      'Enterprise is a flat $999/mo invoiced monthly via Stripe (USD today; EUR/GBP coming soon). Unlimited scans across every repo in your Clerk org. Annual prepay with discount is available on request; cancel any time and we will prorate the unused portion within the first 7 days of the cycle.',
   },
   {
-    id: 'faq-ci-integration',
-    question: 'Does the price change if I run scans in CI on every PR?',
+    id: 'faq-air-gap',
+    question: 'What about air-gap / offline environments?',
     answer:
-      'Each CI run is one scan. Use `--staged` or `--diff origin/main` in PR mode to scan only changed files — those still count as one scan but complete faster and cost the same.',
+      'Set `MG_LICENSE_OFFLINE=1` to skip the HTTPS refresh check on JWT expiry — the CLI then runs entirely offline using the cached license. Air-gap evaluations come with a downloadable license bundle and a 7-day grace on rotation. SARIF stays local; `--upload` is optional.',
   },
   {
-    id: 'faq-sarif-upload',
-    question: 'Is SARIF upload included in all plans?',
+    id: 'faq-self-hosted',
+    question: 'Is there a self-hosted option?',
     answer:
-      'SARIF upload (`--upload`) requires an Enterprise or Pay-as-you-Go license. Community edition produces local SARIF output but cannot push to the SaaS dashboard.',
+      'Yes — Enterprise customers can self-host the SaaS layer (Postgres + Go API + Next.js dashboard) on their own AWS/GCP/Azure account. We ship the OpenTofu modules used to deploy our production environment so you can bring your own KMS, VPC, and IAM. Contact sales for the self-host runbook.',
   },
   {
     id: 'faq-refund-policy',
@@ -48,9 +53,9 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
       'Unused credits purchased in the last 30 days are fully refundable. Credits older than 30 days are non-refundable. Enterprise subscriptions can be cancelled at any time; prorated refunds are available within the first 7 days of a billing cycle.',
   },
   {
-    id: 'faq-team-billing',
-    question: 'Can multiple team members share one license?',
+    id: 'faq-volume-pricing',
+    question: 'Is there volume pricing above 50 credits?',
     answer:
-      'Yes. Enterprise licenses are org-scoped via Clerk — every member of your Clerk organisation shares the same license key. Pay-as-you-Go credits are also org-scoped.',
+      'Yes — the 50-credit bundle already lands at $32/scan. For workloads above ~500 scans/month, Enterprise at $999/mo is almost always cheaper. Above 100K scans/year we offer custom Enterprise contracts; email sales@metricguard.io.',
   },
 ] as const;

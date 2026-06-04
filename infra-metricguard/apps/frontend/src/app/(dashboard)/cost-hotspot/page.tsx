@@ -5,6 +5,7 @@ import { fetchByRepository, type RepositoryCost } from "@/lib/api";
 import { safeAuth } from "@/lib/auth-helper";
 import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { PageH1 } from "@/components/dashboard/page-h1";
 import { buildHotspotRects } from "./build-hotspot-rects";
 
 async function getLicenseKey(): Promise<string | null> {
@@ -27,7 +28,13 @@ async function loadRepos(licenseKey: string): Promise<RepositoryCost[] | null> {
 function CostHotspotHeader() {
   return (
     <div>
-      <h1 className="text-2xl font-semibold">Cost Hotspot</h1>
+      {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+      <PageH1
+        icon="cost-hotspot"
+        className="flex items-center gap-2 text-2xl font-semibold"
+      >
+        Cost Hotspot
+      </PageH1>
       <p className="text-sm text-muted-foreground">
         Each cell is a repository. Area = monthly cost. Color = severity density.
       </p>

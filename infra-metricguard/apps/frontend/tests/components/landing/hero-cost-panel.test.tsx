@@ -51,4 +51,22 @@ describe('<HeroCostPanel /> (Plan 4 Phase 1 Task 5.1 — cinematic-D dollar)', (
     expect(screen.getByText(/estimated cost/i)).toBeInTheDocument();
     expect(screen.getByText(/per month/i)).toBeInTheDocument();
   });
+
+  // Plan 4 Phase 3 Inc 5 Task 5.4 (GAP 8) — cost-math line under the dollar amount.
+  it('renders the cost-math line "~1.4M users × $0.006/series/mo = $8,400" when math prop supplied', () => {
+    render(<HeroCostPanel amount={47000} math={{ users: 1_400_000, perSeries: 0.006, total: 8400 }} />);
+    const math = screen.getByTestId('hero-cost-math');
+    expect(math).toBeVisible();
+    expect(math.textContent).toContain('1.4M users');
+    // U+00D7 multiplication sign — typographic correctness vs ASCII 'x'.
+    expect(math.textContent).toContain('×');
+    expect(math.textContent).toContain('$0.006/series/mo');
+    expect(math.textContent).toContain('$8,400');
+    expect(math.className).toMatch(/font-mono/);
+  });
+
+  it('omits the cost-math line when math prop is not supplied', () => {
+    render(<HeroCostPanel amount={47000} />);
+    expect(screen.queryByTestId('hero-cost-math')).toBeNull();
+  });
 });

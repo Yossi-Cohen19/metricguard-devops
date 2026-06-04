@@ -31,9 +31,13 @@ export function CIInstallSnippets({ maskedKey, rawKey }: Props) {
   }
 
   return (
-    <section className="mt-6 rounded-xl border border-border bg-background p-6">
-      <h3 className="text-sm font-semibold">CI install snippets</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
+    <details className="mt-6 group rounded-xl border border-border bg-background p-6 open:pb-6">
+      <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-semibold marker:hidden [&::-webkit-details-marker]:hidden">
+        <span>CI install snippets — copy a starter config</span>
+        <span className="text-xs font-normal text-muted-foreground group-open:hidden">Show</span>
+        <span className="hidden text-xs font-normal text-muted-foreground group-open:inline">Hide</span>
+      </summary>
+      <p className="mt-2 text-xs text-muted-foreground">
         Display shows masked key; Copy writes the real key to clipboard.
       </p>
       <Tabs defaultValue="github" className="mt-4">
@@ -68,6 +72,6 @@ export function CIInstallSnippets({ maskedKey, rawKey }: Props) {
           </TabsContent>
         ))}
       </Tabs>
-    </section>
+    </details>
   );
 }

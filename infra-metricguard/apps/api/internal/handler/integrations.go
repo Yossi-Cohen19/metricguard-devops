@@ -37,15 +37,24 @@ func NewIntegrationsHandler(db DB, log *slog.Logger, cr *crypto.Crypto) *Integra
 // IntegrationConfigResponse is returned to the frontend. Sensitive fields
 // (full webhook URLs, API tokens) are masked — the frontend only ever needs
 // to know that *something* is configured and whether the toggle is on.
+//
+// LastAlertAt (Plan 4 Phase 3 Inc 11.5) is the wall-clock of the most-
+// recent successful alert dispatch through this integration. Nil =
+// never fired (configured-but-quiet). The dedicated GET /api/v1/
+// integrations/{provider}/last endpoint is the SWR-friendly read path
+// for the IntegrationLastFired widget; including the field on List is
+// a convenience for the Settings page initial render so it doesn't have
+// to make N additional per-provider requests on first paint.
 type IntegrationConfigResponse struct {
-	Provider         string `json:"provider"`
-	Enabled          bool   `json:"enabled"`
-	MinSeverity      string `json:"min_severity"`
-	SlackWebhookMask string `json:"slack_webhook_url_mask,omitempty"`
-	JiraBaseURL      string `json:"jira_base_url,omitempty"`
-	JiraEmail        string `json:"jira_email,omitempty"`
-	JiraTokenMask    string `json:"jira_api_token_mask,omitempty"`
-	JiraProjectKey   string `json:"jira_project_key,omitempty"`
+	Provider         string     `json:"provider"`
+	Enabled          bool       `json:"enabled"`
+	MinSeverity      string     `json:"min_severity"`
+	SlackWebhookMask string     `json:"slack_webhook_url_mask,omitempty"`
+	JiraBaseURL      string     `json:"jira_base_url,omitempty"`
+	JiraEmail        string     `json:"jira_email,omitempty"`
+	JiraTokenMask    string     `json:"jira_api_token_mask,omitempty"`
+	JiraProjectKey   string     `json:"jira_project_key,omitempty"`
+	LastAlertAt      *time.Time `json:"last_alert_at,omitempty"`
 }
 
 // validSeverities are the threshold values the UI can request. Order matters:
@@ -110,7 +119,7 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	rows, err := h.db.Query(ctx,
-		`SELECT provider, enabled, config_enc FROM integration_configs WHERE org_id = $1`,
+		`SELECT provider, enabled, config_enc, last_alert_at FROM integration_configs WHERE org_id = $1`,
 		orgID,
 	)
 	if err != nil {
@@ -123,11 +132,12 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 	configs := []IntegrationConfigResponse{}
 	for rows.Next() {
 		var (
-			provider string
-			enabled  bool
-			encCfg   []byte
+			provider    string
+			enabled     bool
+			encCfg      []byte
+			lastAlertAt *time.Time
 		)
-		if err := rows.Scan(&provider, &enabled, &encCfg); err != nil {
+		if err := rows.Scan(&provider, &enabled, &encCfg, &lastAlertAt); err != nil {
 			continue
 		}
 		var cfg map[string]string
@@ -137,6 +147,7 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 			Provider:    provider,
 			Enabled:     enabled,
 			MinSeverity: normalizeMinSeverity(cfg["min_severity"]),
+			LastAlertAt: lastAlertAt,
 		}
 		if provider == "slack" {
 			c.SlackWebhookMask = maskSecret(cfg["webhook_url"])
@@ -334,6 +345,123 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		resp.JiraProjectKey = cfg["project_key"]
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// IntegrationLastResponse is the body returned by GET /api/v1/integrations/
+// {provider}/last. last_alert_at is null when the integration row exists
+// but has never fired (configured-but-quiet); 404 is returned when there
+// is no integration_configs row for the (org, provider) tuple at all.
+type IntegrationLastResponse struct {
+	Provider    string     `json:"provider"`
+	LastAlertAt *time.Time `json:"last_alert_at"`
+}
+
+// Last returns the most-recent dispatch time for an org's Slack or Jira
+// integration. Powers the Frontend SettingsIntegrationCard
+// IntegrationLastFired SWR widget (Plan 4 Phase 3 Inc 11.5) so customers
+// can confirm their integration is actually delivering without grepping
+// Slack channel history.
+//
+// GET /api/v1/integrations/{provider}/last
+//
+// Behavior:
+//   - 401 if org context is missing.
+//   - 400 if provider is not in {slack, jira}.
+//   - 404 if no integration_configs row exists for (org, provider).
+//   - 200 with {"provider":..., "last_alert_at":null} when the row exists
+//     but last_alert_at is NULL (configured but never fired).
+//   - 200 with {"provider":..., "last_alert_at":"<RFC3339>"} otherwise.
+//
+// Writes to last_alert_at happen in recordIntegrationFire below, called
+// from every real alert dispatch site (SARIF scan-summary Slack, auto-
+// create Jira, and the Settings test-alert button).
+func (h *IntegrationsHandler) Last(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	provider := chi.URLParam(r, "provider")
+	if provider != "slack" && provider != "jira" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid provider"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	// **time.Time so pgx can scan NULL into a nil *time.Time. *time.Time
+	// alone would fail "cannot scan NULL into *time.Time".
+	var lastAlertAt *time.Time
+	err := h.db.QueryRow(ctx,
+		`SELECT last_alert_at FROM integration_configs
+		 WHERE org_id = $1 AND provider = $2`,
+		orgID, provider,
+	).Scan(&lastAlertAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "integration not configured"})
+		return
+	}
+	if err != nil {
+		h.log.Error("integrations last: query", "error", err, "org_id", orgID, "provider", provider)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, IntegrationLastResponse{
+		Provider:    provider,
+		LastAlertAt: lastAlertAt,
+	})
+}
+
+// recordIntegrationFire stamps integration_configs.last_alert_at = NOW()
+// for the (orgID, provider) tuple. Called from every real alert dispatch
+// site (SARIF scan-summary Slack, auto-created Jira issue, Settings test-
+// alert button).
+//
+// Best-effort: a heartbeat-write failure must NEVER block the caller (the
+// alert ALREADY fired — the heartbeat is a UI affordance, not part of the
+// alert delivery contract). Errors are logged at WARN and otherwise
+// swallowed. The function also no-ops on an empty org or an unrecognized
+// provider so a stray caller can't silently create rows with garbage
+// provider names (the CHECK constraint on integration_configs.provider
+// would in fact reject those, but defense in depth keeps the call sites
+// simple — pass through whatever provider name you have and the helper
+// filters).
+//
+// The UPDATE intentionally targets only existing rows: an org that has
+// never configured Slack/Jira through the Settings PUT will have no row,
+// and we don't want to create one here (the row's enabled flag and
+// config_enc blob would be missing, breaking subsequent List / Toggle
+// reads). Real fires only happen against configured integrations, so the
+// no-row case is by construction unreachable from the dispatch sites —
+// but if it ever happens, log + swallow keeps the alert delivery path
+// honest.
+func recordIntegrationFire(db DB, ctx context.Context, orgID, provider string, log *slog.Logger) {
+	if orgID == "" {
+		return
+	}
+	if provider != "slack" && provider != "jira" {
+		return
+	}
+
+	// Detached short timeout — the alert dispatch has already completed
+	// in the caller's context. If the heartbeat write hits a pool slot
+	// shortage, fail fast rather than queueing behind the upload that
+	// already returned 201 to the user.
+	fireCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	if _, err := db.Exec(fireCtx,
+		`UPDATE integration_configs SET last_alert_at = NOW()
+		 WHERE org_id = $1 AND provider = $2`,
+		orgID, provider,
+	); err != nil {
+		// Best-effort: log + swallow. NEVER propagate up.
+		log.Warn("integration heartbeat write failed",
+			"error", err, "org_id", orgID, "provider", provider)
+	}
 }
 
 // IsAutoCreateEnabled checks the DB for whether an org has Jira auto-create on.
@@ -538,6 +666,12 @@ func (h *IntegrationsHandler) Test(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// Plan 4 Phase 3 Inc 11.5 — stamp last_alert_at on a successful test
+	// dispatch too. The test button is the customer's primary "did my
+	// integration actually fire?" affordance, so the heartbeat widget
+	// should reflect it as a real fire.
+	recordIntegrationFire(h.db, ctx, orgID, provider, h.log)
 
 	h.log.Info("integration test dispatched",
 		"provider", provider, "org_id", orgID, "test_mode", req.TestMode)

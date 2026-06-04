@@ -37,3 +37,41 @@ describe('<CrossAudienceNudge>', () => {
     expect(emitSpy).toHaveBeenCalledWith('faq_cross_audience_link_copy', { other: 'manager' });
   });
 });
+
+// Inc 3 Task 3.7 — Spec §6.8: restore full "toggle persists in their browser"
+// copy + add a SPRING.snappy "Link copied — opens straight to the [other] view"
+// toast so users see acknowledgment of the click. We rely on real timers and
+// findByText's built-in polling so the writeText promise can resolve.
+describe('CrossAudienceNudge — Spec §6.8 copy + toast (Inc 3 Task 3.7)', () => {
+  it('renders full spec copy "toggle persists in their browser"', () => {
+    render(<CrossAudienceNudge current="developer" origin="https://x" />);
+    expect(screen.getByText(/toggle persists in their browser/i)).toBeInTheDocument();
+  });
+
+  it('developer current → toast says "engineering leader view" on copy', async () => {
+    render(<CrossAudienceNudge current="developer" origin="https://x" />);
+    fireEvent.click(screen.getByRole('button', { name: /copy share link/i }));
+    // findByText polls until the writeText promise resolves + setCopied(true) flushes.
+    expect(
+      await screen.findByText(/Link copied — opens straight to the engineering leader view/i),
+    ).toBeInTheDocument();
+  });
+
+  it('manager current → toast says "developer view" on copy', async () => {
+    render(<CrossAudienceNudge current="manager" origin="https://x" />);
+    fireEvent.click(screen.getByRole('button', { name: /copy share link/i }));
+    expect(
+      await screen.findByText(/Link copied — opens straight to the developer view/i),
+    ).toBeInTheDocument();
+  });
+
+  it('toast auto-dismisses after ~1.8s', async () => {
+    render(<CrossAudienceNudge current="developer" origin="https://x" />);
+    fireEvent.click(screen.getByRole('button', { name: /copy share link/i }));
+    expect(await screen.findByText(/Link copied/i)).toBeInTheDocument();
+    // waitForElementToBeRemoved would also work; use a generous real-timer wait
+    // because the test runs against a real 1800ms setTimeout in the component.
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(screen.queryByText(/Link copied/i)).toBeNull();
+  }, 5000);
+});

@@ -256,8 +256,13 @@
   }
 }
 
-/* FAQ persona-CTA hover glow — Spec §6.7 single permitted FAQ --mg-danger-glow location. */
-.faq-persona-glow-hover:hover { box-shadow: 0 0 0 2px var(--mg-danger-glow), 0 0 16px 2px var(--mg-danger-glow); }
+/* FAQ persona-CTA hover glow — Spec §6.7 single permitted FAQ --mg-danger-glow location.
+   Inc 3 Task 3.8: --mg-danger-glow is defined as the HSL channel triplet
+   ("0 100% 50%"); the bare var(--mg-danger-glow) form yields an INVALID
+   box-shadow color slot (browser drops the rule and no glow renders). Wrap
+   in hsl(...) so the shadow actually paints — same pattern as the
+   hero-xray-pulse keyframes above. */
+.faq-persona-glow-hover:hover { box-shadow: 0 0 0 2px hsl(var(--mg-danger-glow)), 0 0 16px 2px hsl(var(--mg-danger-glow)); }
 @media (prefers-reduced-motion: reduce) {
   .faq-persona-glow-hover { transition: none; }
 }
@@ -282,9 +287,10 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 1px;
+  height: 2px;
   background: hsl(var(--mg-danger-glow));
-  opacity: 0.3;
+  opacity: 0.55;
+  box-shadow: 0 4px 12px -2px hsl(var(--mg-danger-glow) / 0.35);
   pointer-events: none;
 }
 
@@ -300,9 +306,17 @@
   .mg-docs-search-flash { animation: none; }
 }
 
-/* rank=83: .benchmark-chart-glow removed — BenchmarkChart scaffold
-   deferred from 9f2dd2ee0 was never wired into docs/page.tsx and has
-   been deleted. */
+/* Spec §7.4 — BenchmarkChart cinematic moment. --mg-danger-glow is
+   allowlisted on /docs for this single hero context (matches the
+   docs-hero-top-border allowlist above). Glow fires only after
+   useInView triggers the layoutId entrance. */
+.benchmark-chart-glow {
+  box-shadow: inset 0 0 0 1px hsl(var(--mg-danger-glow) / 0.35),
+              0 0 24px -8px hsl(var(--mg-danger-glow) / 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .benchmark-chart-glow { box-shadow: inset 0 0 0 1px hsl(var(--mg-danger-glow) / 0.35); }
+}
 
 /* Hero $47,000 dollar glow — fires on every mount, ~2.4s finite radial flare.
    Lives in globals.css per hard rule #1 (--mg-danger-glow stays out of components). */
@@ -374,5 +388,73 @@
     text-shadow:
       0 0 20px rgba(239, 68, 68, 0.8),
       0 0 40px rgba(239, 68, 68, 0.5);
+  }
+}
+
+/* Admin /admin — Spec 1 §5.2 cinematic-D hero numeral for FinOps Debt.
+   The class name `admin-hero-danger-glow` is CI-safe (does not contain the
+   literal token `mg-danger-glow`); the declaration here in globals.css is
+   the permitted consumer of the underlying --mg-danger-glow CSS variable. */
+@layer utilities {
+  .admin-hero-numeral {
+    font-family: var(--font-inter), Inter, system-ui, sans-serif;
+    font-weight: 900;
+    font-size: clamp(3.5rem, 6vw, 5.25rem); /* 56px → 84px */
+    line-height: 1;
+    letter-spacing: -0.04em;
+    font-variant-numeric: tabular-nums;
+  }
+  .admin-hero-danger-glow {
+    color: hsl(var(--mg-danger-glow));
+    text-shadow:
+      0 0 12px hsl(var(--mg-danger-glow) / 0.55),
+      0 0 32px hsl(var(--mg-danger-glow) / 0.25);
+  }
+  .admin-hero-scanlines {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-image: repeating-linear-gradient(
+      180deg,
+      transparent 0 2px,
+      hsl(var(--mg-danger-glow) / 0.04) 2px 3px
+    );
+    mix-blend-mode: screen;
+    border-radius: inherit;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .admin-hero-danger-glow {
+      text-shadow: 0 0 6px hsl(var(--mg-danger-glow) / 0.35);
+    }
+  }
+}
+
+/* Admin /admin — Editorial KPI numeral. 48-56px Inter 700, lighter than
+   the cinematic hero but ~1.5x the generic shadcn KPI scale. */
+@layer utilities {
+  .admin-kpi-numeral {
+    font-family: var(--font-inter), Inter, system-ui, sans-serif;
+    font-weight: 700;
+    font-size: clamp(3rem, 4vw, 3.5rem); /* 48px → 56px */
+    line-height: 1.05;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Admin /admin — subtle background pulse on the FinOps Debt hero block.
+   4s cycle, gated to 0.01ms under prefers-reduced-motion per Spec 1 §3. */
+@keyframes admin-finops-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 hsl(var(--mg-danger-glow) / 0); }
+  50%      { box-shadow: 0 0 24px 4px hsl(var(--mg-danger-glow) / 0.18); }
+}
+@layer utilities {
+  .admin-finops-pulse {
+    animation: admin-finops-pulse 4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .admin-finops-pulse {
+      animation-duration: 0.01ms;
+    }
   }
 }

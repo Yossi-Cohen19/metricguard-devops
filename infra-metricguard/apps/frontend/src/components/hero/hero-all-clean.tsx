@@ -13,7 +13,7 @@ export function HeroAllClean({
       data-hero-variant="all-clean"
       data-testid="hero-region"
       aria-label="No high-risk findings hero"
-      className="relative w-full min-h-[400px] grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-6 rounded-2xl border border-emerald-900/60 bg-gradient-to-br from-emerald-950/40 to-neutral-950 p-6 md:p-8"
+      className="relative w-full min-h-[240px] sm:min-h-[400px] grid grid-cols-1 lg:grid-cols-[3fr_2fr] gap-6 rounded-2xl border border-emerald-900/60 bg-gradient-to-br from-emerald-950/40 to-neutral-950 p-6 md:p-8"
     >
       {/* LEFT cell — greeted state + sample-data toggle */}
       <section

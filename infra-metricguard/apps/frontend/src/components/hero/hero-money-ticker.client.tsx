@@ -2,17 +2,12 @@
 
 import { useDeferredValue, useEffect, useRef, useState } from 'react';
 import { createTickerClient } from '@/lib/ticker/sse-client';
+import { formatCurrency } from '@/lib/format/currency';
 
 export type HeroMoneyTickerProps = {
   initialAtRiskDollars: number;
   streamUrl?: string;
 };
-
-const DOLLARS_FORMATTER = new Intl.NumberFormat('en-US', {
-  style: 'currency',
-  currency: 'USD',
-  maximumFractionDigits: 0,
-});
 
 /**
  * Hero "money at risk" ticker — client island.
@@ -59,7 +54,35 @@ export function HeroMoneyTicker({
         data-testid="hero-money-ticker-amount"
         className="text-mg-danger-glow font-black tabular-nums [text-shadow:0_0_24px_hsl(var(--mg-danger-glow)/0.55)]"
       >
-        {DOLLARS_FORMATTER.format(deferred)}
+        {formatCurrency(deferred)}
+      </span>
+    </div>
+  );
+}
+
+/**
+ * Plan 4 Phase 3 Inc 5 Task 5.3 (GAP 9) — top-right floating money chip on
+ * the landing hero. Wraps {@link HeroMoneyTicker} in the canonical pill
+ * frame (border + glass background + at-risk eyebrow + ↑ trend indicator)
+ * so the live SSE-driven ticker is visually anchored to the hero artwork.
+ *
+ * Replaces the static chip shipped in Inc 1 Task 1.8 (still satisfies the
+ * `[data-testid="hero-money-chip"]` selector). When SSE is unavailable the
+ * initial-amount prop is shown by `HeroMoneyTicker` as a stable fallback.
+ */
+export function HeroMoneyTickerChip({
+  initialAtRiskDollars,
+  streamUrl,
+}: HeroMoneyTickerProps) {
+  return (
+    <div
+      data-testid="hero-money-chip"
+      className="pointer-events-none absolute right-4 top-4 z-10 md:right-8 md:top-8"
+    >
+      <span className="inline-flex items-center gap-2 rounded-full border border-[var(--mg-danger)]/30 bg-card/80 px-3 py-1.5 font-mono text-[11px] backdrop-blur">
+        <span className="uppercase tracking-wider text-muted-foreground">at risk</span>
+        <HeroMoneyTicker initialAtRiskDollars={initialAtRiskDollars} streamUrl={streamUrl} />
+        <span aria-hidden className="text-[var(--mg-danger)]">↑</span>
       </span>
     </div>
   );

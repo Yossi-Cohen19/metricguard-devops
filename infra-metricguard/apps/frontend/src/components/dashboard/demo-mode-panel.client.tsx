@@ -80,10 +80,20 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
     <section id="demo-mode" className="rounded-xl border border-border bg-background p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold">Demo Mode</h2>
+          <h2 className="text-xl font-semibold tracking-tight">Demo Mode</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Anonymize repo names, owner handles, file paths, label names, and round $-values for
             the entire dashboard AND every Canva export.
+          </p>
+          {/* Plan 4 Phase 3 Inc 13 Task 13.7 — point users at the canonical
+              control surface in the header. The /settings switch below is
+              kept so admins can review what's anonymized; the top-right
+              toggle is the everyday on/off. */}
+          <p
+            data-testid="demo-mode-panel-header-toggle-hint"
+            className="mt-2 text-xs text-muted-foreground"
+          >
+            → Use the Demo toggle in the top-right header for one-click on/off.
           </p>
         </div>
         <Switch
@@ -96,34 +106,35 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
 
       <LayoutGroup>
         <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          <m.div
-            layout
-            transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-            data-testid="demo-preview-before"
-            className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
-          >
-            <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-              Authenticated view
-            </div>
-            <div>{BEFORE.repository}</div>
-            <div>label: {BEFORE.label_name}</div>
-            <div>${BEFORE.estimated_monthly_cost.toLocaleString()}/mo</div>
-            <div>owner: {BEFORE.owner}</div>
-          </m.div>
-          <m.div
-            layout
-            transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-            data-testid="demo-preview-after"
-            className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
-          >
-            <div className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-              Demo Mode view
-            </div>
-            <div>{AFTER.repository}</div>
-            <div>label: {AFTER.label_name}</div>
-            <div>${AFTER.estimated_monthly_cost.toLocaleString()}/mo</div>
-            <div>owner: {AFTER.owner}</div>
-          </m.div>
+          {/* When ON, swap which pane is on the left so toggling fires a
+              real motion@12.40 shared-layout transition (spec §8.2(a)). */}
+          {(demoMode
+            ? ([['demo', AFTER], ['auth', BEFORE]] as const)
+            : ([['auth', BEFORE], ['demo', AFTER]] as const)
+          ).map(([kind, fixture], i) => (
+            <m.div
+              key={kind}
+              layout
+              layoutId={`demo-preview-fixture-${kind}`}
+              data-layout-id={`demo-preview-fixture-${kind}`}
+              data-testid={i === 0 ? 'demo-preview-left' : 'demo-preview-right'}
+              transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+              className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
+            >
+              <div className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+                {kind === 'auth' ? 'Authenticated view' : 'Demo Mode view'}
+                {demoMode && kind === 'demo' && i === 0 && (
+                  <span className="rounded bg-[hsl(var(--mg-info)/0.15)] px-1.5 py-0.5 text-[hsl(var(--mg-info))] normal-case tracking-normal">
+                    see what your viewers will see
+                  </span>
+                )}
+              </div>
+              <div>{fixture.repository}</div>
+              <div>label: {fixture.label_name}</div>
+              <div>${fixture.estimated_monthly_cost.toLocaleString()}/mo</div>
+              <div>owner: {fixture.owner}</div>
+            </m.div>
+          ))}
         </div>
       </LayoutGroup>
 

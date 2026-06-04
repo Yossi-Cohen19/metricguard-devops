@@ -87,9 +87,9 @@ export function CouponRedeemForm({ currentBalance, onSuccess }: CouponRedeemForm
             spellCheck={false}
             placeholder="Enter your coupon code"
             value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            onChange={(e) => setCode(e.target.value)}
             disabled={redeeming}
-            className="flex-1 rounded-lg border border-border bg-background px-4 py-2 text-sm font-mono uppercase tracking-wide focus:outline-none focus:ring-2 focus:ring-primary"
+            className="flex-1 rounded-lg border border-border bg-background px-4 py-2 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-primary"
           />
           <Button type="submit" disabled={redeeming || !code.trim() || (validation !== null && !validation.valid)}>
             {redeeming ? (<><Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />Redeeming…</>) :

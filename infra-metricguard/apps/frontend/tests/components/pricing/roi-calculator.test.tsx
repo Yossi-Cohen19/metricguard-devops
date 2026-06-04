@@ -47,4 +47,23 @@ describe('<RoiCalculator>', () => {
     const breakevenCalls = emitSpy.mock.calls.filter((c) => c[0] === 'pricing_roi_breakeven_reached');
     expect(breakevenCalls).toHaveLength(1);
   });
+
+  // Plan 4 Phase 3 Inc 5 Task 5.11 (GAP 11) — cinematic break-even glow on the
+  // ROI Enterprise dollar amount. Reuses the canonical hero classes
+  // (.hero-cost-amount--display + .hero-dollar-glow-fire) so pricing gets the
+  // same "one cinematic moment" treatment as the landing hero without adding
+  // a second keyframe.
+  it('applies hero-cost-amount--display + hero-dollar-glow-fire to the break-even dollar when crossed', () => {
+    render(<RoiCalculator initial={{ repos: 50, scansPerPR: 20, engineers: 50 }} />);
+    const breakeven = screen.getByTestId('roi-break-even');
+    expect(breakeven).toHaveClass('hero-cost-amount--display');
+    expect(breakeven).toHaveClass('hero-dollar-glow-fire');
+    expect(breakeven.textContent).toMatch(/^\$[0-9,]+/);
+  });
+
+  it('omits the hero glow class when not yet crossed (explicit-zero pose)', () => {
+    render(<RoiCalculator initial={{ repos: 0, scansPerPR: 0, engineers: 0 }} />);
+    const breakeven = screen.getByTestId('roi-break-even');
+    expect(breakeven.classList.contains('hero-dollar-glow-fire')).toBe(false);
+  });
 });

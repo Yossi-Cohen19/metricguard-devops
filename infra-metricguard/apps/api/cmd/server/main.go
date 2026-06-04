@@ -403,6 +403,12 @@ func main() {
 			// Dispatches a synthetic [TEST]-prefixed finding through the
 			// per-org webhook/Jira so users can verify config before relying on it.
 			r.Post("/integrations/{provider}/test", integrationsH.Test)
+			// Plan 4 Phase 3 Inc 11.5 — last-fired heartbeat. Powers the
+			// Settings IntegrationLastFired SWR widget. Returns the most-
+			// recent dispatch wall-clock for slack/jira, or null when the
+			// integration is configured but has never fired, or 404 when
+			// there is no integration_configs row for (org, provider).
+			r.Get("/integrations/{provider}/last", integrationsH.Last)
 
 			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
 			// Audit batch rank=13 — same per-org dashboard read cap as the
@@ -420,6 +426,15 @@ func main() {
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)
 		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/coupons/{code}/stats", couponsH.AdminStats)
+		// Plan 4 Phase 3 Inc 13.8 — Stripe webhook drought test trigger.
+		// Admin-only diagnostic: creates a real test-mode SetupIntent
+		// against Stripe; Stripe fires `setup_intent.created` back at
+		// our webhook handler so the round-trip writes a processed_stripe_events
+		// audit row the Settings drought widget can read. Frontend
+		// proxy at apps/frontend/src/app/api/proxy/admin/test-stripe-webhook
+		// graceful-degrades to 502 stripe_unreachable when this endpoint
+		// is missing.
+		r.With(middleware.AdminGuard(cfg.AdminUserID)).Post("/admin/test-stripe-webhook", billingH.TestStripeWebhook)
 	})
 
 	// Server

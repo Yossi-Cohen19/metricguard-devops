@@ -2,30 +2,32 @@ export const dynamic = "force-dynamic";
 
 import { hasPermission } from "@/lib/roles";
 import { safeAuth } from "@/lib/auth-helper";
+import { PageH1 } from "@/components/dashboard/page-h1";
 import { LicenseKeyManager } from "@/components/dashboard/license-key-manager";
 import { BillingSection } from "@/components/dashboard/billing-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
 import { SettingsHealthStrip } from "@/components/dashboard/settings-health-strip";
+import { StripeWebhookDrought } from "@/components/dashboard/stripe-webhook-drought.client";
 import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
 import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
-
-function maskKey(raw: string | null): string {
-  if (!raw) return "mg_••••••••";
-  const m = raw.match(/^(mg_(?:ent|credits|free)_)(.{2,4})(.+)(.{4})$/);
-  if (!m) return raw.slice(0, 4) + "••••" + raw.slice(-4);
-  return `${m[1]}${m[2]}••••${m[4]}`;
-}
+import { maskKeyToken } from "@/lib/settings/mask-key";
 
 function SettingsHeader() {
   return (
-    <div>
-      <h1 className="text-2xl font-bold">Settings</h1>
-      <p className="text-sm text-muted-foreground">
-        Organization settings, billing, and integrations.
+    <header>
+      {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+      <PageH1
+        icon="settings"
+        className="flex items-center gap-2 text-4xl font-bold tracking-tight md:text-5xl"
+      >
+        Settings
+      </PageH1>
+      <p className="mt-3 max-w-prose text-base text-muted-foreground md:text-lg">
+        Your operational console — license, billing, integrations, and the people who can change them.
       </p>
-    </div>
+    </header>
   );
 }
 
@@ -34,7 +36,7 @@ export default async function SettingsPage() {
     return await renderSettingsPage();
   } catch {
     return (
-      <div className="space-y-8">
+      <div className="space-y-12">
         <SettingsHeader />
         <div className="rounded-xl border border-border bg-background p-6">
           <p className="text-sm text-muted-foreground">
@@ -115,7 +117,7 @@ async function renderSettingsPage() {
   }
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-12">
       <SettingsHealthStrip
         licenseProvisioned={Boolean(licenseKey) || tier === "free"}
         expiresAt={expiresAt}
@@ -133,7 +135,7 @@ async function renderSettingsPage() {
 
       {/* License Key Section */}
       <section id="license-key" className="rounded-xl border border-border bg-background p-6">
-        <h2 className="text-lg font-semibold">License Key</h2>
+        <h2 className="text-xl font-semibold tracking-tight">License Key</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your license key authenticates the MetricGuard CLI. Add it to your CI/CD pipeline as{" "}
           <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">METRICGUARD_LICENSE_KEY</code>.
@@ -150,7 +152,11 @@ async function renderSettingsPage() {
             tier={tier}
           />
         </div>
-        <CIInstallSnippets maskedKey={maskKey(licenseKey)} rawKey={isAdmin ? licenseKey : null} />
+        {/* Inc 13 Task 13.4 — CI snippets need the token-only mask
+            (`mg_••••5f3a`) so the shell `export METRICGUARD_LICENSE_KEY=…`
+            stays pasteable on display. The full `Enterprise key · mg_••••5f3a`
+            label belongs above in LicenseKeyManager / LicenseBadge. */}
+        <CIInstallSnippets maskedKey={maskKeyToken(licenseKey)} rawKey={isAdmin ? licenseKey : null} />
       </section>
 
       {/* Billing Section */}
@@ -163,14 +169,23 @@ async function renderSettingsPage() {
           expiresAt={expiresAt}
           paymentStatus={paymentStatus}
         />
+        {/* Plan 4 Phase 3 Inc 13 Task 13.8 — Stripe webhook drought
+            self-diagnosis: surfaces days-since-last-event, fires a
+            role="alert" + monitoring breadcrumb on > 7d silence, and
+            exposes an admin-only "Test webhook" button that hits the new
+            /api/proxy/admin/test-stripe-webhook route. The upstream Go
+            handler ships in a parallel SaaS LCFL session — until then,
+            the route degrades to a structured "stripe_unreachable" 502
+            and the panel surfaces an admin-friendly hint. */}
+        <StripeWebhookDrought isAdmin={isAdmin} lastWebhookAt={lastWebhookAt} />
       </section>
 
       {/* Integrations Section */}
       <IntegrationsSection isAdmin={isAdmin} />
 
       {/* Roles & Permissions */}
-      <div className="rounded-xl border border-border bg-background p-6">
-        <h2 className="text-lg font-semibold">Roles & Permissions</h2>
+      <div className="rounded-xl border border-border bg-card/60 p-6">
+        <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Live roster from your Clerk organization. Admins can change roles inline.
         </p>

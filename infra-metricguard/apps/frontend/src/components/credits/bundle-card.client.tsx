@@ -58,13 +58,27 @@ export function BundleCard({ size, price, label, perScan, recommended, demoted, 
           Save ${savingsUsd} vs single-credit pricing
         </p>
       )}
+      {/* Plan 4 Phase 3 Inc 13 Task 13.11 — JetBrains Mono + tabular-nums
+          on /credits pricing numerals (Spec §8.2 / Bold-Editorial type
+          ramp). The font-mono token maps to --font-mono (JetBrains Mono)
+          loaded in app/layout.tsx. */}
       <p
         data-testid={`bundle-card-${size}-lead-price`}
-        className={recommended ? 'text-4xl font-bold tabular-nums' : 'text-3xl font-bold tabular-nums'}
+        className={
+          recommended
+            ? 'text-4xl font-mono font-bold tabular-nums'
+            : 'text-3xl font-mono font-bold tabular-nums'
+        }
       >
         {perScan}
       </p>
-      <p className="text-xs text-muted-foreground">per scan · ${price} total</p>
+      <p
+        data-testid={`bundle-card-${size}-total-price`}
+        className="text-xs text-muted-foreground"
+      >
+        per scan ·{' '}
+        <span className="font-mono tabular-nums">${price}</span> total
+      </p>
       <Button onClick={buy} disabled={buying} className="mt-auto" variant={recommended ? 'default' : 'secondary'}>
         {buying ? 'Redirecting…' : `Buy ${label}`}
       </Button>

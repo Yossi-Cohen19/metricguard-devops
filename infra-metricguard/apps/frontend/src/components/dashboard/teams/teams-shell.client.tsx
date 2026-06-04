@@ -49,6 +49,8 @@ export function TeamsShell({ teams, previousTeams, licenseKey, trendByOwner }: T
   return (
     <>
       <PodiumHero teams={teams} trendByOwner={trendByOwner} />
+      {/* SPEC 5.1: Ranks 4-10 demoted bar — see decision in
+          src/app/(dashboard)/teams/page.tsx top-of-file comment. */}
       <TeamsTable teams={teams} previousTeams={previousTeams} onRowClick={setSelected} />
       <TeamDetailDrawer
         team={selected}

@@ -87,4 +87,25 @@ describe('<AudienceAwareList> — SEO discipline (Spec §6.2)', () => {
     expect(wrapper).toBeTruthy();
     expect(wrapper!.className).toMatch(/\bspace-y-10\b/);
   });
+
+  // Inc 3 Task 3.6 — Spec §6.4: clarify the shared "For everyone" block is
+  // visible to every audience by adding a muted eyebrow above its heading.
+  // Closes "GAP 4 — Shared block reads as missing third toggle state".
+  it('Inc 3 Task 3.6 — shared block carries the "visible to both audiences" eyebrow', () => {
+    const { container } = render(<AudienceAwareList current="everyone" />);
+    const sharedBlock = container.querySelector('[data-audience="shared"]')!;
+    const eyebrow = sharedBlock.querySelector('[data-testid="faq-shared-eyebrow"]');
+    expect(eyebrow).not.toBeNull();
+    expect(eyebrow!.textContent).toMatch(/visible to both audiences/i);
+    expect(eyebrow!.className).toMatch(/tracking-widest/);
+    expect(eyebrow!.className).toMatch(/text-muted-foreground/);
+  });
+
+  it('Inc 3 Task 3.6 — eyebrow appears only on the shared block, not dev/mgr', () => {
+    const { container } = render(<AudienceAwareList current="everyone" />);
+    const dev = container.querySelector('[data-audience="developer"]')!;
+    const mgr = container.querySelector('[data-audience="manager"]')!;
+    expect(dev.querySelector('[data-testid="faq-shared-eyebrow"]')).toBeNull();
+    expect(mgr.querySelector('[data-testid="faq-shared-eyebrow"]')).toBeNull();
+  });
 });

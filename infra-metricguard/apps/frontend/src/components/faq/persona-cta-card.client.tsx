@@ -66,10 +66,22 @@ export function PersonaCtaCard({ audience }: Props) {
   return (
     <section
       data-audience-cta={audience}
-      className="mt-16 rounded-2xl border border-border/50 bg-card/40 p-8"
+      // Inc 3 Task 3.8 — Spec §6.7 cinematic-D chrome: bg-card/40 → /60,
+      // added relative + overflow-hidden + top-edge gradient highlight so the
+      // persona CTA reads as the FAQ's single cinematic moment instead of a
+      // footer afterthought.
+      className="relative mt-16 overflow-hidden rounded-2xl border border-border/60 bg-card/60 p-8 before:absolute before:inset-x-8 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-border before:to-transparent"
     >
-      <h2 className="text-xl font-bold tracking-tight text-foreground md:text-2xl">
-        {audience === 'developer' ? 'Ready to wire it in?' : 'Ready to see your number?'}
+      {/* Inc 3 Task 3.8: H2 bumped text-xl/md:text-2xl → text-2xl/md:text-3xl
+          to anchor the cinematic-D treatment.
+          Inc 3 Task 3.9: sharper manager heading copy ("Ready to put a $ on
+          your cardinality risk?") replaces the cryptic "Ready to see your
+          number?" — managers landing on /faq first need a self-contained
+          value prop without /pricing context. */}
+      <h2 className="text-2xl font-bold tracking-tight text-foreground md:text-3xl">
+        {audience === 'developer'
+          ? 'Ready to wire it in?'
+          : 'Ready to put a $ on your cardinality risk?'}
       </h2>
       <p className="mt-1 max-w-prose text-sm text-muted-foreground">
         {audience === 'developer'

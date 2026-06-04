@@ -16,8 +16,19 @@ const POPULAR_QUERIES = [
 const KIND_LABEL: Record<DocsIndexEntry['kind'], string> = {
   section: 'Sections',
   flag:    'Flags',
-  env:     'Environment variables',
-  rule:    'Rules',
+  env:     'Env Vars',
+  rule:    'Rule Prefixes',
+};
+
+// Plan 4 Phase 3 Inc 5 Task 5.13 (GAP 13) — Linear-style leading icon per
+// result row, keyed off the canonical kind. Aria-hidden because the kind
+// label is already announced via the per-group heading + the row's
+// aria-label.
+const KIND_ICON: Record<DocsIndexEntry['kind'], string> = {
+  section: '◈',
+  flag:    '⚑',
+  env:     '$',
+  rule:    '◆',
 };
 
 type DocsSearchProps = {
@@ -115,43 +126,70 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
         {grouped.length === 0 && q.trim() !== '' && (
           <Command.Empty>No results for &quot;{q}&quot;.</Command.Empty>
         )}
-        {grouped.map((g) => (
-          <Command.Group key={`${g.kind}:${g.heading}`} heading={g.heading}>
-            {g.items.map((item) => (
-              <Command.Item
-                key={item.id}
-                value={`${item.kind}:${item.label}`}
-                onSelect={() => {
-                  // rank=78: sanitize at emission. A docs-search query can
-                  // contain a copy-pasted email / customer name / internal
-                  // path — never ship the raw string to PostHog. Only the
-                  // length + a one-bit "@" signal (used to detect mis-pasted
-                  // emails) leave the browser.
-                  emitMarketingEvent('docs_search_query', {
-                    query: q.length > 64 ? '[truncated]' : q,
-                    query_length: q.length,
-                    has_at_sign: q.includes('@'),
-                    result_kind: item.kind,
-                    result_id: item.id,
-                  });
-                  onResultSelect(item);
-                }}
-                role="option"
-                aria-label={item.label}
-              >
-                <div className="flex w-full items-center justify-between gap-3">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="font-mono text-xs text-foreground">{item.label}</span>
-                    <span className="truncate text-[11px] text-muted-foreground">{item.description}</span>
-                  </span>
-                  {item.enterpriseOnly && (
-                    <Badge variant="default" className="shrink-0 text-[10px]">Enterprise</Badge>
-                  )}
+        {grouped.map((g, idx) => {
+          // Plan 4 Phase 3 Inc 5 Task 5.13 (GAP 13) — emit a kind-level top
+          // header the first time each canonical category appears, above
+          // the existing per-group sub-heading (Input selection / Output /
+          // Rules — Python / etc.). Keeps the existing two-tier grouping
+          // (kind → group → items) but visually surfaces the kind so the
+          // result list reads as Flags ▸ Input selection ▸ --diff rather
+          // than just "Input selection ▸ --diff".
+          const isFirstOfKind = idx === 0 || grouped[idx - 1].kind !== g.kind;
+          return (
+            <Command.Group key={`${g.kind}:${g.heading}`} heading={g.heading}>
+              {isFirstOfKind && (
+                <div
+                  data-testid={`kind-header-${g.kind}`}
+                  className="flex items-center gap-2 px-3 py-1 text-[10px] font-mono uppercase tracking-widest text-[var(--mg-danger)]"
+                  aria-hidden="true"
+                >
+                  <span className="opacity-80">{KIND_ICON[g.kind]}</span>
+                  <span>{KIND_LABEL[g.kind]}</span>
                 </div>
-              </Command.Item>
-            ))}
-          </Command.Group>
-        ))}
+              )}
+              {g.items.map((item) => (
+                <Command.Item
+                  key={item.id}
+                  value={`${item.kind}:${item.label}`}
+                  onSelect={() => {
+                    // rank=78: sanitize at emission. A docs-search query can
+                    // contain a copy-pasted email / customer name / internal
+                    // path — never ship the raw string to PostHog. Only the
+                    // length + a one-bit "@" signal (used to detect mis-pasted
+                    // emails) leave the browser.
+                    emitMarketingEvent('docs_search_query', {
+                      query: q.length > 64 ? '[truncated]' : q,
+                      query_length: q.length,
+                      has_at_sign: q.includes('@'),
+                      result_kind: item.kind,
+                      result_id: item.id,
+                    });
+                    onResultSelect(item);
+                  }}
+                  role="option"
+                  aria-label={item.label}
+                >
+                  <div className="flex w-full items-center justify-between gap-3">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        data-testid={`category-icon-${item.kind}`}
+                        aria-hidden="true"
+                        className="w-4 shrink-0 text-center text-[var(--mg-danger)]"
+                      >
+                        {KIND_ICON[item.kind]}
+                      </span>
+                      <span className="font-mono text-xs text-foreground">{item.label}</span>
+                      <span className="truncate text-[11px] text-muted-foreground">{item.description}</span>
+                    </span>
+                    {item.enterpriseOnly && (
+                      <Badge variant="default" className="shrink-0 text-[10px]">Enterprise</Badge>
+                    )}
+                  </div>
+                </Command.Item>
+              ))}
+            </Command.Group>
+          );
+        })}
       </Command.List>
     </Command.Dialog>
   );

@@ -60,4 +60,28 @@ test.describe('/policies — a11y + design-system gates', () => {
     expect(dur).toBeLessThanOrEqual(0.05);
     await ctx.close();
   });
+
+  // Plan 4 Phase 3 Task 9.6 — at 375 px the desktop Copy button (absolute
+  // right-2 top-2) was occluding the first line of the starter YAML
+  // ("# metricguard-policy.yml — starter"). The empty-state card now
+  // splits the action into a mobile Copy (CardHeader, sm:hidden) and a
+  // desktop Copy (sm:absolute). This spec asserts the mobile button sits
+  // ABOVE the YAML block at 375 px so the first line is never occluded.
+  test('mobile 375px — Copy button does not occlude YAML first line', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto(POLICIES_URL, { waitUntil: 'networkidle' });
+    const yaml = page.getByTestId('policy-starter-yaml');
+    const mobileBtn = page.getByTestId('copy-policy-mobile');
+    if ((await yaml.count()) === 0 || (await mobileBtn.count()) === 0) {
+      test.skip(true, 'empty-state branch not rendered in this fixture');
+      return;
+    }
+    await expect(yaml).toBeVisible();
+    await expect(mobileBtn).toBeVisible();
+    const yamlBox = (await yaml.boundingBox())!;
+    const btnBox = (await mobileBtn.boundingBox())!;
+    // Mobile button must sit ABOVE the YAML <pre>, not overlay it. A 1 px
+    // slack accommodates sub-pixel rounding across browser engines.
+    expect(btnBox.y + btnBox.height).toBeLessThanOrEqual(yamlBox.y + 1);
+  });
 });

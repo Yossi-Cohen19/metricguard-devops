@@ -351,6 +351,16 @@ export async function bulkUpdateFindings(licenseKey: string, findingIds: string[
 
 // --- Admin ---
 
+/**
+ * Founder-only Super Admin metrics. Tier counts (tier_enterprise,
+ * tier_credits, tier_free_legacy) are GROUP BY licenses.tier on the
+ * Go API side — NEVER derived client-side from license-key prefix.
+ * Inc 12 Task 12.8 (Plan 4 Phase 3) audited this contract; if a future
+ * change adds client-side key→tier inference, the per-org badge on
+ * /settings and the Super Admin tier counts can drift. The companion
+ * vitest pin at src/lib/__tests__/admin-tier-source.test.ts fails if
+ * any inferTierFromKey-style helper is later exported from this module.
+ */
 export interface AdminMetrics {
   // Core
   total_orgs: number;

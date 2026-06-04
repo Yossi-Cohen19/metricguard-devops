@@ -159,7 +159,7 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
   return (
     <section aria-labelledby="ledger-h">
       <div className="flex items-center justify-between mb-3">
-        <h2 id="ledger-h" className="text-xl font-semibold">Ledger</h2>
+        <h2 id="ledger-h" className="text-2xl font-bold tracking-tight">Ledger</h2>
         <div className="flex items-center gap-2">
           <label className="text-xs text-muted-foreground" htmlFor="ledger-type">Filter by type</label>
           <select
@@ -204,28 +204,39 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
             ))}
           </thead>
           <tbody>
-            {table.getRowModel().rows.map((row) => (
-              <tr
-                role="row"
-                data-testid="ledger-row"
-                key={row.id}
-                className="border-t border-border"
-              >
-                {row.getVisibleCells().map((cell) => {
-                  const id = cell.column.id;
-                  let cls = 'px-3 py-2';
-                  if (id === 'date') cls += ' whitespace-nowrap';
-                  if (id === 'delta' || id === 'balance_after') cls += ' text-right tabular-nums';
-                  if (id === 'reference') cls += ' font-mono text-xs';
-                  if (id === 'context') cls += ' text-xs text-muted-foreground';
-                  return (
-                    <td key={cell.id} className={cls}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  );
-                })}
+            {table.getRowModel().rows.length === 0 ? (
+              <tr data-testid="ledger-empty-row">
+                <td
+                  colSpan={6}
+                  className="px-3 py-8 text-center text-sm text-muted-foreground"
+                >
+                  No ledger entries yet — purchases, coupons, and in-flight reservations will appear here.
+                </td>
               </tr>
-            ))}
+            ) : (
+              table.getRowModel().rows.map((row) => (
+                <tr
+                  role="row"
+                  data-testid="ledger-row"
+                  key={row.id}
+                  className="border-t border-border"
+                >
+                  {row.getVisibleCells().map((cell) => {
+                    const id = cell.column.id;
+                    let cls = 'px-3 py-2';
+                    if (id === 'date') cls += ' whitespace-nowrap';
+                    if (id === 'delta' || id === 'balance_after') cls += ' text-right tabular-nums';
+                    if (id === 'reference') cls += ' font-mono text-xs';
+                    if (id === 'context') cls += ' text-xs text-muted-foreground';
+                    return (
+                      <td key={cell.id} className={cls}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

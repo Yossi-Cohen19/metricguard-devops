@@ -3,7 +3,7 @@ replicaCount: 2
 
 image:
   repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-frontend
-  tag: v0.2.0-f3cadb8a
+  tag: v0.2.0-18871b83
   pullPolicy: Always
 
 environment: staging
@@ -34,6 +34,12 @@ resources:
 clerkSecretName: metricguard-clerk-credentials
 
 apiUrl: http://metricguard-api-metricguard-api:8080
+
+# Plan 4 Phase 3 / Carry-over C-2 — enable /devtest/* routes in staging only.
+# Production stays default-deny (no devtestEnabled value → templates omit the
+# env var → src/app/devtest/_gate.ts returns 404). Required for the screenshot
+# harness's happy-variant captures against dashboard.metricguard.io.
+devtestEnabled: true
 
 pdb:
   enabled: true

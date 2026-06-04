@@ -69,4 +69,27 @@ describe("HeroRotate", () => {
     expect(screen.queryByText("1/3")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /next finding/i })).toBeInTheDocument();
   });
+
+  // Plan 4 Phase 3 Inc 13 Task 13.3 — re-mount with the persisted "paused=1"
+  // flag must start the component in the paused state. Without this, the
+  // Pause button would not survive a route segment change.
+  it("starts paused on re-mount when localStorage has paused=1 persisted", async () => {
+    localStorage.setItem("mg-hero-rotate-paused", "1");
+    await act(async () => {
+      render(<HeroRotate intervalMs={10_000}>{items(3)}</HeroRotate>);
+    });
+    // Toggle action surfaces as "Resume" when current state is paused.
+    expect(screen.getByRole("button", { name: /resume/i })).toBeInTheDocument();
+  });
+
+  // Inc 13 Task 13.3 — paginating via the prev chevron also pauses + persists,
+  // mirroring the next-chevron contract. The two arrows must symmetric.
+  it("clicking the ‹ arrow also pauses and persists state", async () => {
+    const user = userEvent.setup();
+    render(<HeroRotate intervalMs={10_000}>{items(3)}</HeroRotate>);
+    await user.click(screen.getByRole("button", { name: /previous finding/i }));
+    // Wrap-around: index 0 - 1 = 2 (modulo 3), counter reads 3/3.
+    expect(screen.getByText("3/3")).toBeInTheDocument();
+    expect(localStorage.getItem("mg-hero-rotate-paused")).toBe("1");
+  });
 });

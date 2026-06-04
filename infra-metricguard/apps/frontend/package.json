@@ -15,6 +15,7 @@
     "size": "size-limit",
     "check:danger-glow": "bash scripts/check-danger-glow-scope.sh",
     "check:danger-glow:node": "node scripts/check-danger-glow-scope.mjs",
+    "check:currency": "bash scripts/ci/check-currency-literals.sh",
     "test:perf": "playwright test tests/perf"
   },
   "dependencies": {

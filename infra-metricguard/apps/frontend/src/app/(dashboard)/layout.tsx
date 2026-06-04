@@ -1,39 +1,16 @@
-"use client";
+import { DashboardLayoutShell } from "./_layout-shell.client";
+import { readDemoModeCookie } from "@/lib/demo-mode/actions";
 
-import { useState } from "react";
-import dynamic from "next/dynamic";
-import { Sidebar } from "@/components/dashboard/sidebar";
-import { Header } from "@/components/dashboard/header";
-
-// rank=63: CommandPalette returns null until ⌘K is pressed. Defer its
-// chunk + the cmdk vendor bundle so the initial dashboard payload is
-// lighter.
-const CommandPalette = dynamic(
-  () => import("@/components/dashboard/command-palette").then((m) => m.CommandPalette),
-  { ssr: false },
-);
-
-export default function DashboardLayout({
+// Plan 4 Phase 3 Inc 6 Task 6.14 (GAP 14) — read the Demo Mode cookie
+// server-side and hand it to the client shell so the header switch hydrates
+// with the correct state (no flash of wrong-state).
+export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [collapsed, setCollapsed] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
-
+  const demoMode = await readDemoModeCookie();
   return (
-    <div className="flex h-screen overflow-hidden">
-      <Sidebar
-        collapsed={collapsed}
-        onToggle={() => setCollapsed(!collapsed)}
-        mobileOpen={mobileOpen}
-        onMobileClose={() => setMobileOpen(false)}
-      />
-      <div className="flex flex-1 flex-col overflow-hidden">
-        <Header onMobileMenuOpen={() => setMobileOpen(true)} />
-        <main className="flex-1 overflow-y-auto p-6 mesh-bg">{children}</main>
-      </div>
-      <CommandPalette />
-    </div>
+    <DashboardLayoutShell demoMode={demoMode}>{children}</DashboardLayoutShell>
   );
 }

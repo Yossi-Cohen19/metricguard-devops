@@ -8,11 +8,14 @@ beforeEach(() => {
 });
 
 describe('AutoRefillToggle', () => {
-  it('renders NOTHING when hasPriorPurchase=false', () => {
-    const { container } = render(
+  it('renders a muted teaser (NOT the full toggle) when hasPriorPurchase=false (Plan 4 Inc 10 Task 7)', () => {
+    render(
       <AutoRefillToggle initial={{ enabled: false, threshold_credits: 5, payment_method_last4: null }} hasPriorPurchase={false} />
     );
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByTestId('auto-refill-teaser')).toBeTruthy();
+    // No functional Switch in the teaser state — the upsell is messaging-only
+    // until the user has at least one prior purchase on file.
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 
   it('renders the Switch when hasPriorPurchase=true', () => {

@@ -42,6 +42,13 @@ type BillingHandler struct {
 	founder *integration.FounderAlerts
 	signer  *license.Signer
 	cr      *crypto.Crypto // envelope crypto for jwt_token at rest (B-1)
+
+	// stripeTestTrigger overrides the Stripe call used by
+	// TestStripeWebhook (Plan 4 Phase 3 Inc 13.8). Production leaves it
+	// nil so the handler falls through to stripeTestEventDefault, which
+	// creates a real test-mode SetupIntent. Tests inject a stub so no
+	// real Stripe call ever leaves the test process.
+	stripeTestTrigger func(ctx context.Context) (string, error)
 }
 
 // NewBillingHandler creates a new BillingHandler.

@@ -1,4 +1,5 @@
 import type { FindingSummary } from '@/lib/api';
+import { PageH1 } from '@/components/dashboard/page-h1';
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
@@ -28,7 +29,8 @@ export function FindingsHeader({
 
   return (
     <div>
-      <h1 className="text-2xl font-bold tracking-tight">Findings</h1>
+      {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+      <PageH1 icon="findings">Findings</PageH1>
       <p className="text-sm text-muted-foreground">
         SARIF findings enriched with DFA engine confidence and FinOps impact scores.
       </p>

@@ -14,6 +14,7 @@ import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
+import { PageH1 } from "@/components/dashboard/page-h1";
 import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
@@ -63,7 +64,8 @@ export default async function OverviewPage() {
   const headerBlock = (
     <div className="flex items-center justify-between">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">FinOps Overview</h1>
+        {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
+        <PageH1 icon="overview">FinOps Overview</PageH1>
         <p className="text-sm text-muted-foreground">
           Financial debt, risk posture, and cardinality intelligence.
         </p>
@@ -86,19 +88,28 @@ export default async function OverviewPage() {
 
   const data = await loadOverviewData(licenseKey);
 
-  if (!data || data.overview.total_scans === 0) {
-    return (
-      <div className="space-y-6">
-        {headerBlock}
-        <EmptyState variant="no-scans" previewHref="/preview" />
-      </div>
-    );
-  }
+  // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) — no-scans state now flows through
+  // the full hero+strips shell. <HeroData/> detects total_scans === 0 and
+  // renders <Hero variant="no-scans"/> at the same 400px geometry, so the
+  // layout doesn't shift when the first scan lands. The Risk + KPI strips
+  // render with zeroed values from the empty overview snapshot below when
+  // the API fails or returns no data.
+  const overview: FinOpsOverview = data?.overview ?? {
+    total_estimated_cost: 0,
+    potential_savings: 0,
+    resolved_savings: 0,
+    open_findings_count: 0,
+    resolved_findings_count: 0,
+    suppressed_count: 0,
+    total_scans: 0,
+    team_count: 0,
+    policy_pass_rate: 1,
+    baseline_coverage: 0,
+  };
 
-  const overview: FinOpsOverview = data.overview;
-  const timeline: TimelinePoint[] = data.timeline;
-  const repos: RepositoryCost[] = data.repos;
-  const findings: FindingSummary[] = data.findings;
+  const timeline: TimelinePoint[] = data?.timeline ?? [];
+  const repos: RepositoryCost[] = data?.repos ?? [];
+  const findings: FindingSummary[] = data?.findings ?? [];
 
   const severityCounts = findings.reduce(
     (acc, f) => {
@@ -166,15 +177,23 @@ export default async function OverviewPage() {
         {/* Header */}
         <AnimateSection delay={0}>{headerBlock}</AnimateSection>
 
+        {/* Plan 4 Phase 3 Inc 13 Task 13.5 — the 9-section vertical stack
+            carries explicit `data-testid="overview-section-*"` markers so the
+            ordering is verifiable. CostHotspotTreemap is section 5 (between
+            severity-donut at 4 and findings-trend at 6) per Spec §6.4.
+            Sections 1-9: hero (1), risk-strip (2), kpi-strip (3),
+            severity-donut (4), cost-hotspot-treemap (5), findings-trend (6),
+            live-activity (7), quick-wins (8), canva-footer (9). */}
+
         {/* Hero: streamed dynamic subtree behind Suspense. PPR-ready. */}
-        <AnimateSection delay={0.04}>
+        <AnimateSection delay={0.04} data-testid="overview-section-hero">
           <Suspense fallback={<HeroSkeleton />}>
             <HeroData />
           </Suspense>
         </AnimateSection>
 
         {/* Risk + KPI Strips (static shell — instant, PPR-eligible) */}
-        <AnimateSection delay={0.08}>
+        <AnimateSection delay={0.08} data-testid="overview-section-risk-strip">
           <RiskStrip
             grade={grade}
             gradeDelta={0}
@@ -187,7 +206,7 @@ export default async function OverviewPage() {
           />
         </AnimateSection>
 
-        <AnimateSection delay={0.12}>
+        <AnimateSection delay={0.12} data-testid="overview-section-kpi-strip">
           <KpiStrip
             totalScans={overview.total_scans}
             openFindings={overview.open_findings_count}
@@ -198,8 +217,8 @@ export default async function OverviewPage() {
           />
         </AnimateSection>
 
-        {/* Charts Duo — Inc 7 Tasks 7.1 + 7.2 */}
-        <AnimateSection delay={0.24}>
+        {/* Charts Duo — Inc 7 Tasks 7.1 + 7.2 (severity-donut is section 4) */}
+        <AnimateSection delay={0.24} data-testid="overview-section-severity-donut">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
             <Card>
               <CardHeader>
@@ -221,21 +240,9 @@ export default async function OverviewPage() {
           </div>
         </AnimateSection>
 
-        {/* Findings Trend — Inc 7 Task 7.3 (full-width) */}
-        <AnimateSection delay={0.30}>
-          <Card className="w-full">
-            <CardHeader>
-              <CardTitle className="text-base">Findings Trend</CardTitle>
-              <p className="text-xs text-muted-foreground">Open vs resolved with sprint annotations</p>
-            </CardHeader>
-            <CardContent>
-              <FindingsTrend data={findingsTrendSeries} annotations={findingsTrendAnnotations} />
-            </CardContent>
-          </Card>
-        </AnimateSection>
-
-        {/* Cost Hotspot Treemap */}
-        <AnimateSection delay={0.36}>
+        {/* Cost Hotspot Treemap — section 5 (Spec §6.4: between
+            severity-donut and findings-trend). */}
+        <AnimateSection delay={0.30} data-testid="overview-section-cost-hotspot-treemap">
           <Card>
             <CardHeader>
               <CardTitle className="text-base">Cost Hotspot</CardTitle>
@@ -259,8 +266,21 @@ export default async function OverviewPage() {
           </Card>
         </AnimateSection>
 
-        {/* Live Activity — Inc 7 Task 7.4 */}
-        <AnimateSection delay={0.40}>
+        {/* Findings Trend — Inc 7 Task 7.3 (full-width, section 6) */}
+        <AnimateSection delay={0.36} data-testid="overview-section-findings-trend">
+          <Card className="w-full">
+            <CardHeader>
+              <CardTitle className="text-base">Findings Trend</CardTitle>
+              <p className="text-xs text-muted-foreground">Open vs resolved with sprint annotations</p>
+            </CardHeader>
+            <CardContent>
+              <FindingsTrend data={findingsTrendSeries} annotations={findingsTrendAnnotations} />
+            </CardContent>
+          </Card>
+        </AnimateSection>
+
+        {/* Live Activity — Inc 7 Task 7.4 (section 7) */}
+        <AnimateSection delay={0.40} data-testid="overview-section-live-activity">
           <Card>
             <CardHeader><CardTitle className="text-base">Live Activity</CardTitle></CardHeader>
             <CardContent className="p-0">
@@ -273,9 +293,9 @@ export default async function OverviewPage() {
           </Card>
         </AnimateSection>
 
-        {/* Quick Wins — Inc 7 Task 7.5 */}
+        {/* Quick Wins — Inc 7 Task 7.5 (section 8) */}
         {quickWinItems.length > 0 && (
-          <AnimateSection delay={0.48}>
+          <AnimateSection delay={0.48} data-testid="overview-section-quick-wins">
             <Card>
               <CardHeader><CardTitle className="text-base">Quick Wins</CardTitle></CardHeader>
               <CardContent className="p-0">
@@ -285,7 +305,9 @@ export default async function OverviewPage() {
           </AnimateSection>
         )}
 
-        {/* Task 6.10 — Canva footer CTA */}
+        {/* Task 6.10 + Inc 13 Task 13.13 — Canva footer CTA (section 9).
+            The CanvaFooterCta component owns its own `data-testid` and
+            short-circuits to `null` when NEXT_PUBLIC_FEATURE_CANVA != '1'. */}
         <AnimateSection delay={0.56}>
           <CanvaFooterCta deck={canvaDeck} />
         </AnimateSection>

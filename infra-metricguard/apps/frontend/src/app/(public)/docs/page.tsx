@@ -6,10 +6,7 @@ import {
   Terminal,
   FileText,
   ShieldCheck,
-  Layers,
-  Cpu,
   Database,
-  Cloud,
   Sparkles,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +26,10 @@ import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
 import { DocsCopyAnalytics } from "@/components/docs/docs-copy-analytics.client";
+import { BenchmarkChart } from "@/components/docs/benchmark-chart.client";
+import { StickyGroupHeader } from "@/components/docs/sticky-group-header";
+import { ConfigYamlExplainer } from "@/components/docs/config-yaml-explainer";
+import { LayerDiagram } from "@/components/docs/layer-diagram";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -187,6 +188,14 @@ export default function DocsPage() {
                 </Card>
               ))}
             </div>
+            <div className="mt-4 flex items-center justify-center">
+              <Link
+                href="/demo"
+                className="inline-flex items-center gap-1 font-mono text-[11px] uppercase tracking-wider text-muted-foreground/70 hover:text-primary"
+              >
+                Or try it without installing <span aria-hidden>→</span> <span className="text-primary">/demo</span>
+              </Link>
+            </div>
           </section>
 
           <section>
@@ -196,64 +205,7 @@ export default function DocsPage() {
               multiple independent proofs.
             </SectionHeading>
 
-            <div className="space-y-4">
-              {[
-                {
-                  icon: FileText,
-                  badge: "Layer 1",
-                  title: "Semgrep pattern matching",
-                  body:
-                    "Forward-scan candidate detection across all 22 languages, driven by 2,063 rules (about 245 AST patterns plus 1,818 generic-mode regex matchers). Coverage is intentionally broad so that deeper layers always have material to evaluate. Runs in parallel at roughly one second per 1,000 files.",
-                },
-                {
-                  icon: Layers,
-                  badge: "Layer 2",
-                  title: "DFA backward tracing",
-                  body:
-                    "Twenty-two DFA engines (twelve tree-sitter-wired at runtime; the rest native-parser or regex) walk each candidate variable backward through its file, searching for proof of boundedness — enum membership, switch/case branches, const assignment, ORM schema lookup, or membership in a known-bounded-name set. This layer eliminates the majority of false positives. Pure local execution, no I/O, ~30 ms per file.",
-                },
-                {
-                  icon: Cpu,
-                  badge: "Layer 3",
-                  title: "SSA inter-procedural taint",
-                  body:
-                    "Five heavy engines build call graphs in static-single-assignment form and trace taint across function and module boundaries: Go (mg-go-ssa, 154+ sinks), TypeScript (TS Compiler API with full type resolution, ~113 sinks), C# (Roslyn, ~120 sinks), Java (Eclipse JDT, ~350 sinks), and Python (in-process AST). All five run concurrently as a prescan; findings validated by an SSA engine are held to a higher trust bar than DFA-only findings.",
-                },
-                {
-                  icon: Cloud,
-                  badge: "Layer 4",
-                  title: "Infrastructure & cloud SDK scanners",
-                  body:
-                    "YAML, JSON, and TOML scanners for Prometheus rule files, OpenTelemetry collector configs, Telegraf, and CloudWatch EMF — plus proactive AWS, GCP, and Azure SDK scanners that fire even when Semgrep produces no candidates, because cloud SDK call shapes are stable enough to evaluate directly.",
-                },
-                {
-                  icon: Sparkles,
-                  badge: "Layer 5",
-                  title: "Signal Quality & post-processing",
-                  body:
-                    "More than 80 heuristics partition findings into TRUE DANGER / NEEDS REVIEW / NOISE; the NR Source Resolver performs cross-function variable tracing on borderline cases; the FinOps calculator attaches an estimated monthly cost using real Datadog, CloudWatch, Prometheus, and GCP pricing; CODEOWNERS routes each finding to the responsible team; baseline suppression hides legacy debt. The output of this layer is the report.",
-                },
-              ].map((layer) => (
-                <Card key={layer.badge} className="glass">
-                  <CardHeader>
-                    <div className="flex items-start gap-4">
-                      <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                        <layer.icon className="h-5 w-5" />
-                      </div>
-                      <div className="flex-1">
-                        <p className="text-[10px] font-semibold uppercase tracking-wider text-primary/80">
-                          {layer.badge}
-                        </p>
-                        <CardTitle className="mt-0.5 text-base">{layer.title}</CardTitle>
-                      </div>
-                    </div>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{layer.body}</p>
-                  </CardContent>
-                </Card>
-              ))}
-            </div>
+            <LayerDiagram />
 
             <p className="mt-6 text-sm text-muted-foreground">
               Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports. SSA-validated findings
@@ -490,10 +442,7 @@ metricguard health`}</CodeBlock>
             <div className="space-y-10">
               {SCAN_FLAG_GROUPS.map((group) => (
                 <div key={group.id} id={`flags-${group.id}`} className="scroll-mt-24">
-                  <div className="sticky top-16 z-10 -mx-1 mb-1 border-b border-border/40 bg-background/95 px-1 py-2 backdrop-blur supports-[backdrop-filter]:bg-background/80">
-                    <h3 className="text-lg font-semibold">{group.title}</h3>
-                    <p className="mt-0.5 text-xs text-muted-foreground">{group.description}</p>
-                  </div>
+                  <StickyGroupHeader title={group.title} description={group.description} />
                   <div className="rounded-xl border border-border/50 bg-card/30 px-5 py-2">
                     {group.flags.map((flag) => (
                       <FlagRow
@@ -502,6 +451,7 @@ metricguard health`}</CodeBlock>
                         defaultValue={flag.default}
                         enterpriseOnly={flag.enterpriseOnly}
                         status={flag.status}
+                        exampleHref={flag.exampleHref}
                       >
                         {flag.help}
                       </FlagRow>
@@ -736,6 +686,8 @@ java:
               Keep repo-level defaults in a checked-in <code className="font-mono text-xs">metricguard.yml</code>.
             </SectionHeading>
 
+            <ConfigYamlExplainer />
+            <p className="mt-2 mb-4 text-xs text-muted-foreground/70">Or copy the full file:</p>
             <CodeBlock>{`# metricguard.yml
 fail_on_severity: high
 
@@ -880,6 +832,11 @@ edition:
                   not followed. Three-stage file discovery prunes excluded directories before
                   they ever hit the worker pool.
                 </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Benchmark: scan time vs repo size</h3>
+                <BenchmarkChart />
               </div>
             </div>
           </section>

@@ -3,6 +3,13 @@
 // X-Ray hero (Increment 2) but stays indexable for SEO long-tail searches
 // like `metricguard datadog support` / `metricguard otel`.
 //
+// Plan 4 Phase 3 Inc 5 Task 5.10 (GAP 10) — a 22-language scoreboard is
+// rendered ABOVE the platform pill cloud. Each row carries the language
+// label, an approximate rule count, and a density-scaled severity bar so
+// the "22 languages · 1,984 rules" marketing claim is anchored to evidence
+// rather than relying on the flat chip count. Data is in
+// `@/lib/marketing/language-coverage`.
+//
 // Plan 4 Phase 2 Task 5.9 (GAP 7) — each platform pill is decorated with a
 // 5-stop severity-density swatch (1..5) so the canonical
 // --mg-severity-density-N design tokens defined in globals.css are visibly
@@ -150,6 +157,8 @@ export const LIVE_INTEGRATED = new Set<string>([
   "OpenTelemetry",
 ]);
 
+import { LANGUAGE_COVERAGE, MAX_RULE_COUNT, TOTAL_RULE_COUNT } from '@/lib/marketing/language-coverage';
+
 export function PlatformCoverageBand() {
   return (
     <section id="detection-coverage" className="relative border-b border-border mg-detection-coverage-ambient">
@@ -159,11 +168,39 @@ export function PlatformCoverageBand() {
             Detection Coverage
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
-            MetricGuard finds cardinality risk across {PLATFORMS.length}+ observability
-            platforms. Nine Live-API providers also feed runtime cardinality back into
-            the scanner on Enterprise (Datadog, Prometheus, AWS CloudWatch, GCP Monitoring,
-            Azure Monitor, Grafana Mimir, Grafana Tempo, SigNoz, and an OpenTelemetry router).
+            22 languages · {TOTAL_RULE_COUNT.toLocaleString('en-US')} rules · {PLATFORMS.length}+ observability platforms.
+            Density bars below reflect per-language rule coverage; nine Live-API providers
+            (Datadog, Prometheus, AWS CloudWatch, GCP Monitoring, Azure Monitor, Grafana Mimir,
+            Grafana Tempo, SigNoz, and an OpenTelemetry router) also feed runtime cardinality
+            back into the scanner on Enterprise.
           </p>
+        </div>
+
+        {/* Plan 4 Phase 3 Inc 5 Task 5.10 (GAP 10) — 22-language scoreboard. */}
+        <div
+          aria-label="Per-language rule coverage scoreboard"
+          className="mx-auto mb-14 grid max-w-4xl gap-x-12 gap-y-2 md:grid-cols-2"
+        >
+          {LANGUAGE_COVERAGE.map((l) => (
+            <div
+              key={l.id}
+              data-testid="coverage-row"
+              data-row-id={`coverage-row-${l.id}`}
+              className="flex items-center gap-3 font-mono text-sm"
+            >
+              <span className="w-24 shrink-0 text-foreground">{l.label}</span>
+              <span className="w-12 shrink-0 text-right tabular-nums text-muted-foreground">
+                {l.ruleCount}
+              </span>
+              <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-card/40">
+                <span
+                  data-testid="coverage-bar"
+                  className={`absolute inset-y-0 left-0 severity-density-${l.density}`}
+                  style={{ width: `${(l.ruleCount / MAX_RULE_COUNT) * 100}%` }}
+                />
+              </span>
+            </div>
+          ))}
         </div>
         <div
           aria-label={`Detection coverage across ${PLATFORMS.length} observability platforms`}

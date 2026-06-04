@@ -85,24 +85,26 @@ export function BillingToggle({
         </button>
       </div>
 
-      {/* Period segmented control */}
-      <div
-        role="group"
-        aria-label="Billing period"
-        className="inline-flex items-center overflow-hidden rounded-lg border border-border"
-      >
-        <button
-          type="button"
-          aria-pressed={period === 'monthly'}
-          onClick={() => selectPeriod('monthly')}
-          className={cn(
-            'px-3 py-1.5 text-xs font-medium',
-            period === 'monthly' ? 'bg-foreground text-background' : 'text-muted-foreground',
-          )}
+      {/* Period segmented control — Spec §5.2 last line: hidden entirely when
+          no Annual SKU exists (avoid the broken-looking single-button Monthly
+          stub). Controlled mode always renders both. */}
+      {showAnnual && (
+        <div
+          role="group"
+          aria-label="Billing period"
+          className="inline-flex items-center overflow-hidden rounded-lg border border-border"
         >
-          Monthly
-        </button>
-        {showAnnual && (
+          <button
+            type="button"
+            aria-pressed={period === 'monthly'}
+            onClick={() => selectPeriod('monthly')}
+            className={cn(
+              'px-3 py-1.5 text-xs font-medium',
+              period === 'monthly' ? 'bg-foreground text-background' : 'text-muted-foreground',
+            )}
+          >
+            Monthly
+          </button>
           <button
             type="button"
             aria-pressed={period === 'annual'}
@@ -114,8 +116,8 @@ export function BillingToggle({
           >
             Annual
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Discount hint — only meaningful when the Annual option is reachable.
           Rendered as a sibling so the Annual button's accessible name stays

@@ -7,12 +7,18 @@
 // navigator.clipboard.writeText is browser-only and useState drives the
 // "Copied" affordance.
 //
-// We deliberately render the YAML inside a plain <pre> instead of routing
-// through shiki. Plan 2 Inc 4's size-limit budget for /policies is +3 KB
-// total; importing shiki on the cold empty-state path would blow the
-// budget on a route the user hasn't asked for source highlighting on.
-// Shiki is reserved for the opted-in PolicySourcePanel (Task 4.7), where
-// the user has explicitly clicked through to view policy YAML.
+// Plan 4 Phase 3 Task 9.5 retires the monochrome <pre> in favor of
+// YamlTriColor — a CSS-only tokenizer (~120 LOC, zero deps) that gives
+// comments / keys / values three distinct colors without pulling shiki.
+// Shiki stays opt-in via the PolicySourcePanel where size budget is not a
+// concern.
+//
+// Plan 4 Phase 3 Task 9.6 — fix the mobile Copy-button overlap defect. At
+// 375 px the absolute-positioned Copy button was occluding the first line
+// of the YAML body. We now split the action: mobile (sm:hidden) renders a
+// compact Copy in the CardHeader actions slot; desktop (hidden sm:inline-
+// flex) keeps the absolute-positioned button where Bold-Editorial reading
+// behavior expects it.
 
 'use client';
 
@@ -21,6 +27,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { KPI } from '@/components/ui/kpi';
 import { Check, Copy, FileCode, ShieldCheck, Hash, CheckCircle2, XCircle } from 'lucide-react';
+import { YamlTriColor } from './yaml-tricolor';
 
 const STARTER_POLICY = `# metricguard-policy.yml — starter
 # Gate CI on cardinality + cost rules.
@@ -69,11 +76,33 @@ export function PolicyEmptyState() {
       </div>
 
       <Card className="border-dashed">
-        <CardHeader>
+        {/* Task 9.6 — header takes the mobile Copy button into its actions
+            slot via sm:hidden, so the absolute desktop button is hidden on
+            small screens (where it occluded the first YAML line). */}
+        <CardHeader className="flex flex-row items-start justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
             <FileCode aria-hidden="true" className="h-4 w-4" />
             Define your first policy
           </CardTitle>
+          <Button
+            data-testid="copy-policy-mobile"
+            size="sm"
+            variant="outline"
+            className="sm:hidden"
+            onClick={copyPolicy}
+          >
+            {copied ? (
+              <>
+                <Check aria-hidden="true" className="mr-1 h-3 w-3" />
+                Copied
+              </>
+            ) : (
+              <>
+                <Copy aria-hidden="true" className="mr-1 h-3 w-3" />
+                Copy
+              </>
+            )}
+          </Button>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
@@ -81,10 +110,14 @@ export function PolicyEmptyState() {
           </p>
           <pre className="rounded-md bg-muted p-3 font-mono text-xs">{INSTALL_CMD}</pre>
           <div className="relative">
+            {/* Task 9.6 — desktop button only (sm:inline-flex). Hidden below
+                640 px so the YAML <pre>'s first line "# metricguard-policy.yml
+                — starter" renders unoccluded on mobile. */}
             <Button
+              data-testid="copy-policy-desktop"
               size="sm"
               variant="outline"
-              className="absolute right-2 top-2 z-10"
+              className="hidden sm:inline-flex sm:absolute sm:right-2 sm:top-2 sm:z-10"
               onClick={copyPolicy}
             >
               {copied ? (
@@ -99,12 +132,20 @@ export function PolicyEmptyState() {
                 </>
               )}
             </Button>
-            <pre
+            {/*
+              Task 9.5 — YAML rendered via the CSS-only tri-color tokenizer.
+              We forward `data-testid="policy-starter-yaml"` so the existing
+              vitest assertions (tests/unit/policy-empty-state*.test.tsx)
+              that query that id continue to resolve the rendered block.
+              YamlTriColor exposes its own `yaml-tricolor` data-testid path
+              via the default in the component (Task 9.6's Playwright spec
+              keys on that one).
+            */}
+            <YamlTriColor
+              source={STARTER_POLICY}
               data-testid="policy-starter-yaml"
               className="max-h-80 overflow-auto rounded-md border bg-card p-4 font-mono text-xs leading-relaxed"
-            >
-              {STARTER_POLICY}
-            </pre>
+            />
           </div>
         </CardContent>
       </Card>

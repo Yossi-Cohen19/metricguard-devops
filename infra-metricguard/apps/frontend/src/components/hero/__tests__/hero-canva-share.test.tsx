@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
+// Plan 4 Phase 3 Inc 13 Task 13.12 — the Canva Share2 button is now gated
+// by the NEXT_PUBLIC_FEATURE_CANVA feature flag. With the flag off (the
+// production default until Canva ships), the button is fully unmounted
+// rather than rendered-disabled. With the flag on, the existing wire-up
+// to CanvaShareDialog (Task 6.13 contract) is preserved.
+
 // Mock the CanvaShareDialog so we can assert the finding prop without
-// rendering its full body. The real dialog takes `finding: FindingCardInput`
-// (not a bare findingId string), so we expose the ruleId on the mock as a
-// proxy for "the right finding was wired through" — this keeps the test
-// honest to the real component signature while still asserting the wiring.
+// rendering its full body.
 vi.mock('@/components/canva/canva-share-dialog.client', () => ({
   CanvaShareDialog: ({
     open,
@@ -39,8 +42,26 @@ const SAMPLE_FINDING: HeroFinding = {
   vendor: 'Datadog',
 };
 
-describe('<HeroCanvaShare /> (Task 6.13 — wire Share to Canva)', () => {
-  it('renders a button with aria-label "Share to Canva" and disabled=false', () => {
+describe('<HeroCanvaShare /> with feature flag (Inc 13 Task 13.12)', () => {
+  const original = process.env.NEXT_PUBLIC_FEATURE_CANVA;
+  beforeEach(() => {
+    process.env.NEXT_PUBLIC_FEATURE_CANVA = '1';
+  });
+  afterEach(() => {
+    if (original === undefined) delete process.env.NEXT_PUBLIC_FEATURE_CANVA;
+    else process.env.NEXT_PUBLIC_FEATURE_CANVA = original;
+  });
+
+  it('renders nothing when NEXT_PUBLIC_FEATURE_CANVA is unset (Inc 13 Task 13.12)', () => {
+    delete process.env.NEXT_PUBLIC_FEATURE_CANVA;
+    const { container } = render(
+      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(screen.queryByRole('button', { name: /share to canva/i })).toBeNull();
+  });
+
+  it('renders a button with aria-label "Share to Canva" and disabled=false when flag is on (Task 6.13 wire-up preserved)', () => {
     render(
       <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
     );
@@ -50,15 +71,13 @@ describe('<HeroCanvaShare /> (Task 6.13 — wire Share to Canva)', () => {
     expect(btn.getAttribute('aria-label')).not.toMatch(/coming in increment/i);
   });
 
-  it('clicking opens CanvaShareDialog with the current finding', () => {
+  it('clicking opens CanvaShareDialog with the current finding (flag on)', () => {
     render(
       <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
     );
     fireEvent.click(screen.getByRole('button', { name: /share to canva/i }));
     const dialog = screen.getByTestId('canva-share-dialog');
     expect(dialog).toBeInTheDocument();
-    // ruleId is what our mock exposes as data-finding-id; this proves the
-    // rotated finding (not a stale hardcoded value) was passed through.
     expect(dialog.getAttribute('data-finding-id')).toBe('MG-GO-SSA-PARAM');
   });
 });

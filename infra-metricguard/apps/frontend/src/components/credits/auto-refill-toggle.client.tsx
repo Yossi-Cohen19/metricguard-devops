@@ -15,7 +15,20 @@ export function AutoRefillToggle({ initial, hasPriorPurchase }: AutoRefillToggle
   const [state, setState] = useState(initial);
   const [threshold, setThreshold] = useState(initial.threshold_credits);
   const [saving, setSaving] = useState(false);
-  if (!hasPriorPurchase) return null;
+  if (!hasPriorPurchase) {
+    return (
+      <Card data-testid="auto-refill-teaser" className="opacity-70">
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base text-muted-foreground">Auto-refill</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <p className="text-sm text-muted-foreground">
+            Auto-refill available after your first purchase — prevents CI from failing when your balance hits zero.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
 
   async function patch(patchBody: Partial<AutoRefillState>) {
     setSaving(true);
