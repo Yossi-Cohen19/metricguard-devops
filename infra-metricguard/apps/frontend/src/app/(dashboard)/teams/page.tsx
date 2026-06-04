@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchByOwner, fetchByOwnerAt, type TeamSummary } from "@/lib/api";
+import { fetchByOwner, fetchByOwnerAt, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
@@ -105,13 +105,42 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     // crashing the page.
     const boundary = periodPreviousBoundary(period as Period);
     const previousTeams = await fetchByOwnerAt(licenseKey, boundary.toISOString()).catch(() => undefined);
+
+    // Plan 4 Phase 2 Task 8.7 — top-3 trend fetch for the PodiumSparkline
+    // strip. Owners derived from the same cost-desc sort PodiumHero uses
+    // (top 3 with non-zero cost). Network failure gracefully degrades to an
+    // empty map → PodiumHero falls back to the pre-Task-8.7 layout (no
+    // sparkline rendered, no page crash).
+    const top3Names = [...teams]
+      .filter((t) => t.estimated_cost > 0)
+      .sort((a, b) => b.estimated_cost - a.estimated_cost)
+      .slice(0, 3)
+      .map((t) => t.name);
+    let trendByOwner: Record<string, OwnerTrendPoint[]> | undefined;
+    if (top3Names.length > 0) {
+      const trend = await fetchOwnerTrend(licenseKey, { weeks: 4, owners: top3Names }).catch(
+        () => undefined,
+      );
+      if (trend) {
+        trendByOwner = {};
+        for (const s of trend.series) {
+          trendByOwner[s.owner] = s.points;
+        }
+      }
+    }
+
     const resolved = deriveResolved(teams);
 
     return (
       <div className="space-y-6">
         <TeamsHeader period={period} />
         <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
-        <TeamsShell teams={teams} previousTeams={previousTeams} licenseKey={licenseKey} />
+        <TeamsShell
+          teams={teams}
+          previousTeams={previousTeams}
+          licenseKey={licenseKey}
+          trendByOwner={trendByOwner}
+        />
         <WallOfFame teams={resolved} />
       </div>
     );

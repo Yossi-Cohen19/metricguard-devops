@@ -275,6 +275,46 @@ export async function fetchByOwnerAt(licenseKey: string, atIso: string): Promise
   return apiCall(`/api/v1/findings/by-owner?at=${encodeURIComponent(atIso)}`, { licenseKey });
 }
 
+// Plan 4 Phase 2 Task 8.7 — per-owner 4-week cost trend for the
+// /teams PodiumSparkline strip. Backend at GET /api/v1/findings/by-owner/trend
+// returns `{series: [{owner, points: [{week_start, cost}, ...]}]}`.
+//
+// Owners omitted → all org owners returned (Go handler default). Empty owners
+// array also omits the param (no `owners=` in the URL) so the handler treats
+// it the same as "give me everything".
+//
+// weeks bound: backend clamps at 26 and rejects non-numeric with a 400
+// "invalid weeks" envelope; the helper surfaces that as a thrown Error from
+// apiCall().
+export interface OwnerTrendPoint {
+  week_start: string;
+  cost: number;
+}
+export interface OwnerTrendSeries {
+  owner: string;
+  points: OwnerTrendPoint[];
+}
+export interface OwnerTrendResponse {
+  series: OwnerTrendSeries[];
+}
+export interface OwnerTrendQuery {
+  weeks: number;
+  owners?: string[];
+}
+export async function fetchOwnerTrend(
+  licenseKey: string,
+  q: OwnerTrendQuery,
+): Promise<OwnerTrendResponse> {
+  const params = new URLSearchParams();
+  params.set('weeks', String(q.weeks));
+  if (q.owners && q.owners.length > 0) {
+    // Comma-join then encodeURIComponent — matches the Go handler's
+    // strings.Split(",") on the receiving end.
+    params.set('owners', q.owners.join(','));
+  }
+  return apiCall(`/api/v1/findings/by-owner/trend?${params.toString()}`, { licenseKey });
+}
+
 export async function fetchByRepository(licenseKey: string): Promise<RepositoryCost[]> {
   return apiCall("/api/v1/findings/by-repository", { licenseKey });
 }

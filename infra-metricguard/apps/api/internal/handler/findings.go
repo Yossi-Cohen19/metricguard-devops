@@ -476,9 +476,9 @@ func (h *FindingsHandler) CreateJiraIssue(w http.ResponseWriter, r *http.Request
 		h.log.Warn("jira issue orphaned by concurrent CreateJiraIssue (key not persisted)",
 			"orphan_key", issueKey, "finding_id", findingID, "org_id", orgID)
 		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":               "Jira issue already exists (concurrent request won)",
-			"orphan_jira_issue":   issueKey,
-			"reconcile_in_jira":   true,
+			"error":             "Jira issue already exists (concurrent request won)",
+			"orphan_jira_issue": issueKey,
+			"reconcile_in_jira": true,
 		})
 		return
 	}
@@ -742,6 +742,257 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, repos)
+}
+
+// Plan 4 Phase 2 Task 8.7 — bounds on the trend endpoint window + owners.
+// weeks=4 default mirrors the PodiumSparkline strip width (4 markers); 26
+// caps the worst-case window at half a year so a single request cannot fan
+// the report-scan join across years of history. 10 owners caps the per-call
+// SQL fan-out (one round-trip serves all of them via WHERE owner = ANY($N)).
+const (
+	defaultTrendWeeks = 4
+	maxTrendWeeks     = 26
+	maxTrendOwners    = 10
+)
+
+// trendPoint is one (week, $cost) datapoint in a per-owner series.
+type trendPoint struct {
+	WeekStart string  `json:"week_start"`
+	Cost      float64 `json:"cost"`
+}
+
+// trendSeries is one owner's weekly cost series for the sparkline.
+type trendSeries struct {
+	Owner  string       `json:"owner"`
+	Points []trendPoint `json:"points"`
+}
+
+// ByOwnerTrend returns a weekly per-owner cost-rollup history for the
+// PodiumSparkline strip on the /teams page. The query rolls up
+// estimated_monthly_cost by date_trunc('week', f.created_at) for each
+// requested owner (top-3 by default cost on the caller side), then pads
+// any missing weeks with zero so each series has exactly `weeks` points.
+//
+// GET /api/v1/findings/by-owner/trend?weeks=4&owners=team-x,team-y
+//
+// Defaults: weeks=4 (max 26); owners optional (when absent, all owners
+// are returned subject to the org filter); owners clamped at 10 to keep
+// the SQL fan-out bounded.
+func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	weeks := defaultTrendWeeks
+	if v := r.URL.Query().Get("weeks"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid weeks: must be 1..26"})
+			return
+		}
+		if n > maxTrendWeeks {
+			n = maxTrendWeeks
+		}
+		weeks = n
+	}
+
+	// owners optional; "" → no owner filter (DB-side owner-set defines the
+	// returned series). Comma-split, trim, drop empties, clamp at 10.
+	var owners []string
+	if v := r.URL.Query().Get("owners"); v != "" {
+		for _, o := range strings.Split(v, ",") {
+			o = strings.TrimSpace(o)
+			if o == "" {
+				continue
+			}
+			owners = append(owners, o)
+			if len(owners) >= maxTrendOwners {
+				break
+			}
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	// SQL strategy: date_trunc('week', f.created_at) bucket; cost SUM over
+	// rows whose snapshot intersects the bucket (created_at <= bucket_end
+	// AND (resolved_at IS NULL OR resolved_at > bucket_start)). To keep
+	// the SQL simple and avoid a CTE-per-week, we just bucket by
+	// f.created_at >= NOW() - INTERVAL '1 week' * $2 and sum cost. The
+	// handler pads any weeks the DB didn't return (zero rows for that
+	// week-owner) on the Go side.
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if len(owners) > 0 {
+		// $1 org, $2 weeks (int), $3 owners ([]string)
+		rows, err = h.db.Query(ctx, `
+			SELECT
+				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
+				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
+				COALESCE(SUM(f.estimated_monthly_cost), 0) AS cost
+			FROM findings f
+			WHERE f.org_id = $1
+			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)
+			  AND COALESCE(NULLIF(f.owner, ''), 'unassigned') = ANY($3)
+			GROUP BY owner, week_start
+			ORDER BY owner, week_start`,
+			orgID, weeks, owners,
+		)
+	} else {
+		rows, err = h.db.Query(ctx, `
+			SELECT
+				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
+				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
+				COALESCE(SUM(f.estimated_monthly_cost), 0) AS cost
+			FROM findings f
+			WHERE f.org_id = $1
+			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)
+			GROUP BY owner, week_start
+			ORDER BY owner, week_start`,
+			orgID, weeks,
+		)
+	}
+	if err != nil {
+		h.log.Error("failed to query by-owner trend", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	// Per-owner ordered list of (week_start, cost). Insertion order preserved
+	// via separate `order` slice so the response order is deterministic
+	// (DB order: owner ASC). Owner → week_start → cost.
+	seenOwners := make(map[string]int) // owner → index in `order`
+	var order []string
+	byOwner := make(map[string]map[string]float64) // owner → (week_start → cost)
+	for rows.Next() {
+		var owner, week string
+		var cost float64
+		if err := rows.Scan(&owner, &week, &cost); err != nil {
+			continue
+		}
+		if _, ok := seenOwners[owner]; !ok {
+			seenOwners[owner] = len(order)
+			order = append(order, owner)
+			byOwner[owner] = make(map[string]float64)
+		}
+		byOwner[owner][week] = cost
+	}
+	if err := rows.Err(); err != nil {
+		// rank=44 — same partial-200 trap as List / ByOwner.
+		h.log.Error("rows iteration error in ByOwnerTrend", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			w.Header().Set("Retry-After", "5")
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "result stream interrupted; retry"})
+		} else {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "result stream interrupted; retry"})
+		}
+		return
+	}
+
+	// If owners were explicitly requested, return a series for each (in the
+	// caller's order) even if the DB returned no rows for them — this lets
+	// the PodiumSparkline always render `weeks` points per rank.
+	if len(owners) > 0 {
+		order = order[:0]
+		seenOwners = make(map[string]int, len(owners))
+		for _, o := range owners {
+			if _, ok := seenOwners[o]; ok {
+				continue
+			}
+			seenOwners[o] = len(order)
+			order = append(order, o)
+			if _, ok := byOwner[o]; !ok {
+				byOwner[o] = make(map[string]float64)
+			}
+		}
+	}
+
+	// Compute the N week_start labels we want every series to carry. Use the
+	// current ISO week as the right edge and step back (weeks-1) weeks.
+	// We don't trust NOW() inside the response (DB clock skew, frozen-clock
+	// tests, etc.) — instead we derive week labels from whatever the DB
+	// returned. If we got zero rows total, we synthesize Monday-of-this-week
+	// stepping back.
+	weekLabels := buildWeekLabels(byOwner, weeks)
+
+	series := make([]trendSeries, 0, len(order))
+	for _, owner := range order {
+		costs := byOwner[owner]
+		points := make([]trendPoint, len(weekLabels))
+		for i, wk := range weekLabels {
+			points[i] = trendPoint{WeekStart: wk, Cost: costs[wk]}
+		}
+		series = append(series, trendSeries{Owner: owner, Points: points})
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"series": series})
+}
+
+// buildWeekLabels returns N ascending YYYY-MM-DD week-start labels. Prefers
+// labels actually seen in the DB rows (so the test fixtures bind exact
+// strings); when the DB returned fewer than `weeks` distinct weeks, fills in
+// the missing labels by stepping back from the latest seen Monday (or from
+// today's Monday if nothing was seen).
+func buildWeekLabels(byOwner map[string]map[string]float64, weeks int) []string {
+	seen := make(map[string]struct{})
+	for _, m := range byOwner {
+		for w := range m {
+			seen[w] = struct{}{}
+		}
+	}
+
+	labels := make([]string, 0, len(seen))
+	for w := range seen {
+		labels = append(labels, w)
+	}
+	sort.Strings(labels)
+
+	// If we have ≥weeks labels already, keep the most recent `weeks` of them.
+	if len(labels) >= weeks {
+		return labels[len(labels)-weeks:]
+	}
+
+	// We need to synthesize missing labels older than what we have. Anchor
+	// at the most recent seen Monday; if nothing was seen, anchor at today's
+	// Monday.
+	var anchor time.Time
+	if len(labels) > 0 {
+		if t, err := time.Parse("2006-01-02", labels[len(labels)-1]); err == nil {
+			anchor = t
+		}
+	}
+	if anchor.IsZero() {
+		now := time.Now().UTC()
+		// Monday = weekday 1 in Go (Sunday = 0)
+		offset := int(now.Weekday()) - 1
+		if offset < 0 {
+			offset = 6 // Sunday → 6 days back to Monday
+		}
+		anchor = time.Date(now.Year(), now.Month(), now.Day()-offset, 0, 0, 0, 0, time.UTC)
+	}
+
+	// Walk back from anchor to synthesize older labels until we have `weeks`.
+	have := make(map[string]struct{})
+	for _, l := range labels {
+		have[l] = struct{}{}
+	}
+	cursor := anchor
+	for len(labels) < weeks {
+		s := cursor.Format("2006-01-02")
+		if _, ok := have[s]; !ok {
+			labels = append(labels, s)
+			have[s] = struct{}{}
+		}
+		cursor = cursor.AddDate(0, 0, -7)
+	}
+	sort.Strings(labels)
+	return labels[len(labels)-weeks:]
 }
 
 // bulkUpdateMaxBytes caps the request body for PATCH

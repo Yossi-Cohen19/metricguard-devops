@@ -369,6 +369,10 @@ func main() {
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/overview", findingsH.Overview)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/timeline", findingsH.Timeline)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner", findingsH.ByOwner)
+			// Plan 4 Phase 2 Task 8.7 — per-owner 4-week cost trend (drives the
+			// PodiumSparkline strip on /teams). Same per-org read limiter as
+			// the other dashboard aggregation endpoints.
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner/trend", findingsH.ByOwnerTrend)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-repository", findingsH.ByRepository)
 			r.With(middleware.RateLimitByOrg(bulkUpdateLimiter)).Patch("/findings/bulk", findingsH.BulkUpdate)
 			r.Get("/findings/{id}", findingsH.GetByID)

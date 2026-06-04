@@ -7,8 +7,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { DURATION, EASE, SPRING } from "@/lib/motion";
 import { useCountUp } from "@/lib/motion/use-count-up";
 import { cn } from "@/lib/utils";
-import type { TeamSummary } from "@/lib/api";
+import type { OwnerTrendPoint, TeamSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
+import { PodiumSparkline } from "./podium-sparkline.client";
 
 // Spec 2 §5 — Teams page cinematic moment. Gold/silver/bronze for ranks 1-3.
 // The page's ONE motion spend: a single mg-danger underline sweep on rank #1,
@@ -18,12 +19,24 @@ import { formatUsd } from "@/lib/format/usd";
 
 export interface PodiumHeroProps {
   teams: TeamSummary[];
+  /**
+   * Plan 4 Phase 2 Task 8.7 — optional per-owner 4-week cost trend, keyed by
+   * TeamSummary.name. When provided, each rendered card adds an inline-SVG
+   * PodiumSparkline beneath the $/mo. Omitted → backward-compatible silent
+   * no-op (preserves the Task 8.6 layout for callers that haven't wired the
+   * RSC fetch yet).
+   */
+  trendByOwner?: Record<string, OwnerTrendPoint[]>;
   className?: string;
 }
 
 const ICONS = [Crown, Medal, Award] as const;
 const BORDERS = ["border-amber-400/70", "border-zinc-300/60", "border-orange-700/60"] as const;
 const ACCENT_TEXTS = ["text-amber-400", "text-zinc-300", "text-orange-500"] as const;
+// Sparkline accent matches the medal color above. Bronze drops to 700 so the
+// line is visible on the card background; the medal icon variant keeps 500 for
+// glyph weight reasons.
+const SPARK_ACCENTS = ["text-amber-400", "text-zinc-300", "text-orange-700"] as const;
 const LABELS = ["#1 Gold", "#2 Silver", "#3 Bronze"] as const;
 
 interface PodiumCardProps {
@@ -33,14 +46,16 @@ interface PodiumCardProps {
   icon: LucideIcon;
   border: string;
   accentText: string;
+  sparkAccent: string;
   label: string;
   reduce: boolean;
+  trendPoints?: OwnerTrendPoint[];
 }
 
 // Inner component so the per-card `useCountUp` call sits at the top level
 // of its own component — keeps React rules-of-hooks happy even though the
 // parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
-function PodiumCard({ team, rank, index, icon: Icon, border, accentText, label, reduce }: PodiumCardProps) {
+function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints }: PodiumCardProps) {
   const display = useCountUp(team.estimated_cost, { durationMs: 320 });
   return (
     <m.div
@@ -81,6 +96,22 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, label, 
             {formatUsd(display)}
             <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
           </p>
+          {/* Plan 4 Phase 2 Task 8.7 — 4-week cost trend strip; accent matches
+              the medal color above so the rank-1 amber, rank-2 silver, and
+              rank-3 bronze visually thread top→bottom. NO recharts (see
+              podium-sparkline.client.tsx top comment). */}
+          {trendPoints && trendPoints.length > 0 ? (
+            <div className="mt-3 flex items-center gap-2">
+              <PodiumSparkline
+                points={trendPoints}
+                className={cn(sparkAccent)}
+                ariaLabel={`${team.display_name} cost trend over the last ${trendPoints.length} weeks`}
+              />
+              <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+                {trendPoints.length}w trend
+              </span>
+            </div>
+          ) : null}
           {rank === 1 ? (
             <p className="mt-2 text-xs text-muted-foreground">Owns the most waste this period.</p>
           ) : null}
@@ -100,7 +131,7 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, label, 
   );
 }
 
-export function PodiumHero({ teams, className }: PodiumHeroProps) {
+export function PodiumHero({ teams, trendByOwner, className }: PodiumHeroProps) {
   const reduce = useReducedMotion() ?? false;
   const top3 = React.useMemo(
     () => [...teams].filter((t) => t.estimated_cost > 0).sort((a, b) => b.estimated_cost - a.estimated_cost).slice(0, 3),
@@ -119,8 +150,10 @@ export function PodiumHero({ teams, className }: PodiumHeroProps) {
           icon={ICONS[i]}
           border={BORDERS[i]}
           accentText={ACCENT_TEXTS[i]}
+          sparkAccent={SPARK_ACCENTS[i]}
           label={LABELS[i]}
           reduce={reduce}
+          trendPoints={trendByOwner?.[team.name]}
         />
       ))}
     </section>

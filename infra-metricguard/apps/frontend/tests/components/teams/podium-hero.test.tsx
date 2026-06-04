@@ -140,6 +140,36 @@ describe('<PodiumHero />', () => {
     });
   });
 
+  describe('PodiumSparkline wiring (Plan 4 Phase 2 Task 8.7)', () => {
+    it('renders a sparkline per podium card when trendByOwner is supplied', () => {
+      const trendByOwner = {
+        'team-payments': [
+          { week_start: '2026-05-04', cost: 3000 },
+          { week_start: '2026-05-11', cost: 3500 },
+          { week_start: '2026-05-18', cost: 4400 },
+          { week_start: '2026-05-25', cost: 5200 },
+        ],
+        'team-data': [
+          { week_start: '2026-05-04', cost: 2500 },
+          { week_start: '2026-05-25', cost: 3400 },
+        ],
+        'team-growth': [
+          { week_start: '2026-05-25', cost: 1100 },
+        ],
+      };
+      render(<PodiumHero teams={teams} trendByOwner={trendByOwner} />);
+      const sparks = screen.getAllByTestId('podium-sparkline');
+      // One per rendered podium card (3).
+      expect(sparks.length).toBe(3);
+    });
+
+    it('omits sparklines when no trendByOwner is supplied (backward compat)', () => {
+      render(<PodiumHero teams={teams} />);
+      const sparks = screen.queryAllByTestId('podium-sparkline');
+      expect(sparks.length).toBe(0);
+    });
+  });
+
   it('NEVER imports --mg-danger-glow (cinematic-D boundary, enforced by CI grep)', () => {
     // structural assertion via direct module read — fails fast if a designer
     // sneaks the glow token into this file during a follow-up.
