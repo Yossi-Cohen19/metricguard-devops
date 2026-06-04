@@ -446,7 +446,10 @@ metricguard health`}</CodeBlock>
                     Explains a single rule with severity, archetype, and a before/after fix
                     example.
                   </p>
-                  <CodeBlock>{`metricguard rules explain MG-PY-001`}</CodeBlock>
+                  <CopyCodeBlock
+                    code={`metricguard rules explain MG-PY-001`}
+                    ruleId="MG-PY-001"
+                  />
                 </CardContent>
               </Card>
 

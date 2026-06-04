@@ -44,7 +44,10 @@ export function DocsHero({ version, lastUpdated, onOpenSearch }: DocsHeroProps) 
       <div className="mx-auto flex max-w-[1280px] flex-col gap-4 px-6 py-12 md:py-14">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <span className="font-mono text-[11px] font-semibold uppercase tracking-wider text-primary/80">
+            <span
+              data-testid="docs-hero-eyebrow"
+              className="font-mono text-xs font-semibold uppercase tracking-widest text-[var(--mg-danger)]"
+            >
               Documentation
             </span>
             <span className="text-muted-foreground/50">·</span>
@@ -55,9 +58,14 @@ export function DocsHero({ version, lastUpdated, onOpenSearch }: DocsHeroProps) 
           </span>
         </div>
 
-        <div className="flex flex-col gap-2 md:flex-row md:items-end md:gap-6">
-          <h1 className="text-4xl font-extrabold tracking-tight md:text-5xl">Documentation</h1>
-          <p className="max-w-2xl text-sm text-muted-foreground md:text-base">
+        <div className="flex flex-col gap-3 md:gap-4">
+          <h1 className="text-5xl font-black leading-none tracking-tight md:text-6xl">
+            Find every cardinality bomb. Before production does.
+          </h1>
+          <p
+            data-testid="docs-hero-lede"
+            className="max-w-2xl text-base text-foreground/90 leading-relaxed md:text-xl"
+          >
             CLI reference, scan flags, output formats, CI recipes, and rule explanations.
             Tracked against the live argparse definitions on every release.
           </p>

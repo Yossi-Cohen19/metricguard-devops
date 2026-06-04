@@ -9,9 +9,14 @@ type Props = {
   filename?: string;
   language?: string;
   className?: string;
+  /**
+   * Optional MG rule id (e.g. "MG-PY-001") rendered as a red-dot indicator
+   * above the snippet — Task 5.12 / GAP 6 Bold-Editorial parity.
+   */
+  ruleId?: string;
 };
 
-export function CodeBlock({ code, filename, language, className }: Props) {
+export function CodeBlock({ code, filename, language, className, ruleId }: Props) {
   const [copied, setCopied] = useState(false);
 
   const onCopy = useCallback(async () => {
@@ -29,6 +34,15 @@ export function CodeBlock({ code, filename, language, className }: Props) {
 
   return (
     <figure className={cn("overflow-hidden rounded-lg border border-border/50 bg-[#0a0e14]", className)}>
+      {ruleId && (
+        <div
+          data-testid="docs-codeblock-rule-id"
+          className="flex items-center gap-2 border-b border-border/40 bg-black/40 px-3 py-1.5 font-mono text-[11px] text-muted-foreground"
+        >
+          <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--mg-danger)]" />
+          <span>{ruleId}</span>
+        </div>
+      )}
       {filename && (
         <figcaption className="flex items-center justify-between border-b border-border/40 bg-black/40 px-3 py-1.5">
           <span className="font-mono text-[11px] text-muted-foreground">{filename}</span>

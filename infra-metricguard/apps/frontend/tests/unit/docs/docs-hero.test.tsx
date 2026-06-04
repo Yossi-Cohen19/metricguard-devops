@@ -22,11 +22,15 @@ beforeAll(() => {
 });
 
 describe('DocsHero', () => {
-  it('emits a single H1 with the dashboard-tone label', () => {
+  it('emits a single editorial H1 (Bold-Editorial parity, Task 5.12 / GAP 6)', () => {
     render(<DocsHero version="v1.0.0" lastUpdated="2026-05-29T10:00:00Z" onOpenSearch={() => {}} />);
     const h1s = document.querySelectorAll('h1');
     expect(h1s.length).toBe(1);
-    expect(h1s[0].textContent).toMatch(/^Documentation$/);
+    // Task 5.12 lifted the H1 from the dashboard-tone "Documentation" label
+    // to a Bold-Editorial display headline that matches landing/pricing/faq.
+    // The legacy "Documentation" label moved to the mono-uppercase eyebrow.
+    expect(h1s[0].textContent).toMatch(/cardinality/i);
+    expect(h1s[0].textContent).not.toBe('Documentation');
   });
 
   it('does NOT apply mesh-gradient (spec §7.2 — flat black ground)', () => {
