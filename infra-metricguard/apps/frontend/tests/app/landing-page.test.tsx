@@ -69,15 +69,6 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
       .toBeGreaterThanOrEqual(1);
   });
 
-  it("renders ProblemSection between ProofStrip and Three-Steps section (Gap 5)", () => {
-    render(<Page />);
-    const text = document.body.textContent ?? "";
-    expect(text.indexOf("$47,000/month"))
-      .toBeGreaterThan(text.indexOf("precision")); // proof-strip numbers
-    expect(text.indexOf("Three Steps to Zero"))
-      .toBeGreaterThan(text.indexOf("$47,000/month"));
-  });
-
   it("renders How It Works three-step section with pip install / scan / CI commands (Gap 6)", () => {
     render(<Page />);
     // Section heading anchors the three-step block; uniquely identifies it
@@ -90,10 +81,10 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.getAllByText("pip install metricguard").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("metricguard scan .")).toBeInTheDocument();
     expect(screen.getByText(/Add to CI/i)).toBeInTheDocument();
-    // Order: ProblemSection ($47,000/month) -> Three-Steps heading
+    // Order: hero (ProofStrip 'OSS repos') -> Three-Steps heading.
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Three Steps to Zero Cardinality Debt"))
-      .toBeGreaterThan(text.indexOf("$47,000/month"));
+      .toBeGreaterThan(text.indexOf("OSS repos"));
   });
 
   it("renders Capabilities Grid with all 6 feature tiles (Gap 7)", () => {
@@ -124,15 +115,14 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
       'OSS repos',                               // row 2 — ProofStrip unique token (plan's 'precision' collides with JSON-LD <script> textContent)
-      '$47,000/month',                          // row 3 — ProblemSection
-      'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
-      'See it run',                              // row 5 — HeroTerminal mid-page
-      'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
-      'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
-      'Connect Datadog or Prometheus',           // row 8 — LCFL teaser
-      'Compare full pricing',                    // row 9 — PricingPreview
-      'Detection Coverage',                      // row 10 — PlatformCoverageBand
-      'Stop Paying for Metric Explosions',       // row 11 — FinalCtaBand
+      'Three Steps to Zero Cardinality Debt',   // row 3 — How It Works
+      'See it run',                              // row 4 — HeroTerminal mid-page
+      'Enterprise-Grade Detection',              // row 5 — Capabilities Grid
+      'Estimated MetricGuard ROI',               // row 6 — ROI Snapshot
+      'Connect Datadog or Prometheus',           // row 7 — LCFL teaser
+      'Compare full pricing',                    // row 8 — PricingPreview
+      'Detection Coverage',                      // row 9 — PlatformCoverageBand
+      'Stop Paying for Metric Explosions',       // row 10 — FinalCtaBand
     ];
     let last = -1;
     for (const phrase of order) {

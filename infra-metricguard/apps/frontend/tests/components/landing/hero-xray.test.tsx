@@ -9,12 +9,18 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('HeroXray', () => {
-  it('renders the 4 language tabs', () => {
+  it('renders all 22 language tabs', () => {
     render(<HeroXray />);
+    const tabs = screen.getAllByRole('tab');
+    expect(tabs).toHaveLength(22);
     expect(screen.getByRole('tab', { name: /^Go$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Python$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Java$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^C#$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Rust$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Lua$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^YAML$/ })).toBeInTheDocument();
   });
 
   it('Go is the default active tab', () => {

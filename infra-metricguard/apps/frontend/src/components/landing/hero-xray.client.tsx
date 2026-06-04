@@ -8,7 +8,32 @@ import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.cl
 import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
 
-const LANG_ORDER: XraySampleLang[] = ['go', 'py', 'ts', 'java'];
+const LANG_ORDER: XraySampleLang[] = [
+  'go',
+  'py',
+  'ts',
+  'java',
+  'cs',
+  'rs',
+  'js',
+  'rb',
+  'php',
+  'cpp',
+  'scala',
+  'swift',
+  'dart',
+  'ex',
+  'lua',
+  'kt',
+  'groovy',
+  'hcl',
+  'sh',
+  'sql',
+  'json',
+  'yaml',
+];
+
+const LANG_SET: ReadonlySet<XraySampleLang> = new Set(LANG_ORDER);
 
 const SEVERITY_STRIP = [
   { key: 'CRITICAL', count: 0, color: 'var(--mg-muted-fg)' }, // dimmed — "caught before prod"
@@ -19,7 +44,7 @@ const SEVERITY_STRIP = [
 ];
 
 function parseLang(raw: string | null): XraySampleLang {
-  if (raw === 'py' || raw === 'ts' || raw === 'java' || raw === 'go') return raw;
+  if (raw && LANG_SET.has(raw as XraySampleLang)) return raw as XraySampleLang;
   return 'go';
 }
 
@@ -32,10 +57,17 @@ export function HeroXray() {
   // searchParams; initialize to the canonical default ('go') and sync from
   // the URL in an effect that runs only client-side.
   const [active, setActive] = useState<XraySampleLang>('go');
+  // Read ?lang= once on mount (client-only, so SSR keeps the canonical default
+  // 'go' and hydration sees the same value). Re-running on every searchParams
+  // change races with selectLang's router.replace and resets state back to 'go'
+  // mid-click — see hero-xray.test.tsx "clicking Python swaps the visible code
+  // surface" + ArrowRight cases, which fail without this one-shot semantics.
   useEffect(() => {
-    const lang = parseLang(searchParams.get('lang'));
-    setActive((prev) => (prev === lang ? prev : lang));
-  }, [searchParams]);
+    const params = new URLSearchParams(window.location.search);
+    const lang = parseLang(params.get('lang'));
+    if (lang !== 'go') setActive(lang);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(true);
 
@@ -82,7 +114,7 @@ export function HeroXray() {
           role="tablist"
           aria-label="Language"
           onKeyDown={onKeyDown}
-          className="flex border-b border-border/60 bg-[#0d1117]"
+          className="flex flex-wrap items-center gap-y-0 border-b border-border/60 bg-[#0d1117]"
         >
           {LANG_ORDER.map((lang) => (
             <button
@@ -92,7 +124,7 @@ export function HeroXray() {
               aria-selected={active === lang}
               tabIndex={active === lang ? 0 : -1}
               onClick={() => selectLang(lang)}
-              className={`px-4 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
+              className={`px-3 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
                 active === lang
                   ? 'border-b-2 border-[var(--mg-danger)] text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
@@ -101,9 +133,9 @@ export function HeroXray() {
               {XRAY_SAMPLES[lang].displayName}
             </button>
           ))}
-          <div className="ml-auto px-4 py-2.5 font-mono text-[10px] text-muted-foreground">
-            {sample.filename}
-          </div>
+        </div>
+        <div className="w-full bg-[#0d1117] border-b border-border/40 px-5 py-1.5 text-right font-mono text-[10px] text-muted-foreground">
+          {sample.filename}
         </div>
 
         <div className="relative p-5">
