@@ -54,11 +54,14 @@ describe('<AudienceToggle>', () => {
     expect(screen.getByRole('radio', { name: "I'm a developer" }).getAttribute('aria-checked')).toBe('false');
   });
 
-  it('on click writes localStorage and calls router.replace with the URL alias (developer → ?audience=dev)', () => {
+  // Task 5.7 changes the URL form for developer from short `dev` → long `developer`
+  // (Spec §6 share URL is `?audience=everyone|developer|manager`). The `dev` short
+  // alias is still ACCEPTED by audienceFromString for backwards-compat share links.
+  it('on click writes localStorage and calls router.replace with ?audience=developer (long form)', () => {
     render(<AudienceToggle current="manager" />);
     fireEvent.click(screen.getByRole('radio', { name: "I'm a developer" }));
     expect(window.localStorage.getItem('mg-faq-audience')).toBe('developer');
-    expect(routerReplace).toHaveBeenCalledWith('/faq?audience=dev', { scroll: false });
+    expect(routerReplace).toHaveBeenCalledWith('/faq?audience=developer', { scroll: false });
   });
 
   it('on click writes ?audience=manager for manager', () => {
@@ -92,5 +95,50 @@ describe('Toggle red underline accent — Spec §6.3', () => {
     expect(cls).toMatch(/h-\[3px\]/);
     expect(cls).toMatch(/bg-\[var\(--mg-danger/);
     expect(underline!.getAttribute('aria-hidden')).toBe('true');
+  });
+});
+
+describe('Three-way audience toggle (Task 5.7)', () => {
+  beforeEach(() => { installLocalStoragePolyfill(); routerReplace.mockReset(); emitSpy.mockReset(); });
+
+  it('renders exactly 3 segmented buttons: everyone, developer, manager', () => {
+    render(<AudienceToggle current="everyone" />);
+    // Spec body allows role="button" OR role="radio"; this implementation uses radio.
+    expect(screen.getByText(/for everyone/i)).toBeInTheDocument();
+    expect(screen.getByText(/i.?m a developer/i)).toBeInTheDocument();
+    expect(screen.getByText(/i.?m a manager/i)).toBeInTheDocument();
+    // Exactly 3 segmented controls
+    expect(screen.getAllByRole('radio')).toHaveLength(3);
+  });
+
+  it('everyone is default selected when current="everyone" (aria-checked=true)', () => {
+    render(<AudienceToggle current="everyone" />);
+    const everyone = screen.getByText(/for everyone/i).closest('[role="radio"]');
+    expect(everyone).not.toBeNull();
+    expect(
+      everyone?.getAttribute('aria-pressed') === 'true' ||
+      everyone?.getAttribute('aria-checked') === 'true',
+    ).toBe(true);
+  });
+
+  it('clicking "For everyone" writes ?audience=everyone (long form per Spec §6 share URL)', () => {
+    render(<AudienceToggle current="developer" />);
+    fireEvent.click(screen.getByText(/for everyone/i));
+    expect(window.localStorage.getItem('mg-faq-audience')).toBe('everyone');
+    expect(routerReplace).toHaveBeenCalledWith('/faq?audience=everyone', { scroll: false });
+  });
+
+  it('clicking developer writes ?audience=developer (long form per Spec §6 share URL)', () => {
+    render(<AudienceToggle current="everyone" />);
+    fireEvent.click(screen.getByText(/i.?m a developer/i));
+    expect(window.localStorage.getItem('mg-faq-audience')).toBe('developer');
+    expect(routerReplace).toHaveBeenCalledWith('/faq?audience=developer', { scroll: false });
+  });
+
+  it('clicking manager writes ?audience=manager (long form per Spec §6 share URL)', () => {
+    render(<AudienceToggle current="everyone" />);
+    fireEvent.click(screen.getByText(/i.?m a manager/i));
+    expect(window.localStorage.getItem('mg-faq-audience')).toBe('manager');
+    expect(routerReplace).toHaveBeenCalledWith('/faq?audience=manager', { scroll: false });
   });
 });

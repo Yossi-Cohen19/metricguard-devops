@@ -4,12 +4,13 @@ import { AudienceToggle } from '@/components/faq/audience-toggle.client';
 import { AudienceAwareList } from '@/components/faq/audience-aware-list.client';
 import { PersonaCtaCard } from '@/components/faq/persona-cta-card.client';
 import { CrossAudienceNudge } from '@/components/faq/cross-audience-nudge.client';
-import { FaqGroup } from '@/components/faq/faq-group';
 import { AUDIENCE_AWARE_FAQ } from '@/app/(public)/faq/faq-data';
 import { resolveAudienceFromSearchParams, type Audience, type FaqSearchParams } from '@/lib/faq/audience';
 import { buildFaqJsonLd } from '@/lib/faq/json-ld';
 
+// Task 5.7: 'everyone' is the default lens; titles cover all three audiences.
 const TITLE_BY_AUDIENCE: Record<Audience, string> = {
+  everyone: 'FAQ — MetricGuard',
   developer: 'FAQ for developers — MetricGuard',
   manager: 'FAQ for engineering leaders — MetricGuard',
 };
@@ -26,6 +27,8 @@ type PageProps = {
 export async function generateMetadata({ searchParams }: PageProps): Promise<Metadata> {
   const sp = await searchParams;
   const raw = Array.isArray(sp.audience) ? sp.audience[0] : sp.audience;
+  // Task 5.7: only developer/manager get persona-specific titles. The default
+  // (no param, ?audience=everyone, or unknown) keeps the neutral "FAQ — MetricGuard".
   const hasExplicit = raw === 'dev' || raw === 'developer' || raw === 'manager';
   const audience = resolveAudienceFromSearchParams(sp);
   const title = hasExplicit ? TITLE_BY_AUDIENCE[audience] : 'FAQ — MetricGuard';
@@ -57,11 +60,12 @@ export default async function FaqPage({ searchParams }: PageProps) {
                 aria-hidden="true"
                 className="mr-1.5 inline-block h-1.5 w-1.5 rounded-full bg-[var(--mg-danger,theme(colors.red.600))]"
               />
-              {AUDIENCE_AWARE_FAQ[audience].label}
+              {AUDIENCE_AWARE_FAQ[audience === 'everyone' ? 'shared' : audience].label}
             </span>
           </div>
+          {/* Inc 3 Task 3.1: 40/44 mobile + 56/60 desktop Inter ExtraBold (preserved) */}
           <h1 className="text-[40px] font-extrabold leading-[44px] tracking-tight text-foreground md:text-[56px] md:leading-[60px]">
-            Two audiences. One product.
+            Three audiences. One product.
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted-foreground md:text-lg">
             Pick the lens that matches your job. Toggle below — your choice is saved for next
@@ -70,21 +74,14 @@ export default async function FaqPage({ searchParams }: PageProps) {
         </div>
       </section>
 
-      {/* Sticky audience toggle (Spec §6.1) */}
+      {/* Sticky audience toggle (Spec §6.1, Task 5.7 — now 3-way) */}
       <AudienceToggle current={audience} />
 
       <div className="mx-auto max-w-4xl px-4 py-8 md:px-6 md:py-12">
-        {/* Shared block always visible (Spec §6.4) */}
-        <section aria-label="Start here — for everyone" className="space-y-8">
-          <header className="flex items-center gap-3">
-            <Badge variant="outline">Start here</Badge>
-            <h2 className="text-2xl font-bold tracking-tight md:text-3xl">For everyone</h2>
-          </header>
-          {AUDIENCE_AWARE_FAQ.shared.groups.map((g) => (
-            <FaqGroup key={g.id} group={g} />
-          ))}
-        </section>
-
+        {/* Inc 3 Task 3.5: labeled divider between toggle and lens body, preserved.
+            Task 5.7 changes its semantic role from "shared → audience" to "toggle → lens",
+            since the always-visible "Start here" section is now the body of the 'everyone'
+            lens inside AudienceAwareList. Data-testid + my-8 rhythm intact. */}
         <div
           data-testid="faq-section-divider"
           className="my-8 flex items-center gap-4"
@@ -97,14 +94,15 @@ export default async function FaqPage({ searchParams }: PageProps) {
           <span className="h-px flex-1 bg-border/60" />
         </div>
 
-        {/* Both audience blocks render in DOM; inactive visibility:hidden (Spec §6.2) */}
+        {/* All three audience blocks render in DOM; inactive visibility:hidden (Spec §6.2).
+            Task 5.7: 'everyone' → shared block becomes the default lens body. */}
         <AudienceAwareList current={audience} />
 
-        {/* Per-audience CTA (Spec §6.7) */}
-        <PersonaCtaCard audience={audience} />
+        {/* Per-audience CTA (Spec §6.7) — only for dev/manager personas */}
+        {audience !== 'everyone' && <PersonaCtaCard audience={audience} />}
 
-        {/* Cross-audience share-link nudge (Spec §6.8) */}
-        <CrossAudienceNudge current={audience} origin={SITE_ORIGIN} />
+        {/* Cross-audience share-link nudge (Spec §6.8) — only for dev/manager personas */}
+        {audience !== 'everyone' && <CrossAudienceNudge current={audience} origin={SITE_ORIGIN} />}
       </div>
     </>
   );

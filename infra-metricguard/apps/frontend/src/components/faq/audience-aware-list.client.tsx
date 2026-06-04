@@ -6,7 +6,18 @@ import { FaqGroup } from '@/components/faq/faq-group';
 import { type Audience } from '@/lib/faq/audience';
 import { DURATION, EASE } from '@/lib/motion';
 
-const AUDIENCE_BLOCKS: Audience[] = ['developer', 'manager'];
+// Task 5.7: shared block joins the lens system. Audience → block-key mapping:
+//   'everyone'  → 'shared'    (was the always-visible "Start here" header on page.tsx)
+//   'developer' → 'developer'
+//   'manager'   → 'manager'
+// All three blocks render in DOM regardless of current (Spec §6.2 SEO discipline);
+// inactive blocks use visibility:hidden + height:0 (NEVER display:none).
+const AUDIENCE_TO_BLOCK: Record<Audience, FaqAudience> = {
+  everyone: 'shared',
+  developer: 'developer',
+  manager: 'manager',
+};
+const BLOCK_ORDER: FaqAudience[] = ['shared', 'developer', 'manager'];
 
 function Block({ block, active }: { block: FaqAudienceBlock; active: boolean }) {
   const inactiveStyle = !active
@@ -31,6 +42,7 @@ function Block({ block, active }: { block: FaqAudienceBlock; active: boolean }) 
 }
 
 export function AudienceAwareList({ current }: { current: Audience }) {
+  const activeBlock = AUDIENCE_TO_BLOCK[current];
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
@@ -39,13 +51,14 @@ export function AudienceAwareList({ current }: { current: Audience }) {
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -8 }}
         transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+        // Inc 3 Task 3.5: space-y-10 rhythm preserved.
         className="space-y-10"
       >
-        {AUDIENCE_BLOCKS.map((aud) => (
+        {BLOCK_ORDER.map((aud) => (
           <Block
             key={aud}
-            block={AUDIENCE_AWARE_FAQ[aud as FaqAudience]}
-            active={aud === current}
+            block={AUDIENCE_AWARE_FAQ[aud]}
+            active={aud === activeBlock}
           />
         ))}
       </motion.div>

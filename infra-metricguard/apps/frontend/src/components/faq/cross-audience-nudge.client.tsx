@@ -5,9 +5,14 @@ import { Link2 } from 'lucide-react';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import type { Audience } from '@/lib/faq/audience';
 
-type Props = { current: Audience; origin: string };
+// Task 5.7: the cross-audience nudge only makes sense for the persona lenses
+// (developer ↔ manager). The 'everyone' lens has no opposite persona to share
+// with, so the page gates this component on `audience !== 'everyone'`.
+type PersonaAudience = Exclude<Audience, 'everyone'>;
 
-const OTHER_SHORT: Record<Audience, { other: Audience; short: string; label: string }> = {
+type Props = { current: PersonaAudience; origin: string };
+
+const OTHER_SHORT: Record<PersonaAudience, { other: PersonaAudience; short: string; label: string }> = {
   developer: { other: 'manager', short: 'manager', label: 'engineering leader' },
   manager: { other: 'developer', short: 'dev', label: 'developer' },
 };

@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { resolveAudienceFromSearchParams, AUDIENCES, STORAGE_KEY, isAudience, audienceFromString } from '@/lib/faq/audience';
 
 describe('audience constants', () => {
-  it('exposes both audiences in stable order', () => {
-    expect(AUDIENCES).toEqual(['developer', 'manager']);
+  it('exposes three audiences in stable order: everyone, developer, manager (Task 5.7)', () => {
+    expect(AUDIENCES).toEqual(['everyone', 'developer', 'manager']);
   });
   it('uses the spec localStorage key', () => {
     expect(STORAGE_KEY).toBe('mg-faq-audience');
@@ -11,7 +11,8 @@ describe('audience constants', () => {
 });
 
 describe('isAudience', () => {
-  it('accepts only developer and manager', () => {
+  it('accepts everyone, developer, manager (Task 5.7 adds everyone)', () => {
+    expect(isAudience('everyone')).toBe(true);
     expect(isAudience('developer')).toBe(true);
     expect(isAudience('manager')).toBe(true);
     expect(isAudience('dev')).toBe(false);
@@ -22,10 +23,11 @@ describe('isAudience', () => {
 });
 
 describe('audienceFromString — URL alias map', () => {
-  it('maps dev → developer (spec uses ?audience=dev as the shareable short form)', () => {
+  it('maps dev → developer (backwards-compat shareable short form)', () => {
     expect(audienceFromString('dev')).toBe('developer');
   });
-  it('passes through developer + manager unchanged', () => {
+  it('passes through everyone + developer + manager unchanged', () => {
+    expect(audienceFromString('everyone')).toBe('everyone');
     expect(audienceFromString('developer')).toBe('developer');
     expect(audienceFromString('manager')).toBe('manager');
   });
@@ -41,14 +43,20 @@ describe('resolveAudienceFromSearchParams', () => {
   it('returns the URL audience when ?audience=dev', () => {
     expect(resolveAudienceFromSearchParams({ audience: 'dev' })).toBe('developer');
   });
+  it('returns the URL audience when ?audience=developer (long form per Task 5.7)', () => {
+    expect(resolveAudienceFromSearchParams({ audience: 'developer' })).toBe('developer');
+  });
   it('returns the URL audience when ?audience=manager', () => {
     expect(resolveAudienceFromSearchParams({ audience: 'manager' })).toBe('manager');
   });
-  it('falls back to developer when audience param is absent (>70% of traffic is dev-shaped — Spec §6.1)', () => {
-    expect(resolveAudienceFromSearchParams({})).toBe('developer');
+  it('returns the URL audience when ?audience=everyone (Task 5.7)', () => {
+    expect(resolveAudienceFromSearchParams({ audience: 'everyone' })).toBe('everyone');
   });
-  it('falls back to developer when audience param is unknown (does NOT throw)', () => {
-    expect(resolveAudienceFromSearchParams({ audience: 'buyer' })).toBe('developer');
+  it('falls back to everyone when audience param is absent (Task 5.7 — was developer pre-GAP-4)', () => {
+    expect(resolveAudienceFromSearchParams({})).toBe('everyone');
+  });
+  it('falls back to everyone when audience param is unknown (does NOT throw)', () => {
+    expect(resolveAudienceFromSearchParams({ audience: 'buyer' })).toBe('everyone');
   });
   it('handles array-shaped searchParams (Next.js can pass string[])', () => {
     expect(resolveAudienceFromSearchParams({ audience: ['manager', 'dev'] })).toBe('manager');

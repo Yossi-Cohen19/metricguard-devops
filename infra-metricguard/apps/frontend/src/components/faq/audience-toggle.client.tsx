@@ -7,12 +7,16 @@ import { AUDIENCES, STORAGE_KEY, type Audience } from '@/lib/faq/audience';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DURATION, EASE, SPRING } from '@/lib/motion';
 
+// Task 5.7: long-form URL per Spec §6 (`?audience=everyone|developer|manager`).
+// `dev` legacy short alias remains ACCEPTED by audienceFromString for back-compat.
 const URL_SHORT: Record<Audience, string> = {
-  developer: 'dev',
+  everyone: 'everyone',
+  developer: 'developer',
   manager: 'manager',
 };
 
 const LABELS: Record<Audience, string> = {
+  everyone: 'For everyone',
   developer: "I'm a developer",
   manager: "I'm a manager",
 };
@@ -62,7 +66,8 @@ export function AudienceToggle({ current }: { current: Audience }) {
         <div
           role="radiogroup"
           aria-label="Choose your audience"
-          className="relative mx-auto flex h-12 max-w-md items-center rounded-full border border-border bg-card/30 p-1"
+          // Task 5.7: widen from max-w-md → max-w-lg to fit 3 pills comfortably.
+          className="relative mx-auto flex h-12 max-w-lg items-center rounded-full border border-border bg-card/30 p-1"
         >
           {AUDIENCES.map((aud) => {
             const active = aud === current;
