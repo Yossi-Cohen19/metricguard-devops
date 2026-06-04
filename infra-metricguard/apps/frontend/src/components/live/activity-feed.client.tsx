@@ -22,6 +22,19 @@ export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
   const [events, setEvents] = useState<ActivityEvent[]>([]);
 
   useEffect(() => {
+    // Plan 4 Phase 3 C-6 / Task 7.5 — SSE feature gate.
+    //
+    // Spec 2 §1 explicitly defers SSE to post-v1. Keep this island compiled
+    // (Overview still wants the live shimmer when the backend ships) but
+    // hard-gate the EventSource open + silence reconnect noise so the v1
+    // user-facing console stays clean.
+    //
+    // Pre-fix the EventSource opened unconditionally on every mount of
+    // <Overview/>; Next 15's router cache keeps the Overview client island
+    // alive across `/findings` / `/policies` / `/teams` navigations, and
+    // the EventSource kept reconnecting against an undeployed backend —
+    // spamming `[activity-feed] sse error Event` on every dashboard page.
+    if (process.env.NEXT_PUBLIC_ENABLE_SSE !== '1') return;
     const es = new EventSource(streamUrl);
     es.onmessage = (e) => {
       try {
@@ -35,16 +48,10 @@ export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
         setEvents((prev) => [ev as ActivityEvent, ...prev].slice(0, MAX_EVENTS));
       } catch { /* ignore malformed */ }
     };
-    // rank=67: log SSE errors at WARN level. The browser EventSource will
-    // auto-reconnect on transport drops; surfacing the error lets ops
-    // distinguish "user closed the tab" from "stream is genuinely broken".
-    // Avoid swapping in createTickerClient — sse-client.ts listens for
-    // 'tick' events while this producer emits the default 'message' event;
-    // a literal swap would silently break the feed.
-    es.onerror = (errEvent) => {
-      // eslint-disable-next-line no-console
-      console.warn('[activity-feed] sse error', errEvent);
-    };
+    // Silent fail by design — EventSource auto-reconnects; surfacing the
+    // intermediate error states floods the console for users who navigate
+    // between dashboard pages while the backend SSE endpoint is down.
+    es.onerror = () => { /* silent */ };
     return () => es.close();
   }, [streamUrl]);
 

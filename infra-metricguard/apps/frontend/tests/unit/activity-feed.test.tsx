@@ -16,8 +16,17 @@ class MockEventSource {
 beforeEach(() => {
   MockEventSource.instances = [];
   vi.stubGlobal('EventSource', MockEventSource as unknown as typeof EventSource);
+  // Plan 4 Phase 3 C-6 / Task 7.5 — ActivityFeed now hard-gates the
+  // EventSource behind NEXT_PUBLIC_ENABLE_SSE so the v1 console stays
+  // clean while SSE backend is deferred (Spec 2 §1). These pre-existing
+  // schema-guard + pulse-class tests still want the open-path behavior;
+  // pin the flag to '1' to preserve their intent.
+  vi.stubEnv('NEXT_PUBLIC_ENABLE_SSE', '1');
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 describe('ActivityFeed', () => {
   it('renders new finding rows with danger pulse class', () => {
