@@ -34,6 +34,7 @@ import { PolicySourcePanel } from "@/components/dashboard/policies/policy-source
 import { PolicyEmptyState } from "@/components/dashboard/policies/policy-empty-state.client";
 import { ViolationToFindingsBridge } from "@/components/dashboard/policies/violation-to-findings-bridge";
 import type { DriftEvent } from "@/components/dashboard/policies/policy-drift-ribbon.client";
+import { getPoliciesFixture } from "@/lib/policies/fixtures";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -98,7 +99,7 @@ export default async function PoliciesPage() {
   }
 }
 
-async function renderPoliciesPage() {
+export async function renderPoliciesPage() {
   await safeAuth();
 
   // Parallelize: license read + demo-mode cookie are independent. Results
@@ -115,7 +116,18 @@ async function renderPoliciesPage() {
     );
   }
 
-  if (!results || results.length === 0) {
+  // Plan 4 Phase 2 Task 9.3 — dev-only fixture fallback. When upstream returns
+  // zero rows in NODE_ENV=development, substitute the canonical Task 9.2
+  // fixture so the dashboard renders all four Spec 2 §6.2 surfaces on first
+  // paint without a live SaaS round-trip. In production this branch is inert:
+  // empty upstream still falls through to <PolicyEmptyState />, preserving
+  // byte-identical behavior for paying tenants.
+  let workingResults = results ?? [];
+  if (workingResults.length === 0 && process.env.NODE_ENV === "development") {
+    workingResults = getPoliciesFixture();
+  }
+
+  if (workingResults.length === 0) {
     return (
       <div className="space-y-6">
         <PoliciesHeader />
@@ -124,17 +136,17 @@ async function renderPoliciesPage() {
     );
   }
 
-  const totalEvals = results.length;
-  const passCount = results.filter((r) => r.passed).length;
+  const totalEvals = workingResults.length;
+  const passCount = workingResults.filter((r) => r.passed).length;
   const failCount = totalEvals - passCount;
   const passRate = totalEvals > 0 ? Math.round((passCount / totalEvals) * 100) : 0;
 
   // Derive drift events server-side from the full evaluation series. The
   // ribbon shows the most recent change per repo (newest first).
-  const driftEntries = deriveDrift(results);
+  const driftEntries = deriveDrift(workingResults);
   const driftEvents: DriftEvent[] = driftEntries.map((e) => ({ ...e }));
 
-  const active = pickActivePolicy(results);
+  const active = pickActivePolicy(workingResults);
 
   return (
     <div className="space-y-6">
@@ -161,7 +173,7 @@ async function renderPoliciesPage() {
       </div>
 
       {/* Scope pass/fail matrix (RSC card; rows are client islands for hover). */}
-      <ScopeMatrixCard results={results} />
+      <ScopeMatrixCard results={workingResults} />
 
       {/* Active policy source viewer (demoMode-aware). */}
       {active && (
@@ -180,7 +192,7 @@ async function renderPoliciesPage() {
         </CardHeader>
         <CardContent>
           <div className="space-y-3">
-            {results.map((result) => {
+            {workingResults.map((result) => {
               const violations = result.violations || [];
               return (
                 <div
