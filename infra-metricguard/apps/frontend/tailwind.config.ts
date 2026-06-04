@@ -84,6 +84,19 @@ const config: Config = {
         'mg-density-4': 'hsl(var(--mg-density-4))',
         'mg-density-5': 'hsl(var(--mg-density-5))',
       },
+      /* Plan 4 Phase 2 Task 5.9 (GAP 7) — expose the canonical
+         --mg-severity-density-1..5 design tokens as Tailwind background
+         utilities so consumers can write `bg-density-N` alongside the
+         `.severity-density-N` utility classes defined in globals.css. The
+         scale is theme-aware via the underlying CSS vars (light: density-5
+         darkens; dark: density-5 brightens). */
+      backgroundColor: {
+        'density-1': 'hsl(var(--mg-severity-density-1))',
+        'density-2': 'hsl(var(--mg-severity-density-2))',
+        'density-3': 'hsl(var(--mg-severity-density-3))',
+        'density-4': 'hsl(var(--mg-severity-density-4))',
+        'density-5': 'hsl(var(--mg-severity-density-5))',
+      },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",

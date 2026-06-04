@@ -349,3 +349,15 @@
     radial-gradient(at 18% 50%, hsl(var(--mg-info) / 0.05) 0%, transparent 55%),
     radial-gradient(at 82% 50%, hsl(var(--mg-ok) / 0.04) 0%, transparent 55%);
 }
+
+/* Plan 4 Phase 2 Task 5.9 (GAP 7) — canonical severity-density-1..5 utility
+   classes. Mirror the --mg-severity-density-N CSS vars defined in :root/.dark
+   above so consumers can apply the 5-stop scale via a single class name
+   (instead of per-call inline style or per-component bg-density-N Tailwind
+   utilities). Theme-aware: token values flip between light and dark in :root
+   and .dark, so the same class darkens correctly in both themes. */
+.severity-density-1 { background-color: hsl(var(--mg-severity-density-1)); }
+.severity-density-2 { background-color: hsl(var(--mg-severity-density-2)); }
+.severity-density-3 { background-color: hsl(var(--mg-severity-density-3)); }
+.severity-density-4 { background-color: hsl(var(--mg-severity-density-4)); }
+.severity-density-5 { background-color: hsl(var(--mg-severity-density-5)); }

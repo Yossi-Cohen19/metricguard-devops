@@ -2,6 +2,89 @@
 // from the hero into a dedicated bottom band so it stops competing with the
 // X-Ray hero (Increment 2) but stays indexable for SEO long-tail searches
 // like `metricguard datadog support` / `metricguard otel`.
+//
+// Plan 4 Phase 2 Task 5.9 (GAP 7) — each platform pill is decorated with a
+// 5-stop severity-density swatch (1..5) so the canonical
+// --mg-severity-density-N design tokens defined in globals.css are visibly
+// surfaced. Density-1 marks the highest-coverage tier (Live API / SDK +
+// runtime cardinality feedback) and density-5 marks the lowest-coverage tier
+// (static SDK-call detection only, no runtime feedback). The swatch is a
+// non-text decorative dot so it does NOT change the existing pill copy or
+// alter the pill grid layout.
+
+/**
+ * 5-stop coverage classification per platform — drives the
+ * `.severity-density-N` decorative swatch on each pill.
+ *  1 = Live API + first-class SDK detection
+ *  2 = First-class SDK (broad multi-language client coverage)
+ *  3 = SDK + collector / agent detection
+ *  4 = Lighter-weight SDK / client-library detection
+ *  5 = Static SDK-call detection only
+ */
+export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
+  // Live API + SDK (densest coverage = lowest visual weight)
+  'Datadog': 1,
+  'Prometheus': 1,
+  'AWS CloudWatch': 1,
+  'GCP Cloud Monitoring': 1,
+  'Azure Monitor': 1,
+
+  // First-class SDK across multiple languages
+  'OpenTelemetry': 2,
+  'New Relic': 2,
+  'Honeycomb': 2,
+  'Application Insights': 2,
+  'prom-client (Node)': 2,
+  'prometheus-client (Python)': 2,
+
+  // SDK + collector / agent detection
+  'Splunk': 3,
+  'Dynatrace': 3,
+  'AppDynamics': 3,
+  'OTel Collector': 3,
+  'Grafana Agent': 3,
+  'Telegraf': 3,
+  'Micrometer': 3,
+  'Dropwizard Metrics': 3,
+
+  // Lighter-weight SDK / client-library detection
+  'InfluxDB': 4,
+  'VictoriaMetrics': 4,
+  'Thanos': 4,
+  'Cortex': 4,
+  'Mimir': 4,
+  'M3': 4,
+  'OpenObserve': 4,
+  'StatsD': 4,
+  'Vector': 4,
+  'Fluent Bit': 4,
+
+  // Static SDK-call detection only
+  'Sentry': 5,
+  'Elastic APM': 5,
+  'Lightstep': 5,
+  'Wavefront': 5,
+  'PostHog': 5,
+  'Amplitude': 5,
+  'Segment': 5,
+};
+
+// Static lookup so each of the 5 canonical class names is present in the
+// source bundle (helps the design-token grep test in
+// tests/tokens/severity-density.test.ts assert visible application of the
+// .severity-density-1..5 scale).
+export const DENSITY_CLASS_BY_TIER: Record<1 | 2 | 3 | 4 | 5, string> = {
+  1: 'severity-density-1',
+  2: 'severity-density-2',
+  3: 'severity-density-3',
+  4: 'severity-density-4',
+  5: 'severity-density-5',
+};
+
+export function densityClassFor(platform: string): string {
+  const tier = COVERAGE_DENSITY[platform] ?? 3;
+  return DENSITY_CLASS_BY_TIER[tier];
+}
 
 export const PLATFORMS: readonly string[] = [
   "Prometheus",
@@ -70,16 +153,23 @@ export function PlatformCoverageBand() {
         >
           {PLATFORMS.map((p) => {
             const isLive = LIVE_INTEGRATED.has(p);
+            const densityClass = densityClassFor(p);
             return (
               <span
                 key={p}
                 data-platform-pill
+                data-density-class={densityClass}
                 className={
                   isLive
-                    ? 'rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
-                    : 'rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground'
+                    ? 'inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
+                    : 'inline-flex items-center rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground'
                 }
               >
+                <span
+                  aria-hidden="true"
+                  data-density-swatch
+                  className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${densityClass}`}
+                />
                 {p}
                 {isLive && (
                   <span

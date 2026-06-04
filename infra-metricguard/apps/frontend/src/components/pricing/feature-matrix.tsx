@@ -15,6 +15,19 @@ const COLUMN_LABEL: Record<TierKey, string> = {
   oss: 'Open Source CLI',
 };
 
+// Plan 4 Phase 2 Task 5.9 (GAP 7) — surface the canonical
+// .severity-density-N design tokens on each tier column so the 5-stop scale
+// is visibly applied alongside the tier-unlock check / dash markers. Tier
+// → density mapping (richer tier == higher density swatch):
+//   oss        → density-1 (lightest — free baseline)
+//   payg       → density-2 (Pay-as-you-Go credits)
+//   enterprise → density-4 (top paid tier; density-5 reserved for deep-danger semantic)
+const TIER_DENSITY_CLASS: Record<TierKey, string> = {
+  oss: 'severity-density-1',
+  payg: 'severity-density-2',
+  enterprise: 'severity-density-4',
+};
+
 function Cell({ value }: { value: TierCell }) {
   if (value === true) return <Check className="mx-auto h-4 w-4 text-[color:var(--mg-ok)]" aria-label="Included" />;
   if (value === false) return <Minus className="mx-auto h-4 w-4 text-muted-foreground/40" aria-label="Not included" />;
@@ -34,12 +47,23 @@ export function FeatureMatrix() {
                 <th
                   key={tier}
                   scope="col"
+                  data-tier-density-class={TIER_DENSITY_CLASS[tier]}
                   className={cn(
                     'px-4 py-3 text-sm font-semibold text-center',
                     tier === 'enterprise' && 'text-[color:var(--mg-danger)]',
                   )}
                 >
-                  {COLUMN_LABEL[tier]}
+                  <span className="inline-flex items-center justify-center gap-1.5">
+                    <span
+                      aria-hidden="true"
+                      data-tier-density-swatch
+                      className={cn(
+                        'inline-block h-1.5 w-1.5 rounded-full',
+                        TIER_DENSITY_CLASS[tier],
+                      )}
+                    />
+                    {COLUMN_LABEL[tier]}
+                  </span>
                 </th>
               ))}
             </tr>
