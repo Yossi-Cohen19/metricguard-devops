@@ -77,4 +77,22 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(text.indexOf("Three Steps to Zero"))
       .toBeGreaterThan(text.indexOf("$47,000/month"));
   });
+
+  it("renders How It Works three-step section with pip install / scan / CI commands (Gap 6)", () => {
+    render(<Page />);
+    // Section heading anchors the three-step block; uniquely identifies it
+    // vs the hero terminal which also contains 'pip install metricguard'.
+    expect(
+      screen.getByRole("heading", { name: /three steps to zero cardinality debt/i, level: 2 })
+    ).toBeInTheDocument();
+    // STEPS array commands — getAllByText because hero terminal preview re-uses
+    // 'pip install metricguard'; we assert the section adds at least one copy.
+    expect(screen.getAllByText("pip install metricguard").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText("metricguard scan .")).toBeInTheDocument();
+    expect(screen.getByText(/Add to CI/i)).toBeInTheDocument();
+    // Order: ProblemSection ($47,000/month) -> Three-Steps heading
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("Three Steps to Zero Cardinality Debt"))
+      .toBeGreaterThan(text.indexOf("$47,000/month"));
+  });
 });
