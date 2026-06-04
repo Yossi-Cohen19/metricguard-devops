@@ -560,6 +560,12 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 
 // ByOwner returns findings grouped by CODEOWNERS team for the leaderboard.
 // GET /api/v1/findings/by-owner
+//
+// Plan 4 Phase 2 Task 8.5 — optional ?at=<RFC3339> param snapshots the
+// leaderboard at a prior moment, by filtering rows to those that existed and
+// were still unresolved at that timestamp (used by /teams to compute
+// week-over-week DeltaChips). Without ?at, behavior is byte-identical to the
+// pre-Task-8.5 query.
 func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
@@ -567,10 +573,59 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Period-snapshot filter: parse before any DB work so invalid input is
+	// rejected with a stable error envelope BEFORE we open a query slot.
+	atRaw := r.URL.Query().Get("at")
+	var atTime time.Time
+	var haveAt bool
+	if atRaw != "" {
+		parsed, err := time.Parse(time.RFC3339, atRaw)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid at: must be RFC3339"})
+			return
+		}
+		atTime = parsed
+		haveAt = true
+	}
+
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	rows, err := h.db.Query(ctx, `
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if haveAt {
+		// $2 = at: row counted only if it existed (created_at <= at) and was
+		// still open at that moment (resolved_at IS NULL OR resolved_at > at).
+		// Status filter is dropped here — a row CURRENTLY resolved was OPEN at
+		// any earlier point before its resolved_at, so the time predicate
+		// subsumes status for the snapshot.
+		rows, err = h.db.Query(ctx, `
+		SELECT
+			COALESCE(NULLIF(f.owner, ''), 'unassigned') AS team,
+			COALESCE(t.display_name, COALESCE(NULLIF(f.owner, ''), 'Unassigned')) AS display_name,
+			COUNT(*) AS total_findings,
+			COUNT(*) FILTER (WHERE f.severity = 'critical') AS critical_count,
+			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
+			COALESCE(SUM(f.estimated_monthly_cost), 0) AS estimated_cost,
+			(SELECT f2.repository FROM findings f2
+			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner
+			   AND f2.created_at <= $2
+			   AND (f2.resolved_at IS NULL OR f2.resolved_at > $2)
+			 GROUP BY f2.repository ORDER BY SUM(f2.estimated_monthly_cost) DESC LIMIT 1
+			) AS top_repository
+		FROM findings f
+		LEFT JOIN teams t ON t.org_id = f.org_id AND t.name = f.owner
+		WHERE f.org_id = $1
+		  AND f.created_at <= $2
+		  AND (f.resolved_at IS NULL OR f.resolved_at > $2)
+		GROUP BY f.owner, f.org_id, t.display_name
+		ORDER BY estimated_cost DESC`,
+			orgID, atTime,
+		)
+	} else {
+		rows, err = h.db.Query(ctx, `
 		SELECT
 			COALESCE(NULLIF(f.owner, ''), 'unassigned') AS team,
 			COALESCE(t.display_name, COALESCE(NULLIF(f.owner, ''), 'Unassigned')) AS display_name,
@@ -587,8 +642,9 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 		WHERE f.org_id = $1 AND f.status = 'open'
 		GROUP BY f.owner, f.org_id, t.display_name
 		ORDER BY estimated_cost DESC`,
-		orgID,
-	)
+			orgID,
+		)
+	}
 	if err != nil {
 		h.log.Error("failed to query by-owner", "error", err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})

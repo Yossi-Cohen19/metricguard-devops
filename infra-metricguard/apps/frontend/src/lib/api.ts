@@ -267,6 +267,14 @@ export async function fetchByOwner(licenseKey: string): Promise<TeamSummary[]> {
   return apiCall("/api/v1/findings/by-owner", { licenseKey });
 }
 
+// Plan 4 Phase 2 Task 8.5 — period-aware snapshot for the /teams page's
+// week-over-week DeltaChip strip. `atIso` is RFC3339; passed through the
+// `?at=` query param so the Go handler filters rows to those that existed and
+// were still unresolved at that moment.
+export async function fetchByOwnerAt(licenseKey: string, atIso: string): Promise<TeamSummary[]> {
+  return apiCall(`/api/v1/findings/by-owner?at=${encodeURIComponent(atIso)}`, { licenseKey });
+}
+
 export async function fetchByRepository(licenseKey: string): Promise<RepositoryCost[]> {
   return apiCall("/api/v1/findings/by-repository", { licenseKey });
 }

@@ -34,6 +34,15 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
   const prevClean = previousTeams ? countClean(previousTeams) : 0;
   const prevTeamsCount = previousTeams ? previousTeams.length : 0;
 
+  // Plan 4 Phase 2 Task 8.5 — previousTeams = [] means "the prior-period
+  // request succeeded but returned no rows" (brand-new tenant, period before
+  // first scan, prior snapshot pre-data). The DeltaChip's
+  // current=0&previous=0 fallback renders "— no prior data"; force that
+  // branch by zeroing the current side too. Without this, the chip would
+  // show a misleading "↑ $X vs last period" computed against zero.
+  const priorIsEmpty = previousTeams !== undefined && previousTeams.length === 0;
+  const chipCurrent = (current: number) => (priorIsEmpty ? 0 : current);
+
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <KPI
@@ -41,27 +50,27 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
         value={`$${totalCost.toLocaleString()}/mo`}
         icon={DollarSign}
         variant="danger"
-        footer={previousTeams ? <DeltaChip current={totalCost} previous={prevCost} kind="currency" /> : null}
+        footer={previousTeams ? <DeltaChip current={chipCurrent(totalCost)} previous={prevCost} kind="currency" /> : null}
       />
       <KPI
         title="Teams Tracked"
         value={teams.length}
         icon={Users}
-        footer={previousTeams ? <DeltaChip current={teams.length} previous={prevTeamsCount} kind="count" /> : null}
+        footer={previousTeams ? <DeltaChip current={chipCurrent(teams.length)} previous={prevTeamsCount} kind="count" /> : null}
       />
       <KPI
         title="Open Findings"
         value={totalFindings}
         icon={AlertTriangle}
         variant={totalFindings > 0 ? "warning" : "default"}
-        footer={previousTeams ? <DeltaChip current={totalFindings} previous={prevFindings} kind="count" /> : null}
+        footer={previousTeams ? <DeltaChip current={chipCurrent(totalFindings)} previous={prevFindings} kind="count" /> : null}
       />
       <KPI
         title="Clean Teams"
         value={cleanTeams}
         icon={CheckCircle2}
         variant="success"
-        footer={previousTeams ? <DeltaChip current={cleanTeams} previous={prevClean} kind="count" /> : null}
+        footer={previousTeams ? <DeltaChip current={chipCurrent(cleanTeams)} previous={prevClean} kind="count" /> : null}
       />
     </div>
   );

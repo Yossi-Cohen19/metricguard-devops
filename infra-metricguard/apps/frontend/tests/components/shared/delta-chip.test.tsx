@@ -34,4 +34,16 @@ describe('<DeltaChip />', () => {
     render(<DeltaChip current={1500} previous={1000} kind="currency" />);
     expect(screen.getByTestId('delta-chip')).toHaveAttribute('aria-label', expect.stringMatching(/increase/i));
   });
+
+  // Plan 4 Phase 2 Task 8.5 — faded fallback for "no prior data" — when both
+  // sides are zero, there is no meaningful comparison. Renders the muted/italic
+  // dash copy so the leaderboard's KPI strip can drive it via per-tile current
+  // sums (e.g. Total Debt totalCost=0 + prevCost=0 on a clean tenant).
+  it('renders the faded "— no prior data" fallback when current and previous are both 0', () => {
+    render(<DeltaChip current={0} previous={0} kind="currency" />);
+    const chip = screen.getByTestId('delta-chip');
+    expect(chip).toHaveTextContent('— no prior data');
+    expect(chip.className).toMatch(/text-muted-foreground\/50/);
+    expect(chip.className).toMatch(/italic/);
+  });
 });

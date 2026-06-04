@@ -2,7 +2,7 @@ export const dynamic = "force-dynamic";
 
 import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchByOwner, type TeamSummary } from "@/lib/api";
+import { fetchByOwner, fetchByOwnerAt, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
@@ -11,7 +11,7 @@ import { PeriodSelector } from "@/components/dashboard/teams/period-selector.cli
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
 import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
 import { WallOfFame } from "@/components/dashboard/teams/wall-of-fame";
-import { parsePeriod } from "@/lib/teams/period";
+import { parsePeriod, periodPreviousBoundary, type Period } from "@/lib/teams/period";
 import type { ResolvedTeam } from "@/lib/teams/resolved";
 
 async function loadTeams(licenseKey: string): Promise<TeamSummary[] | null> {
@@ -97,9 +97,14 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
       );
     }
 
-    // previousTeams is wired in a future task when a period-aware endpoint lands;
-    // for v1 the chips are omitted (graceful — TeamsKpiStrip handles undefined).
-    const previousTeams = undefined;
+    // Plan 4 Phase 2 Task 8.5 — period-aware previous snapshot. /teams renders
+    // week-over-week DeltaChips using the prior-period TeamSummary list pulled
+    // via /api/v1/findings/by-owner?at=<ISO>. Boundary derives from the
+    // selected period (week → -7d, month → -30d, etc.). Network/parse failure
+    // gracefully degrades to `undefined` so the strip omits chips instead of
+    // crashing the page.
+    const boundary = periodPreviousBoundary(period as Period);
+    const previousTeams = await fetchByOwnerAt(licenseKey, boundary.toISOString()).catch(() => undefined);
     const resolved = deriveResolved(teams);
 
     return (

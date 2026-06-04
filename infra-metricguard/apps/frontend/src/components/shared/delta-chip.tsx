@@ -24,6 +24,24 @@ function directionWord(direction: "up" | "down" | "flat"): string {
 export function DeltaChip({ current, previous, kind, className }: DeltaChipProps) {
   const reduce = useReducedMotion();
   const delta = React.useMemo(() => computeDelta(current, previous), [current, previous]);
+
+  // Plan 4 Phase 2 Task 8.5 — when both sides are zero there is no meaningful
+  // comparison to render. Emit a muted/italic "— no prior data" fallback so
+  // the leaderboard's KPI strip can drive it through per-tile sums when the
+  // prior-period dataset is empty (brand-new tenant / period before any scan).
+  // Hooks above this branch — keep order stable per React rules.
+  if (current === 0 && previous === 0) {
+    return (
+      <span
+        data-testid="delta-chip"
+        aria-label="no prior data"
+        className={cn("text-xs italic text-muted-foreground/50", className)}
+      >
+        — no prior data
+      </span>
+    );
+  }
+
   const label = formatDelta(delta, kind);
   const colorClass =
     delta.direction === "up"

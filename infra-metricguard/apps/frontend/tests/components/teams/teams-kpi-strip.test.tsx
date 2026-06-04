@@ -39,4 +39,20 @@ describe('<TeamsKpiStrip />', () => {
     render(<TeamsKpiStrip teams={current} previousTeams={undefined} />);
     expect(screen.queryAllByTestId('delta-chip')).toHaveLength(0);
   });
+
+  // Plan 4 Phase 2 Task 8.5 — previousTeams = [] means "the prior-period
+  // request succeeded but returned no rows" (brand-new tenant, period before
+  // first scan, etc.). In that case the strip MUST render faded
+  // "— no prior data" chips so managers see "no comparison available" instead
+  // of a misleading "↑ $4,000 vs last period" calculated against zero.
+  it('renders faded "— no prior data" chips when previousTeams is an empty array', () => {
+    render(<TeamsKpiStrip teams={current} previousTeams={[]} />);
+    const chips = screen.queryAllByTestId('delta-chip');
+    expect(chips.length).toBe(4);
+    for (const chip of chips) {
+      expect(chip).toHaveTextContent('— no prior data');
+      expect(chip.className).toMatch(/text-muted-foreground\/50/);
+      expect(chip.className).toMatch(/italic/);
+    }
+  });
 });
