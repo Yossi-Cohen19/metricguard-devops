@@ -287,9 +287,10 @@
   top: 0;
   left: 0;
   right: 0;
-  height: 1px;
+  height: 2px;
   background: hsl(var(--mg-danger-glow));
-  opacity: 0.3;
+  opacity: 0.55;
+  box-shadow: 0 4px 12px -2px hsl(var(--mg-danger-glow) / 0.35);
   pointer-events: none;
 }
 
@@ -305,9 +306,17 @@
   .mg-docs-search-flash { animation: none; }
 }
 
-/* rank=83: .benchmark-chart-glow removed — BenchmarkChart scaffold
-   deferred from 9f2dd2ee0 was never wired into docs/page.tsx and has
-   been deleted. */
+/* Spec §7.4 — BenchmarkChart cinematic moment. --mg-danger-glow is
+   allowlisted on /docs for this single hero context (matches the
+   docs-hero-top-border allowlist above). Glow fires only after
+   useInView triggers the layoutId entrance. */
+.benchmark-chart-glow {
+  box-shadow: inset 0 0 0 1px hsl(var(--mg-danger-glow) / 0.35),
+              0 0 24px -8px hsl(var(--mg-danger-glow) / 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .benchmark-chart-glow { box-shadow: inset 0 0 0 1px hsl(var(--mg-danger-glow) / 0.35); }
+}
 
 /* Hero $47,000 dollar glow — fires on every mount, ~2.4s finite radial flare.
    Lives in globals.css per hard rule #1 (--mg-danger-glow stays out of components). */

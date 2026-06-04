@@ -29,6 +29,7 @@ import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
 import { DocsCopyAnalytics } from "@/components/docs/docs-copy-analytics.client";
+import { BenchmarkChart } from "@/components/docs/benchmark-chart.client";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -874,6 +875,11 @@ edition:
                   not followed. Three-stage file discovery prunes excluded directories before
                   they ever hit the worker pool.
                 </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Benchmark: scan time vs repo size</h3>
+                <BenchmarkChart />
               </div>
             </div>
           </section>
