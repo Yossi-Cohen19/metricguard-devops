@@ -34,14 +34,9 @@ export function ServiceUnavailable({ surface }: Props) {
       <h2 className="text-base font-medium text-foreground">{headline}</h2>
       <p className="mt-2 max-w-md text-sm text-muted-foreground">
         We could not reach the MetricGuard API. We will retry shortly — if this
-        persists, the status page is at{" "}
-        <a
-          className="underline"
-          href="https://status.metricguard.io"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          status.metricguard.io
+        persists, email{" "}
+        <a className="underline" href="mailto:support@metricguard.io">
+          support@metricguard.io
         </a>
         .
       </p>

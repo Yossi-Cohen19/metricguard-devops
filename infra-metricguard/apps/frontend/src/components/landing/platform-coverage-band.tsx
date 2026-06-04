@@ -96,12 +96,18 @@ export function densityClassFor(platform: string): string {
 }
 
 export const PLATFORMS: readonly string[] = [
+  // Live API providers FIRST (Wave-2 + Wave-2.5 + OTel router) — these power
+  // runtime cardinality + pricing feedback into the scanner on Enterprise.
   "Prometheus",
   "Datadog",
   "OpenTelemetry",
   "AWS CloudWatch",
   "GCP Cloud Monitoring",
   "Azure Monitor",
+  "Mimir",
+  "Tempo",
+  "SigNoz",
+  // Static SDK-call detection only.
   "New Relic",
   "Honeycomb",
   "Splunk",
@@ -111,10 +117,7 @@ export const PLATFORMS: readonly string[] = [
   "VictoriaMetrics",
   "Thanos",
   "Cortex",
-  "Mimir",
   "M3",
-  "Tempo",
-  "SigNoz",
   "OpenObserve",
   "Telegraf",
   "StatsD",

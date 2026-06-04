@@ -46,7 +46,11 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(idx("Estimated MetricGuard ROI")).toBeGreaterThan(-1);
     expect(idx("Connect Datadog or Prometheus")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
     expect(idx("Compare full pricing")).toBeGreaterThan(idx("Connect Datadog or Prometheus"));
-    expect(idx("Detection Coverage")).toBeGreaterThan(idx("Compare full pricing"));
+    // Detection Coverage was demoted to row 10 (post-pricing); it is now
+    // promoted to row 3 directly after the hero X-Ray card so the platform
+    // breadth shows immediately after the live rule demo. The mid-page chain
+    // (ROI → LCFL → Pricing) is unchanged.
+    expect(idx("Detection Coverage")).toBeLessThan(idx("Estimated MetricGuard ROI"));
   });
 
   it("does NOT render the deleted inline 14-row pricing volume bundles ladder", () => {
@@ -115,13 +119,13 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
       'OSS repos',                               // row 2 — ProofStrip unique token (plan's 'precision' collides with JSON-LD <script> textContent)
-      'Three Steps to Zero Cardinality Debt',   // row 3 — How It Works
-      'See it run',                              // row 4 — HeroTerminal mid-page
-      'Enterprise-Grade Detection',              // row 5 — Capabilities Grid
-      'Estimated MetricGuard ROI',               // row 6 — ROI Snapshot
-      'Connect Datadog or Prometheus',           // row 7 — LCFL teaser
-      'Compare full pricing',                    // row 8 — PricingPreview
-      'Detection Coverage',                      // row 9 — PlatformCoverageBand
+      'Detection Coverage',                      // row 3 — PlatformCoverageBand (promoted from row 9; sits directly below the hero X-Ray card)
+      'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
+      'See it run',                              // row 5 — HeroTerminal mid-page
+      'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
+      'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
+      'Connect Datadog or Prometheus',           // row 8 — LCFL teaser
+      'Compare full pricing',                    // row 9 — PricingPreview
       'Stop Paying for Metric Explosions',       // row 10 — FinalCtaBand
     ];
     let last = -1;

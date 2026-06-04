@@ -21,7 +21,6 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
-import { HeroMoneyTickerChip } from "@/components/hero/hero-money-ticker.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -118,12 +117,6 @@ export default function LandingPage() {
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
       <section className="relative overflow-hidden bg-[var(--mg-bg)]">
-        {/* Plan 4 Phase 3 Inc 5 Task 5.3 (GAP 9) — live SSE-driven money chip,
-            replaces the Inc 1 Task 1.8 static chip while preserving the same
-            top-right position + chip frame + `data-testid="hero-money-chip"`
-            selector used by hero-money-chip.test.tsx. */}
-        <HeroMoneyTickerChip initialAtRiskDollars={47283} />
-
         {/* Hero text — vertical, centered single column. */}
         <div className="mx-auto flex max-w-4xl flex-col items-center px-4 pb-10 pt-20 text-center md:px-6 md:pb-12 md:pt-24 lg:pt-28">
           <Badge variant="outline" className="mb-5 border-[var(--mg-info)]/40 bg-[var(--mg-info)]/10 px-3 py-1 text-xs font-medium uppercase tracking-wider text-[var(--mg-info)]">
@@ -176,6 +169,8 @@ export default function LandingPage() {
           </Suspense>
         </div>
       </section>
+
+      <PlatformCoverageBand />
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
@@ -265,8 +260,6 @@ export default function LandingPage() {
       <LcflTeaser />
 
       <PricingPreview />
-
-      <PlatformCoverageBand />
 
       <FinalCtaBand sourceTag="landing-final" />
     </>

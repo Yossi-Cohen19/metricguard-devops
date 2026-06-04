@@ -30,16 +30,15 @@ export default function AuthError({
           Sign-in is temporarily unavailable
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Authentication couldn't load right now. Check{" "}
+          Authentication couldn&apos;t load right now. Please try again, or
+          email{" "}
           <a
-            href="https://status.metricguard.io"
-            target="_blank"
-            rel="noopener noreferrer"
+            href="mailto:support@metricguard.io"
             className="underline underline-offset-2"
           >
-            status.metricguard.io
+            support@metricguard.io
           </a>{" "}
-          for incidents, or try again.
+          if it persists.
         </p>
         {error.digest ? (
           <p className="mt-2 font-mono text-xs text-muted-foreground">

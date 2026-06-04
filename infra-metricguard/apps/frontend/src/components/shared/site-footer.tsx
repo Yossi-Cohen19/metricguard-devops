@@ -43,14 +43,6 @@ export function SiteFooter() {
             FAQ
           </Link>
           <a
-            href="https://status.metricguard.io"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="hover:text-foreground transition-colors"
-          >
-            Status
-          </a>
-          <a
             href="mailto:security@metricguard.io"
             className="hover:text-foreground transition-colors"
           >

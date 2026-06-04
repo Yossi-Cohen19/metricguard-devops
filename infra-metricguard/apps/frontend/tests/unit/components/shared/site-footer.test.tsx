@@ -3,12 +3,10 @@ import { render, screen } from '@testing-library/react';
 import { SiteFooter } from '@/components/shared/site-footer';
 
 describe('<SiteFooter />', () => {
-  it('renders the Status link to status.metricguard.io with target=_blank', () => {
+  it('does NOT render a Status link (status.metricguard.io retired — no status page deployed)', () => {
     render(<SiteFooter />);
-    const status = screen.getByRole('link', { name: /^status$/i });
-    expect(status.getAttribute('href')).toBe('https://status.metricguard.io');
-    expect(status.getAttribute('target')).toBe('_blank');
-    expect(status.getAttribute('rel')).toContain('noopener');
+    expect(screen.queryByRole('link', { name: /^status$/i })).toBeNull();
+    expect(screen.queryByText(/status\.metricguard\.io/)).toBeNull();
   });
 
   it('renders Security & Privacy link to /legal/security', () => {

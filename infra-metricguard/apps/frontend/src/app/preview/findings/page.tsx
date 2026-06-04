@@ -78,7 +78,11 @@ export default function PreviewFindingsPage() {
             selectedMinutes={0}
             selectedMonthlyCost={0}
             selectedIds={new Set<string>()}
-            onCreateJiraEpic={() => { /* preview: no-op; sign-up to wire Jira */ }}
+            /* onCreateJiraEpic intentionally omitted — this is a Server
+               Component (it exports `metadata`), and passing an inline arrow
+               to a Client Component child trips the Next 15 SC→CC restriction
+               with digest 3283874558. The panel's prop is optional; the
+               "Create Jira Epic" button becomes a no-op in preview. */
           />
         </div>
 

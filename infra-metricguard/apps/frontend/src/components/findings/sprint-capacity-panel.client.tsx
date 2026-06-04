@@ -22,7 +22,14 @@ interface Props {
   selectedMinutes: number;
   selectedMonthlyCost: number;
   selectedIds: Set<string>;
-  onCreateJiraEpic: (selectedIds: Set<string>) => void;
+  /**
+   * Optional — when omitted (e.g., the /preview/findings public harness which
+   * is a Server Component and cannot pass an event handler to a Client
+   * Component child without tripping the Next 15 SC→CC restriction), the
+   * "Create Jira Epic" affordance becomes a no-op. Real /findings still
+   * wires it.
+   */
+  onCreateJiraEpic?: (selectedIds: Set<string>) => void;
 }
 
 const BUCKET_BG: Record<CapacityDensityBucket, string> = {
@@ -169,7 +176,7 @@ export function SprintCapacityPanel({
         size="sm"
         className="w-full"
         disabled={selectedCount === 0}
-        onClick={() => onCreateJiraEpic(selectedIds)}
+        onClick={() => onCreateJiraEpic?.(selectedIds)}
       >
         <TicketCheck aria-hidden="true" className="h-3.5 w-3.5" />
         Create Jira epic with {selectedCount} item{selectedCount === 1 ? "" : "s"}
