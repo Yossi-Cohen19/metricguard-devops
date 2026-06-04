@@ -12,6 +12,13 @@ type FlagRowProps = {
   defaultValue?: string;
   enterpriseOnly?: boolean;
   status?: FlagStatus;
+  /**
+   * Optional in-page anchor to a recipe section that actually uses this flag.
+   * Renders a subdued "↗ See in example" jump link beside the help text when
+   * provided. Spec §7.4 — restores the try-it loop without overwhelming the
+   * lower-traffic flags.
+   */
+  exampleHref?: string;
   children: React.ReactNode;
 };
 
@@ -21,7 +28,7 @@ const STATUS_STYLES: Record<FlagStatus, string> = {
   deprecated: "border-red-500/40 text-red-300",
 };
 
-export function FlagRow({ flag, defaultValue, enterpriseOnly, status, children }: FlagRowProps) {
+export function FlagRow({ flag, defaultValue, enterpriseOnly, status, exampleHref, children }: FlagRowProps) {
   const [copied, setCopied] = useState(false);
   const onCopy = useCallback(async () => {
     try {
@@ -64,7 +71,17 @@ export function FlagRow({ flag, defaultValue, enterpriseOnly, status, children }
           )}
         </div>
       </div>
-      <p className="text-sm leading-relaxed text-muted-foreground">{children}</p>
+      <p className="text-sm leading-relaxed text-muted-foreground">
+        {children}
+        {exampleHref && (
+          <a
+            href={exampleHref}
+            className="ml-2 inline-flex items-center gap-0.5 font-mono text-[10px] uppercase tracking-wider text-primary/80 hover:text-primary"
+          >
+            <span aria-hidden>↗</span> See in example
+          </a>
+        )}
+      </p>
     </div>
   );
 }
