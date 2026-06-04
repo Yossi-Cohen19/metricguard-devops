@@ -60,7 +60,7 @@ export default async function FaqPage({ searchParams }: PageProps) {
               {AUDIENCE_AWARE_FAQ[audience].label}
             </span>
           </div>
-          <h1 className="text-4xl font-extrabold tracking-tight text-foreground md:text-5xl">
+          <h1 className="text-[40px] font-extrabold leading-[44px] tracking-tight text-foreground md:text-[56px] md:leading-[60px]">
             Two audiences. One product.
           </h1>
           <p className="mt-4 max-w-2xl text-base text-muted-foreground md:text-lg">
