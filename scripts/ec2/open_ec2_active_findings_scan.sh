@@ -23,10 +23,30 @@ REGION="us-east-1"
 NUM_SHARDS=28  # 28 shards × 64 vCPU = 1,792 vCPU
 WORKERS=62                     # 64 cores, 62 parallel scan workers
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-${MG_SCAN_ROUND:-round72}}"
+# R934 Sprint 6 v8 — round name is MANDATORY. The previous silent default
+# `round72` caused repeated orphaned-instance incidents: a bare launch
+# (no $1, no MG_SCAN_ROUND) named every shard `metricguard-round72-active-S*`,
+# and when a shard hung past `shutdown -h now` it bled spot money for days
+# under that placeholder name. Fail fast instead of defaulting.
+ROUND="${1:-${MG_SCAN_ROUND:-}}"
+if [ -z "${ROUND}" ]; then
+  echo "ERROR: round name is required (no silent 'round72' default)." >&2
+  echo "  Pass as positional arg OR set MG_SCAN_ROUND, e.g.:" >&2
+  echo "    bash $0 round947-r934-sprint6-v8-baseline-\$(date +%Y%m%d-%H%M)" >&2
+  echo "    MG_SCAN_ROUND=round947-... bash $0 round947-..." >&2
+  exit 2
+fi
 BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> for non-main scans (e.g., r914-fix verification)
 SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
 DISK_SIZE=400                  # 400GB — large repos + clone depth
+# R934 Sprint 6 v8 — boot-time hard-deadline watchdog. The ONLY auto-
+# terminate path is the UserData reaching `shutdown -h now` at the end;
+# a hung scan never gets there and the spot instance runs forever. This
+# is a kernel-level `shutdown -h +N` armed at BOOT (before the scan), so
+# the instance self-terminates no matter what wedges. 8h >> the ~2-4h
+# expected shard wall (62-way parallel, 4h/repo cap) but << the 29-40h
+# orphan range observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
+INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-480}"   # 480 min = 8h hard cap
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -457,7 +477,17 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
 set -x
 
+# ── Boot-time hard-deadline watchdog (R934 Sprint 6 v8) ────────────────
+# Armed BEFORE anything else so a hung scan can never outlive it. The
+# normal teardown is `shutdown -h now` at the end of this script; this is
+# the backstop for when the scan wedges and never reaches it. Kernel-level
+# delayed halt + a belt-and-suspenders background killer. With
+# --instance-initiated-shutdown-behavior=terminate the halt => terminate.
+shutdown -h +${INSTANCE_MAX_MINUTES} "MetricGuard watchdog: hard ${INSTANCE_MAX_MINUTES}m deadline" || true
+( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 + 120 )); /sbin/shutdown -h now; halt -f ) &
+
 echo "=== MetricGuard ${ROUND} — Active Findings Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
+echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
