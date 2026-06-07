@@ -28,6 +28,22 @@ BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> 
 SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
 DISK_SIZE=400                  # 400GB — large repos + clone depth
 
+# R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
+# MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
+# scan with the Phase 5-8 v8 demotion paths gated OFF (the scanner still
+# emits the v8 per-slot label_name + peer_labels shape, but classification
+# stays at v7-final). This produces the "v8-emission shape, v7
+# classification" baseline that scripts/audit/v8_yield_arithmetic.py diffs
+# the post-v8 final scan against. Unset (default) => byte-identical
+# production behaviour (the env prefix below is empty and the scan line is
+# unchanged). NEVER set =0 for a scoring run — only for the baseline round.
+V8_DEMOTION_LOGIC="${MG_V8_DEMOTION_LOGIC:-}"
+if [ -n "${V8_DEMOTION_LOGIC}" ]; then
+  V8_ENV_PREFIX="MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC} "
+else
+  V8_ENV_PREFIX=""
+fi
+
 # ──────────────────────────────────────────────────────────────────
 # 262 repos — all repos with confirmed active findings (post-R908: 47 zero-TP repos removed 2026-05-07)
 # LPT-balanced by measured wall-time (round922; r921/r920 fallback for ML repos).
@@ -345,6 +361,9 @@ echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (2hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
 echo "  Est. wall time: ~2-4hr"
+if [ -n "${V8_DEMOTION_LOGIC}" ]; then
+  echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
+fi
 echo "================================================================"
 echo ""
 
@@ -599,7 +618,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting Active Findings shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
