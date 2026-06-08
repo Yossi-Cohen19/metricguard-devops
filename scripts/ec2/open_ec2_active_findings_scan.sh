@@ -64,6 +64,21 @@ else
   V8_ENV_PREFIX=""
 fi
 
+# R934 Sprint 6 v8 Risk-1 mitigation (Codex 2026-06-08 plan PASS-WITH-RISK):
+# the cluster-demote sidecar is gated by ``MG_R934_SIDECAR_AUDIT_MODE``.
+# Internal MetricGuard EC2 audit runs SET this to ``1`` so the sidecar
+# loads + the cluster gate fires.  Customer scans / launches without this
+# var pinned default to OFF (sidecar returns empty frozenset).  This
+# protects future customer repos from accidental file_path_shape overmatch
+# on audited cluster_keys.  See Reports/audits/wave900_active_findings/
+# r934/sprint6_v8/_hybrid_architecture_plan.md §6.5 Risk-1.
+R934_SIDECAR_AUDIT_MODE="${MG_R934_SIDECAR_AUDIT_MODE:-}"
+if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
+  R934_ENV_PREFIX="MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE} "
+else
+  R934_ENV_PREFIX=""
+fi
+
 # ──────────────────────────────────────────────────────────────────
 # 262 repos — all repos with confirmed active findings (post-R908: 47 zero-TP repos removed 2026-05-07)
 # LPT-balanced by measured wall-time (round922; r921/r920 fallback for ML repos).
@@ -384,6 +399,9 @@ echo "  Est. wall time: ~2-4hr"
 if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
+if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
+  echo "  MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE}  *** R934 Sprint 6 v8 cluster-demote sidecar ENABLED (audit mode) ***"
+fi
 echo "================================================================"
 echo ""
 
@@ -648,7 +666,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting Active Findings shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
