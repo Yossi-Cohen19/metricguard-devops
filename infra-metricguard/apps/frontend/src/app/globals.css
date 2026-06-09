@@ -385,9 +385,12 @@
    (Tailwind red-500) — NOT --mg-danger-glow, which is rationed elsewhere. */
 @layer utilities {
   .mg-dollar-glow {
+    /* 2026-06-09 — toned down from a hot neon-red alarm (20/40px @ 0.8/0.5)
+       to a gentler ember (10/22px @ 0.45/0.22). Still reads as cinematic
+       danger but stops competing with the rest of the dashboard chrome. */
     text-shadow:
-      0 0 20px rgba(239, 68, 68, 0.8),
-      0 0 40px rgba(239, 68, 68, 0.5);
+      0 0 10px rgba(239, 68, 68, 0.45),
+      0 0 22px rgba(239, 68, 68, 0.22);
   }
 }
 
@@ -540,4 +543,21 @@
   .mg-aurora-drift-1,
   .mg-aurora-drift-2,
   .mg-aurora-drift-3 { animation: none; }
+}
+
+/* 2026-06-09 (v3) — Full-page ambient mesh. Five radial gradients
+   distributed down the wrapper so the entire scroll height carries
+   ambient brand color, not just the hero. Static (no animation) —
+   the animated drift orbs at the top of (public)/layout.tsx are the
+   only motion. Opacities are intentionally low (8-12%) so the mesh
+   reads as atmosphere, not UI. */
+.mg-page-mesh {
+  background-image:
+    radial-gradient(ellipse 60% 22% at 50% 8%,  rgba(16, 185, 129, 0.10), transparent 60%),
+    radial-gradient(ellipse 45% 18% at 15% 27%, rgba(34, 211, 238, 0.08), transparent 60%),
+    radial-gradient(ellipse 45% 18% at 85% 44%, rgba(139, 92, 246, 0.08), transparent 60%),
+    radial-gradient(ellipse 50% 20% at 30% 62%, rgba(16, 185, 129, 0.07), transparent 60%),
+    radial-gradient(ellipse 55% 22% at 70% 80%, rgba(34, 211, 238, 0.09), transparent 60%);
+  background-repeat: no-repeat;
+  background-attachment: scroll;
 }

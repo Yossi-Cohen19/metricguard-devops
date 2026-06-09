@@ -28,7 +28,13 @@ export default function PublicLayout({
 }) {
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="relative min-h-screen overflow-x-hidden bg-background text-foreground">
+      {/* 2026-06-09 (v3) — .mg-page-mesh paints 5 distributed radial
+          gradients down the entire scroll height (emerald, cyan, violet
+          stops at 8% / 27% / 44% / 62% / 80% Y). Sits underneath the
+          top-bounded animated orbs + DevTool grid below, so the hero
+          gets the cinematic moment AND the rest of the page stays in
+          ambient color instead of dropping to flat dark. */}
+      <div className="mg-page-mesh relative min-h-screen overflow-x-hidden bg-background text-foreground">
         {/* Aurora mesh — three overlapping blurred orbs, gently drifting */}
         <div
           aria-hidden="true"

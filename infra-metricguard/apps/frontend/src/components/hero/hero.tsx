@@ -162,12 +162,17 @@ export function Hero(props: HeroProps) {
                 preserved on the shareable surface. */}
             <HeroCanvaShare finding={finding} totalFindings={totalFindings} demoMode={demoMode} />
           </div>
-          <Link
-            href="/findings"
-            className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
-          >
-            see all {totalFindings} <ExternalLink className="h-3 w-3" />
-          </Link>
+          {/* 2026-06-09 — hide "see all 0" when there are no real findings.
+              On demo data (totalFindings === 0) the link pointed to an
+              empty /findings page and the "0" read as a bug. */}
+          {totalFindings > 0 && (
+            <Link
+              href="/findings"
+              className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
+            >
+              see all {totalFindings} <ExternalLink className="h-3 w-3" />
+            </Link>
+          )}
         </aside>
       </div>
       {/* Plan 4 Phase 2 Task 6.10 (GAP 8) — removed the standalone HeroXRay

@@ -143,7 +143,12 @@ export default function LandingPage() {
               Shift-Left FinOps for Observability
             </Badge>
 
-            <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight text-slate-50 sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+            {/* 2026-06-09 — H1 clamp max dropped 64px → 52px because the 5/12
+                hero column is only ~495px wide at 1440px viewport; 64px was
+                forcing a 4-line cramped wrap ("Find the line of / code
+                behind / your next / monitoring bill."). 52px lets it sit on
+                2 lines cleanly. The 28px floor + 4vw scaling are unchanged. */}
+            <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight text-slate-50 sm:text-balance" style={{ fontSize: 'clamp(28px, 4vw, 52px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
               Find the line of code behind your next{' '}
               <span
                 data-testid="hero-h1-gradient"

@@ -2,7 +2,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import gsap from 'gsap';
 
-const STROKE = 'rgba(239, 68, 68, 0.85)';
+// 2026-06-09 — toned down from neon-red (0.85) to a softer amber-red ember
+// (0.45). Still signals "danger flows code → dollars" but stops looking
+// like a stray drawn line across whitespace.
+const STROKE = 'rgba(248, 113, 113, 0.45)';
 
 /**
  * HeroBeam — Plan 4 Phase 2 Task 6.8 (GAP 6).
@@ -112,7 +115,7 @@ export function HeroBeam() {
           x2={coords.x2}
           y2={coords.y2}
           stroke={STROKE}
-          strokeWidth={2}
+          strokeWidth={1.25}
           strokeLinecap="round"
         />
       )}

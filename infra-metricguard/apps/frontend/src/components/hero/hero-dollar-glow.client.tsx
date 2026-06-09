@@ -27,9 +27,11 @@ export function HeroDollarGlow({ amount }: HeroDollarGlowProps) {
     ) {
       return;
     }
+    // 2026-06-09 — pulse softened. drop-shadow 14px@1.0 → 6px@0.55, duration
+    // 2s → 3.5s. The dollar still breathes but no longer reads as a fire alarm.
     const anim = gsap.to(ref.current, {
-      filter: 'drop-shadow(0 0 14px rgba(239,68,68,1))',
-      duration: 2,
+      filter: 'drop-shadow(0 0 6px rgba(239,68,68,0.55))',
+      duration: 3.5,
       yoyo: true,
       repeat: -1,
       ease: 'sine.inOut',

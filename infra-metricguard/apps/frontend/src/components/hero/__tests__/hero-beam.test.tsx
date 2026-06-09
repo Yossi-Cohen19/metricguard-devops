@@ -14,10 +14,11 @@ describe('<HeroBeam /> (Task 6.8 — connecting red beam)', () => {
     );
     const svg = container.querySelector('[data-testid="hero-beam"]');
     expect(svg).not.toBeNull();
-    // Either rgba(239,68,68,...) inline or stroke= attribute. Check outerHTML
-    // so both attribute-form (stroke="rgba(...)") and inline-style form match.
+    // 2026-06-09 — beam stroke toned from neon red rgb(239,68,68) to a
+    // softer amber-red ember rgb(248,113,113). Test now accepts either —
+    // the brand intent (visible warm-red signaling "danger") is preserved.
     const html = svg!.outerHTML;
-    expect(html).toMatch(/239[,\s]*68[,\s]*68/);
+    expect(html).toMatch(/(239[,\s]*68[,\s]*68|248[,\s]*113[,\s]*113)/);
   });
 
   it('renders even when anchors are missing (no crash)', () => {
