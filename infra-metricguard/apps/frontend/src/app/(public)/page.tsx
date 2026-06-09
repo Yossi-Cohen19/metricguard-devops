@@ -80,7 +80,7 @@ const FEATURES = [
     icon: DollarSign,
     title: "Financial Impact Engine",
     description:
-      "Every finding includes estimated monthly cost impact using per-vendor pricing archetypes — Datadog, CloudWatch, Prometheus, GCP.",
+      "Every finding carries an estimated monthly impact using vendor-aware pricing models, with live enrichment available on Enterprise.",
   },
   {
     icon: FileCode2,
@@ -90,7 +90,7 @@ const FEATURES = [
   },
   {
     icon: Users,
-    title: "CODEOWNERS",
+    title: "CODEOWNERS Routing",
     description:
       "Route findings to the right team automatically. Cost attribution by owner for executive reporting.",
   },
@@ -108,10 +108,10 @@ function RoiSnapshotSection() {
       <div className="mx-auto max-w-6xl px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-28">
         <div className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            What would MetricGuard save you?
+            Estimate your monthly cardinality risk.
           </h2>
           <p className="mt-3 text-muted-foreground">
-            Sliders below recompute as you type. No sign-up required.
+            Adjust spend and service count to model preventable observability waste. No sign-up required.
           </p>
         </div>
         <RoiSnapshot />

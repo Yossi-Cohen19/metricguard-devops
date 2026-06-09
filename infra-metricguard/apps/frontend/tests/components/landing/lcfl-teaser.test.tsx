@@ -4,10 +4,10 @@ import "@testing-library/jest-dom/vitest";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 
 describe("<LcflTeaser /> (Spec 3 §4.5)", () => {
-  it("renders the Connect-Datadog-or-Prometheus headline", () => {
+  it("renders the inline-bold opt-in safety headline", () => {
     render(<LcflTeaser />);
     expect(
-      screen.getByText(/connect datadog or prometheus/i, { selector: "strong" })
+      screen.getByText(/connect live telemetry, only when you opt in/i, { selector: "strong" })
     ).toBeInTheDocument();
   });
 
