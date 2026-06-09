@@ -37,10 +37,18 @@ beforeAll(() => {
 });
 
 describe('LandingPage hero integration', () => {
-  it('renders the new H1 wrapping the dollar token via HeroDollarGlow', () => {
+  it('renders the new H1 — no $47,000 token, no HeroDollarGlow', () => {
     render(<LandingPage />);
-    expect(screen.getByRole('heading', { level: 1, name: /\$47,000 monitoring bill/i })).toBeInTheDocument();
-    expect(screen.getByTestId('hero-dollar-glow').textContent).toContain('$47,000');
+    expect(
+      screen.getByRole('heading', { level: 1, name: /find the line of code behind your next monitoring bill/i }),
+    ).toBeInTheDocument();
+    // HeroDollarGlow was removed from the H1 along with the $47,000 token;
+    // the component is still imported elsewhere on the site (final CTA band,
+    // pricing ROI calculator) but is NOT rendered on the landing hero.
+    expect(screen.queryByTestId('hero-dollar-glow')).toBeNull();
+    expect(
+      screen.queryByRole('heading', { level: 1, name: /\$47,000/ }),
+    ).toBeNull();
   });
 
   it('renders the HeroXray 22-tab panel above the fold', () => {
@@ -57,10 +65,30 @@ describe('LandingPage hero integration', () => {
     expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(5);
   });
 
-  it('primary CTA Get Started — $50/scan links to /sign-up', () => {
+  it('primary CTA is "Get Started" and links to /sign-up — no $50/scan, no Talk to Sales', () => {
     render(<LandingPage />);
-    const cta = screen.getByRole('link', { name: /Get Started — \$50\/scan/i });
-    expect(cta).toHaveAttribute('href', '/sign-up');
+    // Top-nav also renders a "Get Started" link, so scope to all matches and
+    // assert at least one points at /sign-up and none retain "$50/scan".
+    const getStartedLinks = screen.getAllByRole('link', { name: /^Get Started/i });
+    expect(getStartedLinks.length).toBeGreaterThanOrEqual(1);
+    const signUpCta = getStartedLinks.find((l) => l.getAttribute('href') === '/sign-up');
+    expect(signUpCta).toBeDefined();
+    for (const link of getStartedLinks) {
+      expect(link.textContent).not.toMatch(/\$50\/scan/);
+    }
+    // Hero Talk-to-Sales CTA removed; sales mailto still lives in the
+    // final-cta-band lower on the page so a different test owns that.
+    const heroSection = document.querySelector('section');
+    const talkToSalesInHero = Array.from(heroSection?.querySelectorAll('a') ?? [])
+      .filter((a) => /talk to sales/i.test(a.textContent ?? ''));
+    expect(talkToSalesInHero).toHaveLength(0);
+  });
+
+  it('renders the secondary copyable install CTA (pip install metricguard)', () => {
+    render(<LandingPage />);
+    const copyBtn = screen.getByTestId('hero-copyable-install');
+    expect(copyBtn).toBeInTheDocument();
+    expect(copyBtn.textContent).toMatch(/pip install metricguard/);
   });
 
   it('the legacy hero H1 is removed', () => {
