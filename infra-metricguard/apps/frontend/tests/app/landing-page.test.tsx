@@ -98,9 +98,9 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
   it("renders Capabilities Grid with all 6 feature tiles (Gap 7)", () => {
     render(<Page />);
     for (const title of [
-      "22 Languages",
-      "DFA + SSA Precision",
-      "FinOps Calculator",
+      "22-Language Coverage",
+      "Deterministic Taint Tracing",
+      "Financial Impact Engine",
       "Policy-as-Code",
       "CODEOWNERS",
       "CI/CD Native",

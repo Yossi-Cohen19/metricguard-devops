@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Slider } from "@/components/ui/slider";
+import * as SliderPrimitive from "@radix-ui/react-slider";
 import {
   ROI_SNAPSHOT_DEFAULTS,
   ROI_SNAPSHOT_LIMITS,
@@ -54,7 +54,7 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
   }
 
   return (
-    <div className="grid gap-7 rounded-2xl border border-border bg-card/40 p-6 md:grid-cols-2 md:items-center">
+    <div className="grid gap-8 rounded-2xl border border-white/10 bg-card/40 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] md:grid-cols-2 md:items-center md:gap-10 md:p-8">
       <div className="flex flex-col gap-6">
         <SliderRow
           label="Team size"
@@ -78,13 +78,13 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
           onChange={(v) => update("services", v)}
         />
       </div>
-      <div className="flex flex-col items-start gap-2 md:items-end">
+      <div className="flex flex-col items-start gap-3 md:items-end">
         <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
           Estimated MetricGuard ROI / month
         </span>
         <span
           data-testid="roi-savings-output"
-          className="text-4xl font-bold tabular-nums text-foreground"
+          className="bg-gradient-to-r from-slate-200 via-emerald-200 to-emerald-400 bg-clip-text text-5xl font-extrabold tabular-nums text-transparent md:text-6xl"
           aria-live="polite"
         >
           {FORMATTER.format(savings)}
@@ -95,6 +95,9 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
         >
           How is this calculated?
         </Link>
+        <p className="max-w-xs text-left text-xs leading-relaxed text-muted-foreground/70 md:text-right">
+          Heuristic estimate based on spend and service count. Enterprise can enrich findings with opt-in live vendor data.
+        </p>
       </div>
     </div>
   );
@@ -115,13 +118,13 @@ function SliderRow({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-baseline justify-between gap-3">
         <span className="text-sm font-medium text-foreground">{label}</span>
-        <span className="font-mono text-sm tabular-nums text-muted-foreground">
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
           {label}: {format.format(value)}
         </span>
       </div>
-      <Slider
+      <EmeraldSlider
         aria-label={label}
         value={[value]}
         min={limits.min}
@@ -130,5 +133,30 @@ function SliderRow({
         onValueChange={(v) => onChange(v[0] ?? value)}
       />
     </div>
+  );
+}
+
+// Local emerald-themed slider built on Radix primitives. Kept inside the ROI
+// component so the shared `<Slider>` in `@/components/ui/slider` (used by
+// settings, capacity planner, etc.) is not touched and other pages keep
+// their existing blue affordance.
+function EmeraldSlider({
+  "aria-label": ariaLabel,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root>) {
+  return (
+    <SliderPrimitive.Root
+      {...props}
+      aria-label={ariaLabel}
+      className="relative flex w-full touch-none select-none items-center"
+    >
+      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/[0.06] shadow-[inset_0_1px_0_rgba(0,0,0,0.3)]">
+        <SliderPrimitive.Range className="absolute h-full bg-gradient-to-r from-emerald-400 to-cyan-400" />
+      </SliderPrimitive.Track>
+      <SliderPrimitive.Thumb
+        aria-label={ariaLabel}
+        className="block h-4 w-4 rounded-full border border-emerald-200/40 bg-emerald-300 shadow-[0_0_0_3px_rgba(16,185,129,0.12),0_1px_2px_rgba(0,0,0,0.4)] ring-offset-background transition-all hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/50 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+      />
+    </SliderPrimitive.Root>
   );
 }

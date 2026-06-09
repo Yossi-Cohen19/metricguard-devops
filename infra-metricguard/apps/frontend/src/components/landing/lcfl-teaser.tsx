@@ -5,25 +5,36 @@ export function LcflTeaser() {
   return (
     <section
       aria-labelledby="lcfl-teaser-heading"
-      className="border-b border-border bg-card/30"
+      className="relative border-b border-border bg-card/30"
     >
+      {/* Top-edge emerald sheen — visually links this band to the ROI card above
+          so the page reads as "heuristic estimate above → how it becomes live
+          vendor-backed evidence here." */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/40 to-transparent"
+      />
       <div className="mx-auto flex max-w-6xl flex-col items-start gap-4 px-4 py-8 md:flex-row md:items-center md:justify-between md:gap-6 md:px-6">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex h-6 items-center rounded-full border border-primary/40 bg-primary/10 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center">
+          <span className="inline-flex h-6 w-fit shrink-0 items-center rounded-full border border-emerald-400/40 bg-emerald-400/10 px-2.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
             Enterprise · opt-in per vendor
           </span>
           <p id="lcfl-teaser-heading" className="text-sm leading-relaxed text-foreground md:text-base">
             <strong className="font-semibold">Connect Datadog or Prometheus.</strong>{" "}
             <span className="text-muted-foreground">
-              MetricGuard caps SSA-validated findings at NEEDS_REVIEW until your live
-              telemetry proves them unbounded. Customers get the static signal AND the
-              runtime truth.
+              Live APIs are off by default — Enterprise customers enable each vendor
+              explicitly with{" "}
+              <code className="rounded bg-white/[0.04] px-1 py-0.5 font-mono text-xs text-emerald-300">
+                MG_&lt;VENDOR&gt;_ENABLED=1
+              </code>
+              . MetricGuard then caps SSA-validated findings at NEEDS_REVIEW until
+              live telemetry proves them unbounded.
             </span>
           </p>
         </div>
         <Link
           href="/docs#live-api"
-          className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+          className="inline-flex shrink-0 items-center gap-1 text-sm font-medium text-emerald-300 underline-offset-4 hover:underline"
         >
           Learn how
           <ArrowRight aria-hidden="true" className="h-4 w-4" />
