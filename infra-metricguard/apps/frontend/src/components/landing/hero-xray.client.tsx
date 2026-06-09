@@ -3,10 +3,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, MousePointerClick, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
+import { DURATION, EASE } from '@/lib/motion';
+
+export type XrayOverlaySection = 'why' | 'fix' | null;
 
 const LANG_ORDER: XraySampleLang[] = [
   'go',
@@ -52,21 +56,7 @@ export function HeroXray() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  // Audit batch rank=16 — server-rendered HTML must be identical regardless
-  // of `?lang=` so React does not see a hydration mismatch. SSR has no
-  // searchParams; initialize to the canonical default ('go') and sync from
-  // the URL in an effect that runs only client-side.
   const [active, setActive] = useState<XraySampleLang>('go');
-  // Read ?lang= once on mount (client-only, so SSR keeps the canonical default
-  // 'go' and hydration sees the same value). Re-running on every searchParams
-  // change races with selectLang's router.replace and resets state back to 'go'
-  // mid-click — see hero-xray.test.tsx "clicking Python swaps the visible code
-  // surface" + ArrowRight cases, which fail without this one-shot semantics.
-  // Empty deps: one-shot URL→state sync on mount only. The project's
-  // ESLint config (apps/frontend/.eslintrc.cjs) doesn't load the
-  // react-hooks plugin, so the missing-deps lint isn't actually enforced
-  // here — and a dynamic disable directive referencing the rule fails
-  // the Next.js build (#203-style BLOCK on unknown-rule disable).
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const lang = parseLang(params.get('lang'));
@@ -74,6 +64,13 @@ export function HeroXray() {
   }, []);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [visible, setVisible] = useState(true);
+
+  // Why-is-risky / Remediation popover state lives at the parent so the
+  // overlay can render as a sibling of the code+annotation grid and cover
+  // the full IDE area (instead of being clipped inside the annotation
+  // column). Tab switches auto-close the overlay so users don't carry it
+  // across language tabs.
+  const [overlay, setOverlay] = useState<XrayOverlaySection>(null);
 
   useEffect(() => {
     const node = panelRef.current;
@@ -89,6 +86,7 @@ export function HeroXray() {
   const selectLang = useCallback(
     (lang: XraySampleLang) => {
       setActive(lang);
+      setOverlay(null);
       const params = new URLSearchParams(searchParams.toString());
       params.set('lang', lang);
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
@@ -113,16 +111,22 @@ export function HeroXray() {
 
   return (
     <div className="relative" ref={panelRef}>
-      {/* Eyebrow — small terminal-style label above the IDE pane. */}
-      <div
-        data-testid="hero-xray-eyebrow"
-        className="mb-3 flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-slate-400"
-      >
+      {/* Eyebrow — glassmorphism pill with MousePointerClick icon. Sits
+          above the IDE card so the eye finds an interaction cue before
+          parsing the demo. */}
+      <div className="mb-4">
         <span
-          aria-hidden="true"
-          className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 hero-xray-pulse"
-        />
-        <span>Pick a language. Trace the label before it becomes a bill.</span>
+          data-testid="hero-xray-eyebrow"
+          className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 backdrop-blur-sm"
+        >
+          <MousePointerClick
+            aria-hidden="true"
+            className="h-3.5 w-3.5 shrink-0 text-emerald-400/80"
+          />
+          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-200">
+            Pick a language. Trace the label before it becomes a bill.
+          </span>
+        </span>
       </div>
       <div className="overflow-hidden rounded-2xl border border-border bg-[#0a0e14] shadow-2xl">
         <div
@@ -149,71 +153,88 @@ export function HeroXray() {
             </button>
           ))}
         </div>
-        <div className="w-full bg-[#0d1117] border-b border-border/40 px-5 py-1.5 text-right font-mono text-[10px] text-muted-foreground">
+        <div className="w-full border-b border-border/40 bg-[#0d1117] px-5 py-1.5 text-right font-mono text-[10px] text-muted-foreground">
           {sample.filename}
         </div>
 
-        {/* Fixed-height code-panel area: stops the hero from jumping vertically
-            when tabs with longer code (cs/rs/kt/ex) become active. Long
-            snippets scroll inside <pre> instead of resizing the panel. */}
-        <div className="relative h-[360px] overflow-hidden p-5">
-          <div
-            data-testid="hero-xray-scanlines"
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0"
-            style={{
-              backgroundImage:
-                'repeating-linear-gradient(to bottom, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
-            }}
-          />
-          <pre
-            className="h-full overflow-x-auto overflow-y-auto font-mono text-[11px] leading-6 md:text-[13px]"
-            style={{
-              maskImage:
-                'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)',
-              WebkitMaskImage:
-                'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)',
-            }}
-          >
-            {lines.map((line, i) => {
-              const lineNo = i + 1;
-              const isHighlight = lineNo === sample.highlightLine;
-              return (
-                <div
-                  key={lineNo}
-                  className={`relative flex ${
-                    isHighlight
-                      ? 'bg-[var(--mg-danger)]/20 ring-1 ring-inset ring-[var(--mg-danger)]/40'
-                      : ''
-                  }`}
-                  data-testid={isHighlight ? 'xray-highlight-line' : undefined}
-                >
-                  {isHighlight && (
-                    <span
-                      aria-hidden
-                      className={`absolute left-0 top-0 h-full w-[3px] bg-[var(--mg-danger)] ${visible ? 'hero-xray-pulse' : ''}`}
-                    />
-                  )}
-                  <span
-                    className={`w-8 shrink-0 select-none pr-2 text-right ${
-                      isHighlight ? 'text-[var(--mg-danger)]/80' : 'text-muted-foreground/50'
-                    }`}
-                  >
-                    {lineNo}
-                  </span>
-                  <code
-                    className={
-                      isHighlight ? 'flex-1 text-[var(--mg-danger)]' : 'text-foreground'
-                    }
-                  >
-                    {line || ' '}
-                  </code>
-                </div>
-              );
-            })}
-          </pre>
+        {/* IDE area — fixed 360px height. Inside: a 2-col grid (code 1fr +
+            annotation 300px) so the annotation card no longer sits
+            absolutely on top of the code (which was clipping long lines).
+            Overlay popover renders as the grid's sibling at z-30 so it can
+            cover BOTH columns when open. */}
+        <div className="relative h-[360px]">
+          <div className="grid h-full grid-cols-1 gap-0 lg:grid-cols-[minmax(0,1fr)_300px]">
+            {/* Code column */}
+            <div className="relative overflow-hidden border-b border-border/40 p-5 lg:border-b-0 lg:border-r">
+              <div
+                data-testid="hero-xray-scanlines"
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  backgroundImage:
+                    'repeating-linear-gradient(to bottom, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
+                }}
+              />
+              <pre className="h-full overflow-x-auto overflow-y-auto font-mono text-[11px] leading-6 md:text-[13px]">
+                {lines.map((line, i) => {
+                  const lineNo = i + 1;
+                  const isHighlight = lineNo === sample.highlightLine;
+                  return (
+                    <div
+                      key={lineNo}
+                      className={`relative flex ${
+                        isHighlight
+                          ? 'bg-[var(--mg-danger)]/20 ring-1 ring-inset ring-[var(--mg-danger)]/50'
+                          : ''
+                      }`}
+                      data-testid={isHighlight ? 'xray-highlight-line' : undefined}
+                    >
+                      {isHighlight && (
+                        <span
+                          aria-hidden
+                          className={`absolute left-0 top-0 h-full w-[3px] bg-[var(--mg-danger)] ${visible ? 'hero-xray-pulse' : ''}`}
+                        />
+                      )}
+                      <span
+                        className={`w-8 shrink-0 select-none pr-2 text-right ${
+                          isHighlight ? 'text-red-400' : 'text-muted-foreground/50'
+                        }`}
+                      >
+                        {lineNo}
+                      </span>
+                      <code
+                        className={
+                          isHighlight
+                            ? 'flex-1 font-semibold text-red-300'
+                            : 'text-foreground'
+                        }
+                      >
+                        {line || ' '}
+                      </code>
+                    </div>
+                  );
+                })}
+              </pre>
+            </div>
 
-          <HeroXrayAnnotation sample={sample} />
+            {/* Annotation column */}
+            <HeroXrayAnnotation
+              sample={sample}
+              activeOverlay={overlay}
+              onOpenOverlay={(section) => setOverlay(section)}
+            />
+          </div>
+
+          {/* Why / Remediation overlay — covers the full IDE area when
+              triggered so the content has room to breathe. Click the close
+              button or re-click the originating toggle to dismiss. */}
+          {overlay && (
+            <XrayExpansionOverlay
+              section={overlay}
+              sample={sample}
+              onClose={() => setOverlay(null)}
+            />
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-[#0d1117] px-5 py-3">
@@ -249,5 +270,116 @@ export function HeroXray() {
         </div>
       </div>
     </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Overlay panel — full-IDE-area pop-up for the long "Why is this risky?" and
+// "Remediation" content. Lives inside HeroXray (not HeroXrayAnnotation) so it
+// can render OUTSIDE the annotation column and cover the entire X-Ray code +
+// annotation grid area, instead of being clipped by the annotation column's
+// narrow width.
+// ─────────────────────────────────────────────────────────────────────────────
+function XrayExpansionOverlay({
+  section,
+  sample,
+  onClose,
+}: {
+  section: Exclude<XrayOverlaySection, null>;
+  sample: ReturnType<typeof getXraySample>;
+  onClose: () => void;
+}) {
+  return (
+    <motion.div
+      data-testid={
+        section === 'why' ? 'xray-overlay-why' : 'xray-overlay-fix'
+      }
+      role="dialog"
+      aria-modal="false"
+      aria-label={section === 'why' ? 'Why is this risky?' : 'Remediation — bound the label'}
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+      className="absolute inset-3 z-30 flex flex-col rounded-xl border border-border/60 bg-[#0d1117]/97 p-4 shadow-2xl backdrop-blur"
+    >
+      <div className="flex items-center justify-between border-b border-border/40 pb-2.5">
+        <h3 className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-foreground">
+          {section === 'why' ? (
+            <span className="text-[var(--mg-info)]">Why is this risky?</span>
+          ) : (
+            <span className="text-emerald-300">Remediation — bound the label</span>
+          )}
+          <span className="rounded-sm bg-card/60 px-1.5 py-0.5 text-[9px] text-muted-foreground">
+            {sample.ruleId}
+          </span>
+        </h3>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          className="rounded-md p-1 text-muted-foreground hover:bg-card/60 hover:text-foreground"
+        >
+          <X aria-hidden="true" className="h-4 w-4" />
+        </button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto pt-3">
+        {section === 'why' ? (
+          <p
+            data-testid="xray-why-risky-body"
+            className="font-mono text-[12.5px] leading-relaxed text-muted-foreground"
+          >
+            {sample.whyRisky}
+          </p>
+        ) : (
+          <div data-testid="xray-remediation-body" className="space-y-3">
+            <div className="space-y-1 rounded-md border border-emerald-500/20 bg-emerald-500/[0.03] p-3 font-mono text-[11.5px]">
+              <div className="overflow-x-auto whitespace-pre">
+                <span
+                  aria-label="Replace this line"
+                  className="mr-1 select-none text-[var(--mg-danger)]"
+                >
+                  -
+                </span>
+                <code className="text-red-300">
+                  {sample.remediation.codeBefore}
+                </code>
+              </div>
+              <div className="overflow-x-auto whitespace-pre">
+                <span
+                  aria-label="With this line"
+                  className="mr-1 select-none text-emerald-400"
+                >
+                  +
+                </span>
+                <code className="text-emerald-300">
+                  {sample.remediation.codeAfter}
+                </code>
+              </div>
+            </div>
+            <p className="text-[12px] leading-relaxed text-muted-foreground">
+              {sample.remediation.explanation}
+            </p>
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3 flex items-center justify-between border-t border-border/40 pt-2.5 text-[10px] text-muted-foreground">
+        <span className="font-mono uppercase tracking-wider">
+          Estimated cost ·{' '}
+          <span className="text-foreground tabular-nums">
+            ${sample.dollarEstimate.toLocaleString('en-US')}/mo
+          </span>{' '}
+          at {sample.vendor}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="rounded-md border border-border/40 px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground hover:text-foreground"
+        >
+          Back
+        </button>
+      </div>
+    </motion.div>
   );
 }

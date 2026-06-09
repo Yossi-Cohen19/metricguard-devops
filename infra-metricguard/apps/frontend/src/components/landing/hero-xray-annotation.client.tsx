@@ -1,10 +1,10 @@
 'use client';
 
-import { useState } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import { DURATION, EASE } from '@/lib/motion';
 import type { XraySample } from '@/lib/marketing/xray-samples';
+import type { XrayOverlaySection } from '@/components/landing/hero-xray.client';
 
 const HOP_LABEL: Record<XraySample['taintHops'][number]['role'], string> = {
   source: 'SOURCE',
@@ -12,17 +12,23 @@ const HOP_LABEL: Record<XraySample['taintHops'][number]['role'], string> = {
   sink: 'SINK',
 };
 
-export function HeroXrayAnnotation({ sample }: { sample: XraySample }) {
-  const [whyOpen, setWhyOpen] = useState(false);
-  const [fixOpen, setFixOpen] = useState(false);
+interface Props {
+  sample: XraySample;
+  /** Currently-open overlay (parent-owned). When set, the matching toggle
+   *  here is highlighted; clicking the toggle again calls onOpenOverlay(null)
+   *  to close. */
+  activeOverlay: XrayOverlaySection;
+  onOpenOverlay: (section: XrayOverlaySection) => void;
+}
 
+export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Props) {
   return (
     <motion.aside
       key={sample.language}
       initial={{ opacity: 0, x: 12 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-      className="absolute right-3 top-3 bottom-3 flex w-80 flex-col rounded-xl border border-border/60 bg-[#0d1117]/95 p-4 text-xs shadow-xl backdrop-blur-sm"
+      className="flex h-full min-w-0 flex-col gap-3 overflow-y-auto bg-[#0d1117]/95 p-4 text-xs"
       aria-label="Finding annotation"
     >
       <div className="flex items-center justify-between">
@@ -35,18 +41,26 @@ export function HeroXrayAnnotation({ sample }: { sample: XraySample }) {
         </span>
       </div>
 
-      <ol className="mt-3 space-y-1.5">
+      <ol className="space-y-1.5">
         {sample.taintHops.map((hop) => (
           <li key={hop.role} className="flex items-start gap-2 font-mono text-[11px]">
             <span className="w-12 shrink-0 font-semibold uppercase tracking-wider text-muted-foreground">
               {HOP_LABEL[hop.role]}
             </span>
-            <code className="break-all text-foreground">{hop.symbol}</code>
+            <code
+              className={
+                hop.role === 'sink'
+                  ? 'break-all text-red-300'
+                  : 'break-all text-foreground'
+              }
+            >
+              {hop.symbol}
+            </code>
           </li>
         ))}
       </ol>
 
-      <div className="mt-3 border-t border-border/40 pt-3">
+      <div className="border-t border-border/40 pt-3">
         <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
           Estimated cost
         </p>
@@ -58,88 +72,57 @@ export function HeroXrayAnnotation({ sample }: { sample: XraySample }) {
         </p>
       </div>
 
-      {/* Scrollable expansion area — keeps the annotation card height bounded
-          inside the X-Ray panel so long whyRisky / remediation text never
-          spills past the wrapper's overflow-hidden boundary. */}
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto">
-        <button
-          type="button"
-          onClick={() => setWhyOpen((v) => !v)}
-          className="flex w-full items-center justify-between rounded-md border border-border/40 px-2 py-1.5 text-[11px] text-muted-foreground hover:text-foreground"
-          aria-expanded={whyOpen}
-        >
-          <span>Why is this risky?</span>
-          <ChevronRight
-            aria-hidden="true"
-            className={`h-3 w-3 transition-transform ${whyOpen ? 'rotate-90' : ''}`}
-          />
-        </button>
-        {whyOpen && (
-          <p
-            data-testid="xray-why-risky-body"
-            className="mt-2 text-[11px] leading-relaxed text-muted-foreground"
-          >
-            {sample.whyRisky}
-          </p>
-        )}
+      {/* Why-is-this-risky toggle — opens an overlay panel covering the full
+          IDE area so the body has room to breathe (the annotation column
+          itself is too narrow). */}
+      <button
+        type="button"
+        onClick={() => onOpenOverlay(activeOverlay === 'why' ? null : 'why')}
+        className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+          activeOverlay === 'why'
+            ? 'border-[var(--mg-info)]/60 bg-[var(--mg-info)]/10 text-foreground'
+            : 'border-border/40 text-muted-foreground hover:text-foreground'
+        }`}
+        aria-expanded={activeOverlay === 'why'}
+        aria-controls="xray-overlay-why"
+        data-testid="xray-why-risky-toggle"
+      >
+        <span>Why is this risky?</span>
+        <ChevronRight
+          aria-hidden="true"
+          className={`h-3 w-3 transition-transform ${activeOverlay === 'why' ? 'rotate-90' : ''}`}
+        />
+      </button>
 
-        <button
-          type="button"
-          onClick={() => setFixOpen((v) => !v)}
-          className="mt-2 flex w-full items-center justify-between rounded-md border border-emerald-500/30 bg-emerald-500/5 px-2 py-1.5 text-[11px] text-emerald-300 hover:bg-emerald-500/10"
-          aria-expanded={fixOpen}
-          data-testid="xray-remediation-toggle"
-        >
-          <span>Remediation — bound the label</span>
-          <ChevronRight
-            aria-hidden="true"
-            className={`h-3 w-3 transition-transform ${fixOpen ? 'rotate-90' : ''}`}
-          />
-        </button>
-        {fixOpen && (
-          <div
-            data-testid="xray-remediation-body"
-            className="mt-2 space-y-1.5 rounded-md border border-emerald-500/20 bg-emerald-500/[0.03] p-2 font-mono text-[10.5px]"
-          >
-            <div className="overflow-x-auto whitespace-pre">
-              <span
-                aria-label="Replace this line"
-                className="mr-1 select-none text-[var(--mg-danger)]"
-              >
-                -
-              </span>
-              <code className="text-[var(--mg-danger)]">
-                {sample.remediation.codeBefore}
-              </code>
-            </div>
-            <div className="overflow-x-auto whitespace-pre">
-              <span
-                aria-label="With this line"
-                className="mr-1 select-none text-emerald-400"
-              >
-                +
-              </span>
-              <code className="text-emerald-300">
-                {sample.remediation.codeAfter}
-              </code>
-            </div>
-            <p className="mt-1.5 border-t border-emerald-500/15 pt-1.5 text-[10.5px] leading-relaxed text-muted-foreground">
-              {sample.remediation.explanation}
-            </p>
-          </div>
-        )}
-      </div>
+      <button
+        type="button"
+        onClick={() => onOpenOverlay(activeOverlay === 'fix' ? null : 'fix')}
+        className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+          activeOverlay === 'fix'
+            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-200'
+            : 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300 hover:bg-emerald-500/10'
+        }`}
+        aria-expanded={activeOverlay === 'fix'}
+        aria-controls="xray-overlay-fix"
+        data-testid="xray-remediation-toggle"
+      >
+        <span>Remediation — bound the label</span>
+        <ChevronRight
+          aria-hidden="true"
+          className={`h-3 w-3 transition-transform ${activeOverlay === 'fix' ? 'rotate-90' : ''}`}
+        />
+      </button>
 
       <div
         data-testid="xray-ssa-pill"
-        className="mt-2 flex max-w-full items-center gap-2 overflow-x-auto rounded-full border border-border/60 bg-card/60 px-3 py-1 font-mono text-[10px] text-muted-foreground"
+        className="mt-auto flex max-w-full items-center gap-2 overflow-x-auto rounded-full border border-border/60 bg-card/60 px-3 py-1 font-mono text-[10px] text-muted-foreground"
       >
         <span className="shrink-0 text-[var(--mg-info)]">[SSA]</span>
         <span className="shrink-0 whitespace-nowrap">{sample.taintHops[0].symbol}</span>
         <span aria-hidden className="shrink-0">→</span>
         <span className="shrink-0 whitespace-nowrap">{sample.taintHops[1].symbol}</span>
         <span aria-hidden className="shrink-0">→</span>
-        <span className="shrink-0 whitespace-nowrap text-[var(--mg-danger)]">
+        <span className="shrink-0 whitespace-nowrap text-red-300">
           {sample.taintHops[2].symbol}
         </span>
       </div>

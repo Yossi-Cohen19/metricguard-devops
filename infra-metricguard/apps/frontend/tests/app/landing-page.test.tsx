@@ -85,10 +85,10 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.getAllByText("pip install metricguard").length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("metricguard scan .")).toBeInTheDocument();
     expect(screen.getByText(/Add to CI/i)).toBeInTheDocument();
-    // Order: hero (ProofStrip 'OSS repos') -> Three-Steps heading.
+    // Order: hero (ProofStrip 'OSS Repos Validated' block) -> Three-Steps heading.
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Three Steps to Zero Cardinality Debt"))
-      .toBeGreaterThan(text.indexOf("OSS repos"));
+      .toBeGreaterThan(text.indexOf("OSS Repos Validated"));
   });
 
   it("renders Capabilities Grid with all 6 feature tiles (Gap 7)", () => {
@@ -118,7 +118,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const text = document.body.textContent ?? '';
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
-      'OSS repos',                               // row 2 — ProofStrip unique token (plan's 'precision' collides with JSON-LD <script> textContent)
+      'OSS Repos Validated',                     // row 2 — ProofStrip premium metrics row label (post-2026-06-09 rewrite; plan's 'precision' collides with JSON-LD <script> textContent so we use this block's label as the row-2 anchor)
       'Detection Coverage',                      // row 3 — PlatformCoverageBand (promoted from row 9; sits directly below the hero X-Ray card)
       'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page

@@ -1,51 +1,51 @@
-import { Fragment } from 'react';
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 
-const TOKENS = [
-  `${S.languages} languages`,
-  `${S.rulesCount} rules`,
-  `${S.dfaEngines} DFA + ${S.ssaEngines} SSA engines`,
-  `${S.precisionPercent} precision`,
-  `validated with ${S.trapsCount} traps and ${S.ossRepos} OSS repos`,
-] as const;
-
-// Split a token on numeric sequences so we can emphasise the digits without
-// touching the surrounding label. `'22 DFA + 5 SSA engines'` →
-// ['', '22', ' DFA + ', '5', ' SSA engines'] — odd indices are digit runs.
-const DIGIT_RE = /(\d[\d,.]*[+%]?)/g;
-
-function colorizeDigits(tok: string) {
-  const parts = tok.split(DIGIT_RE);
-  return parts.map((part, i) =>
-    i % 2 === 1 ? (
-      <span key={i} className="font-semibold text-foreground">
-        {part}
-      </span>
-    ) : (
-      <Fragment key={i}>{part}</Fragment>
-    ),
-  );
-}
+// Premium "metrics row" — 5 stacked-block items (number above muted label)
+// in a centered flex container with a faint top border to ground the hero.
+// Replaces the prior inline "22 languages · 2,063 rules · …" single line.
+//
+// Per Yossi's spec (2026-06-09):
+//   1. Languages          ← S.languages
+//   2. Rules              ← S.rulesCount
+//   3. Engines            ← `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`
+//   4. Precision          ← S.precisionPercent
+//   5. OSS Repos Validated← S.ossRepos  (trap-count moved to SEO metadata
+//                                        only; the visible strip stays
+//                                        focused on five headline metrics)
+//
+// Each block keeps `data-testid="proof-strip-token"` for compatibility with
+// the existing landing-hero-integration assertion that counts 5 tokens.
+const BLOCKS: ReadonlyArray<{ value: string; label: string }> = [
+  { value: S.languages, label: 'Languages' },
+  { value: S.rulesCount, label: 'Rules' },
+  { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`, label: 'Engines' },
+  { value: S.precisionPercent, label: 'Precision' },
+  { value: S.ossRepos, label: 'OSS Repos Validated' },
+];
 
 export function ProofStrip() {
   return (
     <div
       role="complementary"
       aria-label="MetricGuard at a glance"
-      className="flex h-14 w-full items-center justify-center gap-3 overflow-x-auto border-y border-border/40 bg-[var(--mg-bg)] px-4 font-mono text-[12px] tracking-tight text-muted-foreground"
+      className="w-full border-t border-white/5 bg-[var(--mg-bg)] pt-8 pb-8"
     >
-      {TOKENS.map((tok, i) => (
-        <Fragment key={tok}>
-          {i > 0 && (
-            <span aria-hidden data-testid="proof-strip-sep" className="text-[color:rgb(var(--mg-info-rgb,99_179_237)/0.4)]">
-              ·
+      <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-center gap-x-8 gap-y-6 px-4 md:gap-x-12 md:px-6">
+        {BLOCKS.map((b) => (
+          <div
+            key={b.label}
+            data-testid="proof-strip-token"
+            className="flex flex-col items-center gap-1"
+          >
+            <span className="text-lg font-bold tabular-nums text-white md:text-xl">
+              {b.value}
             </span>
-          )}
-          <span data-testid="proof-strip-token" className="whitespace-nowrap">
-            {colorizeDigits(tok)}
-          </span>
-        </Fragment>
-      ))}
+            <span className="text-xs uppercase tracking-wider text-slate-400">
+              {b.label}
+            </span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
