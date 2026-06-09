@@ -62,6 +62,14 @@ export interface XraySample {
     | 'Grafana Mimir';
   ruleId: string;
   whyRisky: string;
+  /**
+   * Optional one-line breakdown of how `dollarEstimate` is computed —
+   * rendered under the "$X/mo at <vendor> list price" line in the
+   * annotation card. Use when the back-of-envelope math is itself a
+   * teaching moment (MAU × unique tag values × per-series price).
+   * Omit when the estimate is opaque or vendor-pricing-public-list.
+   */
+  costBasis?: string;
   remediation: {
     /** One-line code excerpt from `code` being replaced — must match a line of `code` verbatim. */
     codeBefore: string;
@@ -98,6 +106,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-GO-SSA-HTTP-001',
     whyRisky:
       'X-User-ID is an attacker-controllable, per-user header with effectively unbounded cardinality; Datadog bills every unique (method, user_id) tag tuple as a distinct custom metric series at $0.05/series/mo, so 1M MAU on a single histogram projects to ~$47k/mo before any rollups apply.',
+    costBasis:
+      'Modeled at ~1M MAU / ~944k unique user_id tag values at Datadog $0.05/series/mo.',
     remediation: {
       codeBefore: '        "user_id:" + userID,',
       codeAfter: '        "user_tier:" + classifyTier(userID), // free|pro|enterprise',

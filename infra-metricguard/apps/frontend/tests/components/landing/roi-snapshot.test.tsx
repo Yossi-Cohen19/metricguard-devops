@@ -22,42 +22,45 @@ describe("<RoiSnapshot /> (Spec 3 §4.4)", () => {
     vi.useRealTimers();
   });
 
-  it("renders three labeled inputs with default values and an SSR'd initial savings number", () => {
+  // 2026-06-09 — Team size slider removed (it never affected the math). The
+  // calculator now renders exactly the two inputs the formula consumes:
+  // currentSpendUSD and services.
+  it("renders two labeled inputs with default values and an SSR'd initial savings number", () => {
     render(<RoiSnapshot defaults={ROI_SNAPSHOT_DEFAULTS} />);
-    expect(screen.getAllByRole("slider")).toHaveLength(3);
+    expect(screen.getAllByRole("slider")).toHaveLength(2);
     expect(screen.getByTestId("roi-savings-output")).toHaveTextContent(/\$[0-9,]+/);
   });
 
-  it("renders three Radix sliders with role=slider and aria-valuenow matching defaults (Gap 4)", () => {
+  it("renders two Radix sliders with role=slider and aria-valuenow matching defaults (Gap 4)", () => {
     render(<RoiSnapshot defaults={ROI_SNAPSHOT_DEFAULTS} />);
     const sliders = screen.getAllByRole("slider");
-    expect(sliders).toHaveLength(3);
+    expect(sliders).toHaveLength(2);
     const ariaValues = sliders.map((s) => Number(s.getAttribute("aria-valuenow")));
     expect(ariaValues).toEqual([
-      ROI_SNAPSHOT_DEFAULTS.teamSize,
       ROI_SNAPSHOT_DEFAULTS.currentSpendUSD,
       ROI_SNAPSHOT_DEFAULTS.services,
     ]);
   });
 
-  it("each slider has min/max/step from ROI_SNAPSHOT_LIMITS", () => {
+  it("first slider carries the currentSpendUSD min/max from ROI_SNAPSHOT_LIMITS", () => {
     render(<RoiSnapshot defaults={ROI_SNAPSHOT_DEFAULTS} />);
-    const [team] = screen.getAllByRole("slider");
-    expect(team.getAttribute("aria-valuemin")).toBe("1");
-    expect(team.getAttribute("aria-valuemax")).toBe("500");
+    const [spend] = screen.getAllByRole("slider");
+    expect(spend.getAttribute("aria-valuemin")).toBe("0");
+    expect(spend.getAttribute("aria-valuemax")).toBe("250000");
   });
 
-  it("displays the current numeric readout next to the label (e.g. \"Team size: 25\")", () => {
+  it("displays the current numeric readout next to each label (no \"Team size\" row after 2026-06-09)", () => {
     render(<RoiSnapshot defaults={ROI_SNAPSHOT_DEFAULTS} />);
-    expect(screen.getByText(/Team size:\s*25/i)).toBeInTheDocument();
+    expect(screen.getByText(/Monthly observability spend:\s*\$20,000/i)).toBeInTheDocument();
     expect(screen.getByText(/services:\s*40/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Team size/i)).toBeNull();
   });
 
   it("debounces input changes by 120ms and emits roi_snapshot_input_change with the input name", () => {
     render(<RoiSnapshot defaults={ROI_SNAPSHOT_DEFAULTS} />);
     const sliders = screen.getAllByRole("slider");
-    // sliders are rendered in field order: teamSize, currentSpendUSD, services
-    const servicesSlider = sliders[2];
+    // sliders are rendered in field order: currentSpendUSD, services
+    const servicesSlider = sliders[1];
     // Radix slider responds to ArrowRight by stepping +1 on the thumb
     fireEvent.keyDown(servicesSlider, { key: "ArrowRight" });
     expect(emitSpy).not.toHaveBeenCalled();

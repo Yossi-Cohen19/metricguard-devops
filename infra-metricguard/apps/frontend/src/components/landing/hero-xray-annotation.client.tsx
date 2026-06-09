@@ -70,6 +70,14 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Pro
         <p className="text-[10px] text-muted-foreground">
           at {sample.vendor} list price
         </p>
+        {sample.costBasis && (
+          <p
+            data-testid="xray-cost-basis"
+            className="mt-1 text-[10px] leading-relaxed text-muted-foreground/80"
+          >
+            {sample.costBasis}
+          </p>
+        )}
       </div>
 
       {/* Why-is-this-risky toggle — opens an overlay panel covering the full

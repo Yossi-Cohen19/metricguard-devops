@@ -56,13 +56,11 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
   return (
     <div className="grid gap-8 rounded-2xl border border-white/10 bg-card/40 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] md:grid-cols-2 md:items-center md:gap-10 md:p-8">
       <div className="flex flex-col gap-6">
-        <SliderRow
-          label="Team size"
-          value={values.teamSize}
-          format={INT_FMT}
-          limits={ROI_SNAPSHOT_LIMITS.teamSize}
-          onChange={(v) => update("teamSize", v)}
-        />
+        {/* 2026-06-09 — Team size slider removed. estimateMonthlySavings only
+            reads currentSpendUSD and services, so surfacing a teamSize input
+            misled visitors into thinking it moved the dollar number. The two
+            sliders below match the caption verbatim ("current spend and
+            service count"). */}
         <SliderRow
           label="Monthly observability spend"
           value={values.currentSpendUSD}
