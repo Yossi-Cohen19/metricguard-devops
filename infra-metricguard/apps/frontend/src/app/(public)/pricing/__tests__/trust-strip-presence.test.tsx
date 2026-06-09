@@ -18,13 +18,14 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
     // label spans now contain a <svg> icon prefix alongside the visible
     // text, so we use a textContent matcher rather than exact-string
     // getByText. The 20,000+ traps count is in SEO metadata only — the
-    // visible anchor is the 1,500+ OSS-repo block.
+    // visible anchor is the 1,500+ OSS-repo block. Label retitled
+    // 2026-06-09: "OSS Repos" → "Validated OSS Repos".
     expect(screen.getByText('1,500+')).toBeInTheDocument();
     expect(screen.getByText('93.69%')).toBeInTheDocument();
     expect(
       screen.getByText(
         (_content, el) =>
-          el?.tagName === 'SPAN' && /^\s*OSS Repos\s*$/.test(el.textContent ?? ''),
+          el?.tagName === 'SPAN' && /^\s*Validated OSS Repos\s*$/.test(el.textContent ?? ''),
       ),
     ).toBeInTheDocument();
   });

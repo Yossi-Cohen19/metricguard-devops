@@ -21,7 +21,7 @@ const BLOCKS: ReadonlyArray<Block> = [
   { value: S.rulesCount,                                      label: 'Rules',     Icon: ShieldCheck },
   { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`,       label: 'Engines',   Icon: Cpu },
   { value: S.precisionPercent,                                label: 'Precision', Icon: Target },
-  { value: S.ossRepos,                                        label: 'OSS Repos', Icon: CheckCircle2 },
+  { value: S.ossRepos,                                        label: 'Validated OSS Repos', Icon: CheckCircle2 },
 ];
 
 export function ProofStrip() {

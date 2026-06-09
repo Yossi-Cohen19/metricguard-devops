@@ -48,11 +48,11 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
       return { value, label, iconClass };
     });
     expect(observed).toEqual([
-      { value: '22',             label: 'Languages',  iconClass: expect.stringContaining('lucide-terminal') },
-      { value: '2,063',          label: 'Rules',      iconClass: expect.stringContaining('lucide-shield-check') },
-      { value: '22 DFA + 5 SSA', label: 'Engines',    iconClass: expect.stringContaining('lucide-cpu') },
-      { value: '93.69%',         label: 'Precision',  iconClass: expect.stringContaining('lucide-target') },
-      { value: '1,500+',         label: 'OSS Repos',  iconClass: expect.stringContaining('lucide-circle-check') },
+      { value: '22',             label: 'Languages',          iconClass: expect.stringContaining('lucide-terminal') },
+      { value: '2,063',          label: 'Rules',              iconClass: expect.stringContaining('lucide-shield-check') },
+      { value: '22 DFA + 5 SSA', label: 'Engines',            iconClass: expect.stringContaining('lucide-cpu') },
+      { value: '93.69%',         label: 'Precision',          iconClass: expect.stringContaining('lucide-target') },
+      { value: '1,500+',         label: 'Validated OSS Repos', iconClass: expect.stringContaining('lucide-circle-check') },
     ]);
   });
 
@@ -88,6 +88,6 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     expect(html).toContain('93.69%');
     expect(html).toContain('Precision');
     expect(html).toContain('Languages');
-    expect(html).toContain('OSS Repos');
+    expect(html).toContain('Validated OSS Repos');
   });
 });
