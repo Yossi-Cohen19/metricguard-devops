@@ -25,11 +25,11 @@ describe('PricingFaq deep-link + analytics (Spec §5.5 + §9)', () => {
 
   it('updates window.location.hash when a question is opened', async () => {
     render(<PricingFaq items={PRICING_FAQ} />);
-    const trigger = screen.getByRole('button', { name: /trial enterprise/i });
+    const trigger = screen.getByRole('button', { name: /evaluate metricguard before buying/i });
     await act(async () => {
       fireEvent.click(trigger);
     });
-    expect(window.location.hash).toBe('#faq-trial-enterprise');
+    expect(window.location.hash).toBe('#faq-evaluate-before-buying');
   });
 
   it('emits pricing_faq_open event with question_id when an item is opened', async () => {
@@ -46,7 +46,7 @@ describe('PricingFaq deep-link + analytics (Spec §5.5 + §9)', () => {
 
   it('does not fire pricing_faq_open when collapsing back to no-open', async () => {
     render(<PricingFaq items={PRICING_FAQ} />);
-    const trigger = screen.getByRole('button', { name: /trial enterprise/i });
+    const trigger = screen.getByRole('button', { name: /evaluate metricguard before buying/i });
     await act(async () => {
       fireEvent.click(trigger); // open
     });

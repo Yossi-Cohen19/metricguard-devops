@@ -3,13 +3,11 @@ import {
   TIER_FEATURES,
   TIER_GROUPS,
   TIERS,
-  type TierKey,
-  type TierFeatureRow,
 } from '../tier-features';
 
 describe('tier-features data layer', () => {
-  it('exposes exactly three tiers in fixed column order', () => {
-    expect(TIERS).toEqual(['payg', 'enterprise', 'oss']);
+  it('exposes exactly the two paid tiers in fixed column order (Credits, Enterprise)', () => {
+    expect(TIERS).toEqual(['payg', 'enterprise']);
   });
 
   it('groups cover the 6 documented section headings', () => {
@@ -45,5 +43,17 @@ describe('tier-features data layer', () => {
   it('row ids are unique (matrix React keys do not collide)', () => {
     const ids = TIER_FEATURES.map((r) => r.id);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  // 2026-06-09 — CI/CD automation is Enterprise-only; Credits cannot use
+  // the GitHub Action / PR comment surface. Locks in the data-layer
+  // representation of that licensing boundary.
+  it('GitHub Action and PR comments are gated to Enterprise (Credits = false)', () => {
+    const action = TIER_FEATURES.find((r) => r.id === 'ci-action')!;
+    const pr = TIER_FEATURES.find((r) => r.id === 'ci-pr')!;
+    expect(action.values.payg).toBe(false);
+    expect(action.values.enterprise).toBe(true);
+    expect(pr.values.payg).toBe(false);
+    expect(pr.values.enterprise).toBe(true);
   });
 });

@@ -2,11 +2,18 @@
 
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
-import { Copy } from 'lucide-react';
+import { Copy, Mail } from 'lucide-react';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import type { Audience } from '@/lib/faq/audience';
 
 type Props = { audience: Audience };
+
+// 2026-06-09 — manager CTA no longer offers a public 14-day trial or a
+// Calendly walkthrough (MetricGuard does not run a public free trial of the
+// scanner; sales is email-only). Manager CTA now points to email sales with
+// a structured intake.
+const MANAGER_MAILTO =
+  'mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20enquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=faq&utm_medium=marketing&utm_campaign=manager_cta';
 
 function DevContent() {
   const [copied, setCopied] = useState(false);
@@ -42,22 +49,14 @@ function DevContent() {
 function ManagerContent() {
   return (
     <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
-      <Link
-        href="/sign-up?plan=enterprise-trial"
-        onClick={() => emitMarketingEvent('faq_persona_cta_click', { audience: 'manager', target: 'trial' })}
-        className="faq-persona-glow-hover inline-flex items-center rounded-md bg-[var(--mg-danger,theme(colors.red.600))] px-5 py-2.5 text-sm font-semibold text-white transition-shadow duration-200"
+      <a
+        href={MANAGER_MAILTO}
+        onClick={() => emitMarketingEvent('faq_persona_cta_click', { audience: 'manager', target: 'email_sales' })}
+        className="faq-persona-glow-hover inline-flex items-center gap-2 rounded-md bg-[var(--mg-danger,theme(colors.red.600))] px-5 py-2.5 text-sm font-semibold text-white transition-shadow duration-200"
       >
-        Start 14-day Enterprise trial
-      </Link>
-      <Link
-        href="https://calendly.com/metricguard/roi-walkthrough"
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={() => emitMarketingEvent('faq_persona_cta_click', { audience: 'manager', target: 'calendly' })}
-        className="inline-flex items-center rounded-md border border-border bg-card/30 px-4 py-2 text-sm font-medium text-foreground hover:border-foreground/30"
-      >
-        Book a 20-min ROI walkthrough
-      </Link>
+        <Mail aria-hidden="true" className="h-4 w-4" />
+        Email sales
+      </a>
     </div>
   );
 }
@@ -86,7 +85,7 @@ export function PersonaCtaCard({ audience }: Props) {
       <p className="mt-1 max-w-prose text-sm text-muted-foreground">
         {audience === 'developer'
           ? 'Open the CLI reference, or try MetricGuard on your own repo in one command.'
-          : 'Run the 14-day trial on your own CI, or book a 20-minute walkthrough so we can run the ROI math on your stack.'}
+          : 'Email us with repo count, CI provider, telemetry backend, and deployment constraints; we will recommend Credits or Enterprise.'}
       </p>
       <div className="mt-6">{audience === 'developer' ? <DevContent /> : <ManagerContent />}</div>
     </section>

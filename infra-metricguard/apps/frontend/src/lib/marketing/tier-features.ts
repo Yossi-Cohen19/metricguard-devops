@@ -1,4 +1,8 @@
-export const TIERS = ['payg', 'enterprise', 'oss'] as const;
+// 2026-06-09 — Open Source CLI tier removed. MetricGuard ships exactly two paid
+// plans: Pay-as-you-Go Credits and Enterprise. There is no free / OSS customer
+// tier; the matrix data model reflects that and other surfaces (feature-matrix,
+// pricing cards, FAQ) follow.
+export const TIERS = ['payg', 'enterprise'] as const;
 export type TierKey = (typeof TIERS)[number];
 
 export interface TierGroup {
@@ -31,32 +35,36 @@ export interface TierFeatureRow {
 }
 
 export const TIER_FEATURES: readonly TierFeatureRow[] = [
-  // --- Engines (4 rows) ---
-  { id: 'eng-langs', group: 'engines', label: 'Languages', values: { payg: '22', enterprise: '22', oss: '22' } },
-  { id: 'eng-semgrep', group: 'engines', label: 'Semgrep rule pack (1,984 MG-* rules)', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'eng-dfa', group: 'engines', label: 'Deep Scan DFA (22 engines)', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'eng-ssa', group: 'engines', label: 'SSA: Go / TS / C# / Java / Python', values: { payg: true, enterprise: true, oss: false } },
-  // --- CI/CD (3 rows) ---
-  { id: 'ci-action', group: 'cicd', label: 'GitHub Action', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'ci-pr', group: 'cicd', label: 'PR comment / suggestion blocks', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'ci-baseline', group: 'cicd', label: 'Baseline + delta scans', values: { payg: true, enterprise: true, oss: false } },
-  // --- Reporting (5 rows) ---
-  { id: 'rep-sarif', group: 'reporting', label: 'SARIF export', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'rep-junit', group: 'reporting', label: 'JUnit XML', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'rep-cost', group: 'reporting', label: 'FinOps cost estimates (per finding)', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'rep-exec', group: 'reporting', label: 'Executive report', values: { payg: false, enterprise: true, oss: false } },
-  { id: 'rep-dashboard', group: 'reporting', label: 'Hosted dashboard + history', values: { payg: true, enterprise: true, oss: false } },
-  // --- Compliance (4 rows) ---
-  { id: 'comp-evidence', group: 'compliance', label: 'Compliance evidence bundle', values: { payg: false, enterprise: true, oss: false } },
-  { id: 'comp-codeowners', group: 'compliance', label: 'CODEOWNERS team routing', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'comp-policy', group: 'compliance', label: 'Policy YAML (severity + budgets)', values: { payg: true, enterprise: true, oss: false } },
-  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Datadog, Prom, CloudWatch, GCP, Azure, Mimir, Tempo, SigNoz, OTel router', values: { payg: false, enterprise: true, oss: false } },
+  // --- Engines (4 rows) — same scanner across both paid tiers ---
+  { id: 'eng-langs', group: 'engines', label: 'Languages', values: { payg: '22', enterprise: '22' } },
+  { id: 'eng-semgrep', group: 'engines', label: 'Semgrep rule pack (2,063 MG-* rules)', values: { payg: true, enterprise: true } },
+  { id: 'eng-dfa', group: 'engines', label: 'Deep Scan DFA (22 engines)', values: { payg: true, enterprise: true } },
+  { id: 'eng-ssa', group: 'engines', label: 'SSA: Go / TS / C# / Java / Python', values: { payg: true, enterprise: true } },
+  // --- CI/CD (5 rows) — automation is Enterprise-only ---
+  { id: 'ci-baseline', group: 'cicd', label: 'Baseline + delta scans (local)', values: { payg: true, enterprise: true } },
+  { id: 'ci-action', group: 'cicd', label: 'GitHub Action', values: { payg: false, enterprise: true } },
+  { id: 'ci-staged', group: 'cicd', label: '--staged pre-commit + --pr-comment-file', values: { payg: false, enterprise: true } },
+  { id: 'ci-pr', group: 'cicd', label: 'PR comments + suggestion blocks', values: { payg: false, enterprise: true } },
+  { id: 'ci-unlimited', group: 'cicd', label: 'Unlimited scans', values: { payg: 'Per credit', enterprise: true } },
+  // --- Reporting (6 rows) ---
+  { id: 'rep-sarif', group: 'reporting', label: 'SARIF export', values: { payg: true, enterprise: true } },
+  { id: 'rep-junit', group: 'reporting', label: 'JUnit XML + JSON', values: { payg: true, enterprise: true } },
+  { id: 'rep-cost', group: 'reporting', label: 'Static financial impact (per finding)', values: { payg: true, enterprise: true } },
+  { id: 'rep-exec', group: 'reporting', label: 'Executive report', values: { payg: false, enterprise: true } },
+  { id: 'rep-dashboard', group: 'reporting', label: 'Hosted dashboard + history', values: { payg: true, enterprise: true } },
+  { id: 'rep-upload', group: 'reporting', label: 'SARIF dashboard upload', values: { payg: '1 credit / upload', enterprise: 'Unlimited' } },
+  // --- Compliance (5 rows) ---
+  { id: 'comp-codeowners', group: 'compliance', label: 'CODEOWNERS team routing', values: { payg: true, enterprise: true } },
+  { id: 'comp-policy', group: 'compliance', label: 'Policy YAML (severity + budgets)', values: { payg: true, enterprise: true } },
+  { id: 'comp-webhook', group: 'compliance', label: 'Policy webhook automation', values: { payg: false, enterprise: true } },
+  { id: 'comp-evidence', group: 'compliance', label: 'Compliance evidence bundle', values: { payg: false, enterprise: true } },
+  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Datadog, Prom, CloudWatch, GCP, Azure, Mimir, Tempo, SigNoz, OTel router', values: { payg: false, enterprise: true } },
   // --- Support (3 rows) ---
-  { id: 'sup-community', group: 'support', label: 'Community (GitHub issues)', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'sup-slack', group: 'support', label: 'Shared Slack channel', values: { payg: false, enterprise: true, oss: false } },
-  { id: 'sup-sla', group: 'support', label: 'Response SLA', values: { payg: 'Best-effort', enterprise: 'Next business day', oss: 'Community' } },
+  { id: 'sup-community', group: 'support', label: 'Community (GitHub issues)', values: { payg: true, enterprise: true } },
+  { id: 'sup-slack', group: 'support', label: 'Slack / Jira routing + shared channel', values: { payg: false, enterprise: true } },
+  { id: 'sup-sla', group: 'support', label: 'Response SLA', values: { payg: 'Best-effort', enterprise: 'Next business day' } },
   // --- Air-Gap (3 rows) ---
-  { id: 'air-offline', group: 'airgap', label: 'Offline license grace (7d)', values: { payg: true, enterprise: true, oss: true } },
-  { id: 'air-onprem', group: 'airgap', label: 'On-prem / self-hosted', values: { payg: false, enterprise: true, oss: false } },
-  { id: 'air-no-telemetry', group: 'airgap', label: 'Zero outbound calls when offline flag set', values: { payg: true, enterprise: true, oss: true } },
+  { id: 'air-offline', group: 'airgap', label: 'Offline license grace (7d)', values: { payg: true, enterprise: true } },
+  { id: 'air-onprem', group: 'airgap', label: 'On-prem / air-gap / self-hosted', hint: 'By arrangement — email sales with environment + compliance requirements', values: { payg: false, enterprise: true } },
+  { id: 'air-no-telemetry', group: 'airgap', label: 'Zero outbound calls when offline flag set', values: { payg: true, enterprise: true } },
 ];

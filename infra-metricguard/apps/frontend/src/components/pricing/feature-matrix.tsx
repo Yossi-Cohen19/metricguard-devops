@@ -9,30 +9,28 @@ import {
   type TierKey,
 } from '@/lib/marketing/tier-features';
 
+// 2026-06-09 — OSS column removed; matrix is Credits vs Enterprise only.
 const COLUMN_LABEL: Record<TierKey, string> = {
-  payg: 'Pay as you go',
+  payg: 'Credits',
   enterprise: 'Enterprise',
-  oss: 'Open Source CLI',
 };
 
-// Plan 4 Phase 2 Task 5.9 (GAP 7) — surface the canonical
-// .severity-density-N design tokens on each tier column so the 5-stop scale
-// is visibly applied alongside the tier-unlock check / dash markers. Tier
-// → density mapping (richer tier == higher density swatch):
-//   oss        → density-1 (lightest — free baseline)
-//   payg       → density-2 (Pay-as-you-Go credits)
-//   enterprise → density-4 (top paid tier; density-5 reserved for deep-danger semantic)
+// Density swatch kept (severity-density-N is a canonical 5-stop design token —
+// see tests/tokens/severity-density.test.ts). Credits sits in the entry tier,
+// Enterprise in the highest stop short of the deep-danger semantic.
 const TIER_DENSITY_CLASS: Record<TierKey, string> = {
-  oss: 'severity-density-1',
   payg: 'severity-density-2',
   enterprise: 'severity-density-4',
 };
 
 function Cell({ value }: { value: TierCell }) {
-  if (value === true) return <Check className="mx-auto h-4 w-4 text-[color:var(--mg-ok)]" aria-label="Included" />;
+  if (value === true) return <Check className="mx-auto h-4 w-4 text-emerald-400" aria-label="Included" />;
   if (value === false) return <Minus className="mx-auto h-4 w-4 text-muted-foreground/40" aria-label="Not included" />;
-  return <span className="text-sm">{value}</span>;
+  return <span className="text-sm text-slate-300">{value}</span>;
 }
+
+const TIER_COL_COUNT = TIERS.length;
+const TOTAL_COL_COUNT = TIER_COL_COUNT + 1; // +1 for the "Feature" label column
 
 export function FeatureMatrix() {
   return (
@@ -50,7 +48,7 @@ export function FeatureMatrix() {
                   data-tier-density-class={TIER_DENSITY_CLASS[tier]}
                   className={cn(
                     'px-4 py-3 text-sm font-semibold text-center',
-                    tier === 'enterprise' && 'text-[color:var(--mg-danger)]',
+                    tier === 'enterprise' && 'text-emerald-300',
                   )}
                 >
                   <span className="inline-flex items-center justify-center gap-1.5">
@@ -74,7 +72,7 @@ export function FeatureMatrix() {
               return (
                 <React.Fragment key={group.id}>
                   <tr className="border-t border-border bg-background">
-                    <td colSpan={4} className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    <td colSpan={TOTAL_COL_COUNT} className="px-4 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                       {group.label}
                     </td>
                   </tr>
@@ -110,7 +108,7 @@ export function FeatureMatrix() {
                   <li key={row.id} data-testid={`matrix-row-${row.id}-mobile`} className="text-sm">
                     <div className="font-medium">{row.label}</div>
                     {row.hint && <div className="text-xs text-muted-foreground">{row.hint}</div>}
-                    <dl className="mt-2 grid grid-cols-3 gap-2">
+                    <dl className="mt-2 grid grid-cols-2 gap-2">
                       {TIERS.map((tier) => (
                         <div key={tier} className="flex flex-col items-center rounded border border-border/60 p-2">
                           <dt className="text-[10px] uppercase tracking-wider text-muted-foreground">{COLUMN_LABEL[tier]}</dt>

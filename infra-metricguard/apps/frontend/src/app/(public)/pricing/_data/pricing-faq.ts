@@ -4,11 +4,12 @@ export interface PricingFaqItem {
   answer: string;
 }
 
-// Spec §5.5 8-question mandate. Replaces the prior shipping set that drifted
-// from spec (faq-free-tier / faq-ci-integration / faq-sarif-upload /
-// faq-team-billing). The 4 spec-mandated buyer-objection rows are
-// faq-trial-enterprise / faq-enterprise-billing / faq-air-gap /
-// faq-self-hosted (Plan 4 Phase 3 Inc 2 Task 2.7).
+// 2026-06-09 — copy realigned with the actual licensing model. Removed the
+// public 14-day free trial language (no public trial exists), tightened the
+// refund policy ("credit purchases are final"), and constrained self-hosted
+// + air-gap claims to "by arrangement for qualified Enterprise deployments".
+// Volume answer now points above 50 credits to sales-led conversation rather
+// than self-serve.
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
   {
     id: 'faq-what-is-a-scan',
@@ -20,42 +21,42 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-do-credits-expire',
     question: 'Do credits expire?',
     answer:
-      'Pay-as-you-Go credits never expire — they stay in your account until used. Enterprise flat-rate plans are per-month and reset on your billing date.',
+      'Pay-as-you-Go credits never expire — they stay in your account until used. Enterprise is a monthly subscription that resets on your billing date.',
   },
   {
-    id: 'faq-trial-enterprise',
-    question: 'Can I trial Enterprise?',
+    id: 'faq-evaluate-before-buying',
+    question: 'Can I evaluate MetricGuard before buying?',
     answer:
-      'Yes — a 14-day Enterprise trial is available on request. Email sales@metricguard.io with your org and we will provision a temporary license that unlocks LCFL, compliance evidence, and the executive report. No credit card required during the trial.',
+      'There is no public free trial of the scanner. We occasionally publish limited credit coupons, and Enterprise evaluations are handled by email for qualified teams. Email sales@metricguard.io with your repo count, CI provider, and telemetry backend, and we will route you to the right path.',
   },
   {
     id: 'faq-enterprise-billing',
     question: 'How does Enterprise billing work?',
     answer:
-      'Enterprise is a flat $999/mo invoiced monthly via Stripe (USD today; EUR/GBP coming soon). Unlimited scans across every repo in your Clerk org. Annual prepay with discount is available on request; cancel any time and we will prorate the unused portion within the first 7 days of the cycle.',
+      'Enterprise is a flat $999/month invoiced via Stripe in USD (EUR/GBP on request). Unlimited scans across every repo in your Clerk org, with LCFL, compliance evidence, and the executive report unlocked. Annual prepay with a discount is available on request; the subscription can be cancelled at any time and stops at the end of the current billing cycle.',
   },
   {
     id: 'faq-air-gap',
-    question: 'What about air-gap / offline environments?',
+    question: 'What about air-gap or offline environments?',
     answer:
-      'Set `MG_LICENSE_OFFLINE=1` to skip the HTTPS refresh check on JWT expiry — the CLI then runs entirely offline using the cached license. Air-gap evaluations come with a downloadable license bundle and a 7-day grace on rotation. SARIF stays local; `--upload` is optional.',
+      'Air-gap and offline runs are Enterprise-only and provisioned by arrangement. Set `MG_LICENSE_OFFLINE=1` to skip the HTTPS license refresh and the CLI runs entirely from a cached signed license with a 7-day grace on rotation. Source code stays local; `--upload` is opt-in and not required for an air-gapped scan.',
   },
   {
     id: 'faq-self-hosted',
     question: 'Is there a self-hosted option?',
     answer:
-      'Yes — Enterprise customers can self-host the SaaS layer (Postgres + Go API + Next.js dashboard) on their own AWS/GCP/Azure account. We ship the OpenTofu modules used to deploy our production environment so you can bring your own KMS, VPC, and IAM. Contact sales for the self-host runbook.',
+      'Self-hosted / on-prem is available only by arrangement for qualified Enterprise deployments. Email sales@metricguard.io with environment (AWS / GCP / Azure / on-prem), compliance requirements, and team size; we ship the OpenTofu modules we use to deploy production once the engagement is qualified.',
   },
   {
     id: 'faq-refund-policy',
     question: 'What is the refund policy for credits?',
     answer:
-      'Unused credits purchased in the last 30 days are fully refundable. Credits older than 30 days are non-refundable. Enterprise subscriptions can be cancelled at any time; prorated refunds are available within the first 7 days of a billing cycle.',
+      'Credit purchases are final and non-refundable. Failed or incomplete scans do not consume credits; unused credits remain in the account until used. Enterprise subscriptions can be cancelled at any time and stop at the end of the current billing cycle.',
   },
   {
     id: 'faq-volume-pricing',
-    question: 'Is there volume pricing above 50 credits?',
+    question: 'What about volume above 50 credits or private deployment?',
     answer:
-      'Yes — the 50-credit bundle already lands at $32/scan. For workloads above ~500 scans/month, Enterprise at $999/mo is almost always cheaper. Above 100K scans/year we offer custom Enterprise contracts; email sales@metricguard.io.',
+      'Above 50 credits per month, or for any private / on-prem / air-gap deployment, email sales@metricguard.io. Most teams running MetricGuard on every PR land on Enterprise faster than the per-credit math suggests; we will recommend whichever path is cheaper for your workload.',
   },
 ] as const;

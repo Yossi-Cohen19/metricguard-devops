@@ -16,10 +16,11 @@ describe('<PersonaCtaCard>', () => {
     expect(screen.getByRole('button', { name: /pip install metricguard/i })).toBeDefined();
   });
 
-  it('manager variant shows trial CTA + Calendly link', () => {
+  it('manager variant shows the Email sales CTA (2026-06-09: no public free trial; no Calendly walkthrough)', () => {
     render(<PersonaCtaCard audience="manager" />);
-    expect(screen.getByRole('link', { name: /start 14-day enterprise trial/i })).toBeDefined();
-    expect(screen.getByRole('link', { name: /book a 20-min roi walkthrough/i })).toBeDefined();
+    expect(screen.getByRole('link', { name: /email sales/i })).toBeDefined();
+    expect(screen.queryByRole('link', { name: /start 14-day enterprise trial/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /book a 20-min roi walkthrough/i })).toBeNull();
   });
 
   it('primary CTA carries the FAQ-persona-glow-hover class (single permitted FAQ glow per Spec §6.7)', () => {
@@ -28,10 +29,10 @@ describe('<PersonaCtaCard>', () => {
     expect(primary.className).toContain('faq-persona-glow-hover');
   });
 
-  it('emits faq_persona_cta_click on primary CTA click', () => {
+  it('emits faq_persona_cta_click on primary CTA click (target=email_sales after the 2026-06-09 rewrite)', () => {
     render(<PersonaCtaCard audience="manager" />);
-    fireEvent.click(screen.getByRole('link', { name: /start 14-day enterprise trial/i }));
-    expect(emitSpy).toHaveBeenCalledWith('faq_persona_cta_click', { audience: 'manager', target: 'trial' });
+    fireEvent.click(screen.getByRole('link', { name: /email sales/i }));
+    expect(emitSpy).toHaveBeenCalledWith('faq_persona_cta_click', { audience: 'manager', target: 'email_sales' });
   });
 });
 

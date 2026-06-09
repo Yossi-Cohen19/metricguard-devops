@@ -25,11 +25,11 @@ const COLUMNS: readonly BvBColumn[] = [
   },
   {
     testid: 'build-col-sca',
-    eyebrow: 'Generic SCA tool',
+    eyebrow: 'SAST / SCA platform',
     title: 'Snyk / Semgrep / Sonar',
     cost: `From ${formatCurrency(200)}/mo per dev`,
     bullets: [
-      'Vuln/license scanning, not metric cardinality',
+      'Vuln / license scanning, not metric cardinality',
       'No CREATE-METRIC tracing across packages',
       'No FinOps cost surfacing',
       'No live cardinality feedback',
@@ -44,7 +44,7 @@ const COLUMNS: readonly BvBColumn[] = [
       '22 languages, 5 SSA engines, 2,063 rules',
       'Live cardinality feedback (LCFL)',
       'SARIF + JUnit + compliance evidence',
-      'NBD SLA, on-prem / air-gap available',
+      'NBD SLA · on-prem / air-gap by arrangement',
     ],
     emphasized: true,
   },
@@ -60,11 +60,11 @@ export function BuildVsBuy() {
         id="build-vs-buy-heading"
         className="text-balance text-3xl font-bold tracking-tight md:text-4xl"
       >
-        Build vs Buy
+        Why not build this in-house?
       </h2>
       <p className="mt-3 max-w-2xl text-muted-foreground">
-        $999/mo lands somewhere between one day of senior-eng time and one missed cardinality
-        incident.
+        A regex prototype is cheap. Maintaining language coverage, CI output,
+        cost attribution, and live telemetry validation is the expensive part.
       </p>
       <div className="mt-10 grid gap-6 md:grid-cols-3">
         {COLUMNS.map((c) => (
@@ -73,7 +73,7 @@ export function BuildVsBuy() {
             data-testid={c.testid}
             className={[
               'flex flex-col rounded-2xl border bg-card p-6',
-              c.emphasized ? 'border-[color:var(--mg-danger)]/40 glow-md' : 'border-border',
+              c.emphasized ? 'border-emerald-400/40 glow-md' : 'border-border',
             ].join(' ')}
           >
             <p className="text-xs font-medium uppercase tracking-wider text-muted-foreground">

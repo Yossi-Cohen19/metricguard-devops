@@ -15,12 +15,13 @@ describe('<EnterpriseContactCta>', () => {
     expect(mail.getAttribute('href')).toContain('utm_source=pricing');
   });
 
-  it('renders a Calendly link opening in a new tab', () => {
+  // 2026-06-09 — Calendly CTA removed from the public marketing surface.
+  // MetricGuard sales is email-only; the prior "Book a 30-min call" Calendly
+  // link is not part of the supported contact flow.
+  it('does NOT expose a Calendly / call-booking CTA (email-only sales surface)', () => {
     render(<EnterpriseContactCta />);
-    const cal = screen.getByRole('link', { name: /book a 30-min call/i });
-    expect(cal.getAttribute('href')).toMatch(/^https:\/\/calendly\.com\//);
-    expect(cal).toHaveAttribute('target', '_blank');
-    expect(cal).toHaveAttribute('rel', expect.stringContaining('noopener'));
+    expect(screen.queryByRole('link', { name: /book a 30-min call/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /calendly/i })).toBeNull();
   });
 
   it('is server-renderable (no use client directive)', async () => {

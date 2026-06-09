@@ -1,33 +1,30 @@
-import { Mail, CalendarClock } from 'lucide-react';
+import { Mail } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 
-const MAILTO = 'mailto:sales@metricguard.io?subject=Enterprise%20inquiry&body=Use%20case%3A%20%0Aestimated%20repos%3A%20%0Atime%20zone%3A%20%0A&utm_source=pricing&utm_medium=marketing&utm_campaign=enterprise_cta';
-const CALENDLY_URL = 'https://calendly.com/metricguard/30min';
+// 2026-06-09 — Calendly / "Book a 30-min call" removed. Public surface points
+// to email-only contact; the page no longer implies a self-serve sales call.
+const MAILTO = 'mailto:sales@metricguard.io?subject=Enterprise%20inquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=pricing&utm_medium=marketing&utm_campaign=enterprise_cta';
 
 export function EnterpriseContactCta() {
   return (
     <section id="enterprise-contact" aria-labelledby="enterprise-cta-heading" className="w-full border-y border-border/60 bg-card/40">
       <div className="mx-auto flex w-full max-w-6xl flex-col items-start gap-6 px-4 py-16 md:flex-row md:items-center md:justify-between">
         <div className="max-w-2xl">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[color:var(--mg-info)]">Enterprise</p>
+          <p className="text-xs font-semibold uppercase tracking-wider text-emerald-300">Enterprise</p>
           <h2 id="enterprise-cta-heading" className="mt-2 text-balance text-3xl font-bold tracking-tight md:text-4xl">
-            Air-gap, on-prem, or volume above 50 credits/mo?
+            Air-gap, on-prem, or volume above 50 credits?
           </h2>
           <p className="mt-3 text-muted-foreground">
-            Talk to us about SSO, SCIM, offline license bundles, and a dedicated Slack channel for your team.
+            Email sales with repo count, CI provider, telemetry backend, and
+            deployment constraints. We respond within one business day with a
+            recommendation: Credits or Enterprise.
           </p>
         </div>
         <div className="flex flex-col gap-3 md:flex-row">
-          <Button asChild size="lg" variant="outline">
+          <Button asChild size="lg">
             <a href={MAILTO}>
               <Mail className="mr-2 h-4 w-4" aria-hidden="true" />
               Email sales
-            </a>
-          </Button>
-          <Button asChild size="lg">
-            <a href={CALENDLY_URL} target="_blank" rel="noopener noreferrer">
-              <CalendarClock className="mr-2 h-4 w-4" aria-hidden="true" />
-              Book a 30-min call
             </a>
           </Button>
         </div>

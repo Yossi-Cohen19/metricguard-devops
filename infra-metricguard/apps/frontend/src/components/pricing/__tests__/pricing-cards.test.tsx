@@ -9,23 +9,23 @@ describe('<PricingCards />', () => {
     expect(screen.getByText('$999')).toBeInTheDocument();
   });
 
-  it('Enterprise card carries the MOST POPULAR badge', () => {
+  it('Enterprise card carries the "For CI/CD at scale" restraint badge (was "Most popular" pre-2026-06-09)', () => {
     render(<PricingCards />);
     const enterprise = screen.getByTestId('pricing-card-enterprise');
-    expect(within(enterprise).getByText(/most popular/i)).toBeInTheDocument();
+    expect(within(enterprise).getByText(/for ci\/cd at scale/i)).toBeInTheDocument();
   });
 
-  it('PAYG card primary CTA links to /sign-up?plan=payg', () => {
+  it('Credits card primary CTA links to /sign-up?plan=payg', () => {
     render(<PricingCards />);
     const payg = screen.getByTestId('pricing-card-payg');
-    const cta = within(payg).getByRole('link', { name: /buy a scan/i });
+    const cta = within(payg).getByRole('link', { name: /buy credits/i });
     expect(cta).toHaveAttribute('href', '/sign-up?plan=payg');
   });
 
-  it('Enterprise card CTA links to mailto enterprise sales', () => {
+  it('Enterprise card CTA is "Email sales" linking to mailto:sales@metricguard.io', () => {
     render(<PricingCards />);
     const ent = screen.getByTestId('pricing-card-enterprise');
-    const cta = within(ent).getByRole('link', { name: /talk to sales/i });
+    const cta = within(ent).getByRole('link', { name: /email sales/i });
     expect(cta.getAttribute('href')).toMatch(/^mailto:sales@metricguard\.io/);
   });
 
