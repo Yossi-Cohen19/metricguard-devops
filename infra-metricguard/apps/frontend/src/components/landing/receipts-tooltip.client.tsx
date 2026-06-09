@@ -26,7 +26,7 @@ export function ReceiptsTooltip({ children, content }: ReceiptsTooltipProps) {
         <TooltipTrigger asChild>
           <span
             tabIndex={0}
-            className="cursor-help underline decoration-dotted decoration-emerald-400/40 underline-offset-4 transition-colors hover:decoration-emerald-400/70 focus:outline-none focus-visible:decoration-emerald-400"
+            className="underline decoration-dotted decoration-emerald-400/40 underline-offset-4 transition-colors hover:decoration-emerald-400/70 focus:outline-none focus-visible:decoration-emerald-400"
           >
             {children}
           </span>
