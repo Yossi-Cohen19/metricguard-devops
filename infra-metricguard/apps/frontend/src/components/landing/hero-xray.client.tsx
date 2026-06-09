@@ -113,6 +113,17 @@ export function HeroXray() {
 
   return (
     <div className="relative" ref={panelRef}>
+      {/* Eyebrow — small terminal-style label above the IDE pane. */}
+      <div
+        data-testid="hero-xray-eyebrow"
+        className="mb-3 flex items-center gap-2 font-mono text-xs uppercase tracking-widest text-slate-400"
+      >
+        <span
+          aria-hidden="true"
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 hero-xray-pulse"
+        />
+        <span>Pick a language. Trace the label before it becomes a bill.</span>
+      </div>
       <div className="overflow-hidden rounded-2xl border border-border bg-[#0a0e14] shadow-2xl">
         <div
           role="tablist"
@@ -142,7 +153,10 @@ export function HeroXray() {
           {sample.filename}
         </div>
 
-        <div className="relative p-5">
+        {/* Fixed-height code-panel area: stops the hero from jumping vertically
+            when tabs with longer code (cs/rs/kt/ex) become active. Long
+            snippets scroll inside <pre> instead of resizing the panel. */}
+        <div className="relative h-[360px] overflow-hidden p-5">
           <div
             data-testid="hero-xray-scanlines"
             aria-hidden="true"
@@ -153,7 +167,7 @@ export function HeroXray() {
             }}
           />
           <pre
-            className="overflow-x-auto font-mono text-[11px] leading-6 md:text-[13px]"
+            className="h-full overflow-x-auto overflow-y-auto font-mono text-[11px] leading-6 md:text-[13px]"
             style={{
               maskImage:
                 'linear-gradient(to right, black 0, black calc(100% - 32px), transparent 100%)',
@@ -167,7 +181,11 @@ export function HeroXray() {
               return (
                 <div
                   key={lineNo}
-                  className={`relative flex ${isHighlight ? 'bg-[var(--mg-danger)]/8' : ''}`}
+                  className={`relative flex ${
+                    isHighlight
+                      ? 'bg-[var(--mg-danger)]/20 ring-1 ring-inset ring-[var(--mg-danger)]/40'
+                      : ''
+                  }`}
                   data-testid={isHighlight ? 'xray-highlight-line' : undefined}
                 >
                   {isHighlight && (
@@ -176,10 +194,18 @@ export function HeroXray() {
                       className={`absolute left-0 top-0 h-full w-[3px] bg-[var(--mg-danger)] ${visible ? 'hero-xray-pulse' : ''}`}
                     />
                   )}
-                  <span className="w-8 shrink-0 select-none pr-2 text-right text-muted-foreground/50">
+                  <span
+                    className={`w-8 shrink-0 select-none pr-2 text-right ${
+                      isHighlight ? 'text-[var(--mg-danger)]/80' : 'text-muted-foreground/50'
+                    }`}
+                  >
                     {lineNo}
                   </span>
-                  <code className={isHighlight ? 'text-[var(--mg-danger)]' : 'text-foreground'}>
+                  <code
+                    className={
+                      isHighlight ? 'flex-1 text-[var(--mg-danger)]' : 'text-foreground'
+                    }
+                  >
                     {line || ' '}
                   </code>
                 </div>

@@ -25,9 +25,21 @@ describe('HeroXrayAnnotation', () => {
 
   it('whyRisky is collapsed by default and reveals on Why click', () => {
     render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
-    expect(screen.queryByText(/X-User-ID is unbounded/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /why/i }));
-    expect(screen.getByText(/X-User-ID is unbounded/)).toBeInTheDocument();
+    // Updated whyRisky for `go` opens with: "X-User-ID is an attacker-controllable, per-user header ..."
+    expect(screen.queryByText(/attacker-controllable/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /why is this risky/i }));
+    expect(screen.getByTestId('xray-why-risky-body')).toBeInTheDocument();
+    expect(screen.getByTestId('xray-why-risky-body').textContent).toMatch(/X-User-ID/);
+  });
+
+  it('remediation is collapsed by default and reveals a +/- diff on click', () => {
+    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
+    expect(screen.queryByTestId('xray-remediation-body')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
+    const body = screen.getByTestId('xray-remediation-body');
+    expect(body).toBeInTheDocument();
+    expect(body.textContent).toMatch(/user_id/);
+    expect(body.textContent).toMatch(/user_tier/);
   });
 
   it('renders a linear SSA pill "[SSA] source → param → sink" (Gap 9)', () => {
