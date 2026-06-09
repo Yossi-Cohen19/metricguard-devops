@@ -33,7 +33,7 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Pro
     >
       <div className="flex items-center justify-between">
         <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-          Rule{' '}
+          Rule:{' '}
           <span className="text-[var(--mg-info)]">{sample.ruleId}</span>
         </span>
         <span className="rounded-sm bg-[var(--mg-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--mg-danger)]">

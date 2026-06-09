@@ -91,6 +91,26 @@ describe('LandingPage hero integration', () => {
     expect(copyBtn.textContent).toMatch(/pip install metricguard/);
   });
 
+  it('the H1 "monitoring bill" tail renders inside a slate→emerald gradient span', () => {
+    render(<LandingPage />);
+    const grad = screen.getByTestId('hero-h1-gradient');
+    expect(grad).toBeInTheDocument();
+    expect(grad.textContent).toBe('monitoring bill');
+    expect(grad.className).toMatch(/bg-gradient-to-r/);
+    expect(grad.className).toMatch(/from-slate-200/);
+    expect(grad.className).toMatch(/via-emerald-200/);
+    expect(grad.className).toMatch(/to-emerald-400/);
+    expect(grad.className).toMatch(/bg-clip-text/);
+    expect(grad.className).toMatch(/text-transparent/);
+    // The H1 as a whole still reads as a single sentence for accessibility.
+    // Testing Library inserts a whitespace at element boundaries when
+    // computing accessible names, so the trailing period can be either
+    // adjacent or space-separated — tolerate both.
+    expect(
+      screen.getByRole('heading', { level: 1, name: /Find the line of code behind your next monitoring bill\s*\./i }),
+    ).toBeInTheDocument();
+  });
+
   it('the legacy hero H1 is removed', () => {
     render(<LandingPage />);
     expect(screen.queryByText(/Stop Metric Cardinality Explosions/i)).not.toBeInTheDocument();

@@ -1,26 +1,27 @@
+import { CheckCircle2, Cpu, ShieldCheck, Target, Terminal } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 
-// Premium "metrics row" — 5 stacked-block items (number above muted label)
-// in a centered flex container with a faint top border to ground the hero.
-// Replaces the prior inline "22 languages · 2,063 rules · …" single line.
+// Premium "metrics row" — 5 stacked-block items with:
+//   - metallic gradient numbers (from-white via-white to-slate-400)
+//   - subtle vertical dividers between items on desktop (divide-x divide-white/10)
+//   - a Lucide icon per label (Languages → Terminal · Rules → ShieldCheck · …)
+//   - a faint radial-gradient backdrop grounding the strip under the hero band.
 //
-// Per Yossi's spec (2026-06-09):
-//   1. Languages          ← S.languages
-//   2. Rules              ← S.rulesCount
-//   3. Engines            ← `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`
-//   4. Precision          ← S.precisionPercent
-//   5. OSS Repos Validated← S.ossRepos  (trap-count moved to SEO metadata
-//                                        only; the visible strip stays
-//                                        focused on five headline metrics)
+// Source-of-truth for all 5 values stays in `lib/marketing/trust-numbers.ts`.
+// The trap-count (20,000+) moved to SEO metadata only — the visible strip
+// keeps the 5 headline metrics.
 //
-// Each block keeps `data-testid="proof-strip-token"` for compatibility with
-// the existing landing-hero-integration assertion that counts 5 tokens.
-const BLOCKS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: S.languages, label: 'Languages' },
-  { value: S.rulesCount, label: 'Rules' },
-  { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`, label: 'Engines' },
-  { value: S.precisionPercent, label: 'Precision' },
-  { value: S.ossRepos, label: 'OSS Repos Validated' },
+// Each block keeps `data-testid="proof-strip-token"` so the
+// landing-hero-integration assertion that counts 5 tokens continues to pass.
+type Block = { value: string; label: string; Icon: LucideIcon };
+
+const BLOCKS: ReadonlyArray<Block> = [
+  { value: S.languages,                                       label: 'Languages', Icon: Terminal },
+  { value: S.rulesCount,                                      label: 'Rules',     Icon: ShieldCheck },
+  { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`,       label: 'Engines',   Icon: Cpu },
+  { value: S.precisionPercent,                                label: 'Precision', Icon: Target },
+  { value: S.ossRepos,                                        label: 'OSS Repos', Icon: CheckCircle2 },
 ];
 
 export function ProofStrip() {
@@ -28,20 +29,27 @@ export function ProofStrip() {
     <div
       role="complementary"
       aria-label="MetricGuard at a glance"
-      className="w-full border-t border-white/5 bg-[var(--mg-bg)] pt-8 pb-8"
+      className="w-full border-t border-white/5 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900/50 to-transparent pb-8 pt-8"
     >
-      <div className="mx-auto flex max-w-6xl flex-wrap items-end justify-center gap-x-8 gap-y-6 px-4 md:gap-x-12 md:px-6">
-        {BLOCKS.map((b) => (
+      <div className="mx-auto flex max-w-6xl flex-col flex-wrap items-center justify-center gap-8 px-4 md:flex-row md:gap-0 md:divide-x md:divide-white/10 md:px-6">
+        {BLOCKS.map(({ value, label, Icon }) => (
           <div
-            key={b.label}
+            key={label}
             data-testid="proof-strip-token"
-            className="flex flex-col items-center gap-1"
+            className="flex flex-col items-center gap-1 md:px-8"
           >
-            <span className="text-lg font-bold tabular-nums text-white md:text-xl">
-              {b.value}
+            <span
+              data-testid="proof-strip-value"
+              className="bg-gradient-to-br from-white via-white to-slate-400 bg-clip-text text-xl font-extrabold tabular-nums text-transparent md:text-2xl"
+            >
+              {value}
             </span>
-            <span className="text-xs uppercase tracking-wider text-slate-400">
-              {b.label}
+            <span
+              data-testid="proof-strip-label"
+              className="mt-1 flex items-center justify-center gap-1.5 text-xs uppercase tracking-widest text-slate-400"
+            >
+              <Icon aria-hidden="true" className="h-3 w-3" />
+              {label}
             </span>
           </div>
         ))}

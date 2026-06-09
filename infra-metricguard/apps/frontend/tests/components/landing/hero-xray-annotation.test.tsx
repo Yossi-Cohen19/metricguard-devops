@@ -35,13 +35,13 @@ describe('HeroXrayAnnotation', () => {
     expect(amount).toHaveClass('tabular-nums');
   });
 
-  it('renders the rule_id prefixed with "Rule"', () => {
+  it('renders the rule_id prefixed with "Rule:"', () => {
     renderAnnotation();
     expect(screen.getByText('MG-GO-SSA-HTTP-001')).toBeInTheDocument();
-    // Sibling label reads "Rule"
+    // Sibling label reads "Rule:" (with the colon — per 2026-06-09 v3 spec)
     expect(
       screen.getByText('MG-GO-SSA-HTTP-001').parentElement?.textContent,
-    ).toMatch(/^Rule\s+MG-/);
+    ).toMatch(/^Rule:\s+MG-/);
   });
 
   it('clicking "Why is this risky?" calls onOpenOverlay("why")', () => {

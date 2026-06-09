@@ -126,8 +126,12 @@ export default function LandingPage() {
               Shift-Left FinOps for Observability
             </Badge>
 
-            <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-              Find the line of code behind your next monitoring bill.
+            <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight text-slate-50 sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
+              Find the line of code behind your next{' '}
+              <span
+                data-testid="hero-h1-gradient"
+                className="bg-gradient-to-r from-slate-200 via-emerald-200 to-emerald-400 bg-clip-text text-transparent"
+              >monitoring bill</span>.
             </h1>
 
             <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">

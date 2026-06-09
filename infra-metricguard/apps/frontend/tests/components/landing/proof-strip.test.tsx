@@ -2,54 +2,78 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ProofStrip } from '@/components/landing/proof-strip';
 
-describe('ProofStrip — 5-block premium metrics row', () => {
+describe('ProofStrip — 5-block premium metrics row with gradient + dividers + icons', () => {
   it('renders exactly 5 distinct metric blocks', () => {
     render(<ProofStrip />);
     expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(5);
   });
 
-  it('each block is a flex-col with prominent value above muted uppercase label', () => {
+  it('each block stacks a metallic-gradient value above a muted icon+label', () => {
     const { container } = render(<ProofStrip />);
     const blocks = container.querySelectorAll<HTMLDivElement>('[data-testid="proof-strip-token"]');
     for (const block of blocks) {
       expect(block.className).toMatch(/flex-col/);
-      const value = block.children[0] as HTMLElement;
-      const label = block.children[1] as HTMLElement;
-      // Value: bold + white + larger text
-      expect(value.className).toMatch(/font-bold/);
-      expect(value.className).toMatch(/text-white/);
-      expect(value.className).toMatch(/text-lg|text-xl/);
-      // Label: muted slate + small uppercase wide-tracked
+      const value = block.querySelector('[data-testid="proof-strip-value"]') as HTMLElement;
+      const label = block.querySelector('[data-testid="proof-strip-label"]') as HTMLElement;
+      // Value: metallic gradient + bold + tabular-nums + larger text
+      expect(value.className).toMatch(/bg-gradient-to-br/);
+      expect(value.className).toMatch(/from-white/);
+      expect(value.className).toMatch(/to-slate-400/);
+      expect(value.className).toMatch(/bg-clip-text/);
+      expect(value.className).toMatch(/text-transparent/);
+      expect(value.className).toMatch(/font-extrabold|font-bold/);
+      expect(value.className).toMatch(/text-xl|text-2xl/);
+      // Label: muted slate + uppercase + widest tracking + flex (for icon)
       expect(label.className).toMatch(/text-slate-400|text-slate-500/);
       expect(label.className).toMatch(/text-xs/);
       expect(label.className).toMatch(/uppercase/);
-      expect(label.className).toMatch(/tracking-wider/);
+      expect(label.className).toMatch(/tracking-widest/);
+      expect(label.className).toMatch(/flex/);
+      // Label contains a Lucide icon (svg with lucide-* class)
+      const svg = label.querySelector('svg');
+      expect(svg, 'each label has a Lucide icon prefix').not.toBeNull();
+      expect((svg as Element).getAttribute('class') ?? '').toMatch(/lucide/);
     }
   });
 
-  it('renders the 5 spec-mandated (value, label) pairs in order', () => {
+  it('renders the 5 spec-mandated (value, label) pairs with correct Lucide icons', () => {
     const { container } = render(<ProofStrip />);
-    const pairs = Array.from(
+    const blocks = Array.from(
       container.querySelectorAll<HTMLDivElement>('[data-testid="proof-strip-token"]'),
-    ).map((b) => ({
-      value: (b.children[0] as HTMLElement).textContent,
-      label: (b.children[1] as HTMLElement).textContent,
-    }));
-    expect(pairs).toEqual([
-      { value: '22',                label: 'Languages' },
-      { value: '2,063',             label: 'Rules' },
-      { value: '22 DFA + 5 SSA',    label: 'Engines' },
-      { value: '93.69%',            label: 'Precision' },
-      { value: '1,500+',            label: 'OSS Repos Validated' },
+    );
+    const observed = blocks.map((b) => {
+      const value = b.querySelector('[data-testid="proof-strip-value"]')?.textContent;
+      const label = b.querySelector('[data-testid="proof-strip-label"]')?.textContent?.trim();
+      const iconClass = b.querySelector('[data-testid="proof-strip-label"] svg')?.getAttribute('class') ?? '';
+      return { value, label, iconClass };
+    });
+    expect(observed).toEqual([
+      { value: '22',             label: 'Languages',  iconClass: expect.stringContaining('lucide-terminal') },
+      { value: '2,063',          label: 'Rules',      iconClass: expect.stringContaining('lucide-shield-check') },
+      { value: '22 DFA + 5 SSA', label: 'Engines',    iconClass: expect.stringContaining('lucide-cpu') },
+      { value: '93.69%',         label: 'Precision',  iconClass: expect.stringContaining('lucide-target') },
+      { value: '1,500+',         label: 'OSS Repos',  iconClass: expect.stringContaining('lucide-circle-check') },
     ]);
   });
 
-  it('has a subtle top border + dark hero-bg grounding above the row', () => {
+  it('row container has a top border + faint radial-gradient backdrop', () => {
     const { container } = render(<ProofStrip />);
     const root = container.querySelector('[role="complementary"]');
     expect(root).not.toBeNull();
     expect(root!.className).toMatch(/border-t/);
     expect(root!.className).toMatch(/border-white\/5|border-white\/10|border-slate/);
+    // Radial gradient grounding (`from-slate-900/50 to-transparent` with a
+    // `bg-[radial-gradient(...)]` wrapper).
+    expect(root!.className).toMatch(/bg-\[radial-gradient/);
+    expect(root!.className).toMatch(/from-slate-900\/50/);
+  });
+
+  it('items separated by vertical dividers on desktop (md:divide-x divide-white/10)', () => {
+    const { container } = render(<ProofStrip />);
+    const grid = container.querySelector('[role="complementary"] > div');
+    expect(grid).not.toBeNull();
+    expect(grid!.className).toMatch(/md:divide-x/);
+    expect(grid!.className).toMatch(/divide-white\/10/);
   });
 
   it('no inline "·" middle-dot separators are rendered (replaced by stacked-block layout)', () => {
@@ -64,6 +88,6 @@ describe('ProofStrip — 5-block premium metrics row', () => {
     expect(html).toContain('93.69%');
     expect(html).toContain('Precision');
     expect(html).toContain('Languages');
-    expect(html).toContain('OSS Repos Validated');
+    expect(html).toContain('OSS Repos');
   });
 });
