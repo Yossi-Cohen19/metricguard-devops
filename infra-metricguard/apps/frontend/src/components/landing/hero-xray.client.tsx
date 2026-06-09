@@ -300,7 +300,7 @@ function XrayExpansionOverlay({
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-      className="absolute inset-3 z-30 flex flex-col rounded-xl border border-border/60 bg-[#0d1117]/97 p-4 shadow-2xl backdrop-blur"
+      className="absolute inset-3 z-30 flex flex-col rounded-xl border border-border bg-[#0a0e14] p-4 shadow-[0_24px_72px_-12px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/5"
     >
       <div className="flex items-center justify-between border-b border-border/40 pb-2.5">
         <h3 className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-foreground">
