@@ -50,7 +50,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     // promoted to row 3 directly after the hero X-Ray card so the platform
     // breadth shows immediately after the live rule demo. The mid-page chain
     // (ROI → LCFL → Pricing) is unchanged.
-    expect(idx("Detection Coverage")).toBeLessThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("From source code to metric sink")).toBeLessThan(idx("Estimated MetricGuard ROI"));
   });
 
   it("does NOT render the deleted inline 14-row pricing volume bundles ladder", () => {
@@ -61,14 +61,14 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
 
   it("renders the demoted 36-pill platform coverage section", () => {
     render(<Page />);
-    expect(screen.getByRole("heading", { name: /detection coverage/i, level: 2 })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /from source code to metric sink/i, level: 2 })).toBeInTheDocument();
   });
 
-  it("renders <FinalCtaBand /> immediately after Detection Coverage as the page closer (Gap 1)", () => {
+  it("renders <FinalCtaBand /> immediately after the Detection Coverage band as the page closer (Gap 1)", () => {
     render(<Page />);
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Stop Paying for Metric Explosions"))
-      .toBeGreaterThan(text.indexOf("Detection Coverage"));
+      .toBeGreaterThan(text.indexOf("From source code to metric sink"));
     expect(screen.getAllByRole("link", { name: /talk to sales/i }).length)
       .toBeGreaterThanOrEqual(1);
   });
@@ -119,7 +119,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
       'OSS Repos',                               // row 2 — ProofStrip premium metrics row label (post-2026-06-09 v3 rewrite; plan's 'precision' collides with JSON-LD <script> textContent so we use this block's label as the row-2 anchor)
-      'Detection Coverage',                      // row 3 — PlatformCoverageBand (promoted from row 9; sits directly below the hero X-Ray card)
+      'From source code to metric sink',         // row 3 — PlatformCoverageBand (Detection Coverage band, renamed 2026-06-09; sits directly below the hero X-Ray card)
       'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page
       'Enterprise-Grade Detection',              // row 6 — Capabilities Grid

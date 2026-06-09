@@ -21,9 +21,9 @@ const LIVE = [
 ];
 
 describe("<PlatformCoverageBand /> (Spec 3 §4.1 row 10 — demoted)", () => {
-  it("renders a Detection Coverage h2 (NOT h1) for SEO heading-order discipline", () => {
+  it("renders the 'From source code to metric sink.' h2 (NOT h1) for SEO heading-order discipline", () => {
     render(<PlatformCoverageBand />);
-    const heading = screen.getByRole("heading", { name: /detection coverage/i });
+    const heading = screen.getByRole("heading", { name: /from source code to metric sink/i });
     expect(heading.tagName).toBe("H2");
   });
 

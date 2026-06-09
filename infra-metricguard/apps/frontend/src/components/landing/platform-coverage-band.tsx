@@ -174,7 +174,7 @@ export const LIVE_INTEGRATED = new Set<string>([
   "OpenTelemetry",
 ]);
 
-import { LANGUAGE_COVERAGE, MAX_RULE_COUNT, TOTAL_RULE_COUNT } from '@/lib/marketing/language-coverage';
+import { LANGUAGE_COVERAGE, MAX_RULE_COUNT } from '@/lib/marketing/language-coverage';
 
 export function PlatformCoverageBand() {
   return (
@@ -182,22 +182,18 @@ export function PlatformCoverageBand() {
       <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-24">
         <div className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            Detection Coverage
+            From source code to metric sink.
           </h2>
-          <p className="mx-auto mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
-            22 languages · {TOTAL_RULE_COUNT.toLocaleString('en-US')} rules · {PLATFORMS.length}+ observability platforms.
-            Density bars below reflect per-language rule coverage; nine Live-API providers
-            (Datadog, Prometheus, AWS CloudWatch, GCP Monitoring, Azure Monitor, Grafana Mimir,
-            Grafana Tempo, SigNoz, and an OpenTelemetry router) also feed runtime cardinality
-            back into the scanner on Enterprise. The remaining surfaces ship as static
-            SDK-call / wire-format detection.
+          <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 md:text-base">
+            22 languages. 2,063 deterministic rules. 45+ observability surfaces.
+            MetricGuard follows unbounded labels through application code, SDKs,
+            agents, collectors, and live telemetry backends.
           </p>
         </div>
 
-        {/* Plan 4 Phase 3 Inc 5 Task 5.10 (GAP 10) — 22-language scoreboard. */}
         <div
           aria-label="Per-language rule coverage scoreboard"
-          className="mx-auto mb-14 grid max-w-4xl gap-x-12 gap-y-2 md:grid-cols-2"
+          className="mx-auto grid max-w-4xl gap-x-12 gap-y-2 md:grid-cols-2"
         >
           {LANGUAGE_COVERAGE.map((l) => (
             <div
@@ -213,57 +209,54 @@ export function PlatformCoverageBand() {
               <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-card/40">
                 <span
                   data-testid="coverage-bar"
-                  className={`absolute inset-y-0 left-0 severity-density-${l.density}`}
+                  data-density={l.density}
+                  className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-slate-600 to-emerald-400"
                   style={{ width: `${(l.ruleCount / MAX_RULE_COUNT) * 100}%` }}
                 />
               </span>
             </div>
           ))}
         </div>
-        <div
-          aria-label={`Detection coverage across ${PLATFORMS.length} observability platforms`}
-          className="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-2"
-        >
-          {PLATFORMS.map((p) => {
-            const isLive = LIVE_INTEGRATED.has(p);
-            const densityClass = densityClassFor(p);
-            return (
-              <span
-                key={p}
-                data-platform-pill
-                data-density-class={densityClass}
-                className={
-                  isLive
-                    ? 'inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
-                    : 'inline-flex items-center rounded-full border border-border/60 bg-card/40 px-3 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:bg-primary/5 hover:text-foreground'
-                }
-              >
+
+        <div className="mx-auto mt-10 max-w-4xl border-t border-white/10 pt-10">
+          <p className="mb-6 text-center text-xs uppercase tracking-widest text-slate-500">
+            Supported Sinks, SDKs &amp; Live APIs
+          </p>
+          <div
+            aria-label={`Detection coverage across ${PLATFORMS.length} observability platforms`}
+            className="flex flex-wrap items-center justify-center gap-2"
+          >
+            {PLATFORMS.map((p) => {
+              const isLive = LIVE_INTEGRATED.has(p);
+              const densityClass = densityClassFor(p);
+              return (
                 <span
-                  aria-hidden="true"
-                  data-density-swatch
-                  className={`mr-1.5 inline-block h-1.5 w-1.5 rounded-full ${densityClass}`}
-                />
-                {p}
-                {isLive && (
-                  <span
-                    data-live-api-badge
-                    className="ml-1.5 rounded bg-emerald-500/25 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300"
-                  >
-                    Live API
-                  </span>
-                )}
-              </span>
-            );
-          })}
+                  key={p}
+                  data-platform-pill
+                  data-density-class={densityClass}
+                  className={
+                    isLive
+                      ? 'inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
+                      : 'inline-flex items-center rounded-full border border-white/5 bg-white/[0.02] px-3 py-1 text-xs font-medium text-slate-500 transition-colors hover:border-white/10 hover:bg-white/[0.04] hover:text-slate-300'
+                  }
+                >
+                  {p}
+                  {isLive && (
+                    <span
+                      data-live-api-badge
+                      className="ml-1.5 rounded bg-emerald-500/25 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-emerald-300"
+                    >
+                      Live API
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+          <p className="mt-8 text-center text-xs text-slate-500">
+            Live API coverage is Enterprise-only. Static detection runs locally in CLI and CI.
+          </p>
         </div>
-        <p className="mx-auto mt-6 max-w-2xl text-center text-xs text-muted-foreground/70">
-          Live API on Enterprise: cardinality + pricing pulled from
-          Datadog · Prometheus · CloudWatch · GCP Monitoring · Azure Monitor (Wave-2),
-          plus Grafana Mimir · Grafana Tempo · SigNoz · OpenTelemetry router
-          dispatching <code className="font-mono text-[10px]">platform=otel</code> findings
-          to any of the four backends above (Wave-2.5). The remaining{" "}
-          {PLATFORMS.length - LIVE_INTEGRATED.size} ship as static SDK-call detection.
-        </p>
       </div>
     </section>
   );
