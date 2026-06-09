@@ -96,7 +96,7 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
           How is this calculated?
         </Link>
         <p className="max-w-xs text-left text-xs leading-relaxed text-muted-foreground/70 md:text-right">
-          Heuristic estimate based on spend and service count. Enterprise can enrich findings with opt-in live vendor data.
+          Estimate based on current spend and service count. Enterprise replaces heuristics with opt-in live vendor telemetry.
         </p>
       </div>
     </div>
