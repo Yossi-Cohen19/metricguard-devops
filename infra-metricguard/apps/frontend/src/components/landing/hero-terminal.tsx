@@ -163,17 +163,33 @@ export function HeroTerminal({ className }: { className?: string }) {
   }, []);
 
   return (
-    <div ref={ref} className={`overflow-hidden rounded-xl border border-border shadow-2xl ${className ?? ""}`}>
-      {/* Terminal header */}
-      <div className="flex items-center gap-2 border-b border-border/50 bg-[#0d1117] px-4 py-2.5">
-        <div className="flex gap-1.5">
-          <div className="h-3 w-3 rounded-full bg-red-500/80" />
-          <div className="h-3 w-3 rounded-full bg-yellow-500/80" />
-          <div className="h-3 w-3 rounded-full bg-green-500/80" />
+    <div
+      ref={ref}
+      className={`relative overflow-hidden rounded-xl border border-white/10 bg-[#0a0e14] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_0_0_1px_rgba(255,255,255,0.02)] ${className ?? ""}`}
+    >
+      {/* Top-edge highlight \u2014 subtle 1px gradient sheen */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/15 to-transparent"
+      />
+
+      {/* Terminal header \u2014 minimal: command + status chips, no traffic lights */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-white/5 bg-[#0d1117] px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-slate-300">
+          <Terminal aria-hidden="true" className="h-3 w-3 shrink-0 text-emerald-400/70" />
+          <span className="select-none text-emerald-400/70">$</span>
+          <code className="truncate">metricguard scan .</code>
         </div>
-        <div className="ml-3 flex items-center gap-1.5 text-xs text-muted-foreground">
-          <Terminal aria-hidden="true" className="h-3 w-3" />
-          <span>metricguard</span>
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center rounded border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-emerald-300">
+            Enterprise
+          </span>
+          <span className="inline-flex items-center rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+            22 langs
+          </span>
+          <span className="inline-flex items-center rounded border border-white/10 bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-slate-400">
+            2,063 rules
+          </span>
         </div>
       </div>
 

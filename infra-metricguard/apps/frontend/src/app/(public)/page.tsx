@@ -21,6 +21,7 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
+import { StepCommand } from "@/components/landing/step-command.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -36,20 +37,29 @@ const STEPS = [
   {
     icon: Terminal,
     title: "Install",
+    prompt: "$" as string | null,
     command: "pip install metricguard",
+    copyable: true,
     description: "One command. Zero config. Works with Python 3.11+ on any platform.",
+    outcome: "Ready in 30 seconds.",
   },
   {
     icon: Zap,
     title: "Scan",
+    prompt: "$" as string | null,
     command: "metricguard scan .",
+    copyable: false,
     description: "Analyzes every file in parallel. Dispatches the right scanner per language automatically.",
+    outcome: "Sub-minute on most monorepos.",
   },
   {
     icon: ShieldCheck,
     title: "Protect",
+    prompt: null as string | null,
     command: "# Add to CI → block bad merges",
+    copyable: false,
     description: "GitHub Action, GitLab CI, or any pipeline. SARIF output for Code Scanning alerts.",
+    outcome: "Hard gate before merge.",
   },
 ];
 
@@ -149,7 +159,7 @@ export default function LandingPage() {
             </div>
 
             <p className="mt-4 text-xs text-muted-foreground">
-              No credit card. Credits never expire. SOC 2 attestation artifact included.
+              Runs in your CLI and CI. Credits never expire. SOC 2 evidence included.
             </p>
           </div>
 
@@ -176,9 +186,9 @@ export default function LandingPage() {
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
             <div className="mb-12 text-center">
-              <h2 className="text-3xl font-bold md:text-4xl">Three Steps to Zero Cardinality Debt</h2>
+              <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">From install to protected merges.</h2>
               <p className="mt-3 text-muted-foreground">
-                From install to production-safe in under five minutes.
+                Run locally, scan in CI, and stop high-cardinality labels before they ship.
               </p>
             </div>
           </ScrollReveal>
@@ -186,9 +196,9 @@ export default function LandingPage() {
           <div className="grid gap-6 md:grid-cols-3">
             {STEPS.map((step, i) => (
               <ScrollReveal key={step.title} delay={i * 0.1}>
-                <Card className="glass h-full">
+                <Card className="glass group relative flex h-full flex-col transition-colors duration-200 hover:border-emerald-400/30 hover:bg-card/80">
                   <CardHeader>
-                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary transition-colors group-hover:bg-emerald-400/15 group-hover:text-emerald-300">
                       <step.icon className="h-5 w-5" />
                     </div>
                     <CardTitle className="text-lg">
@@ -196,11 +206,14 @@ export default function LandingPage() {
                       {step.title}
                     </CardTitle>
                   </CardHeader>
-                  <CardContent>
-                    <code className="block rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-muted-foreground">
-                      {step.command}
-                    </code>
+                  <CardContent className="flex flex-1 flex-col">
+                    <StepCommand
+                      prompt={step.prompt}
+                      command={step.command}
+                      copyable={step.copyable}
+                    />
                     <p className="mt-3 text-sm text-muted-foreground">{step.description}</p>
+                    <p className="mt-auto pt-3 text-xs text-emerald-300/70">{step.outcome}</p>
                   </CardContent>
                 </Card>
               </ScrollReveal>
@@ -215,7 +228,7 @@ export default function LandingPage() {
             <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
             <p className="mt-3 text-muted-foreground">The same scanner — invoked from your terminal.</p>
           </div>
-          <HeroTerminal className="shadow-2xl shadow-primary/5" />
+          <HeroTerminal />
         </div>
       </section>
 
