@@ -516,3 +516,28 @@
 @media (prefers-reduced-motion: reduce) {
   .mg-spotlight-card::before { transition: none; }
 }
+
+/* 2026-06-09 (v2) — Aurora-mesh drift keyframes for the public layout's
+   three blurred chromatic orbs. Each orb travels ~24-30px over 42-55s
+   so the overlap region changes gently without any single orb noticeably
+   moving. Gated to no-op under prefers-reduced-motion. */
+@keyframes mg-aurora-drift-1 {
+  0%, 100% { transform: translate(-50%, 0); }
+  50%      { transform: translate(calc(-50% + 24px), 18px); }
+}
+@keyframes mg-aurora-drift-2 {
+  0%, 100% { transform: translate(0, 0); }
+  50%      { transform: translate(-30px, 24px); }
+}
+@keyframes mg-aurora-drift-3 {
+  0%, 100% { transform: translate(0, 0); }
+  50%      { transform: translate(28px, -22px); }
+}
+.mg-aurora-drift-1 { animation: mg-aurora-drift-1 42s ease-in-out infinite; }
+.mg-aurora-drift-2 { animation: mg-aurora-drift-2 55s ease-in-out infinite; }
+.mg-aurora-drift-3 { animation: mg-aurora-drift-3 48s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .mg-aurora-drift-1,
+  .mg-aurora-drift-2,
+  .mg-aurora-drift-3 { animation: none; }
+}
