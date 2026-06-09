@@ -44,9 +44,14 @@ export function ScrollReveal({
   return (
     <motion.div
       ref={ref}
-      initial={{ opacity: 0, y: 24 }}
-      animate={isInView ? { opacity: 1, y: 0 } : {}}
-      transition={{ duration: 0.5, delay, ease: [0.25, 0.4, 0.25, 1] }}
+      // 2026-06-09 — added a small filter blur(8px) → blur(0) alongside
+      // the existing opacity+y reveal so sections feel like they "come
+      // into focus" instead of sliding up. Duration nudged 0.5 → 0.7s
+      // so the curve reads as restrained, not snappy. y reduced 24 → 16
+      // to avoid a layout-shift "jump" on the first reveal.
+      initial={{ opacity: 0, y: 16, filter: 'blur(8px)' }}
+      animate={isInView ? { opacity: 1, y: 0, filter: 'blur(0px)' } : {}}
+      transition={{ duration: 0.7, delay, ease: [0.25, 0.4, 0.25, 1] }}
       className={className}
     >
       {children}

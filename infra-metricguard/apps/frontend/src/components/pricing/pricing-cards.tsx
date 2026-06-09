@@ -5,6 +5,7 @@ import {
   CREDIT_BASE_PRICE,
   ENTERPRISE_MONTHLY_USD,
 } from '@/lib/pricing';
+import { SpotlightCard } from '@/components/landing/spotlight-card.client';
 
 interface CardBullet { text: string; }
 
@@ -41,10 +42,11 @@ export function PricingCards() {
   return (
     <div className="grid gap-6 md:grid-cols-2 md:gap-8">
       {/* Credits (Pay-as-you-Go) */}
+      <SpotlightCard className="rounded-2xl">
       <article
         data-testid="pricing-card-payg"
         className={cn(
-          'flex flex-col rounded-2xl border border-border bg-card p-8',
+          'flex h-full flex-col rounded-2xl border border-border bg-card p-8',
           'transition-colors hover:border-foreground/20',
         )}
       >
@@ -80,12 +82,14 @@ export function PricingCards() {
           Buy credits
         </Link>
       </article>
+      </SpotlightCard>
 
       {/* Enterprise — value-first headline, $999 demoted to supporting text */}
+      <SpotlightCard className="rounded-2xl">
       <article
         data-testid="pricing-card-enterprise"
         className={cn(
-          'flex flex-col rounded-2xl border bg-card p-8 relative',
+          'flex h-full flex-col rounded-2xl border bg-card p-8 relative',
           'border-emerald-400/40 glow-md',
         )}
       >
@@ -137,6 +141,7 @@ export function PricingCards() {
           Buy Enterprise
         </Link>
       </article>
+      </SpotlightCard>
     </div>
   );
 }

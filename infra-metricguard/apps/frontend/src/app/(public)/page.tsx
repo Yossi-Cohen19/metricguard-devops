@@ -22,6 +22,8 @@ import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
+import { SpotlightCard } from "@/components/landing/spotlight-card.client";
+import { ReceiptsTooltip } from "@/components/landing/receipts-tooltip.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -125,7 +127,12 @@ export default function LandingPage() {
     <>
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
-      <section className="relative overflow-hidden bg-[var(--mg-bg)]">
+      {/* 2026-06-09 — section-level bg-[var(--mg-bg)] removed; the public
+          layout now owns the dark base + radial gradients so the page
+          reads as one continuous surface. The asymmetric 2-col hero
+          structure (5/12 text · 7/12 X-Ray) is the canonical hero per
+          the design contract in prompts/dashboard_landing_handover_*.md. */}
+      <section className="relative overflow-hidden">
         {/* Asymmetrical 2-column hero: 5/12 left (text + CTAs) + 7/12 right
             (HeroXray code/IDE window). Mobile collapses to a single column
             with the X-Ray below the text. */}
@@ -145,7 +152,11 @@ export default function LandingPage() {
             </h1>
 
             <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
-              MetricGuard traces unbounded metric labels from source to sink across 22 languages and 43+ observability platforms. A deterministic, 5-layer static analysis and impact gate for your local CLI and CI. No LLMs in the analysis path. No source code leaves your environment.
+              MetricGuard traces unbounded metric labels from source to sink across 22 languages and{' '}
+              <ReceiptsTooltip content="Static SDK, wire-format, collector, and opt-in live API coverage.">
+                43+ observability platforms
+              </ReceiptsTooltip>
+              . A deterministic, 5-layer static analysis and impact gate for your local CLI and CI. No LLMs in the analysis path. No source code leaves your environment.
             </p>
 
             <div className="mt-7 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
@@ -249,19 +260,21 @@ export default function LandingPage() {
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((feature, i) => (
               <ScrollReveal key={feature.title} delay={i * 0.06}>
-                <Card className="glass group h-full transition-colors duration-200 hover:border-emerald-400/30 hover:bg-card/80">
-                  <CardHeader>
-                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-400/15 bg-emerald-400/10 text-emerald-300 transition-colors group-hover:border-emerald-400/30 group-hover:bg-emerald-400/15">
-                      <feature.icon className="h-5 w-5" />
-                    </div>
-                    <CardTitle className="text-base">{feature.title}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <CardDescription className="text-sm leading-relaxed">
-                      {feature.description}
-                    </CardDescription>
-                  </CardContent>
-                </Card>
+                <SpotlightCard className="h-full rounded-xl">
+                  <Card className="glass group h-full transition-colors duration-200 hover:border-emerald-400/30 hover:bg-card/80">
+                    <CardHeader>
+                      <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-400/15 bg-emerald-400/10 text-emerald-300 transition-colors group-hover:border-emerald-400/30 group-hover:bg-emerald-400/15">
+                        <feature.icon className="h-5 w-5" />
+                      </div>
+                      <CardTitle className="text-base">{feature.title}</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                      <CardDescription className="text-sm leading-relaxed">
+                        {feature.description}
+                      </CardDescription>
+                    </CardContent>
+                  </Card>
+                </SpotlightCard>
               </ScrollReveal>
             ))}
           </div>

@@ -458,3 +458,61 @@
     }
   }
 }
+
+/* 2026-06-09 — Landing-page final polish pass utilities.
+   Three primitives shared by the public marketing surface:
+     .mg-noise-grain         — film-grain overlay (reduces dark-mode banding)
+     .mg-spotlight-card      — mouse-tracked emerald border glow on cards
+     [data-mg-reveal]        — JS-free reveal hooks (motion handled in React)
+   Keep these tightly scoped; do NOT add layout shifts. */
+
+/* Film-grain overlay — placed as a sibling at z-50 with pointer-events:none.
+   2.5% opacity + mix-blend overlay turns the noise into a near-invisible
+   texture that hides dark-mode 8-bit banding without becoming a visible
+   surface. The SVG fractal-noise tile is inline (no extra HTTP round-trip)
+   and the 160x160 tile size keeps the GPU layer small. */
+.mg-noise-grain {
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0'/></filter><rect width='160' height='160' filter='url(%23n)'/></svg>");
+  opacity: 0.025;
+  mix-blend-mode: overlay;
+}
+
+/* Mouse-tracked emerald border glow used on repeated interactive cards
+   (capabilities, pricing-preview, build-vs-buy). The radial gradient is
+   positioned at --mg-spot-x / --mg-spot-y, which the SpotlightCard client
+   wrapper writes directly via style.setProperty on mousemove — no React
+   re-render. mask trick paints only the ring, not the inside fill.
+   Disabled on touch / coarse-pointer devices. */
+.mg-spotlight-card {
+  position: relative;
+}
+.mg-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    280px circle at var(--mg-spot-x, 50%) var(--mg-spot-y, 50%),
+    rgba(16, 185, 129, 0.22),
+    transparent 45%
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  pointer-events: none;
+}
+.mg-spotlight-card:hover::before,
+.mg-spotlight-card:focus-within::before {
+  opacity: 1;
+}
+@media (hover: none) {
+  .mg-spotlight-card::before { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mg-spotlight-card::before { transition: none; }
+}

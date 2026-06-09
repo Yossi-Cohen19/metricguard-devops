@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
+import { SpotlightCard } from "@/components/landing/spotlight-card.client";
 
 // 2026-06-09 — full restyle. Two paid paths (Credits, Enterprise) — no
 // "Open Source CLI" tier, no "MOST POPULAR" SaaS badge, no blue-primary
@@ -40,9 +41,10 @@ export function PricingPreview() {
 
         <div className="grid gap-6 md:grid-cols-2">
           {/* Credits (Pay-as-you-Go) */}
+          <SpotlightCard className="rounded-2xl">
           <article
             data-testid="landing-pricing-card-credits"
-            className="group relative flex flex-col rounded-2xl border border-white/10 bg-card/40 p-8 transition-colors hover:border-emerald-400/30 hover:bg-card/60"
+            className="group relative flex h-full flex-col rounded-2xl border border-white/10 bg-card/40 p-8 transition-colors hover:border-emerald-400/30 hover:bg-card/60"
           >
             <header className="mb-6">
               <p className="text-xs font-medium uppercase tracking-wider text-emerald-300/80">Credits</p>
@@ -69,11 +71,13 @@ export function PricingPreview() {
               Buy credits
             </Link>
           </article>
+          </SpotlightCard>
 
           {/* Enterprise — value-first, price as supporting text */}
+          <SpotlightCard className="rounded-2xl">
           <article
             data-testid="landing-pricing-card-enterprise"
-            className="group relative flex flex-col rounded-2xl border border-emerald-400/30 bg-card/50 p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors hover:border-emerald-400/50"
+            className="group relative flex h-full flex-col rounded-2xl border border-emerald-400/30 bg-card/50 p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors hover:border-emerald-400/50"
           >
             <div
               aria-hidden="true"
@@ -105,6 +109,7 @@ export function PricingPreview() {
               Buy Enterprise
             </Link>
           </article>
+          </SpotlightCard>
         </div>
 
         <div className="mt-10 flex justify-center">
