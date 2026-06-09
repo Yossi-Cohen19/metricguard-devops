@@ -1,159 +1,189 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { Slider } from '@/components/ui/slider';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { computeMonthlyCost, type RoiInputs } from '@/lib/pricing/roi';
-import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
-import { cn } from '@/lib/utils';
-import { DURATION, EASE } from '@/lib/motion';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
-import { formatCurrency } from '@/lib/format/currency';
+// 2026-06-09 — replaced the break-even calculator (repos × scansPerPR × 22
+// working days × $50 vs $999/mo) with the cardinality-risk variant used on
+// the landing page. The break-even calc surfaced an engineers slider that
+// the math never consumed, which leaked the same honesty failure as the
+// landing teamSize slider. It also primed "$999" as the centerpiece, which
+// pulled focus away from what Enterprise actually delivers (live telemetry,
+// compliance evidence, private deployment).
+//
+// The replacement reuses the shared estimateMonthlySavings heuristic so the
+// two surfaces stay in lock-step.
 
-const USD = (n: number) => formatCurrency(n);
+import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import * as SliderPrimitive from '@radix-ui/react-slider';
+import {
+  ROI_SNAPSHOT_DEFAULTS,
+  ROI_SNAPSHOT_LIMITS,
+  type RoiSnapshotInput,
+  estimateMonthlySavings,
+} from '@/lib/marketing/roi';
+import { emitMarketingEvent } from '@/lib/marketing/analytics';
+
+const DEBOUNCE_MS = 120;
+
+const FORMATTER = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+
+const INT_FMT = new Intl.NumberFormat('en-US');
+
+type FieldName = keyof RoiSnapshotInput;
 
 export interface RoiCalculatorProps {
-  initial?: Partial<RoiInputs>;
+  defaults?: RoiSnapshotInput;
 }
 
-export function RoiCalculator({ initial }: RoiCalculatorProps = {}) {
-  const [repos, setRepos] = useState(initial?.repos ?? 15);
-  const [scansPerPR, setScansPerPR] = useState(initial?.scansPerPR ?? 3);
-  const [engineers, setEngineers] = useState(initial?.engineers ?? 20);
-  const reduced = useReducedMotion();
+export function RoiCalculator({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiCalculatorProps = {}) {
+  const [values, setValues] = useState<RoiSnapshotInput>(defaults);
+  const lastTrackedField = useRef<FieldName | null>(null);
+  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Sync initial prop changes into state (supports rerender-driven test scenarios).
-  const mountedRef = useRef(false);
+  const savings = useMemo(() => estimateMonthlySavings(values), [values]);
+
   useEffect(() => {
-    if (!mountedRef.current) {
-      mountedRef.current = true;
-      return;
-    }
-    if (initial?.repos !== undefined) setRepos(initial.repos);
-    if (initial?.scansPerPR !== undefined) setScansPerPR(initial.scansPerPR);
-    if (initial?.engineers !== undefined) setEngineers(initial.engineers);
-  }, [initial?.repos, initial?.scansPerPR, initial?.engineers]);
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (!lastTrackedField.current) return;
+    const field = lastTrackedField.current;
+    debounceRef.current = setTimeout(() => {
+      emitMarketingEvent('roi_snapshot_input_change', {
+        input: field,
+        value: values[field],
+        surface: 'pricing',
+      });
+      lastTrackedField.current = null;
+    }, DEBOUNCE_MS);
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
+  }, [values]);
 
-  const result = useMemo(() => computeMonthlyCost({
-    repos: Math.max(1, repos),
-    scansPerPR: Math.max(1, scansPerPR),
-    engineers: Math.max(1, engineers),
-  }), [repos, scansPerPR, engineers]);
-
-  // Derive crossed using raw (unclamped) values so that state=0 → payg=0 → not crossed.
-  const WORKING_DAYS = 22;
-  const rawPayg = repos * scansPerPR * WORKING_DAYS * CREDIT_BASE_PRICE;
-  const crossed = rawPayg > ENTERPRISE_MONTHLY_USD;
-
-  // Fire analytics event exactly once per component instance when transitioning into crossed.
-  const prevCrossedRef = useRef(crossed);
-  const firedRef = useRef(false);
-  useEffect(() => {
-    const wasNotCrossed = !prevCrossedRef.current;
-    prevCrossedRef.current = crossed;
-    if (crossed && wasNotCrossed && !firedRef.current) {
-      firedRef.current = true;
-      emitMarketingEvent('pricing_roi_breakeven_reached', {});
-    }
-  }, [crossed]);
-
-  // Plan 4 Phase 3 Inc 5 Task 5.11 (GAP 11) — apply the canonical hero glow
-  // (.hero-cost-amount--display + .hero-dollar-glow-fire) on the Enterprise
-  // break-even dollar so pricing gets its own "one cinematic moment"
-  // matching the landing hero treatment. Reduced motion gates the glow off.
-  // `useReducedMotion` (already imported above) reads the same media query,
-  // works in jsdom without matchMedia polyfill, and stays in sync with the
-  // existing motion-budget hook used by the AnimatePresence transitions.
-  const heroGlow = crossed && !reduced;
-
-  const onSliderChange = (key: 'repos' | 'scansPerPR' | 'engineers', value: number) => {
-    if (key === 'repos') setRepos(value);
-    if (key === 'scansPerPR') setScansPerPR(value);
-    if (key === 'engineers') setEngineers(value);
-    emitMarketingEvent('roi_snapshot_input_change', { input: key, value, surface: 'pricing' });
-  };
+  function update(field: FieldName, next: number) {
+    if (!Number.isFinite(next)) return;
+    lastTrackedField.current = field;
+    setValues((prev) => ({ ...prev, [field]: next }));
+  }
 
   return (
-    <section id="roi-calculator" aria-labelledby="roi-calc-heading" className="mx-auto w-full max-w-6xl px-4 py-20">
-      <h2 id="roi-calc-heading" className="text-balance text-3xl font-bold tracking-tight md:text-4xl">
-        Drag your numbers. Watch break-even arrive.
-      </h2>
-      <p className="mt-3 max-w-2xl text-muted-foreground">
-        Anchored against Datadog&apos;s published $0.05/custom metric/mo.
-        {' '}<a href="/docs#precision" className="underline-offset-4 hover:underline">Methodology</a>.
-      </p>
-      <div className="mt-10 grid gap-8 lg:grid-cols-[1fr_1fr]">
-        <div className="space-y-8">
-          {([
-            { key: 'repos', label: 'Repos', min: 1, max: 500, value: repos },
-            { key: 'scansPerPR', label: 'Scans per PR', min: 1, max: 20, value: scansPerPR },
-            { key: 'engineers', label: 'Engineers', min: 1, max: 200, value: engineers },
-          ] as const).map((s) => (
-            <div key={s.key}>
-              <div className="mb-2 flex items-baseline justify-between">
-                <label htmlFor={`roi-${s.key}`} className="text-sm font-medium">{s.label}</label>
-                <span className="font-mono tabular-nums text-lg">{s.value}</span>
-              </div>
-              <Slider
-                id={`roi-${s.key}`}
-                aria-label={s.label}
-                min={s.min}
-                max={s.max}
-                step={1}
-                value={[s.value]}
-                onValueChange={([v]) => onSliderChange(s.key, v)}
-              />
-            </div>
-          ))}
+    <section
+      id="roi-calculator"
+      aria-labelledby="roi-calc-heading"
+      className="mx-auto w-full max-w-6xl px-4 py-20"
+    >
+      <div className="mb-8 max-w-3xl">
+        <h2
+          id="roi-calc-heading"
+          className="text-balance text-3xl font-semibold tracking-tight md:text-4xl"
+        >
+          Estimate your monthly cardinality risk.
+        </h2>
+        <p className="mt-3 text-sm text-muted-foreground md:text-base">
+          Adjust spend and service count to model preventable observability
+          waste. No sign-up required.
+        </p>
+      </div>
+
+      <div className="grid gap-8 rounded-2xl border border-white/10 bg-card/40 p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] md:grid-cols-2 md:items-center md:gap-10 md:p-8">
+        <div className="flex flex-col gap-6">
+          <SliderRow
+            label="Monthly observability spend"
+            value={values.currentSpendUSD}
+            format={FORMATTER}
+            limits={ROI_SNAPSHOT_LIMITS.currentSpendUSD}
+            onChange={(v) => update('currentSpendUSD', v)}
+          />
+          <SliderRow
+            label="# services"
+            value={values.services}
+            format={INT_FMT}
+            limits={ROI_SNAPSHOT_LIMITS.services}
+            onChange={(v) => update('services', v)}
+          />
         </div>
-        <div className="grid gap-4">
-          <Card>
-            <CardHeader><CardTitle>PAYG monthly</CardTitle></CardHeader>
-            <CardContent className="font-mono tabular-nums text-4xl">{USD(result.payg)}</CardContent>
-          </Card>
-          <motion.div
-            data-testid="roi-enterprise-card"
-            layout
-            transition={{ duration: reduced ? 0.00001 : DURATION.slow, ease: EASE.outQuart }}
-            className={cn('rounded-xl border bg-card transition-shadow', crossed && 'roi-breakeven-glow')}
+        <div className="flex flex-col items-start gap-3 md:items-end">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+            Estimated MetricGuard ROI / month
+          </span>
+          <span
+            data-testid="roi-savings-output"
+            className="bg-gradient-to-r from-slate-200 via-emerald-200 to-emerald-400 bg-clip-text text-5xl font-extrabold tabular-nums text-transparent md:text-6xl"
+            aria-live="polite"
           >
-            <Card className="border-0 bg-transparent shadow-none">
-              <CardHeader><CardTitle>Enterprise monthly</CardTitle></CardHeader>
-              <CardContent>
-                <div
-                  data-testid="roi-break-even"
-                  className={cn(
-                    'font-mono tabular-nums hero-cost-amount--display',
-                    heroGlow && 'hero-dollar-glow-fire',
-                  )}
-                >
-                  {USD(result.enterprise)}
-                </div>
-                <AnimatePresence>
-                  {crossed && (
-                    <motion.a
-                      key="switch-cta"
-                      href="#pricing-cards-heading"
-                      initial={{ opacity: 0, y: 4 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: reduced ? 0.00001 : DURATION.base, ease: EASE.outQuart }}
-                      className="mt-3 inline-block text-sm font-medium text-primary underline-offset-4 hover:underline"
-                    >
-                      Switch to Enterprise →
-                    </motion.a>
-                  )}
-                </AnimatePresence>
-              </CardContent>
-            </Card>
-          </motion.div>
-          <p className="text-sm text-muted-foreground">
-            Pays for itself after <strong>{result.vsIncident.paybackScans}</strong> scans vs a single {USD(47_000)} incident.
-            <span className="ml-1 text-xs">(Base ${CREDIT_BASE_PRICE}/scan, Enterprise ${ENTERPRISE_MONTHLY_USD}/mo.)</span>
+            {FORMATTER.format(savings)}
+          </span>
+          <Link
+            href="/docs#roi-methodology"
+            className="text-xs text-muted-foreground underline-offset-4 hover:underline"
+          >
+            How is this calculated?
+          </Link>
+          <p className="max-w-xs text-left text-xs leading-relaxed text-muted-foreground/70 md:text-right">
+            Heuristic estimate based on current spend and service count.
+            Enterprise can enrich findings with opt-in live vendor telemetry.
           </p>
         </div>
       </div>
     </section>
+  );
+}
+
+function SliderRow({
+  label,
+  value,
+  format,
+  limits,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  format: Intl.NumberFormat;
+  limits: { min: number; max: number; step: number };
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-sm font-medium text-foreground">{label}</span>
+        <span className="font-mono text-xs tabular-nums text-muted-foreground">
+          {label}: {format.format(value)}
+        </span>
+      </div>
+      <EmeraldSlider
+        aria-label={label}
+        value={[value]}
+        min={limits.min}
+        max={limits.max}
+        step={limits.step}
+        onValueChange={(v) => onChange(v[0] ?? value)}
+      />
+    </div>
+  );
+}
+
+// Local emerald-themed slider built on Radix primitives so the shared
+// <Slider> in @/components/ui/slider stays untouched and other surfaces
+// keep their existing affordance.
+function EmeraldSlider({
+  'aria-label': ariaLabel,
+  ...props
+}: React.ComponentPropsWithoutRef<typeof SliderPrimitive.Root>) {
+  return (
+    <SliderPrimitive.Root
+      {...props}
+      aria-label={ariaLabel}
+      className="relative flex w-full touch-none select-none items-center"
+    >
+      <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-white/[0.06] shadow-[inset_0_1px_0_rgba(0,0,0,0.3)]">
+        <SliderPrimitive.Range className="absolute h-full bg-gradient-to-r from-emerald-400 to-cyan-400" />
+      </SliderPrimitive.Track>
+      <SliderPrimitive.Thumb
+        aria-label={ariaLabel}
+        className="block h-4 w-4 rounded-full border border-emerald-200/40 bg-emerald-300 shadow-[0_0_0_3px_rgba(16,185,129,0.12),0_1px_2px_rgba(0,0,0,0.4)] ring-offset-background transition-all hover:bg-emerald-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/50 focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50"
+      />
+    </SliderPrimitive.Root>
   );
 }

@@ -67,9 +67,11 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
   it("renders <FinalCtaBand /> immediately after the Detection Coverage band as the page closer (Gap 1)", () => {
     render(<Page />);
     const text = document.body.textContent ?? "";
-    expect(text.indexOf("Stop Paying for Metric Explosions"))
+    expect(text.indexOf("Run the scan before the bill exists."))
       .toBeGreaterThan(text.indexOf("From source code to metric sink"));
-    expect(screen.getAllByRole("link", { name: /talk to sales/i }).length)
+    // 2026-06-09 — "Talk to Sales" CTA copy retired; FinalCtaBand now uses
+    // "Email sales" as the secondary CTA per the email-only contact model.
+    expect(screen.getAllByRole("link", { name: /email sales/i }).length)
       .toBeGreaterThanOrEqual(1);
   });
 
@@ -130,7 +132,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
       'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
       'Connect live telemetry, only when you opt in.',           // row 8 — LCFL teaser
       'Compare full pricing',                    // row 9 — PricingPreview
-      'Stop Paying for Metric Explosions',       // row 10 — FinalCtaBand
+      'Run the scan before the bill exists.',       // row 10 — FinalCtaBand
     ];
     let last = -1;
     for (const phrase of order) {

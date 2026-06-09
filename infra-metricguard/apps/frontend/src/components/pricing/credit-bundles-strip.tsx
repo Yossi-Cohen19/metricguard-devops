@@ -16,7 +16,7 @@ export function CreditBundlesStrip() {
           id="credit-bundles-heading"
           className="mt-2 text-3xl font-bold tracking-tight md:text-4xl"
         >
-          Buy in bulk. Scale per-scan down to $32.
+          Buy in bulk. Scale per-scan down to $30.
         </h2>
       </div>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">

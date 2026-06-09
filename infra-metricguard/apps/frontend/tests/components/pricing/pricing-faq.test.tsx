@@ -21,7 +21,10 @@ describe('<PricingFaq>', () => {
     expect(PRICING_FAQ).toHaveLength(8);
     expect(screen.getByText(/what counts as a scan/i)).toBeInTheDocument();
     expect(screen.getByText(/do credits expire/i)).toBeInTheDocument();
-    expect(screen.getByText(/volume pricing above 50/i)).toBeInTheDocument();
+    // 2026-06-09 — volume question text rewritten ("Is there volume
+    // pricing above 50 credits?" → "What about volume above 50 credits
+    // or private deployment?") as part of the pricing FAQ realignment.
+    expect(screen.getByText(/volume above 50 credits or private deployment/i)).toBeInTheDocument();
   });
 
   it('emits FAQPage JSON-LD with exactly the 8 questions and acceptedAnswers', () => {

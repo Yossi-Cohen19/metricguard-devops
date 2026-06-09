@@ -40,7 +40,7 @@ type Config struct {
 	StripeCreditPrice5  string // 5  credits = $200
 	StripeCreditPrice10 string // 10 credits = $400
 	StripeCreditPrice25 string // 25 credits = $800
-	StripeCreditPrice50 string // 50 credits = $1600
+	StripeCreditPrice50 string // 50 credits = $1500 (re-priced 2026-06-09 from $1600; the env STRIPE_CREDIT_PRICE_50 must be re-pointed to a Stripe price object of $1,500.00 USD before the frontend reaches prod, otherwise checkout will charge the old $1,600 while the marketing surface displays $1,500)
 
 	// rank=40: configured cents per bundle, cross-checked against Stripe's
 	// AmountTotal in handleCreditPurchase. A mismatch logs ERROR + flags the

@@ -1,45 +1,52 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { RoiCalculator } from '../roi-calculator.client';
-import { ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 
-describe('RoiCalculator — default pose (Spec §5.3 cinematic moment)', () => {
-  it('first paint does not show all-zero slider labels', () => {
+// 2026-06-09 — the break-even calculator (repos × scans-per-PR × 22 working
+// days × $50 vs $999/mo, with an unused engineers slider) was replaced with
+// the cardinality-risk variant the landing page uses. Spec §5.3's
+// "cinematic break-even moment" is retired alongside it; the new surface
+// is two honest sliders + an emerald-gradient ROI output + a heuristic
+// caption. These tests pin the new surface.
+describe('RoiCalculator — cardinality-risk variant (2026-06-09 rewrite)', () => {
+  it('renders the "Estimate your monthly cardinality risk." H2', () => {
     render(<RoiCalculator />);
-    const labels = screen.getAllByText(/^\d+$/, { selector: 'span.font-mono' });
-    expect(labels.length).toBeGreaterThanOrEqual(3);
-    labels.slice(0, 3).forEach((el) => {
-      expect(Number(el.textContent)).toBeGreaterThan(0);
-    });
+    expect(
+      screen.getByRole('heading', { name: /estimate your monthly cardinality risk/i, level: 2 }),
+    ).toBeInTheDocument();
   });
 
-  it('first-paint PAYG cost lands close to ENTERPRISE_MONTHLY_USD (within one drag of break-even)', () => {
+  it('renders exactly two sliders (spend + services) — no engineers / repos / scans-per-PR', () => {
     render(<RoiCalculator />);
-    // PAYG card uses 4xl font with tabular-nums; pluck the first $ number after "PAYG monthly"
-    const heading = screen.getByText('PAYG monthly');
-    const card = heading.closest('div')?.parentElement; // card body sibling
-    const moneyText = card?.querySelector('.font-mono')?.textContent ?? '';
-    const dollars = Number(moneyText.replace(/[^0-9]/g, ''));
-    // default pose math: repos=15 * scansPerPR=3 * 22 days * $50 = $49,500 — far above $999.
-    // The spec wants "just below break-even". Codex chose repos=1, scansPerPR=1, eng=20 ($1,100).
-    // Allow either pose: assert PAYG is within 30% of $999 OR strictly above it.
-    expect(dollars).toBeGreaterThanOrEqual(Math.round(ENTERPRISE_MONTHLY_USD * 0.7));
+    const sliders = screen.getAllByRole('slider');
+    expect(sliders).toHaveLength(2);
+    // Negative pin: the old break-even surface labelled the sliders
+    // Repos / Scans per PR / Engineers; the new surface must not.
+    expect(screen.queryByText(/^Repos$/)).toBeNull();
+    expect(screen.queryByText(/^Scans per PR$/)).toBeNull();
+    expect(screen.queryByText(/^Engineers$/)).toBeNull();
   });
 
-  it('Enterprise card is in DOM on first paint regardless of crossed', () => {
+  it('first paint exposes a non-zero ROI dollar output in roi-savings-output', () => {
     render(<RoiCalculator />);
-    expect(screen.getByTestId('roi-enterprise-card')).toBeInTheDocument();
+    const out = screen.getByTestId('roi-savings-output');
+    expect(out.textContent).toMatch(/^\$[0-9,]+$/);
+    const dollars = Number((out.textContent ?? '').replace(/[^0-9]/g, ''));
+    expect(dollars).toBeGreaterThan(0);
   });
 
-  it('cinematic moment: rationed break-even glow fires on first paint (GAP 4)', () => {
-    // Spec §5.3: at default pose, PAYG should already cross $999/mo so the
-    // rationed `roi-breakeven-glow` class (defined in app/globals.css) is visible
-    // immediately. With zero-state defaults the unclamped rawPayg=0 so
-    // `crossed=false` and the glow never appears until the visitor drags.
+  it('output dollar uses the hero emerald gradient + tabular-nums', () => {
     render(<RoiCalculator />);
-    const enterpriseCard = screen.getByTestId('roi-enterprise-card');
-    expect(enterpriseCard.className).toContain('roi-breakeven-glow');
-    // The Switch-to-Enterprise CTA is gated on the same `crossed` flag.
-    expect(screen.getByRole('link', { name: /switch to enterprise/i })).toBeInTheDocument();
+    const out = screen.getByTestId('roi-savings-output');
+    expect(out.className).toMatch(/from-slate-200/);
+    expect(out.className).toMatch(/to-emerald-400/);
+    expect(out.className).toMatch(/tabular-nums/);
+  });
+
+  it('caption names the heuristic basis (spend + service count) and the Enterprise live-vendor path', () => {
+    render(<RoiCalculator />);
+    const text = document.body.textContent ?? '';
+    expect(text).toMatch(/Heuristic estimate based on current spend and service count/);
+    expect(text).toMatch(/Enterprise can enrich findings with opt-in live vendor telemetry/);
   });
 });

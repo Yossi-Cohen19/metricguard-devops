@@ -12,8 +12,10 @@ describe('<CreditBundlesStrip />', () => {
     expect(pills).toHaveLength(5);
   });
 
-  it('top tier shows $32.00 per-scan (volume anchor)', () => {
+  it('top tier shows $30.00 per-scan — 2026-06-09 re-price from $32 (50-credit bundle now $1,500, Save 40%)', () => {
     render(<CreditBundlesStrip />);
+    expect(screen.getAllByText('$30.00').length).toBeGreaterThan(0);
+    // 25-credit row keeps the $32.00 mid-tier, so $32.00 still appears on the page.
     expect(screen.getAllByText('$32.00').length).toBeGreaterThan(0);
   });
 

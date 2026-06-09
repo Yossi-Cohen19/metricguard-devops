@@ -29,10 +29,10 @@ export const MARKETING_SEO: Record<MarketingRoute, MarketingSeoEntry> = {
   },
   pricing: {
     title: `Pricing — MetricGuard | $${CREDIT_BASE_PRICE}/scan PAYG or $${ENTERPRISE_MONTHLY_USD}/mo Enterprise`,
-    // $32 volume-bundle floor stays literal — it's computed from CREDIT_BUNDLES
+    // $30 volume-bundle floor stays literal — it's computed from CREDIT_BUNDLES
     // and interpolating it here would require importing the full bundles array.
     description:
-      `Transparent pricing for MetricGuard's cardinality scanner. PAYG from $${CREDIT_BASE_PRICE}/scan with volume bundles down to $32, or Enterprise unlimited $${ENTERPRISE_MONTHLY_USD}/mo.`,
+      `Transparent pricing for MetricGuard's cardinality scanner. PAYG from $${CREDIT_BASE_PRICE}/scan with volume bundles down to $30, or Enterprise unlimited $${ENTERPRISE_MONTHLY_USD}/mo.`,
     canonical: `${SITE_ORIGIN}/pricing`,
     ogImage: '/api/og?route=pricing',
   },

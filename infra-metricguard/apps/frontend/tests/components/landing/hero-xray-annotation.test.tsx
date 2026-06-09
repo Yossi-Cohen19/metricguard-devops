@@ -70,8 +70,9 @@ describe('HeroXrayAnnotation', () => {
     renderAnnotation(XRAY_SAMPLES.go);
     const basis = screen.getByTestId('xray-cost-basis');
     expect(basis).toBeInTheDocument();
-    expect(basis.textContent).toMatch(/1M MAU/);
-    expect(basis.textContent).toMatch(/\$0\.05\/series\/mo/);
+    expect(basis.textContent).toMatch(/1M monthly users/);
+    expect(basis.textContent).toMatch(/944k unique user_id values/);
+    expect(basis.textContent).toMatch(/Datadog list price/);
   });
 
   it('every shipped sample now carries a costBasis (2026-06-09 — all 22 rules)', () => {

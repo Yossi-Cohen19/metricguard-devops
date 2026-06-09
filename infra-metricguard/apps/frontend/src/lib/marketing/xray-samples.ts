@@ -107,7 +107,7 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     whyRisky:
       'X-User-ID is an attacker-controllable, per-user header with effectively unbounded cardinality; Datadog bills every unique (method, user_id) tag tuple as a distinct custom metric series at $0.05/series/mo, so 1M MAU on a single histogram projects to ~$47k/mo before any rollups apply.',
     costBasis:
-      'Modeled at ~1M MAU / ~944k unique user_id tag values at Datadog $0.05/series/mo.',
+      'Modeled at ~1M monthly users / ~944k unique user_id values at Datadog list price.',
     remediation: {
       codeBefore: '        "user_id:" + userID,',
       codeAfter: '        "user_tier:" + classifyTier(userID), // free|pro|enterprise',

@@ -43,7 +43,7 @@ export default function PricingPage() {
         </p>
         <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
           <span aria-hidden>·</span>
-          $50 catches what $47,000 misses.
+          One $50 scan can flag a $47,000/month label before it ships.
         </p>
         {/* Plan 4 Phase 3 C-3: the canonical BillingToggle lives inside
             PricingCards and is wired to its Monthly/Annual state. The prior
@@ -90,7 +90,9 @@ export default function PricingPage() {
       {/* Section 7 — Build vs Buy */}
       <BuildVsBuy />
 
-      {/* Section 6 — ROI calculator (kept after BvB so the $999 anchor primes break-even) */}
+      {/* Section 6 — cardinality-risk calculator (2026-06-09: replaced the
+          break-even repos × scans-per-PR × engineers surface; the $999
+          anchor no longer drives the section). */}
       <RoiCalculator />
       <PricingFaq items={PRICING_FAQ} />
       <EnterpriseContactCta />

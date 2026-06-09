@@ -1,27 +1,27 @@
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 
+// 2026-06-09 — full restyle. Two paid paths (Credits, Enterprise) — no
+// "Open Source CLI" tier, no "MOST POPULAR" SaaS badge, no blue-primary
+// chrome. Matches the emerald/cyan vocabulary used by the hero / capabilities
+// / ROI / LCFL sections so the page reads as one design system.
+//
+// Enterprise card leads with the value headline ("Unlimited CI/CD gates")
+// instead of the $999 number — the price stays as supporting text so the
+// card sells the outcome, not the SKU.
+
 const PAYG_HIGHLIGHTS = [
-  "All 22 DFA + 5 SSA engines",
+  "All 22 DFA + 5 SSA engines, run locally",
   "Credits never expire",
   "SARIF + JSON + JUnit outputs",
 ];
 
 const ENTERPRISE_HIGHLIGHTS = [
-  "Unlimited scans · CI/CD gates",
-  "Live cardinality feedback (Datadog / Prometheus / CW / GCP / Azure)",
-  "Slack + Jira routing · CODEOWNERS auto-assign",
-  "30-day offline JWT · SOC 2 evidence artifact",
+  "Unlimited CI/CD gates across every PR",
+  "Live cardinality feedback (Datadog / Prom / CW / GCP / Azure / Mimir / Tempo / SigNoz)",
+  "Compliance evidence bundle + executive report",
+  "On-prem, air-gap, or self-hosted by arrangement",
 ];
 
 export function PricingPreview() {
@@ -30,74 +30,90 @@ export function PricingPreview() {
       <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
         <div className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            $50 catches what $47,000 misses.
+            One $50 scan can flag a $47,000/month label before it ships.
           </h2>
           <p className="mt-3 text-muted-foreground">
-            Two ways to start. Full feature matrix, ROI calculator, and pricing
-            FAQ live on the pricing page.
+            Two paid paths. Full feature matrix, cardinality-risk calculator,
+            and pricing FAQ on the pricing page.
           </p>
         </div>
 
         <div className="grid gap-6 md:grid-cols-2">
-          <Card className="glass h-full">
-            <CardHeader>
-              <CardTitle className="text-lg">Pay-as-you-Go</CardTitle>
-              <div className="mt-2 flex items-end gap-1">
-                <span className="text-4xl font-bold tabular-nums">${CREDIT_BASE_PRICE}</span>
-                <span className="mb-1 text-muted-foreground"> / scan</span>
-              </div>
-              <CardDescription className="mt-2">
-                Run one scan, pay for one scan. Buy more credits to reduce per-scan cost.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ul className="space-y-2 text-sm text-muted-foreground">
-                {PAYG_HIGHLIGHTS.map((h) => (
-                  <li key={h} className="flex items-start gap-2">
-                    <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                    <span>{h}</span>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+          {/* Credits (Pay-as-you-Go) */}
+          <article
+            data-testid="landing-pricing-card-credits"
+            className="group relative flex flex-col rounded-2xl border border-white/10 bg-card/40 p-8 transition-colors hover:border-emerald-400/30 hover:bg-card/60"
+          >
+            <header className="mb-6">
+              <p className="text-xs font-medium uppercase tracking-wider text-emerald-300/80">Credits</p>
+              <h3 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+                On-demand local CLI scans
+              </h3>
+              <p className="mt-3 text-sm text-muted-foreground">
+                <span className="font-mono text-base tabular-nums text-foreground">${CREDIT_BASE_PRICE}</span>
+                <span className="ml-1">/ scan · pay per credit, no subscription</span>
+              </p>
+            </header>
+            <ul className="mb-8 space-y-3 text-sm">
+              {PAYG_HIGHLIGHTS.map((h) => (
+                <li key={h} className="flex items-start gap-2">
+                  <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="text-foreground">{h}</span>
+                </li>
+              ))}
+            </ul>
+            <Link
+              href="/sign-up?plan=payg"
+              className="mt-auto inline-flex items-center justify-center rounded-lg border border-white/15 bg-white/[0.03] px-4 py-2.5 text-sm font-medium text-foreground transition-colors hover:border-emerald-400/40 hover:bg-emerald-400/10 hover:text-emerald-200"
+            >
+              Buy credits
+            </Link>
+          </article>
 
-          <Card className="relative h-full border-primary/50 glow-md">
-            <div className="absolute -top-3 right-6">
-              <Badge className="bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground">
-                MOST POPULAR
-              </Badge>
-            </div>
-            <CardHeader>
-              <CardTitle className="text-lg">Enterprise</CardTitle>
-              <div className="mt-2 flex items-end gap-1">
-                <span className="text-4xl font-bold tabular-nums">${ENTERPRISE_MONTHLY_USD}</span>
-                <span className="mb-1 text-muted-foreground"> / month</span>
-              </div>
-              <CardDescription className="mt-2">
-                Unlimited scans, every CI/CD integration, live cardinality feedback.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ul className="space-y-2 text-sm text-foreground">
-                {ENTERPRISE_HIGHLIGHTS.map((h) => (
-                  <li key={h} className="flex items-start gap-2">
-                    <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                    <span>{h}</span>
-                  </li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
+          {/* Enterprise — value-first, price as supporting text */}
+          <article
+            data-testid="landing-pricing-card-enterprise"
+            className="group relative flex flex-col rounded-2xl border border-emerald-400/30 bg-card/50 p-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-colors hover:border-emerald-400/50"
+          >
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-emerald-400/40 to-transparent"
+            />
+            <header className="mb-6">
+              <p className="text-xs font-medium uppercase tracking-wider text-emerald-300">Enterprise</p>
+              <h3 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+                Unlimited CI/CD gates
+              </h3>
+              <p className="mt-3 text-sm text-muted-foreground">
+                <span className="font-mono text-base tabular-nums text-foreground">${ENTERPRISE_MONTHLY_USD}</span>
+                <span className="ml-1">/ month list price · email sales for on-prem / air-gap</span>
+              </p>
+            </header>
+            <ul className="mb-8 space-y-3 text-sm">
+              {ENTERPRISE_HIGHLIGHTS.map((h) => (
+                <li key={h} className="flex items-start gap-2">
+                  <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+                  <span className="text-foreground">{h}</span>
+                </li>
+              ))}
+            </ul>
+            <Link
+              href="mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise"
+              className="mt-auto inline-flex items-center justify-center rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-400"
+            >
+              Email sales
+            </Link>
+          </article>
         </div>
 
         <div className="mt-10 flex justify-center">
-          <Button size="lg" variant="outline" asChild>
-            <Link href="/pricing">
-              Compare full pricing
-              <ArrowRight aria-hidden="true" className="ml-1 h-4 w-4" />
-            </Link>
-          </Button>
+          <Link
+            href="/pricing"
+            className="inline-flex items-center gap-1 text-sm font-medium text-emerald-300 underline-offset-4 hover:underline"
+          >
+            Compare full pricing
+            <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </Link>
         </div>
       </div>
     </section>

@@ -25,7 +25,7 @@ describe('Pricing page — Spec §5.1 8-section order', () => {
     expect(indexOf('buy in bulk')).toBeGreaterThan(indexOf('what changes when you move from credits to enterprise'));
     expect(indexOf('metricguard at a glance')).toBeGreaterThan(indexOf('buy in bulk'));
     expect(indexOf('why not build this in-house')).toBeGreaterThan(indexOf('metricguard at a glance'));
-    expect(indexOf('drag your numbers')).toBeGreaterThan(indexOf('why not build this in-house'));
-    expect(indexOf('pricing questions')).toBeGreaterThan(indexOf('drag your numbers'));
+    expect(indexOf('estimate your monthly cardinality risk')).toBeGreaterThan(indexOf('why not build this in-house'));
+    expect(indexOf('pricing questions')).toBeGreaterThan(indexOf('estimate your monthly cardinality risk'));
   });
 });
