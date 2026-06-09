@@ -1,50 +1,70 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import { XRAY_SAMPLES, getXraySample } from '@/lib/marketing/xray-samples';
 
+// The annotation card is now controlled by a parent overlay state (the
+// expanded Why / Remediation bodies render in HeroXray's overlay sibling,
+// NOT inline inside the annotation card). These unit tests cover the
+// annotation card surface only — the overlay body itself is covered by
+// hero-xray.test.tsx + landing-hero-integration.test.tsx.
+function renderAnnotation(sample = XRAY_SAMPLES.go, overlay: 'why' | 'fix' | null = null) {
+  const onOpenOverlay = vi.fn();
+  const view = render(
+    <HeroXrayAnnotation
+      sample={sample}
+      activeOverlay={overlay}
+      onOpenOverlay={onOpenOverlay}
+    />,
+  );
+  return { ...view, onOpenOverlay };
+}
+
 describe('HeroXrayAnnotation', () => {
   it('renders the 3 taint hops with role labels', () => {
-    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
+    renderAnnotation();
     expect(screen.getByText(/source/i)).toBeInTheDocument();
     expect(screen.getByText(/param/i)).toBeInTheDocument();
     expect(screen.getByText(/sink/i)).toBeInTheDocument();
   });
 
   it('renders the dollar estimate with tabular-nums', () => {
-    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
+    renderAnnotation();
     const amount = screen.getByText(/\$47,200/);
     expect(amount).toHaveClass('tabular-nums');
   });
 
-  it('renders the rule_id', () => {
-    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
+  it('renders the rule_id prefixed with "Rule"', () => {
+    renderAnnotation();
     expect(screen.getByText('MG-GO-SSA-HTTP-001')).toBeInTheDocument();
+    // Sibling label reads "Rule"
+    expect(
+      screen.getByText('MG-GO-SSA-HTTP-001').parentElement?.textContent,
+    ).toMatch(/^Rule\s+MG-/);
   });
 
-  it('whyRisky is collapsed by default and reveals on Why click', () => {
-    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
-    // Updated whyRisky for `go` opens with: "X-User-ID is an attacker-controllable, per-user header ..."
-    expect(screen.queryByText(/attacker-controllable/i)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /why is this risky/i }));
-    expect(screen.getByTestId('xray-why-risky-body')).toBeInTheDocument();
-    expect(screen.getByTestId('xray-why-risky-body').textContent).toMatch(/X-User-ID/);
+  it('clicking "Why is this risky?" calls onOpenOverlay("why")', () => {
+    const { onOpenOverlay } = renderAnnotation();
+    fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
+    expect(onOpenOverlay).toHaveBeenCalledWith('why');
   });
 
-  it('remediation is collapsed by default and reveals a +/- diff on click', () => {
-    render(<HeroXrayAnnotation sample={XRAY_SAMPLES.go} />);
-    expect(screen.queryByTestId('xray-remediation-body')).not.toBeInTheDocument();
+  it('clicking "Remediation" calls onOpenOverlay("fix")', () => {
+    const { onOpenOverlay } = renderAnnotation();
     fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
-    const body = screen.getByTestId('xray-remediation-body');
-    expect(body).toBeInTheDocument();
-    expect(body.textContent).toMatch(/user_id/);
-    expect(body.textContent).toMatch(/user_tier/);
+    expect(onOpenOverlay).toHaveBeenCalledWith('fix');
+  });
+
+  it('re-clicking an active toggle closes the overlay (calls with null)', () => {
+    const { onOpenOverlay } = renderAnnotation(XRAY_SAMPLES.go, 'why');
+    fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
+    expect(onOpenOverlay).toHaveBeenCalledWith(null);
   });
 
   it('renders a linear SSA pill "[SSA] source → param → sink" (Gap 9)', () => {
     const sample = getXraySample('go');
-    render(<HeroXrayAnnotation sample={sample} />);
+    renderAnnotation(sample);
     const pill = screen.getByTestId('xray-ssa-pill');
     expect(pill).toHaveTextContent(/\[SSA\]/);
     expect(pill).toHaveTextContent(/X-User-ID/);

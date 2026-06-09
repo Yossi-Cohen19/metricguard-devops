@@ -87,15 +87,70 @@ describe('HeroXray', () => {
     expect(info?.textContent).not.toMatch(/17%/);
   });
 
-  it('code <pre> has a right-edge mask + responsive mobile font (Gap 12)', () => {
+  it('code <pre> has responsive mobile font sizing (Gap 12)', () => {
     const { container } = render(<HeroXray />);
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();
     // Smaller base font on mobile that scales up on md+
     expect(pre!.className).toMatch(/text-\[11px\]/);
     expect(pre!.className).toMatch(/md:text-\[13px\]/);
-    // Fade-right mask
-    const style = pre!.getAttribute('style') ?? '';
-    expect(style).toMatch(/mask-image|maskImage/i);
+    // NOTE: the right-edge mask-image was removed when the code/annotation
+    // layout was split into a real 2-col grid (no more annotation overlap
+    // → no more need to fade the right edge).
+  });
+
+  it('eyebrow renders as a glassmorphism pill with MousePointerClick icon', () => {
+    const { container } = render(<HeroXray />);
+    const pill = container.querySelector('[data-testid="hero-xray-eyebrow"]');
+    expect(pill).not.toBeNull();
+    expect(pill!.className).toMatch(/rounded-full/);
+    expect(pill!.className).toMatch(/border/);
+    expect(pill!.className).toMatch(/backdrop-blur/);
+    // Lucide MousePointerClick renders an inline <svg class="lucide-mouse-pointer-click">
+    expect(pill!.querySelector('svg.lucide-mouse-pointer-click')).not.toBeNull();
+    // Strict copy
+    expect(pill!.textContent).toMatch(/Pick a language\. Trace the label before it becomes a bill\./);
+  });
+
+  it('highlighted line uses bright red text (text-red-300 + font-semibold)', () => {
+    const { container } = render(<HeroXray />);
+    const hilite = container.querySelector('[data-testid="xray-highlight-line"] code');
+    expect(hilite).not.toBeNull();
+    expect(hilite!.className).toMatch(/text-red-300/);
+    expect(hilite!.className).toMatch(/font-semibold/);
+  });
+
+  it('clicking the "Why is this risky?" toggle opens the overlay with the full body', () => {
+    const { container } = render(<HeroXray />);
+    expect(container.querySelector('[data-testid="xray-overlay-why"]')).toBeNull();
+    fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
+    const overlay = container.querySelector('[data-testid="xray-overlay-why"]');
+    expect(overlay).not.toBeNull();
+    // Body text matches the enterprise whyRisky for `go` (default tab)
+    const body = container.querySelector('[data-testid="xray-why-risky-body"]');
+    expect(body).not.toBeNull();
+    expect(body!.textContent).toMatch(/X-User-ID/);
+    // Close button works
+    fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
+    expect(container.querySelector('[data-testid="xray-overlay-why"]')).toBeNull();
+  });
+
+  it('clicking the Remediation toggle opens the +/- diff overlay', () => {
+    const { container } = render(<HeroXray />);
+    expect(container.querySelector('[data-testid="xray-overlay-fix"]')).toBeNull();
+    fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
+    const body = container.querySelector('[data-testid="xray-remediation-body"]');
+    expect(body).not.toBeNull();
+    // -/+ diff for `go` swaps user_id for user_tier
+    expect(body!.textContent).toMatch(/user_id/);
+    expect(body!.textContent).toMatch(/user_tier/);
+  });
+
+  it('switching tabs closes any open overlay', () => {
+    const { container } = render(<HeroXray />);
+    fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
+    expect(container.querySelector('[data-testid="xray-overlay-fix"]')).not.toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /^Python$/ }));
+    expect(container.querySelector('[data-testid="xray-overlay-fix"]')).toBeNull();
   });
 });
