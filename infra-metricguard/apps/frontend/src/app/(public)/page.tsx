@@ -21,6 +21,7 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { HeroTerminal } from "@/components/landing/hero-terminal";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroDollarGlow } from "@/components/landing/hero-dollar-glow.client";
+import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { ProofStrip } from "@/components/landing/proof-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
@@ -124,11 +125,11 @@ export default function LandingPage() {
           </Badge>
 
           <h1 className="break-words hyphens-auto font-extrabold leading-[1.05] tracking-tight sm:text-balance" style={{ fontSize: 'clamp(28px, 5vw, 64px)', overflowWrap: 'anywhere', wordBreak: 'break-word' }}>
-            Find the line of code that ships a <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
+            Find the line of code behind your next <HeroDollarGlow>$47,000</HeroDollarGlow> monitoring bill.
           </h1>
 
-          <p className="mx-auto mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
-            MetricGuard traces unbounded runtime values from source to metric sink across 22 languages — before they reach Datadog, Prometheus, CloudWatch or OTel. {SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision. {SHARED_TRUST_NUMBERS.fpSuppressionPercent} false-positive suppression.
+          <p className="mx-auto mt-6 max-w-[64ch] text-[18px] leading-relaxed text-muted-foreground">
+            MetricGuard traces unbounded metric labels from source to sink across 22 languages and 43+ observability platforms. Deterministic multi-layer static analysis for your local CLI and CI — no LLMs in the analysis path; source is analyzed in your environment, uploads are explicit. {SHARED_TRUST_NUMBERS.precisionPercent} precision · {SHARED_TRUST_NUMBERS.fpSuppressionPercent} FP suppression.
           </p>
 
           <div className="mt-7 flex flex-col gap-3 sm:flex-row">
@@ -145,9 +146,9 @@ export default function LandingPage() {
             </Button>
           </div>
 
-          <p className="mt-4 font-mono text-xs text-muted-foreground">
-            <code className="rounded bg-card/60 px-2 py-1">pip install metricguard</code>
-          </p>
+          <div className="mt-4">
+            <CopyableInstall />
+          </div>
 
           <p className="mt-3 text-xs text-muted-foreground">
             No credit card. Credits never expire. SOC 2 attestation artifact included.
