@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
@@ -25,6 +25,20 @@ describe("<PricingPreview /> (Spec 3 §4.1 row 9 — demoted)", () => {
     // Value-first headline replaces the prior "MOST POPULAR" badge.
     expect(ent.textContent).toMatch(/unlimited ci\/cd gates/i);
     expect(ent.textContent).not.toMatch(/most popular/i);
+  });
+
+  // 2026-06-09 (v3) — Enterprise card primary CTA is the self-serve
+  // "Buy Enterprise" Stripe checkout (/sign-up?plan=enterprise). The
+  // earlier "Email sales" CTA is gone; on-prem / air-gap routing is
+  // covered by the email-sales line baked into the price supporting
+  // text and the EnterpriseContactCta band below the FAQ.
+  it("Enterprise card primary CTA is 'Buy Enterprise' (Stripe checkout) — NOT 'Email sales'", () => {
+    render(<PricingPreview />);
+    const ent = screen.getByTestId('landing-pricing-card-enterprise');
+    const cta = within(ent).getByRole('link', { name: /buy enterprise/i });
+    expect(cta).toHaveAttribute('href', '/sign-up?plan=enterprise');
+    // Negative pin: no "Email sales" button on the landing preview anymore.
+    expect(within(ent).queryByRole('link', { name: /email sales/i })).toBeNull();
   });
 
   it("links out to /pricing with `Compare full pricing` CTA", () => {

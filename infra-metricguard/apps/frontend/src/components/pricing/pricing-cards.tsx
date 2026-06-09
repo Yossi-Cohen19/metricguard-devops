@@ -108,6 +108,16 @@ export function PricingCards() {
             </span>
             <span className="ml-1">/ month list price · billed monthly via Stripe</span>
           </p>
+          <p className="mt-1 text-xs text-muted-foreground/80">
+            On-prem, air-gap, or volume above 50 credits?{' '}
+            <a
+              href="mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise"
+              className="text-emerald-300 underline-offset-4 hover:underline"
+            >
+              Email sales
+            </a>
+            .
+          </p>
         </header>
 
         <ul className="mb-8 space-y-3 text-sm">
@@ -120,11 +130,11 @@ export function PricingCards() {
         </ul>
 
         <Link
-          data-testid="enterprise-cta-email"
-          href="mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise"
+          data-testid="enterprise-cta-buy"
+          href="/sign-up?plan=enterprise"
           className="mt-auto inline-flex items-center justify-center rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-400"
         >
-          Email sales
+          Buy Enterprise
         </Link>
       </article>
     </div>

@@ -22,23 +22,28 @@ describe('<PricingCards />', () => {
     expect(cta).toHaveAttribute('href', '/sign-up?plan=payg');
   });
 
-  // 2026-06-09 — Enterprise card returned to a single email-only CTA on
-  // /pricing. The "Buy Enterprise" self-serve checkout button briefly
-  // shipped earlier the same day but was reverted as part of the pricing
-  // polish pass to keep the surface aligned with "Keep email-only CTA"
-  // (the email channel is sales@metricguard.io → contact@metricguard.io
-  // after the rename).
-  it('Enterprise card CTA "Email sales" links to mailto:contact@metricguard.io', () => {
+  // 2026-06-09 (v3) — Enterprise card primary CTA reinstated as the
+  // self-serve "Buy Enterprise" Stripe checkout (/sign-up?plan=enterprise).
+  // The email-sales fallback is preserved as inline supporting text
+  // ("On-prem, air-gap, or volume above 50 credits? Email sales.") so
+  // teams with arrangements still have a clear path, but the dominant
+  // path is self-serve.
+  it('Enterprise card primary CTA "Buy Enterprise" links to /sign-up?plan=enterprise (Stripe checkout)', () => {
     render(<PricingCards />);
     const ent = screen.getByTestId('pricing-card-enterprise');
-    const cta = within(ent).getByRole('link', { name: /email sales/i });
-    expect(cta.getAttribute('href')).toMatch(/^mailto:contact@metricguard\.io/);
+    const cta = within(ent).getByRole('link', { name: /^buy enterprise$/i });
+    expect(cta).toHaveAttribute('href', '/sign-up?plan=enterprise');
   });
 
-  it('Enterprise card does NOT expose a self-serve "Buy Enterprise" button (email-only CTA)', () => {
+  it('Enterprise card keeps an inline "Email sales" fallback for on-prem / air-gap / volume', () => {
     render(<PricingCards />);
     const ent = screen.getByTestId('pricing-card-enterprise');
-    expect(within(ent).queryByRole('link', { name: /buy enterprise/i })).toBeNull();
+    const fallback = within(ent).getByRole('link', { name: /^email sales$/i });
+    expect(fallback.getAttribute('href')).toMatch(/^mailto:contact@metricguard\.io/);
+    // The fallback is a small text link, not the primary button (smaller
+    // text size + emerald-300 inline-link style, not the emerald-500 fill).
+    expect(fallback.className).toMatch(/text-emerald-300/);
+    expect(fallback.className).not.toMatch(/bg-emerald-500/);
   });
 
   it('Enterprise card leads with a value headline, NOT the $999 number', () => {
