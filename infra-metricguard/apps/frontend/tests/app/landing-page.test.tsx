@@ -77,17 +77,21 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     render(<Page />);
     // Section heading anchors the three-step block; uniquely identifies it
     // vs the hero terminal which also contains 'pip install metricguard'.
+    // Retitled 2026-06-09: "Three Steps to Zero Cardinality Debt" →
+    // "From install to protected merges."
     expect(
-      screen.getByRole("heading", { name: /three steps to zero cardinality debt/i, level: 2 })
+      screen.getByRole("heading", { name: /from install to protected merges/i, level: 2 })
     ).toBeInTheDocument();
-    // STEPS array commands — getAllByText because hero terminal preview re-uses
-    // 'pip install metricguard'; we assert the section adds at least one copy.
+    // STEPS array commands — getAllByText because both the hero terminal
+    // preview AND the See-it-run terminal header re-use 'pip install
+    // metricguard' / 'metricguard scan .'; we assert the section adds at
+    // least one copy.
     expect(screen.getAllByText("pip install metricguard").length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText("metricguard scan .")).toBeInTheDocument();
-    expect(screen.getByText(/Add to CI/i)).toBeInTheDocument();
+    expect(screen.getAllByText("metricguard scan .").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Add to CI/i).length).toBeGreaterThanOrEqual(1);
     // Order: hero (ProofStrip 'OSS Repos' block) -> Three-Steps heading.
     const text = document.body.textContent ?? "";
-    expect(text.indexOf("Three Steps to Zero Cardinality Debt"))
+    expect(text.indexOf("From install to protected merges."))
       .toBeGreaterThan(text.indexOf("OSS Repos"));
   });
 
@@ -108,7 +112,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     // Order: How-It-Works -> Capabilities Grid -> ROI Snapshot
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Enterprise-Grade Detection"))
-      .toBeGreaterThan(text.indexOf("Three Steps to Zero"));
+      .toBeGreaterThan(text.indexOf("From install to protected merges."));
     expect(text.indexOf("Estimated MetricGuard ROI"))
       .toBeGreaterThan(text.indexOf("Enterprise-Grade Detection"));
   });
@@ -120,7 +124,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
       'Find the line of code',                  // row 1 — Hero H1
       'OSS Repos',                     // row 2 — ProofStrip premium metrics row label (post-2026-06-09 rewrite; plan's 'precision' collides with JSON-LD <script> textContent so we use this block's label as the row-2 anchor)
       'From source code to metric sink',         // row 3 — PlatformCoverageBand (Detection Coverage band, renamed 2026-06-09; sits directly below the hero X-Ray card)
-      'Three Steps to Zero Cardinality Debt',   // row 4 — How It Works
+      'From install to protected merges.',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page
       'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
       'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
