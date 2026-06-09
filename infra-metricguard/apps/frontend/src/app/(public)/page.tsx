@@ -66,21 +66,21 @@ const STEPS = [
 const FEATURES = [
   {
     icon: Globe,
-    title: "22 Languages",
+    title: "22-Language Coverage",
     description:
       "Go, Python, TypeScript, JavaScript, Java, C#, Rust, Kotlin, Scala, Ruby, PHP, C++, Elixir, Lua, Swift, Dart, Shell, HCL, Groovy, SQL, YAML, and JSON.",
   },
   {
     icon: Target,
-    title: "DFA + SSA Precision",
+    title: "Deterministic Taint Tracing",
     description:
       "22 DFA backward-tracing engines + 5 inter-procedural SSA taint analyzers (Go, TypeScript, C#, Java, Python) prove values are bounded to suppress false positives.",
   },
   {
     icon: DollarSign,
-    title: "FinOps Calculator",
+    title: "Financial Impact Engine",
     description:
-      "Every finding includes estimated monthly cost impact using real platform pricing — Datadog, CloudWatch, Prometheus, GCP.",
+      "Every finding includes estimated monthly cost impact using per-vendor pricing archetypes — Datadog, CloudWatch, Prometheus, GCP.",
   },
   {
     icon: FileCode2,
@@ -104,8 +104,8 @@ const FEATURES = [
 
 function RoiSnapshotSection() {
   return (
-    <section id="roi" className="border-b border-border">
-      <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
+    <section id="roi">
+      <div className="mx-auto max-w-6xl px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-28">
         <div className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
             What would MetricGuard save you?
@@ -249,9 +249,9 @@ export default function LandingPage() {
           <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
             {FEATURES.map((feature, i) => (
               <ScrollReveal key={feature.title} delay={i * 0.06}>
-                <Card className="glass h-full transition-shadow hover:glow-sm">
+                <Card className="glass group h-full transition-colors duration-200 hover:border-emerald-400/30 hover:bg-card/80">
                   <CardHeader>
-                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-emerald-400/15 bg-emerald-400/10 text-emerald-300 transition-colors group-hover:border-emerald-400/30 group-hover:bg-emerald-400/15">
                       <feature.icon className="h-5 w-5" />
                     </div>
                     <CardTitle className="text-base">{feature.title}</CardTitle>

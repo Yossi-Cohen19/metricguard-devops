@@ -19,7 +19,11 @@ describe("<LcflTeaser /> (Spec 3 §4.5)", () => {
 
   it("shows an Enterprise opt-in pill", () => {
     render(<LcflTeaser />);
-    expect(screen.getByText(/enterprise/i, { selector: "span" })).toBeInTheDocument();
+    // 2026-06-09 rewrite — body copy now also contains "Enterprise customers"
+    // so anchor on the pill's unique exact text rather than a loose /enterprise/i.
+    expect(
+      screen.getByText(/^enterprise · opt-in per vendor$/i, { selector: "span" })
+    ).toBeInTheDocument();
   });
 
   it("is pure markup (no `use client` hint via onClick handlers leaked through)", () => {
