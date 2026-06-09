@@ -43,6 +43,7 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'Application Insights': 2,
   'prom-client (Node)': 2,
   'prometheus-client (Python)': 2,
+  'AWS X-Ray': 2,
 
   // SDK + collector / agent detection
   'Splunk': 3,
@@ -53,6 +54,7 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'Telegraf': 3,
   'Micrometer': 3,
   'Dropwizard Metrics': 3,
+  'DogStatsD': 3,
 
   // Lighter-weight SDK / client-library detection
   'InfluxDB': 4,
@@ -67,6 +69,9 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'StatsD': 4,
   'Vector': 4,
   'Fluent Bit': 4,
+  'Axiom': 4,
+  'QuestDB': 4,
+  'K6': 4,
 
   // Static SDK-call detection only
   'Sentry': 5,
@@ -76,6 +81,8 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'PostHog': 5,
   'Amplitude': 5,
   'Segment': 5,
+  'Statix': 5,
+  'LaunchDarkly': 5,
 };
 
 // Static lookup so each of the 5 canonical class names is present in the
@@ -107,7 +114,10 @@ export const PLATFORMS: readonly string[] = [
   "Mimir",
   "Tempo",
   "SigNoz",
-  // Static SDK-call detection only.
+  // Static SDK / wire-format detection — aligned with the 43+ "Platforms
+  // covered" list in CLAUDE.md so the band matches the broader product
+  // claim and the hero-X-Ray demo surfaces (AWS X-Ray, QuestDB, etc.).
+  "AWS X-Ray",
   "New Relic",
   "Honeycomb",
   "Splunk",
@@ -121,6 +131,7 @@ export const PLATFORMS: readonly string[] = [
   "OpenObserve",
   "Telegraf",
   "StatsD",
+  "DogStatsD",
   "Micrometer",
   "Dropwizard Metrics",
   "prom-client (Node)",
@@ -137,6 +148,11 @@ export const PLATFORMS: readonly string[] = [
   "PostHog",
   "Amplitude",
   "Segment",
+  "Axiom",
+  "QuestDB",
+  "K6",
+  "Statix",
+  "LaunchDarkly",
 ];
 
 // Codex round-5 R5-3: extended with the Wave-2.5 OTel-routed backends
@@ -173,7 +189,8 @@ export function PlatformCoverageBand() {
             Density bars below reflect per-language rule coverage; nine Live-API providers
             (Datadog, Prometheus, AWS CloudWatch, GCP Monitoring, Azure Monitor, Grafana Mimir,
             Grafana Tempo, SigNoz, and an OpenTelemetry router) also feed runtime cardinality
-            back into the scanner on Enterprise.
+            back into the scanner on Enterprise. The remaining surfaces ship as static
+            SDK-call / wire-format detection.
           </p>
         </div>
 
