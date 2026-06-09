@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 
 // 2026-06-09 — Calendly / "Book a 30-min call" removed. Public surface points
 // to email-only contact; the page no longer implies a self-serve sales call.
-const MAILTO = 'mailto:sales@metricguard.io?subject=Enterprise%20inquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=pricing&utm_medium=marketing&utm_campaign=enterprise_cta';
+const MAILTO = 'mailto:contact@metricguard.io?subject=Enterprise%20inquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=pricing&utm_medium=marketing&utm_campaign=enterprise_cta';
 
 export function EnterpriseContactCta() {
   return (

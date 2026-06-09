@@ -48,7 +48,7 @@ export function SiteFooter() {
           >
             Security &amp; Privacy
           </a>
-          <a href="mailto:sales@metricguard.io" className="hover:text-foreground transition-colors">
+          <a href="mailto:contact@metricguard.io" className="hover:text-foreground transition-colors">
             Contact
           </a>
         </div>

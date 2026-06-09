@@ -22,11 +22,21 @@ describe('<PricingCards />', () => {
     expect(cta).toHaveAttribute('href', '/sign-up?plan=payg');
   });
 
-  it('Enterprise card CTA is "Email sales" linking to mailto:sales@metricguard.io', () => {
+  // 2026-06-09 — Enterprise card now ships dual CTAs: self-serve "Buy
+  // Enterprise" (→ /sign-up?plan=enterprise) + "Email sales" (→ mailto
+  // contact@metricguard.io) for teams needing on-prem / air-gap / volume.
+  it('Enterprise card primary CTA "Buy Enterprise" links to /sign-up?plan=enterprise', () => {
+    render(<PricingCards />);
+    const ent = screen.getByTestId('pricing-card-enterprise');
+    const cta = within(ent).getByRole('link', { name: /buy enterprise/i });
+    expect(cta).toHaveAttribute('href', '/sign-up?plan=enterprise');
+  });
+
+  it('Enterprise card secondary CTA "Email sales" links to mailto:contact@metricguard.io', () => {
     render(<PricingCards />);
     const ent = screen.getByTestId('pricing-card-enterprise');
     const cta = within(ent).getByRole('link', { name: /email sales/i });
-    expect(cta.getAttribute('href')).toMatch(/^mailto:sales@metricguard\.io/);
+    expect(cta.getAttribute('href')).toMatch(/^mailto:contact@metricguard\.io/);
   });
 
   it('price numbers use tabular-nums so digits do not jitter', () => {

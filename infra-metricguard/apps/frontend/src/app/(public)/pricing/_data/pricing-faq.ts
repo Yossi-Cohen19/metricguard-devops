@@ -27,7 +27,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-evaluate-before-buying',
     question: 'Can I evaluate MetricGuard before buying?',
     answer:
-      'There is no public free trial of the scanner. We occasionally publish limited credit coupons, and Enterprise evaluations are handled by email for qualified teams. Email sales@metricguard.io with your repo count, CI provider, and telemetry backend, and we will route you to the right path.',
+      'There is no public free trial of the scanner. We occasionally publish limited credit coupons, and Enterprise evaluations are handled by email for qualified teams. Email contact@metricguard.io with your repo count, CI provider, and telemetry backend, and we will route you to the right path.',
   },
   {
     id: 'faq-enterprise-billing',
@@ -45,7 +45,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-self-hosted',
     question: 'Is there a self-hosted option?',
     answer:
-      'Self-hosted / on-prem is available only by arrangement for qualified Enterprise deployments. Email sales@metricguard.io with environment (AWS / GCP / Azure / on-prem), compliance requirements, and team size; we ship the OpenTofu modules we use to deploy production once the engagement is qualified.',
+      'Self-hosted / on-prem is available only by arrangement for qualified Enterprise deployments. Email contact@metricguard.io with environment (AWS / GCP / Azure / on-prem), compliance requirements, and team size; we ship the OpenTofu modules we use to deploy production once the engagement is qualified.',
   },
   {
     id: 'faq-refund-policy',
@@ -57,6 +57,6 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-volume-pricing',
     question: 'What about volume above 50 credits or private deployment?',
     answer:
-      'Above 50 credits per month, or for any private / on-prem / air-gap deployment, email sales@metricguard.io. Most teams running MetricGuard on every PR land on Enterprise faster than the per-credit math suggests; we will recommend whichever path is cheaper for your workload.',
+      'Above 50 credits per month, or for any private / on-prem / air-gap deployment, email contact@metricguard.io. Most teams running MetricGuard on every PR land on Enterprise faster than the per-credit math suggests; we will recommend whichever path is cheaper for your workload.',
   },
 ] as const;

@@ -13,7 +13,7 @@ type Props = { audience: Audience };
 // scanner; sales is email-only). Manager CTA now points to email sales with
 // a structured intake.
 const MANAGER_MAILTO =
-  'mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20enquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=faq&utm_medium=marketing&utm_campaign=manager_cta';
+  'mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise%20enquiry&body=Repos%3A%20%0ACI%20provider%3A%20%0ATelemetry%20backend%3A%20%0ADeployment%20constraints%3A%20%0A&utm_source=faq&utm_medium=marketing&utm_campaign=manager_cta';
 
 function DevContent() {
   const [copied, setCopied] = useState(false);

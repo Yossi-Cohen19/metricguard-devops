@@ -140,6 +140,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-PY-DFA-004',
     whyRisky:
       'request.user.id is per-user unbounded and lands directly in a prom-client label slot; Prometheus stores one in-memory time series per label tuple, and a 16 GB head OOMs around ~2M active series — well below a mid-sized B2C app\'s user base on a single counter.',
+    costBasis:
+      'Modeled at ~800k MAU / ~800k unique user_id active series at Grafana Cloud Pro $0.048/active-series/mo.',
     remediation: {
       codeBefore: '        user_id=request.user.id,',
       codeAfter: '        user_cohort=classify_cohort(request.user), # new|active|churned|trial|vip',
@@ -173,6 +175,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-TS-SSA-HTTP-014',
     whyRisky:
       'req.session.id is rotated on every login and per-device, so even a bounded user base multiplies the histogram label tuple across sessions; Datadog bills each distinct (route, session) pair as a custom metric series at $0.05/series/mo, which compounds with bucket count on histograms.',
+    costBasis:
+      'Modeled at ~1M MAU rotating ~1.06M unique session ids across routes at Datadog $0.05/series/mo.',
     remediation: {
       codeBefore: '  latency.labels(req.route, req.session.id).observe(ms);',
       codeAfter: '  latency.labels(req.route, req.session.type).observe(ms); // anon|authed|service',
@@ -204,6 +208,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-JAVA-SSA-HTTP-007',
     whyRisky:
       'checkout.getEmail() is unbounded across the customer base and is bridged to Datadog via Micrometer; each unique (email) tag value spawns a distinct custom metric series billed at $0.05/series/mo, so the counter scales linearly with total signups and survives forever in the registry.',
+    costBasis:
+      'Modeled at ~800k customers / ~832k unique email tag tuples at Datadog $0.05/series/mo.',
     remediation: {
       codeBefore: '    Tags.of("email", checkout.getEmail())',
       codeAfter: '    Tags.of("customer_segment", checkout.getCustomer().getSegment()) // smb|mid|ent',
@@ -242,6 +248,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-CS-APPINSIGHTS-DFA-007',
     whyRisky:
       'X-Order-Id is an unbounded per-checkout header propagated into a customEvents dimension; Application Insights stops pre-aggregating once a dimension\'s cardinality exceeds the sampling threshold, forcing raw events into Log Analytics where ingest is billed per GB and queries scale linearly with retained event volume.',
+    costBasis:
+      'Modeled at ~7M checkout events / ~19.5 TB Log Analytics ingest at Application Insights $2.30/GB.',
     remediation: {
       codeBefore: '            ["order_id"] = orderId,',
       codeAfter: '            ["order_channel"] = ClassifyChannel(ctx), // web|mobile|api|partner',
@@ -279,6 +287,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-RS-OTEL-018',
     whyRisky:
       'The x-user-id header is attacker-controllable and unbounded per end-user; each distinct value spawns a new OTel attribute set, and downstream backends (Prometheus, Datadog, Honeycomb) materialise it as an independent time series — Prometheus heads OOM near ~2M series and Datadog bills $0.05/series/mo.',
+    costBasis:
+      'Modeled at ~1M MAU / ~936k unique user.id attribute sets routed downstream to Datadog at $0.05/series/mo.',
     remediation: {
       codeBefore: '        KeyValue::new("user.id", user_id.to_string()),',
       codeAfter: '        KeyValue::new("user.tier", classify_tier(user_id)), // free|pro|enterprise',
@@ -312,6 +322,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-JS-NEWRELIC-009',
     whyRisky:
       'req.user.email is unbounded per customer; New Relic indexes every custom attribute as a facetable dimension on the Transaction event, inflating NRDB ingest billed per GB and silently truncating FACET queries past the 1k unique-value cap, which breaks downstream dashboards and alerts.',
+    costBasis:
+      'Modeled at ~150M Transaction events / ~130 TB NRDB ingest at New Relic Standard $0.35/GB.',
     remediation: {
       codeBefore: '  newrelic.addCustomAttribute(\'customerEmail\', req.user.email);',
       codeAfter: '  newrelic.addCustomAttribute(\'customerSegment\', req.user.segment); // smb|mid|enterprise',
@@ -342,6 +354,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-RB-HONEYCOMB-009',
     whyRisky:
       'user.id is unbounded per authenticated user and beeline-ruby indexes every add_field key as a queryable column; Honeycomb bills per event ingested and retention storage scales with unique high-cardinality dimensions, so user.id permanently inflates both ingest cost and retained-trace footprint.',
+    costBasis:
+      'Modeled at ~1B retained events tagged with unique user.id at Honeycomb Pro overage $0.000045/event-stored.',
     remediation: {
       codeBefore: '  Honeycomb.add_field("user.id", user.id)',
       codeAfter: '  Honeycomb.add_field("user.cohort", UserCohort.classify(user)) # trial|active|paying|churned|vip',
@@ -376,6 +390,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-PHP-XRAY-007',
     whyRisky:
       'The authenticated user id lands in an X-Ray indexed annotation; X-Ray bills $5 per million indexed traces and indexed annotations multiply the searchable trace fan-out for every GetTraceSummaries filter query, so each new user permanently widens query cost and indexed-storage retention.',
+    costBasis:
+      'Modeled at ~3.3k traces/sec sustained / ~8.6B indexed-annotation traces at AWS X-Ray $5/M traces.',
     remediation: {
       codeBefore: '    $segment->addAnnotation(\'user_id\', $request->user()->getAuthIdentifier());',
       codeAfter: '    $segment->addMetadata(\'user_id\', $request->user()->getAuthIdentifier()); $segment->addAnnotation(\'user_tier\', $request->user()->tier()); // free|pro|enterprise',
@@ -407,6 +423,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-CPP-INFLUX-007',
     whyRisky:
       'X-User-ID is unbounded per caller and written as an InfluxDB line-protocol tag; InfluxDB treats each unique tag value as a new series, exploding the TSI index in RAM, driving up TSM storage, and degrading query planning since every series fan-out is loaded before predicate evaluation.',
+    costBasis:
+      'Modeled at ~900k MAU / ~900k unique user_id tag series in the TSI index at InfluxDB Cloud Usage-Based $0.05/active-series/mo.',
     remediation: {
       codeBefore: '                 + ",user_id=" + user_id',
       codeAfter: '                 + ",user_tier=" + classify_tier(user_id) // free|pro|enterprise',
@@ -441,6 +459,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-SC-WAVEFRONT-021',
     whyRisky:
       'customerId from the session is unbounded per shopper; Kamon\'s Wavefront reporter forwards each TagSet as a distinct point-tag combination, multiplying billable PPS across both the counter and histogram series simultaneously, and Wavefront enforces a hard per-source PPS quota that drops points once exceeded.',
+    costBasis:
+      'Modeled at ~40k sustained PPS across counter + histogram series at Wavefront $1.10/k-PPS/mo.',
     remediation: {
       codeBefore: '    val tags = TagSet.of("region", req.region).withTag("customer_id", customerId)',
       codeAfter: '    val tags = TagSet.of("region", req.region).withTag("customer_tier", req.session.customerTier) // smb|mid|ent',
@@ -476,6 +496,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-SW-GCP-009',
     whyRisky:
       'order.customerID is unbounded per shopper; GCP Cloud Monitoring bills each unique label combination as a separate time series at $0.2580/MiB ingested, and custom metrics are hard-capped at 10k active streams per project — writes beyond that are rejected, silently losing checkout latency data.',
+    costBasis:
+      'Modeled at ~170 GB monthly custom-metric ingest across per-customer label combinations at GCP Cloud Monitoring $0.2580/MiB.',
     remediation: {
       codeBefore: '                   "labels": ["region": order.region, "customer_id": order.customerID]],',
       codeAfter: '                   "labels": ["region": order.region, "customer_segment": order.customer.segment]], // smb|mid|ent',
@@ -507,6 +529,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-DT-SENTRY-009',
     whyRisky:
       'order.id is unbounded per checkout; Sentry indexes every setTag value as a searchable dimension, so each unique order id inflates tag-key cardinality on the project and triggers per-event quota overage on the Flutter SDK once the indexed-tag budget is exhausted.',
+    costBasis:
+      'Modeled at ~1.4B mobile performance transactions tagged with unique order_id at Sentry $0.0258/k-transactions.',
     remediation: {
       codeBefore: '    scope.setTag(\'order_id\', order.id);',
       codeAfter: '    scope.setExtra(\'order_id\', order.id); scope.setTag(\'order_channel\', order.channel); // web|mobile|api',
@@ -540,6 +564,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-EX-TELEGRAF-008',
     whyRisky:
       'order_id is unbounded per checkout; TelemetryMetricsStatsd ships one DogStatsD line per (tenant_id, order_id) to Telegraf 8125, the statsd input materialises each tag set as a distinct InfluxDB series, and the inputs.statsd buffer drops points once UDP packet rate exceeds the parser budget.',
+    costBasis:
+      'Modeled at ~900k unique (tenant_id, order_id) statsd series shipped via Telegraf to InfluxDB Cloud at $0.05/active-series/mo.',
     remediation: {
       codeBefore: '      tags: [:tenant_id, :order_id]',
       codeAfter: '      tags: [:tenant_id, :order_status] # placed|paid|fulfilled|refunded|failed',
@@ -572,6 +598,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-LUA-VM-009',
     whyRisky:
       'http_x_user_id is unbounded per visitor; nginx-lua-prometheus exports each label tuple to vmagent, creating one new VictoriaMetrics active time series per user_id with ongoing ingest, storage, and query-time merge cost — and VM applies hard per-tenant active-series limits that reject excess writes.',
+    costBasis:
+      'Modeled at ~900k MAU / ~900k unique user_id active series at VictoriaMetrics Cloud $0.05/active-series/mo.',
     remediation: {
       codeBefore: '  local user_id = ngx.var.http_x_user_id or ngx.var.cookie_session',
       codeAfter: '  local user_type = ngx.var.http_x_user_type or "anon" -- anon|authed|service|bot',
@@ -610,6 +638,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-KT-DYNATRACE-011',
     whyRisky:
       'invoice.customer.id is unbounded per tenant; each unique value attached via Dynatrace DimensionList spawns a new metric series counted against DDU custom-metric ingest quotas, and exceeding the per-environment DDU budget causes Dynatrace to silently drop subsequent data points until the quota resets.',
+    costBasis:
+      'Modeled at ~32M DDUs/mo across the per-tenant invoice metric series at Dynatrace custom-metric $0.0014/DDU.',
     remediation: {
       codeBefore: '        Dimension.create("tenant_id", tenantId),',
       codeAfter: '        Dimension.create("tenant_tier", invoice.customer.tier.name), // STARTER|GROWTH|ENTERPRISE',
@@ -643,6 +673,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-GR-APPDYNAMICS-007',
     whyRisky:
       'X-Customer-Id is unbounded per shopper and is interpolated into the AppDynamics custom-metric path passed to getMetricWriter; each distinct customer registers a new metric node permanently, blowing the per-agent custom-metric quota (default 200/agent) and triggering metric registration throttling.',
+    costBasis:
+      'Modeled at ~1.23k unique customer metric nodes past the 200/agent quota at AppDynamics Pro overage $50/custom-metric/mo.',
     remediation: {
       codeBefore: '    def metricPath = "Custom Metrics|Checkout|Customer|${customerId}|LatencyMs"',
       codeAfter: '    def metricPath = "Custom Metrics|Checkout|Tier|${request.customerTier}|LatencyMs" // smb|mid|ent',
@@ -677,6 +709,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-TF-SIGNALFX-021',
     whyRisky:
       'var.customer_id is an unbounded tenant identifier interpolated into a SignalFx detector filter() dimension; each customer spawns a separate MTS (Metric Time Series) billed per active MTS, and Terraform fans this out across every detector resource — cost scales as tenants x detectors rather than additively.',
+    costBasis:
+      'Modeled at ~780k active MTS = 100 detectors × ~7.8k customer ids at Splunk SignalFx $0.07/MTS/mo.',
     remediation: {
       codeBefore: "    A = data('api.request.duration', filter=filter('customer_id', '${var.customer_id}'))",
       codeAfter: "    A = data('api.request.duration', filter=filter('customer_tier', '${var.customer_tier}'))",
@@ -710,6 +744,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-SH-CW-007',
     whyRisky:
       'ORDER_ID is unbounded per checkout and passed straight to CloudWatch PutMetricData as a Dimension Value; CloudWatch treats each unique (Service, OrderId) tuple as a distinct custom metric billed at $0.30/metric/mo, and these series are billed forever (custom metrics have no automatic expiry).',
+    costBasis:
+      'Modeled at ~204k unique (Service, OrderId) CloudWatch custom metrics at $0.30/metric/mo (no automatic expiry).',
     remediation: {
       codeBefore: '  --dimensions "Service=checkout,OrderId=${ORDER_ID}"',
       codeAfter: '  --dimensions "Service=checkout,Tenant=$(classify_tenant_tier "$EVENT_PAYLOAD")" # smb|mid|enterprise',
@@ -742,6 +778,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-SQL-QUESTDB-007',
     whyRisky:
       'order_id is an unbounded per-order identifier bound to a QuestDB SYMBOL column with CAPACITY 256; QuestDB rehashes the symbol table once distinct values exceed capacity, then writes a fresh on-disk partition index per day partition, exploding storage and degrading WAL ingest throughput.',
+    costBasis:
+      'Modeled at ~900k distinct order_id SYMBOL values forcing per-day partition index rebuild at QuestDB Cloud production-tier ~$50/k-symbol overage.',
     remediation: {
       codeBefore: '  order_id SYMBOL CAPACITY 256 CACHE,',
       codeAfter: '  service_tier SYMBOL CAPACITY 8 CACHE, -- free|pro|enterprise|internal',
@@ -778,6 +816,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-JSON-EMF-009',
     whyRisky:
       'OrderId is unbounded per checkout; EMF promotes each unique dimension tuple into a distinct CloudWatch custom metric billed at $0.30/metric/mo with no automatic expiry, so every order permanently adds a new billable series and ListMetrics paging at query time grows linearly with order volume.',
+    costBasis:
+      'Modeled at ~195k unique (Service, OrderId) EMF-promoted CloudWatch custom metrics at $0.30/metric/mo.',
     remediation: {
       codeBefore: '      "Dimensions": [["Service", "OrderId"]],',
       codeAfter: '      "Dimensions": [["Service", "TenantTier"]],',
@@ -811,6 +851,8 @@ export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
     ruleId: 'MG-YAML-MIMIR-007',
     whyRisky:
       '${TENANT_USER_ID} is unbounded per user and is injected into Mimir\'s X-Scope-OrgID and external_labels.tenant_id; Mimir spawns a new tenant index per value, multiplying active series across the ingester ring, blowing the 1.5M per-user series limit, and forcing the compactor into per-tenant block proliferation.',
+    costBasis:
+      'Modeled at ~384M active series across the ingester ring (one tenant index per X-Scope-OrgID value) at Grafana Cloud Mimir Pro $0.16/k-active-series/mo.',
     remediation: {
       codeBefore: '      tenant_id: ${TENANT_USER_ID}',
       codeAfter: '      tenant_tier: ${TENANT_PLAN_TIER} # free|pro|enterprise',

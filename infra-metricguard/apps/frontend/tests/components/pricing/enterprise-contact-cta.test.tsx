@@ -11,7 +11,7 @@ describe('<EnterpriseContactCta>', () => {
   it('renders a mailto: anchor with UTM tags', () => {
     render(<EnterpriseContactCta />);
     const mail = screen.getByRole('link', { name: /email sales/i });
-    expect(mail.getAttribute('href')).toMatch(/^mailto:sales@metricguard\.io/);
+    expect(mail.getAttribute('href')).toMatch(/^mailto:contact@metricguard\.io/);
     expect(mail.getAttribute('href')).toContain('utm_source=pricing');
   });
 

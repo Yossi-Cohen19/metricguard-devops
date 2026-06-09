@@ -20,7 +20,7 @@ describe('<FinalCtaBand /> (Spec 3 §8.4 shared closer)', () => {
     const primary = screen.getByRole('link', { name: /get started/i });
     expect(primary).toHaveAttribute('href', expect.stringMatching(/^\/sign-up/));
     const sales = screen.getByRole('link', { name: /talk to sales/i });
-    expect(sales).toHaveAttribute('href', expect.stringContaining('mailto:sales@metricguard.io'));
+    expect(sales).toHaveAttribute('href', expect.stringContaining('mailto:contact@metricguard.io'));
   });
   it('applies the mesh-gradient utility class on the section root', () => {
     const { container } = render(<FinalCtaBand />);

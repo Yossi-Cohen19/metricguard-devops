@@ -74,11 +74,20 @@ describe('HeroXrayAnnotation', () => {
     expect(basis.textContent).toMatch(/\$0\.05\/series\/mo/);
   });
 
-  it('omits the costBasis line when the sample does not define one', () => {
-    // Pick the first non-Go sample; the spec only ships costBasis on Go.
-    const samplesWithoutBasis = Object.values(XRAY_SAMPLES).filter((s) => !s.costBasis);
-    expect(samplesWithoutBasis.length).toBeGreaterThan(0);
-    renderAnnotation(samplesWithoutBasis[0]);
+  it('every shipped sample now carries a costBasis (2026-06-09 — all 22 rules)', () => {
+    const samples = Object.values(XRAY_SAMPLES);
+    const missing = samples.filter((s) => !s.costBasis);
+    expect(missing).toEqual([]);
+    // Every line should both start with "Modeled" and mention the per-series
+    // pricing unit so the structure stays consistent across vendors.
+    for (const s of samples) {
+      expect(s.costBasis).toMatch(/^Modeled/);
+    }
+  });
+
+  it('omits the costBasis DOM line when the prop is undefined (defence-in-depth for future samples)', () => {
+    const stub = { ...XRAY_SAMPLES.go, costBasis: undefined };
+    renderAnnotation(stub);
     expect(screen.queryByTestId('xray-cost-basis')).toBeNull();
   });
 

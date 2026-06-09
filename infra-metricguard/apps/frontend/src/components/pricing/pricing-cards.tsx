@@ -125,12 +125,24 @@ export function PricingCards() {
             ))}
           </ul>
 
-          <Link
-            href="mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise"
-            className="mt-auto inline-flex items-center justify-center rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-400"
-          >
-            Email sales
-          </Link>
+          {/* Dual CTA — self-serve Buy Enterprise checkout + email sales for
+              teams with on-prem / air-gap / volume above 50 credits. */}
+          <div className="mt-auto flex flex-col gap-2 sm:flex-row">
+            <Link
+              data-testid="enterprise-cta-buy"
+              href="/sign-up?plan=enterprise"
+              className="inline-flex flex-1 items-center justify-center rounded-lg bg-emerald-500 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-400"
+            >
+              Buy Enterprise
+            </Link>
+            <Link
+              data-testid="enterprise-cta-email"
+              href="mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise"
+              className="inline-flex flex-1 items-center justify-center rounded-lg border border-emerald-400/40 bg-emerald-400/5 px-4 py-2.5 text-sm font-medium text-emerald-200 transition-colors hover:bg-emerald-400/10"
+            >
+              Email sales
+            </Link>
+          </div>
         </article>
       </div>
     </div>

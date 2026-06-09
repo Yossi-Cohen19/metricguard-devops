@@ -15,7 +15,7 @@ export function FinalCtaBand({
   subhead = 'Start scanning in 30 seconds. Catch cardinality bombs before they reach production and save your team from 3 AM pages and surprise invoices.',
   sourceTag = 'landing-final-cta',
 }: FinalCtaBandProps) {
-  const mailto = `mailto:sales@metricguard.io?subject=MetricGuard%20Enterprise%20inquiry&body=Source%3A%20${encodeURIComponent(sourceTag)}`;
+  const mailto = `mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise%20inquiry&body=Source%3A%20${encodeURIComponent(sourceTag)}`;
   return (
     <section className="mesh-gradient border-t border-border/40">
       <div className="mx-auto max-w-4xl px-4 py-20 text-center md:px-6 md:py-28">
