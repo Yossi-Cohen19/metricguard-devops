@@ -40,7 +40,7 @@ describe('ProofStrip — 5-block premium metrics row', () => {
       { value: '2,063',             label: 'Rules' },
       { value: '22 DFA + 5 SSA',    label: 'Engines' },
       { value: '93.69%',            label: 'Precision' },
-      { value: '1,500+',            label: 'OSS Repos Validated' },
+      { value: '1,500+',            label: 'Validated OSS Repos' },
     ]);
   });
 
@@ -64,6 +64,6 @@ describe('ProofStrip — 5-block premium metrics row', () => {
     expect(html).toContain('93.69%');
     expect(html).toContain('Precision');
     expect(html).toContain('Languages');
-    expect(html).toContain('OSS Repos Validated');
+    expect(html).toContain('Validated OSS Repos');
   });
 });

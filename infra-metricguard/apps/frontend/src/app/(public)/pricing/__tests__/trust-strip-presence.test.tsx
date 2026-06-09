@@ -13,12 +13,20 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
 
   it('TrustStrip surfaces the 1,500+ OSS-repos anchor + 93.69% precision (single source of truth from trust-numbers.ts)', () => {
     render(<PricingPage />);
-    // After the 2026-06-09 "premium metrics row" rewrite, the strip shows
-    // 5 stacked blocks (Languages / Rules / Engines / Precision / OSS Repos
-    // Validated). The 20,000+ traps count moved to SEO metadata only — the
-    // visible anchor is now the 1,500+ OSS-repo block.
+    // After the 2026-06-09 v3 "premium metrics row" rewrite (metallic
+    // gradient + Lucide icons + vertical dividers + radial backdrop), the
+    // label spans now contain a <svg> icon prefix alongside the visible
+    // text, so we use a textContent matcher rather than exact-string
+    // getByText. The 20,000+ traps count is in SEO metadata only — the
+    // visible anchor is the 1,500+ OSS-repo block. Label retitled
+    // 2026-06-09: "OSS Repos" → "Validated OSS Repos".
     expect(screen.getByText('1,500+')).toBeInTheDocument();
     expect(screen.getByText('93.69%')).toBeInTheDocument();
-    expect(screen.getByText('OSS Repos Validated')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        (_content, el) =>
+          el?.tagName === 'SPAN' && /^\s*Validated OSS Repos\s*$/.test(el.textContent ?? ''),
+      ),
+    ).toBeInTheDocument();
   });
 });
