@@ -41,7 +41,7 @@ describe('HeroXrayAnnotation', () => {
     // Sibling label reads "Rule"
     expect(
       screen.getByText('MG-GO-SSA-HTTP-001').parentElement?.textContent,
-    ).toMatch(/^Rule\s+MG-/);
+    ).toMatch(/^Rule:\s+MG-/);
   });
 
   it('clicking "Why is this risky?" calls onOpenOverlay("why")', () => {
@@ -60,6 +60,26 @@ describe('HeroXrayAnnotation', () => {
     const { onOpenOverlay } = renderAnnotation(XRAY_SAMPLES.go, 'why');
     fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
     expect(onOpenOverlay).toHaveBeenCalledWith(null);
+  });
+
+  // 2026-06-09 — optional costBasis field added to XraySample. Renders a
+  // muted one-liner under the "$X/mo at <vendor> list price" so the
+  // back-of-envelope math is visible (e.g. the Go sample explains the $47k
+  // estimate as ~944k unique user_id values × $0.05/series/mo).
+  it('renders the costBasis one-liner when the sample has one (Go sample)', () => {
+    renderAnnotation(XRAY_SAMPLES.go);
+    const basis = screen.getByTestId('xray-cost-basis');
+    expect(basis).toBeInTheDocument();
+    expect(basis.textContent).toMatch(/1M MAU/);
+    expect(basis.textContent).toMatch(/\$0\.05\/series\/mo/);
+  });
+
+  it('omits the costBasis line when the sample does not define one', () => {
+    // Pick the first non-Go sample; the spec only ships costBasis on Go.
+    const samplesWithoutBasis = Object.values(XRAY_SAMPLES).filter((s) => !s.costBasis);
+    expect(samplesWithoutBasis.length).toBeGreaterThan(0);
+    renderAnnotation(samplesWithoutBasis[0]);
+    expect(screen.queryByTestId('xray-cost-basis')).toBeNull();
   });
 
   it('renders a linear SSA pill "[SSA] source → param → sink" (Gap 9)', () => {
