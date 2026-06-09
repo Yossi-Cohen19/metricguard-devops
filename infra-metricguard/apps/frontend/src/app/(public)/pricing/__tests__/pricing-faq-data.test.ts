@@ -4,8 +4,8 @@ import { PRICING_FAQ } from '../_data/pricing-faq';
 describe('PRICING_FAQ data — Spec §5.5 8 mandatory questions', () => {
   const ids = PRICING_FAQ.map((i) => i.id);
 
-  it('contains all 4 spec-mandated buyer-objection questions', () => {
-    expect(ids).toContain('faq-trial-enterprise');
+  it('contains all 4 buyer-objection questions (2026-06-09: faq-trial-enterprise → faq-evaluate-before-buying, removing the public free-trial language)', () => {
+    expect(ids).toContain('faq-evaluate-before-buying');
     expect(ids).toContain('faq-enterprise-billing');
     expect(ids).toContain('faq-air-gap');
     expect(ids).toContain('faq-self-hosted');

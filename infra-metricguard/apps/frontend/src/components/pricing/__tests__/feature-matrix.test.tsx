@@ -4,10 +4,10 @@ import { FeatureMatrix } from '../feature-matrix';
 import { TIER_FEATURES, TIER_GROUPS } from '@/lib/marketing/tier-features';
 
 describe('<FeatureMatrix />', () => {
-  it('renders 4 column headers: Feature / PAYG / Enterprise / OSS CLI', () => {
+  it('renders 3 column headers: Feature / Credits / Enterprise (OSS column removed 2026-06-09)', () => {
     render(<FeatureMatrix />);
     const headers = screen.getAllByRole('columnheader').map((th) => th.textContent?.trim());
-    expect(headers).toEqual(['Feature', 'Pay as you go', 'Enterprise', 'Open Source CLI']);
+    expect(headers).toEqual(['Feature', 'Credits', 'Enterprise']);
   });
 
   it('renders every group heading from TIER_GROUPS', () => {

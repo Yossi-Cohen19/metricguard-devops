@@ -21,21 +21,28 @@ export default function PricingPage() {
       <PricingJsonLd />
 
       <header className="mb-20 md:mb-32">
-        {/* Task 2.6 — Spec §5.1 row 1 + §5.2 editorial eyebrow.
-            --mg-danger kicker + uppercase tagline above the H1. */}
+        {/* 2026-06-09 — editorial eyebrow recolored to the emerald design
+            language used in the hero / capabilities; red kicker was reserved
+            for cost-risk semantics elsewhere on the page. */}
         <div className="mb-6 flex items-center gap-3">
           <span
             aria-hidden
-            className="inline-block h-[2px] w-12 bg-[color:var(--mg-danger)]"
+            className="inline-block h-[2px] w-12 bg-emerald-400"
           />
           <p className="text-xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
-            Pay for the scan. Save the incident.
+            Two paid paths. Same scanner.
           </p>
         </div>
         <h1 className="font-extrabold leading-[1.05] tracking-tighter text-[clamp(48px,6vw,84px)]">
-          Pricing
+          Predictable pricing for cardinality risk.
         </h1>
-        <p className="mt-6 text-[clamp(20px,2vw,24px)] text-muted-foreground">
+        <p className="mt-6 max-w-3xl text-[clamp(18px,1.6vw,22px)] text-muted-foreground">
+          Start with credits for local CLI scans. Move to Enterprise when every
+          PR, repo, and team needs automated gates, live telemetry validation,
+          and audit-ready evidence.
+        </p>
+        <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
+          <span aria-hidden>·</span>
           $50 catches what $47,000 misses.
         </p>
         {/* Plan 4 Phase 3 C-3: the canonical BillingToggle lives inside
@@ -51,12 +58,14 @@ export default function PricingPage() {
       </section>
 
       <section aria-labelledby="matrix-heading" className="mb-20 md:mb-28">
-        <div className="mb-8">
+        <div className="mb-8 max-w-3xl">
           <h2 id="matrix-heading" className="text-3xl font-semibold tracking-tight md:text-4xl">
-            What does each tier unlock
+            What changes when you move from credits to Enterprise?
           </h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Same engine across all three tiers. Reporting, compliance, and live cardinality scale up with the tier.
+          <p className="mt-3 text-sm text-muted-foreground md:text-base">
+            Same scanner. Credits are on-demand CLI scans; Enterprise adds
+            automation, live telemetry validation, compliance evidence, and
+            private deployment options.
           </p>
         </div>
         <FeatureMatrixSticky>

@@ -9,9 +9,9 @@ vi.mock('next/link', () => ({
 }));
 
 describe('Pricing hero — editorial whitespace + eyebrow (Spec §5.1 row 1 + §5.2)', () => {
-  it('renders the "Pay for the scan. Save the incident." eyebrow above the H1', () => {
+  it('renders the "Two paid paths. Same scanner." eyebrow above the H1 (2026-06-09 rewrite)', () => {
     render(<PricingPage />);
-    const eyebrow = screen.getByText(/pay for the scan\.?\s+save the incident\.?/i);
+    const eyebrow = screen.getByText(/two paid paths\.?\s+same scanner\.?/i);
     expect(eyebrow).toBeInTheDocument();
     // Eyebrow uses uppercase + widest tracking + muted color per Spec 1 brand kit
     expect(eyebrow.className).toMatch(/uppercase/);
