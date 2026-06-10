@@ -26,7 +26,12 @@ export function ReceiptsTooltip({ children, content }: ReceiptsTooltipProps) {
         <TooltipTrigger asChild>
           <span
             tabIndex={0}
-            className="underline decoration-dotted decoration-emerald-400/40 underline-offset-4 transition-colors hover:decoration-emerald-400/70 focus:outline-none focus-visible:decoration-emerald-400"
+            // 2026-06-09 — dotted-emerald underline removed (it read as a
+            // typo-correction underline behind the trigger phrase). Tooltip
+            // is still reachable on hover (Radix) and on keyboard focus —
+            // the focus-visible ring keeps a11y intact without a visible
+            // underline in the default state.
+            className="rounded-sm transition-colors focus:outline-none focus-visible:ring-1 focus-visible:ring-emerald-400/50"
           >
             {children}
           </span>
