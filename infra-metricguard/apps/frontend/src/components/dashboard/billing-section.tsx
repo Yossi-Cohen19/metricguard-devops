@@ -114,7 +114,7 @@ export function BillingSection({
   // Show confirming state while polling for webhook completion
   if (confirmingUpgrade) {
     return (
-      <div className="rounded-xl border border-border bg-background p-6">
+      <div className="rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <div className="flex items-center gap-2">
           <CreditCard className="h-5 w-5 text-brand-500" />
           <h2 className="text-lg font-semibold">Billing</h2>
@@ -187,7 +187,7 @@ export function BillingSection({
   };
 
   return (
-    <div className="rounded-xl border border-border bg-background p-6">
+    <div className="overflow-hidden rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
       <div className="flex items-center gap-2">
         <CreditCard className="h-5 w-5 text-brand-500" />
         <h2 className="text-lg font-semibold">Billing</h2>
@@ -196,7 +196,7 @@ export function BillingSection({
         Manage your MetricGuard subscription and payment method.
       </p>
 
-      <div className="mt-4 rounded-lg border border-border bg-muted p-4">
+      <div className="mt-4 rounded-lg border border-border/80 bg-background/50 p-4">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Current Plan</p>

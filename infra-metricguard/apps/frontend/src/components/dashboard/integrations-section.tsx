@@ -247,7 +247,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
   };
 
   return (
-    <Card>
+    <Card className="border-border/80 bg-card/70 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
       <CardHeader>
         <CardTitle className="text-base">Integrations</CardTitle>
         <p className="text-sm text-muted-foreground">
@@ -270,7 +270,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
         )}
 
         {/* Jira row */}
-        <div className="rounded-lg border p-4 space-y-3">
+        <div className="rounded-lg border border-border/80 bg-background/45 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <TicketCheck className="h-5 w-5 text-muted-foreground" />
@@ -415,7 +415,7 @@ export function IntegrationsSection({ isAdmin }: Props) {
         </div>
 
         {/* Slack row */}
-        <div className="rounded-lg border p-4 space-y-3">
+        <div className="rounded-lg border border-border/80 bg-background/45 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
               <MessageSquare className="h-5 w-5 text-muted-foreground" />

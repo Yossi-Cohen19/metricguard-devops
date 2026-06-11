@@ -5,6 +5,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { DURATION, EASE } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 
 export interface BundleCardProps {
   size: number;
@@ -15,9 +16,23 @@ export interface BundleCardProps {
   recommended: boolean;
   demoted: boolean;
   savingsUsd: number; // 0 for single-credit (no ghost line)
+  previewActive?: boolean;
+  onPreview?: (size: number) => void;
+  onPreviewEnd?: () => void;
 }
 
-export function BundleCard({ size, price, label, perScan, recommended, demoted, savingsUsd }: BundleCardProps) {
+export function BundleCard({
+  size,
+  price,
+  label,
+  perScan,
+  recommended,
+  demoted,
+  savingsUsd,
+  previewActive,
+  onPreview,
+  onPreviewEnd,
+}: BundleCardProps) {
   const [buying, setBuying] = useState(false);
   const reduce = useReducedMotion();
   async function buy() {
@@ -34,18 +49,28 @@ export function BundleCard({ size, price, label, perScan, recommended, demoted, 
     } finally { setBuying(false); }
   }
 
-  const rootClass = [
-    'flex flex-col gap-3 rounded-xl border bg-card p-5 h-full',
-    recommended ? 'border-mg-info border-2 shadow-md' : 'border-border',
+  const rootClass = cn(
+    'relative flex h-full flex-col gap-3 overflow-hidden rounded-xl border bg-card/80 p-5 transition-all duration-300',
+    'before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-primary/50 before:to-transparent before:opacity-0 before:transition-opacity',
+    recommended
+      ? 'border-mg-info/70 bg-[radial-gradient(circle_at_top_right,hsl(var(--primary)/0.16),transparent_42%)] shadow-[0_18px_80px_rgba(59,130,246,0.18)] before:opacity-100'
+      : 'border-border/80',
+    previewActive && 'ring-1 ring-primary/45 shadow-[0_16px_70px_rgba(59,130,246,0.16)]',
     demoted ? 'opacity-60' : '',
-  ].join(' ').trim();
+  );
+  const previewHandlers = {
+    onPointerEnter: () => onPreview?.(size),
+    onPointerLeave: onPreviewEnd,
+    onFocus: () => onPreview?.(size),
+    onBlur: onPreviewEnd,
+  };
 
   const body = (
     <>
       <div className="flex items-center justify-between">
         <p className="text-sm text-muted-foreground">{label}</p>
         {recommended && (
-          <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded bg-mg-info/15 text-mg-info">
+          <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-primary">
             RECOMMENDED
           </span>
         )}
@@ -94,13 +119,14 @@ export function BundleCard({ size, price, label, perScan, recommended, demoted, 
         whileHover={{ scale: 1.04 }}
         transition={{ duration: DURATION.fast, ease: EASE.outQuart }}
         className={rootClass}
+        {...previewHandlers}
       >
         {body}
       </motion.div>
     );
   }
   return (
-    <div data-testid={`bundle-card-${size}`} className={rootClass}>
+    <div data-testid={`bundle-card-${size}`} className={rootClass} {...previewHandlers}>
       {body}
     </div>
   );

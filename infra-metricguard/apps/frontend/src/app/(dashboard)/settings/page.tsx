@@ -32,6 +32,77 @@ function SettingsHeader() {
   );
 }
 
+function planLabel(tier: string): string {
+  if (tier === "pro" || tier === "enterprise") return "Enterprise";
+  if (tier === "credits") return "Credits";
+  return "Free";
+}
+
+function formatWebhookDate(lastWebhookAt: string | null): string {
+  if (!lastWebhookAt) return "Not observed";
+  const date = new Date(lastWebhookAt);
+  if (Number.isNaN(date.getTime())) return "Not observed";
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function SettingsOperationsGrid({
+  tier,
+  licenseKey,
+  lastWebhookAt,
+  isAdmin,
+}: {
+  tier: string;
+  licenseKey: string | null;
+  lastWebhookAt: string | null;
+  isAdmin: boolean;
+}) {
+  const cards = [
+    {
+      label: "Plan",
+      value: planLabel(tier),
+      detail: tier === "pro" || tier === "enterprise"
+        ? "Unlimited CI gates and priority support"
+        : "Credits and Enterprise controls available",
+    },
+    {
+      label: "License",
+      value: licenseKey ? "Provisioned" : isAdmin ? "Pending" : "Admin managed",
+      detail: licenseKey
+        ? "CLI and CI credentials are ready"
+        : isAdmin
+        ? "Provisioning fallback will retry"
+        : "Raw credentials stay with license admins",
+    },
+    {
+      label: "Billing Sync",
+      value: formatWebhookDate(lastWebhookAt),
+      detail: "Stripe webhook health is monitored below",
+    },
+    {
+      label: "Access",
+      value: isAdmin ? "Admin" : "Viewer",
+      detail: isAdmin ? "Can rotate keys and configure integrations" : "Read-only operational access",
+    },
+  ];
+
+  return (
+    <section aria-label="Settings operational status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      {cards.map((card) => (
+        <div
+          key={card.label}
+          className="rounded-xl border border-border/80 bg-card/70 p-4 shadow-[0_14px_50px_rgba(15,23,42,0.14)] backdrop-blur"
+        >
+          <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            {card.label}
+          </p>
+          <p className="mt-2 text-lg font-semibold tracking-tight">{card.value}</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{card.detail}</p>
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export default async function SettingsPage() {
   try {
     return await renderSettingsPage();
@@ -129,6 +200,12 @@ async function renderSettingsPage() {
 
       <SettingsHeader />
       <SettingsSectionNav />
+      <SettingsOperationsGrid
+        tier={tier}
+        licenseKey={licenseKey}
+        lastWebhookAt={lastWebhookAt}
+        isAdmin={isAdmin}
+      />
 
       {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
           SettingsHealthStrip pill href anchors correctly. */}
@@ -136,7 +213,7 @@ async function renderSettingsPage() {
       {/* anchor sentinel for page-compose grep: id="demo-mode" */}
 
       {/* License Key Section */}
-      <section id="license-key" className="scroll-mt-24 rounded-xl border border-border bg-background p-6">
+      <section id="license-key" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <h2 className="text-xl font-semibold tracking-tight">License Key</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your license key authenticates the MetricGuard CLI. Add it to your CI/CD pipeline as{" "}
@@ -188,7 +265,7 @@ async function renderSettingsPage() {
       </section>
 
       {/* Roles & Permissions */}
-      <div id="roles" className="scroll-mt-24 rounded-xl border border-border bg-card/60 p-6">
+      <div id="roles" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Live roster from your Clerk organization. Admins can change roles inline.

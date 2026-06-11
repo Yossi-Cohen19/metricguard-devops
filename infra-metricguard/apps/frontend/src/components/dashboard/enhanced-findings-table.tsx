@@ -14,10 +14,14 @@ import {
 } from "@tanstack/react-table";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import {
+  ArrowRight,
   ArrowUpDown,
+  Calculator,
+  DollarSign,
   Eye,
   EyeOff,
-  Filter,
+  Route,
+  Target,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -34,6 +38,7 @@ import {
 import { toast } from "sonner";
 import type { FindingSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
+import { cn } from "@/lib/utils";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
@@ -57,6 +62,170 @@ const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "
 interface Props {
   data: FindingSummary[];
   licenseKey?: string;
+}
+
+function formatConfidence(finding: FindingSummary): string {
+  const value = finding.confidence_score ?? finding.confidence ?? 0;
+  const pct = value <= 1 ? value * 100 : value;
+  return `${Math.round(pct)}%`;
+}
+
+function nonEmpty(value: string | null | undefined, fallback = "—"): string {
+  const trimmed = value?.trim();
+  return trimmed && trimmed.length > 0 ? trimmed : fallback;
+}
+
+function FindingSignalTrace({ finding }: { finding: FindingSummary }) {
+  const steps = [
+    {
+      label: "Entry",
+      value: nonEmpty(finding.repository, "Repository"),
+      detail: nonEmpty(finding.file_path, "No file path"),
+    },
+    {
+      label: "Label",
+      value: nonEmpty(finding.cardinality_archetype ?? finding.category, "Cardinality signal"),
+      detail: nonEmpty(finding.owner, "No CODEOWNER"),
+    },
+    {
+      label: "Sink",
+      value: nonEmpty(finding.ssa_sink, finding.rule_id),
+      detail: finding.ssa_sink ? "SSA-backed sink evidence" : "Rule evidence",
+    },
+  ];
+
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Route aria-hidden="true" className="h-4 w-4 text-primary" />
+          <h4 className="text-sm font-semibold">Source-to-sink trace</h4>
+        </div>
+        <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
+          {finding.ssa_sink ? "SSA" : "DFA"}
+        </span>
+      </div>
+      <div className="relative space-y-2 pl-4">
+        <div aria-hidden="true" className="absolute left-[7px] top-3 h-[calc(100%-24px)] w-px bg-border" />
+        {steps.map((step, i) => (
+          <div key={step.label} className="relative rounded-lg border border-border/80 bg-background/50 p-3">
+            <span
+              aria-hidden="true"
+              className="absolute -left-[22px] top-3 flex h-4 w-4 items-center justify-center rounded-full border border-primary/40 bg-background text-[9px] font-mono text-primary"
+            >
+              {i + 1}
+            </span>
+            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{step.label}</p>
+            <p className="mt-1 truncate text-sm font-medium">{step.value}</p>
+            <p className="mt-1 truncate text-xs text-muted-foreground">{step.detail}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FindingInspector({
+  finding,
+  index,
+  total,
+}: {
+  finding: FindingSummary | null;
+  index: number;
+  total: number;
+}) {
+  if (!finding) {
+    return (
+      <Card className="h-full border-dashed bg-card/50">
+        <CardContent className="flex min-h-[360px] items-center justify-center p-6 text-center text-sm text-muted-foreground">
+          No finding selected.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const roi = fixRoi(finding);
+  const effort = finding.fix_effort
+    ? `${finding.fix_effort}${finding.estimated_fix_minutes ? ` · ${finding.estimated_fix_minutes}m` : ""}`
+    : "Unscored";
+
+  return (
+    <Card className="sticky top-20 h-fit overflow-hidden border-primary/20 bg-card/85 shadow-[0_18px_80px_rgba(15,23,42,0.22)] backdrop-blur">
+      <CardContent className="p-0">
+        <div className="border-b border-border bg-[radial-gradient(circle_at_top_left,hsl(var(--primary)/0.16),transparent_34%),linear-gradient(135deg,hsl(var(--card)),hsl(var(--background)))] p-5">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+                Finding {index + 1} / {total}
+              </p>
+              <h3 className="mt-2 break-words font-mono text-sm font-semibold">{finding.rule_id}</h3>
+            </div>
+            <Badge variant={severityVariant[finding.severity] ?? "default"}>
+              {finding.severity}
+            </Badge>
+          </div>
+          <p className="mt-3 line-clamp-3 text-sm text-muted-foreground">{finding.message}</p>
+        </div>
+
+        <div className="grid grid-cols-3 border-b border-border text-sm">
+          <div className="border-r border-border p-4">
+            <div className="flex items-center gap-1.5 text-muted-foreground">
+              <DollarSign aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="font-mono text-[10px] uppercase tracking-wider">Waste</span>
+            </div>
+            <p className="mt-2 font-mono text-lg font-semibold tabular-nums text-severity-critical">
+              {formatUsd(finding.estimated_monthly_cost)}
+            </p>
+          </div>
+          <div className="border-r border-border p-4">
+            <div className="flex items-center gap-1.5 text-muted-foreground">
+              <Target aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="font-mono text-[10px] uppercase tracking-wider">Confidence</span>
+            </div>
+            <p className="mt-2 font-mono text-lg font-semibold tabular-nums">
+              {formatConfidence(finding)}
+            </p>
+          </div>
+          <div className="p-4">
+            <div className="flex items-center gap-1.5 text-muted-foreground">
+              <Calculator aria-hidden="true" className="h-3.5 w-3.5" />
+              <span className="font-mono text-[10px] uppercase tracking-wider">Fix ROI</span>
+            </div>
+            <p className="mt-2 font-mono text-lg font-semibold tabular-nums">
+              {roi.toFixed(0)}
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-5 p-5">
+          <div className="grid grid-cols-2 gap-3 text-sm">
+            <div className="rounded-lg border border-border/80 bg-background/50 p-3">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Owner</p>
+              <p className="mt-1 truncate font-mono text-primary">{nonEmpty(finding.owner)}</p>
+            </div>
+            <div className="rounded-lg border border-border/80 bg-background/50 p-3">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Effort</p>
+              <p className="mt-1 truncate font-medium">{effort}</p>
+            </div>
+            <div className="col-span-2 rounded-lg border border-border/80 bg-background/50 p-3">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Location</p>
+              <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{finding.file_path}</p>
+            </div>
+          </div>
+
+          <FindingSignalTrace finding={finding} />
+
+          <Link
+            href={`/findings/${finding.id}`}
+            className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+          >
+            Open finding
+            <ArrowRight aria-hidden="true" className="h-4 w-4" />
+          </Link>
+        </div>
+      </CardContent>
+    </Card>
+  );
 }
 
 export function EnhancedFindingsTable({ data, licenseKey }: Props) {
@@ -210,6 +379,60 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     }
     return result;
   }, [data, filters, showSuppressed]);
+
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(filteredData[0]?.id ?? null);
+  useEffect(() => {
+    if (filteredData.length === 0) {
+      setActiveFindingId(null);
+      return;
+    }
+    if (!activeFindingId || !filteredData.some((finding) => finding.id === activeFindingId)) {
+      setActiveFindingId(filteredData[0].id);
+    }
+  }, [activeFindingId, filteredData]);
+
+  useEffect(() => {
+    if (filteredData.length === 0) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key !== "j" && event.key !== "k") return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName;
+        if (
+          tag === "INPUT" ||
+          tag === "TEXTAREA" ||
+          tag === "SELECT" ||
+          target.isContentEditable ||
+          target.closest('[role="dialog"]')
+        ) {
+          return;
+        }
+      }
+
+      event.preventDefault();
+      const currentIndex = Math.max(
+        0,
+        filteredData.findIndex((finding) => finding.id === activeFindingId),
+      );
+      const nextIndex =
+        event.key === "j"
+          ? Math.min(filteredData.length - 1, currentIndex + 1)
+          : Math.max(0, currentIndex - 1);
+      setActiveFindingId(filteredData[nextIndex]?.id ?? null);
+    }
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeFindingId, filteredData]);
+
+  const activeFinding = useMemo(
+    () => filteredData.find((finding) => finding.id === activeFindingId) ?? null,
+    [activeFindingId, filteredData],
+  );
+  const activeIndex = activeFinding
+    ? Math.max(0, filteredData.findIndex((finding) => finding.id === activeFinding.id))
+    : 0;
 
   // Spec 2 §4.2(d): the bulk bar reads the intent-preview totals (savings + minutes)
   // off the selected rows, so we hand it the FindingSummary shape, not just ids.
@@ -461,128 +684,139 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         </div>
       </div>
 
-      {/* Table with horizontal scroll on small screens */}
-      <Card>
-        <CardContent className="p-0 overflow-x-auto">
-          <Table>
-            <TableHeader>
-              {table.getHeaderGroups().map((headerGroup) => (
-                <TableRow key={headerGroup.id}>
-                  {headerGroup.headers.map((header) => (
-                    <TableHead key={header.id}>
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
-                    </TableHead>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,0.55fr)]">
+        <div className="min-w-0 space-y-3">
+          {/* Table with horizontal scroll on small screens */}
+          <Card className="overflow-hidden border-border/80 bg-card/70">
+            <CardContent className="p-0 overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <TableRow key={headerGroup.id}>
+                      {headerGroup.headers.map((header) => (
+                        <TableHead key={header.id}>
+                          {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                        </TableHead>
+                      ))}
+                    </TableRow>
                   ))}
-                </TableRow>
-              ))}
-            </TableHeader>
-            <TableBody>
-              {table.getRowModel().rows.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                    No findings found.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                table.getRowModel().rows.map((row) => {
-                  const isSsaDanger =
-                    row.original.classification === "TRUE_DANGER" &&
-                    !!row.original.ssa_sink;
-                  const isNoise = row.original.classification === "NOISE";
-                  const isSuppressed = row.original.status === "suppressed";
-                  const rowClasses = [
-                    isSuppressed ? "opacity-50" : "",
-                    isNoise ? "opacity-60" : "",
-                  ]
-                    .filter(Boolean)
-                    .join(" ");
-                  const f = row.original;
-                  const showPeek = peekId === f.id && !!licenseKey;
-                  return (
-                  <Fragment key={row.id}>
-                  <TableRow
-                    className={rowClasses}
-                    style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
-                    data-ssa-danger={isSsaDanger ? "true" : undefined}
-                    // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
-                    // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->
-                    // setPeekId). Stamped here so /preview/findings can assert
-                    // the surface is mounted without exercising hover timing.
-                    data-testid="finding-row-peek-trigger"
-                    onMouseEnter={() => onRowEnter(f.id)}
-                    onMouseLeave={onRowLeave}
-                  >
-                    {row.getVisibleCells().map((cell) => {
-                      const isCheckbox = cell.column.id === "select";
-                      if (isCheckbox) {
-                        return (
-                          <TableCell key={cell.id}>
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                          </TableCell>
-                        );
-                      }
-                      return (
-                        <TableCell key={cell.id} className="p-0">
-                          <Link
-                            href={`/findings/${row.original.id}`}
-                            className="block px-4 py-3 hover:bg-accent/30 transition-colors duration-150"
-                            tabIndex={0}
-                          >
-                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                          </Link>
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                  {showPeek && licenseKey && (
+                </TableHeader>
+                <TableBody>
+                  {table.getRowModel().rows.length === 0 ? (
                     <TableRow>
-                      <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
-                        <FindingRowPeekDrawer
-                          openId={peekId}
-                          licenseKey={licenseKey}
-                          filePath={f.file_path}
-                          startLine={0}
-                          findingId={f.id}
-                          onClose={closePeek}
-                        />
+                      <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
+                        No findings found.
                       </TableCell>
                     </TableRow>
+                  ) : (
+                    table.getRowModel().rows.map((row) => {
+                      const isSsaDanger =
+                        row.original.classification === "TRUE_DANGER" &&
+                        !!row.original.ssa_sink;
+                      const isNoise = row.original.classification === "NOISE";
+                      const isSuppressed = row.original.status === "suppressed";
+                      const f = row.original;
+                      const isActive = activeFindingId === f.id;
+                      const rowClasses = cn(
+                        "cursor-pointer transition-colors outline-none focus-visible:bg-accent/40 focus-visible:ring-1 focus-visible:ring-primary/40",
+                        isActive ? "bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-accent/25",
+                        isSuppressed ? "opacity-50" : "",
+                        isNoise ? "opacity-60" : "",
+                      );
+                      const showPeek = peekId === f.id && !!licenseKey;
+                      return (
+                      <Fragment key={row.id}>
+                      <TableRow
+                        className={rowClasses}
+                        style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
+                        data-ssa-danger={isSsaDanger ? "true" : undefined}
+                        // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
+                        // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->
+                        // setPeekId). Stamped here so /preview/findings can assert
+                        // the surface is mounted without exercising hover timing.
+                        data-testid="finding-row-peek-trigger"
+                        tabIndex={0}
+                        aria-selected={isActive}
+                        onClick={() => setActiveFindingId(f.id)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") router.push(`/findings/${f.id}`);
+                          if (event.key === " ") {
+                            event.preventDefault();
+                            setActiveFindingId(f.id);
+                          }
+                        }}
+                        onMouseEnter={() => onRowEnter(f.id)}
+                        onMouseLeave={onRowLeave}
+                      >
+                        {row.getVisibleCells().map((cell) => {
+                          const isCheckbox = cell.column.id === "select";
+                          if (isCheckbox) {
+                            return (
+                              <TableCell key={cell.id}>
+                                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                              </TableCell>
+                            );
+                          }
+                          return (
+                            <TableCell key={cell.id} className="px-4 py-3">
+                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                            </TableCell>
+                          );
+                        })}
+                      </TableRow>
+                      {showPeek && licenseKey && (
+                        <TableRow>
+                          <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
+                            <FindingRowPeekDrawer
+                              openId={peekId}
+                              licenseKey={licenseKey}
+                              filePath={f.file_path}
+                              startLine={0}
+                              findingId={f.id}
+                              onClose={closePeek}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      )}
+                      </Fragment>
+                      );
+                    })
                   )}
-                  </Fragment>
-                  );
-                })
-              )}
-            </TableBody>
-          </Table>
-        </CardContent>
-      </Card>
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
 
-      {/* Pagination */}
-      <div className="flex items-center justify-between text-sm text-muted-foreground">
-        <span>{filteredData.length} findings</span>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => table.previousPage()}
-            disabled={!table.getCanPreviousPage()}
-            className="cursor-pointer"
-          >
-            Previous
-          </Button>
-          <span>
-            Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => table.nextPage()}
-            disabled={!table.getCanNextPage()}
-            className="cursor-pointer"
-          >
-            Next
-          </Button>
+          {/* Pagination */}
+          <div className="flex items-center justify-between text-sm text-muted-foreground">
+            <span>{filteredData.length} findings</span>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => table.previousPage()}
+                disabled={!table.getCanPreviousPage()}
+                className="cursor-pointer"
+              >
+                Previous
+              </Button>
+              <span>
+                Page {table.getState().pagination.pageIndex + 1} of {table.getPageCount()}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => table.nextPage()}
+                disabled={!table.getCanNextPage()}
+                className="cursor-pointer"
+              >
+                Next
+              </Button>
+            </div>
+          </div>
         </div>
+
+        <FindingInspector finding={activeFinding} index={activeIndex} total={filteredData.length} />
       </div>
 
       {/*

@@ -19,6 +19,7 @@ import { toast } from 'sonner';
 import { PREVIEW_FIXTURE_FINDING, type PreviewFixtureFinding } from '@/lib/demo-mode/preview-fixture';
 import { createAnonymizer } from '@/lib/demo-mode/anonymize';
 import { DURATION, EASE } from '@/lib/motion';
+import { cn } from '@/lib/utils';
 
 interface Props {
   initialDemoMode: boolean;
@@ -77,10 +78,23 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
   }
 
   return (
-    <section id="demo-mode" className="scroll-mt-24 rounded-xl border border-border bg-background p-6">
+    <section id="demo-mode" className="relative overflow-hidden scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.18)] backdrop-blur">
+      <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight">Demo Mode</h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-semibold tracking-tight">Demo Mode</h2>
+            <span
+              className={cn(
+                "rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",
+                demoMode
+                  ? "border-primary/30 bg-primary/10 text-primary"
+                  : "border-border bg-muted/40 text-muted-foreground",
+              )}
+            >
+              {demoMode ? "Active" : "Standby"}
+            </span>
+          </div>
           <p className="mt-1 text-sm text-muted-foreground">
             Anonymize repo names, owner handles, file paths, label names, and round $-values for
             the entire dashboard AND every Canva export.
@@ -119,7 +133,12 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
               data-layout-id={`demo-preview-fixture-${kind}`}
               data-testid={i === 0 ? 'demo-preview-left' : 'demo-preview-right'}
               transition={{ duration: DURATION.base, ease: EASE.outQuart }}
-              className="rounded-lg border border-border bg-muted/30 p-4 font-mono text-xs tabular-nums"
+              className={cn(
+                "relative overflow-hidden rounded-lg border p-4 font-mono text-xs tabular-nums transition-colors",
+                kind === 'demo'
+                  ? "border-primary/25 bg-primary/5"
+                  : "border-border bg-background/45",
+              )}
             >
               <div className="mb-2 flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted-foreground">
                 {kind === 'auth' ? 'Authenticated view' : 'Demo Mode view'}
@@ -133,6 +152,13 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
               <div>label: {fixture.label_name}</div>
               <div>${fixture.estimated_monthly_cost.toLocaleString()}/mo</div>
               <div>owner: {fixture.owner}</div>
+              {kind === 'demo' && (
+                <div aria-hidden="true" className="mt-3 space-y-1.5">
+                  <div className="h-1.5 w-3/4 rounded-full bg-primary/20" />
+                  <div className="h-1.5 w-1/2 rounded-full bg-primary/15" />
+                  <div className="h-1.5 w-2/3 rounded-full bg-primary/10" />
+                </div>
+              )}
             </m.div>
           ))}
         </div>

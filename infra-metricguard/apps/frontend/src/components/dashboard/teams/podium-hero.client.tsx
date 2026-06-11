@@ -30,8 +30,13 @@ export interface PodiumHeroProps {
 }
 
 const ICONS = [Crown, Medal, Award] as const;
-const BORDERS = ["border-amber-400/70", "border-zinc-300/60", "border-orange-700/60"] as const;
+const BORDERS = ["border-amber-400/25", "border-zinc-300/20", "border-orange-700/25"] as const;
 const ACCENT_TEXTS = ["text-amber-400", "text-zinc-300", "text-orange-500"] as const;
+const GLOW_CLASSES = [
+  "before:bg-amber-400/10 after:bg-amber-400/20",
+  "before:bg-zinc-300/10 after:bg-zinc-300/15",
+  "before:bg-orange-700/10 after:bg-orange-700/15",
+] as const;
 // Sparkline accent matches the medal color above. Bronze drops to 700 so the
 // line is visible on the card background; the medal icon variant keeps 500 for
 // glyph weight reasons.
@@ -46,6 +51,7 @@ interface PodiumCardProps {
   border: string;
   accentText: string;
   sparkAccent: string;
+  glow: string;
   label: string;
   reduce: boolean;
   trendPoints?: OwnerTrendPoint[];
@@ -54,7 +60,7 @@ interface PodiumCardProps {
 // Inner component so the per-card `useCountUp` call sits at the top level
 // of its own component — keeps React rules-of-hooks happy even though the
 // parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
-function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints }: PodiumCardProps) {
+function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, glow, label, reduce, trendPoints }: PodiumCardProps) {
   return (
     <m.div
       data-testid={`podium-rank-${rank}`}
@@ -65,10 +71,20 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           ? { duration: 0.00001 }
           : { ...SPRING.soft, delay: index * 0.04 }
       }
-      className="relative"
+      className="group relative"
     >
-      <Card className={cn("border-2 bg-card/80 backdrop-blur", border)}>
-        <CardContent className="pt-6">
+      <Card
+        className={cn(
+          "relative overflow-hidden border bg-card/80 backdrop-blur transition-all duration-300",
+          "before:pointer-events-none before:absolute before:inset-0 before:opacity-0 before:transition-opacity before:duration-300",
+          "after:pointer-events-none after:absolute after:-right-10 after:-top-16 after:h-32 after:w-32 after:rounded-full after:blur-3xl after:opacity-0 after:transition-opacity after:duration-300",
+          "hover:-translate-y-0.5 hover:border-border/80 hover:shadow-[0_18px_70px_rgba(15,23,42,0.24)]",
+          "hover:before:opacity-100 hover:after:opacity-100 focus-within:before:opacity-100 focus-within:after:opacity-100",
+          border,
+          glow,
+        )}
+      >
+        <CardContent className="relative z-10 pt-6">
           <div className="flex items-center justify-between">
             <span className={cn("inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider", accentText)}>
               <Icon aria-hidden="true" className="h-4 w-4" />
@@ -83,7 +99,7 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           </div>
           <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
           <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
-          <p className="mt-4 text-3xl font-bold tabular-nums">
+          <p className="mt-5 text-4xl font-bold tracking-tight tabular-nums">
             {/* Locale-locked en-US formatter so SSR and client hydration render
                 the same thousands separator regardless of browser locale.
                 Financial rank cards must be truthful on first paint; entrance
@@ -96,7 +112,7 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
               rank-3 bronze visually thread top→bottom. NO recharts (see
               podium-sparkline.client.tsx top comment). */}
           {trendPoints && trendPoints.length > 0 ? (
-            <div className="mt-3 flex items-center gap-2">
+            <div className="mt-4 flex translate-y-1 items-center gap-2 opacity-0 transition-all duration-300 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100">
               <PodiumSparkline
                 points={trendPoints}
                 className={cn(sparkAccent)}
@@ -143,6 +159,7 @@ export function PodiumHero({ teams, trendByOwner, className }: PodiumHeroProps) 
           border={BORDERS[i]}
           accentText={ACCENT_TEXTS[i]}
           sparkAccent={SPARK_ACCENTS[i]}
+          glow={GLOW_CLASSES[i]}
           label={LABELS[i]}
           reduce={reduce}
           trendPoints={trendByOwner?.[team.name]}

@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { ArrowRight, Gauge, Route, ShieldCheck } from "lucide-react";
+import { Activity, ArrowRight, Gauge, Route, ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/card";
+import { cn } from "@/lib/utils";
 import type { FinOpsOverview, FindingSummary } from "@/lib/api";
 
 function formatUsd(value: number): string {
@@ -25,6 +26,10 @@ export function OverviewExecutiveBrief({
   const policyReady = overview.policy_pass_rate > 0;
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/docs/cli#how-to-scan";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
+  const pulseTone =
+    overview.open_findings_count > 0
+      ? "border-severity-critical/35 bg-severity-critical/10 text-severity-critical"
+      : "border-severity-resolved/35 bg-severity-resolved/10 text-severity-resolved";
 
   const cells = [
     {
@@ -59,7 +64,10 @@ export function OverviewExecutiveBrief({
         {cells.map((cell) => {
           const Icon = cell.icon;
           return (
-            <Card key={cell.label} className="p-4">
+            <Card
+              key={cell.label}
+              className="border-border/80 bg-card/70 p-4 shadow-[0_14px_50px_rgba(15,23,42,0.14)] backdrop-blur"
+            >
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -78,12 +86,24 @@ export function OverviewExecutiveBrief({
           );
         })}
 
-        <Card className="flex min-h-[132px] flex-col justify-between p-4">
+        <Card className="relative flex min-h-[132px] min-w-[220px] flex-col justify-between overflow-hidden border-border/80 bg-card/70 p-4 shadow-[0_14px_50px_rgba(15,23,42,0.14)] backdrop-blur">
+          <div
+            aria-hidden="true"
+            className={cn(
+              "absolute right-4 top-4 flex h-14 w-14 items-center justify-center rounded-full border",
+              pulseTone,
+            )}
+          >
+            <span className="absolute h-10 w-10 rounded-full border border-current/35" />
+            <span className="absolute h-7 w-7 rounded-full border border-current/45" />
+            <span className="h-2 w-2 rounded-full bg-current shadow-[0_0_18px_currentColor]" />
+          </div>
           <div>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-              Next control
+            <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              <Activity aria-hidden="true" className="h-3 w-3" />
+              Live pulse
             </p>
-            <p className="mt-2 text-sm font-semibold">
+            <p className="mt-2 max-w-[11rem] text-sm font-semibold">
               {findings.length > 0 ? "Stop the most expensive merge first" : "Keep CI producing evidence"}
             </p>
           </div>
