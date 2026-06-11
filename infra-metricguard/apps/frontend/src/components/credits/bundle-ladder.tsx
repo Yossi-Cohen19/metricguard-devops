@@ -82,7 +82,7 @@ export function BundleLadder() {
           <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
             Bundle economics
           </p>
-          <p className="mt-2 text-2xl font-bold tabular-nums">
+          <p className="mt-2 text-xl font-bold tabular-nums">
             {formatPerCreditLabel(preview.perScan)}
           </p>
           <p className="mt-1 text-xs text-muted-foreground">

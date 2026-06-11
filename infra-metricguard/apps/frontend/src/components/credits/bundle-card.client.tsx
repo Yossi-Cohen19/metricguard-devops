@@ -94,11 +94,7 @@ export function BundleCard({
           loaded in app/layout.tsx. */}
       <p
         data-testid={`bundle-card-${size}-lead-price`}
-        className={
-          recommended
-            ? 'text-4xl font-mono font-bold tabular-nums'
-            : 'text-3xl font-mono font-bold tabular-nums'
-        }
+        className="text-2xl font-mono font-bold leading-tight tabular-nums"
       >
         {formatPerCreditLabel(perScan)}
       </p>

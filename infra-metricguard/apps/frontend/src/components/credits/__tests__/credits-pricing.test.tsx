@@ -50,7 +50,7 @@ describe('<BundleCard /> pricing typography (Inc 13 Task 13.11)', () => {
     expect(numeral!.textContent).toContain('$250 total');
   });
 
-  it('applies font-mono+tabular-nums consistently on the non-recommended (text-3xl) ramp', () => {
+  it('applies font-mono+tabular-nums consistently on the compact ramp', () => {
     render(
       <BundleCard
         size={10}
@@ -66,6 +66,6 @@ describe('<BundleCard /> pricing typography (Inc 13 Task 13.11)', () => {
     const lead = screen.getByTestId('bundle-card-10-lead-price');
     expect(lead.className).toContain('font-mono');
     expect(lead.className).toContain('tabular-nums');
-    expect(lead.className).toContain('text-3xl');
+    expect(lead.className).toContain('text-2xl');
   });
 });

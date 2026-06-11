@@ -16,10 +16,10 @@ describe('BundleLadder', () => {
     expect(card.textContent).toMatch(/RECOMMENDED/);
   });
 
-  it('per-scan price is the dominant (largest) text in each card — checked via testid', () => {
+  it('per-credit price uses compact typography in each card — checked via testid', () => {
     render(<BundleLadder />);
     const leadPrice = screen.getByTestId('bundle-card-25-lead-price');
-    expect(leadPrice.className).toMatch(/text-4xl|text-3xl/);
+    expect(leadPrice.className).toContain('text-2xl');
     expect(leadPrice.textContent).toBe('$32/credit');
   });
 
