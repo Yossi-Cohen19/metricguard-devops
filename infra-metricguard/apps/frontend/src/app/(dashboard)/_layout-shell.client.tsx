@@ -39,7 +39,9 @@ export function DashboardLayoutShell({
           onMobileMenuOpen={() => setMobileOpen(true)}
           initialDemoMode={demoMode}
         />
-        <main className="flex-1 overflow-y-auto p-6 mesh-bg">{children}</main>
+        <main className="dashboard-mesh-page flex-1 overflow-y-auto p-6">
+          <div className="dashboard-content-layer relative z-10">{children}</div>
+        </main>
       </div>
       <CommandPalette />
     </div>

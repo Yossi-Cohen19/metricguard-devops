@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Loader2, MessageSquare, TicketCheck, Save, X } from "lucide-react";
+import { Loader2, Save, X } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "sonner";
 import { IntegrationTestButton } from "./integration-test-button.client";
@@ -273,7 +273,9 @@ export function IntegrationsSection({ isAdmin }: Props) {
         <div className="rounded-lg border border-border/80 bg-background/45 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <TicketCheck className="h-5 w-5 text-muted-foreground" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#2684FF]/30 bg-[#2684FF]/10">
+                <JiraBrandIcon className="h-5 w-5" />
+              </div>
               <div>
                 <p className="font-medium text-sm">Jira — Auto-Create Tickets</p>
                 <p className="text-xs text-muted-foreground">
@@ -418,7 +420,9 @@ export function IntegrationsSection({ isAdmin }: Props) {
         <div className="rounded-lg border border-border/80 bg-background/45 p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <MessageSquare className="h-5 w-5 text-muted-foreground" />
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-background/50">
+                <SlackBrandIcon className="h-5 w-5" />
+              </div>
               <div>
                 <p className="font-medium text-sm">Slack — Alert Cards</p>
                 <p className="text-xs text-muted-foreground">
@@ -523,5 +527,49 @@ export function IntegrationsSection({ isAdmin }: Props) {
         )}
       </CardContent>
     </Card>
+  );
+}
+
+function JiraBrandIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
+      <path
+        fill="#2684FF"
+        d="M28.7 14.6 17.4 3.3 16.3 2.2 7.8 10.7l5.7 5.7 2.8 2.8 8.5 8.5 8.5-8.5-4.6-4.6Z"
+      />
+      <path
+        fill="url(#jira-gradient-a)"
+        d="M16.3 10.7 7.8 2.2 3.3 6.7c-1.4 1.4-1.4 3.7 0 5.1l5.8 5.8 7.2-6.9Z"
+      />
+      <path
+        fill="url(#jira-gradient-b)"
+        d="M16.3 19.2 9.1 26.4l3.5 3.5c1.4 1.4 3.7 1.4 5.1 0l3.5-3.5-4.9-7.2Z"
+      />
+      <defs>
+        <linearGradient id="jira-gradient-a" x1="12.2" x2="4.7" y1="9.3" y2="9.3" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0052CC" />
+          <stop offset="1" stopColor="#2684FF" />
+        </linearGradient>
+        <linearGradient id="jira-gradient-b" x1="18.2" x2="11.5" y1="22.5" y2="29.2" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#0052CC" />
+          <stop offset="1" stopColor="#2684FF" />
+        </linearGradient>
+      </defs>
+    </svg>
+  );
+}
+
+function SlackBrandIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
+      <rect width="6.8" height="14" x="12.6" y="2" fill="#36C5F0" rx="3.4" />
+      <rect width="14" height="6.8" x="16" y="12.6" fill="#2EB67D" rx="3.4" />
+      <rect width="6.8" height="14" x="12.6" y="16" fill="#ECB22E" rx="3.4" />
+      <rect width="14" height="6.8" x="2" y="12.6" fill="#E01E5A" rx="3.4" />
+      <circle cx="9.2" cy="5.4" r="3.4" fill="#36C5F0" />
+      <circle cx="26.6" cy="9.2" r="3.4" fill="#2EB67D" />
+      <circle cx="22.8" cy="26.6" r="3.4" fill="#ECB22E" />
+      <circle cx="5.4" cy="22.8" r="3.4" fill="#E01E5A" />
+    </svg>
   );
 }

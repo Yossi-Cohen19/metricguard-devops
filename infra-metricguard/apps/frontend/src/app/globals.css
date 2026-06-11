@@ -171,6 +171,53 @@
       radial-gradient(at 50% 90%, hsla(190, 98%, 38%, 0.04) 0px, transparent 40%);
   }
 
+  .dashboard-mesh-page {
+    position: relative;
+    isolation: isolate;
+    background-color: hsl(var(--background));
+    background-image:
+      radial-gradient(900px 520px at 14% 0%, hsl(162 74% 36% / 0.18), transparent 62%),
+      radial-gradient(820px 520px at 88% 3%, hsl(265 84% 50% / 0.15), transparent 62%),
+      radial-gradient(760px 480px at 54% 20%, hsl(217 91% 60% / 0.12), transparent 66%),
+      linear-gradient(180deg, hsl(224 32% 8%), hsl(228 26% 6%) 42%, hsl(230 24% 6%));
+  }
+
+  .dashboard-mesh-page::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    background-image:
+      linear-gradient(hsl(216 40% 70% / 0.025) 1px, transparent 1px),
+      linear-gradient(90deg, hsl(216 40% 70% / 0.025) 1px, transparent 1px);
+    background-size: 32px 32px;
+    mask-image: linear-gradient(to bottom, black 0%, black 42%, transparent 100%);
+  }
+
+  .dashboard-mesh-page::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    background:
+      radial-gradient(640px 360px at 25% 55%, hsl(164 75% 44% / 0.08), transparent 72%),
+      radial-gradient(680px 420px at 76% 48%, hsl(217 91% 60% / 0.08), transparent 74%);
+  }
+
+  .dashboard-content-layer :is(.bg-card, [class*="bg-card/"]) {
+    background-color: hsl(228 24% 10% / 0.72);
+  }
+
+  .dashboard-content-layer :is(.bg-background, [class*="bg-background/"]) {
+    background-color: hsl(228 28% 7% / 0.56);
+  }
+
+  .dashboard-content-layer :is(.border-border, [class*="border-border/"]) {
+    border-color: hsl(222 35% 24% / 0.72);
+  }
+
   .glass {
     @apply bg-card/60 backdrop-blur-xl border border-border/50;
   }

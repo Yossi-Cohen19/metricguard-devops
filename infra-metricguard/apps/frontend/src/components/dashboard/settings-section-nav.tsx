@@ -3,12 +3,6 @@ import { CreditCard, KeyRound, PlugZap, Shield, Users } from "lucide-react";
 
 const ITEMS = [
   {
-    href: "#demo-mode",
-    label: "Demo",
-    helper: "Sanitized executive sharing",
-    icon: Shield,
-  },
-  {
     href: "#license-key",
     label: "License",
     helper: "CLI secret and CI snippets",
@@ -31,6 +25,12 @@ const ITEMS = [
     label: "Roles",
     helper: "Admins and permissions",
     icon: Users,
+  },
+  {
+    href: "#demo-mode",
+    label: "Demo",
+    helper: "Sanitized executive sharing",
+    icon: Shield,
   },
 ] as const;
 

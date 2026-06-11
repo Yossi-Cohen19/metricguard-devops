@@ -207,11 +207,6 @@ async function renderSettingsPage() {
         isAdmin={isAdmin}
       />
 
-      {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
-          SettingsHealthStrip pill href anchors correctly. */}
-      <DemoModePanel initialDemoMode={demoMode} isAdmin={isAdmin} />
-      {/* anchor sentinel for page-compose grep: id="demo-mode" */}
-
       {/* License Key Section */}
       <section id="license-key" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <h2 className="text-xl font-semibold tracking-tight">License Key</h2>
@@ -275,6 +270,11 @@ async function renderSettingsPage() {
         )}
         <RoleMatrixAccordion />
       </div>
+
+      {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
+          SettingsHealthStrip pill href anchors correctly. */}
+      <DemoModePanel initialDemoMode={demoMode} isAdmin={isAdmin} />
+      {/* anchor sentinel for page-compose grep: id="demo-mode" */}
     </div>
   );
 }
