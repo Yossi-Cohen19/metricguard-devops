@@ -24,7 +24,7 @@ export function OverviewExecutiveBrief({
   )[0];
   const topCost = topFinding?.estimated_monthly_cost ?? 0;
   const policyReady = overview.policy_pass_rate > 0;
-  const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/docs/cli#how-to-scan";
+  const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
   const pulseTone =
     overview.open_findings_count > 0

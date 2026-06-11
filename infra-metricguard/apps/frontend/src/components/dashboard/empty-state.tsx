@@ -87,7 +87,7 @@ export function EmptyState({
             </pre>
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-center gap-3">
               <Button asChild variant="default" size="sm" className="gap-2">
-                <Link href="/settings">
+                <Link href="/settings#license-key">
                   Get license key
                   <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
                 </Link>

@@ -53,7 +53,7 @@ export function FindingsFirstScanPanel() {
 
           <div className="mt-5 flex flex-col gap-3 sm:flex-row">
             <Button asChild size="sm" className="gap-2">
-              <Link href="/settings">
+              <Link href="/settings#license-key">
                 Get license key
                 <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
               </Link>

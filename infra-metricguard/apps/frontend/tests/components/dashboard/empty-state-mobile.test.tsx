@@ -1,11 +1,11 @@
-// Plan 4 Phase 2 Task 8.2 — generic <EmptyState /> mobile CLI overflow fix.
+// Plan 4 Phase 2 Task 8.2 / Phase 3 Task 7.4 —
+// generic <EmptyState /> mobile CLI overflow fix.
 //
 // Two mobile-overflow regressions for the "no-scans" variant:
-//   1. The CLI <pre> previously used the default `whitespace-pre` behaviour
-//      from `<pre>` and could overflow horizontally on narrow viewports.
-//      We assert it carries `whitespace-pre`, `break-normal`, and
-//      `overflow-x-auto` so the user can scroll horizontally and the box
-//      itself never widens past its container.
+//   1. The CLI <pre> previously used the default `whitespace-pre` behavior
+//      from `<pre>` and could overflow horizontally on narrow viewports. The
+//      current two-line continuation wraps in-place so the license flag is
+//      visible without horizontal scrolling.
 //   2. The CTA wrapper previously rendered as `flex flex-wrap`. On narrow
 //      viewports the three CTAs wrapped awkwardly. We assert it now uses
 //      `flex-col sm:flex-row sm:items-center sm:justify-center gap-3`
@@ -17,14 +17,14 @@ import '@testing-library/jest-dom/vitest';
 import { EmptyState } from '@/components/dashboard/empty-state';
 
 describe('<EmptyState /> mobile CLI overflow (Plan 4 Phase 2 Task 8.2)', () => {
-  it('CLI <pre> has whitespace-pre, break-normal, overflow-x-auto', () => {
+  it('CLI <pre> wraps the two-line command without horizontal overflow', () => {
     const { container } = render(<EmptyState variant="no-scans" />);
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();
     const cls = pre!.className;
-    expect(cls).toMatch(/whitespace-pre(?!-)/);
-    expect(cls).toMatch(/break-normal/);
-    expect(cls).toMatch(/overflow-x-auto/);
+    expect(cls).toMatch(/whitespace-pre-wrap/);
+    expect(cls).toMatch(/break-words/);
+    expect(cls).not.toMatch(/overflow-x-auto/);
   });
 
   it('CTA wrapper stacks on mobile (flex-col) and flows horizontally on sm+', () => {

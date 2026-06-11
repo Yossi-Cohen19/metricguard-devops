@@ -49,12 +49,16 @@ vi.mock('@/lib/api', async () => {
   return { ...actual, fetchFindingsList: vi.fn().mockResolvedValue([]) };
 });
 
-describe('Findings page integration — empty branch copy', () => {
-  it('passes Spec 1 §5 title override to EmptyState', async () => {
+describe('Findings page integration — empty branch activation panel', () => {
+  it('renders the first-scan panel and routes onboarding to Settings license snippets', async () => {
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
     const ui = await Page();
     const { container } = render(ui as React.ReactElement);
-    expect(container.textContent).toMatch(/highest-cost finding/i);
+    expect(container.textContent).toMatch(/Run one scan, get the triage surface/i);
+    expect(screen.getByRole('link', { name: /get license key/i })).toHaveAttribute(
+      'href',
+      '/settings#license-key',
+    );
     expect(container.textContent).not.toMatch(/No scans uploaded yet/i);
   });
 });

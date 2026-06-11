@@ -50,7 +50,7 @@ export function RecentScansTimeline({ scans = [] }: RecentScansTimelineProps) {
         ))}
       </div>
       <Link
-        href="/docs/cli#how-to-scan"
+        href="/settings#license-key"
         className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
       >
         Run your first scan

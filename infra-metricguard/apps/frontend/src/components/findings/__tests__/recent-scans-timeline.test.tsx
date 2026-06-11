@@ -10,7 +10,7 @@ describe('<RecentScansTimeline /> (Inc 13 Task 13.10)', () => {
     expect(screen.getAllByTestId('scan-skeleton-row')).toHaveLength(4);
     const cta = screen.getByRole('link', { name: /run your first scan/i });
     expect(cta).toBeInTheDocument();
-    expect(cta.getAttribute('href')).toBe('/docs/cli#how-to-scan');
+    expect(cta.getAttribute('href')).toBe('/settings#license-key');
   });
 
   it('renders nothing when scans is non-empty (callers own the populated render)', () => {
