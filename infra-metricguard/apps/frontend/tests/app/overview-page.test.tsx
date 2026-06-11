@@ -29,6 +29,9 @@ vi.mock("@/lib/api", () => ({
   ]),
   getOrgLicenseKey: vi.fn().mockResolvedValue("mg_test_123"),
 }));
+vi.mock("@/lib/api-server", () => ({
+  getOrgLicenseKey: vi.fn().mockResolvedValue("mg_test_123"),
+}));
 vi.mock("@/lib/auth-helper", () => ({ safeAuth: vi.fn().mockResolvedValue(null) }));
 vi.mock("@/lib/demo-mode/actions", () => ({
   readDemoModeCookie: vi.fn().mockResolvedValue(false),

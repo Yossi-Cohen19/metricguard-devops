@@ -6,10 +6,10 @@ import {
   fetchOverview,
   fetchTimeline,
   type FindingSummary,
+  type TimelinePoint,
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
-import { SYNTHETIC_HERO_FINDING } from "@/lib/hero/synthetic-finding";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -87,6 +87,15 @@ function anonymizeHero(f: HeroFinding, anon: Anonymizer): HeroFinding {
   };
 }
 
+function latestScanRelative(timeline: TimelinePoint[], now: Date): string {
+  const latest = timeline
+    .map((point) => new Date(point.date))
+    .filter((date) => Number.isFinite(date.getTime()))
+    .sort((a, b) => b.getTime() - a.getTime())[0];
+
+  return latest ? formatRelative(latest, now) : "recently";
+}
+
 export interface HeroDataProps {
   /**
    * Inject "now" for deterministic relative-time assertions in tests.
@@ -113,7 +122,7 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     const [findingsRaw, overview, timeline] = await Promise.all([
       fetchFindingsList(licenseKey, { status: "open" }) as Promise<HeroSourceFinding[]>,
       fetchOverview(licenseKey).catch(() => null),
-      fetchTimeline(licenseKey, 30).catch(() => [] as { date: string }[]),
+      fetchTimeline(licenseKey, 30).catch(() => [] as TimelinePoint[]),
     ]);
     const findings = findingsRaw ?? [];
 
@@ -125,20 +134,18 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     }
 
     if (findings.length === 0) {
-      // Plan 4 Phase 3 Inc 13 Task 13.1 — synthetic happy-variant X-Ray
-      // fallback (Yossi's V-or-E escalation reply: 13.1 wins over 13.2 on
-      // the empty branch). When there are zero real findings, route to the
-      // happy-variant X-Ray with the canned SYNTHETIC_HERO_FINDING and
-      // forward `demoData={true}` so hero.tsx overlays the DEMO DATA ribbon.
-      // Replaces the previous <Hero variant="all-clean" /> branch — 13.2
-      // (which would have beefed up AllClean) is SKIPPED per the same reply.
+      // Customer dashboard contract: zero real findings means show the real
+      // clean-scan state. Synthetic demo incidents are useful in marketing and
+      // previews, but they make the signed-in overview contradict the scan
+      // summary ($0 active waste / 0 findings).
       return (
         <Hero
-          variant="happy"
-          finding={SYNTHETIC_HERO_FINDING}
-          totalFindings={0}
-          demoMode={false}
-          demoData
+          variant="all-clean"
+          savedThisQuarter={overview?.resolved_savings ?? 0}
+          lastScanRelative={latestScanRelative(timeline, now ?? new Date())}
+          totalScans={overview?.total_scans ?? 0}
+          resolvedFindings={overview?.resolved_findings_count ?? 0}
+          policyPassRate={overview?.policy_pass_rate ?? 1}
         />
       );
     }

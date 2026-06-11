@@ -1,15 +1,13 @@
-// Plan 4 Phase 3 Inc 13 Task 13.1 — canned synthetic finding for the
-// X-Ray hero fallback.
+// Canned synthetic finding for demo/preview surfaces that intentionally
+// showcase the X-Ray hero without uploading a real scan.
 //
-// Per Yossi's V-or-E escalation answer: when `_hero-data.tsx` finds zero
-// real findings, it routes the empty branch to `<Hero variant="happy" />`
-// with this synthetic finding (NOT `<Hero variant="all-clean" />`). The
-// happy-variant geometry then renders the full X-Ray hero so the moat
-// always shows up; `hero.tsx` overlays a `DEMO DATA` ribbon when
-// `demoData === true` is forwarded into the happy branch.
+// The signed-in overview no longer uses this object for clean scan sets:
+// zero real findings renders `<Hero variant="all-clean" />` so dashboard
+// numbers stay truthful. Demo/preview callers can still pass this object to
+// `<Hero variant="happy" demoData />`; `hero.tsx` overlays a `DEMO DATA`
+// ribbon when `demoData === true`.
 //
-// 13.1 wins over 13.2 on the empty branch (Yossi escalation reply, 13.2
-// is marked SKIPPED). Per the V-or-E audit:
+// Fixture details:
 //   - Source repo: cortex (Grafana's open-source CNCF metrics backend)
 //   - Rule: MG-GO-SSA-004 (Go SSA HTTP-response-path-as-label)
 //   - Monthly impact: $4,820 (CFO-visible 4-digit dollar number)

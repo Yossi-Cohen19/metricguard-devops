@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { HeroAllClean } from '@/components/hero/hero-all-clean';
 
-describe('<HeroAllClean /> (Plan 4 Phase 1 Task 6.3 — X-Ray geometry + sample preview)', () => {
+describe('<HeroAllClean /> clean control-plane hero', () => {
   it('renders the outer container at full X-Ray geometry (w-full, min-h-[400px])', () => {
     const { container } = render(
       <HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />,
@@ -20,7 +20,7 @@ describe('<HeroAllClean /> (Plan 4 Phase 1 Task 6.3 — X-Ray geometry + sample 
     );
     const article = container.querySelector('[data-hero-variant="all-clean"]');
     expect(article!.className).toMatch(/grid-cols-1/);
-    expect(article!.className).toMatch(/lg:grid-cols-\[3fr_2fr\]/);
+    expect(article!.className).toMatch(/lg:grid-cols-\[1fr_1\.08fr\]/);
   });
 
   it('outer container is an article tag with hero-region test id (parity with happy variant)', () => {
@@ -33,25 +33,32 @@ describe('<HeroAllClean /> (Plan 4 Phase 1 Task 6.3 — X-Ray geometry + sample 
   });
 
   it('renders Saved this quarter and Last scan values', () => {
-    render(<HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />);
-    expect(screen.getByText(/saved this quarter/i)).toBeInTheDocument();
+    render(
+      <HeroAllClean
+        savedThisQuarter={12400}
+        lastScanRelative="2h ago"
+        totalScans={7}
+        resolvedFindings={3}
+        policyPassRate={0.92}
+      />,
+    );
+    expect(screen.getByText(/saved quarter/i)).toBeInTheDocument();
     expect(screen.getByText(/\$12,400/)).toBeInTheDocument();
     expect(screen.getByText(/last scan:\s*2h ago/i)).toBeInTheDocument();
+    expect(screen.getByText(/7 scans/i)).toBeInTheDocument();
+    expect(screen.getByText(/92% pass/i)).toBeInTheDocument();
   });
 
-  it('renders a "Preview the X-Ray" toggle button', () => {
+  it('renders the clean telemetry scene instead of a sample X-Ray toggle', () => {
     render(<HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />);
-    expect(
-      screen.getByRole('button', { name: /preview the x-ray/i }),
-    ).toBeInTheDocument();
-  });
-
-  it('clicking the toggle reveals the sample X-Ray panel', () => {
-    render(<HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />);
+    expect(screen.getByTestId('hero-clean-telemetry-scene')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /preview the x-ray/i })).toBeNull();
     expect(screen.queryByTestId('hero-sample-x-ray')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /preview the x-ray/i }));
-    expect(screen.getByTestId('hero-sample-x-ray')).toBeInTheDocument();
-    // Sample finding signature visible at least once
-    expect(screen.getAllByText(/req\.TenantID/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('does not present missing policy evaluations as a 0% pass rate', () => {
+    render(<HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" policyPassRate={0} />);
+    expect(screen.getAllByText(/not armed/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/0% pass/i)).toBeNull();
   });
 });

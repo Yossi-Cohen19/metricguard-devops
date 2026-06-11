@@ -121,8 +121,6 @@ export default async function OverviewPage() {
   );
 
   const { grade } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
-  const syntheticHero = findings.length === 0 && overview.total_scans > 0;
-
   const hotspotData = repos.map(r => ({
     repository: r.repository,
     critical_count: r.critical_count,
@@ -198,7 +196,6 @@ export default async function OverviewPage() {
           <OverviewExecutiveBrief
             overview={overview}
             findings={findings}
-            syntheticHero={syntheticHero}
           />
         </AnimateSection>
 

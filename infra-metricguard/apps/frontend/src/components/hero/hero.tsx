@@ -42,12 +42,27 @@ export type HeroProps =
       demoData?: boolean;
     }
   | { variant: "no-scans" }
-  | { variant: "all-clean"; savedThisQuarter: number; lastScanRelative: string };
+  | {
+      variant: "all-clean";
+      savedThisQuarter: number;
+      lastScanRelative: string;
+      totalScans?: number;
+      resolvedFindings?: number;
+      policyPassRate?: number;
+    };
 
 export function Hero(props: HeroProps) {
   if (props.variant === "no-scans") return <HeroEmptyNoScans />;
   if (props.variant === "all-clean")
-    return <HeroAllClean savedThisQuarter={props.savedThisQuarter} lastScanRelative={props.lastScanRelative} />;
+    return (
+      <HeroAllClean
+        savedThisQuarter={props.savedThisQuarter}
+        lastScanRelative={props.lastScanRelative}
+        totalScans={props.totalScans}
+        resolvedFindings={props.resolvedFindings}
+        policyPassRate={props.policyPassRate}
+      />
+    );
 
   const { finding, totalFindings, demoMode } = props;
   const showDemoRibbon = props.demoData === true;
@@ -183,4 +198,3 @@ export function Hero(props: HeroProps) {
     </article>
   );
 }
-

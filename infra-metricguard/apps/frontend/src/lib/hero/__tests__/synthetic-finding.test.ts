@@ -1,12 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { SYNTHETIC_HERO_FINDING } from '@/lib/hero/synthetic-finding';
 
-// Plan 4 Phase 3 Inc 13 Task 13.1 — synthetic happy-variant X-Ray fallback.
-// Per Yossi's V-or-E escalation answer, 13.1 wins over 13.2 on the empty
-// findings branch: the moat hero ALWAYS renders, and when there are zero
-// real findings we route the empty branch to <Hero variant="happy"> with this
-// canned synthetic finding + a "DEMO DATA" ribbon (rendered inside hero.tsx).
-describe('SYNTHETIC_HERO_FINDING (Plan 4 Phase 3 Inc 13 Task 13.1)', () => {
+// Synthetic happy-variant X-Ray fixture for explicit demo/preview surfaces.
+// The signed-in overview clean branch is tested separately and must not route
+// to this fixture when real uploaded scans have zero open findings.
+describe('SYNTHETIC_HERO_FINDING demo fixture', () => {
   it('matches HeroFinding shape exactly with the spec-d MG-GO-SSA-004 cortex finding', () => {
     expect(SYNTHETIC_HERO_FINDING.id).toBeTruthy();
     expect(SYNTHETIC_HERO_FINDING.ruleId).toBe('MG-GO-SSA-004');

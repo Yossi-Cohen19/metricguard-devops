@@ -56,8 +56,9 @@ describe("Hero", () => {
 
   it("renders the all-clean celebratory state with savings (Spec §5.6)", () => {
     render(<Hero variant="all-clean" savedThisQuarter={12_340} lastScanRelative="2h ago" />);
-    expect(screen.getByText(/no high-risk findings/i)).toBeInTheDocument();
-    expect(screen.getByText(/saved this quarter:?\s*\$12,340/i)).toBeInTheDocument();
+    expect(screen.getByText(/no active cardinality debt/i)).toBeInTheDocument();
+    expect(screen.getByText(/saved quarter/i)).toBeInTheDocument();
+    expect(screen.getByText(/\$12,340/i)).toBeInTheDocument();
   });
 
   it("applies the mobile single-column layout class (Spec §5.6)", () => {

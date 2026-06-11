@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, BadgeCheck, Gauge, Route, ShieldCheck } from "lucide-react";
+import { ArrowRight, Gauge, Route, ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import type { FinOpsOverview, FindingSummary } from "@/lib/api";
 
@@ -14,17 +14,15 @@ function formatPercent(value: number): string {
 export function OverviewExecutiveBrief({
   overview,
   findings,
-  syntheticHero,
 }: {
   overview: FinOpsOverview;
   findings: FindingSummary[];
-  syntheticHero: boolean;
 }) {
   const topFinding = [...findings].sort(
     (a, b) => (b.estimated_monthly_cost ?? 0) - (a.estimated_monthly_cost ?? 0),
   )[0];
   const topCost = topFinding?.estimated_monthly_cost ?? 0;
-  const policyReady = overview.total_scans > 0 || overview.policy_pass_rate > 0;
+  const policyReady = overview.policy_pass_rate > 0;
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/docs/cli#how-to-scan";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
 
@@ -42,7 +40,7 @@ export function OverviewExecutiveBrief({
     {
       label: "Largest single label",
       value: topCost > 0 ? `${formatUsd(topCost)}/mo` : "Clean",
-      helper: topFinding ? `${topFinding.repository} · ${topFinding.rule_id}` : "The X-ray above is a demo incident preview",
+      helper: topFinding ? `${topFinding.repository} · ${topFinding.rule_id}` : "No active label waste in uploaded scans",
       icon: Route,
       tone: topCost > 0 ? "text-[hsl(var(--mg-danger))]" : "text-[hsl(var(--mg-info))]",
     },
@@ -57,33 +55,6 @@ export function OverviewExecutiveBrief({
 
   return (
     <section aria-label="Executive FinOps brief" className="space-y-3">
-      {syntheticHero && (
-        <Card className="border-[hsl(var(--mg-info)/0.25)] bg-[hsl(var(--mg-info)/0.06)] p-4">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="flex items-start gap-3">
-              <BadgeCheck
-                aria-hidden="true"
-                className="mt-0.5 h-5 w-5 shrink-0 text-[hsl(var(--mg-info))]"
-              />
-              <div>
-                <p className="text-sm font-semibold">Your uploaded scans are clean right now.</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  The source-to-sink X-ray is marked demo data so buyers can still see the
-                  incident workflow before a real finding appears.
-                </p>
-              </div>
-            </div>
-            <Link
-              href="/findings"
-              className="inline-flex shrink-0 items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-            >
-              Review findings state
-              <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-        </Card>
-      )}
-
       <div className="grid gap-3 lg:grid-cols-[1fr_1fr_1fr_auto]">
         {cells.map((cell) => {
           const Icon = cell.icon;
