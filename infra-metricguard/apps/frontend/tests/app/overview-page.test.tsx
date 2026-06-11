@@ -62,7 +62,7 @@ describe("OverviewPage (Increment 4)", () => {
     // "Risk Grade" appears in both the new RiskStrip header and the legacy
     // SecurityScore caption — both intentional; assert at least one exists.
     expect(screen.getAllByText(/risk grade/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/total scans/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/uploaded scans/i).length).toBeGreaterThan(0);
     expect(screen.getByRole("status", { name: /loading hero finding/i })).toBeInTheDocument();
   });
 

@@ -4,7 +4,7 @@
 // `{atRiskDollars,timestamp}` payload — that wire format is incompatible
 // with components/live/activity-feed.client.tsx, which listens on
 // `EventSource.onmessage` (default-event-only) and parses each payload as
-// ActivityEvent. Result: the Live Activity card sat at "Waiting for activity…"
+// ActivityEvent. Result: the Live Activity card stayed on its quiet placeholder.
 // indefinitely on staging + prod.
 //
 // This route emits UNNAMED SSE frames (`data:${JSON}\n\n`) with the exact

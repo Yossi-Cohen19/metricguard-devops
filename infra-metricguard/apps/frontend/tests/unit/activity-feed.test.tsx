@@ -53,21 +53,21 @@ describe('ActivityFeed', () => {
     // component rendered an undefined-keyed row with NaN timestamps.
     act(() => es.emit({ atRiskDollars: 12500, timestamp: Date.now() }));
     // Still on the placeholder — no row added.
-    expect(screen.getByText(/Waiting for activity…/i)).toBeInTheDocument();
+    expect(screen.getByText(/Evidence stream quiet/i)).toBeInTheDocument();
 
     // A well-formed frame after the malformed one still renders.
     act(() => es.emit({ id: '7', ts: '2026-05-31T12:05:00Z', kind: 'scan.completed', actor: 'ci', summary: 'Scan complete' }));
     expect(screen.getByText(/Scan complete/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Waiting for activity…/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Evidence stream quiet/i)).not.toBeInTheDocument();
   });
 
   // Audit batch rank=15 — placeholder transition smoke.
-  it('transitions off "Waiting for activity…" placeholder on first valid frame', () => {
+  it('transitions off the quiet placeholder on first valid frame', () => {
     render(<ActivityFeed streamUrl="/api/activity/stream" />);
-    expect(screen.getByText(/Waiting for activity…/i)).toBeInTheDocument();
+    expect(screen.getByText(/Evidence stream quiet/i)).toBeInTheDocument();
     const es = MockEventSource.instances[0];
     act(() => es.emit({ id: '99', ts: '2026-05-31T12:00:00Z', kind: 'finding.new', actor: 'scanner', summary: 'First live event' }));
-    expect(screen.queryByText(/Waiting for activity…/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Evidence stream quiet/i)).not.toBeInTheDocument();
     expect(screen.getByText(/First live event/i)).toBeInTheDocument();
   });
 });

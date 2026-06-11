@@ -3,7 +3,7 @@ import { Card } from '@/components/ui/card';
 import { Clock, ArrowRight } from 'lucide-react';
 
 // Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity widget for
-// /findings. Renders 4 skeleton scan rows + a "Run your first scan" CTA
+// /findings. Renders 4 skeleton scan rows + a CI onboarding CTA
 // so the empty page has comparable above-the-fold density with /overview
 // and /teams (Spec §5.6 — "Same card geometry — no layout shift later").
 //
@@ -53,7 +53,7 @@ export function RecentScansTimeline({ scans = [] }: RecentScansTimelineProps) {
         href="/settings#license-key"
         className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
       >
-        Run your first scan
+        Wire the first CI scan
         <ArrowRight aria-hidden="true" className="h-3 w-3" />
       </Link>
     </Card>

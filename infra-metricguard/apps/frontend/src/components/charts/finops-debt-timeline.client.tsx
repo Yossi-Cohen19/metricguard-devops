@@ -9,9 +9,15 @@ const fmtDay = (iso: string) =>
   new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 export function FinopsDebtTimeline({ data }: { data: FinopsDebtPoint[] }) {
+  const isQuiet = data.length === 0 || data.every((p) => p.active === 0 && p.resolved === 0);
+
   return (
-    <figure className="w-full h-72" aria-label="FinOps Debt Timeline — 30 day window">
-      <div role="img" aria-label="FinOps Debt Timeline area chart" className="h-full w-full">
+    <figure className="relative h-72 w-full" aria-label="FinOps Debt Timeline — 30 day window">
+      <div
+        role="img"
+        aria-label="FinOps Debt Timeline area chart"
+        className={isQuiet ? 'h-full w-full opacity-45' : 'h-full w-full'}
+      >
         <ResponsiveContainer width="100%" height="100%">
           <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
             <defs>
@@ -58,6 +64,12 @@ export function FinopsDebtTimeline({ data }: { data: FinopsDebtPoint[] }) {
           </AreaChart>
         </ResponsiveContainer>
       </div>
+      {isQuiet && (
+        <div className="pointer-events-none absolute inset-x-4 bottom-4 rounded-lg border border-emerald-400/20 bg-emerald-400/5 px-4 py-3 text-sm shadow-[0_18px_60px_rgba(16,185,129,0.08)] backdrop-blur">
+          <p className="font-medium text-emerald-200">No active waste trend in the current scan set.</p>
+          <p className="mt-1 text-xs text-muted-foreground">Keep CI uploads running so new cost drift appears here first.</p>
+        </div>
+      )}
       <table className="sr-only">
         <caption>FinOps debt by day</caption>
         <thead>

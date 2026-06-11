@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { RiskStrip } from "@/components/strips/risk-strip";
 
 describe("RiskStrip (Spec §6.1)", () => {
-  it("renders 4 cells: Risk Grade, Policy Pass Rate, Saved This Quarter, Active Findings", () => {
+  it("renders 4 cells: Portfolio Risk Grade, Policy Gate, Waste Avoided, Open Risk Items", () => {
     render(
       <RiskStrip
         grade="B" gradeDelta={+1}

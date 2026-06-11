@@ -124,7 +124,7 @@ describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.
     expect(container.querySelector('[data-testid="findings-empty-ghost-rail"]')).toBeTruthy();
     expect(container.querySelectorAll('[data-testid="ghost-backlog-card"]').length).toBe(3);
 
-    expect(container.textContent).toMatch(/Run one scan, get the triage surface/i);
+    expect(container.textContent).toMatch(/Run one scan to populate the remediation queue/i);
     expect(container.textContent).not.toMatch(/No scans uploaded yet/i);
 
     // 7.4 — two-line CLI snippet + mobile-safe wrap classes
@@ -136,7 +136,7 @@ describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.
     const licenseCta = getByRole('link', { name: /get license key/i });
     expect(licenseCta).toHaveAttribute('href', '/settings#license-key');
 
-    const recentScanCta = getByRole('link', { name: /run your first scan/i });
+    const recentScanCta = getByRole('link', { name: /wire the first CI scan/i });
     expect(recentScanCta).toHaveAttribute('href', '/settings#license-key');
   });
 });

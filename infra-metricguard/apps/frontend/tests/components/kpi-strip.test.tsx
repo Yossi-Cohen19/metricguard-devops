@@ -3,7 +3,7 @@ import { describe, it, expect } from "vitest";
 import { KpiStrip } from "@/components/strips/kpi-strip";
 
 describe("KpiStrip (Spec §6.2)", () => {
-  it("renders 5 cards: Total Scans, Open Findings, Resolved, Teams, Suppressed", () => {
+  it("renders 5 cards: Uploaded Scans, Open Risk Items, Resolved Fixes, Owner Teams, Suppressed Debt", () => {
     render(
       <KpiStrip totalScans={1284} openFindings={47} resolved={219} teams={6} suppressed={3}
         deltas={{ scans: "+42 this week", open: "-8 today", resolved: "+12 this week",

@@ -88,12 +88,12 @@ export function PolicyEmptyState() {
       <div className="grid gap-3 lg:grid-cols-3" aria-label="Policy governance cockpit">
         <div className="rounded-lg border border-border bg-card/60 p-4">
           <div className="flex items-center justify-between gap-3">
-            <p className="text-sm font-semibold">Enforcement mode</p>
+            <p className="text-sm font-semibold">Policy gate</p>
             <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[hsl(var(--mg-ok))]" />
           </div>
-          <p className="mt-2 font-mono text-lg font-semibold tabular-nums">Block critical</p>
+          <p className="mt-2 font-mono text-lg font-semibold tabular-nums">Not armed</p>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            Start with strict gates only where the engine has high-confidence impact.
+            Add a policy file before CI can block high-confidence cost regressions.
           </p>
         </div>
         <div className="rounded-lg border border-border bg-card/60 p-4">
@@ -125,7 +125,7 @@ export function PolicyEmptyState() {
         <CardHeader className="flex flex-row items-start justify-between gap-2">
           <CardTitle className="flex items-center gap-2 text-base">
             <FileCode aria-hidden="true" className="h-4 w-4" />
-            Define your first policy
+            Arm the policy gate
           </CardTitle>
           <Button
             data-testid="copy-policy-mobile"
@@ -149,9 +149,9 @@ export function PolicyEmptyState() {
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">
-            Start with this 12-line policy. Drop it at the root of your repo, then run:
+            Add <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">metricguard-policy.yml</code> to convert scan evidence into a CI gate:
           </p>
-          <pre className="rounded-md bg-muted p-3 font-mono text-xs">{INSTALL_CMD}</pre>
+          <pre className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs">{INSTALL_CMD}</pre>
           <div className="relative">
             {/* Task 9.6 — desktop button only (sm:inline-flex). Hidden below
                 640 px so the YAML <pre>'s first line "# metricguard-policy.yml

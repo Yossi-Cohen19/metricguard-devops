@@ -11,7 +11,7 @@ const OUTCOMES = [
   {
     label: "Highest ROI first",
     value: "$ / min",
-    helper: "Findings sort by monthly waste divided by estimated fix time.",
+    helper: "Queue order favors expensive waste with practical fix effort.",
     icon: BadgeDollarSign,
   },
   {
@@ -23,7 +23,7 @@ const OUTCOMES = [
   {
     label: "Owner routing",
     value: "CODEOWNERS",
-    helper: "Teams and policies light up when the scan includes repository ownership.",
+    helper: "CODEOWNERS turns findings into team-owned work queues.",
     icon: GitBranch,
   },
 ] as const;
@@ -42,7 +42,7 @@ export function FindingsFirstScanPanel() {
                 Activation path
               </p>
               <h2 className="text-xl font-semibold tracking-tight">
-                Run one scan, get the triage surface.
+                Run one scan to populate the remediation queue.
               </h2>
             </div>
           </div>

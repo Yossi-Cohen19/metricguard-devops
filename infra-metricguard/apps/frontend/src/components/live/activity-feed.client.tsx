@@ -58,7 +58,9 @@ export function ActivityFeed({ streamUrl }: { streamUrl: string }) {
   return (
     <ul aria-live="polite" aria-relevant="additions" className="divide-y divide-border">
       {events.length === 0 && (
-        <li className="p-4 text-sm text-muted-foreground">Waiting for activity…</li>
+        <li className="p-4 text-sm text-muted-foreground">
+          Evidence stream quiet. New uploads, fixes, and policy events will appear here.
+        </li>
       )}
       {events.map((ev) => (
         <li key={ev.id} className={`flex items-center gap-3 px-4 py-2 text-sm ${pulseClass(ev.kind)}`}>

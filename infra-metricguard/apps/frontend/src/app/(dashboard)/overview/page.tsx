@@ -38,6 +38,9 @@ const EFFORT_TO_BUCKET: Record<string, QuickWin["effort"]> = {
   high: "High",
 };
 
+const analyticsCardClass =
+  "overflow-hidden border-border/80 bg-card/70 shadow-[0_18px_80px_rgba(15,23,42,0.18)] backdrop-blur";
+
 function getRiskGrade(cost: number, openFindings: number): { grade: "A" | "B" | "C" | "D" | "F"; score: number } {
   if (openFindings === 0) return { grade: "A", score: 100 };
   if (cost < 500 && openFindings < 5) return { grade: "A", score: 92 };
@@ -227,16 +230,16 @@ export default async function OverviewPage() {
         {/* Charts Duo — Inc 7 Tasks 7.1 + 7.2 (severity-donut is section 4) */}
         <AnimateSection delay={0.24} data-testid="overview-section-severity-donut">
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
-            <Card>
+            <Card className={analyticsCardClass}>
               <CardHeader>
-                <CardTitle className="text-base">FinOps Debt Timeline (30d)</CardTitle>
-                <p className="text-xs text-muted-foreground">Active waste and resolution trend over time</p>
+                <CardTitle className="text-base">Waste Trend (30d)</CardTitle>
+                <p className="text-xs text-muted-foreground">Active waste and resolved exposure over time</p>
               </CardHeader>
               <CardContent>
                 <FinopsDebtTimeline data={finopsDebtSeries} />
               </CardContent>
             </Card>
-            <Card>
+            <Card className={analyticsCardClass}>
               <CardHeader>
                 <CardTitle className="text-base">Findings by Severity</CardTitle>
               </CardHeader>
@@ -250,7 +253,7 @@ export default async function OverviewPage() {
         {/* Cost Hotspot Treemap — section 5 (Spec §6.4: between
             severity-donut and findings-trend). */}
         <AnimateSection delay={0.30} data-testid="overview-section-cost-hotspot-treemap">
-          <Card>
+          <Card className={analyticsCardClass}>
             <CardHeader>
               <CardTitle className="text-base">Cost Hotspot</CardTitle>
               <p className="text-xs text-muted-foreground">Repositories sized by monthly waste, colored by severity density</p>
@@ -275,10 +278,10 @@ export default async function OverviewPage() {
 
         {/* Findings Trend — Inc 7 Task 7.3 (full-width, section 6) */}
         <AnimateSection delay={0.36} data-testid="overview-section-findings-trend">
-          <Card className="w-full">
+          <Card className={`w-full ${analyticsCardClass}`}>
             <CardHeader>
-              <CardTitle className="text-base">Findings Trend</CardTitle>
-              <p className="text-xs text-muted-foreground">Open vs resolved with sprint annotations</p>
+              <CardTitle className="text-base">Remediation Trend</CardTitle>
+              <p className="text-xs text-muted-foreground">Open vs resolved owner work over time</p>
             </CardHeader>
             <CardContent>
               <FindingsTrend data={findingsTrendSeries} annotations={findingsTrendAnnotations} />
@@ -288,7 +291,7 @@ export default async function OverviewPage() {
 
         {/* Live Activity — Inc 7 Task 7.4 (section 7) */}
         <AnimateSection delay={0.40} data-testid="overview-section-live-activity">
-          <Card>
+          <Card className={analyticsCardClass}>
             <CardHeader><CardTitle className="text-base">Live Activity</CardTitle></CardHeader>
             <CardContent className="p-0">
               {/* Audit batch rank=15 — was /api/ticker/stream which emits

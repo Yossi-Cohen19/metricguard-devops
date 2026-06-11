@@ -54,7 +54,7 @@ describe('Findings page integration — empty branch activation panel', () => {
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
     const ui = await Page();
     const { container } = render(ui as React.ReactElement);
-    expect(container.textContent).toMatch(/Run one scan, get the triage surface/i);
+    expect(container.textContent).toMatch(/Run one scan to populate the remediation queue/i);
     expect(screen.getByRole('link', { name: /get license key/i })).toHaveAttribute(
       'href',
       '/settings#license-key',

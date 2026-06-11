@@ -63,8 +63,14 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
 
   if (rects.length === 0) {
     return (
-      <div className="flex h-[300px] items-center justify-center text-sm text-muted-foreground">
-        No repository cost data yet.
+      <div className="flex h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/35 px-6 text-center">
+        <p className="text-sm font-medium text-foreground">No repository cost exposure in current scans.</p>
+        <p className="mt-2 max-w-md text-xs leading-relaxed text-muted-foreground">
+          Repository sizing appears once uploaded findings carry estimated monthly waste.
+        </p>
+        <div className="mt-4 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-emerald-200">
+          Cost map quiet
+        </div>
       </div>
     );
   }
