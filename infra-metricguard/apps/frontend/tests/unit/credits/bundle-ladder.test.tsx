@@ -20,7 +20,7 @@ describe('BundleLadder', () => {
     render(<BundleLadder />);
     const leadPrice = screen.getByTestId('bundle-card-25-lead-price');
     expect(leadPrice.className).toMatch(/text-4xl|text-3xl/);
-    expect(leadPrice.textContent).toBe('$32.00');
+    expect(leadPrice.textContent).toBe('$32/credit');
   });
 
   it('shows the savings ghost line on every non-single-credit card', () => {
@@ -30,9 +30,26 @@ describe('BundleLadder', () => {
     expect(screen.queryByTestId('bundle-card-1-savings')).toBeNull();
   });
 
-  it('single-credit card is visually demoted (opacity-60 or text-muted)', () => {
+  it('single-credit card is visually demoted without dimming the primary CTA', () => {
     render(<BundleLadder />);
     const card = screen.getByTestId('bundle-card-1');
-    expect(card.className).toMatch(/opacity-60|text-muted/);
+    expect(card.className).toMatch(/border-border\/60|bg-card\/55/);
+    expect(screen.getByRole('button', { name: /buy 1 credit/i }).className).toMatch(/bg-primary/);
+  });
+
+  it('places the projected runway preview below the bundle cards', () => {
+    render(<BundleLadder />);
+    const lastCard = screen.getByTestId('bundle-card-50');
+    const runway = screen.getByTestId('bundle-runway-preview');
+    expect(lastCard.compareDocumentPosition(runway) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  });
+
+  it('uses the primary blue CTA treatment on every buy button', () => {
+    render(<BundleLadder />);
+    for (const label of ['Buy 1 credit', 'Buy 5 credits', 'Buy 10 credits', 'Buy 25 credits', 'Buy 50 credits']) {
+      expect(screen.getByRole('button', { name: label }).className).toMatch(/bg-primary/);
+    }
   });
 });

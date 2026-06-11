@@ -7,6 +7,10 @@ import { Button } from '@/components/ui/button';
 import { DURATION, EASE } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 
+export function formatPerCreditLabel(perScan: string) {
+  return `${perScan.replace(/\.00$/, '')}/credit`;
+}
+
 export interface BundleCardProps {
   size: number;
   price: number;
@@ -54,9 +58,10 @@ export function BundleCard({
     'before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-gradient-to-r before:from-transparent before:via-primary/50 before:to-transparent before:opacity-0 before:transition-opacity',
     recommended
       ? 'border-mg-info/70 bg-[radial-gradient(circle_at_top_right,hsl(var(--primary)/0.16),transparent_42%)] shadow-[0_18px_80px_rgba(59,130,246,0.18)] before:opacity-100'
-      : 'border-border/80',
+      : demoted
+        ? 'border-border/60 bg-card/55'
+        : 'border-border/80',
     previewActive && 'ring-1 ring-primary/45 shadow-[0_16px_70px_rgba(59,130,246,0.16)]',
-    demoted ? 'opacity-60' : '',
   );
   const previewHandlers = {
     onPointerEnter: () => onPreview?.(size),
@@ -95,16 +100,18 @@ export function BundleCard({
             : 'text-3xl font-mono font-bold tabular-nums'
         }
       >
-        {perScan}
+        {formatPerCreditLabel(perScan)}
       </p>
       <p
         data-testid={`bundle-card-${size}-total-price`}
         className="text-xs text-muted-foreground"
       >
-        per scan ·{' '}
-        <span className="font-mono tabular-nums">${price}</span> total
+        bundle total ·{' '}
+        <span className="font-mono font-semibold tabular-nums text-primary">
+          ${price} total
+        </span>
       </p>
-      <Button onClick={buy} disabled={buying} className="mt-auto" variant={recommended ? 'default' : 'secondary'}>
+      <Button onClick={buy} disabled={buying} className="mt-auto" variant="default">
         {buying ? 'Redirecting…' : `Buy ${label}`}
       </Button>
     </>

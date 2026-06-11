@@ -26,10 +26,10 @@ describe('<BundleCard /> pricing typography (Inc 13 Task 13.11)', () => {
     const lead = screen.getByTestId('bundle-card-25-lead-price');
     expect(lead.className).toContain('font-mono');
     expect(lead.className).toContain('tabular-nums');
-    expect(lead.textContent).toContain('$40.00');
+    expect(lead.textContent).toContain('$40/credit');
   });
 
-  it('renders the total price line with a font-mono+tabular-nums span around the $ amount', () => {
+  it('renders the total price line with a blue font-mono+tabular-nums span around the total', () => {
     render(
       <BundleCard
         size={5}
@@ -43,10 +43,11 @@ describe('<BundleCard /> pricing typography (Inc 13 Task 13.11)', () => {
       />,
     );
     const total = screen.getByTestId('bundle-card-5-total-price');
-    // The total-price line wraps the $250 in a font-mono+tabular-nums span.
+    // The total-price line wraps the $250 total in a blue font-mono+tabular-nums span.
     const numeral = total.querySelector('span.font-mono.tabular-nums');
     expect(numeral).not.toBeNull();
-    expect(numeral!.textContent).toContain('$250');
+    expect(numeral!.className).toContain('text-primary');
+    expect(numeral!.textContent).toContain('$250 total');
   });
 
   it('applies font-mono+tabular-nums consistently on the non-recommended (text-3xl) ramp', () => {
