@@ -26,7 +26,17 @@ import { useState } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { KPI } from '@/components/ui/kpi';
-import { Check, Copy, FileCode, ShieldCheck, Hash, CheckCircle2, XCircle } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  FileCode,
+  ShieldCheck,
+  Hash,
+  CheckCircle2,
+  XCircle,
+  BadgeDollarSign,
+  Radar,
+} from 'lucide-react';
 import { YamlTriColor } from './yaml-tricolor';
 
 const STARTER_POLICY = `# metricguard-policy.yml — starter
@@ -73,6 +83,39 @@ export function PolicyEmptyState() {
         <KPI title="Total Evaluations" value={0} icon={Hash} subtext="Awaiting first scan" />
         <KPI title="Passed" value={0} icon={CheckCircle2} subtext="Awaiting first scan" />
         <KPI title="Failed" value={0} icon={XCircle} subtext="Awaiting first scan" />
+      </div>
+
+      <div className="grid gap-3 lg:grid-cols-3" aria-label="Policy governance cockpit">
+        <div className="rounded-lg border border-border bg-card/60 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold">Enforcement mode</p>
+            <ShieldCheck aria-hidden="true" className="h-4 w-4 text-[hsl(var(--mg-ok))]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-semibold tabular-nums">Block critical</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Start with strict gates only where the engine has high-confidence impact.
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-card/60 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold">Cost budget</p>
+            <BadgeDollarSign aria-hidden="true" className="h-4 w-4 text-[hsl(var(--mg-warn))]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-semibold tabular-nums">$100/mo</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Reject PRs that introduce avoidable monthly observability waste above budget.
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-card/60 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold">Scope strategy</p>
+            <Radar aria-hidden="true" className="h-4 w-4 text-[hsl(var(--mg-info))]" />
+          </div>
+          <p className="mt-2 font-mono text-lg font-semibold tabular-nums">prod first</p>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            Tighten production paths before expanding gates to lower-risk repositories.
+          </p>
+        </div>
       </div>
 
       <Card className="border-dashed">

@@ -103,7 +103,7 @@ describe('<PodiumHero />', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  describe('count-up roll on $/mo (Plan 4 Phase 2 Task 8.6)', () => {
+  describe('truthful first paint for $/mo', () => {
     beforeEach(() => {
       setReducedMotion(false);
       vi.useFakeTimers();
@@ -115,15 +115,12 @@ describe('<PodiumHero />', () => {
       vi.useRealTimers();
     });
 
-    it('rank #1 $/mo starts at $0 and rolls up to formatted target', () => {
+    it('rank #1 $/mo renders the formatted target immediately', () => {
       render(<PodiumHero teams={teams} />);
       const rank1 = screen.getByTestId('podium-rank-1');
 
-      // Before any rAF tick — display reads $0.
-      expect(within(rank1).getByText(/\$0/)).toBeInTheDocument();
-      expect(within(rank1).queryByText(/\$5,200/)).toBeNull();
-
-      // After the animation completes — display reads the target.
+      expect(within(rank1).getByText(/\$5,200/)).toBeInTheDocument();
+      expect(within(rank1).queryByText(/\$0/)).toBeNull();
       act(() => {
         vi.advanceTimersByTime(500);
       });

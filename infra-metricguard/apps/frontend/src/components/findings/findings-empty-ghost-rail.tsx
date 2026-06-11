@@ -17,7 +17,7 @@ export function FindingsEmptyGhostRail() {
     <section
       data-testid="findings-empty-ghost-rail"
       aria-hidden="true"
-      className="grid grid-cols-1 gap-3 opacity-30 md:grid-cols-3"
+      className="grid grid-cols-1 gap-3 opacity-60 md:grid-cols-3"
     >
       {[0, 1, 2].map((i) => (
         <article

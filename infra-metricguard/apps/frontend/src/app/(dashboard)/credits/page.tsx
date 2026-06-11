@@ -101,18 +101,29 @@ export default async function CreditsPage() {
   // truth swap Inc 6 will land in one place.
   const demoMode = await isDemoMode();
   return (
-    <div className="max-w-5xl mx-auto py-12 px-4 space-y-10">
-      <header className="space-y-2">
+    <div className="mx-auto max-w-7xl px-4 py-12 space-y-10 sm:px-6 lg:px-8">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-2">
         {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
-        <PageH1
-          icon="credits"
-          className="flex items-center gap-2 text-5xl font-bold tracking-tighter"
-        >
-          Credits
-        </PageH1>
-        <p className="text-base text-muted-foreground">
-          Manage your MetricGuard scan wallet.
-        </p>
+          <PageH1
+            icon="credits"
+            className="flex items-center gap-2 text-5xl font-bold tracking-tighter"
+          >
+            Credits
+          </PageH1>
+          <p className="max-w-2xl text-base text-muted-foreground">
+            Manage scan runway, in-flight reservations, coupon credits, and the
+            ledger behind every CI/CD gate.
+          </p>
+        </div>
+        <div className="rounded-lg border border-border bg-card/60 px-4 py-3">
+          <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            Enterprise breakeven
+          </p>
+          <p className="mt-1 text-sm text-foreground">
+            Sustained CI gates usually beat bundles once scanning becomes daily.
+          </p>
+        </div>
       </header>
 
       <Suspense fallback={<HeroSkeleton />}>

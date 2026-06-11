@@ -4,12 +4,16 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Command } from "cmdk";
 import {
+  CreditCard,
   FileSearch,
   LayoutDashboard,
+  ListChecks,
   Settings,
   Download,
   GitBranch,
   Search,
+  ShieldCheck,
+  Users,
   Zap,
 } from "lucide-react";
 
@@ -18,8 +22,20 @@ const groups = [
     heading: "Navigation",
     items: [
       { label: "Overview", icon: LayoutDashboard, href: "/overview" },
+      { label: "Teams", icon: Users, href: "/teams" },
+      { label: "Policies", icon: ShieldCheck, href: "/policies" },
       { label: "Findings", icon: FileSearch, href: "/findings" },
+      { label: "Credits", icon: CreditCard, href: "/credits" },
       { label: "Settings", icon: Settings, href: "/settings" },
+    ],
+  },
+  {
+    heading: "Settings sections",
+    items: [
+      { label: "License key", icon: ListChecks, href: "/settings#license-key" },
+      { label: "Billing", icon: CreditCard, href: "/settings#billing" },
+      { label: "Integrations", icon: Zap, href: "/settings#integrations" },
+      { label: "Roles and permissions", icon: Users, href: "/settings#roles" },
     ],
   },
   {

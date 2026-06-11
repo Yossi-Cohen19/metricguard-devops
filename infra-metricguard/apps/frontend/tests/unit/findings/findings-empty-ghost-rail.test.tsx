@@ -24,9 +24,9 @@ describe('FindingsEmptyGhostRail', () => {
     });
   });
 
-  it('applies opacity wash so cards read as ghost (~30% opacity)', () => {
+  it('applies opacity wash so cards read as preview ghosts without disappearing', () => {
     render(<FindingsEmptyGhostRail />);
     const section = screen.getByTestId('findings-empty-ghost-rail');
-    expect(section.className).toMatch(/opacity-\[?0?\.?30?\]?/);
+    expect(section.className).toMatch(/opacity-\[?0?\.?60?\]?/);
   });
 });

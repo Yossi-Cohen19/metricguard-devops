@@ -12,6 +12,7 @@ import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
 import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
+import { SettingsSectionNav } from "@/components/dashboard/settings-section-nav";
 import { maskKeyToken } from "@/lib/settings/mask-key";
 
 function SettingsHeader() {
@@ -127,6 +128,7 @@ async function renderSettingsPage() {
       />
 
       <SettingsHeader />
+      <SettingsSectionNav />
 
       {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
           SettingsHealthStrip pill href anchors correctly. */}
@@ -134,7 +136,7 @@ async function renderSettingsPage() {
       {/* anchor sentinel for page-compose grep: id="demo-mode" */}
 
       {/* License Key Section */}
-      <section id="license-key" className="rounded-xl border border-border bg-background p-6">
+      <section id="license-key" className="scroll-mt-24 rounded-xl border border-border bg-background p-6">
         <h2 className="text-xl font-semibold tracking-tight">License Key</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Your license key authenticates the MetricGuard CLI. Add it to your CI/CD pipeline as{" "}
@@ -160,7 +162,7 @@ async function renderSettingsPage() {
       </section>
 
       {/* Billing Section */}
-      <section id="billing">
+      <section id="billing" className="scroll-mt-24">
         <BillingSection
           isAdmin={isAdmin}
           tier={tier}
@@ -181,10 +183,12 @@ async function renderSettingsPage() {
       </section>
 
       {/* Integrations Section */}
-      <IntegrationsSection isAdmin={isAdmin} />
+      <section id="integrations" className="scroll-mt-24">
+        <IntegrationsSection isAdmin={isAdmin} />
+      </section>
 
       {/* Roles & Permissions */}
-      <div className="rounded-xl border border-border bg-card/60 p-6">
+      <div id="roles" className="scroll-mt-24 rounded-xl border border-border bg-card/60 p-6">
         <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
           Live roster from your Clerk organization. Admins can change roles inline.

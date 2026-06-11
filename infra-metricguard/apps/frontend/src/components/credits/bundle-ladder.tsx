@@ -4,8 +4,15 @@ import { BundleCard } from './bundle-card.client';
 export function BundleLadder() {
   return (
     <section aria-labelledby="bundle-ladder-h">
-      <div className="mb-4">
+      <div className="mb-4 max-w-2xl">
+        <p className="mb-2 font-mono text-xs uppercase tracking-wider text-muted-foreground">
+          Scan runway
+        </p>
         <h2 id="bundle-ladder-h" className="text-2xl font-bold tracking-tight">Buy credits</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Choose enough runway for your current CI cadence; volume bundles lower the
+          per-scan cost without turning into a subscription.
+        </p>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-stretch">
         {CREDIT_BUNDLES.map((b) => {

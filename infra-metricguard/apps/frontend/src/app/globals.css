@@ -221,6 +221,21 @@
 .mg-pulse-neutral { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mg-pulse-danger, .mg-pulse-success { animation: none; } }
 
+@keyframes mg-podium-sweep-kf {
+  from { width: 0; }
+  to { width: 100%; }
+}
+.podium-rank-1-sweep-line {
+  width: 0;
+  animation: mg-podium-sweep-kf var(--mg-duration-slowest) var(--mg-ease-out-quart) 160ms forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .podium-rank-1-sweep-line {
+    animation: none;
+    width: 100%;
+  }
+}
+
 @layer utilities {
   @keyframes mg-confetti-fall {
     from { transform: translate(0, 0) rotate(0); opacity: 1; }

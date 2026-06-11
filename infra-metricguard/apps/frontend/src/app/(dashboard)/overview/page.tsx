@@ -15,6 +15,7 @@ import { KpiStrip } from "@/components/strips/kpi-strip";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
 import { PageH1 } from "@/components/dashboard/page-h1";
+import { OverviewExecutiveBrief } from "@/components/dashboard/overview-executive-brief";
 import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
@@ -120,6 +121,7 @@ export default async function OverviewPage() {
   );
 
   const { grade } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
+  const syntheticHero = findings.length === 0 && overview.total_scans > 0;
 
   const hotspotData = repos.map(r => ({
     repository: r.repository,
@@ -190,6 +192,14 @@ export default async function OverviewPage() {
           <Suspense fallback={<HeroSkeleton />}>
             <HeroData />
           </Suspense>
+        </AnimateSection>
+
+        <AnimateSection delay={0.06}>
+          <OverviewExecutiveBrief
+            overview={overview}
+            findings={findings}
+            syntheticHero={syntheticHero}
+          />
         </AnimateSection>
 
         {/* Risk + KPI Strips (static shell — instant, PPR-eligible) */}

@@ -77,7 +77,7 @@ export function DemoModePanel({ initialDemoMode, isAdmin }: Props) {
   }
 
   return (
-    <section id="demo-mode" className="rounded-xl border border-border bg-background p-6">
+    <section id="demo-mode" className="scroll-mt-24 rounded-xl border border-border bg-background p-6">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h2 className="text-xl font-semibold tracking-tight">Demo Mode</h2>

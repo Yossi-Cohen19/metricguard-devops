@@ -4,8 +4,7 @@ import * as React from "react";
 import { m, useReducedMotion } from "motion/react";
 import { AlertTriangle, Crown, Medal, Award, type LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
-import { DURATION, EASE, SPRING } from "@/lib/motion";
-import { useCountUp } from "@/lib/motion/use-count-up";
+import { SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { OwnerTrendPoint, TeamSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
@@ -56,11 +55,10 @@ interface PodiumCardProps {
 // of its own component — keeps React rules-of-hooks happy even though the
 // parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
 function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints }: PodiumCardProps) {
-  const display = useCountUp(team.estimated_cost, { durationMs: 320 });
   return (
     <m.div
       data-testid={`podium-rank-${rank}`}
-      initial={reduce ? false : { opacity: 0, y: 16 }}
+      initial={false}
       animate={{ opacity: 1, y: 0 }}
       transition={
         reduce
@@ -86,14 +84,11 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
           <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
           <p className="mt-4 text-3xl font-bold tabular-nums">
-            {/* Audit batch rank=16 — locale-locked en-US formatter so
-                SSR and client-hydration render the same thousands
-                separator regardless of the user's browser locale.
-                Plan 4 Phase 2 Task 8.6 — `display` rolls from $0 to
-                team.estimated_cost via useCountUp (320ms EASE.outQuart);
-                tabular-nums above keeps glyph widths fixed during the
-                roll so the layout never reflows. */}
-            {formatUsd(display)}
+            {/* Locale-locked en-US formatter so SSR and client hydration render
+                the same thousands separator regardless of browser locale.
+                Financial rank cards must be truthful on first paint; entrance
+                motion is visual-only and never gates the dollar amount. */}
+            {formatUsd(team.estimated_cost)}
             <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
           </p>
           {/* Plan 4 Phase 2 Task 8.7 — 4-week cost trend strip; accent matches
@@ -117,13 +112,10 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           ) : null}
         </CardContent>
         {rank === 1 ? (
-          <m.div
+          <div
             data-testid="podium-rank-1-sweep"
             aria-hidden="true"
-            className="absolute bottom-0 left-0 h-[2px] bg-mg-danger"
-            initial={reduce ? { width: "100%" } : { width: 0 }}
-            animate={{ width: "100%" }}
-            transition={reduce ? { duration: 0.00001 } : { duration: DURATION.slowest, ease: EASE.outQuart, delay: 0.16 }}
+            className="podium-rank-1-sweep-line absolute bottom-0 left-0 h-[2px] bg-mg-danger"
           />
         ) : null}
       </Card>

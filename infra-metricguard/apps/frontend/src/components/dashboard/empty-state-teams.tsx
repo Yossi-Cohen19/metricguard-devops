@@ -19,9 +19,10 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { Check, Copy, Trophy } from 'lucide-react';
+import { ArrowRight, Check, Copy, GitBranch, Terminal, Trophy } from 'lucide-react';
 
 const CODEOWNERS_SAMPLE = `/services/payments/   @payments-team
 /services/checkout/   @checkout-team
@@ -45,8 +46,42 @@ export function EmptyStateTeams() {
   }
 
   return (
-    <Card className="border-dashed">
+    <Card className="overflow-hidden border-dashed">
       <CardContent className="space-y-6 py-8">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="max-w-2xl">
+            <p className="font-mono text-xs uppercase tracking-wider text-muted-foreground">
+              Ownership intelligence
+            </p>
+            <h2 className="mt-2 text-2xl font-semibold tracking-tight">
+              Turn CODEOWNERS into a FinOps accountability board.
+            </h2>
+            <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+              Add ownership once, then every uploaded scan can rank teams by monthly
+              waste, top repository, and resolved savings.
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Button asChild size="sm" className="gap-2">
+              <Link href="/settings">
+                Get license key
+                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+            <Button
+              asChild
+              size="sm"
+              variant="outline"
+              className="gap-2 border-primary/40 text-primary hover:bg-primary/10"
+            >
+              <Link href="/preview/teams">
+                View public demo
+                <ArrowRight aria-hidden="true" className="h-3.5 w-3.5" />
+              </Link>
+            </Button>
+          </div>
+        </div>
+
         {/* Ghost podium — visual preview of the populated leaderboard */}
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-3"
@@ -56,7 +91,7 @@ export function EmptyStateTeams() {
             <div
               key={p.rank}
               data-testid={`ghost-podium-rank-${p.rank}`}
-              className="rounded-lg border border-dashed bg-muted/30 p-4 text-center opacity-70"
+              className="rounded-lg border border-dashed bg-muted/30 p-4 text-center opacity-80"
             >
               <Trophy
                 aria-hidden="true"
@@ -105,6 +140,28 @@ export function EmptyStateTeams() {
             Add a CODEOWNERS file at the repo root; teams will be ranked here
             by estimated monthly waste once your next scan uploads.
           </p>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-2">
+          <div className="rounded-lg border border-border/80 bg-card/60 p-4">
+            <div className="flex items-center gap-2">
+              <GitBranch aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+              <p className="text-sm font-semibold">Owner routing</p>
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              Findings inherit team ownership from the nearest CODEOWNERS match,
+              so the leaderboard becomes actionable without manual tagging.
+            </p>
+          </div>
+          <div className="rounded-lg border border-border/80 bg-card/60 p-4">
+            <div className="flex items-center gap-2">
+              <Terminal aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
+              <p className="text-sm font-semibold">Scan command</p>
+            </div>
+            <code className="mt-2 block rounded bg-muted/40 px-3 py-2 font-mono text-xs text-foreground/90">
+              metricguard scan . --upload
+            </code>
+          </div>
         </div>
       </CardContent>
     </Card>

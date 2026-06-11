@@ -118,19 +118,6 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
           <EmptyStateTeams />
           {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity. */}
           <TeamOnboardingProgress />
-          <div className="mt-6">
-            <EmptyState
-              previewHref="/preview/teams"
-              variant="no-scans"
-              description={
-                <>
-                  Once you upload a scan with a {" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">CODEOWNERS</code>{" "}
-                  file in the repo, teams will be ranked here by estimated monthly waste.
-                </>
-              }
-            />
-          </div>
         </div>
       );
     }
