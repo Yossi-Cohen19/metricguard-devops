@@ -136,6 +136,28 @@
   body {
     @apply bg-background text-foreground;
   }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(220 18% 28% / 0.75) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: hsl(220 18% 28% / 0.75);
+    border: 2px solid transparent;
+    border-radius: 999px;
+    background-clip: content-box;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: hsl(217 91% 60% / 0.58);
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
 }
 
 /* === Spec §8.2 — reduced-motion gate ===

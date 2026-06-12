@@ -9,9 +9,9 @@ const resolved: ResolvedTeam[] = [
 ];
 
 describe('<WallOfFame />', () => {
-  it('renders an --mg-ok-accented section with trophy ranking by resolved cost', () => {
+  it('renders an --mg-ok-accented section ranking by resolved cost', () => {
     const { container } = render(<WallOfFame teams={resolved} />);
-    expect(screen.getByText('Wall of Fame')).toBeInTheDocument();
+    expect(screen.getByText('Resolved impact')).toBeInTheDocument();
     expect(screen.getByText('Alpha')).toBeInTheDocument();
     expect(screen.getByText(/\$4,200 eliminated/)).toBeInTheDocument();
     expect(screen.getByText(/8 findings closed/)).toBeInTheDocument();

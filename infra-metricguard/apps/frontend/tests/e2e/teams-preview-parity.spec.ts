@@ -14,7 +14,7 @@ import { test, expect } from '@playwright/test';
  * recorded inline in src/app/(dashboard)/teams/page.tsx).
  */
 test.describe('/preview/teams — populated-branch parity', () => {
-  test('renders KPI strip, Podium 1/2/3, Table, drawer-capable row, and Wall of Fame', async ({ page }) => {
+  test('renders KPI strip, Podium 1/2/3, Table, drawer-capable row, and resolved impact', async ({ page }) => {
     await page.goto('/preview/teams');
 
     // 1. KPI strip — "Total Team Debt" is the leftmost tile across both the
@@ -47,9 +47,9 @@ test.describe('/preview/teams — populated-branch parity', () => {
     await firstTableRow.focus();
     await expect(firstTableRow).toBeFocused();
 
-    // 5. Wall of Fame — populated with demoResolved so the ranked list path
+    // 5. Resolved impact — populated with demoResolved so the ranked list path
     //    is exercised, not the teaching empty-state branch.
-    await expect(page.getByText('Wall of Fame')).toBeVisible();
+    await expect(page.getByText('Resolved impact')).toBeVisible();
     // The first resolved row is "Payments" (highest $-eliminated in
     // demoResolved). Asserting its text catches a fixture-swap regression.
     await expect(page.getByText(/payments/i).first()).toBeVisible();

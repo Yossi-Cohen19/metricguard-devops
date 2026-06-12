@@ -51,6 +51,6 @@ describe('<TeamsTable />', () => {
 
   it('renders an empty-state line when only top 3 exist', () => {
     render(<TeamsTable teams={teams} previousTeams={undefined} onRowClick={vi.fn()} />);
-    expect(screen.getByText(/All ranked teams shown in the podium above/i)).toBeInTheDocument();
+    expect(screen.getByText(/All ranked teams shown in the impact cards above/i)).toBeInTheDocument();
   });
 });

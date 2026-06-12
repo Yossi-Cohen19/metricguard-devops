@@ -263,10 +263,17 @@ async function renderSettingsPage() {
       <div id="roles" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          Live roster from your Clerk organization. Admins can change roles inline.
+          {demoMode
+            ? "Demo mode masks member identities while preserving live role controls."
+            : "Live roster from your Clerk organization. Admins can change roles inline."}
         </p>
         {orgId && userId && (
-          <RoleMembershipTable orgId={orgId} callerUserId={userId} isAdmin={isAdmin} />
+          <RoleMembershipTable
+            orgId={orgId}
+            callerUserId={userId}
+            isAdmin={isAdmin}
+            demoMode={demoMode}
+          />
         )}
         <RoleMatrixAccordion />
       </div>

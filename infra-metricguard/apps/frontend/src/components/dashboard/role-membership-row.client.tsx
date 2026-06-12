@@ -8,14 +8,29 @@ interface Props {
   membership: Membership;
   callerUserId: string;
   isAdmin: boolean;
+  demoMode?: boolean;
+  displayIndex?: number;
 }
 
-export function RoleMembershipRow({ membership, callerUserId, isAdmin }: Props) {
+function memberLetter(index: number): string {
+  return String.fromCharCode(65 + (index % 26));
+}
+
+export function RoleMembershipRow({
+  membership,
+  callerUserId,
+  isAdmin,
+  demoMode = false,
+  displayIndex = 0,
+}: Props) {
   const [role, setRole] = useState(membership.role);
   const [isPending, startTransition] = useTransition();
   const isSelf = membership.userId === callerUserId;
   const isOwnAdmin = isSelf && membership.role === 'org:admin';
   const isAdminPill = role === 'org:admin';
+  const alias = memberLetter(displayIndex);
+  const displayName = demoMode ? (isSelf ? 'You (masked)' : `Member ${alias}`) : membership.fullName;
+  const displayEmail = demoMode ? `member-${alias.toLowerCase()}@example.invalid` : membership.email;
 
   function handleChange(next: string) {
     const prev = role;
@@ -41,11 +56,11 @@ export function RoleMembershipRow({ membership, callerUserId, isAdmin }: Props) 
       <td className="px-4 py-2">
         <div className="flex items-center gap-3">
           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-muted text-xs" aria-hidden="true">
-            {membership.fullName.charAt(0).toUpperCase()}
+            {displayName.charAt(0).toUpperCase()}
           </span>
           <div>
-            <div className="font-medium">{membership.fullName}</div>
-            <div className="text-xs text-muted-foreground">{membership.email}</div>
+            <div className="font-medium">{displayName}</div>
+            <div className="text-xs text-muted-foreground">{displayEmail}</div>
           </div>
         </div>
       </td>
@@ -60,7 +75,7 @@ export function RoleMembershipRow({ membership, callerUserId, isAdmin }: Props) 
       </td>
       <td className="px-4 py-2 text-right">
         <select
-          aria-label={`Change role for ${membership.fullName}`}
+          aria-label={`Change role for ${displayName}`}
           value={role}
           disabled={!isAdmin || isPending}
           onChange={(e) => handleChange(e.target.value)}

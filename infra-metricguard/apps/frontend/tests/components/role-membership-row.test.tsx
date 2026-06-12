@@ -27,6 +27,18 @@ describe('<RoleMembershipRow />', () => {
     expect(matches.some((el) => el.tagName === 'SPAN')).toBe(true);
   });
 
+  it('masks name and email when demoMode=true', () => {
+    render(
+      <table><tbody>
+        <RoleMembershipRow {...BASE} demoMode displayIndex={1} />
+      </tbody></table>,
+    );
+    expect(screen.getByText('Member B')).toBeInTheDocument();
+    expect(screen.getByText('member-b@example.invalid')).toBeInTheDocument();
+    expect(screen.queryByText('Alice A')).toBeNull();
+    expect(screen.queryByText('alice@x.com')).toBeNull();
+  });
+
   it('role dropdown disabled when isAdmin=false', () => {
     render(
       <table><tbody>

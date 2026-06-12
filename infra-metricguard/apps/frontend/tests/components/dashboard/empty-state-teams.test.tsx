@@ -1,9 +1,9 @@
 // Plan 4 Phase 2 Task 8.2 — EmptyStateTeams (Teams-specific teaching empty state).
 //
 // Contract:
-//   * Three ghost podium cards rendered with data-testid
-//     `ghost-podium-rank-1` (Gold), `ghost-podium-rank-2` (Silver),
-//     `ghost-podium-rank-3` (Bronze).
+//   * Three ghost impact cards rendered with data-testid
+//     `ghost-podium-rank-1`, `ghost-podium-rank-2`,
+//     `ghost-podium-rank-3`.
 //   * A 4-line CODEOWNERS sample rendered inside a <pre> with a caption
 //     beneath it.
 //   * A Copy button that writes the CODEOWNERS sample to the clipboard via
@@ -25,17 +25,17 @@ beforeEach(() => {
 });
 
 describe('<EmptyStateTeams /> (Plan 4 Phase 2 Task 8.2)', () => {
-  it('renders three ghost podium cards labelled Gold, Silver, Bronze', () => {
+  it('renders three ghost impact cards with operational labels', () => {
     render(<EmptyStateTeams />);
-    const gold = screen.getByTestId('ghost-podium-rank-1');
-    const silver = screen.getByTestId('ghost-podium-rank-2');
-    const bronze = screen.getByTestId('ghost-podium-rank-3');
-    expect(gold).toBeInTheDocument();
-    expect(silver).toBeInTheDocument();
-    expect(bronze).toBeInTheDocument();
-    expect(gold.textContent).toMatch(/Gold/);
-    expect(silver.textContent).toMatch(/Silver/);
-    expect(bronze.textContent).toMatch(/Bronze/);
+    const rank1 = screen.getByTestId('ghost-podium-rank-1');
+    const rank2 = screen.getByTestId('ghost-podium-rank-2');
+    const rank3 = screen.getByTestId('ghost-podium-rank-3');
+    expect(rank1).toBeInTheDocument();
+    expect(rank2).toBeInTheDocument();
+    expect(rank3).toBeInTheDocument();
+    expect(rank1.textContent).toMatch(/Tier 1 impact/);
+    expect(rank2.textContent).toMatch(/Active waste/);
+    expect(rank3.textContent).toMatch(/Optimized queue/);
   });
 
   it('renders a 4-line CODEOWNERS sample inside a <pre>', () => {

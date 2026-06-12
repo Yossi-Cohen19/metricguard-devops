@@ -36,7 +36,7 @@ export function TeamsTable({ teams, previousTeams, onRowClick }: TeamsTableProps
   if (tail.length === 0) {
     return (
       <p className="rounded-md border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
-        All ranked teams shown in the podium above.
+        All ranked teams shown in the impact cards above.
       </p>
     );
   }

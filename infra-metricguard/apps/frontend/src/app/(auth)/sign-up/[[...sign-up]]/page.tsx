@@ -1,9 +1,19 @@
 import { SignUp } from "@clerk/nextjs";
+import {
+  AuthShell,
+  AuthUnavailable,
+  clerkDarkAppearance,
+  isClerkConfiguredForAuth,
+} from "../../_auth-shell";
 
 export default function SignUpPage() {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background">
-      <SignUp />
-    </div>
+    <AuthShell mode="sign-up">
+      {isClerkConfiguredForAuth ? (
+        <SignUp appearance={clerkDarkAppearance} signInUrl="/sign-in" />
+      ) : (
+        <AuthUnavailable mode="sign-up" />
+      )}
+    </AuthShell>
   );
 }

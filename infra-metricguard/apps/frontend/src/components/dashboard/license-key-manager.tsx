@@ -18,6 +18,15 @@ interface Props {
 }
 
 const REGENERATE_CONFIRM_TOKEN = "ROTATE";
+const PAID_TIERS = new Set(["credits", "enterprise", "pro"]);
+
+function shouldUseClientTier(clientTier: string | null, serverTier: string | null | undefined): boolean {
+  if (!clientTier) return false;
+  if (!serverTier) return true;
+  const client = clientTier.toLowerCase();
+  const server = serverTier.toLowerCase();
+  return !(client === "free" && PAID_TIERS.has(server));
+}
 
 export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier }: Props) {
   const [revealed, setRevealed] = useState(false);
@@ -43,7 +52,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
       .catch(() => {});
     return () => controller.abort();
   }, []);
-  const effectiveTier = clientTier ?? tier ?? null;
+  const effectiveTier = shouldUseClientTier(clientTier, tier) ? clientTier : tier ?? clientTier ?? null;
   const [regenState, setRegenState] = useState<
     | { stage: "idle" }
     | { stage: "confirming" }

@@ -44,13 +44,6 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
 export default async function FaqPage({ searchParams }: PageProps) {
   const sp = await searchParams;
   const audience = resolveAudienceFromSearchParams(sp);
-  // Inc 3 Task 3.4 — SSR signal for the first-visit tooltip nudge. Server
-  // cannot read localStorage so we use the absence of an explicit URL param as
-  // the proxy. Subsequent visits land with an explicit audience param from
-  // the toggle's router.replace, suppressing the tip on rehydrate.
-  const rawAud = Array.isArray(sp.audience) ? sp.audience[0] : sp.audience;
-  const hasExplicitAudience =
-    rawAud === 'everyone' || rawAud === 'developer' || rawAud === 'dev' || rawAud === 'manager';
   return (
     <>
       <script
@@ -82,8 +75,10 @@ export default async function FaqPage({ searchParams }: PageProps) {
       </section>
 
       {/* Sticky audience toggle (Spec §6.1, Task 5.7 — now 3-way).
-          Inc 3 Task 3.4: firstVisit prop drives the one-shot Radix Tooltip nudge. */}
-      <AudienceToggle current={audience} firstVisit={!hasExplicitAudience} />
+          The tooltip nudge remains supported by <AudienceToggle />, but the
+          default FAQ route keeps it closed so first-paint screenshots and
+          shared links do not show a floating helper over the hero. */}
+      <AudienceToggle current={audience} firstVisit={false} />
 
       <div className="mx-auto max-w-4xl px-4 py-8 md:px-6 md:py-12">
         {/* Inc 3 Task 3.5: labeled divider between toggle and lens body, preserved.

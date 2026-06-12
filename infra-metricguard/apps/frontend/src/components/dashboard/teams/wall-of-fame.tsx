@@ -1,4 +1,4 @@
-import { CheckCircle2, Trophy } from "lucide-react";
+import { CheckCircle2, ShieldCheck } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { rankResolved, type ResolvedTeam } from "@/lib/teams/resolved";
 
@@ -12,8 +12,8 @@ export function WallOfFame({ teams }: WallOfFameProps) {
     <Card data-accent="ok" className="border-mg-ok/30">
       <CardHeader>
         <CardTitle className="text-base flex items-center gap-2 text-mg-ok">
-          <Trophy aria-hidden="true" className="h-4 w-4" />
-          Wall of Fame
+          <ShieldCheck aria-hidden="true" className="h-4 w-4" />
+          Resolved impact
           <span className="text-xs font-normal text-muted-foreground">(last 90 days)</span>
         </CardTitle>
       </CardHeader>
@@ -28,8 +28,8 @@ export function WallOfFame({ teams }: WallOfFameProps) {
           // so the visual rhythm of the populated state is communicated.
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              No fixes shipped yet — be the first team on the wall. The Wall of Fame
-              ranks teams by dollars eliminated, ideal for the quarterly review deck.
+              No fixes shipped yet. This section ranks teams by dollars eliminated,
+              ideal for the quarterly review deck.
             </p>
             <div
               aria-hidden="true"

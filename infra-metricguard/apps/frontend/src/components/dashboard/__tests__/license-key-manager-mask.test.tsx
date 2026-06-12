@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { LicenseKeyManager } from '@/components/dashboard/license-key-manager';
 
@@ -43,6 +43,27 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
     expect(all).not.toMatch(/basi/i);
     // Defensive: no ASCII asterisks anywhere in the masked-display block.
     expect(all).not.toContain('mg_basi*');
+  });
+
+  it('does not let a stale client-side free tier override a paid server tier', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ tier: 'free' }) })),
+    );
+    render(
+      <LicenseKeyManager
+        isAdmin
+        orgId="org_x"
+        licenseKey="mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e"
+        tier="enterprise"
+      />,
+    );
+
+    await waitFor(() => {
+      const matches = screen.getAllByText('Enterprise key · mg_••••3d4e');
+      expect(matches.length).toBeGreaterThan(0);
+      expect(document.body.textContent ?? '').not.toContain('Free key');
+    });
   });
 
   it('uses U+2022 BULLETs, never ASCII asterisks, in the masked-display string', () => {

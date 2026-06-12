@@ -2,7 +2,7 @@
 //
 // Renders directly above the generic <EmptyState /> on /teams when the
 // CODEOWNERS leaderboard has no data. Teaches three things at once:
-//   1. Ghost podium cards (Gold/Silver/Bronze) — a visual preview of what
+//   1. Ghost impact cards — a visual preview of what
 //      the populated leaderboard will look like, so the empty branch is not
 //      a content vacuum.
 //   2. A 4-line CODEOWNERS sample — the exact format the scanner consumes,
@@ -22,7 +22,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { ArrowRight, Check, Copy, GitBranch, Terminal, Trophy } from 'lucide-react';
+import { Activity, ArrowRight, Check, Copy, GitBranch, ShieldCheck, Terminal } from 'lucide-react';
 
 const CODEOWNERS_SAMPLE = `/services/payments/   @payments-team
 /services/checkout/   @checkout-team
@@ -30,11 +30,16 @@ const CODEOWNERS_SAMPLE = `/services/payments/   @payments-team
 /apps/web/            @web-team
 `;
 
-const PODIUM = [
-  { rank: 1, label: 'Gold', medal: 'text-yellow-500', team: '@payments-team' },
-  { rank: 2, label: 'Silver', medal: 'text-slate-400', team: '@checkout-team' },
-  { rank: 3, label: 'Bronze', medal: 'text-amber-700', team: '@platform-team' },
+const IMPACT_PREVIEW = [
+  { rank: 1, label: 'Tier 1 impact', icon: Activity, accent: 'text-mg-danger', team: '@payments-team' },
+  { rank: 2, label: 'Active waste', icon: GitBranch, accent: 'text-mg-warn', team: '@checkout-team' },
+  { rank: 3, label: 'Optimized queue', icon: ShieldCheck, accent: 'text-primary', team: '@platform-team' },
 ] as const;
+
+const CODEOWNERS_LINES = CODEOWNERS_SAMPLE.trimEnd().split('\n').map((line) => {
+  const [path, owner] = line.trim().split(/\s+/);
+  return { path, owner };
+});
 
 export function EmptyStateTeams() {
   const [copied, setCopied] = useState(false);
@@ -82,21 +87,21 @@ export function EmptyStateTeams() {
           </div>
         </div>
 
-        {/* Ghost podium — visual preview of the populated leaderboard */}
+        {/* Ghost impact cards — visual preview of the populated leaderboard */}
         <div
           className="grid grid-cols-1 gap-3 sm:grid-cols-3"
-          aria-label="Ghost podium preview"
+          aria-label="Team impact preview"
         >
-          {PODIUM.map((p) => (
+          {IMPACT_PREVIEW.map((p) => {
+            const Icon = p.icon;
+            return (
             <div
               key={p.rank}
               data-testid={`ghost-podium-rank-${p.rank}`}
-              className="rounded-lg border border-dashed bg-muted/30 p-4 text-center opacity-80"
+              className="relative overflow-hidden rounded-lg border border-dashed border-border/70 bg-muted/25 p-4 text-center"
             >
-              <Trophy
-                aria-hidden="true"
-                className={`mx-auto h-6 w-6 ${p.medal}`}
-              />
+              <div aria-hidden="true" className="absolute inset-x-6 -top-8 h-16 rounded-full bg-primary/10 blur-2xl" />
+              <Icon aria-hidden="true" className={`relative mx-auto h-6 w-6 ${p.accent}`} />
               <div className="mt-2 text-xs font-mono uppercase tracking-wider text-muted-foreground">
                 {p.label} · Rank {p.rank}
               </div>
@@ -104,7 +109,8 @@ export function EmptyStateTeams() {
                 {p.team}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* CODEOWNERS sample + Copy */}
@@ -133,7 +139,13 @@ export function EmptyStateTeams() {
               data-testid="codeowners-sample"
               className="overflow-x-auto whitespace-pre break-normal rounded-md border bg-muted/40 p-4 font-mono text-xs leading-relaxed text-foreground/90"
             >
-              {CODEOWNERS_SAMPLE}
+              {CODEOWNERS_LINES.map((line) => (
+                <span key={`${line.path}-${line.owner}`} className="block">
+                  <span className="text-slate-400">{line.path.padEnd(23, ' ')}</span>
+                  <span className="text-emerald-300">{line.owner}</span>
+                  {'\n'}
+                </span>
+              ))}
             </pre>
           </div>
           <p className="text-center text-xs text-muted-foreground">

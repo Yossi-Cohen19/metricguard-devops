@@ -37,74 +37,28 @@ interface TerminalLine {
 // Modeled after a real scan of a ~2,000-file OSS repo.
 // ---------------------------------------------------------------------------
 const SCAN_LINES: TerminalLine[] = [
-  // --- Command ---
-  { text: "$ metricguard scan .", type: "cmd" },
-  { text: "", type: "blank", delay: 200 },
-
-  // --- Header ---
-  { text: "  MetricGuard Enterprise v1.0.0", type: "heading" },
-  { text: "  Shift-Left FinOps Scanner", type: "info" },
-  { text: "  22 DFA + 5 SSA engines | 22 langs | 2,063 rules", type: "info" },
-  { text: "", type: "blank", delay: 150 },
-
-  // --- File Discovery ---
-  { text: "\u2500\u2500 File Discovery \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "  2,037 files  |  15 workers", type: "info" },
-  { text: "    JavaScript  1,431    Kotlin    682", type: "info" },
-  { text: "    C++           501    TypeScript 120", type: "info" },
-  { text: "    JSON           72    Java       42", type: "info" },
-  { text: "    Python         41    Shell      29", type: "info" },
-  { text: "    Ruby           19    +5 more", type: "info" },
-  { text: "", type: "blank", delay: 100 },
-
-  // --- Active Engines ---
-  { text: "\u2500\u2500 Active Engines \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "  \u25CF Semgrep            2,063 rules, 22 langs", type: "green-dot" },
-  { text: "  \u25CF YAML / JSON / TOML  20+ platforms", type: "green-dot" },
-  { text: "  \u25CF DFA Engines (22)   12 tree-sitter + 10 other", type: "green-dot" },
-  { text: "  \u25CF Python SSA         Cross-module taint", type: "green-dot" },
-  { text: "  \u25CF Cloud SDK          AWS, GCP, Azure", type: "green-dot" },
-  { text: "  \u25CF SSA Taint (5)      Go, TS/JS, C#, Java, Python", type: "green-dot" },
-  { text: "", type: "blank", delay: 100 },
-
-  // --- Scan Progress ---
-  { text: "\u2500\u2500 Scan Progress \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "  Scanning  \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588  4777/4777  353.37s", type: "success", delay: 600 },
-  { text: "", type: "blank", delay: 200 },
-
-  // --- Scan Complete ---
-  { text: "\u2500\u2500 MetricGuard Enterprise \u2014 Scan Complete \u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "", type: "blank", delay: 80 },
-  { text: "  Files scanned      2,037", type: "info" },
-  { text: "  Scan duration    353.37s", type: "info" },
-  { text: "  Total findings       211", type: "heading" },
-  { text: "", type: "blank", delay: 80 },
-
-  // --- Severity Breakdown ---
-  { text: "  CRITICAL   \u2588                                  0", type: "critical" },
-  { text: "  HIGH       \u2588\u2588\u2588\u2588\u2588                             15", type: "high" },
-  { text: "  MEDIUM     \u2588\u2588\u2588\u2588\u2588\u2588\u2588                           18", type: "medium" },
-  { text: "  LOW                                           0", type: "low-sev" },
-  { text: "  INFO       \u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588\u2588   178", type: "info-sev" },
-  { text: "", type: "blank", delay: 100 },
-
-  // --- Signal Quality ---
-  { text: "\u2500\u2500 Signal Quality (DFA Analysis) \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "cyan" },
-  { text: "  \u25CF  True Danger        5 findings   $162/mo", type: "red-dot" },
-  { text: "  \u25CF  Needs review      10 findings  ~$325/mo", type: "yellow-dot" },
-  { text: "  \u2705 Noise suppressed  196 findings", type: "green-check" },
-  { text: "", type: "blank", delay: 80 },
-  { text: "  \u2588\u2588 \u2593\u2593\u2593\u2593 \u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591", type: "bar" },
-  { text: "  7% review                    93% noise", type: "success" },
-  { text: "", type: "blank", delay: 80 },
-  { text: "  \uD83D\uDCB0 Verified blast radius: $162/mo across 5 true danger findings", type: "moneybag" },
-  { text: "", type: "blank", delay: 150 },
-
-  // --- Policy ---
-  { text: "\u26A0\uFE0F  Alert: findings at or above 'high' severity detected.", type: "warn" },
-  { text: "", type: "blank", delay: 80 },
-  { text: "\u2500\u2500 Policy Violations \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500", type: "policy" },
-  { text: "  \u25CF fail_on: 15 finding(s) at or above HIGH: 15 HIGH", type: "error" },
+  { text: "$ metricguard scan . --upload --fail-on high", type: "cmd" },
+  { text: "", type: "blank", delay: 180 },
+  { text: "MetricGuard Enterprise v1.0.0", type: "heading" },
+  { text: "22 DFA + 5 SSA engines | 22 languages | 2,063 rules", type: "info" },
+  { text: "No source leaves this machine.", type: "green-dot" },
+  { text: "", type: "blank", delay: 120 },
+  { text: "[1/5] File discovery", type: "cyan" },
+  { text: "      2,037 files | 15 workers | Go, TS, Java, Python, C#, +17", type: "info" },
+  { text: "[2/5] Candidate rules", type: "cyan" },
+  { text: "      211 raw findings across metric labels, tags, and dimensions", type: "info" },
+  { text: "[3/5] Deterministic DFA", type: "cyan" },
+  { text: "      196 bounded labels suppressed before the report", type: "green-check" },
+  { text: "[4/5] SSA taint trace", type: "cyan" },
+  { text: "      5 source-to-sink paths verified through application code", type: "success" },
+  { text: "[5/5] Financial impact gate", type: "cyan", delay: 240 },
+  { text: "      True danger      5 findings      $162/mo", type: "red-dot" },
+  { text: "      Needs review    10 findings     ~$325/mo", type: "yellow-dot" },
+  { text: "      Noise          196 findings        $0/mo", type: "green-dot" },
+  { text: "", type: "blank", delay: 160 },
+  { text: "Policy: fail_on >= HIGH", type: "policy" },
+  { text: "Result: BLOCKED - 15 high findings before merge", type: "error" },
+  { text: "Dashboard: uploaded SARIF, owners routed, blast radius attached", type: "success" },
 ];
 
 const COLOR_MAP: Record<LineType, string> = {
@@ -131,16 +85,19 @@ const COLOR_MAP: Record<LineType, string> = {
   blank: "",
 };
 
+const INITIAL_VISIBLE_LINES = 7;
+
 export function HeroTerminal({ className }: { className?: string }) {
-  const [visibleLines, setVisibleLines] = useState(0);
+  const [visibleLines, setVisibleLines] = useState(INITIAL_VISIBLE_LINES);
   const ref = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
 
   useEffect(() => {
     if (started.current) return;
     started.current = true;
     let cancelled = false;
-    let line = 0;
+    let line = INITIAL_VISIBLE_LINES;
     function showNext() {
       if (cancelled) return;
       line++;
@@ -161,6 +118,12 @@ export function HeroTerminal({ className }: { className?: string }) {
       clearTimeout(t);
     };
   }, []);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+  }, [visibleLines]);
 
   return (
     <div
@@ -195,8 +158,9 @@ export function HeroTerminal({ className }: { className?: string }) {
 
       {/* Terminal body */}
       <div
+        ref={bodyRef}
         data-testid="hero-terminal-body"
-        className="bg-[#0a0e14] p-5 font-mono text-[12px] leading-relaxed overflow-x-auto min-h-[480px]"
+        className="min-h-[420px] max-h-[520px] overflow-auto bg-[#0a0e14] p-5 font-mono text-[12px] leading-relaxed"
       >
         {SCAN_LINES.slice(0, visibleLines).map((line, i) => (
           <motion.div

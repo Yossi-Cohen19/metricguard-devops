@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { m, useReducedMotion } from "motion/react";
-import { AlertTriangle, Crown, Medal, Award, type LucideIcon } from "lucide-react";
+import { Activity, AlertTriangle, Gauge, ShieldCheck, type LucideIcon } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
@@ -10,7 +10,7 @@ import type { OwnerTrendPoint, TeamSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
 import { PodiumSparkline } from "./podium-sparkline.client";
 
-// Spec 2 §5 — Teams page cinematic moment. Gold/silver/bronze for ranks 1-3.
+// Spec 2 §5 — Teams page cinematic moment for the top three owner queues.
 // The page's ONE motion spend: a single mg-danger underline sweep on rank #1,
 // runs once per page load (not on re-renders). prefers-reduced-motion collapses
 // to a static rule. The Overview-only glow token is forbidden here (enforced by
@@ -29,19 +29,16 @@ export interface PodiumHeroProps {
   className?: string;
 }
 
-const ICONS = [Crown, Medal, Award] as const;
-const BORDERS = ["border-amber-400/25", "border-zinc-300/20", "border-orange-700/25"] as const;
-const ACCENT_TEXTS = ["text-amber-400", "text-zinc-300", "text-orange-500"] as const;
+const ICONS = [Gauge, Activity, ShieldCheck] as const;
+const BORDERS = ["border-mg-danger/25", "border-mg-warn/25", "border-primary/25"] as const;
+const ACCENT_TEXTS = ["text-mg-danger", "text-mg-warn", "text-primary"] as const;
 const GLOW_CLASSES = [
-  "before:bg-amber-400/10 after:bg-amber-400/20",
-  "before:bg-zinc-300/10 after:bg-zinc-300/15",
-  "before:bg-orange-700/10 after:bg-orange-700/15",
+  "before:bg-mg-danger/10 after:bg-mg-danger/20",
+  "before:bg-mg-warn/10 after:bg-mg-warn/20",
+  "before:bg-primary/10 after:bg-primary/20",
 ] as const;
-// Sparkline accent matches the medal color above. Bronze drops to 700 so the
-// line is visible on the card background; the medal icon variant keeps 500 for
-// glyph weight reasons.
-const SPARK_ACCENTS = ["text-amber-400", "text-zinc-300", "text-orange-700"] as const;
-const LABELS = ["#1 Gold", "#2 Silver", "#3 Bronze"] as const;
+const SPARK_ACCENTS = ["text-mg-danger", "text-mg-warn", "text-primary"] as const;
+const LABELS = ["#1 Tier 1 Impact", "#2 Active Waste", "#3 Focus Queue"] as const;
 
 interface PodiumCardProps {
   team: TeamSummary;

@@ -8,7 +8,10 @@ import { useEffect, useRef, useState } from "react";
 // SSR-safe — server-side returns false; client re-checks on mount so the
 // first interactive render bypasses opacity-0 IntersectionObserver gating.
 function useSnapshotMode(): boolean {
-  const [snapshot, setSnapshot] = useState<boolean>(false);
+  const [snapshot, setSnapshot] = useState<boolean>(() => (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.snapshot === "true"
+  ));
   useEffect(() => {
     if (
       typeof document !== "undefined" &&
