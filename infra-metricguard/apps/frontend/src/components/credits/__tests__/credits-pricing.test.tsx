@@ -50,6 +50,24 @@ describe('<BundleCard /> pricing typography (Inc 13 Task 13.11)', () => {
     expect(numeral!.textContent).toContain('$250 total');
   });
 
+  it('renders a baseline pricing line for the single-credit card so prices align', () => {
+    render(
+      <BundleCard
+        size={1}
+        price={50}
+        label="1 credit"
+        perScan="$50.00"
+        discount={null}
+        recommended={false}
+        demoted={false}
+        savingsUsd={0}
+      />,
+    );
+    expect(screen.getByTestId('bundle-card-1-savings')).toHaveTextContent(
+      /baseline single-credit pricing/i,
+    );
+  });
+
   it('applies font-mono+tabular-nums consistently on the compact ramp', () => {
     render(
       <BundleCard

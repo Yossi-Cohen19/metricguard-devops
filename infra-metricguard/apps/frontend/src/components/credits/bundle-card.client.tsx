@@ -19,7 +19,7 @@ export interface BundleCardProps {
   discount: string | null;
   recommended: boolean;
   demoted: boolean;
-  savingsUsd: number; // 0 for single-credit (no ghost line)
+  savingsUsd: number;
   previewActive?: boolean;
   onPreview?: (size: number) => void;
   onPreviewEnd?: () => void;
@@ -69,6 +69,9 @@ export function BundleCard({
     onFocus: () => onPreview?.(size),
     onBlur: onPreviewEnd,
   };
+  const savingsLabel = savingsUsd > 0
+    ? `Save $${savingsUsd} vs single-credit pricing`
+    : 'Baseline single-credit pricing';
 
   const body = (
     <>
@@ -80,14 +83,12 @@ export function BundleCard({
           </span>
         )}
       </div>
-      {savingsUsd > 0 && (
-        <p
-          data-testid={`bundle-card-${size}-savings`}
-          className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
-        >
-          Save ${savingsUsd} vs single-credit pricing
-        </p>
-      )}
+      <p
+        data-testid={`bundle-card-${size}-savings`}
+        className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground"
+      >
+        {savingsLabel}
+      </p>
       {/* Plan 4 Phase 3 Inc 13 Task 13.11 — JetBrains Mono + tabular-nums
           on /credits pricing numerals (Spec §8.2 / Bold-Editorial type
           ramp). The font-mono token maps to --font-mono (JetBrains Mono)
