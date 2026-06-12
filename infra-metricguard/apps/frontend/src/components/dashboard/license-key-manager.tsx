@@ -5,6 +5,7 @@ import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-rea
 import { toast } from "sonner";
 import { LicenseBadge } from "@/components/dashboard/license-badge";
 import { maskKey } from "@/lib/settings/mask-key";
+import { cn } from "@/lib/utils";
 
 interface Props {
   isAdmin: boolean;
@@ -250,8 +251,17 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
           tier still renders "Enterprise" here. */}
       <LicenseBadge tier={effectiveTier} maskedKey={maskedKey} />
       <div className="flex items-center gap-2">
-        <div className="flex-1 rounded-lg border border-border bg-muted px-4 py-2.5 font-mono text-sm">
-          {revealed ? licenseKey : maskedKey}
+        <div
+          className={cn(
+            "flex-1 rounded-lg border px-4 py-2.5 font-mono text-sm transition-all duration-200",
+            revealed
+              ? "border-primary/40 bg-background/80 text-foreground ring-1 ring-primary/15"
+              : "border-border bg-muted text-muted-foreground",
+          )}
+        >
+          <span className={cn("block", revealed ? "break-all" : "truncate")}>
+            {revealed ? licenseKey : maskedKey}
+          </span>
         </div>
         {/* Audit batch rank=18 — icon-only buttons need a programmatic label
             for screen readers; the title attribute is a tooltip, not a name.
@@ -268,11 +278,20 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
         </button>
         <button
           onClick={handleCopy}
-          aria-label="Copy license key to clipboard"
-          className="rounded-lg border border-border p-2.5 text-muted-foreground transition-colors hover:bg-muted"
-          title="Copy to clipboard"
+          aria-label={copied ? "Copied license key" : "Copy license key to clipboard"}
+          className={cn(
+            "rounded-lg border p-2.5 transition-colors",
+            copied
+              ? "border-success/35 bg-success/10 text-success"
+              : "border-border text-muted-foreground hover:bg-muted",
+          )}
+          title={copied ? "Copied" : "Copy to clipboard"}
         >
-          <Copy aria-hidden="true" className="h-4 w-4" />
+          {copied ? (
+            <Check aria-hidden="true" className="h-4 w-4" />
+          ) : (
+            <Copy aria-hidden="true" className="h-4 w-4" />
+          )}
         </button>
       </div>
 

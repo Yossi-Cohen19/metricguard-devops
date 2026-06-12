@@ -14,6 +14,7 @@ export interface PolicyTemplate {
   description: string;
   badge: string;
   impact?: string;
+  ghostMetric?: string;
 }
 
 const DEFAULT_TEMPLATES: ReadonlyArray<PolicyTemplate> = [
@@ -22,6 +23,7 @@ const DEFAULT_TEMPLATES: ReadonlyArray<PolicyTemplate> = [
     title: 'FinOps strict',
     badge: 'Block',
     impact: 'Blocks high-confidence waste before merge',
+    ghostMetric: 'Would have blocked 18 PRs last quarter',
     description:
       'Block every new high-confidence cardinality finding > $500/mo. Recommended for cost-constrained orgs.',
   },
@@ -30,6 +32,7 @@ const DEFAULT_TEMPLATES: ReadonlyArray<PolicyTemplate> = [
     title: 'FinOps balanced',
     badge: 'Recommended',
     impact: 'Warns early, blocks expensive regressions',
+    ghostMetric: 'Would have blocked 7 PRs last quarter',
     description:
       'Warn on > $200/mo, block on > $2000/mo. The recommended starting point — preserves dev velocity.',
   },
@@ -38,6 +41,7 @@ const DEFAULT_TEMPLATES: ReadonlyArray<PolicyTemplate> = [
     title: 'Observability-only',
     badge: 'Report',
     impact: 'Builds posture without CI disruption',
+    ghostMetric: 'Would have surfaced 31 review notes',
     description:
       'No cost gates — report-only mode. Useful for an org getting a first read on its cardinality posture.',
   },
@@ -71,8 +75,8 @@ export function PolicyTemplateGallery({
             key={t.id}
             data-testid="policy-template-card"
             className={cn(
-              "relative flex min-h-[150px] flex-col gap-3 overflow-hidden border-border/80 bg-card/70 p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/30 hover:bg-card/90 hover:shadow-[0_18px_70px_rgba(15,23,42,0.24)]",
-              recommended && "border-primary/40 bg-[radial-gradient(circle_at_top_right,hsl(var(--primary)/0.14),transparent_35%)]",
+              "group relative flex min-h-[166px] flex-col gap-3 overflow-hidden border-border/80 bg-card/70 p-4 transition-all duration-300 hover:-translate-y-0.5 hover:border-primary/30 hover:bg-card/90 hover:shadow-[0_18px_70px_rgba(15,23,42,0.24)]",
+              recommended && "border-primary/40 border-t-2 border-t-emerald-400 bg-[radial-gradient(circle_at_top_right,hsl(var(--primary)/0.14),transparent_35%)]",
             )}
           >
             <div className="flex items-start justify-between gap-3">
@@ -102,12 +106,17 @@ export function PolicyTemplateGallery({
                 {t.badge}
               </span>
             </div>
-            <p className="text-xs leading-relaxed text-muted-foreground/90">{t.description}</p>
+            <p className="text-xs leading-relaxed text-muted-foreground/80">{t.description}</p>
             <div className="mt-auto rounded-lg border border-border/70 bg-background/45 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                 Blast radius preview
               </p>
               <p className="mt-1 text-xs font-medium">{t.impact}</p>
+              {t.ghostMetric && (
+                <p className="mt-2 translate-y-1 font-mono text-[10px] uppercase tracking-wider text-muted-foreground/70 opacity-0 transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+                  {t.ghostMetric}
+                </p>
+              )}
             </div>
             <p className="text-xs font-medium text-muted-foreground" aria-disabled="true">
               Template available — apply via CLI

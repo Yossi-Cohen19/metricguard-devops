@@ -62,11 +62,19 @@ export function DocsSearchInput({ onOpen }: DocsSearchInputProps) {
         onFocus={onActivate}
         onClick={onActivate}
         placeholder={PLACEHOLDERS[phIdx]}
-        className="h-11 w-full rounded-lg border border-border/60 bg-background/60 pl-9 pr-12 text-sm text-foreground placeholder:text-muted-foreground/80 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary motion-reduce:transition-none"
+        className="h-11 w-full rounded-lg border border-border/60 bg-background/60 pl-9 pr-24 text-sm text-foreground placeholder:text-muted-foreground/80 focus:border-primary focus:outline-none focus:ring-1 focus:ring-primary motion-reduce:transition-none"
       />
-      <kbd className="pointer-events-none absolute right-3 top-1/2 inline-flex h-5 -translate-y-1/2 items-center rounded border border-border/60 bg-muted/40 px-1.5 font-mono text-[11px] text-muted-foreground">
-        /
-      </kbd>
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute right-3 top-1/2 inline-flex -translate-y-1/2 items-center gap-1.5"
+      >
+        <kbd className="inline-flex h-5 items-center rounded border border-border/60 bg-muted/40 px-1.5 font-mono text-[11px] text-muted-foreground">
+          /
+        </kbd>
+        <kbd className="inline-flex h-5 items-center rounded border border-primary/30 bg-primary/10 px-1.5 font-mono text-[11px] text-primary shadow-[0_0_18px_hsl(var(--primary)/0.12)]">
+          ⌘K
+        </kbd>
+      </span>
     </div>
   );
 }

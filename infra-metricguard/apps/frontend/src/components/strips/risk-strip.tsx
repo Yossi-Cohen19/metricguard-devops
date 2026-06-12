@@ -32,15 +32,20 @@ function Delta({ value, suffix = "" }: { value: number; suffix?: string }) {
 }
 
 export function RiskStrip(p: RiskStripProps) {
+  const hasOpenWaste = p.activeFindings > 0;
+
   return (
     <div
       data-testid="risk-strip"
       className="relative grid h-auto grid-cols-2 overflow-hidden rounded-xl border border-border/80 bg-card/70 shadow-[0_18px_70px_rgba(15,23,42,0.18)] backdrop-blur md:h-[80px] md:grid-cols-4 md:divide-x md:divide-y-0 md:divide-border/70"
     >
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,hsl(164_75%_44%/0.12),transparent_36%,hsl(217_91%_60%/0.08)_70%,transparent)]"
-      />
+      {hasOpenWaste && (
+        <div
+          aria-hidden="true"
+          data-risk-strip-gradient="open-waste"
+          className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,hsl(164_75%_44%/0.12),transparent_36%,hsl(217_91%_60%/0.08)_70%,transparent)]"
+        />
+      )}
       <div className="relative flex items-center gap-3 border-b border-border/70 px-4 py-3 md:border-b-0">
         <span className={`text-3xl font-black ${GRADE_COLOR[p.grade]}`}>{p.grade}</span>
         <div className="flex flex-col">

@@ -1,6 +1,16 @@
 "use client";
 
-import { Fragment, useState, useMemo, useTransition, useCallback, useEffect, useRef } from "react";
+import {
+  Fragment,
+  useState,
+  useMemo,
+  useTransition,
+  useCallback,
+  useEffect,
+  useRef,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import {
   useReactTable,
@@ -17,6 +27,8 @@ import {
   ArrowRight,
   ArrowUpDown,
   Calculator,
+  Check,
+  Copy,
   DollarSign,
   Eye,
   EyeOff,
@@ -75,34 +87,101 @@ function nonEmpty(value: string | null | undefined, fallback = "—"): string {
   return trimmed && trimmed.length > 0 ? trimmed : fallback;
 }
 
+function InlineCopyValue({
+  value,
+  label,
+  className,
+  children,
+}: {
+  value: string | null | undefined;
+  label: string;
+  className?: string;
+  children: ReactNode;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copyValue = value?.trim();
+
+  async function copy(event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!copyValue) return;
+
+    try {
+      await navigator.clipboard.writeText(copyValue);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error("Could not copy to clipboard");
+    }
+  }
+
+  return (
+    <span className={cn("group/inline-copy inline-flex min-w-0 max-w-full items-center gap-1", className)}>
+      <span className="min-w-0 truncate">{children}</span>
+      {copyValue && (
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={copied ? `${label} copied` : label}
+          className={cn(
+            "shrink-0 rounded-md border p-1 opacity-0 transition-all focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/40 group-hover/inline-copy:opacity-100",
+            copied
+              ? "border-success/35 bg-success/10 text-success opacity-100"
+              : "border-border/70 bg-background/60 text-muted-foreground hover:text-foreground",
+          )}
+        >
+          {copied ? (
+            <Check aria-hidden="true" className="h-3 w-3" />
+          ) : (
+            <Copy aria-hidden="true" className="h-3 w-3" />
+          )}
+        </button>
+      )}
+    </span>
+  );
+}
+
 function FindingSignalTrace({ finding }: { finding: FindingSummary }) {
+  const ssaBacked = Boolean(finding.ssa_sink);
   const steps = [
     {
-      label: "Entry",
+      label: "Source",
       value: nonEmpty(finding.repository, "Repository"),
       detail: nonEmpty(finding.file_path, "No file path"),
     },
     {
-      label: "Label",
+      label: "Taint signal",
       value: nonEmpty(finding.cardinality_archetype ?? finding.category, "Cardinality signal"),
-      detail: nonEmpty(finding.owner, "No CODEOWNER"),
+      detail: nonEmpty(finding.rule_id, "Rule evidence"),
     },
     {
-      label: "Sink",
+      label: "Verified sink",
       value: nonEmpty(finding.ssa_sink, finding.rule_id),
-      detail: finding.ssa_sink ? "SSA-backed sink evidence" : "Rule evidence",
+      detail: ssaBacked ? "Deterministic SSA sink evidence" : "DFA-backed rule evidence",
+    },
+    {
+      label: "Fix owner",
+      value: nonEmpty(finding.owner, "No CODEOWNER"),
+      detail: nonEmpty(finding.status, "Open"),
     },
   ];
 
   return (
-    <div className="space-y-3">
+    <div data-testid="finding-ssa-trace" className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Route aria-hidden="true" className="h-4 w-4 text-primary" />
-          <h4 className="text-sm font-semibold">Source-to-sink trace</h4>
+          <h4 className="text-sm font-semibold">Deterministic SSA Taint Trace</h4>
         </div>
-        <span className="rounded-full border border-primary/20 bg-primary/10 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-primary">
-          {finding.ssa_sink ? "SSA" : "DFA"}
+        <span
+          className={cn(
+            "rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",
+            ssaBacked
+              ? "border-severity-critical/25 bg-severity-critical/10 text-severity-critical"
+              : "border-primary/20 bg-primary/10 text-primary",
+          )}
+        >
+          {ssaBacked ? "SSA proof" : "DFA evidence"}
         </span>
       </div>
       <div className="relative space-y-2 pl-4">
@@ -158,7 +237,9 @@ function FindingInspector({
               <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
                 Finding {index + 1} / {total}
               </p>
-              <h3 className="mt-2 break-words font-mono text-sm font-semibold">{finding.rule_id}</h3>
+              <InlineCopyValue value={finding.rule_id} label="Copy rule id" className="mt-2">
+                <h3 className="break-words font-mono text-sm font-semibold">{finding.rule_id}</h3>
+              </InlineCopyValue>
             </div>
             <Badge variant={severityVariant[finding.severity] ?? "default"}>
               {finding.severity}
@@ -201,7 +282,9 @@ function FindingInspector({
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Owner</p>
-              <p className="mt-1 truncate font-mono text-primary">{nonEmpty(finding.owner)}</p>
+              <InlineCopyValue value={finding.owner} label="Copy owner" className="mt-1">
+                <p className="truncate font-mono text-primary">{nonEmpty(finding.owner)}</p>
+              </InlineCopyValue>
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Effort</p>
@@ -209,7 +292,9 @@ function FindingInspector({
             </div>
             <div className="col-span-2 rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Location</p>
-              <p className="mt-1 truncate font-mono text-xs text-muted-foreground">{finding.file_path}</p>
+              <InlineCopyValue value={finding.file_path} label="Copy file path" className="mt-1">
+                <p className="truncate font-mono text-xs text-muted-foreground">{finding.file_path}</p>
+              </InlineCopyValue>
             </div>
           </div>
 
@@ -485,7 +570,9 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
             // /preview/findings audit fixture proves the SSA surface mounts.
             data-testid={hasSsaChip ? 'finding-row-ssa-chip' : undefined}
           >
-            <code className="text-xs font-mono">{info.getValue()}</code>
+            <InlineCopyValue value={info.getValue()} label="Copy rule id" className="max-w-[13rem]">
+              <code className="text-xs font-mono">{info.getValue()}</code>
+            </InlineCopyValue>
             <FindingRowSSAChip
               classification={row.classification}
               ssaSink={row.ssa_sink}
@@ -516,14 +603,20 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     }),
     columnHelper.accessor("file_path", {
       header: "Location",
-      cell: (info) => <code className="text-xs font-mono text-muted-foreground">{info.getValue()}</code>,
+      cell: (info) => (
+        <InlineCopyValue value={info.getValue()} label="Copy file path" className="max-w-[18rem]">
+          <code className="text-xs font-mono text-muted-foreground">{info.getValue()}</code>
+        </InlineCopyValue>
+      ),
     }),
     columnHelper.accessor("owner", {
       header: "Owner",
       cell: (info) => {
         const val = info.getValue();
         return val ? (
-          <span className="text-xs font-mono text-primary">{val}</span>
+          <InlineCopyValue value={val} label="Copy owner" className="max-w-[9rem]">
+            <span className="text-xs font-mono text-primary">{val}</span>
+          </InlineCopyValue>
         ) : (
           <span className="text-xs text-muted-foreground">—</span>
         );

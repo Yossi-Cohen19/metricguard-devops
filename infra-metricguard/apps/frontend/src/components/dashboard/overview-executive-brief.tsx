@@ -12,6 +12,19 @@ function formatPercent(value: number): string {
   return `${Math.round(value * 100)}%`;
 }
 
+function CleanPosturePulse() {
+  return (
+    <span
+      data-testid="overview-clean-posture-pulse"
+      className="relative inline-flex h-2.5 w-2.5 items-center justify-center"
+      aria-hidden="true"
+    >
+      <span className="absolute h-full w-full animate-ping rounded-full bg-[hsl(var(--mg-ok))]/55" />
+      <span className="relative h-2 w-2 rounded-full bg-[hsl(var(--mg-ok))] shadow-[0_0_16px_hsl(var(--mg-ok)/0.8)]" />
+    </span>
+  );
+}
+
 export function OverviewExecutiveBrief({
   overview,
   findings,
@@ -24,6 +37,7 @@ export function OverviewExecutiveBrief({
   )[0];
   const topCost = topFinding?.estimated_monthly_cost ?? 0;
   const policyReady = overview.policy_pass_rate > 0;
+  const hasWaste = overview.total_estimated_cost > 0;
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
   const pulseTone =
@@ -33,14 +47,15 @@ export function OverviewExecutiveBrief({
 
   const cells = [
     {
-      label: "At-risk portfolio",
+      label: hasWaste ? "At-risk portfolio" : "Clean Scan Posture",
       value: formatUsd(overview.total_estimated_cost),
       helper:
         overview.open_findings_count > 0
           ? `${overview.open_findings_count} active findings from uploaded scans`
           : "No active waste in the current uploaded scan set",
       icon: Gauge,
-      tone: overview.total_estimated_cost > 0 ? "text-[hsl(var(--mg-danger))]" : "text-[hsl(var(--mg-ok))]",
+      tone: hasWaste ? "text-[hsl(var(--mg-danger))]" : "text-neutral-100",
+      cleanPulse: !hasWaste,
     },
     {
       label: "Largest single label",
@@ -70,7 +85,8 @@ export function OverviewExecutiveBrief({
             >
               <div className="flex items-start justify-between gap-3">
                 <div>
-                  <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {"cleanPulse" in cell && cell.cleanPulse ? <CleanPosturePulse /> : null}
                     {cell.label}
                   </p>
                   <p className={`mt-2 text-2xl font-bold tabular-nums ${cell.tone}`}>

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { LicenseKeyManager } from '@/components/dashboard/license-key-manager';
 
@@ -81,5 +81,30 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
       expect(label.textContent).toContain('•');
       expect(label.textContent).not.toContain('*');
     }
+  });
+
+  it('swaps the copy control to a success check after copying the hidden key', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const key = 'mg_credits_AAAAAAAAAAAAAAAAAAAAAAAAwxyz';
+    render(
+      <LicenseKeyManager
+        isAdmin
+        orgId="org_x"
+        licenseKey={key}
+        tier="credits"
+      />,
+    );
+
+    fireEvent.click(screen.getByLabelText('Copy license key to clipboard'));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(key);
+      expect(screen.getByLabelText('Copied license key')).toBeInTheDocument();
+    });
   });
 });

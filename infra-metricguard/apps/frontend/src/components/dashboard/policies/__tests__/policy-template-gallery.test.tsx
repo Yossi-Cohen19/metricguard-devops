@@ -18,4 +18,12 @@ describe('<PolicyTemplateGallery /> (Inc 13 Task 13.10)', () => {
     render(<PolicyTemplateGallery />);
     expect(screen.getByTestId('empty-state-supporting-widget')).toBeInTheDocument();
   });
+
+  it('marks the recommended template with an emerald top edge and ghost metric', () => {
+    render(<PolicyTemplateGallery />);
+
+    const balanced = screen.getByText(/FinOps balanced/i).closest('[data-testid="policy-template-card"]');
+    expect(balanced).toHaveClass('border-t-emerald-400');
+    expect(screen.getByText(/Would have blocked 7 PRs last quarter/i)).toBeInTheDocument();
+  });
 });
