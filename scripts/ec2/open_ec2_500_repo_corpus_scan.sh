@@ -29,9 +29,51 @@ REGION="us-east-1"
 NUM_SHARDS=28
 WORKERS=62
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-ROUND="${1:-${MG_SCAN_ROUND:-r912-new-corpus}}"
+# R934 Sprint 6 v8 — round name is MANDATORY (matches open_ec2_active_findings_scan.sh
+# L31-38). Previous silent default `r912-new-corpus` would orphan-name every shard
+# `metricguard-r912-new-corpus-active-S*` on bare launches and bleed spot money
+# under that placeholder when a shard hung past `shutdown -h now`. Fail fast.
+ROUND="${1:-${MG_SCAN_ROUND:-}}"
+if [ -z "${ROUND}" ]; then
+  echo "ERROR: round name is required (no silent 'r912-new-corpus' default)." >&2
+  echo "  Pass as positional arg OR set MG_SCAN_ROUND, e.g.:" >&2
+  echo "    bash $0 r954-new-corpus-\$(date +%Y%m%d-%H%M)" >&2
+  echo "    MG_SCAN_ROUND=r954-... bash $0 r954-..." >&2
+  exit 2
+fi
+BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name>|<sha> for non-main scans
 SCAN_TIMEOUT=14400             # 4 hours/repo
 DISK_SIZE=400                  # 400GB
+# R934 Sprint 6 v8 — boot-time hard-deadline watchdog. The ONLY auto-terminate
+# path historically was `shutdown -h now` at end of UserData; a hung scan never
+# got there and the spot instance ran for days. Armed at BOOT instead so the
+# instance self-terminates no matter what wedges. Matches
+# open_ec2_active_findings_scan.sh L42-49. Override with MG_INSTANCE_MAX_MINUTES.
+INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-480}"   # 480 min = 8h hard cap
+
+# R934 Sprint 6 v8 Phase 2.5 — V8 demotion-logic gate (engine env, threaded into
+# UserData su line). Matches open_ec2_active_findings_scan.sh L51-65. Unset =>
+# byte-identical production behaviour (env prefix empty, scan line unchanged).
+# NEVER set =0 for a scoring run — only for the v8-emission/v7-classification
+# normalized-baseline round consumed by scripts/audit/v8_yield_arithmetic.py.
+V8_DEMOTION_LOGIC="${MG_V8_DEMOTION_LOGIC:-}"
+if [ -n "${V8_DEMOTION_LOGIC}" ]; then
+  V8_ENV_PREFIX="MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC} "
+else
+  V8_ENV_PREFIX=""
+fi
+
+# R934 Sprint 6 v8 Risk-1 — cluster-demote sidecar gated by
+# ``MG_R934_SIDECAR_AUDIT_MODE``. Internal MetricGuard audit runs SET this to
+# ``1`` so the cluster-demote sidecar loads. Customer scans / launches without
+# this var pinned default OFF (loader returns empty frozenset). Matches
+# open_ec2_active_findings_scan.sh L67-80.
+R934_SIDECAR_AUDIT_MODE="${MG_R934_SIDECAR_AUDIT_MODE:-}"
+if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
+  R934_ENV_PREFIX="MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE} "
+else
+  R934_ENV_PREFIX=""
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # 500 repos — r912 new-corpus, deduplicated vs the 262 active-findings set
@@ -615,6 +657,14 @@ echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
 echo "  Est. wall time: ~2-4hr"
+echo "  Branch:  ${BRANCH}"
+echo "  Watchdog: hard ${INSTANCE_MAX_MINUTES}m boot-time deadline"
+if [ -n "${V8_DEMOTION_LOGIC}" ]; then
+  echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
+fi
+if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
+  echo "  MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE}  *** R934 Sprint 6 v8 cluster-demote sidecar ENABLED (audit mode) ***"
+fi
 echo "================================================================"
 echo ""
 
@@ -708,6 +758,14 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
 set -x
 
+# ── Boot-time hard-deadline watchdog (R934 Sprint 6 v8) ────────────────
+# Armed BEFORE anything else so a hung scan can never outlive it. Matches
+# open_ec2_active_findings_scan.sh L498-505. Kernel-level delayed halt +
+# background killer; --instance-initiated-shutdown-behavior=terminate
+# turns the halt into termination.
+shutdown -h +${INSTANCE_MAX_MINUTES} "MetricGuard watchdog: hard ${INSTANCE_MAX_MINUTES}m deadline" || true
+( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 + 120 )); /sbin/shutdown -h now; halt -f ) &
+
 # Asia/Jerusalem TZ — match scripts/ec2/open_ec2_active_findings_scan.sh's
 # TZ=Asia/Jerusalem env on the scan invocation. Applied system-wide so logs
 # and timestamps in the shard log use local time.
@@ -716,6 +774,7 @@ timedatectl set-timezone Asia/Jerusalem 2>/dev/null || \
 export TZ=Asia/Jerusalem
 
 echo "=== MetricGuard ${ROUND} — New-Corpus Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
+echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "Time: \$(date)"
 echo "Cores: \$(nproc)"
@@ -735,7 +794,10 @@ echo "Go: \$(go version)"
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
-# Clone MetricGuard from main (EC2 must clone from main per operator directive)
+# Clone MetricGuard from MG_SCAN_BRANCH (default ``main``). Supports SHA-pinning
+# per round937 launcher post-mortem: ``git clone --depth 1 --branch <ref>`` only
+# accepts BRANCH/TAG names, not arbitrary SHAs. Mirrors the SHA-or-branch probe
+# in open_ec2_active_findings_scan.sh L540-568.
 REGION="us-east-1"
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && echo "ERROR: No GitHub token" && exit 1
@@ -744,8 +806,20 @@ git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".instea
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-git clone --depth 1 "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git"
-cd MetricGuard
+if [[ "${BRANCH}" =~ ^[a-f0-9]{7,40}$ ]]; then
+  echo "=== MG_SCAN_BRANCH=${BRANCH} looks like a SHA — clone main + checkout ==="
+  git clone "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
+  cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+  git checkout "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
+  HEAD_SHA=\$(git rev-parse HEAD)
+  echo "=== MetricGuard HEAD at \${HEAD_SHA} (pinned to ${BRANCH}) ==="
+else
+  echo "=== MG_SCAN_BRANCH=${BRANCH} looks like a branch/tag — shallow clone --branch ==="
+  git clone --depth 1 --branch ${BRANCH} "https://x-access-token:\${GH_TOKEN}@github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed for branch ${BRANCH}"; exit 1; }
+  cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+fi
+# Defensive guard: must be in /opt/MetricGuard so .venv lands at /opt/MetricGuard/.venv.
+[ "\$(pwd)" = "/opt/MetricGuard" ] || { echo "ERROR: expected CWD=/opt/MetricGuard, got \$(pwd) — venv path will be wrong"; exit 1; }
 
 # Python venv + install
 python3.11 -m venv .venv
@@ -812,7 +886,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting New-Corpus shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
