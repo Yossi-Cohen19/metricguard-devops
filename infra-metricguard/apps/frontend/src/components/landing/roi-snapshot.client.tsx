@@ -10,7 +10,6 @@ import {
   estimateMonthlySavings,
 } from "@/lib/marketing/roi";
 import { emitMarketingEvent } from "@/lib/marketing/analytics";
-import { useCountUp } from "@/lib/motion/use-count-up";
 
 const DEBOUNCE_MS = 120;
 
@@ -24,18 +23,6 @@ const INT_FMT = new Intl.NumberFormat("en-US");
 
 type FieldName = keyof RoiSnapshotInput;
 
-// motion/react's useReducedMotion only reads the OS-level media query; it does
-// not see `?snapshot=true`, which the OG/Playwright pipelines append to force
-// final-state renders. Mirror the see-it-run section's local detector here.
-function useSnapshotMode(): boolean {
-  const [snapshot, setSnapshot] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setSnapshot(new URLSearchParams(window.location.search).get("snapshot") === "true");
-  }, []);
-  return snapshot;
-}
-
 export interface RoiSnapshotProps {
   defaults?: RoiSnapshotInput;
 }
@@ -46,21 +33,6 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const savings = useMemo(() => estimateMonthlySavings(values), [values]);
-  const snapshotMode = useSnapshotMode();
-  // useCountUp is called unconditionally to honor the Rules of Hooks; its
-  // result is ignored when snapshotMode is true. The hook's own internal
-  // useReducedMotion via motion/react still catches OS-level reduced motion;
-  // the snapshot-query path additionally catches ?snapshot=true.
-  const animated = useCountUp(savings, { durationMs: 800 });
-  const displayed = snapshotMode ? savings : animated;
-
-  // §4.7 honesty: density strip is purely visual. Bars scale with the
-  // services slider (8–48 range), opacity scales with current spend.
-  const barCount = Math.min(48, Math.max(8, values.services));
-  const barOpacity = Math.min(
-    0.9,
-    Math.max(0.25, 0.25 + (values.currentSpendUSD / 250_000) * 0.65),
-  );
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -113,21 +85,8 @@ export function RoiSnapshot({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiSnapshotPro
           className="bg-gradient-to-r from-slate-200 via-emerald-200 to-emerald-400 bg-clip-text text-5xl font-extrabold tabular-nums text-transparent md:text-6xl"
           aria-live="polite"
         >
-          {FORMATTER.format(displayed)}
+          {FORMATTER.format(savings)}
         </span>
-        <div
-          data-testid="roi-density-strip"
-          aria-hidden="true"
-          className="flex h-6 w-full max-w-xs items-end gap-[2px] md:justify-end"
-        >
-          {Array.from({ length: barCount }, (_, i) => (
-            <span
-              key={i}
-              style={{ opacity: barOpacity }}
-              className="block h-full w-[3px] rounded-sm bg-gradient-to-t from-emerald-500/60 to-emerald-300"
-            />
-          ))}
-        </div>
         <Link
           href="/docs#roi-methodology"
           className="text-xs text-muted-foreground underline-offset-4 hover:underline"
