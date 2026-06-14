@@ -13,4 +13,9 @@ describe('SeeItRun (default-complete / no provider)', () => {
     expect(screen.getByText('F')).toBeTruthy();
     expect(screen.getByText(/BLOCKED/)).toBeTruthy();
   });
+  it('renders the "Representative output…" caption', () => {
+    render(<SeeItRun />);
+    expect(screen.getByTestId('see-it-run-caption').textContent)
+      .toMatch(/Representative output from a real open-source scan\./);
+  });
 });

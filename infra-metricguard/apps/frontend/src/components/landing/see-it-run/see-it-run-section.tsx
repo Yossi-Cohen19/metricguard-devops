@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
-import { SeeItRunPhaseContext } from './see-it-run-phase-context';
+import { SeeItRunPhaseContext, SeeItRunReducedMotionContext } from './see-it-run-phase-context';
 import { useSeeItRunSequence } from './use-see-it-run-sequence';
 
 function usePrefersReducedMotion(force?: boolean): boolean {
@@ -28,6 +28,8 @@ export function SeeItRunSection({
   const reducedMotion = usePrefersReducedMotion(forceReducedMotion);
   const { phase } = useSeeItRunSequence({ reducedMotion });
   return (
-    <SeeItRunPhaseContext.Provider value={phase}>{children}</SeeItRunPhaseContext.Provider>
+    <SeeItRunReducedMotionContext.Provider value={reducedMotion}>
+      <SeeItRunPhaseContext.Provider value={phase}>{children}</SeeItRunPhaseContext.Provider>
+    </SeeItRunReducedMotionContext.Provider>
   );
 }

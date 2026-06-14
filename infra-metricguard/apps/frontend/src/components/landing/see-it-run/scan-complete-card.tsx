@@ -1,15 +1,19 @@
 'use client';
 import { useCountUp } from '@/lib/motion/use-count-up';
+import { useSeeItRunReducedMotion } from './see-it-run-phase-context';
 import { SCAN, fmtMonthly, fmtAnnual } from './see-it-run-data';
 
 export function ScanCompleteCard({ classified }: { classified: boolean }) {
-  // Reuse the project's count-up hook (src/lib/motion/use-count-up.ts).
-  // It honors prefers-reduced-motion internally (snaps to target).
-  // When classified=false, target=0 so the figure is hidden/zero until
-  // the parent scene flips the phase.
-  const monthly = useCountUp(
-    classified ? Math.round(SCAN.trueDanger.monthlyUsd) : 0,
-  );
+  const reducedMotion = useSeeItRunReducedMotion();
+  const target = classified ? Math.round(SCAN.trueDanger.monthlyUsd) : 0;
+  // useCountUp is called unconditionally to honor the Rules of Hooks; its
+  // result is ignored when reducedMotion is true (snapshot mode / prefers-
+  // reduced-motion / static-complete default). The hook's own internal
+  // useReducedMotion via motion/react still catches OS-level reduced motion;
+  // the context-driven path additionally catches ?snapshot=true, which
+  // motion/react's hook does not see.
+  const animated = useCountUp(target);
+  const monthly = reducedMotion ? target : animated;
   const total = SCAN.totalFindings;
   const bar = (n: number) => `${Math.max(4, Math.round((n / total) * 100))}%`;
   return (

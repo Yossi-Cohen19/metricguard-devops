@@ -21,6 +21,12 @@ export function SeeItRun() {
       data-phase={phase}
       className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0a0e14] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
     >
+      <p
+        data-testid="see-it-run-caption"
+        className="mb-2 text-[10px] uppercase tracking-widest text-muted-foreground/80"
+      >
+        Representative output from a real open-source scan.
+      </p>
       <div className="mb-3 font-mono text-xs text-emerald-400/80">$ {COMMAND}</div>
       <div className="space-y-3">
         <CliBanner />

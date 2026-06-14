@@ -20,4 +20,11 @@ describe('ThreeSurfacesAside', () => {
     renderAt(5);
     expect(screen.getByTestId('surface-dashboard').getAttribute('data-active')).toBe('true');
   });
+  it('shows licensed-upload tier framing on the upload surface', () => {
+    renderAt(5);
+    const uploadSurface = screen.getByTestId('surface-upload');
+    expect(uploadSurface.textContent).toContain('Licensed upload (Credits or Enterprise)');
+    expect(uploadSurface.textContent).toContain('findings + evidence only');
+    expect(uploadSurface.textContent).toContain('never source');
+  });
 });
