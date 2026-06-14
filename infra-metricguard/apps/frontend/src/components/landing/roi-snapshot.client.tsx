@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import * as SliderPrimitive from "@radix-ui/react-slider";
 import {
   ROI_SNAPSHOT_DEFAULTS,
@@ -26,14 +26,22 @@ type FieldName = keyof RoiSnapshotInput;
 
 // motion/react's useReducedMotion only reads the OS-level media query; it does
 // not see `?snapshot=true`, which the OG/Playwright pipelines append to force
-// final-state renders. Mirror the see-it-run section's local detector here.
+// final-state renders. useSyncExternalStore gives us a SYNCHRONOUS, hydration-
+// safe read so the snapshot value is correct on the very first client paint —
+// not deferred to a useEffect (which would let the count-up render $0 first).
+// Codex M1B follow-up: the prior useEffect-based detector failed the
+// "final at first paint" contract; reads via useSyncExternalStore now match
+// what Playwright captures.
+const NOOP_SUBSCRIBE = () => () => {};
+function readSnapshotFromUrl(): boolean {
+  return new URLSearchParams(window.location.search).get("snapshot") === "true";
+}
 function useSnapshotMode(): boolean {
-  const [snapshot, setSnapshot] = useState(false);
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    setSnapshot(new URLSearchParams(window.location.search).get("snapshot") === "true");
-  }, []);
-  return snapshot;
+  return useSyncExternalStore(
+    NOOP_SUBSCRIBE,
+    readSnapshotFromUrl,
+    () => false,
+  );
 }
 
 export interface RoiSnapshotProps {

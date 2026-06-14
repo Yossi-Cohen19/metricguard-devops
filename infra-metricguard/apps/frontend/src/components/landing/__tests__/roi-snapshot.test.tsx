@@ -50,12 +50,22 @@ describe('RoiSnapshot — count-up motion', () => {
     expect(output.textContent).not.toBe(FINAL_DEFAULT);
   });
 
-  it('renders the final currency synchronously when ?snapshot=true', () => {
+  it('renders the final currency at FIRST PAINT when ?snapshot=true (no effect flush)', () => {
+    setSearch('?snapshot=true');
+    const { container } = render(<RoiSnapshot />);
+    // No act() flush, no advanceTimersByTime. useSyncExternalStore reads the
+    // URL synchronously during the first render, so the output text must already
+    // be the final value before any effect, rAF, or timer fires. This is the
+    // contract the Codex M1B follow-up specifically asked for.
+    const output = container.querySelector('[data-testid="roi-savings-output"]');
+    expect(output?.textContent).toBe(FINAL_DEFAULT);
+  });
+
+  it('renders the final currency synchronously when ?snapshot=true (with effect flush — regression pin for the prior bug)', () => {
     setSearch('?snapshot=true');
     render(<RoiSnapshot />);
-    // useEffect in useSnapshotMode runs synchronously after mount in jsdom; flush.
     act(() => {
-      vi.advanceTimersByTime(0);
+      vi.advanceTimersByTime(1000);
     });
     const output = screen.getByTestId('roi-savings-output');
     expect(output.textContent).toBe(FINAL_DEFAULT);
