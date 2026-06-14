@@ -5,7 +5,7 @@ import { Check, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 
 // Compact mini-terminal frame used inside each "Three Steps" card. Prompt
-// glyph + command + (optional) clipboard copy. Matches the HeroTerminal
+// glyph + command + (optional) clipboard copy. Matches the SeeItRun
 // body's `#0a0e14` so all CLI surfaces on the landing page share one ink.
 
 interface StepCommandProps {

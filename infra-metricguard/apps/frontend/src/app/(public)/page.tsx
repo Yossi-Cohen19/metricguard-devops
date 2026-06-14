@@ -18,7 +18,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
-import { HeroTerminal } from "@/components/landing/hero-terminal";
+import { SeeItRun } from "@/components/landing/see-it-run/see-it-run";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
@@ -270,7 +270,7 @@ export default function LandingPage() {
                   and dashboard evidence trail.
                 </p>
               </div>
-              <HeroTerminal />
+              <SeeItRun />
             </div>
 
             <aside className="space-y-4 rounded-xl border border-white/10 bg-card/50 p-5 shadow-[0_18px_80px_rgba(0,0,0,0.18)] backdrop-blur-xl">
