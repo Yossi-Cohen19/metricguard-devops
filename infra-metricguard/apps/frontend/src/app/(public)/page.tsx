@@ -19,6 +19,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { SeeItRun } from "@/components/landing/see-it-run/see-it-run";
+import { SeeItRunSection } from "@/components/landing/see-it-run/see-it-run-section";
+import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
@@ -101,24 +103,6 @@ const FEATURES = [
     title: "CI/CD Native",
     description:
       "GitHub Action with PR comments, SARIF for Code Scanning, JUnit XML for Jenkins, baseline suppression for legacy debt.",
-  },
-];
-
-const SEE_IT_RUN_PROOFS = [
-  {
-    label: "Static pipeline",
-    value: "5 layers",
-    detail: "Rules, DFA, SSA, cloud SDKs, and impact scoring run locally.",
-  },
-  {
-    label: "Noise suppressed",
-    value: "196",
-    detail: "Bounded labels are removed before they reach the uploaded report.",
-  },
-  {
-    label: "CI outcome",
-    value: "Blocked",
-    detail: "High-severity waste stops before merge with owner routing attached.",
   },
 ];
 
@@ -258,63 +242,51 @@ export default function LandingPage() {
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
-          <div className="grid gap-8 lg:grid-cols-[minmax(0,0.72fr)_minmax(320px,0.28fr)] lg:items-start">
-            <div>
-              <div className="mb-8 max-w-2xl">
-                <Badge variant="outline" className="mb-4 border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
-                  Local proof
-                </Badge>
-                <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
-                <p className="mt-3 text-muted-foreground">
-                  The same scanner developers run locally becomes the CI gate, SARIF upload,
-                  and dashboard evidence trail.
-                </p>
-              </div>
-              <SeeItRun />
-            </div>
-
-            <aside className="space-y-4 rounded-xl border border-white/10 bg-card/50 p-5 shadow-[0_18px_80px_rgba(0,0,0,0.18)] backdrop-blur-xl">
+          <SeeItRunSection>
+            <div className="grid gap-8 lg:grid-cols-[minmax(0,0.72fr)_minmax(320px,0.28fr)] lg:items-start">
               <div>
-                <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                  Output turns into workflow
-                </p>
-                <h3 className="mt-2 text-xl font-semibold tracking-tight">
-                  One command, three surfaces.
-                </h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                  Every scan produces local terminal feedback, CI-safe policy status,
-                  and dashboard context for the team that owns the code.
-                </p>
-              </div>
-
-              <div className="grid gap-3">
-                {SEE_IT_RUN_PROOFS.map((proof) => (
-                  <div key={proof.label} className="rounded-lg border border-white/10 bg-background/50 p-4">
-                    <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
-                      {proof.label}
-                    </p>
-                    <p className="mt-1 text-2xl font-semibold tracking-tight tabular-nums">
-                      {proof.value}
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                      {proof.detail}
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-4">
-                <div className="flex items-center gap-2 text-sm font-medium text-emerald-200">
-                  <ShieldCheck aria-hidden="true" className="h-4 w-4" />
-                  Ready for private codebases
+                <div className="mb-8 max-w-2xl">
+                  <Badge variant="outline" className="mb-4 border-emerald-400/25 bg-emerald-400/10 text-emerald-300">
+                    Local proof
+                  </Badge>
+                  <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">See it run</h2>
+                  <p className="mt-3 text-muted-foreground">
+                    The same scanner developers run locally becomes the CI gate, SARIF upload,
+                    and dashboard evidence trail.
+                  </p>
                 </div>
-                <p className="mt-2 text-xs leading-relaxed text-emerald-100/70">
-                  The scanner runs inside your developer machine or CI runner. Uploads contain
-                  evidence and findings, not your source tree.
-                </p>
+                <SeeItRun />
               </div>
-            </aside>
-          </div>
+
+              <aside className="space-y-4 rounded-xl border border-white/10 bg-card/50 p-5 shadow-[0_18px_80px_rgba(0,0,0,0.18)] backdrop-blur-xl">
+                <div>
+                  <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                    Output turns into workflow
+                  </p>
+                  <h3 className="mt-2 text-xl font-semibold tracking-tight">
+                    One command, three surfaces.
+                  </h3>
+                  <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
+                    Every scan produces local terminal feedback, CI-safe policy status,
+                    and dashboard context for the team that owns the code.
+                  </p>
+                </div>
+
+                <ThreeSurfacesAside />
+
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 p-4">
+                  <div className="flex items-center gap-2 text-sm font-medium text-emerald-200">
+                    <ShieldCheck aria-hidden="true" className="h-4 w-4" />
+                    Ready for private codebases
+                  </div>
+                  <p className="mt-2 text-xs leading-relaxed text-emerald-100/70">
+                    The scanner runs inside your developer machine or CI runner. Uploads contain
+                    evidence and findings, not your source tree.
+                  </p>
+                </div>
+              </aside>
+            </div>
+          </SeeItRunSection>
         </div>
       </section>
 
