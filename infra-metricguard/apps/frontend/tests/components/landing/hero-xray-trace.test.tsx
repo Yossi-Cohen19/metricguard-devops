@@ -1,0 +1,104 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, act } from '@testing-library/react';
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ replace: vi.fn() }),
+  usePathname: () => '/',
+}));
+vi.mock('motion/react', async () => {
+  const actual = await vi.importActual<typeof import('motion/react')>('motion/react');
+  return { ...actual, useReducedMotion: () => false };
+});
+
+class ImmediateIO {
+  callback: IntersectionObserverCallback;
+  constructor(cb: IntersectionObserverCallback) { this.callback = cb; }
+  observe(target: Element) {
+    this.callback(
+      [{ isIntersecting: true, target } as unknown as IntersectionObserverEntry],
+      this as unknown as IntersectionObserver,
+    );
+  }
+  unobserve() {}
+  disconnect() {}
+  takeRecords() { return []; }
+}
+
+beforeEach(() => {
+  vi.stubGlobal('IntersectionObserver', ImmediateIO as unknown as typeof IntersectionObserver);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+import { HeroXray } from '@/components/landing/hero-xray.client';
+
+describe('HeroXray — trace sequence wiring', () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('renders all 22 tabs (regression pin: trace wiring must not drop tabs)', () => {
+    render(<HeroXray />);
+    expect(screen.getAllByRole('tab').length).toBe(22);
+  });
+
+  it('source-line carries data-trace-state="pulse_source" after the idle delay', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(100); });
+    const sourceLine = document.querySelector('[data-trace-line="source"]') as HTMLElement;
+    expect(sourceLine).toBeTruthy();
+    expect(sourceLine.getAttribute('data-trace-state')).toBe('pulse_source');
+  });
+
+  it('cost figure shows $0/mo during pulse phases (proves phase reaches annotation)', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(100); });
+    const cost = screen.getByTestId('hero-xray-cost');
+    expect(cost.textContent).toBe('$0/mo');
+  });
+
+  it('phase reaches cost_counted by 1000ms (proves full sequence settles)', () => {
+    // We pin "phase reached cost_counted" via the source-line's data-trace-state
+    // attribute — NOT the cost text. Reason: vitest's default fake timers do
+    // NOT fake requestAnimationFrame, so useCountUp's rAF loop cannot complete
+    // its curve in a unit test. The cost-count-up reaching $47,200 is verified
+    // by the Playwright e2e spec (Task 9) which runs in a real browser; here we
+    // only verify the trace state machine settles.
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(1100); });
+    const sourceLine = document.querySelector('[data-trace-line="source"]') as HTMLElement;
+    expect(sourceLine?.getAttribute('data-trace-state')).toBe('cost_counted');
+  });
+
+  it('CRITICAL badge carries data-trace-state attribute that follows phase', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(60 + 220 + 220 + 280 + 10); });
+    const critical = screen.getByTestId('hero-xray-critical-badge');
+    expect(critical.getAttribute('data-trace-state')).toBe('critical_lit');
+  });
+
+  it('source hop has data-trace-active="true" during pulse_source', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(100); });
+    const sourceHop = screen.getByTestId('hero-xray-hop-source');
+    expect(sourceHop.getAttribute('data-trace-active')).toBe('true');
+    const paramHop = screen.getByTestId('hero-xray-hop-param');
+    expect(paramHop.getAttribute('data-trace-active')).toBe('false');
+  });
+
+  it('param hop has data-trace-active="true" during pulse_param', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(60 + 220 + 10); });
+    const paramHop = screen.getByTestId('hero-xray-hop-param');
+    expect(paramHop.getAttribute('data-trace-active')).toBe('true');
+  });
+
+  it('sink hop has data-trace-active="true" during pulse_sink', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(60 + 220 + 220 + 10); });
+    const sinkHop = screen.getByTestId('hero-xray-hop-sink');
+    expect(sinkHop.getAttribute('data-trace-active')).toBe('true');
+  });
+});

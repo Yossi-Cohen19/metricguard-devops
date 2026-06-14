@@ -1,8 +1,11 @@
 'use client';
 
+import type { RefObject } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight } from 'lucide-react';
 import { DURATION, EASE } from '@/lib/motion';
+import { useCountUp } from '@/lib/motion/use-count-up';
+import { useXrayPhase, useXrayReducedMotion } from '@/components/landing/hero-xray/xray-trace-context';
 import type { XraySample } from '@/lib/marketing/xray-samples';
 import type { XrayOverlaySection } from '@/components/landing/hero-xray.client';
 
@@ -19,9 +22,23 @@ interface Props {
    *  to close. */
   activeOverlay: XrayOverlaySection;
   onOpenOverlay: (section: XrayOverlaySection) => void;
+  /** Ref the parent attaches to the sink-hop element so the trace connector
+   *  knows the line's geometry. */
+  sinkRef?: RefObject<HTMLElement | null>;
 }
 
-export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Props) {
+export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkRef }: Props) {
+  const phase = useXrayPhase();
+  const reducedMotion = useXrayReducedMotion();
+  // useCountUp is called unconditionally for Rules of Hooks; result is ignored
+  // under reduced-motion or before the phase reaches cost_counted.
+  const animatedCost = useCountUp(sample.dollarEstimate, { durationMs: 800 });
+  const displayedCost = reducedMotion
+    ? sample.dollarEstimate
+    : phase === 'cost_counted'
+      ? animatedCost
+      : 0;
+  const critical = phase === 'critical_lit';
   return (
     <motion.aside
       key={sample.language}
@@ -36,36 +53,59 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Pro
           Rule:{' '}
           <span className="text-[var(--mg-info)]">{sample.ruleId}</span>
         </span>
-        <span className="rounded-sm bg-[var(--mg-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--mg-danger)]">
+        <motion.span
+          data-testid="hero-xray-critical-badge"
+          data-trace-state={phase}
+          className="rounded-sm bg-[var(--mg-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--mg-danger)]"
+          animate={critical ? { scale: [1, 1.06, 1] } : { scale: 1 }}
+          transition={{ duration: 0.18, ease: EASE.outQuart }}
+        >
           CRITICAL
-        </span>
+        </motion.span>
       </div>
 
       <ol className="space-y-1.5">
-        {sample.taintHops.map((hop) => (
-          <li key={hop.role} className="flex items-start gap-2 font-mono text-[11px]">
-            <span className="w-12 shrink-0 font-semibold uppercase tracking-wider text-muted-foreground">
-              {HOP_LABEL[hop.role]}
-            </span>
-            <code
-              className={
-                hop.role === 'sink'
-                  ? 'break-all text-red-300'
-                  : 'break-all text-foreground'
-              }
+        {sample.taintHops.map((hop) => {
+          const isActive =
+            (hop.role === 'source' && phase === 'pulse_source') ||
+            (hop.role === 'param' && phase === 'pulse_param') ||
+            (hop.role === 'sink' && phase === 'pulse_sink');
+          return (
+            <li
+              key={hop.role}
+              data-testid={`hero-xray-hop-${hop.role}`}
+              data-trace-state={phase}
+              data-trace-active={isActive ? 'true' : 'false'}
+              ref={hop.role === 'sink' ? (sinkRef as RefObject<HTMLLIElement | null>) : undefined}
+              className="flex items-start gap-2 rounded-md px-1 font-mono text-[11px] transition-all duration-200 data-[trace-active=true]:bg-red-500/10 data-[trace-active=true]:ring-1 data-[trace-active=true]:ring-red-400/60"
             >
-              {hop.symbol}
-            </code>
-          </li>
-        ))}
+              <span className="w-12 shrink-0 font-semibold uppercase tracking-wider text-muted-foreground">
+                {HOP_LABEL[hop.role]}
+              </span>
+              <code
+                className={
+                  hop.role === 'sink'
+                    ? 'break-all text-red-300'
+                    : 'break-all text-foreground'
+                }
+              >
+                {hop.symbol}
+              </code>
+            </li>
+          );
+        })}
       </ol>
 
       <div className="border-t border-border/40 pt-3">
         <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
           Estimated cost
         </p>
-        <p className="mt-0.5 font-mono text-base text-foreground tabular-nums">
-          ${sample.dollarEstimate.toLocaleString('en-US')}/mo
+        <p
+          data-testid="hero-xray-cost"
+          aria-live="polite"
+          className="mt-0.5 font-mono text-base text-foreground tabular-nums"
+        >
+          ${displayedCost.toLocaleString('en-US')}/mo
         </p>
         <p className="text-[10px] text-muted-foreground">
           at {sample.vendor} list price

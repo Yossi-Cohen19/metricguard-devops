@@ -4,11 +4,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, MousePointerClick, X } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
 import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DURATION, EASE } from '@/lib/motion';
+import { useXrayTraceSequence } from './hero-xray/use-xray-trace-sequence';
+import { useXraySnapshotMode } from './hero-xray/use-xray-snapshot-mode';
+import { XrayPhaseContext, XrayReducedMotionContext } from './hero-xray/xray-trace-context';
+import { XrayTraceConnector } from './hero-xray/xray-trace-connector';
 
 export type XrayOverlaySection = 'why' | 'fix' | null;
 
@@ -72,6 +76,15 @@ export function HeroXray() {
   // across language tabs.
   const [overlay, setOverlay] = useState<XrayOverlaySection>(null);
 
+  // Trace sequence — drives the source → param → sink pulse, the CRITICAL
+  // badge highlight, and the cost count-up via XrayPhaseContext below.
+  const reducedMotionRaw = useReducedMotion() ?? false;
+  const snapshot = useXraySnapshotMode();
+  const reducedMotion = reducedMotionRaw || snapshot;
+  const { phase } = useXrayTraceSequence({ reducedMotion, visible, key: active });
+  const sourceLineRef = useRef<HTMLDivElement | null>(null);
+  const sinkRef = useRef<HTMLElement | null>(null);
+
   useEffect(() => {
     const node = panelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
@@ -110,6 +123,8 @@ export function HeroXray() {
   const lines = sample.code.split('\n');
 
   return (
+    <XrayReducedMotionContext.Provider value={reducedMotion}>
+    <XrayPhaseContext.Provider value={phase}>
     <div className="relative" ref={panelRef}>
       {/* Eyebrow — glassmorphism pill with MousePointerClick icon. Sits
           above the IDE card so the eye finds an interaction cue before
@@ -182,6 +197,9 @@ export function HeroXray() {
                   return (
                     <div
                       key={lineNo}
+                      ref={isHighlight ? sourceLineRef : undefined}
+                      data-trace-line={isHighlight ? 'source' : undefined}
+                      data-trace-state={isHighlight ? phase : undefined}
                       className={`relative flex ${
                         isHighlight
                           ? 'bg-[var(--mg-danger)]/20 ring-1 ring-inset ring-[var(--mg-danger)]/50'
@@ -222,8 +240,11 @@ export function HeroXray() {
               sample={sample}
               activeOverlay={overlay}
               onOpenOverlay={(section) => setOverlay(section)}
+              sinkRef={sinkRef}
             />
           </div>
+
+          <XrayTraceConnector sourceRef={sourceLineRef} sinkRef={sinkRef} />
 
           {/* Why / Remediation overlay — covers the full IDE area when
               triggered so the content has room to breathe. Click the close
@@ -270,6 +291,8 @@ export function HeroXray() {
         </div>
       </div>
     </div>
+    </XrayPhaseContext.Provider>
+    </XrayReducedMotionContext.Provider>
   );
 }
 
