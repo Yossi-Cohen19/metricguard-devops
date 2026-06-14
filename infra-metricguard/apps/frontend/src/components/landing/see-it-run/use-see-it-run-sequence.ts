@@ -12,7 +12,17 @@ export function useSeeItRunSequence(
   const started = useRef(false);
 
   useEffect(() => {
-    if (reducedMotion || started.current) return;
+    if (reducedMotion) {
+      // Honors late-arriving reducedMotion (e.g. usePrefersReducedMotion
+      // post-mount detection of ?snapshot=true or prefers-reduced-motion).
+      // Mark started so a subsequent reducedMotion=false flip doesn't kick
+      // the timeline off mid-flight — once you've shown the user the
+      // completed state, replaying the animation would be jarring.
+      started.current = true;
+      setPhase(FINAL_PHASE);
+      return;
+    }
+    if (started.current) return;
     started.current = true;
     const timers: ReturnType<typeof setTimeout>[] = [];
     let elapsed = 0;

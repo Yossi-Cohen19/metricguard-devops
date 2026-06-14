@@ -23,9 +23,16 @@ function generateNonce(): string {
 }
 
 function buildCsp(nonce: string): string {
+  // Next.js dev mode (HMR / React Refresh / source-map eval) requires
+  // 'unsafe-eval'. Production builds compile statically and never need
+  // it, so we gate the relaxation on NODE_ENV !== 'production'. Without
+  // this carve-out, every client component in `next dev` fails to
+  // hydrate, which breaks the Playwright e2e suite (pricing toggle,
+  // see-it-run snapshot mode, etc.) and would mask real regressions.
+  const devEval = process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'";
   return [
     "default-src 'self'",
-    `script-src 'nonce-${nonce}' 'strict-dynamic' 'self' https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com`,
+    `script-src 'nonce-${nonce}' 'strict-dynamic' 'self'${devEval} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "worker-src 'self' blob:",

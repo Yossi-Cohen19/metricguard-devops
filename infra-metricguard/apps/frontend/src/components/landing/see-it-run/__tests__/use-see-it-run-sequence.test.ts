@@ -19,4 +19,15 @@ describe('useSeeItRunSequence', () => {
     expect(result.current.phase).toBe(5);
     expect(result.current.isComplete).toBe(true);
   });
+
+  it('jumps to final phase when reducedMotion flips true after initial render (?snapshot=true)', () => {
+    const { result, rerender } = renderHook(
+      ({ reducedMotion }) => useSeeItRunSequence({ reducedMotion }),
+      { initialProps: { reducedMotion: false } },
+    );
+    expect(result.current.phase).toBe(0);
+    rerender({ reducedMotion: true });
+    expect(result.current.phase).toBe(5);
+    expect(result.current.isComplete).toBe(true);
+  });
 });
