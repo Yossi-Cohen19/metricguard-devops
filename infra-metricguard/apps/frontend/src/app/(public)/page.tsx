@@ -335,7 +335,9 @@ export default function LandingPage() {
 
       <RoiSnapshotSection />
 
-      <LcflTeaser />
+      <ScrollReveal>
+        <LcflTeaser />
+      </ScrollReveal>
 
       <PricingPreview />
 

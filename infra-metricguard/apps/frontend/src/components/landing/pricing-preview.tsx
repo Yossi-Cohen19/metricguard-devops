@@ -2,6 +2,7 @@ import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import { SpotlightCard } from "@/components/landing/spotlight-card.client";
+import { ScrollReveal } from "@/components/landing/scroll-reveal";
 
 // 2026-06-09 — full restyle. Two paid paths (Credits, Enterprise) — no
 // "Open Source CLI" tier, no "MOST POPULAR" SaaS badge, no blue-primary
@@ -29,7 +30,7 @@ export function PricingPreview() {
   return (
     <section id="pricing" className="border-b border-border">
       <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
-        <div className="mb-10 text-center">
+        <ScrollReveal className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
             One $50 scan can flag a $47,000/month label before it ships.
           </h2>
@@ -37,10 +38,11 @@ export function PricingPreview() {
             Two paid paths. Full feature matrix, cardinality-risk calculator,
             and pricing FAQ on the pricing page.
           </p>
-        </div>
+        </ScrollReveal>
 
         <div className="grid gap-6 md:grid-cols-2">
           {/* Credits (Pay-as-you-Go) */}
+          <ScrollReveal delay={0.08}>
           <SpotlightCard className="rounded-2xl">
           <article
             data-testid="landing-pricing-card-credits"
@@ -72,8 +74,10 @@ export function PricingPreview() {
             </Link>
           </article>
           </SpotlightCard>
+          </ScrollReveal>
 
           {/* Enterprise — value-first, price as supporting text */}
+          <ScrollReveal delay={0.16}>
           <SpotlightCard className="rounded-2xl">
           <article
             data-testid="landing-pricing-card-enterprise"
@@ -110,6 +114,7 @@ export function PricingPreview() {
             </Link>
           </article>
           </SpotlightCard>
+          </ScrollReveal>
         </div>
 
         <div className="mt-10 flex justify-center">

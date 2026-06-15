@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { PricingPreview } from "@/components/landing/pricing-preview";
@@ -51,5 +51,49 @@ describe("<PricingPreview /> (Spec 3 §4.1 row 9 — demoted)", () => {
     render(<PricingPreview />);
     expect(screen.queryByText(/volume bundles/i)).toBeNull();
     expect(screen.queryByText(/25 credits/i)).toBeNull();
+  });
+});
+
+describe("<PricingPreview /> — M3 Task 2 Commit B reveal wiring", () => {
+  beforeEach(() => {
+    document.documentElement.dataset.snapshot = "true";
+  });
+  afterEach(() => {
+    delete document.documentElement.dataset.snapshot;
+  });
+
+  it("renders both pricing cards visible at first paint under snapshot mode (per-card ScrollReveal)", () => {
+    render(<PricingPreview />);
+    const credits = screen.getByTestId("landing-pricing-card-credits");
+    const enterprise = screen.getByTestId("landing-pricing-card-enterprise");
+    expect(credits).toBeVisible();
+    expect(enterprise).toBeVisible();
+  });
+
+  it("section heading is visible at first paint under snapshot mode", () => {
+    const { container } = render(<PricingPreview />);
+    const heading = container.querySelector("h2");
+    expect(heading).toBeInTheDocument();
+    expect(heading).toBeVisible();
+  });
+
+  it("no ancestor of the Credits card has opacity:0 in snapshot mode", () => {
+    render(<PricingPreview />);
+    const card = screen.getByTestId("landing-pricing-card-credits");
+    let parent: HTMLElement | null = card as HTMLElement;
+    while (parent && parent !== document.body) {
+      expect(getComputedStyle(parent).opacity).not.toBe("0");
+      parent = parent.parentElement;
+    }
+  });
+
+  it("no ancestor of the Enterprise card has opacity:0 in snapshot mode", () => {
+    render(<PricingPreview />);
+    const card = screen.getByTestId("landing-pricing-card-enterprise");
+    let parent: HTMLElement | null = card as HTMLElement;
+    while (parent && parent !== document.body) {
+      expect(getComputedStyle(parent).opacity).not.toBe("0");
+      parent = parent.parentElement;
+    }
   });
 });
