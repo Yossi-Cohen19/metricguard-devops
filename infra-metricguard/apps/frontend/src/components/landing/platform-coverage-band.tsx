@@ -65,10 +65,7 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'M3': 4,
   'Tempo': 4,
   'SigNoz': 4,
-  'OpenObserve': 4,
   'StatsD': 4,
-  'Vector': 4,
-  'Fluent Bit': 4,
   'Axiom': 4,
   'QuestDB': 4,
   'K6': 4,
@@ -76,11 +73,9 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   // Static SDK-call detection only
   'Sentry': 5,
   'Elastic APM': 5,
-  'Lightstep': 5,
   'Wavefront': 5,
   'PostHog': 5,
   'Amplitude': 5,
-  'Segment': 5,
   'Statix': 5,
   'LaunchDarkly': 5,
 };
@@ -114,7 +109,7 @@ export const PLATFORMS: readonly string[] = [
   "Mimir",
   "Tempo",
   "SigNoz",
-  // Static SDK / wire-format detection — aligned with the 43+ "Platforms
+  // Static SDK / wire-format detection — aligned with the 40+ verified "Platforms
   // covered" list in CLAUDE.md so the band matches the broader product
   // claim and the hero-X-Ray demo surfaces (AWS X-Ray, QuestDB, etc.).
   "AWS X-Ray",
@@ -128,7 +123,6 @@ export const PLATFORMS: readonly string[] = [
   "Thanos",
   "Cortex",
   "M3",
-  "OpenObserve",
   "Telegraf",
   "StatsD",
   "DogStatsD",
@@ -139,15 +133,11 @@ export const PLATFORMS: readonly string[] = [
   "Application Insights",
   "OTel Collector",
   "Grafana Agent",
-  "Vector",
-  "Fluent Bit",
   "Sentry",
   "Elastic APM",
-  "Lightstep",
   "Wavefront",
   "PostHog",
   "Amplitude",
-  "Segment",
   "Axiom",
   "QuestDB",
   "K6",
@@ -185,7 +175,7 @@ export function PlatformCoverageBand() {
             From source code to metric sink.
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 md:text-base">
-            22 languages. 2,063 deterministic rules. 45+ observability surfaces.
+            22 languages. 2,063 deterministic rules. 40+ verified observability platforms.
             MetricGuard follows unbounded labels through application code, SDKs,
             agents, collectors, and live telemetry backends.
           </p>

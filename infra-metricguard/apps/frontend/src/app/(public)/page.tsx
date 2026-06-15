@@ -161,7 +161,7 @@ export default function LandingPage() {
             <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
               MetricGuard traces unbounded metric labels from source to sink across 22 languages and{' '}
               <ReceiptsTooltip content="Static SDK, wire-format, collector, and opt-in live API coverage.">
-                43+ observability platforms
+                40+ verified observability platforms
               </ReceiptsTooltip>
               . A deterministic, 5-layer static analysis and impact gate for your local CLI and CI. No LLMs in the analysis path. No source code leaves your environment.
             </p>
