@@ -116,3 +116,67 @@ describe('LandingPage hero integration', () => {
     expect(screen.queryByText(/Stop Metric Cardinality Explosions/i)).not.toBeInTheDocument();
   });
 });
+
+// ---------------------------------------------------------------------------
+// M3 Task 2 Commit A — ProofStrip wrapped in <ScrollReveal>
+// ---------------------------------------------------------------------------
+describe('LandingPage — M3 Task 2 Commit A: ProofStrip wrapped in ScrollReveal', () => {
+  beforeAll(() => {
+    if (typeof window.matchMedia !== 'function') {
+      Object.defineProperty(window, 'matchMedia', {
+        writable: true,
+        value: vi.fn().mockImplementation((query: string) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })),
+      });
+    }
+    if (typeof globalThis.IntersectionObserver === 'undefined') {
+      // @ts-expect-error — minimal polyfill for jsdom
+      globalThis.IntersectionObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
+  });
+
+  it('ProofStrip tokens are visible under data-snapshot mode (ScrollReveal short-circuits to plain div, no opacity:0)', () => {
+    // Simulate the screenshot-harness snapshot mode that ScrollReveal detects
+    // via document.documentElement.dataset.snapshot === "true". In this mode
+    // ScrollReveal renders a plain <div> instead of a motion.div, so all
+    // children paint at full opacity regardless of IntersectionObserver state.
+    // This pins the integration: if <ProofStrip /> is NOT wrapped in
+    // <ScrollReveal>, the snapshot mode is irrelevant and this test still
+    // passes — but if someone accidentally wraps the ProofStrip in a raw
+    // motion.div starting at opacity:0 without the snapshot short-circuit,
+    // this test will catch the regression.
+    document.documentElement.dataset.snapshot = 'true';
+    try {
+      const { container } = render(<LandingPage />);
+      // ProofStrip renders 5 tokens with data-testid="proof-strip-token".
+      const tokens = container.querySelectorAll('[data-testid="proof-strip-token"]');
+      expect(tokens.length).toBe(5);
+      // Under snapshot mode, no ancestor of any proof-strip-token should have
+      // inline opacity:0 (which a bare motion.div would have at initial state).
+      for (const token of tokens) {
+        let el: HTMLElement | null = token as HTMLElement;
+        while (el) {
+          const style = (el as HTMLElement).style?.opacity;
+          if (style) {
+            expect(style).not.toBe('0');
+          }
+          el = el.parentElement;
+        }
+      }
+    } finally {
+      delete document.documentElement.dataset.snapshot;
+    }
+  });
+});

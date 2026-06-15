@@ -194,8 +194,13 @@ export default function LandingPage() {
           </div>
         </div>
 
-        {/* Stats row — full-width band below the asymmetrical hero. */}
-        <ProofStrip />
+        {/* Stats row — full-width band below the asymmetrical hero. Wrapped in
+            ScrollReveal so the stats fade+settle as the user scrolls past the
+            hero. Hero text above stays static per above-the-fold convention
+            (M3 audit Task 2 Commit A). */}
+        <ScrollReveal>
+          <ProofStrip />
+        </ScrollReveal>
       </section>
 
       <PlatformCoverageBand />
