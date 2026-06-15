@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { PLATFORMS, COVERAGE_DENSITY, PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
+import { LANGUAGE_COVERAGE } from "@/lib/marketing/language-coverage";
 
 // Codex round-5 R5-3: extended to the 9 Wave-2.5 live-integrated
 // providers — 5 Wave-2 (Datadog/Prom/CW/GCP/Azure) plus 4 Wave-2.5
@@ -37,6 +38,52 @@ describe("PLATFORMS array — M3 Task 0 reconciliation vs CLAUDE.md L20", () => 
 
   it.each(REMOVED_VENDORS)("does NOT include the non-detected vendor %s in COVERAGE_DENSITY", (vendor) => {
     expect(COVERAGE_DENSITY).not.toHaveProperty(vendor);
+  });
+});
+
+describe("<PlatformCoverageBand /> — M3 Task 3 fill/race animation", () => {
+  beforeEach(() => {
+    document.documentElement.dataset.snapshot = "true";
+  });
+
+  afterEach(() => {
+    delete document.documentElement.dataset.snapshot;
+  });
+
+  it("LANGUAGE_COVERAGE contains exactly 22 entries (M3 literal invariant)", () => {
+    expect(LANGUAGE_COVERAGE.length).toBe(22);
+  });
+
+  it("renders exactly 22 coverage rows", () => {
+    const { container } = render(<PlatformCoverageBand />);
+    const rows = container.querySelectorAll("[data-testid='coverage-row']");
+    expect(rows).toHaveLength(22);
+  });
+
+  it("renders exactly 40 platform pills (post-Task-0 reconciliation)", () => {
+    const { container } = render(<PlatformCoverageBand />);
+    const pills = container.querySelectorAll("[data-platform-pill]");
+    expect(pills).toHaveLength(40);
+  });
+
+  it("renders all coverage bars at their final width (non-zero, ≤100%) in snapshot mode at first paint", () => {
+    const { container } = render(<PlatformCoverageBand />);
+    const bars = container.querySelectorAll<HTMLElement>("[data-testid='coverage-bar']");
+    expect(bars).toHaveLength(22);
+    for (const bar of bars) {
+      const widthStyle = bar.style.width;
+      expect(widthStyle).toMatch(/^\d+(\.\d+)?%$/);
+      const widthPct = parseFloat(widthStyle);
+      expect(widthPct).toBeGreaterThan(0);
+      expect(widthPct).toBeLessThanOrEqual(100);
+    }
+  });
+
+  it("exposes [data-testid='coverage-chart'] with data-revealed='true' for e2e parity", () => {
+    const { container } = render(<PlatformCoverageBand />);
+    const chart = container.querySelector("[data-testid='coverage-chart']");
+    expect(chart).not.toBeNull();
+    expect(chart?.getAttribute("data-revealed")).toBe("true");
   });
 });
 

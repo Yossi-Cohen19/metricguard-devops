@@ -695,3 +695,30 @@
   background-repeat: no-repeat;
   background-attachment: scroll;
 }
+
+/* M3 — language coverage chart fill/race animation.
+ * Each bar grows from 0% to its per-row target width (via the
+ * --mg-coverage-bar-final-width custom property set inline per row) with
+ * a 40ms-per-row stagger (--mg-coverage-bar-delay). Total race ~880ms
+ * across 22 rows. Falls back to the inline final width when the keyframe
+ * doesn't run (reduced-motion or snapshot mode).
+ */
+@keyframes mg-coverage-bar-fill {
+  from { width: 0%; }
+  to { width: var(--mg-coverage-bar-final-width, 100%); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  [data-testid='coverage-bar'] {
+    animation: mg-coverage-bar-fill 600ms cubic-bezier(0.25, 0.4, 0.25, 1) both;
+    animation-delay: var(--mg-coverage-bar-delay, 0ms);
+  }
+}
+
+/* Snapshot/OG-capture short-circuit: when <html data-snapshot='true'>
+ * is set by the capture harness (matches ScrollReveal's existing detector),
+ * suppress the keyframe so the inline width style renders the final state
+ * at first paint without any animation phase. */
+:root[data-snapshot='true'] [data-testid='coverage-bar'] {
+  animation: none !important;
+}

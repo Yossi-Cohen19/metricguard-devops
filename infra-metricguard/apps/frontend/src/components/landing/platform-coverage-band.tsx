@@ -165,6 +165,7 @@ export const LIVE_INTEGRATED = new Set<string>([
 ]);
 
 import { LANGUAGE_COVERAGE, MAX_RULE_COUNT } from '@/lib/marketing/language-coverage';
+import { ScrollReveal } from '@/components/landing/scroll-reveal';
 
 export function PlatformCoverageBand() {
   return (
@@ -181,32 +182,47 @@ export function PlatformCoverageBand() {
           </p>
         </div>
 
-        <div
-          aria-label="Per-language rule coverage scoreboard"
-          className="mx-auto grid max-w-4xl gap-x-12 gap-y-2 md:grid-cols-2"
-        >
-          {LANGUAGE_COVERAGE.map((l) => (
-            <div
-              key={l.id}
-              data-testid="coverage-row"
-              data-row-id={`coverage-row-${l.id}`}
-              className="flex items-center gap-3 font-mono text-sm"
-            >
-              <span className="w-24 shrink-0 text-foreground">{l.label}</span>
-              <span className="w-12 shrink-0 text-right tabular-nums text-muted-foreground">
-                {l.ruleCount}
-              </span>
-              <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-card/40">
-                <span
-                  data-testid="coverage-bar"
-                  data-density={l.density}
-                  className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-slate-600 to-emerald-400"
-                  style={{ width: `${(l.ruleCount / MAX_RULE_COUNT) * 100}%` }}
-                />
-              </span>
-            </div>
-          ))}
-        </div>
+        <ScrollReveal>
+          <div
+            data-testid="coverage-chart"
+            data-revealed="true"
+            aria-label="Per-language rule coverage scoreboard"
+            className="mx-auto grid max-w-4xl gap-x-12 gap-y-2 md:grid-cols-2"
+          >
+            {LANGUAGE_COVERAGE.map((l, i) => {
+              const finalWidthPct = (l.ruleCount / MAX_RULE_COUNT) * 100;
+              return (
+                <div
+                  key={l.id}
+                  data-testid="coverage-row"
+                  data-row-id={`coverage-row-${l.id}`}
+                  className="flex items-center gap-3 font-mono text-sm"
+                >
+                  <span className="w-24 shrink-0 text-foreground">{l.label}</span>
+                  <span className="w-12 shrink-0 text-right tabular-nums text-muted-foreground">
+                    {l.ruleCount}
+                  </span>
+                  <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-card/40">
+                    <span
+                      data-testid="coverage-bar"
+                      data-density={l.density}
+                      className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-slate-600 to-emerald-400"
+                      style={{
+                        width: `${finalWidthPct}%`,
+                        // CSS custom properties drive the fill/race keyframe in
+                        // globals.css. The inline `width` is the final state — it
+                        // takes over when the keyframe is suppressed (reduced-motion
+                        // or snapshot mode).
+                        ['--mg-coverage-bar-final-width' as string]: `${finalWidthPct}%`,
+                        ['--mg-coverage-bar-delay' as string]: `${i * 40}ms`,
+                      } as React.CSSProperties}
+                    />
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </ScrollReveal>
 
         <div className="mx-auto mt-10 max-w-4xl border-t border-white/10 pt-10">
           <p className="mb-6 text-center text-xs uppercase tracking-widest text-slate-500">
