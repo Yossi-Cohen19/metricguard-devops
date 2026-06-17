@@ -6,6 +6,8 @@ export interface CostHotspotNodeProps extends Pick<TreemapRect, 'repository' | '
   width: number;
   height: number;
   isFocused: boolean;
+  /** D2 — rank-staggered entrance delay (ms) for the .mg-cell-reveal keyframe. */
+  revealDelayMs?: number;
   onFocus: () => void;
   onActivate: () => void;
 }
@@ -18,7 +20,7 @@ function densityFill(bucket: CostHotspotNodeProps['densityBucket']): string {
 }
 
 export function CostHotspotNode(props: CostHotspotNodeProps) {
-  const { repository, totalCost, findingCount, criticalCount, highCount, densityBucket, x, y, width, height, isFocused, onFocus, onActivate } = props;
+  const { repository, totalCost, findingCount, criticalCount, highCount, densityBucket, x, y, width, height, isFocused, revealDelayMs = 0, onFocus, onActivate } = props;
 
   const isLarge = width >= 160 && height >= 80;
   const isMedium = !isLarge && width >= 90 && height >= 50;
@@ -32,6 +34,9 @@ export function CostHotspotNode(props: CostHotspotNodeProps) {
       tabIndex={isFocused ? 0 : -1}
       aria-label={label}
       data-repository={repository}
+      // D2 — rank-staggered scale+fade entrance. The keyframe carries its own
+      // prefers-reduced-motion override in globals.css (→ static, fully visible).
+      className="mg-cell-reveal"
       onFocus={onFocus}
       onClick={onActivate}
       onKeyDown={(e) => {
@@ -40,7 +45,7 @@ export function CostHotspotNode(props: CostHotspotNodeProps) {
           onActivate();
         }
       }}
-      style={{ outline: 'none', cursor: 'pointer' }}
+      style={{ outline: 'none', cursor: 'pointer', animationDelay: `${revealDelayMs}ms` }}
     >
       <rect
         x={x}

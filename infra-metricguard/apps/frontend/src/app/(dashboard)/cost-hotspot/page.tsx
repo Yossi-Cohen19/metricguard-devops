@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { fetchByRepository, type RepositoryCost } from "@/lib/api";
 import { safeAuth } from "@/lib/auth-helper";
 import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
+import { CostHotspotStats } from "@/components/charts/cost-hotspot-stats.client";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { PageH1 } from "@/components/dashboard/page-h1";
 import { buildHotspotRects } from "./build-hotspot-rects";
@@ -175,6 +176,7 @@ async function renderCostHotspotPage() {
   return (
     <div className="space-y-6 p-6">
       <CostHotspotHeader />
+      <CostHotspotStats repos={repos} />
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Where the waste lives</CardTitle>

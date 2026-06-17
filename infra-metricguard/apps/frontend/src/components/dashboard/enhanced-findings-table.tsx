@@ -23,6 +23,8 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
+import { DURATION, EASE } from "@/lib/motion";
 import {
   ArrowRight,
   ArrowUpDown,
@@ -61,6 +63,10 @@ import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-dra
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
 
 const columnHelper = createColumnHelper<FindingSummary>();
+
+// D1 — stagger-on-load + FLIP glide. `motion(TableRow)` keeps a valid <tr>
+// inside <tbody> while letting the row animate (layout / opacity).
+const MotionTableRow = motion.create(TableRow);
 
 const severityOrder: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3, info: 4 };
 const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "info"> = {
@@ -318,6 +324,15 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isPending, startTransition] = useTransition();
+
+  // D1 — entrance stagger fires ONCE on first mount. Subsequent filter/sort
+  // changes are user-initiated, so they glide via `layout` with ZERO delay
+  // (delays are forbidden on user-initiated transitions — motion.ts §choreography).
+  const prefersReducedMotion = useReducedMotion();
+  const hasMountedRef = useRef(false);
+  useEffect(() => {
+    hasMountedRef.current = true;
+  }, []);
 
   // URL-backed filter state — persisted across refresh and shareable.
   const severityFilter = searchParams.get("severity") || "all";
@@ -802,7 +817,8 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    table.getRowModel().rows.map((row) => {
+                    <AnimatePresence initial={false}>
+                    {table.getRowModel().rows.map((row, index) => {
                       const isSsaDanger =
                         row.original.classification === "TRUE_DANGER" &&
                         !!row.original.ssa_sink;
@@ -817,9 +833,28 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                         isNoise ? "opacity-60" : "",
                       );
                       const showPeek = peekId === f.id && !!licenseKey;
+                      // D1 — stagger delay ONLY on the very first mount; cap at
+                      // 6 items so total entrance stagger stays <= ~240ms even
+                      // with 15 rows. Filter/sort re-renders (hasMountedRef true)
+                      // and reduced-motion both skip the offset + delay.
+                      const animateEntrance = !prefersReducedMotion;
+                      const staggerDelay =
+                        animateEntrance && !hasMountedRef.current
+                          ? Math.min(index, 5) * 0.04
+                          : 0;
                       return (
                       <Fragment key={row.id}>
-                      <TableRow
+                      <MotionTableRow
+                        layout={!prefersReducedMotion}
+                        initial={animateEntrance ? { opacity: 0, y: 6 } : false}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0 }}
+                        transition={{
+                          duration: prefersReducedMotion ? 0 : DURATION.base,
+                          ease: EASE.outQuart,
+                          delay: staggerDelay,
+                        }}
+                        data-row-animated=""
                         className={rowClasses}
                         style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
                         data-ssa-danger={isSsaDanger ? "true" : undefined}
@@ -856,7 +891,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                             </TableCell>
                           );
                         })}
-                      </TableRow>
+                      </MotionTableRow>
                       {showPeek && licenseKey && (
                         <TableRow>
                           <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
@@ -873,7 +908,8 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                       )}
                       </Fragment>
                       );
-                    })
+                    })}
+                    </AnimatePresence>
                   )}
                 </TableBody>
               </Table>

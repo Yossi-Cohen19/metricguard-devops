@@ -75,17 +75,40 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
     );
   }
 
-  // Recharts v2.15.1 narrowly types `content` as ReactElement and `isAnimationActive`
-  // as boolean, but the runtime accepts a render function and the string "auto" for
-  // animation (which honors prefers-reduced-motion per spec §6.4). The casts below
-  // preserve runtime behavior while satisfying the strict type contract.
+  // D2 — rank-ordered reveal: nodes fade/scale in by descending monthly cost
+  // (largest first). Precompute each repository's rank so renderNode can stamp a
+  // staggered animationDelay on the CSS .mg-cell-reveal keyframe. Capped at 5 so
+  // a large repo set still finishes its entrance promptly.
+  const rankByRepository = new Map<string, number>(
+    [...rects]
+      .sort((a, b) => b.totalCost - a.totalCost)
+      .map((r, i) => [r.repository, i] as const),
+  );
+
+  // Recharts v2.15.1 narrowly types `content` as ReactElement and
+  // `isAnimationActive` as boolean. We disable the built-in Recharts cell tween
+  // (false) and let the D2 .mg-cell-reveal CSS keyframe own the entrance — that
+  // keyframe carries its own prefers-reduced-motion override (globals.css), so
+  // reduced motion renders a static, fully-visible treemap. The content cast
+  // preserves the render-function runtime behavior under the strict type.
   const renderNode = (node: TreemapRect & { x: number; y: number; width: number; height: number }) => {
+    // Recharts invokes `content` for the synthetic root/container node as well,
+    // which carries no repository/totalCost. Render nothing for it — the leaf
+    // cells get their own content calls. Without this guard fmtUsd(totalCost)
+    // dereferences undefined and crashes the whole treemap (caught via the
+    // /preview/cost-hotspot e2e; the auth-gated page had no browser test).
+    if (node.repository == null || node.totalCost == null) {
+      return <g />;
+    }
     const index = rects.findIndex((r) => r.repository === node.repository);
+    const rank = rankByRepository.get(node.repository) ?? 0;
+    const revealDelayMs = Math.min(rank, 5) * 40;
     return (
       <CostHotspotNode
         key={node.repository}
         {...node}
         isFocused={index === focusIndex}
+        revealDelayMs={revealDelayMs}
         onFocus={() => setFocusIndex(index)}
         onActivate={() => activate(node.repository)}
       />
@@ -107,7 +130,7 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
           data={rects}
           dataKey="totalCost"
           nameKey="repository"
-          isAnimationActive={'auto' as unknown as boolean}
+          isAnimationActive={false}
           content={renderNode as unknown as React.ReactElement}
         >
           <Tooltip content={CostHotspotTooltip as unknown as React.ReactElement} />
