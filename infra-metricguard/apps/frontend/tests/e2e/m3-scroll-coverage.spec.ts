@@ -110,7 +110,13 @@ for (const cfg of CONFIGS) {
     test('no invisible content after full-page scroll', async ({ page }) => {
       await page.goto(cfg.snapshot ? '/?snapshot=true' : '/');
 
-      await page.waitForLoadState('networkidle');
+      // 'load' (not 'networkidle'): once M5 added the looping hero ambient
+      // <video>, Chromium holds the media connection open for the element's
+      // lifetime, so 'networkidle' never settles in live mode and the test
+      // hung. Playwright officially discourages 'networkidle'; the explicit
+      // 500ms settle below + the 900ms-per-step scroll dwells already give the
+      // ScrollReveal IntersectionObserver ample time. Assertion is unchanged.
+      await page.waitForLoadState('load');
       await page.waitForTimeout(500);
 
       await scrollThroughPage(page);
