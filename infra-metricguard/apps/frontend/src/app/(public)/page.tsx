@@ -20,6 +20,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 import { SeeItRun } from "@/components/landing/see-it-run/see-it-run";
 import { SeeItRunSection } from "@/components/landing/see-it-run/see-it-run-section";
+import { SeeItRunAmbient } from "@/components/landing/see-it-run/see-it-run-ambient.client";
 import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroAmbient } from "@/components/landing/hero-ambient.client";
@@ -261,6 +262,7 @@ export default function LandingPage() {
           (added in the component wire-up commit); the inner content gets
           `relative z-10` so the SeeItRun terminal foreground stays above it. */}
       <section className="relative overflow-hidden border-b border-border">
+        <SeeItRunAmbient />
         <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
           <SeeItRunSection>
             <div className="grid gap-8 lg:grid-cols-[minmax(0,0.72fr)_minmax(320px,0.28fr)] lg:items-start">
