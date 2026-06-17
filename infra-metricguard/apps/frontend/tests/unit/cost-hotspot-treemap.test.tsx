@@ -13,6 +13,11 @@ vi.mock('recharts', async () => {
     ...actual,
     Treemap: ({ data, content, isAnimationActive }: { data: TreemapRect[]; content: (p: TreemapRect & { x: number; y: number; width: number; height: number }) => React.ReactNode; isAnimationActive: string | boolean }) => (
       <svg data-testid="treemap-svg" data-animation={String(isAnimationActive)} width={800} height={400}>
+        {/* Recharts also calls `content` for the synthetic root/container node,
+            which has NO repository/totalCost. Render it here so the renderNode
+            root-guard is exercised (regression: fmtUsd(undefined) used to crash
+            the whole treemap — only surfaced in a real browser). */}
+        {content({ x: 0, y: 0, width: 800, height: 400 } as TreemapRect & { x: number; y: number; width: number; height: number })}
         {data.map((d) => content({ ...d, x: d.x0, y: d.y0, width: d.x1 - d.x0, height: d.y1 - d.y0 }))}
       </svg>
     ),
@@ -61,8 +66,34 @@ describe('CostHotspotTreemap', () => {
     expect(pushMock).toHaveBeenCalledWith('/findings?repository=acme%2Fbilling');
   });
 
-  it('passes isAnimationActive="auto" so Recharts honors prefers-reduced-motion', () => {
+  it('renders the root/container node without crashing (renderNode root-guard)', () => {
+    // The mock invokes content() for a rootless node (no repository/totalCost).
+    // The guard must skip it (render an empty <g/>) — otherwise fmtUsd(undefined)
+    // throws and the whole treemap unmounts. Button count stays = real cells.
+    expect(() => render(<CostHotspotTreemap rects={RECTS} />)).not.toThrow();
+    expect(screen.getAllByRole('button')).toHaveLength(RECTS.length);
+  });
+
+  it('disables the Recharts cell-tween (isAnimationActive=false) so the D2 CSS rank reveal owns the entrance', () => {
+    // D2 — the per-cell reveal is driven by the .mg-cell-reveal CSS keyframe
+    // (rank-staggered animationDelay), not Recharts' built-in node tween.
     render(<CostHotspotTreemap rects={RECTS} />);
-    expect(screen.getByTestId('treemap-svg').getAttribute('data-animation')).toBe('auto');
+    expect(screen.getByTestId('treemap-svg').getAttribute('data-animation')).toBe('false');
+  });
+
+  it('applies the mg-cell-reveal class with a rank-ordered animationDelay (largest cost first)', () => {
+    // RECTS is already DESC by totalCost (billing 8000 > api 4000 > auth 2000),
+    // so ranks are 0,1,2 and delays are 0ms,40ms,80ms.
+    render(<CostHotspotTreemap rects={RECTS} />);
+    const billing = document.querySelector('[data-repository="acme/billing"]') as HTMLElement;
+    const api = document.querySelector('[data-repository="acme/api"]') as HTMLElement;
+    const auth = document.querySelector('[data-repository="acme/auth"]') as HTMLElement;
+    for (const el of [billing, api, auth]) {
+      expect(el).not.toBeNull();
+      expect(el.classList.contains('mg-cell-reveal')).toBe(true);
+    }
+    expect(billing.style.animationDelay).toBe('0ms');
+    expect(api.style.animationDelay).toBe('40ms');
+    expect(auth.style.animationDelay).toBe('80ms');
   });
 });
