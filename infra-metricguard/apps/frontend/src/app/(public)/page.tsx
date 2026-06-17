@@ -22,6 +22,7 @@ import { SeeItRun } from "@/components/landing/see-it-run/see-it-run";
 import { SeeItRunSection } from "@/components/landing/see-it-run/see-it-run-section";
 import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
+import { HeroAmbient } from "@/components/landing/hero-ambient.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
 import { SpotlightCard } from "@/components/landing/spotlight-card.client";
@@ -135,6 +136,15 @@ export default function LandingPage() {
           structure (5/12 text · 7/12 X-Ray) is the canonical hero per
           the design contract in prompts/dashboard_landing_handover_*.md. */}
       <section className="relative overflow-hidden">
+        {/* M5 — Higgsfield hero ambient loop. Absolute inset-0, z-0,
+            pointer-events:none, aria-hidden — pure atmosphere behind the hero.
+            The page is fully functional with this layer absent (or disabled via
+            ?ambient=off / reduced-motion / ?snapshot=true). The hero content
+            below is wrapped in `relative z-10` so HeroXray stays interactive on
+            top. No <Suspense> needed — HeroAmbient reads its gates via
+            useSyncExternalStore, not useSearchParams. */}
+        <HeroAmbient />
+        <div className="relative z-10">
         {/* Asymmetrical 2-column hero: 5/12 left (text + CTAs) + 7/12 right
             (HeroXray code/IDE window). Mobile collapses to a single column
             with the X-Ray below the text. */}
@@ -201,6 +211,7 @@ export default function LandingPage() {
         <ScrollReveal>
           <ProofStrip />
         </ScrollReveal>
+        </div>
       </section>
 
       <PlatformCoverageBand />
