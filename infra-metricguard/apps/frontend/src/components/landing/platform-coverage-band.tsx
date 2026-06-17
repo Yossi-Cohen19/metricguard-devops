@@ -166,6 +166,7 @@ export const LIVE_INTEGRATED = new Set<string>([
 
 import { LANGUAGE_COVERAGE, MAX_RULE_COUNT } from '@/lib/marketing/language-coverage';
 import { ScrollReveal } from '@/components/landing/scroll-reveal';
+import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 
 export function PlatformCoverageBand() {
   return (
@@ -176,7 +177,7 @@ export function PlatformCoverageBand() {
             From source code to metric sink.
           </h2>
           <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 md:text-base">
-            22 languages. 2,063 deterministic rules. 40+ verified observability platforms.
+            {SHARED_TRUST_NUMBERS.languages} languages. {SHARED_TRUST_NUMBERS.rulesCount} deterministic rules. {SHARED_TRUST_NUMBERS.platforms} verified observability platforms.
             MetricGuard follows unbounded labels through application code, SDKs,
             agents, collectors, and live telemetry backends.
           </p>

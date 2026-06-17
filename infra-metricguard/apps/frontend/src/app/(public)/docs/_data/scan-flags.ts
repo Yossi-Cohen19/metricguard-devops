@@ -81,9 +81,9 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     flags: [
       {
         flag: "--format",
-        default: "table",
+        default: "json",
         exampleHref: "#output-formats",
-        help: "Output format: table (default), json, sarif, or junit.",
+        help: "Output format: json (default), sarif, or junit.",
       },
       {
         flag: "--output",
@@ -242,6 +242,21 @@ export const ENV_VARS: EnvVarSpec[] = [
       "SaaS API endpoint for --upload and credit reservation. Default: https://api.metricguard.io.",
   },
   {
+    name: "MG_LICENSE_OFFLINE",
+    purpose:
+      "Air-gap mode (=1): suppress the periodic license refresh. The cached license keeps working through a 7-day grace window before deep-scan engines downgrade; no license network calls are made while set.",
+  },
+  {
+    name: "MG_UPLOAD_REDACT_REPO",
+    purpose:
+      "Strip git origin, commit SHA, and branch from --upload payloads.",
+  },
+  {
+    name: "MG_SCAN_HOST_REDACT",
+    purpose:
+      "Redact the scan host name from uploaded reports and the scan_host field.",
+  },
+  {
     name: "MG_FORCE_ENTERPRISE",
     purpose:
       "Force-enable Enterprise tier features even without a license. For testing only.",
@@ -283,62 +298,62 @@ export const ENV_VARS: EnvVarSpec[] = [
   },
   {
     name: "MG_MIMIR_TOKEN",
-    purpose: "Bearer token for Grafana Mimir LCFL integration (Enterprise, Wave-2.5).",
+    purpose: "Bearer token for Grafana Mimir LCFL integration (Enterprise).",
     redactionRisk: "api-key",
   },
   {
     name: "MG_MIMIR_TENANT_ID",
-    purpose: "X-Scope-OrgID multi-tenant header for Grafana Mimir LCFL integration (Enterprise, Wave-2.5). May carry PII; masked in error logs.",
+    purpose: "X-Scope-OrgID multi-tenant header for Grafana Mimir LCFL integration (Enterprise). May carry PII; masked in error logs.",
     redactionRisk: "api-key",
   },
   {
     name: "MG_TEMPO_TOKEN",
-    purpose: "Bearer token for Grafana Tempo TraceQL-Metrics LCFL integration (Enterprise, Wave-2.5). Mutually exclusive with MG_TEMPO_BASIC_AUTH.",
+    purpose: "Bearer token for Grafana Tempo TraceQL-Metrics LCFL integration (Enterprise). Mutually exclusive with MG_TEMPO_BASIC_AUTH.",
     redactionRisk: "api-key",
   },
   {
     name: "MG_TEMPO_SPAN_ATTR_GUARD",
-    purpose: "Opt-in flag (=1) to enable span-attribute cardinality queries on Tempo. OFF by default so the default OSS output stays byte-identical when disabled (Enterprise, Wave-2.5).",
+    purpose: "Opt-in flag (=1) to enable span-attribute cardinality queries on Tempo. OFF by default so the default OSS output stays byte-identical when disabled (Enterprise).",
   },
   {
     name: "MG_SIGNOZ_API_KEY",
-    purpose: "SigNoz API key — sent in the proprietary SIGNOZ-API-KEY header (NOT Authorization: Bearer). v5-only path (Enterprise, Wave-2.5).",
+    purpose: "SigNoz API key — sent in the proprietary SIGNOZ-API-KEY header (NOT Authorization: Bearer). v5-only path (Enterprise).",
     redactionRisk: "api-key",
   },
   // ── Codex round-3 R3-7: complete the Wave-2.5 env-var coverage ────
   {
     name: "MG_MIMIR_ENABLED",
-    purpose: "Per-vendor enable flag (=1) for the Grafana Mimir LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=mimir per the defense-in-depth contract.",
+    purpose: "Per-vendor enable flag (=1) for the Grafana Mimir LCFL provider (Enterprise). Required alongside MG_OTEL_BACKEND=mimir per the defense-in-depth contract.",
   },
   {
     name: "MG_MIMIR_URL",
-    purpose: "HTTPS base URL of the Grafana Mimir endpoint (Enterprise, Wave-2.5).",
+    purpose: "HTTPS base URL of the Grafana Mimir endpoint (Enterprise).",
   },
   {
     name: "MG_TEMPO_ENABLED",
-    purpose: "Per-vendor enable flag (=1) for the Grafana Tempo LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=tempo.",
+    purpose: "Per-vendor enable flag (=1) for the Grafana Tempo LCFL provider (Enterprise). Required alongside MG_OTEL_BACKEND=tempo.",
   },
   {
     name: "MG_TEMPO_URL",
-    purpose: "HTTPS base URL of the Grafana Tempo endpoint (Enterprise, Wave-2.5). Requires Tempo >= v2.0 for TraceQL-Metrics.",
+    purpose: "HTTPS base URL of the Grafana Tempo endpoint (Enterprise). Requires Tempo >= v2.0 for TraceQL-Metrics.",
   },
   {
     name: "MG_TEMPO_TENANT_ID",
-    purpose: "X-Scope-OrgID multi-tenant header for Grafana Tempo (Enterprise, Wave-2.5). May carry PII; masked in error logs.",
+    purpose: "X-Scope-OrgID multi-tenant header for Grafana Tempo (Enterprise). May carry PII; masked in error logs.",
     redactionRisk: "api-key",
   },
   {
     name: "MG_TEMPO_BASIC_AUTH",
-    purpose: "user:pass for Grafana Tempo HTTP Basic auth (Enterprise, Wave-2.5). Mutually exclusive with MG_TEMPO_TOKEN.",
+    purpose: "user:pass for Grafana Tempo HTTP Basic auth (Enterprise). Mutually exclusive with MG_TEMPO_TOKEN.",
     redactionRisk: "api-key",
   },
   {
     name: "MG_SIGNOZ_ENABLED",
-    purpose: "Per-vendor enable flag (=1) for the SigNoz LCFL provider (Enterprise, Wave-2.5). Required alongside MG_OTEL_BACKEND=signoz.",
+    purpose: "Per-vendor enable flag (=1) for the SigNoz LCFL provider (Enterprise). Required alongside MG_OTEL_BACKEND=signoz.",
   },
   {
     name: "MG_SIGNOZ_URL",
-    purpose: "HTTPS base URL of the SigNoz endpoint (Enterprise, Wave-2.5). v5-only.",
+    purpose: "HTTPS base URL of the SigNoz endpoint (Enterprise). v5-only.",
   },
   {
     name: "MG_LCFL_BOUNDED_THRESHOLD",

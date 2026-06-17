@@ -269,7 +269,7 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
-              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as a default Pay-as-you-Go scan.
+              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as a default Pay-as-you-Go scan. Every integration uses read-only credentials — MetricGuard only queries cardinality and never writes to your telemetry backend.
             </SectionHeading>
 
             <VendorTabs
@@ -384,7 +384,7 @@ metricguard health`}</CodeBlock>
                 </CardHeader>
                 <CardContent>
                   <p className="text-sm text-muted-foreground">
-                    The main scan command. Outputs table, JSON, SARIF, or JUnit XML; generates
+                    The main scan command. Outputs JSON, SARIF, or JUnit XML; generates
                     executive Cardinality Risk Reports; integrates with CI/CD via{" "}
                     <code className="font-mono text-xs">--diff</code>,{" "}
                     <code className="font-mono text-xs">--policy</code>, and{" "}
@@ -727,7 +727,7 @@ edition:
               kicker="Environment"
               title="Environment variables"
             >
-              Override defaults without changing the command line.
+              Override defaults without changing the command line. Source is analyzed locally and never uploaded; <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">--upload</code> sends only the SARIF report plus git metadata, and the credential-bearing values below are auto-redacted from logs and error reports. For air-gapped runs, set <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE=1</code>.
             </SectionHeading>
 
             <div className="overflow-x-auto rounded-xl border border-border/50">
