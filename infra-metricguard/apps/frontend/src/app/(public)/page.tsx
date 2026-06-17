@@ -24,6 +24,7 @@ import { SeeItRunAmbient } from "@/components/landing/see-it-run/see-it-run-ambi
 import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroAmbient } from "@/components/landing/hero-ambient.client";
+import { CardinalityExplosion } from "@/components/landing/cardinality-explosion.client";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
 import { SpotlightCard } from "@/components/landing/spotlight-card.client";
@@ -212,6 +213,21 @@ export default function LandingPage() {
         <ScrollReveal>
           <ProofStrip />
         </ScrollReveal>
+        </div>
+      </section>
+
+      {/* Cardinality Explosion — cinematic interstitial after the hero. Pure
+          Higgsfield abstract atmosphere (no UI/text/glyphs in the asset). The
+          only words are the DOM caption below. AmbientVideo handles
+          ?ambient=off / ?snapshot=true / reduced-motion + offscreen-pause. The
+          section keeps min-height so the band is correct even with the asset
+          absent or ambient disabled. */}
+      <section className="relative overflow-hidden border-b border-border">
+        <CardinalityExplosion />
+        <div className="relative z-10 mx-auto flex min-h-[60vh] max-w-7xl items-center justify-center px-4 py-24 md:min-h-[80vh] md:px-6">
+          <p className="max-w-3xl text-balance text-center text-2xl font-semibold tracking-tight text-foreground md:text-4xl [text-shadow:0_2px_24px_rgba(0,0,0,0.85)]">
+            One label. A million time series.
+          </p>
         </div>
       </section>
 
