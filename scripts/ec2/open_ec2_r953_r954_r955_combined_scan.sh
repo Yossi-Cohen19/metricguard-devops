@@ -12,10 +12,15 @@
 # Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3.
 # 28 shards × 64 vCPU = 1,792 vCPU total.
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
-# Shard sizes: 14×19 + 14×18 = 518 repos. Alphabetical-by-name (case-insensitive)
-#   sequential sharding — LPT-by-wall-time deferred to a follow-up round
-#   once measured per-repo elapsed times exist for the combined corpus.
-# Est. wall time: ~3-6h (~2x the r953-only baseline because 518/262 ≈ 1.98).
+# Sharding: LPT (longest-processing-time-first) by measured per-repo scan
+#   wall time from round956 (commit f15c20106). Variable shard sizes (1..21
+#   repos) — the two giant monorepos that can't be split (azure-sdk-for-net
+#   ~93m, kibana ~59m) each get a near-dedicated shard; everything else is
+#   greedily packed onto the lightest shard. Projected scan-loop wall: max
+#   ~1h33m (azure floor), all other shards ~49m — spread 1.89x (was 4.9x
+#   under the old 14×19+14×18 alphabetical split). Repos kept alphabetical
+#   WITHIN each shard for readability; shard membership is what changed.
+# Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_r953_r954_r955_combined_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -95,552 +100,552 @@ fi
 # sharding. Trailing comment tags origin campaign for provenance.
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── S1 (19) — ANCHOR: activepieces ──
-  "https://github.com/activepieces/activepieces.git"  # r954_part2
-  "https://github.com/apache/airflow.git"  # r953
-  "https://github.com/prometheus/alertmanager.git"  # r953
-  "https://github.com/grafana/alloy.git"  # r953
-  "https://github.com/aws/amazon-cloudwatch-agent.git"  # r954_part2
-  "https://github.com/ansible/ansible.git"  # r954_part2
-  "https://github.com/apache/spark.git"  # r954_part2
-  "https://github.com/kubernetes/apiserver.git"  # r953
-  "https://github.com/apache/apisix.git"  # r954_part2
-  "https://github.com/elastic/apm-agent-java.git"  # r954_part2
-  "https://github.com/elastic/apm-agent-nodejs.git"  # r955_part3
-  "https://github.com/elastic/apm-agent-python.git"  # r953
-  "https://github.com/apollographql/router.git"  # r954_part2
-  "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
-  "https://github.com/AppMetrics/AppMetrics.git"  # r953
-  "https://github.com/appsmithorg/appsmith.git"  # r953
-  "https://github.com/aptabase/aptabase.git"  # r954_part2
-  "https://github.com/aptos-labs/aptos-core.git"  # r953
-  "https://github.com/argoproj/argo-cd.git"  # r953
-  # ── S2 (19) — ANCHOR: argo-events ──
-  "https://github.com/argoproj/argo-events.git"  # r954_part2
-  "https://github.com/argoproj/argo-rollouts.git"  # r953
-  "https://github.com/argoproj/argo-workflows.git"  # r954_part2
-  "https://github.com/line/armeria.git"  # r953
-  "https://github.com/armon/go-metrics.git"  # r954_part2
-  "https://github.com/ArroyoSystems/arroyo.git"  # r954_part2
-  "https://github.com/artilleryio/artillery.git"  # r953
-  "https://github.com/dotnet/aspire.git"  # r953
-  "https://github.com/dotnet/aspnetcore.git"  # r953
-  "https://github.com/hibiken/asynq.git"  # r955_part3
-  "https://github.com/runatlantis/atlantis.git"  # r955_part3
-  "https://github.com/authelia/authelia.git"  # r954_part2
-  "https://github.com/automatisch/automatisch.git"  # r954_part2
-  "https://github.com/autometrics-dev/autometrics-rs.git"  # r954_part2
-  "https://github.com/kubernetes/autoscaler.git"  # r953
-  "https://github.com/aws/aws-cdk.git"  # r954_part2
-  "https://github.com/kubernetes-sigs/aws-load-balancer-controller.git"  # r953
-  "https://github.com/aws-observability/aws-otel-collector.git"  # r953
-  "https://github.com/aws/aws-sdk-go-v2.git"  # r954_part2
-  # ── S3 (19) — ANCHOR: awx ──
-  "https://github.com/ansible/awx.git"  # r953
-  "https://github.com/Azure/azure-functions-host.git"  # r953
-  "https://github.com/Azure/azure-monitor-baseline-alerts.git"  # r954_part2
+  # ── S1 (1) — proj 1h33m scan — ANCHOR: azure-sdk-for-net ──
   "https://github.com/Azure/azure-sdk-for-net.git"  # r954_part2
-  "https://github.com/Azure/azure-webjobs-sdk.git"  # r954_part2
-  "https://github.com/backstage/backstage.git"  # r953
-  "https://github.com/bagisto/bagisto.git"  # r954_part2
-  "https://github.com/apache/beam.git"  # r953
-  "https://github.com/honeycombio/beeline-go.git"  # r955_part3
-  "https://github.com/honeycombio/beeline-python.git"  # r954_part2
-  "https://github.com/bentoml/BentoML.git"  # r955_part3
-  "https://github.com/grafana/beyla.git"  # r953
-  "https://github.com/bitnami/charts.git"  # r953
-  "https://github.com/prometheus/blackbox_exporter.git"  # r954_part2
-  "https://github.com/hashicorp/boundary.git"  # r955_part3
-  "https://github.com/dashbitco/broadway.git"  # r955_part3
+  # ── S2 (1) — proj 0h59m scan — ANCHOR: kibana ──
+  "https://github.com/elastic/kibana.git"  # r955_part3
+  # ── S3 (17) — proj 0h49m scan — ANCHOR: AppMetrics ──
+  "https://github.com/AppMetrics/AppMetrics.git"  # r953
   "https://github.com/DataDog/browser-sdk.git"  # r954_part2
-  "https://github.com/Budibase/budibase.git"  # r954_part2
-  "https://github.com/bytebase/bytebase.git"  # r955_part3
-  # ── S4 (19) — ANCHOR: caddy ──
-  "https://github.com/caddyserver/caddy.git"  # r953
-  "https://github.com/uber/cadence.git"  # r955_part3
-  "https://github.com/google/cadvisor.git"  # r955_part3
-  "https://github.com/calcom/cal.com.git"  # r955_part3
-  "https://github.com/projectcalico/calico.git"  # r953
-  "https://github.com/apache/camel.git"  # r953
-  "https://github.com/apache/camel-k.git"  # r953
-  "https://github.com/camunda/camunda.git"  # r953
-  "https://github.com/camunda/camunda-bpm-platform.git"  # r955_part3
-  "https://github.com/alibaba/canal.git"  # r954_part2
-  "https://github.com/apache/cassandra.git"  # r953
-  "https://github.com/centrifugal/centrifugo.git"  # r953
-  "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
-  "https://github.com/cert-manager/cert-manager.git"  # r953
   "https://github.com/certbot/certbot.git"  # r955_part3
-  "https://github.com/chaos-mesh/chaos-mesh.git"  # r953
-  "https://github.com/ChartsOrg/Charts.git"  # r954_part2
-  "https://github.com/influxdata/chronograf.git"  # r954_part2
-  "https://github.com/cilium/cilium.git"  # r953
-  # ── S5 (19) — ANCHOR: circonus-unified-agent ──
-  "https://github.com/circonus-labs/circonus-unified-agent.git"  # r955_part3
   "https://github.com/prometheus/client_golang.git"  # r955_part3
-  "https://github.com/bitwarden/clients.git"  # r955_part3
-  "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"  # r954_part2
-  "https://github.com/elastic/cloud-on-k8s.git"  # r953
-  "https://github.com/cloudflare/cloudflared.git"  # r953
-  "https://github.com/cloudnative-pg/cloudnative-pg.git"  # r953
-  "https://github.com/kubernetes-sigs/cluster-api.git"  # r953
-  "https://github.com/openshift/cluster-monitoring-operator.git"  # r954_part2
-  "https://github.com/CnosDB/cnosdb.git"  # r954_part2
-  "https://github.com/cockroachdb/cockroach.git"  # r953
-  "https://github.com/coder/coder.git"  # r953
-  "https://github.com/commanded/commanded.git"  # r955_part3
-  "https://github.com/influxdata/community-templates.git"  # r953
-  "https://github.com/concourse/concourse.git"  # r953
-  "https://github.com/Netflix/conductor.git"  # r954_part2
-  "https://github.com/hashicorp/consul.git"  # r953
-  "https://github.com/containerd/containerd.git"  # r953
-  "https://github.com/coredns/coredns.git"  # r955_part3
-  # ── S6 (19) — ANCHOR: cortex ──
-  "https://github.com/cortexproject/cortex.git"  # r953
-  "https://github.com/wundergraph/cosmo.git"  # r953
-  "https://github.com/cosmos/cosmos-sdk.git"  # r953
-  "https://github.com/python/cpython.git"  # r954_part2
-  "https://github.com/crossplane/crossplane.git"  # r953
-  "https://github.com/crowdsecurity/crowdsec.git"  # r953
-  "https://github.com/cyclops-ui/cyclops.git"  # r955_part3
-  "https://github.com/cypress-io/cypress.git"  # r955_part3
-  "https://github.com/dagster-io/dagster.git"  # r955_part3
-  "https://github.com/dapr/dapr.git"  # r955_part3
-  "https://github.com/DataDog/datadog-agent.git"  # r953
-  "https://github.com/DataDog/datadog-operator.git"  # r953
-  "https://github.com/DataDog/terraform-provider-datadog.git"  # r954_part2
-  "https://github.com/DataDog/datadogpy.git"  # r953
-  "https://github.com/DataDog/dd-trace-go.git"  # r954_part2
-  "https://github.com/DataDog/dd-trace-java.git"  # r953
-  "https://github.com/DataDog/dd-trace-js.git"  # r954_part2
-  "https://github.com/DataDog/dd-trace-py.git"  # r954_part2
-  "https://github.com/confident-ai/deepeval.git"  # r954_part2
-  # ── S7 (19) — ANCHOR: deno ──
-  "https://github.com/denoland/deno.git"  # r954_part2
-  "https://github.com/determined-ai/determined.git"  # r953
-  "https://github.com/devstream-io/devstream.git"  # r953
-  "https://github.com/dexidp/dex.git"  # r955_part3
-  "https://github.com/directus/directus.git"  # r955_part3
-  "https://github.com/Rapptz/discord.py.git"  # r954_part2
-  "https://github.com/discourse/discourse.git"  # r954_part2
-  "https://github.com/distribution/distribution.git"  # r953
-  "https://github.com/eclipse/ditto.git"  # r953
-  "https://github.com/dittofeed/dittofeed.git"  # r954_part2
-  "https://github.com/django/django.git"  # r954_part2
-  "https://github.com/dotnet/dotnet-monitor.git"  # r954_part2
-  "https://github.com/dragonflyoss/Dragonfly2.git"  # r953
-  "https://github.com/dropwizard/dropwizard.git"  # r953
-  "https://github.com/apache/druid.git"  # r954_part2
-  "https://github.com/apache/dubbo.git"  # r953
-  "https://github.com/apache/dubbo-go.git"  # r953
-  "https://github.com/Azure/durabletask.git"  # r954_part2
-  "https://github.com/Effect-TS/effect.git"  # r954_part2
-  # ── S8 (19) — ANCHOR: elasticsearch ──
-  "https://github.com/elastic/elasticsearch.git"  # r953
-  "https://github.com/prometheus-community/elasticsearch_exporter.git"  # r953
-  "https://github.com/electric-sql/electric.git"  # r953
-  "https://github.com/emissary-ingress/emissary.git"  # r953
-  "https://github.com/emitter-io/emitter.git"  # r955_part3
-  "https://github.com/envoyproxy/envoy.git"  # r954_part2
-  "https://github.com/etcd-io/etcd.git"  # r953
-  "https://github.com/knative/eventing.git"  # r953
-  "https://github.com/EventStore/EventStore.git"  # r953
-  "https://github.com/kubernetes-sigs/external-dns.git"  # r953
-  "https://github.com/external-secrets/external-secrets.git"  # r953
-  "https://github.com/openfaas/faas.git"  # r955_part3
-  "https://github.com/hyperledger/fabric.git"  # r953
-  "https://github.com/falcosecurity/falcosidekick.git"  # r953
-  "https://github.com/grafana/faro-web-sdk.git"  # r953
-  "https://github.com/lm-sys/FastChat.git"  # r954_part2
-  "https://github.com/feast-dev/feast.git"  # r955_part3
-  "https://github.com/OpenFeign/feign.git"  # r953
-  "https://github.com/FerretDB/FerretDB.git"  # r953
-  # ── S9 (19) — ANCHOR: fiftyone ──
-  "https://github.com/voxel51/fiftyone.git"  # r955_part3
-  "https://github.com/firebase/firebase-js-sdk.git"  # r954_part2
-  "https://github.com/open-feature/flagd.git"  # r953
-  "https://github.com/fluxcd/flagger.git"  # r955_part3
-  "https://github.com/pallets/flask.git"  # r955_part3
-  "https://github.com/rancher/fleet.git"  # r953
-  "https://github.com/apache/flink.git"  # r953
-  "https://github.com/flipt-io/flipt.git"  # r955_part3
-  "https://github.com/flutter/flutter.git"  # r954_part2
-  "https://github.com/fluxcd/flux.git"  # r955_part3
-  "https://github.com/forem/forem.git"  # r954_part2
-  "https://github.com/fatedier/frp.git"  # r955_part3
-  "https://github.com/open-policy-agent/gatekeeper.git"  # r955_part3
-  "https://github.com/envoyproxy/gateway.git"  # r953
-  "https://github.com/Netflix/genie.git"  # r953
-  "https://github.com/apache/geode.git"  # r953
-  "https://github.com/github/gh-ost.git"  # r955_part3
-  "https://github.com/TryGhost/Ghost.git"  # r953
-  "https://github.com/gitlabhq/gitlabhq.git"  # r953
-  # ── S10 (19) — ANCHOR: glasskube ──
-  "https://github.com/glasskube/glasskube.git"  # r955_part3
-  "https://github.com/solo-io/gloo.git"  # r955_part3
-  "https://github.com/newrelic/go-agent.git"  # r953
-  "https://github.com/google/go-cloud.git"  # r955_part3
-  "https://github.com/elastic/go-elasticsearch.git"  # r955_part3
-  "https://github.com/ethereum/go-ethereum.git"  # r955_part3
-  "https://github.com/grpc-ecosystem/go-grpc-middleware.git"  # r955_part3
-  "https://github.com/grpc-ecosystem/go-grpc-prometheus.git"  # r954_part2
-  "https://github.com/go-kit/kit.git"  # r955_part3
-  "https://github.com/go-micro/go-micro.git"  # r953
-  "https://github.com/zeromicro/go-zero.git"  # r955_part3
-  "https://github.com/atlassian/gostatsd.git"  # r953
-  "https://github.com/grafana/grafana.git"  # r953
+  "https://github.com/grafana/k6.git"  # r955_part3
+  "https://github.com/influxdata/kapacitor.git"  # r953
+  "https://github.com/m3db/m3.git"  # r953
+  "https://github.com/moodle/moodle.git"  # r954_part2
+  "https://github.com/NServiceBus/NServiceBus.git"  # r954_part2
+  "https://github.com/Arize-ai/phoenix.git"  # r953
+  "https://github.com/PrefectHQ/prefect.git"  # r954_part2
+  "https://github.com/RasaHQ/rasa.git"  # r954_part2
+  "https://github.com/envoyproxy/ratelimit.git"  # r953
+  "https://github.com/getsentry/sentry-python.git"  # r954_part2
+  "https://github.com/sst/sst.git"  # r955_part3
+  "https://github.com/xtdb/xtdb.git"  # r954_part2
+  "https://github.com/openzipkin/zipkin.git"  # r954_part2
+  # ── S4 (17) — proj 0h49m scan — ANCHOR: agent ──
   "https://github.com/grafana/agent.git"  # r953
-  "https://github.com/grafana/grafana-operator.git"  # r953
-  "https://github.com/great-expectations/great_expectations.git"  # r953
-  "https://github.com/grpc/grpc.git"  # r955_part3
+  "https://github.com/aws/aws-sdk-go-v2.git"  # r954_part2
+  "https://github.com/bitnami/charts.git"  # r953
+  "https://github.com/cyclops-ui/cyclops.git"  # r955_part3
+  "https://github.com/apache/dubbo.git"  # r953
+  "https://github.com/BerriAI/litellm.git"  # r953
+  "https://github.com/google/mtail.git"  # r954_part2
+  "https://github.com/hashicorp/nomad-autoscaler.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-python-contrib.git"  # r954_part2
+  "https://github.com/VictoriaMetrics/operator.git"  # r953
+  "https://github.com/prometheus/prometheus.git"  # r953
+  "https://github.com/crossplane/provider-aws.git"  # r954_part2
+  "https://github.com/apache/rocketmq-connect.git"  # r954_part2
+  "https://github.com/microsoft/semantic-kernel.git"  # r953
+  "https://github.com/soto-project/soto.git"  # r955_part3
+  "https://github.com/syncthing/syncthing.git"  # r953
+  "https://github.com/palantir/tritium.git"  # r955_part3
+  # ── S5 (19) — proj 0h49m scan — ANCHOR: amazon-cloudwatch-agent ──
+  "https://github.com/aws/amazon-cloudwatch-agent.git"  # r954_part2
+  "https://github.com/apache/apisix.git"  # r954_part2
+  "https://github.com/commanded/commanded.git"  # r955_part3
+  "https://github.com/denoland/deno.git"  # r954_part2
+  "https://github.com/dexidp/dex.git"  # r955_part3
+  "https://github.com/forem/forem.git"  # r954_part2
   "https://github.com/grpc/grpc-go.git"  # r955_part3
-  "https://github.com/grpc/grpc-java.git"  # r954_part2
-  # ── S11 (19) — ANCHOR: hadoop ──
+  "https://github.com/highlight/highlight.git"  # r953
+  "https://github.com/dropwizard/metrics.git"  # r953
+  "https://github.com/micrometer-metrics/micrometer.git"  # r953
+  "https://github.com/mongodb/mongo.git"  # r955_part3
+  "https://github.com/prometheus/node_exporter.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-go-contrib.git"  # r953
+  "https://github.com/psycopg/psycopg.git"  # r955_part3
+  "https://github.com/Radarr/Radarr.git"  # r954_part2
+  "https://github.com/seata/seata.git"  # r953
+  "https://github.com/apache/shardingsphere.git"  # r953
+  "https://github.com/skypilot-org/skypilot.git"  # r953
+  "https://github.com/vapor/vapor.git"  # r955_part3
+  # ── S6 (21) — proj 0h49m scan — ANCHOR: argo-events ──
+  "https://github.com/argoproj/argo-events.git"  # r954_part2
+  "https://github.com/dotnet/aspire.git"  # r953
+  "https://github.com/aws-observability/aws-otel-collector.git"  # r953
+  "https://github.com/backstage/backstage.git"  # r953
+  "https://github.com/camunda/camunda.git"  # r953
+  "https://github.com/crowdsecurity/crowdsec.git"  # r953
+  "https://github.com/dagster-io/dagster.git"  # r955_part3
+  "https://github.com/DataDog/datadog-operator.git"  # r953
+  "https://github.com/DataDog/dd-trace-java.git"  # r953
+  "https://github.com/kubernetes-sigs/external-dns.git"  # r953
+  "https://github.com/inngest/inngest.git"  # r954_part2
+  "https://github.com/DataDog/integrations-core.git"  # r953
+  "https://github.com/micronaut-projects/micronaut-micrometer.git"  # r953
+  "https://github.com/netbirdio/netbird.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-python.git"  # r955_part3
+  "https://github.com/paritytech/polkadot-sdk.git"  # r953
+  "https://github.com/apache/samza.git"  # r953
+  "https://github.com/getsentry/sentry-go.git"  # r955_part3
+  "https://github.com/Netflix/spectator.git"  # r954_part2
+  "https://github.com/ToolJet/ToolJet.git"  # r953
+  "https://github.com/typeorm/typeorm.git"  # r955_part3
+  # ── S7 (21) — proj 0h49m scan — ANCHOR: airflow ──
+  "https://github.com/apache/airflow.git"  # r953
+  "https://github.com/honeycombio/beeline-python.git"  # r954_part2
+  "https://github.com/caddyserver/caddy.git"  # r953
+  "https://github.com/apache/camel.git"  # r953
+  "https://github.com/dapr/dapr.git"  # r955_part3
+  "https://github.com/discourse/discourse.git"  # r954_part2
+  "https://github.com/dittofeed/dittofeed.git"  # r954_part2
+  "https://github.com/apache/druid.git"  # r954_part2
+  "https://github.com/Azure/durabletask.git"  # r954_part2
+  "https://github.com/open-policy-agent/gatekeeper.git"  # r955_part3
+  "https://github.com/apache/hudi.git"  # r953
+  "https://github.com/ory/hydra.git"  # r955_part3
+  "https://github.com/akuity/kargo.git"  # r954_part2
+  "https://github.com/kata-containers/kata-containers.git"  # r953
+  "https://github.com/go-kit/kit.git"  # r955_part3
+  "https://github.com/prometheus/mysqld_exporter.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-operator.git"  # r953
+  "https://github.com/vapor/queues.git"  # r953
+  "https://github.com/Sonarr/Sonarr.git"  # r954_part2
+  "https://github.com/spring-projects/spring-kafka.git"  # r955_part3
+  "https://github.com/trufflesecurity/trufflehog.git"  # r953
+  # ── S8 (21) — proj 0h49m scan — ANCHOR: activepieces ──
+  "https://github.com/activepieces/activepieces.git"  # r954_part2
+  "https://github.com/kubernetes/apiserver.git"  # r953
+  "https://github.com/elastic/apm-agent-python.git"  # r953
+  "https://github.com/hibiken/asynq.git"  # r955_part3
+  "https://github.com/Netflix/conductor.git"  # r954_part2
+  "https://github.com/coredns/coredns.git"  # r955_part3
+  "https://github.com/electric-sql/electric.git"  # r953
+  "https://github.com/knative/eventing.git"  # r953
+  "https://github.com/grpc-ecosystem/go-grpc-prometheus.git"  # r954_part2
+  "https://github.com/apache/iceberg.git"  # r953
+  "https://github.com/Kong/kong.git"  # r954_part2
+  "https://github.com/kubernetes/kube-state-metrics.git"  # r954_part2
+  "https://github.com/nmap/nmap.git"  # r955_part3
+  "https://github.com/openhab/openhab-core.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java-instrumentation.git"  # r955_part3
+  "https://github.com/pulumi/pulumi.git"  # r955_part3
+  "https://github.com/risingwavelabs/risingwave.git"  # r953
+  "https://github.com/dart-lang/sdk.git"  # r954_part2
+  "https://github.com/sensu/sensu-go.git"  # r953
+  "https://github.com/spiffe/spire.git"  # r955_part3
+  "https://github.com/spring-cloud/spring-cloud-gateway.git"  # r955_part3
+  # ── S9 (21) — proj 0h49m scan — ANCHOR: argo-cd ──
+  "https://github.com/argoproj/argo-cd.git"  # r953
+  "https://github.com/autometrics-dev/autometrics-rs.git"  # r954_part2
+  "https://github.com/Azure/azure-functions-host.git"  # r953
+  "https://github.com/centrifugal/centrifugo.git"  # r953
+  "https://github.com/distribution/distribution.git"  # r953
+  "https://github.com/emitter-io/emitter.git"  # r955_part3
+  "https://github.com/openfaas/faas.git"  # r955_part3
+  "https://github.com/open-feature/flagd.git"  # r953
+  "https://github.com/gitlabhq/gitlabhq.git"  # r953
+  "https://github.com/grafana/grafana-operator.git"  # r953
+  "https://github.com/DataDog/integrations-extras.git"  # r954_part2
+  "https://github.com/keycloak/keycloak.git"  # r953
+  "https://github.com/kubernetes/minikube.git"  # r955_part3
+  "https://github.com/mysql-net/MySqlConnector.git"  # r953
+  "https://github.com/nerves-hub/nerves_hub_web.git"  # r953
+  "https://github.com/nodejs/node.git"  # r955_part3
+  "https://github.com/apache/pinot.git"  # r953
+  "https://github.com/pytorch/pytorch.git"  # r955_part3
+  "https://github.com/getsentry/snuba.git"  # r953
+  "https://github.com/apache/solr.git"  # r954_part2
+  "https://github.com/planetscale/vitess-operator.git"  # r953
+  # ── S10 (21) — proj 0h49m scan — ANCHOR: alloy ──
+  "https://github.com/grafana/alloy.git"  # r953
+  "https://github.com/runatlantis/atlantis.git"  # r955_part3
+  "https://github.com/dashbitco/broadway.git"  # r955_part3
+  "https://github.com/ChartsOrg/Charts.git"  # r954_part2
+  "https://github.com/hazelcast/hazelcast-jet.git"  # r953
+  "https://github.com/Infisical/infisical.git"  # r953
+  "https://github.com/jina-ai/jina.git"  # r954_part2
+  "https://github.com/provectus/kafka-ui.git"  # r955_part3
+  "https://github.com/kserve/kserve.git"  # r953
+  "https://github.com/localstack/localstack.git"  # r955_part3
+  "https://github.com/Cysharp/MagicOnion.git"  # r953
+  "https://github.com/metriport/metriport.git"  # r955_part3
+  "https://github.com/newrelic/node-newrelic.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-demo.git"  # r953
+  "https://github.com/tektoncd/pipeline.git"  # r955_part3
+  "https://github.com/pixie-io/pixie.git"  # r953
+  "https://github.com/apache/rocketmq.git"  # r953
+  "https://github.com/apollographql/router.git"  # r954_part2
+  "https://github.com/dotnet/runtime.git"  # r953
+  "https://github.com/signalfx/signalfx-go-tracing.git"  # r955_part3
+  "https://github.com/StarRocks/starrocks.git"  # r953
+  # ── S11 (21) — proj 0h49m scan — ANCHOR: cadvisor ──
+  "https://github.com/google/cadvisor.git"  # r955_part3
+  "https://github.com/alibaba/canal.git"  # r954_part2
+  "https://github.com/concourse/concourse.git"  # r953
+  "https://github.com/DataDog/datadogpy.git"  # r953
+  "https://github.com/hyperledger/fabric.git"  # r953
+  "https://github.com/grafana/grafana.git"  # r953
+  "https://github.com/infinispan/infinispan.git"  # r953
+  "https://github.com/kubernetes-sigs/kustomize.git"  # r955_part3
+  "https://github.com/pydantic/logfire.git"  # r955_part3
+  "https://github.com/alibaba/nacos.git"  # r953
+  "https://github.com/aws-observability/observability-best-practices.git"  # r953
+  "https://github.com/plotly/plotly.py.git"  # r955_part3
+  "https://github.com/percona/pmm.git"  # r953
+  "https://github.com/prometheus-net/prometheus-net.git"  # r955_part3
+  "https://github.com/saltstack/salt.git"  # r955_part3
+  "https://github.com/triton-inference-server/server.git"  # r955_part3
+  "https://github.com/zalando/skipper.git"  # r953
+  "https://github.com/thanos-io/thanos.git"  # r953
+  "https://github.com/triggerdotdev/trigger.dev.git"  # r954_part2
+  "https://github.com/unkeyed/unkey.git"  # r953
+  "https://github.com/volcano-sh/volcano.git"  # r953
+  # ── S12 (21) — proj 0h49m scan — ANCHOR: boundary ──
+  "https://github.com/hashicorp/boundary.git"  # r955_part3
+  "https://github.com/influxdata/chronograf.git"  # r954_part2
+  "https://github.com/circonus-labs/circonus-unified-agent.git"  # r955_part3
+  "https://github.com/cloudnative-pg/cloudnative-pg.git"  # r953
+  "https://github.com/confident-ai/deepeval.git"  # r954_part2
+  "https://github.com/django/django.git"  # r954_part2
+  "https://github.com/envoyproxy/envoy.git"  # r954_part2
+  "https://github.com/lm-sys/FastChat.git"  # r954_part2
+  "https://github.com/OpenFeign/feign.git"  # r953
+  "https://github.com/apache/flink.git"  # r953
+  "https://github.com/fluxcd/flux.git"  # r955_part3
+  "https://github.com/javalin/javalin.git"  # r954_part2
+  "https://github.com/grafana/loki.git"  # r953
+  "https://github.com/mage-ai/mage-ai.git"  # r953
+  "https://github.com/metallb/metallb.git"  # r953
+  "https://github.com/GoogleCloudPlatform/monitoring-dashboard-samples.git"  # r954_part2
+  "https://github.com/prometheus-operator/prometheus-operator.git"  # r953
+  "https://github.com/pyroscope-io/pyroscope.git"  # r953
+  "https://github.com/temporalio/sdk-go.git"  # r955_part3
+  "https://github.com/tensorflow/tensorflow.git"  # r953
+  "https://github.com/pingcap/tidb.git"  # r953
+  # ── S13 (21) — proj 0h49m scan — ANCHOR: authelia ──
+  "https://github.com/authelia/authelia.git"  # r954_part2
+  "https://github.com/eclipse/ditto.git"  # r953
+  "https://github.com/pallets/flask.git"  # r955_part3
+  "https://github.com/grpc-ecosystem/go-grpc-middleware.git"  # r955_part3
+  "https://github.com/great-expectations/great_expectations.git"  # r953
+  "https://github.com/apache/hive.git"  # r953
+  "https://github.com/immich-app/immich.git"  # r954_part2
+  "https://github.com/mastodon/mastodon.git"  # r954_part2
+  "https://github.com/meilisearch/meilisearch.git"  # r953
+  "https://github.com/netdata/netdata.git"  # r953
+  "https://github.com/quarkusio/quarkus.git"  # r953
+  "https://github.com/readysettech/readyset.git"  # r953
+  "https://github.com/resilience4j/resilience4j.git"  # r955_part3
+  "https://github.com/ReactiveX/RxSwift.git"  # r954_part2
+  "https://github.com/SeldonIO/seldon-core.git"  # r953
+  "https://github.com/prometheus/snmp_exporter.git"  # r954_part2
+  "https://github.com/spring-projects/spring-batch.git"  # r953
+  "https://github.com/symfony/symfony.git"  # r955_part3
+  "https://github.com/vectordotdev/vector.git"  # r953
+  "https://github.com/vllm-project/vllm.git"  # r953
+  "https://github.com/wildfly/wildfly.git"  # r955_part3
+  # ── S14 (21) — proj 0h49m scan — ANCHOR: appsmith ──
+  "https://github.com/appsmithorg/appsmith.git"  # r953
+  "https://github.com/ArroyoSystems/arroyo.git"  # r954_part2
+  "https://github.com/grpc/grpc.git"  # r955_part3
   "https://github.com/apache/hadoop.git"  # r953
   "https://github.com/prometheus/haproxy_exporter.git"  # r954_part2
   "https://github.com/goharbor/harbor.git"  # r953
-  "https://github.com/hashicorp/go-metrics.git"  # r954_part2
-  "https://github.com/hatchet-dev/hatchet.git"  # r953
-  "https://github.com/deepset-ai/haystack.git"  # r954_part2
-  "https://github.com/hazelcast/hazelcast-jet.git"  # r953
-  "https://github.com/oracle/helidon.git"  # r953
-  "https://github.com/highlight/highlight.git"  # r953
-  "https://github.com/apache/hive.git"  # r953
-  "https://github.com/home-assistant/core.git"  # r955_part3
-  "https://github.com/http4k/http4k.git"  # r955_part3
-  "https://github.com/http4s/http4s.git"  # r953
-  "https://github.com/cilium/hubble.git"  # r953
-  "https://github.com/apache/hudi.git"  # r953
-  "https://github.com/hummingbird-project/hummingbird.git"  # r953
-  "https://github.com/ory/hydra.git"  # r955_part3
-  "https://github.com/hyperf/hyperf.git"  # r953
-  "https://github.com/Netflix/Hystrix.git"  # r954_part2
-  # ── S12 (19) — ANCHOR: iceberg ──
-  "https://github.com/apache/iceberg.git"  # r953
-  "https://github.com/immich-app/immich.git"  # r954_part2
-  "https://github.com/codenotary/immudb.git"  # r953
-  "https://github.com/infinispan/infinispan.git"  # r953
-  "https://github.com/Infisical/infisical.git"  # r953
-  "https://github.com/influxdata/flux.git"  # r953
-  "https://github.com/kubernetes/ingress-nginx.git"  # r953
-  "https://github.com/inngest/inngest.git"  # r954_part2
-  "https://github.com/DataDog/integrations-core.git"  # r953
-  "https://github.com/DataDog/integrations-extras.git"  # r954_part2
-  "https://github.com/istio/istio.git"  # r953
-  "https://github.com/jaegertracing/jaeger.git"  # r954_part2
-  "https://github.com/jaegertracing/jaeger-operator.git"  # r955_part3
-  "https://github.com/jaegertracing/jaeger-ui.git"  # r954_part2
-  "https://github.com/javalin/javalin.git"  # r954_part2
-  "https://github.com/google/jax.git"  # r954_part2
-  "https://github.com/jina-ai/jina.git"  # r954_part2
-  "https://github.com/jooby-project/jooby.git"  # r955_part3
-  "https://github.com/grafana/jsonnet-libs.git"  # r953
-  # ── S13 (19) — ANCHOR: k3s ──
-  "https://github.com/k3s-io/k3s.git"  # r955_part3
-  "https://github.com/grafana/k6.git"  # r955_part3
-  "https://github.com/apache/kafka.git"  # r953
-  "https://github.com/provectus/kafka-ui.git"  # r955_part3
-  "https://github.com/danielqsj/kafka_exporter.git"  # r953
-  "https://github.com/clastix/kamaji.git"  # r955_part3
-  "https://github.com/kamon-io/kamon.git"  # r955_part3
-  "https://github.com/influxdata/kapacitor.git"  # r953
-  "https://github.com/akuity/kargo.git"  # r954_part2
-  "https://github.com/kata-containers/kata-containers.git"  # r953
-  "https://github.com/kedacore/keda.git"  # r953
-  "https://github.com/ory/keto.git"  # r955_part3
-  "https://github.com/keycloak/keycloak.git"  # r953
-  "https://github.com/elastic/kibana.git"  # r955_part3
-  "https://github.com/Kong/kong.git"  # r954_part2
-  "https://github.com/go-kratos/kratos.git"  # r955_part3
-  "https://github.com/kserve/kserve.git"  # r953
-  "https://github.com/kubernetes/kube-state-metrics.git"  # r954_part2
-  "https://github.com/kubernetes/kubernetes.git"  # r953
-  # ── S14 (19) — ANCHOR: kubo ──
-  "https://github.com/ipfs/kubo.git"  # r955_part3
-  "https://github.com/kubernetes-sigs/kustomize.git"  # r955_part3
-  "https://github.com/kyverno/kyverno.git"  # r953
-  "https://github.com/langfuse/langfuse.git"  # r954_part2
-  "https://github.com/laudspeaker/laudspeaker.git"  # r954_part2
-  "https://github.com/linkerd/linkerd2.git"  # r953
-  "https://github.com/liqotech/liqo.git"  # r953
-  "https://github.com/BerriAI/litellm.git"  # r953
-  "https://github.com/llvm/llvm-project.git"  # r954_part2
-  "https://github.com/localstack/localstack.git"  # r955_part3
-  "https://github.com/pydantic/logfire.git"  # r955_part3
-  "https://github.com/kube-logging/logging-operator.git"  # r953
-  "https://github.com/elastic/logstash.git"  # r954_part2
-  "https://github.com/grafana/loki.git"  # r953
-  "https://github.com/m3db/m3.git"  # r953
-  "https://github.com/mage-ai/mage-ai.git"  # r953
-  "https://github.com/magento/magento2.git"  # r955_part3
-  "https://github.com/Cysharp/MagicOnion.git"  # r953
-  "https://github.com/Netflix/mantis.git"  # r953
-  # ── S15 (18) — ANCHOR: marqo ──
-  "https://github.com/marqo-ai/marqo.git"  # r953
-  "https://github.com/JasperFx/marten.git"  # r953
-  "https://github.com/MassTransit/MassTransit.git"  # r953
-  "https://github.com/mastodon/mastodon.git"  # r954_part2
-  "https://github.com/MaterializeInc/materialize.git"  # r953
-  "https://github.com/matomo-org/matomo.git"  # r954_part2
-  "https://github.com/mattermost/mattermost.git"  # r953
-  "https://github.com/dotnet/maui.git"  # r953
-  "https://github.com/meilisearch/meilisearch.git"  # r953
-  "https://github.com/mem0ai/mem0.git"  # r955_part3
-  "https://github.com/meshery/meshery.git"  # r955_part3
-  "https://github.com/metabase/metabase.git"  # r954_part2
-  "https://github.com/Netflix/metaflow.git"  # r954_part2
-  "https://github.com/metallb/metallb.git"  # r953
-  "https://github.com/meteor/meteor.git"  # r955_part3
-  "https://github.com/dropwizard/metrics.git"  # r953
-  "https://github.com/kubernetes-sigs/metrics-server.git"  # r954_part2
-  "https://github.com/metriport/metriport.git"  # r955_part3
-  # ── S16 (18) — ANCHOR: micrometer ──
-  "https://github.com/micrometer-metrics/micrometer.git"  # r953
-  "https://github.com/micronaut-projects/micronaut-micrometer.git"  # r953
-  "https://github.com/milvus-io/milvus.git"  # r953
-  "https://github.com/grafana/mimir.git"  # r953
-  "https://github.com/kubernetes/minikube.git"  # r955_part3
-  "https://github.com/minio/minio.git"  # r953
-  "https://github.com/mlflow/mlflow.git"  # r955_part3
-  "https://github.com/moby/moby.git"  # r955_part3
-  "https://github.com/moleculerjs/moleculer.git"  # r955_part3
-  "https://github.com/mongodb/mongo.git"  # r955_part3
-  "https://github.com/GoogleCloudPlatform/monitoring-dashboard-samples.git"  # r954_part2
-  "https://github.com/moodle/moodle.git"  # r954_part2
-  "https://github.com/google/mtail.git"  # r954_part2
-  "https://github.com/mysql-net/MySqlConnector.git"  # r953
-  "https://github.com/prometheus/mysqld_exporter.git"  # r953
-  "https://github.com/n8n-io/n8n.git"  # r953
-  "https://github.com/alibaba/nacos.git"  # r953
-  "https://github.com/zalando/nakadi.git"  # r953
-  # ── S17 (18) — ANCHOR: neon ──
-  "https://github.com/neondatabase/neon.git"  # r955_part3
-  "https://github.com/nerves-hub/nerves_hub_web.git"  # r953
-  "https://github.com/netbirdio/netbird.git"  # r953
-  "https://github.com/netbox-community/netbox.git"  # r955_part3
-  "https://github.com/netdata/netdata.git"  # r953
   "https://github.com/newrelic/helm-charts.git"  # r954_part2
-  "https://github.com/newrelic/newrelic-java-agent.git"  # r955_part3
-  "https://github.com/vercel/next.js.git"  # r955_part3
-  "https://github.com/apache/nifi.git"  # r953
-  "https://github.com/nmap/nmap.git"  # r955_part3
-  "https://github.com/nodejs/node.git"  # r955_part3
-  "https://github.com/newrelic/node-newrelic.git"  # r955_part3
-  "https://github.com/prometheus/node_exporter.git"  # r953
-  "https://github.com/hashicorp/nomad.git"  # r953
-  "https://github.com/hashicorp/nomad-autoscaler.git"  # r953
-  "https://github.com/NServiceBus/NServiceBus.git"  # r954_part2
-  "https://github.com/NuGet/NuGetGallery.git"  # r953
-  "https://github.com/numpy/numpy.git"  # r955_part3
-  # ── S18 (18) — ANCHOR: oathkeeper ──
-  "https://github.com/ory/oathkeeper.git"  # r953
-  "https://github.com/thanos-io/objstore.git"  # r955_part3
-  "https://github.com/aws-observability/observability-best-practices.git"  # r953
-  "https://github.com/Odoo/odoo.git"  # r954_part2
-  "https://github.com/microsoft/onnxruntime.git"  # r955_part3
-  "https://github.com/open-policy-agent/opa.git"  # r955_part3
-  "https://github.com/OpenAPITools/openapi-generator.git"  # r955_part3
-  "https://github.com/kubecost/opencost.git"  # r953
-  "https://github.com/openfga/openfga.git"  # r955_part3
-  "https://github.com/openhab/openhab-core.git"  # r953
-  "https://github.com/traceloop/openllmetry.git"  # r955_part3
-  "https://github.com/openobserve/openobserve.git"  # r953
-  "https://github.com/opensearch-project/OpenSearch.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-collector.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-cpp.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-demo.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-dotnet.git"  # r953
-  # ── S19 (18) — ANCHOR: opentelemetry-go ──
-  "https://github.com/open-telemetry/opentelemetry-go.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-go-contrib.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-java.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-java-contrib.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-java-instrumentation.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-js.git"  # r955_part3
+  "https://github.com/http4k/http4k.git"  # r955_part3
+  "https://github.com/cilium/hubble.git"  # r953
+  "https://github.com/langfuse/langfuse.git"  # r954_part2
+  "https://github.com/elastic/logstash.git"  # r954_part2
+  "https://github.com/kubernetes-sigs/metrics-server.git"  # r954_part2
+  "https://github.com/neondatabase/neon.git"  # r955_part3
   "https://github.com/open-telemetry/opentelemetry-js-contrib.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-operator.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-python.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-python-contrib.git"  # r954_part2
-  "https://github.com/open-telemetry/opentelemetry-rust.git"  # r955_part3
   "https://github.com/openyurtio/openyurt.git"  # r953
-  "https://github.com/dotnet/orleans.git"  # r953
-  "https://github.com/apache/ozone.git"  # r953
   "https://github.com/tikv/pd.git"  # r953
-  "https://github.com/Permify/permify.git"  # r953
-  "https://github.com/Arize-ai/phoenix.git"  # r953
-  "https://github.com/apache/pinot.git"  # r953
-  # ── S20 (18) — ANCHOR: pint ──
-  "https://github.com/cloudflare/pint.git"  # r954_part2
-  "https://github.com/tektoncd/pipeline.git"  # r955_part3
-  "https://github.com/kubeflow/pipelines.git"  # r953
-  "https://github.com/pixie-io/pixie.git"  # r953
-  "https://github.com/plotly/plotly.py.git"  # r955_part3
-  "https://github.com/percona/pmm.git"  # r953
-  "https://github.com/paritytech/polkadot.git"  # r953
-  "https://github.com/paritytech/polkadot-sdk.git"  # r953
-  "https://github.com/App-vNext/Polly.git"  # r953
-  "https://github.com/pomerium/pomerium.git"  # r953
-  "https://github.com/prometheus-community/postgres_exporter.git"  # r953
-  "https://github.com/PostHog/posthog.git"  # r953
-  "https://github.com/PrefectHQ/prefect.git"  # r954_part2
-  "https://github.com/prestodb/presto.git"  # r955_part3
-  "https://github.com/prometheus/prometheus.git"  # r953
-  "https://github.com/kubernetes-sigs/prometheus-adapter.git"  # r953
-  "https://github.com/Azure/prometheus-collector.git"  # r953
-  "https://github.com/prometheus-community/helm-charts.git"  # r954_part2
-  # ── S21 (18) — ANCHOR: prometheus-net ──
-  "https://github.com/prometheus-net/prometheus-net.git"  # r955_part3
-  "https://github.com/prometheus-operator/prometheus-operator.git"  # r953
-  "https://github.com/jenkinsci/prometheus-plugin.git"  # r953
-  "https://github.com/microsoft/promptflow.git"  # r953
-  "https://github.com/timescale/promscale.git"  # r953
-  "https://github.com/crossplane/provider-aws.git"  # r954_part2
-  "https://github.com/psycopg/psycopg.git"  # r955_part3
   "https://github.com/apache/pulsar.git"  # r953
-  "https://github.com/pulumi/pulumi.git"  # r955_part3
-  "https://github.com/prometheus/pushgateway.git"  # r954_part2
-  "https://github.com/pyroscope-io/pyroscope.git"  # r953
-  "https://github.com/pytorch/pytorch.git"  # r955_part3
-  "https://github.com/quarkusio/quarkus.git"  # r953
-  "https://github.com/Quartznet/quartznet.git"  # r953
-  "https://github.com/Radarr/Radarr.git"  # r954_part2
   "https://github.com/rancher/rancher.git"  # r953
-  "https://github.com/RasaHQ/rasa.git"  # r954_part2
-  "https://github.com/envoyproxy/ratelimit.git"  # r953
-  # ── S22 (18) — ANCHOR: ray ──
-  "https://github.com/ray-project/ray.git"  # r953
-  "https://github.com/rclone/rclone.git"  # r953
-  "https://github.com/facebook/react-native.git"  # r954_part2
-  "https://github.com/readysettech/readyset.git"  # r953
-  "https://github.com/supabase/realtime.git"  # r953
-  "https://github.com/getredash/redash.git"  # r953
-  "https://github.com/oliver006/redis_exporter.git"  # r953
-  "https://github.com/redpanda-data/connect.git"  # r953
-  "https://github.com/redwoodjs/redwood.git"  # r953
-  "https://github.com/resilience4j/resilience4j.git"  # r955_part3
-  "https://github.com/openrewrite/rewrite.git"  # r953
-  "https://github.com/risingwavelabs/risingwave.git"  # r953
-  "https://github.com/robusta-dev/robusta.git"  # r953
-  "https://github.com/RocketChat/Rocket.Chat.git"  # r953
-  "https://github.com/apache/rocketmq.git"  # r953
-  "https://github.com/apache/rocketmq-connect.git"  # r954_part2
-  "https://github.com/dotnet/runtime.git"  # r953
-  "https://github.com/ReactiveX/RxSwift.git"  # r954_part2
-  # ── S23 (18) — ANCHOR: salt ──
-  "https://github.com/saltstack/salt.git"  # r955_part3
-  "https://github.com/apache/samza.git"  # r953
-  "https://github.com/sanic-org/sanic.git"  # r953
-  "https://github.com/Shopify/sarama.git"  # r953
-  "https://github.com/confluentinc/schema-registry.git"  # r955_part3
-  "https://github.com/scylladb/scylladb.git"  # r955_part3
-  "https://github.com/dart-lang/sdk.git"  # r954_part2
-  "https://github.com/temporalio/sdk-java.git"  # r953
-  "https://github.com/seata/seata.git"  # r953
-  "https://github.com/SeldonIO/seldon-core.git"  # r953
-  "https://github.com/microsoft/semantic-kernel.git"  # r953
-  "https://github.com/sensu/sensu-go.git"  # r953
-  "https://github.com/getsentry/sentry.git"  # r953
-  "https://github.com/getsentry/sentry-go.git"  # r955_part3
   "https://github.com/getsentry/sentry-javascript.git"  # r954_part2
-  "https://github.com/getsentry/sentry-python.git"  # r954_part2
-  "https://github.com/hashicorp/serf.git"  # r953
-  "https://github.com/knative/serving.git"  # r955_part3
-  # ── S24 (18) — ANCHOR: servo ──
-  "https://github.com/Netflix/servo.git"  # r954_part2
-  "https://github.com/apache/shardingsphere.git"  # r953
-  "https://github.com/signalfx/signalfx-go-tracing.git"  # r955_part3
-  "https://github.com/signoz/signoz.git"  # r953
-  "https://github.com/zalando/skipper.git"  # r953
-  "https://github.com/skypilot-org/skypilot.git"  # r953
-  "https://github.com/apache/skywalking.git"  # r954_part2
   "https://github.com/slok/sloth.git"  # r955_part3
-  "https://github.com/prometheus/snmp_exporter.git"  # r954_part2
-  "https://github.com/getsentry/snuba.git"  # r953
-  "https://github.com/sofastack/sofa-rpc.git"  # r953
-  "https://github.com/apache/solr.git"  # r954_part2
-  "https://github.com/SonarSource/sonarqube.git"  # r953
-  "https://github.com/Sonarr/Sonarr.git"  # r954_part2
-  "https://github.com/soto-project/soto.git"  # r955_part3
-  "https://github.com/Netflix/spectator.git"  # r954_part2
-  "https://github.com/Netflix/spectator-py.git"  # r954_part2
-  "https://github.com/authzed/spicedb.git"  # r954_part2
-  # ── S25 (18) — ANCHOR: spire ──
-  "https://github.com/spiffe/spire.git"  # r955_part3
-  "https://github.com/spring-projects/spring-amqp.git"  # r955_part3
-  "https://github.com/spring-projects/spring-batch.git"  # r953
-  "https://github.com/spring-projects/spring-boot.git"  # r953
-  "https://github.com/spring-cloud/spring-cloud-gateway.git"  # r955_part3
-  "https://github.com/spring-projects/spring-kafka.git"  # r955_part3
-  "https://github.com/sqlfluff/sqlfluff.git"  # r954_part2
-  "https://github.com/sst/sst.git"  # r955_part3
-  "https://github.com/AUTOMATIC1111/stable-diffusion-webui.git"  # r954_part2
-  "https://github.com/StarRocks/starrocks.git"  # r953
-  "https://github.com/prometheus/statsd_exporter.git"  # r953
-  "https://github.com/Stirling-Tools/Stirling-PDF.git"  # r953
-  "https://github.com/strimzi/strimzi-kafka-operator.git"  # r953
+  "https://github.com/Unleash/unleash.git"  # r953
+  # ── S15 (21) — proj 0h49m scan — ANCHOR: beyla ──
+  "https://github.com/grafana/beyla.git"  # r953
+  "https://github.com/projectcalico/calico.git"  # r953
+  "https://github.com/CnosDB/cnosdb.git"  # r954_part2
+  "https://github.com/influxdata/community-templates.git"  # r953
+  "https://github.com/containerd/containerd.git"  # r953
+  "https://github.com/cosmos/cosmos-sdk.git"  # r953
+  "https://github.com/dotnet/dotnet-monitor.git"  # r954_part2
+  "https://github.com/EventStore/EventStore.git"  # r953
+  "https://github.com/fluxcd/flagger.git"  # r955_part3
+  "https://github.com/TryGhost/Ghost.git"  # r953
+  "https://github.com/prometheus-community/helm-charts.git"  # r954_part2
+  "https://github.com/grafana/jsonnet-libs.git"  # r953
+  "https://github.com/minio/minio.git"  # r953
+  "https://github.com/moleculerjs/moleculer.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-rust.git"  # r955_part3
+  "https://github.com/Quartznet/quartznet.git"  # r953
+  "https://github.com/redwoodjs/redwood.git"  # r953
+  "https://github.com/getsentry/sentry.git"  # r953
   "https://github.com/supabase/supabase.git"  # r955_part3
-  "https://github.com/supabase/supavisor.git"  # r953
-  "https://github.com/apple/swift.git"  # r954_part2
-  "https://github.com/apple/swift-distributed-actors.git"  # r954_part2
-  "https://github.com/symfony/symfony.git"  # r955_part3
-  # ── S26 (18) — ANCHOR: syncthing ──
-  "https://github.com/syncthing/syncthing.git"  # r953
-  "https://github.com/grafana/synthetic-monitoring-agent.git"  # r953
-  "https://github.com/tailscale/tailscale.git"  # r953
-  "https://github.com/softwaremill/tapir.git"  # r955_part3
-  "https://github.com/influxdata/telegraf.git"  # r955_part3
   "https://github.com/gravitational/teleport.git"  # r953
   "https://github.com/grafana/tempo.git"  # r953
-  "https://github.com/temporalio/sdk-go.git"  # r955_part3
-  "https://github.com/tensorflow/tensorflow.git"  # r953
-  "https://github.com/hashicorp/terraform-provider-aws.git"  # r955_part3
-  "https://github.com/cilium/tetragon.git"  # r953
-  "https://github.com/thanos-io/thanos.git"  # r953
-  "https://github.com/thingsboard/thingsboard.git"  # r955_part3
-  "https://github.com/pingcap/tidb.git"  # r953
-  "https://github.com/tikv/tikv.git"  # r953
-  "https://github.com/ToolJet/ToolJet.git"  # r953
-  "https://github.com/micrometer-metrics/tracing.git"  # r954_part2
-  "https://github.com/traefik/traefik.git"  # r953
-  # ── S27 (18) — ANCHOR: trigger.dev ──
-  "https://github.com/triggerdotdev/trigger.dev.git"  # r954_part2
-  "https://github.com/trinodb/trino.git"  # r955_part3
-  "https://github.com/palantir/tritium.git"  # r955_part3
-  "https://github.com/triton-inference-server/server.git"  # r955_part3
-  "https://github.com/trufflesecurity/trufflehog.git"  # r953
-  "https://github.com/baptisteArno/typebot.io.git"  # r954_part2
-  "https://github.com/typeorm/typeorm.git"  # r955_part3
-  "https://github.com/unkeyed/unkey.git"  # r953
-  "https://github.com/Unleash/unleash.git"  # r953
-  "https://github.com/uptrace/uptrace.git"  # r953
-  "https://github.com/vapor/vapor.git"  # r955_part3
-  "https://github.com/vapor/queues.git"  # r953
-  "https://github.com/hashicorp/vault.git"  # r953
-  "https://github.com/vectordotdev/vector.git"  # r953
-  "https://github.com/tsenart/vegeta.git"  # r953
-  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"  # r953
+  # ── S16 (21) — proj 0h49m scan — ANCHOR: argo-workflows ──
+  "https://github.com/argoproj/argo-workflows.git"  # r954_part2
+  "https://github.com/automatisch/automatisch.git"  # r954_part2
+  "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
+  "https://github.com/redpanda-data/connect.git"  # r953
+  "https://github.com/devstream-io/devstream.git"  # r953
+  "https://github.com/glasskube/glasskube.git"  # r955_part3
   "https://github.com/VictoriaMetrics/helm-charts.git"  # r954_part2
-  "https://github.com/VictoriaMetrics/operator.git"  # r953
-  # ── S28 (18) — ANCHOR: vitess ──
+  "https://github.com/k3s-io/k3s.git"  # r955_part3
+  "https://github.com/kamon-io/kamon.git"  # r955_part3
+  "https://github.com/dotnet/maui.git"  # r953
+  "https://github.com/metabase/metabase.git"  # r954_part2
+  "https://github.com/grafana/mimir.git"  # r953
+  "https://github.com/zalando/nakadi.git"  # r953
+  "https://github.com/NuGet/NuGetGallery.git"  # r953
+  "https://github.com/opensearch-project/OpenSearch.git"  # r955_part3
+  "https://github.com/Azure/prometheus-collector.git"  # r953
+  "https://github.com/getredash/redash.git"  # r953
+  "https://github.com/Netflix/servo.git"  # r954_part2
+  "https://github.com/DataDog/terraform-provider-datadog.git"  # r954_part2
+  "https://github.com/baptisteArno/typebot.io.git"  # r954_part2
+  "https://github.com/yugabyte/yugabyte-db.git"  # r953
+  # ── S17 (21) — proj 0h49m scan — ANCHOR: aws-cdk ──
+  "https://github.com/aws/aws-cdk.git"  # r954_part2
+  "https://github.com/apache/camel-k.git"  # r953
+  "https://github.com/bitwarden/clients.git"  # r955_part3
+  "https://github.com/elastic/cloud-on-k8s.git"  # r953
+  "https://github.com/hashicorp/consul.git"  # r953
+  "https://github.com/DataDog/dd-trace-py.git"  # r954_part2
+  "https://github.com/voxel51/fiftyone.git"  # r955_part3
+  "https://github.com/Netflix/genie.git"  # r953
+  "https://github.com/solo-io/gloo.git"  # r955_part3
+  "https://github.com/istio/istio.git"  # r953
+  "https://github.com/laudspeaker/laudspeaker.git"  # r954_part2
+  "https://github.com/llvm/llvm-project.git"  # r954_part2
+  "https://github.com/traceloop/openllmetry.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java-contrib.git"  # r955_part3
+  "https://github.com/kubernetes-sigs/prometheus-adapter.git"  # r953
+  "https://github.com/jenkinsci/prometheus-plugin.git"  # r953
+  "https://github.com/apache/spark.git"  # r954_part2
+  "https://github.com/Netflix/spectator-py.git"  # r954_part2
+  "https://github.com/supabase/supavisor.git"  # r953
+  "https://github.com/cilium/tetragon.git"  # r953
+  # ── S18 (16) — proj 0h49m scan — ANCHOR: apm-agent-java ──
+  "https://github.com/elastic/apm-agent-java.git"  # r954_part2
+  "https://github.com/argoproj/argo-rollouts.git"  # r953
+  "https://github.com/honeycombio/beeline-go.git"  # r955_part3
+  "https://github.com/DataDog/dd-trace-go.git"  # r954_part2
+  "https://github.com/directus/directus.git"  # r955_part3
+  "https://github.com/dragonflyoss/Dragonfly2.git"  # r953
+  "https://github.com/prometheus-community/elasticsearch_exporter.git"  # r953
+  "https://github.com/falcosecurity/falcosidekick.git"  # r953
+  "https://github.com/microsoft/onnxruntime.git"  # r955_part3
+  "https://github.com/open-policy-agent/opa.git"  # r955_part3
+  "https://github.com/paritytech/polkadot.git"  # r953
+  "https://github.com/pomerium/pomerium.git"  # r953
+  "https://github.com/PostHog/posthog.git"  # r953
+  "https://github.com/oliver006/redis_exporter.git"  # r953
+  "https://github.com/confluentinc/schema-registry.git"  # r955_part3
+  "https://github.com/prometheus-community/windows_exporter.git"  # r954_part2
+  # ── S19 (18) — proj 0h49m scan — ANCHOR: aptabase ──
+  "https://github.com/aptabase/aptabase.git"  # r954_part2
+  "https://github.com/determined-ai/determined.git"  # r953
+  "https://github.com/feast-dev/feast.git"  # r955_part3
+  "https://github.com/flipt-io/flipt.git"  # r955_part3
+  "https://github.com/influxdata/flux.git"  # r953
+  "https://github.com/kubernetes/ingress-nginx.git"  # r953
+  "https://github.com/apache/kafka.git"  # r953
+  "https://github.com/danielqsj/kafka_exporter.git"  # r953
+  "https://github.com/matomo-org/matomo.git"  # r954_part2
+  "https://github.com/Shopify/sarama.git"  # r953
+  "https://github.com/scylladb/scylladb.git"  # r955_part3
+  "https://github.com/signoz/signoz.git"  # r953
+  "https://github.com/Stirling-Tools/Stirling-PDF.git"  # r953
+  "https://github.com/strimzi/strimzi-kafka-operator.git"  # r953
+  "https://github.com/tikv/tikv.git"  # r953
+  "https://github.com/micrometer-metrics/tracing.git"  # r954_part2
+  "https://github.com/ydb-platform/ydb.git"  # r955_part3
+  "https://github.com/Netflix/zuul.git"  # r953
+  # ── S20 (18) — proj 0h49m scan — ANCHOR: ansible ──
+  "https://github.com/ansible/ansible.git"  # r954_part2
+  "https://github.com/ansible/awx.git"  # r953
+  "https://github.com/cert-manager/cert-manager.git"  # r953
+  "https://github.com/chaos-mesh/chaos-mesh.git"  # r953
+  "https://github.com/cypress-io/cypress.git"  # r955_part3
+  "https://github.com/armon/go-metrics.git"  # r954_part2
+  "https://github.com/http4s/http4s.git"  # r953
+  "https://github.com/Netflix/Hystrix.git"  # r954_part2
+  "https://github.com/clastix/kamaji.git"  # r955_part3
+  "https://github.com/kedacore/keda.git"  # r953
+  "https://github.com/linkerd/linkerd2.git"  # r953
+  "https://github.com/JasperFx/marten.git"  # r953
+  "https://github.com/MaterializeInc/materialize.git"  # r953
+  "https://github.com/meshery/meshery.git"  # r955_part3
+  "https://github.com/hashicorp/nomad.git"  # r953
+  "https://github.com/OpenAPITools/openapi-generator.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-go.git"  # r955_part3
+  "https://github.com/openrewrite/rewrite.git"  # r953
+  # ── S21 (19) — proj 0h49m scan — ANCHOR: aptos-core ──
+  "https://github.com/aptos-labs/aptos-core.git"  # r953
+  "https://github.com/apache/beam.git"  # r953
+  "https://github.com/Rapptz/discord.py.git"  # r954_part2
+  "https://github.com/firebase/firebase-js-sdk.git"  # r954_part2
+  "https://github.com/hashicorp/go-metrics.git"  # r954_part2
+  "https://github.com/atlassian/gostatsd.git"  # r953
+  "https://github.com/grpc/grpc-java.git"  # r954_part2
+  "https://github.com/jaegertracing/jaeger-operator.git"  # r955_part3
+  "https://github.com/jooby-project/jooby.git"  # r955_part3
+  "https://github.com/go-kratos/kratos.git"  # r955_part3
+  "https://github.com/MassTransit/MassTransit.git"  # r953
+  "https://github.com/vercel/next.js.git"  # r955_part3
+  "https://github.com/thanos-io/objstore.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-collector.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-js.git"  # r955_part3
+  "https://github.com/Permify/permify.git"  # r953
+  "https://github.com/apple/swift.git"  # r954_part2
   "https://github.com/vitessio/vitess.git"  # r953
-  "https://github.com/planetscale/vitess-operator.git"  # r953
-  "https://github.com/vitest-dev/vitest.git"  # r955_part3
-  "https://github.com/vllm-project/vllm.git"  # r953
-  "https://github.com/volcano-sh/volcano.git"  # r953
+  # ── S22 (20) — proj 0h49m scan — ANCHOR: alertmanager ──
+  "https://github.com/prometheus/alertmanager.git"  # r953
+  "https://github.com/bentoml/BentoML.git"  # r955_part3
+  "https://github.com/uber/cadence.git"  # r955_part3
+  "https://github.com/calcom/cal.com.git"  # r955_part3
+  "https://github.com/cilium/cilium.git"  # r953
+  "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"  # r954_part2
+  "https://github.com/elastic/elasticsearch.git"  # r953
+  "https://github.com/external-secrets/external-secrets.git"  # r953
+  "https://github.com/grafana/faro-web-sdk.git"  # r953
+  "https://github.com/deepset-ai/haystack.git"  # r954_part2
+  "https://github.com/ory/keto.git"  # r955_part3
+  "https://github.com/marqo-ai/marqo.git"  # r953
+  "https://github.com/Netflix/metaflow.git"  # r954_part2
+  "https://github.com/meteor/meteor.git"  # r955_part3
+  "https://github.com/ray-project/ray.git"  # r953
+  "https://github.com/temporalio/sdk-java.git"  # r953
+  "https://github.com/knative/serving.git"  # r955_part3
+  "https://github.com/hashicorp/terraform-provider-aws.git"  # r955_part3
+  "https://github.com/traefik/traefik.git"  # r953
+  "https://github.com/tsenart/vegeta.git"  # r953
+  # ── S23 (20) — proj 0h49m scan — ANCHOR: apm-agent-nodejs ──
+  "https://github.com/elastic/apm-agent-nodejs.git"  # r955_part3
+  "https://github.com/dotnet/aspnetcore.git"  # r953
+  "https://github.com/Azure/azure-monitor-baseline-alerts.git"  # r954_part2
+  "https://github.com/cortexproject/cortex.git"  # r953
+  "https://github.com/python/cpython.git"  # r954_part2
+  "https://github.com/emissary-ingress/emissary.git"  # r953
+  "https://github.com/etcd-io/etcd.git"  # r953
+  "https://github.com/rancher/fleet.git"  # r953
+  "https://github.com/hummingbird-project/hummingbird.git"  # r953
+  "https://github.com/codenotary/immudb.git"  # r953
+  "https://github.com/Netflix/mantis.git"  # r953
+  "https://github.com/netbox-community/netbox.git"  # r955_part3
+  "https://github.com/newrelic/newrelic-java-agent.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-cpp.git"  # r955_part3
+  "https://github.com/kubeflow/pipelines.git"  # r953
+  "https://github.com/prestodb/presto.git"  # r955_part3
+  "https://github.com/spring-projects/spring-boot.git"  # r953
+  "https://github.com/tailscale/tailscale.git"  # r953
   "https://github.com/microsoft/vscode.git"  # r954_part2
   "https://github.com/wandb/wandb.git"  # r955_part3
-  "https://github.com/weaviate/weaviate.git"  # r953
-  "https://github.com/wildfly/wildfly.git"  # r955_part3
-  "https://github.com/prometheus-community/windows_exporter.git"  # r954_part2
-  "https://github.com/grafana/xk6-browser.git"  # r955_part3
-  "https://github.com/xtdb/xtdb.git"  # r954_part2
-  "https://github.com/ydb-platform/ydb.git"  # r955_part3
-  "https://github.com/yugabyte/yugabyte-db.git"  # r953
+  # ── S24 (20) — proj 0h49m scan — ANCHOR: bagisto ──
+  "https://github.com/bagisto/bagisto.git"  # r954_part2
+  "https://github.com/apache/cassandra.git"  # r953
+  "https://github.com/cloudflare/cloudflared.git"  # r953
+  "https://github.com/newrelic/go-agent.git"  # r953
+  "https://github.com/go-micro/go-micro.git"  # r953
+  "https://github.com/jaegertracing/jaeger-ui.git"  # r954_part2
+  "https://github.com/liqotech/liqo.git"  # r953
+  "https://github.com/kube-logging/logging-operator.git"  # r953
+  "https://github.com/mlflow/mlflow.git"  # r955_part3
+  "https://github.com/numpy/numpy.git"  # r955_part3
+  "https://github.com/cloudflare/pint.git"  # r954_part2
+  "https://github.com/prometheus/pushgateway.git"  # r954_part2
+  "https://github.com/robusta-dev/robusta.git"  # r953
+  "https://github.com/SonarSource/sonarqube.git"  # r953
+  "https://github.com/influxdata/telegraf.git"  # r955_part3
+  "https://github.com/thingsboard/thingsboard.git"  # r955_part3
+  "https://github.com/trinodb/trino.git"  # r955_part3
+  "https://github.com/uptrace/uptrace.git"  # r953
+  "https://github.com/vitest-dev/vitest.git"  # r955_part3
   "https://github.com/camunda/zeebe.git"  # r955_part3
-  "https://github.com/openzipkin/zipkin.git"  # r954_part2
+  # ── S25 (20) — proj 0h49m scan — ANCHOR: aws-load-balancer-controller ──
+  "https://github.com/kubernetes-sigs/aws-load-balancer-controller.git"  # r953
+  "https://github.com/camunda/camunda-bpm-platform.git"  # r955_part3
+  "https://github.com/openshift/cluster-monitoring-operator.git"  # r954_part2
+  "https://github.com/wundergraph/cosmo.git"  # r953
+  "https://github.com/apache/dubbo-go.git"  # r953
+  "https://github.com/FerretDB/FerretDB.git"  # r953
+  "https://github.com/apache/geode.git"  # r953
+  "https://github.com/hatchet-dev/hatchet.git"  # r953
+  "https://github.com/kubernetes/kubernetes.git"  # r953
+  "https://github.com/mem0ai/mem0.git"  # r955_part3
+  "https://github.com/moby/moby.git"  # r955_part3
+  "https://github.com/openfga/openfga.git"  # r955_part3
+  "https://github.com/openobserve/openobserve.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-dotnet.git"  # r953
+  "https://github.com/apache/ozone.git"  # r953
+  "https://github.com/sanic-org/sanic.git"  # r953
+  "https://github.com/sofastack/sofa-rpc.git"  # r953
+  "https://github.com/sqlfluff/sqlfluff.git"  # r954_part2
+  "https://github.com/AUTOMATIC1111/stable-diffusion-webui.git"  # r954_part2
+  "https://github.com/hashicorp/vault.git"  # r953
+  # ── S26 (20) — proj 0h49m scan — ANCHOR: ApplicationInsights-dotnet ──
+  "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
+  "https://github.com/home-assistant/core.git"  # r955_part3
+  "https://github.com/DataDog/datadog-agent.git"  # r953
+  "https://github.com/dropwizard/dropwizard.git"  # r953
+  "https://github.com/Effect-TS/effect.git"  # r954_part2
+  "https://github.com/google/go-cloud.git"  # r955_part3
+  "https://github.com/elastic/go-elasticsearch.git"  # r955_part3
+  "https://github.com/ethereum/go-ethereum.git"  # r955_part3
+  "https://github.com/kyverno/kyverno.git"  # r953
+  "https://github.com/milvus-io/milvus.git"  # r953
+  "https://github.com/apache/nifi.git"  # r953
+  "https://github.com/ory/oathkeeper.git"  # r953
+  "https://github.com/rclone/rclone.git"  # r953
+  "https://github.com/facebook/react-native.git"  # r954_part2
+  "https://github.com/supabase/realtime.git"  # r953
+  "https://github.com/hashicorp/serf.git"  # r953
+  "https://github.com/spring-projects/spring-amqp.git"  # r955_part3
+  "https://github.com/prometheus/statsd_exporter.git"  # r953
+  "https://github.com/weaviate/weaviate.git"  # r953
   "https://github.com/zulip/zulip.git"  # r955_part3
-  "https://github.com/Netflix/zuul.git"  # r953
+  # ── S27 (20) — proj 0h49m scan — ANCHOR: artillery ──
+  "https://github.com/artilleryio/artillery.git"  # r953
+  "https://github.com/kubernetes/autoscaler.git"  # r953
+  "https://github.com/Azure/azure-webjobs-sdk.git"  # r954_part2
+  "https://github.com/prometheus/blackbox_exporter.git"  # r954_part2
+  "https://github.com/bytebase/bytebase.git"  # r955_part3
+  "https://github.com/kubernetes-sigs/cluster-api.git"  # r953
+  "https://github.com/cockroachdb/cockroach.git"  # r953
+  "https://github.com/coder/coder.git"  # r953
+  "https://github.com/crossplane/crossplane.git"  # r953
+  "https://github.com/DataDog/dd-trace-js.git"  # r954_part2
+  "https://github.com/jaegertracing/jaeger.git"  # r954_part2
+  "https://github.com/magento/magento2.git"  # r955_part3
+  "https://github.com/dotnet/orleans.git"  # r953
+  "https://github.com/microsoft/promptflow.git"  # r953
+  "https://github.com/apache/skywalking.git"  # r954_part2
+  "https://github.com/authzed/spicedb.git"  # r954_part2
+  "https://github.com/grafana/synthetic-monitoring-agent.git"  # r953
+  "https://github.com/softwaremill/tapir.git"  # r955_part3
+  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"  # r953
+  "https://github.com/grafana/xk6-browser.git"  # r955_part3
+  # ── S28 (20) — proj 0h49m scan — ANCHOR: armeria ──
+  "https://github.com/line/armeria.git"  # r953
+  "https://github.com/Budibase/budibase.git"  # r954_part2
+  "https://github.com/flutter/flutter.git"  # r954_part2
+  "https://github.com/fatedier/frp.git"  # r955_part3
+  "https://github.com/envoyproxy/gateway.git"  # r953
+  "https://github.com/github/gh-ost.git"  # r955_part3
+  "https://github.com/zeromicro/go-zero.git"  # r955_part3
+  "https://github.com/oracle/helidon.git"  # r953
+  "https://github.com/hyperf/hyperf.git"  # r953
+  "https://github.com/google/jax.git"  # r954_part2
+  "https://github.com/ipfs/kubo.git"  # r955_part3
+  "https://github.com/mattermost/mattermost.git"  # r953
+  "https://github.com/n8n-io/n8n.git"  # r953
+  "https://github.com/Odoo/odoo.git"  # r954_part2
+  "https://github.com/kubecost/opencost.git"  # r953
+  "https://github.com/App-vNext/Polly.git"  # r953
+  "https://github.com/prometheus-community/postgres_exporter.git"  # r953
+  "https://github.com/timescale/promscale.git"  # r953
+  "https://github.com/RocketChat/Rocket.Chat.git"  # r953
+  "https://github.com/apple/swift-distributed-actors.git"  # r954_part2
 )
 
 # Only one confirmed basename collision across this repo set.
@@ -648,10 +653,10 @@ REPOS=(
 COLLISION_NAMES="flux queues operator agent charts connect"
 
 TOTAL_REPOS=${#REPOS[@]}
-# Shard sizing: 14×19 + 14×18 = 518. Even alphabetical distribution; LPT
-# repack deferred to round953+1 once per-repo wall-time data exists.
-SHARD_SIZES=(19 19 19 19 19 19 19 19 19 19 19 19 19 19 18 18 18 18 18 18 18 18 18 18 18 18 18 18)
-SHARD_STARTS=(0 19 38 57 76 95 114 133 152 171 190 209 228 247 266 284 302 320 338 356 374 392 410 428 446 464 482 500)
+# Shard sizing: LPT repack by round956 per-repo scan wall time (variable
+# 1..21 repos/shard). Counts must sum to 518; SHARD_STARTS is cumulative.
+SHARD_SIZES=(1 1 17 17 19 21 21 21 21 21 21 21 21 21 21 21 21 16 18 18 19 20 20 20 20 20 20 20)
+SHARD_STARTS=(0 1 2 19 36 55 76 97 118 139 160 181 202 223 244 265 286 307 323 341 359 378 398 418 438 458 478 498)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -659,7 +664,7 @@ GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 echo "================================================================"
 echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (14×19 + 14×18)"
+echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by round956 wall time)"
 echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
