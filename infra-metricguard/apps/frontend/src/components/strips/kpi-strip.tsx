@@ -1,3 +1,5 @@
+import { CountUpValue } from "./count-up-value.client";
+
 export interface KpiStripProps {
   totalScans: number;
   openFindings: number;
@@ -24,7 +26,7 @@ function Cell({ title, value, delta }: { title: string; value: number; delta: st
         className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/45 to-transparent"
       />
       <span className="text-[10px] uppercase tracking-wider text-muted-foreground">{title}</span>
-      <span data-mg-kpi-value className="text-2xl font-bold text-foreground tabular-nums">{value.toLocaleString()}</span>
+      <span data-mg-kpi-value className="text-2xl font-bold text-foreground tabular-nums"><CountUpValue value={value} /></span>
       <span className="min-h-[14px] font-mono text-[11px] text-muted-foreground">{delta}</span>
     </div>
   );
