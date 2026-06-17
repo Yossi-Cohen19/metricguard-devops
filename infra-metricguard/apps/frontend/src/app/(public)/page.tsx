@@ -256,8 +256,12 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
+      {/* M6 — see-it-run ambient slot. `relative overflow-hidden` makes this
+          section the positioning context for the absolute-inset-0 ambient
+          (added in the component wire-up commit); the inner content gets
+          `relative z-10` so the SeeItRun terminal foreground stays above it. */}
+      <section className="relative overflow-hidden border-b border-border">
+        <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
           <SeeItRunSection>
             <div className="grid gap-8 lg:grid-cols-[minmax(0,0.72fr)_minmax(320px,0.28fr)] lg:items-start">
               <div>
