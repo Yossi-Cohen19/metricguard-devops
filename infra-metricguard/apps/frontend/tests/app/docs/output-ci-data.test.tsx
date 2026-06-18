@@ -3,8 +3,8 @@ import { OUTPUT_FORMATS } from "@/app/(public)/docs/_data/output-formats";
 import { CI_RECIPES } from "@/app/(public)/docs/_data/ci-recipes";
 
 describe("OUTPUT_FORMATS", () => {
-  it("contains exactly: table, json, sarif, junit (Spec 3 §7.4)", () => {
-    expect(OUTPUT_FORMATS.map(o => o.id)).toEqual(["table", "json", "sarif", "junit"]);
+  it("contains exactly: json, sarif, junit (--format table removed 2026-06-14)", () => {
+    expect(OUTPUT_FORMATS.map(o => o.id)).toEqual(["json", "sarif", "junit"]);
   });
   it.each(OUTPUT_FORMATS)("format $id has command + description", (f) => {
     expect(f.command).toMatch(/^metricguard scan/);

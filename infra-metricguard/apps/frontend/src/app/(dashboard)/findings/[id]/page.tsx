@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CodeDiff } from "./code-diff-dynamic.client";
 import { ConfidenceGauge } from "@/components/dashboard/confidence-gauge";
 import { DFATerminal } from "@/components/dashboard/dfa-terminal";
+import { FindingTaintTrace } from "@/components/findings/finding-taint-trace.client";
 import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
@@ -413,6 +414,9 @@ async function renderFindingDetailPage({
           </ol>
         </div>
       )}
+
+      {/* D4: animated source → 5-layer → sink taint trace (real reading). */}
+      <FindingTaintTrace finding={finding} />
 
       {/* Evidence accordion — SSA trace + DFA reasoning */}
       {finding.evidence && (finding.evidence.ssa_trace?.length || finding.evidence.dfa_reasoning?.length || finding.evidence.archetype_rationale) && (

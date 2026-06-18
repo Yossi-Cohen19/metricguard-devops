@@ -1,5 +1,5 @@
 export type OutputFormat = {
-  id: "table" | "json" | "sarif" | "junit";
+  id: "json" | "sarif" | "junit";
   label: string;
   description: string;
   command: string;
@@ -10,17 +10,10 @@ export type OutputFormat = {
 
 export const OUTPUT_FORMATS: OutputFormat[] = [
   {
-    id: "table",
-    label: "Table",
-    description:
-      "Human-readable, color-coded output written to stdout. Honors NO_COLOR for non-TTY environments.",
-    command: "metricguard scan .",
-  },
-  {
     id: "json",
-    label: "JSON",
+    label: "JSON (default)",
     description:
-      "Machine-readable structured findings. Used by the SaaS dashboard and any custom pipeline.",
+      "Default format — machine-readable structured findings used by the SaaS dashboard and custom pipelines. A human-readable Scan Complete summary (risk grade, blast radius, signal-quality bars) also prints to the console on every scan.",
     command: "metricguard scan . --format json --output report.json",
     filename: "report.json",
     highlights: [

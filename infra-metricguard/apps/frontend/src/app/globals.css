@@ -290,6 +290,24 @@
 .mg-pulse-neutral { animation: none; }
 @media (prefers-reduced-motion: reduce) { .mg-pulse-danger, .mg-pulse-success { animation: none; } }
 
+/* D3 — live-scan status pill dot. Soft infinite pulse; static under reduced-motion. */
+@keyframes mg-scan-pulse-kf {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.82); }
+}
+.mg-scan-pulse { animation: mg-scan-pulse-kf 2s var(--mg-ease-in-out-quart) infinite; }
+@media (prefers-reduced-motion: reduce) { .mg-scan-pulse { animation: none; } }
+
+/* D2 — cost-hotspot treemap cell reveal. Rank-staggered scale+fade in; per-cell delay
+   is set inline via style={{ animationDelay }}. `both` applies the 0% frame during the
+   delay so staggered cells stay hidden until their turn. Reduced-motion → fully visible. */
+@keyframes mg-cell-reveal-kf {
+  0% { opacity: 0; transform: scale(0.96); }
+  100% { opacity: 1; transform: scale(1); }
+}
+.mg-cell-reveal { animation: mg-cell-reveal-kf var(--mg-duration-slow) var(--mg-ease-out-quart) both; transform-origin: center; }
+@media (prefers-reduced-motion: reduce) { .mg-cell-reveal { animation: none; opacity: 1; transform: none; } }
+
 @keyframes mg-podium-sweep-kf {
   from { width: 0; }
   to { width: 100%; }

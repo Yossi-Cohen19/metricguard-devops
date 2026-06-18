@@ -24,6 +24,7 @@ import { SeeItRunAmbient } from "@/components/landing/see-it-run/see-it-run-ambi
 import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroAmbient } from "@/components/landing/hero-ambient.client";
+import { SourceToSinkSection } from "@/components/landing/source-to-sink/source-to-sink-section";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
 import { SpotlightCard } from "@/components/landing/spotlight-card.client";
@@ -214,6 +215,8 @@ export default function LandingPage() {
         </ScrollReveal>
         </div>
       </section>
+
+      <SourceToSinkSection />
 
       <PlatformCoverageBand />
 

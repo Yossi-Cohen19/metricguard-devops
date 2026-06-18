@@ -12,6 +12,7 @@ import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
+import { ScanStatusPill } from "@/components/strips/scan-status-pill.client";
 import { HeroSkeleton } from "@/components/hero/hero-skeleton";
 import { CanvaFooterCta } from "@/components/canva/canva-footer-cta";
 import { PageH1 } from "@/components/dashboard/page-h1";
@@ -69,7 +70,11 @@ export default async function OverviewPage() {
     <div className="flex items-center justify-between">
       <div>
         {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
-        <PageH1 icon="overview">FinOps Overview</PageH1>
+        <div className="flex items-center gap-3">
+          <PageH1 icon="overview">FinOps Overview</PageH1>
+          {/* D3 — live-scan status pill (pulsing dot reuses .mg-scan-pulse). */}
+          <ScanStatusPill />
+        </div>
         <p className="text-sm text-muted-foreground">
           Financial debt, risk posture, and cardinality intelligence.
         </p>
