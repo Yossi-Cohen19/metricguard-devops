@@ -1,18 +1,28 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (262 repos in repos_with_active_findings/ as of 2026-05-07)
-# Sources: repos_with_active_findings/ (all A-Z subdirs)
+# MetricGuard — r953 + r954_part2 + r955_part3 combined corpus scan (518 repos)
+# Sources:
+#   repos_with_active_findings_r953/      (262 repos)
+#   repos_with_active_findings_r954_part2/ (119 repos)
+#   repos_with_active_findings_r955_part3/ (137 repos)
+# Total: 518 unique repos (dedup by repo name; identical-name repos kept once).
+#
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
-# Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3
-# 28 shards × 64 vCPU = 1,792 vCPU total
-# Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines)
-# Shard sizes: 11×10 + 17×9 (= 263 repos across 28 shards, evenly distributed
-# by repo count after R908 zero-TP prune; LPT-by-wall-time deferred to next
-# round once R908 actual elapsed times are measured for the new corpus)
-# Est. wall time: ~2-4hr (mix of small exporters + huge monorepos)
-# Disk: 400GB gp3 (large repos + clone + scan artifacts)
-# Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
+# Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3.
+# 28 shards × 64 vCPU = 1,792 vCPU total.
+# Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
+# Sharding: LPT (longest-processing-time-first) by measured per-repo scan
+#   wall time from round956 (commit f15c20106). Variable shard sizes (1..21
+#   repos) — the two giant monorepos that can't be split (azure-sdk-for-net
+#   ~93m, kibana ~59m) each get a near-dedicated shard; everything else is
+#   greedily packed onto the lightest shard. Projected scan-loop wall: max
+#   ~1h33m (azure floor), all other shards ~49m — spread 1.89x (was 4.9x
+#   under the old 14×19+14×18 alphabetical split). Repos kept alphabetical
+#   WITHIN each shard for readability; shard membership is what changed.
+# Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
+# Disk: 400GB gp3 (large repos + clone + scan artifacts).
+# Usage: bash scripts/ec2/open_ec2_r953_r954_r955_combined_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
@@ -20,43 +30,45 @@ INSTANCE_TYPE="c7g.16xlarge"   # 64 vCPU, 128GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=28  # 28 shards × 64 vCPU = 1,792 vCPU
-WORKERS=62                     # 64 cores, 62 parallel scan workers
+NUM_SHARDS=28
+WORKERS=62
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
-# R934 Sprint 6 v8 — round name is MANDATORY. The previous silent default
-# `round72` caused repeated orphaned-instance incidents: a bare launch
-# (no $1, no MG_SCAN_ROUND) named every shard `metricguard-round72-active-S*`,
-# and when a shard hung past `shutdown -h now` it bled spot money for days
-# under that placeholder name. Fail fast instead of defaulting.
+# Round name is MANDATORY. The previous silent default `round72` caused
+# repeated orphaned-instance incidents: a bare launch named every shard
+# `metricguard-round72-active-S*`, and when a shard hung past
+# `shutdown -h now` it bled spot money for days under that placeholder name.
+# Fail fast instead of defaulting.
 ROUND="${1:-${MG_SCAN_ROUND:-}}"
 if [ -z "${ROUND}" ]; then
   echo "ERROR: round name is required (no silent 'round72' default)." >&2
   echo "  Pass as positional arg OR set MG_SCAN_ROUND, e.g.:" >&2
-  echo "    bash $0 round947-r934-sprint6-v8-baseline-\$(date +%Y%m%d-%H%M)" >&2
-  echo "    MG_SCAN_ROUND=round947-... bash $0 round947-..." >&2
+  echo "    bash $0 round953-combined-r953-r954-r955-\$(date +%Y%m%d-%H%M)" >&2
+  echo "    MG_SCAN_ROUND=round953-... bash $0 round953-..." >&2
   exit 2
 fi
-BRANCH="${MG_SCAN_BRANCH:-main}"   # override with MG_SCAN_BRANCH=<branch-name> for non-main scans (e.g., r914-fix verification)
-SCAN_TIMEOUT=14400             # R910 Fix 15: 4 hours/repo. Pre-R910 we hit 7200 on 5 short shards (S2/S3/S6/S7/S16) covering ~26 repos — aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow, vllm and others.
-DISK_SIZE=400                  # 400GB — large repos + clone depth
-# R934 Sprint 6 v8 — boot-time hard-deadline watchdog. The ONLY auto-
-# terminate path is the UserData reaching `shutdown -h now` at the end;
-# a hung scan never gets there and the spot instance runs forever. This
-# is a kernel-level `shutdown -h +N` armed at BOOT (before the scan), so
-# the instance self-terminates no matter what wedges. 8h >> the ~2-4h
-# expected shard wall (62-way parallel, 4h/repo cap) but << the 29-40h
-# orphan range observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
-INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-480}"   # 480 min = 8h hard cap
+BRANCH="${MG_SCAN_BRANCH:-main}"
+# Per-repo scan timeout (4h). Pre-R910 we hit 7200 on shards covering huge
+# monorepos (aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow,
+# vllm, …); the combined corpus pulls in even more (apache/spark, dotnet/
+# runtime, kubernetes/kubernetes, polkadot-sdk, etc.) so the 4h cap stays.
+SCAN_TIMEOUT=14400
+DISK_SIZE=400
+# Boot-time hard-deadline watchdog. The ONLY auto-terminate path is the
+# UserData reaching `shutdown -h now` at the end; a hung scan never gets
+# there and the spot instance runs forever. Kernel-level `shutdown -h +N`
+# armed at BOOT (before the scan), so the instance self-terminates no
+# matter what wedges. 10h >> the ~3-6h expected shard wall (62-way
+# parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
+# observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
+INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
-# scan with the Phase 5-8 v8 demotion paths gated OFF (the scanner still
-# emits the v8 per-slot label_name + peer_labels shape, but classification
-# stays at v7-final). This produces the "v8-emission shape, v7
-# classification" baseline that scripts/audit/v8_yield_arithmetic.py diffs
-# the post-v8 final scan against. Unset (default) => byte-identical
-# production behaviour (the env prefix below is empty and the scan line is
-# unchanged). NEVER set =0 for a scoring run — only for the baseline round.
+# scan with the Phase 5-8 v8 demotion paths gated OFF (scanner still emits
+# the v8 per-slot label_name + peer_labels shape, classification stays at
+# v7-final). Unset (default) => byte-identical production behaviour (env
+# prefix below is empty and scan line is unchanged). NEVER set =0 for a
+# scoring run — only for the baseline round.
 V8_DEMOTION_LOGIC="${MG_V8_DEMOTION_LOGIC:-}"
 if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   V8_ENV_PREFIX="MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC} "
@@ -64,14 +76,17 @@ else
   V8_ENV_PREFIX=""
 fi
 
-# R934 Sprint 6 v8 Risk-1 mitigation (Codex 2026-06-08 plan PASS-WITH-RISK):
-# the cluster-demote sidecar is gated by ``MG_R934_SIDECAR_AUDIT_MODE``.
-# Internal MetricGuard EC2 audit runs SET this to ``1`` so the sidecar
-# loads + the cluster gate fires.  Customer scans / launches without this
-# var pinned default to OFF (sidecar returns empty frozenset).  This
-# protects future customer repos from accidental file_path_shape overmatch
-# on audited cluster_keys.  See Reports/audits/wave900_active_findings/
-# r934/sprint6_v8/_hybrid_architecture_plan.md §6.5 Risk-1.
+# R934 Sprint 6 v8 + r953 bulk-cluster sidecar — the gate is gated by
+# ``MG_R934_SIDECAR_AUDIT_MODE``. Internal MetricGuard EC2 audit runs SET
+# this to ``1`` so the sidecar loads + the cluster gate fires. Customer
+# scans / launches without this var pinned default to OFF (sidecar
+# returns empty frozenset). This protects future customer repos from
+# accidental file_path_shape overmatch on audited cluster_keys. See:
+#   Reports/audits/wave900_active_findings/r934/sprint6_v8/
+#     _hybrid_architecture_plan.md §6.5 Risk-1
+#   Reports/agent_sync/current.md — Codex Gate A v5 verdict 2026-06-14:
+#     "keep MG_R934_SIDECAR_AUDIT_MODE default-off and use this only for
+#      canary/audit scoring."
 R934_SIDECAR_AUDIT_MODE="${MG_R934_SIDECAR_AUDIT_MODE:-}"
 if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
   R934_ENV_PREFIX="MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE} "
@@ -80,327 +95,585 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 262 repos — all repos with confirmed active findings (post-R908: 47 zero-TP repos removed 2026-05-07)
-# LPT-balanced by measured wall-time (round922; r921/r920 fallback for ML repos).
-# Repacked 2026-05-23: projected makespan ~21.7m/shard (was 49.8m). See _shard_balance note.
+# 518 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# Dedup by repo name (case-sensitive). Alphabetical-by-name sequential
+# sharding. Trailing comment tags origin campaign for provenance.
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── S1 (8) — ANCHOR: gitlabhq (~1303s / 21.7m) ──
-  "https://github.com/gitlabhq/gitlabhq.git"
-  "https://github.com/aptos-labs/aptos-core.git"
-  "https://github.com/external-secrets/external-secrets.git"
-  "https://github.com/kubernetes-sigs/aws-load-balancer-controller.git"
-  "https://github.com/micrometer-metrics/micrometer.git"
-  "https://github.com/prometheus/alertmanager.git"
-  "https://github.com/tsenart/vegeta.git"
-  "https://github.com/sanic-org/sanic.git"
-  # ── S2 (10) — ANCHOR: datadog-agent (~1303s / 21.7m) ──
-  "https://github.com/DataDog/datadog-agent.git"
-  "https://github.com/unkeyed/unkey.git"
-  "https://github.com/grafana/mimir.git"
-  "https://github.com/Stirling-Tools/Stirling-PDF.git"
-  "https://github.com/grafana/tempo.git"
-  "https://github.com/crowdsecurity/crowdsec.git"
-  "https://github.com/tikv/tikv.git"
-  "https://github.com/rancher/fleet.git"
-  "https://github.com/aws-observability/observability-best-practices.git"
-  "https://github.com/supabase/supavisor.git"
-  # ── S3 (10) — ANCHOR: hive (~1303s / 21.7m) ──
-  "https://github.com/apache/hive.git"
-  "https://github.com/apache/beam.git"
-  "https://github.com/highlight/highlight.git"
-  "https://github.com/open-feature/flagd.git"
-  "https://github.com/ray-project/ray.git"
-  "https://github.com/etcd-io/etcd.git"
-  "https://github.com/kedacore/keda.git"
-  "https://github.com/syncthing/syncthing.git"
-  "https://github.com/grafana/synthetic-monitoring-agent.git"
-  "https://github.com/micronaut-projects/micronaut-micrometer.git"
-  # ── S4 (9) — ANCHOR: quarkus (~1302s / 21.7m) ──
-  "https://github.com/quarkusio/quarkus.git"
-  "https://github.com/hatchet-dev/hatchet.git"
-  "https://github.com/hashicorp/consul.git"
-  "https://github.com/apache/samza.git"
-  "https://github.com/elastic/cloud-on-k8s.git"
-  "https://github.com/cilium/tetragon.git"
-  "https://github.com/ansible/awx.git"
-  "https://github.com/emissary-ingress/emissary.git"
-  "https://github.com/danielqsj/kafka_exporter.git"
-  # ── S5 (9) — ANCHOR: posthog (~1302s / 21.7m) ──
-  "https://github.com/PostHog/posthog.git"
-  "https://github.com/apache/kafka.git"
-  "https://github.com/netdata/netdata.git"
-  "https://github.com/ory/oathkeeper.git"
-  "https://github.com/vllm-project/vllm.git"
-  "https://github.com/open-telemetry/opentelemetry-operator.git"
-  "https://github.com/centrifugal/centrifugo.git"
-  "https://github.com/DataDog/integrations-core.git"
-  "https://github.com/hummingbird-project/hummingbird.git"
-  # ── S6 (10) — ANCHOR: yugabyte-db (~1302s / 21.7m) ──
-  "https://github.com/yugabyte/yugabyte-db.git"
-  "https://github.com/SonarSource/sonarqube.git"
-  "https://github.com/apache/cassandra.git"
-  "https://github.com/m3db/m3.git"
-  "https://github.com/MaterializeInc/materialize.git"
-  "https://github.com/hyperledger/fabric.git"
-  "https://github.com/FerretDB/FerretDB.git"
-  "https://github.com/dropwizard/dropwizard.git"
-  "https://github.com/OpenFeign/feign.git"
-  "https://github.com/microsoft/promptflow.git"
-  # ── S7 (10) — ANCHOR: backstage (~1302s / 21.7m) ──
-  "https://github.com/backstage/backstage.git"
-  "https://github.com/kubernetes/autoscaler.git"
-  "https://github.com/apache/ozone.git"
-  "https://github.com/projectcalico/calico.git"
-  "https://github.com/distribution/distribution.git"
-  "https://github.com/kubernetes/apiserver.git"
-  "https://github.com/Azure/prometheus-collector.git"
-  "https://github.com/planetscale/vitess-operator.git"
-  "https://github.com/great-expectations/great_expectations.git"
-  "https://github.com/prometheus-community/elasticsearch_exporter.git"
-  # ── S8 (10) — ANCHOR: tensorflow (~1302s / 21.7m) ──
-  "https://github.com/tensorflow/tensorflow.git"
-  "https://github.com/Unleash/unleash.git"
-  "https://github.com/apache/hudi.git"
-  "https://github.com/cosmos/cosmos-sdk.git"
-  "https://github.com/hazelcast/hazelcast-jet.git"
-  "https://github.com/minio/minio.git"
-  "https://github.com/cert-manager/cert-manager.git"
-  "https://github.com/sofastack/sofa-rpc.git"
-  "https://github.com/prometheus/node_exporter.git"
-  "https://github.com/hashicorp/serf.git"
-  # ── S9 (10) — ANCHOR: ToolJet (~1302s / 21.7m) ──
-  "https://github.com/ToolJet/ToolJet.git"
-  "https://github.com/dotnet/maui.git"
-  "https://github.com/NuGet/NuGetGallery.git"
-  "https://github.com/percona/pmm.git"
-  "https://github.com/determined-ai/determined.git"
-  "https://github.com/influxdata/flux.git"
-  "https://github.com/codenotary/immudb.git"
-  "https://github.com/artilleryio/artillery.git"
-  "https://github.com/grafana/beyla.git"
-  "https://github.com/aws-observability/aws-otel-collector.git"
-  # ── S10 (10) — ANCHOR: n8n (~1301s / 21.7m) ──
-  "https://github.com/n8n-io/n8n.git"
-  "https://github.com/DataDog/dd-trace-java.git"
-  "https://github.com/oracle/helidon.git"
-  "https://github.com/apache/pulsar.git"
-  "https://github.com/envoyproxy/gateway.git"
-  "https://github.com/tikv/pd.git"
-  "https://github.com/kubecost/opencost.git"
-  "https://github.com/kube-logging/logging-operator.git"
-  "https://github.com/timescale/promscale.git"
-  "https://github.com/prometheus/mysqld_exporter.git"
-  # ── S11 (10) — ANCHOR: cockroach (~1301s / 21.7m) ──
-  "https://github.com/cockroachdb/cockroach.git"
-  "https://github.com/hashicorp/vault.git"
-  "https://github.com/hashicorp/nomad.git"
-  "https://github.com/openrewrite/rewrite.git"
-  "https://github.com/redpanda-data/connect.git"
-  "https://github.com/jenkinsci/prometheus-plugin.git"
-  "https://github.com/Netflix/genie.git"
-  "https://github.com/argoproj/argo-rollouts.git"
-  "https://github.com/supabase/realtime.git"
-  "https://github.com/oliver006/redis_exporter.git"
-  # ── S12 (9) — ANCHOR: kubernetes (~1300s / 21.7m) ──
-  "https://github.com/kubernetes/kubernetes.git"
-  "https://github.com/apache/shardingsphere.git"
-  "https://github.com/microsoft/semantic-kernel.git"
-  "https://github.com/electric-sql/electric.git"
-  "https://github.com/chaos-mesh/chaos-mesh.git"
-  "https://github.com/cloudnative-pg/cloudnative-pg.git"
-  "https://github.com/dragonflyoss/Dragonfly2.git"
-  "https://github.com/Permify/permify.git"
-  "https://github.com/getsentry/snuba.git"
-  # ── S13 (9) — ANCHOR: grafana (~1299s / 21.6m) ──
-  "https://github.com/grafana/grafana.git"
-  "https://github.com/pingcap/tidb.git"
-  "https://github.com/grafana/alloy.git"
-  "https://github.com/goharbor/harbor.git"
-  "https://github.com/Quartznet/quartznet.git"
-  "https://github.com/linkerd/linkerd2.git"
-  "https://github.com/influxdata/community-templates.git"
-  "https://github.com/cloudflare/cloudflared.git"
-  "https://github.com/devstream-io/devstream.git"
-  # ── S14 (10) — ANCHOR: flink (~1299s / 21.6m) ──
-  "https://github.com/apache/flink.git"
-  "https://github.com/spring-projects/spring-boot.git"
-  "https://github.com/grafana/loki.git"
-  "https://github.com/wundergraph/cosmo.git"
-  "https://github.com/pomerium/pomerium.git"
-  "https://github.com/DataDog/datadog-operator.git"
-  "https://github.com/volcano-sh/volcano.git"
-  "https://github.com/kubernetes-sigs/external-dns.git"
-  "https://github.com/dropwizard/metrics.git"
-  "https://github.com/vapor/queues.git"
-  # ── S15 (10) — ANCHOR: Rocket.Chat (~1299s / 21.6m) ──
-  "https://github.com/RocketChat/Rocket.Chat.git"
-  "https://github.com/mattermost/mattermost.git"
-  "https://github.com/apache/pinot.git"
-  "https://github.com/tailscale/tailscale.git"
-  "https://github.com/argoproj/argo-cd.git"
-  "https://github.com/BerriAI/litellm.git"
-  "https://github.com/strimzi/strimzi-kafka-operator.git"
-  "https://github.com/uptrace/uptrace.git"
-  "https://github.com/Netflix/zuul.git"
-  "https://github.com/robusta-dev/robusta.git"
-  # ── S16 (10) — ANCHOR: infisical (~1299s / 21.6m) ──
-  "https://github.com/Infisical/infisical.git"
-  "https://github.com/mage-ai/mage-ai.git"
-  "https://github.com/dotnet/aspire.git"
-  "https://github.com/openobserve/openobserve.git"
-  "https://github.com/apache/rocketmq.git"
-  "https://github.com/apache/camel-k.git"
-  "https://github.com/kserve/kserve.git"
-  "https://github.com/open-telemetry/opentelemetry-dotnet.git"
-  "https://github.com/open-telemetry/opentelemetry-demo.git"
-  "https://github.com/prometheus-community/postgres_exporter.git"
-  # ── S17 (8) — ANCHOR: runtime (~1298s / 21.6m) ──
-  "https://github.com/dotnet/runtime.git"
-  "https://github.com/seata/seata.git"
-  "https://github.com/containerd/containerd.git"
-  "https://github.com/apache/dubbo-go.git"
-  "https://github.com/SeldonIO/seldon-core.git"
-  "https://github.com/atlassian/gostatsd.git"
-  "https://github.com/mysql-net/MySqlConnector.git"
-  "https://github.com/grafana/jsonnet-libs.git"
-  # ── S18 (8) — ANCHOR: elasticsearch (~1298s / 21.6m) ──
-  "https://github.com/elastic/elasticsearch.git"
-  "https://github.com/redwoodjs/redwood.git"
-  "https://github.com/spring-projects/spring-batch.git"
-  "https://github.com/kubernetes-sigs/cluster-api.git"
-  "https://github.com/zalando/skipper.git"
-  "https://github.com/caddyserver/caddy.git"
-  "https://github.com/envoyproxy/ratelimit.git"
-  "https://github.com/cilium/hubble.git"
-  # ── S19 (10) — ANCHOR: appsmith (~1298s / 21.6m) ──
-  "https://github.com/appsmithorg/appsmith.git"
-  "https://github.com/coder/coder.git"
-  "https://github.com/eclipse/ditto.git"
-  "https://github.com/concourse/concourse.git"
-  "https://github.com/grafana/agent.git"
-  "https://github.com/open-telemetry/opentelemetry-collector.git"
-  "https://github.com/AppMetrics/AppMetrics.git"
-  "https://github.com/marqo-ai/marqo.git"
-  "https://github.com/skypilot-org/skypilot.git"
-  "https://github.com/DataDog/datadogpy.git"
-  # ── S20 (10) — ANCHOR: nifi (~1298s / 21.6m) ──
-  "https://github.com/apache/nifi.git"
-  "https://github.com/openhab/openhab-core.git"
-  "https://github.com/risingwavelabs/risingwave.git"
-  "https://github.com/trufflesecurity/trufflehog.git"
-  "https://github.com/knative/eventing.git"
-  "https://github.com/prometheus/prometheus.git"
-  "https://github.com/temporalio/sdk-java.git"
-  "https://github.com/crossplane/crossplane.git"
-  "https://github.com/http4s/http4s.git"
-  "https://github.com/prometheus/statsd_exporter.git"
-  # ── S21 (9) — ANCHOR: hadoop (~1297s / 21.6m) ──
-  "https://github.com/apache/hadoop.git"
-  "https://github.com/MassTransit/MassTransit.git"
-  "https://github.com/apache/dubbo.git"
-  "https://github.com/Arize-ai/phoenix.git"
-  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"
-  "https://github.com/rclone/rclone.git"
-  "https://github.com/influxdata/kapacitor.git"
-  "https://github.com/readysettech/readyset.git"
-  "https://github.com/go-micro/go-micro.git"
-  # ── S22 (10) — ANCHOR: teleport (~1297s / 21.6m) ──
-  "https://github.com/gravitational/teleport.git"
-  "https://github.com/TryGhost/Ghost.git"
-  "https://github.com/signoz/signoz.git"
-  "https://github.com/dotnet/orleans.git"
-  "https://github.com/netbirdio/netbird.git"
-  "https://github.com/newrelic/go-agent.git"
-  "https://github.com/VictoriaMetrics/operator.git"
-  "https://github.com/App-vNext/Polly.git"
-  "https://github.com/kubernetes-sigs/prometheus-adapter.git"
-  "https://github.com/bitnami/charts.git"
-  # ── S23 (10) — ANCHOR: opentelemetry-collector-contrib (~1297s / 21.6m) ──
-  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"
-  "https://github.com/apache/geode.git"
-  "https://github.com/vitessio/vitess.git"
-  "https://github.com/kyverno/kyverno.git"
-  "https://github.com/istio/istio.git"
-  "https://github.com/thanos-io/thanos.git"
-  "https://github.com/paritytech/polkadot.git"
-  "https://github.com/grafana/faro-web-sdk.git"
-  "https://github.com/Shopify/sarama.git"
-  "https://github.com/elastic/apm-agent-python.git"
-  # ── S24 (8) — ANCHOR: camunda (~1296s / 21.6m) ──
-  "https://github.com/camunda/camunda.git"
-  "https://github.com/weaviate/weaviate.git"
-  "https://github.com/line/armeria.git"
-  "https://github.com/hyperf/hyperf.git"
-  "https://github.com/Azure/azure-functions-host.git"
-  "https://github.com/sensu/sensu-go.git"
-  "https://github.com/Cysharp/MagicOnion.git"
-  "https://github.com/hashicorp/nomad-autoscaler.git"
-  # ── S25 (9) — ANCHOR: nacos (~1296s / 21.6m) ──
-  "https://github.com/alibaba/nacos.git"
-  "https://github.com/infinispan/infinispan.git"
-  "https://github.com/EventStore/EventStore.git"
-  "https://github.com/pixie-io/pixie.git"
-  "https://github.com/kubeflow/pipelines.git"
-  "https://github.com/cortexproject/cortex.git"
-  "https://github.com/prometheus-operator/prometheus-operator.git"
-  "https://github.com/grafana/grafana-operator.git"
-  "https://github.com/meilisearch/meilisearch.git"
-  # ── S26 (9) — ANCHOR: sentry (~1296s / 21.6m) ──
-  "https://github.com/getsentry/sentry.git"
-  "https://github.com/StarRocks/starrocks.git"
-  "https://github.com/rancher/rancher.git"
-  "https://github.com/apache/iceberg.git"
-  "https://github.com/traefik/traefik.git"
-  "https://github.com/apache/airflow.git"
-  "https://github.com/Netflix/mantis.git"
-  "https://github.com/kubernetes/ingress-nginx.git"
-  "https://github.com/open-telemetry/opentelemetry-go-contrib.git"
-  # ── S27 (9) — ANCHOR: aspnetcore (~1296s / 21.6m) ──
-  "https://github.com/dotnet/aspnetcore.git"
-  "https://github.com/keycloak/keycloak.git"
-  "https://github.com/paritytech/polkadot-sdk.git"
-  "https://github.com/JasperFx/marten.git"
-  "https://github.com/pyroscope-io/pyroscope.git"
-  "https://github.com/kata-containers/kata-containers.git"
-  "https://github.com/openyurtio/openyurt.git"
-  "https://github.com/zalando/nakadi.git"
-  "https://github.com/nerves-hub/nerves_hub_web.git"
-  # ── S28 (8) — ANCHOR: camel (~1295s / 21.6m) ──
-  "https://github.com/apache/camel.git"
-  "https://github.com/cilium/cilium.git"
-  "https://github.com/milvus-io/milvus.git"
-  "https://github.com/metallb/metallb.git"
-  "https://github.com/liqotech/liqo.git"
-  "https://github.com/vectordotdev/vector.git"
-  "https://github.com/getredash/redash.git"
-  "https://github.com/falcosecurity/falcosidekick.git"
+  # ── S1 (1) — proj 1h33m scan — ANCHOR: azure-sdk-for-net ──
+  "https://github.com/Azure/azure-sdk-for-net.git"  # r954_part2
+  # ── S2 (1) — proj 0h59m scan — ANCHOR: kibana ──
+  "https://github.com/elastic/kibana.git"  # r955_part3
+  # ── S3 (17) — proj 0h49m scan — ANCHOR: AppMetrics ──
+  "https://github.com/AppMetrics/AppMetrics.git"  # r953
+  "https://github.com/DataDog/browser-sdk.git"  # r954_part2
+  "https://github.com/certbot/certbot.git"  # r955_part3
+  "https://github.com/prometheus/client_golang.git"  # r955_part3
+  "https://github.com/grafana/k6.git"  # r955_part3
+  "https://github.com/influxdata/kapacitor.git"  # r953
+  "https://github.com/m3db/m3.git"  # r953
+  "https://github.com/moodle/moodle.git"  # r954_part2
+  "https://github.com/NServiceBus/NServiceBus.git"  # r954_part2
+  "https://github.com/Arize-ai/phoenix.git"  # r953
+  "https://github.com/PrefectHQ/prefect.git"  # r954_part2
+  "https://github.com/RasaHQ/rasa.git"  # r954_part2
+  "https://github.com/envoyproxy/ratelimit.git"  # r953
+  "https://github.com/getsentry/sentry-python.git"  # r954_part2
+  "https://github.com/sst/sst.git"  # r955_part3
+  "https://github.com/xtdb/xtdb.git"  # r954_part2
+  "https://github.com/openzipkin/zipkin.git"  # r954_part2
+  # ── S4 (17) — proj 0h49m scan — ANCHOR: agent ──
+  "https://github.com/grafana/agent.git"  # r953
+  "https://github.com/aws/aws-sdk-go-v2.git"  # r954_part2
+  "https://github.com/bitnami/charts.git"  # r953
+  "https://github.com/cyclops-ui/cyclops.git"  # r955_part3
+  "https://github.com/apache/dubbo.git"  # r953
+  "https://github.com/BerriAI/litellm.git"  # r953
+  "https://github.com/google/mtail.git"  # r954_part2
+  "https://github.com/hashicorp/nomad-autoscaler.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-python-contrib.git"  # r954_part2
+  "https://github.com/VictoriaMetrics/operator.git"  # r953
+  "https://github.com/prometheus/prometheus.git"  # r953
+  "https://github.com/crossplane/provider-aws.git"  # r954_part2
+  "https://github.com/apache/rocketmq-connect.git"  # r954_part2
+  "https://github.com/microsoft/semantic-kernel.git"  # r953
+  "https://github.com/soto-project/soto.git"  # r955_part3
+  "https://github.com/syncthing/syncthing.git"  # r953
+  "https://github.com/palantir/tritium.git"  # r955_part3
+  # ── S5 (19) — proj 0h49m scan — ANCHOR: amazon-cloudwatch-agent ──
+  "https://github.com/aws/amazon-cloudwatch-agent.git"  # r954_part2
+  "https://github.com/apache/apisix.git"  # r954_part2
+  "https://github.com/commanded/commanded.git"  # r955_part3
+  "https://github.com/denoland/deno.git"  # r954_part2
+  "https://github.com/dexidp/dex.git"  # r955_part3
+  "https://github.com/forem/forem.git"  # r954_part2
+  "https://github.com/grpc/grpc-go.git"  # r955_part3
+  "https://github.com/highlight/highlight.git"  # r953
+  "https://github.com/dropwizard/metrics.git"  # r953
+  "https://github.com/micrometer-metrics/micrometer.git"  # r953
+  "https://github.com/mongodb/mongo.git"  # r955_part3
+  "https://github.com/prometheus/node_exporter.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-go-contrib.git"  # r953
+  "https://github.com/psycopg/psycopg.git"  # r955_part3
+  "https://github.com/Radarr/Radarr.git"  # r954_part2
+  "https://github.com/seata/seata.git"  # r953
+  "https://github.com/apache/shardingsphere.git"  # r953
+  "https://github.com/skypilot-org/skypilot.git"  # r953
+  "https://github.com/vapor/vapor.git"  # r955_part3
+  # ── S6 (21) — proj 0h49m scan — ANCHOR: argo-events ──
+  "https://github.com/argoproj/argo-events.git"  # r954_part2
+  "https://github.com/dotnet/aspire.git"  # r953
+  "https://github.com/aws-observability/aws-otel-collector.git"  # r953
+  "https://github.com/backstage/backstage.git"  # r953
+  "https://github.com/camunda/camunda.git"  # r953
+  "https://github.com/crowdsecurity/crowdsec.git"  # r953
+  "https://github.com/dagster-io/dagster.git"  # r955_part3
+  "https://github.com/DataDog/datadog-operator.git"  # r953
+  "https://github.com/DataDog/dd-trace-java.git"  # r953
+  "https://github.com/kubernetes-sigs/external-dns.git"  # r953
+  "https://github.com/inngest/inngest.git"  # r954_part2
+  "https://github.com/DataDog/integrations-core.git"  # r953
+  "https://github.com/micronaut-projects/micronaut-micrometer.git"  # r953
+  "https://github.com/netbirdio/netbird.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-python.git"  # r955_part3
+  "https://github.com/paritytech/polkadot-sdk.git"  # r953
+  "https://github.com/apache/samza.git"  # r953
+  "https://github.com/getsentry/sentry-go.git"  # r955_part3
+  "https://github.com/Netflix/spectator.git"  # r954_part2
+  "https://github.com/ToolJet/ToolJet.git"  # r953
+  "https://github.com/typeorm/typeorm.git"  # r955_part3
+  # ── S7 (21) — proj 0h49m scan — ANCHOR: airflow ──
+  "https://github.com/apache/airflow.git"  # r953
+  "https://github.com/honeycombio/beeline-python.git"  # r954_part2
+  "https://github.com/caddyserver/caddy.git"  # r953
+  "https://github.com/apache/camel.git"  # r953
+  "https://github.com/dapr/dapr.git"  # r955_part3
+  "https://github.com/discourse/discourse.git"  # r954_part2
+  "https://github.com/dittofeed/dittofeed.git"  # r954_part2
+  "https://github.com/apache/druid.git"  # r954_part2
+  "https://github.com/Azure/durabletask.git"  # r954_part2
+  "https://github.com/open-policy-agent/gatekeeper.git"  # r955_part3
+  "https://github.com/apache/hudi.git"  # r953
+  "https://github.com/ory/hydra.git"  # r955_part3
+  "https://github.com/akuity/kargo.git"  # r954_part2
+  "https://github.com/kata-containers/kata-containers.git"  # r953
+  "https://github.com/go-kit/kit.git"  # r955_part3
+  "https://github.com/prometheus/mysqld_exporter.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-operator.git"  # r953
+  "https://github.com/vapor/queues.git"  # r953
+  "https://github.com/Sonarr/Sonarr.git"  # r954_part2
+  "https://github.com/spring-projects/spring-kafka.git"  # r955_part3
+  "https://github.com/trufflesecurity/trufflehog.git"  # r953
+  # ── S8 (21) — proj 0h49m scan — ANCHOR: activepieces ──
+  "https://github.com/activepieces/activepieces.git"  # r954_part2
+  "https://github.com/kubernetes/apiserver.git"  # r953
+  "https://github.com/elastic/apm-agent-python.git"  # r953
+  "https://github.com/hibiken/asynq.git"  # r955_part3
+  "https://github.com/Netflix/conductor.git"  # r954_part2
+  "https://github.com/coredns/coredns.git"  # r955_part3
+  "https://github.com/electric-sql/electric.git"  # r953
+  "https://github.com/knative/eventing.git"  # r953
+  "https://github.com/grpc-ecosystem/go-grpc-prometheus.git"  # r954_part2
+  "https://github.com/apache/iceberg.git"  # r953
+  "https://github.com/Kong/kong.git"  # r954_part2
+  "https://github.com/kubernetes/kube-state-metrics.git"  # r954_part2
+  "https://github.com/nmap/nmap.git"  # r955_part3
+  "https://github.com/openhab/openhab-core.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java-instrumentation.git"  # r955_part3
+  "https://github.com/pulumi/pulumi.git"  # r955_part3
+  "https://github.com/risingwavelabs/risingwave.git"  # r953
+  "https://github.com/dart-lang/sdk.git"  # r954_part2
+  "https://github.com/sensu/sensu-go.git"  # r953
+  "https://github.com/spiffe/spire.git"  # r955_part3
+  "https://github.com/spring-cloud/spring-cloud-gateway.git"  # r955_part3
+  # ── S9 (21) — proj 0h49m scan — ANCHOR: argo-cd ──
+  "https://github.com/argoproj/argo-cd.git"  # r953
+  "https://github.com/autometrics-dev/autometrics-rs.git"  # r954_part2
+  "https://github.com/Azure/azure-functions-host.git"  # r953
+  "https://github.com/centrifugal/centrifugo.git"  # r953
+  "https://github.com/distribution/distribution.git"  # r953
+  "https://github.com/emitter-io/emitter.git"  # r955_part3
+  "https://github.com/openfaas/faas.git"  # r955_part3
+  "https://github.com/open-feature/flagd.git"  # r953
+  "https://github.com/gitlabhq/gitlabhq.git"  # r953
+  "https://github.com/grafana/grafana-operator.git"  # r953
+  "https://github.com/DataDog/integrations-extras.git"  # r954_part2
+  "https://github.com/keycloak/keycloak.git"  # r953
+  "https://github.com/kubernetes/minikube.git"  # r955_part3
+  "https://github.com/mysql-net/MySqlConnector.git"  # r953
+  "https://github.com/nerves-hub/nerves_hub_web.git"  # r953
+  "https://github.com/nodejs/node.git"  # r955_part3
+  "https://github.com/apache/pinot.git"  # r953
+  "https://github.com/pytorch/pytorch.git"  # r955_part3
+  "https://github.com/getsentry/snuba.git"  # r953
+  "https://github.com/apache/solr.git"  # r954_part2
+  "https://github.com/planetscale/vitess-operator.git"  # r953
+  # ── S10 (21) — proj 0h49m scan — ANCHOR: alloy ──
+  "https://github.com/grafana/alloy.git"  # r953
+  "https://github.com/runatlantis/atlantis.git"  # r955_part3
+  "https://github.com/dashbitco/broadway.git"  # r955_part3
+  "https://github.com/ChartsOrg/Charts.git"  # r954_part2
+  "https://github.com/hazelcast/hazelcast-jet.git"  # r953
+  "https://github.com/Infisical/infisical.git"  # r953
+  "https://github.com/jina-ai/jina.git"  # r954_part2
+  "https://github.com/provectus/kafka-ui.git"  # r955_part3
+  "https://github.com/kserve/kserve.git"  # r953
+  "https://github.com/localstack/localstack.git"  # r955_part3
+  "https://github.com/Cysharp/MagicOnion.git"  # r953
+  "https://github.com/metriport/metriport.git"  # r955_part3
+  "https://github.com/newrelic/node-newrelic.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-demo.git"  # r953
+  "https://github.com/tektoncd/pipeline.git"  # r955_part3
+  "https://github.com/pixie-io/pixie.git"  # r953
+  "https://github.com/apache/rocketmq.git"  # r953
+  "https://github.com/apollographql/router.git"  # r954_part2
+  "https://github.com/dotnet/runtime.git"  # r953
+  "https://github.com/signalfx/signalfx-go-tracing.git"  # r955_part3
+  "https://github.com/StarRocks/starrocks.git"  # r953
+  # ── S11 (21) — proj 0h49m scan — ANCHOR: cadvisor ──
+  "https://github.com/google/cadvisor.git"  # r955_part3
+  "https://github.com/alibaba/canal.git"  # r954_part2
+  "https://github.com/concourse/concourse.git"  # r953
+  "https://github.com/DataDog/datadogpy.git"  # r953
+  "https://github.com/hyperledger/fabric.git"  # r953
+  "https://github.com/grafana/grafana.git"  # r953
+  "https://github.com/infinispan/infinispan.git"  # r953
+  "https://github.com/kubernetes-sigs/kustomize.git"  # r955_part3
+  "https://github.com/pydantic/logfire.git"  # r955_part3
+  "https://github.com/alibaba/nacos.git"  # r953
+  "https://github.com/aws-observability/observability-best-practices.git"  # r953
+  "https://github.com/plotly/plotly.py.git"  # r955_part3
+  "https://github.com/percona/pmm.git"  # r953
+  "https://github.com/prometheus-net/prometheus-net.git"  # r955_part3
+  "https://github.com/saltstack/salt.git"  # r955_part3
+  "https://github.com/triton-inference-server/server.git"  # r955_part3
+  "https://github.com/zalando/skipper.git"  # r953
+  "https://github.com/thanos-io/thanos.git"  # r953
+  "https://github.com/triggerdotdev/trigger.dev.git"  # r954_part2
+  "https://github.com/unkeyed/unkey.git"  # r953
+  "https://github.com/volcano-sh/volcano.git"  # r953
+  # ── S12 (21) — proj 0h49m scan — ANCHOR: boundary ──
+  "https://github.com/hashicorp/boundary.git"  # r955_part3
+  "https://github.com/influxdata/chronograf.git"  # r954_part2
+  "https://github.com/circonus-labs/circonus-unified-agent.git"  # r955_part3
+  "https://github.com/cloudnative-pg/cloudnative-pg.git"  # r953
+  "https://github.com/confident-ai/deepeval.git"  # r954_part2
+  "https://github.com/django/django.git"  # r954_part2
+  "https://github.com/envoyproxy/envoy.git"  # r954_part2
+  "https://github.com/lm-sys/FastChat.git"  # r954_part2
+  "https://github.com/OpenFeign/feign.git"  # r953
+  "https://github.com/apache/flink.git"  # r953
+  "https://github.com/fluxcd/flux.git"  # r955_part3
+  "https://github.com/javalin/javalin.git"  # r954_part2
+  "https://github.com/grafana/loki.git"  # r953
+  "https://github.com/mage-ai/mage-ai.git"  # r953
+  "https://github.com/metallb/metallb.git"  # r953
+  "https://github.com/GoogleCloudPlatform/monitoring-dashboard-samples.git"  # r954_part2
+  "https://github.com/prometheus-operator/prometheus-operator.git"  # r953
+  "https://github.com/pyroscope-io/pyroscope.git"  # r953
+  "https://github.com/temporalio/sdk-go.git"  # r955_part3
+  "https://github.com/tensorflow/tensorflow.git"  # r953
+  "https://github.com/pingcap/tidb.git"  # r953
+  # ── S13 (21) — proj 0h49m scan — ANCHOR: authelia ──
+  "https://github.com/authelia/authelia.git"  # r954_part2
+  "https://github.com/eclipse/ditto.git"  # r953
+  "https://github.com/pallets/flask.git"  # r955_part3
+  "https://github.com/grpc-ecosystem/go-grpc-middleware.git"  # r955_part3
+  "https://github.com/great-expectations/great_expectations.git"  # r953
+  "https://github.com/apache/hive.git"  # r953
+  "https://github.com/immich-app/immich.git"  # r954_part2
+  "https://github.com/mastodon/mastodon.git"  # r954_part2
+  "https://github.com/meilisearch/meilisearch.git"  # r953
+  "https://github.com/netdata/netdata.git"  # r953
+  "https://github.com/quarkusio/quarkus.git"  # r953
+  "https://github.com/readysettech/readyset.git"  # r953
+  "https://github.com/resilience4j/resilience4j.git"  # r955_part3
+  "https://github.com/ReactiveX/RxSwift.git"  # r954_part2
+  "https://github.com/SeldonIO/seldon-core.git"  # r953
+  "https://github.com/prometheus/snmp_exporter.git"  # r954_part2
+  "https://github.com/spring-projects/spring-batch.git"  # r953
+  "https://github.com/symfony/symfony.git"  # r955_part3
+  "https://github.com/vectordotdev/vector.git"  # r953
+  "https://github.com/vllm-project/vllm.git"  # r953
+  "https://github.com/wildfly/wildfly.git"  # r955_part3
+  # ── S14 (21) — proj 0h49m scan — ANCHOR: appsmith ──
+  "https://github.com/appsmithorg/appsmith.git"  # r953
+  "https://github.com/ArroyoSystems/arroyo.git"  # r954_part2
+  "https://github.com/grpc/grpc.git"  # r955_part3
+  "https://github.com/apache/hadoop.git"  # r953
+  "https://github.com/prometheus/haproxy_exporter.git"  # r954_part2
+  "https://github.com/goharbor/harbor.git"  # r953
+  "https://github.com/newrelic/helm-charts.git"  # r954_part2
+  "https://github.com/http4k/http4k.git"  # r955_part3
+  "https://github.com/cilium/hubble.git"  # r953
+  "https://github.com/langfuse/langfuse.git"  # r954_part2
+  "https://github.com/elastic/logstash.git"  # r954_part2
+  "https://github.com/kubernetes-sigs/metrics-server.git"  # r954_part2
+  "https://github.com/neondatabase/neon.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-js-contrib.git"  # r955_part3
+  "https://github.com/openyurtio/openyurt.git"  # r953
+  "https://github.com/tikv/pd.git"  # r953
+  "https://github.com/apache/pulsar.git"  # r953
+  "https://github.com/rancher/rancher.git"  # r953
+  "https://github.com/getsentry/sentry-javascript.git"  # r954_part2
+  "https://github.com/slok/sloth.git"  # r955_part3
+  "https://github.com/Unleash/unleash.git"  # r953
+  # ── S15 (21) — proj 0h49m scan — ANCHOR: beyla ──
+  "https://github.com/grafana/beyla.git"  # r953
+  "https://github.com/projectcalico/calico.git"  # r953
+  "https://github.com/CnosDB/cnosdb.git"  # r954_part2
+  "https://github.com/influxdata/community-templates.git"  # r953
+  "https://github.com/containerd/containerd.git"  # r953
+  "https://github.com/cosmos/cosmos-sdk.git"  # r953
+  "https://github.com/dotnet/dotnet-monitor.git"  # r954_part2
+  "https://github.com/EventStore/EventStore.git"  # r953
+  "https://github.com/fluxcd/flagger.git"  # r955_part3
+  "https://github.com/TryGhost/Ghost.git"  # r953
+  "https://github.com/prometheus-community/helm-charts.git"  # r954_part2
+  "https://github.com/grafana/jsonnet-libs.git"  # r953
+  "https://github.com/minio/minio.git"  # r953
+  "https://github.com/moleculerjs/moleculer.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-rust.git"  # r955_part3
+  "https://github.com/Quartznet/quartznet.git"  # r953
+  "https://github.com/redwoodjs/redwood.git"  # r953
+  "https://github.com/getsentry/sentry.git"  # r953
+  "https://github.com/supabase/supabase.git"  # r955_part3
+  "https://github.com/gravitational/teleport.git"  # r953
+  "https://github.com/grafana/tempo.git"  # r953
+  # ── S16 (21) — proj 0h49m scan — ANCHOR: argo-workflows ──
+  "https://github.com/argoproj/argo-workflows.git"  # r954_part2
+  "https://github.com/automatisch/automatisch.git"  # r954_part2
+  "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
+  "https://github.com/redpanda-data/connect.git"  # r953
+  "https://github.com/devstream-io/devstream.git"  # r953
+  "https://github.com/glasskube/glasskube.git"  # r955_part3
+  "https://github.com/VictoriaMetrics/helm-charts.git"  # r954_part2
+  "https://github.com/k3s-io/k3s.git"  # r955_part3
+  "https://github.com/kamon-io/kamon.git"  # r955_part3
+  "https://github.com/dotnet/maui.git"  # r953
+  "https://github.com/metabase/metabase.git"  # r954_part2
+  "https://github.com/grafana/mimir.git"  # r953
+  "https://github.com/zalando/nakadi.git"  # r953
+  "https://github.com/NuGet/NuGetGallery.git"  # r953
+  "https://github.com/opensearch-project/OpenSearch.git"  # r955_part3
+  "https://github.com/Azure/prometheus-collector.git"  # r953
+  "https://github.com/getredash/redash.git"  # r953
+  "https://github.com/Netflix/servo.git"  # r954_part2
+  "https://github.com/DataDog/terraform-provider-datadog.git"  # r954_part2
+  "https://github.com/baptisteArno/typebot.io.git"  # r954_part2
+  "https://github.com/yugabyte/yugabyte-db.git"  # r953
+  # ── S17 (21) — proj 0h49m scan — ANCHOR: aws-cdk ──
+  "https://github.com/aws/aws-cdk.git"  # r954_part2
+  "https://github.com/apache/camel-k.git"  # r953
+  "https://github.com/bitwarden/clients.git"  # r955_part3
+  "https://github.com/elastic/cloud-on-k8s.git"  # r953
+  "https://github.com/hashicorp/consul.git"  # r953
+  "https://github.com/DataDog/dd-trace-py.git"  # r954_part2
+  "https://github.com/voxel51/fiftyone.git"  # r955_part3
+  "https://github.com/Netflix/genie.git"  # r953
+  "https://github.com/solo-io/gloo.git"  # r955_part3
+  "https://github.com/istio/istio.git"  # r953
+  "https://github.com/laudspeaker/laudspeaker.git"  # r954_part2
+  "https://github.com/llvm/llvm-project.git"  # r954_part2
+  "https://github.com/traceloop/openllmetry.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java-contrib.git"  # r955_part3
+  "https://github.com/kubernetes-sigs/prometheus-adapter.git"  # r953
+  "https://github.com/jenkinsci/prometheus-plugin.git"  # r953
+  "https://github.com/apache/spark.git"  # r954_part2
+  "https://github.com/Netflix/spectator-py.git"  # r954_part2
+  "https://github.com/supabase/supavisor.git"  # r953
+  "https://github.com/cilium/tetragon.git"  # r953
+  # ── S18 (16) — proj 0h49m scan — ANCHOR: apm-agent-java ──
+  "https://github.com/elastic/apm-agent-java.git"  # r954_part2
+  "https://github.com/argoproj/argo-rollouts.git"  # r953
+  "https://github.com/honeycombio/beeline-go.git"  # r955_part3
+  "https://github.com/DataDog/dd-trace-go.git"  # r954_part2
+  "https://github.com/directus/directus.git"  # r955_part3
+  "https://github.com/dragonflyoss/Dragonfly2.git"  # r953
+  "https://github.com/prometheus-community/elasticsearch_exporter.git"  # r953
+  "https://github.com/falcosecurity/falcosidekick.git"  # r953
+  "https://github.com/microsoft/onnxruntime.git"  # r955_part3
+  "https://github.com/open-policy-agent/opa.git"  # r955_part3
+  "https://github.com/paritytech/polkadot.git"  # r953
+  "https://github.com/pomerium/pomerium.git"  # r953
+  "https://github.com/PostHog/posthog.git"  # r953
+  "https://github.com/oliver006/redis_exporter.git"  # r953
+  "https://github.com/confluentinc/schema-registry.git"  # r955_part3
+  "https://github.com/prometheus-community/windows_exporter.git"  # r954_part2
+  # ── S19 (18) — proj 0h49m scan — ANCHOR: aptabase ──
+  "https://github.com/aptabase/aptabase.git"  # r954_part2
+  "https://github.com/determined-ai/determined.git"  # r953
+  "https://github.com/feast-dev/feast.git"  # r955_part3
+  "https://github.com/flipt-io/flipt.git"  # r955_part3
+  "https://github.com/influxdata/flux.git"  # r953
+  "https://github.com/kubernetes/ingress-nginx.git"  # r953
+  "https://github.com/apache/kafka.git"  # r953
+  "https://github.com/danielqsj/kafka_exporter.git"  # r953
+  "https://github.com/matomo-org/matomo.git"  # r954_part2
+  "https://github.com/Shopify/sarama.git"  # r953
+  "https://github.com/scylladb/scylladb.git"  # r955_part3
+  "https://github.com/signoz/signoz.git"  # r953
+  "https://github.com/Stirling-Tools/Stirling-PDF.git"  # r953
+  "https://github.com/strimzi/strimzi-kafka-operator.git"  # r953
+  "https://github.com/tikv/tikv.git"  # r953
+  "https://github.com/micrometer-metrics/tracing.git"  # r954_part2
+  "https://github.com/ydb-platform/ydb.git"  # r955_part3
+  "https://github.com/Netflix/zuul.git"  # r953
+  # ── S20 (18) — proj 0h49m scan — ANCHOR: ansible ──
+  "https://github.com/ansible/ansible.git"  # r954_part2
+  "https://github.com/ansible/awx.git"  # r953
+  "https://github.com/cert-manager/cert-manager.git"  # r953
+  "https://github.com/chaos-mesh/chaos-mesh.git"  # r953
+  "https://github.com/cypress-io/cypress.git"  # r955_part3
+  "https://github.com/armon/go-metrics.git"  # r954_part2
+  "https://github.com/http4s/http4s.git"  # r953
+  "https://github.com/Netflix/Hystrix.git"  # r954_part2
+  "https://github.com/clastix/kamaji.git"  # r955_part3
+  "https://github.com/kedacore/keda.git"  # r953
+  "https://github.com/linkerd/linkerd2.git"  # r953
+  "https://github.com/JasperFx/marten.git"  # r953
+  "https://github.com/MaterializeInc/materialize.git"  # r953
+  "https://github.com/meshery/meshery.git"  # r955_part3
+  "https://github.com/hashicorp/nomad.git"  # r953
+  "https://github.com/OpenAPITools/openapi-generator.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-go.git"  # r955_part3
+  "https://github.com/openrewrite/rewrite.git"  # r953
+  # ── S21 (19) — proj 0h49m scan — ANCHOR: aptos-core ──
+  "https://github.com/aptos-labs/aptos-core.git"  # r953
+  "https://github.com/apache/beam.git"  # r953
+  "https://github.com/Rapptz/discord.py.git"  # r954_part2
+  "https://github.com/firebase/firebase-js-sdk.git"  # r954_part2
+  "https://github.com/hashicorp/go-metrics.git"  # r954_part2
+  "https://github.com/atlassian/gostatsd.git"  # r953
+  "https://github.com/grpc/grpc-java.git"  # r954_part2
+  "https://github.com/jaegertracing/jaeger-operator.git"  # r955_part3
+  "https://github.com/jooby-project/jooby.git"  # r955_part3
+  "https://github.com/go-kratos/kratos.git"  # r955_part3
+  "https://github.com/MassTransit/MassTransit.git"  # r953
+  "https://github.com/vercel/next.js.git"  # r955_part3
+  "https://github.com/thanos-io/objstore.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-collector.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-java.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-js.git"  # r955_part3
+  "https://github.com/Permify/permify.git"  # r953
+  "https://github.com/apple/swift.git"  # r954_part2
+  "https://github.com/vitessio/vitess.git"  # r953
+  # ── S22 (20) — proj 0h49m scan — ANCHOR: alertmanager ──
+  "https://github.com/prometheus/alertmanager.git"  # r953
+  "https://github.com/bentoml/BentoML.git"  # r955_part3
+  "https://github.com/uber/cadence.git"  # r955_part3
+  "https://github.com/calcom/cal.com.git"  # r955_part3
+  "https://github.com/cilium/cilium.git"  # r953
+  "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"  # r954_part2
+  "https://github.com/elastic/elasticsearch.git"  # r953
+  "https://github.com/external-secrets/external-secrets.git"  # r953
+  "https://github.com/grafana/faro-web-sdk.git"  # r953
+  "https://github.com/deepset-ai/haystack.git"  # r954_part2
+  "https://github.com/ory/keto.git"  # r955_part3
+  "https://github.com/marqo-ai/marqo.git"  # r953
+  "https://github.com/Netflix/metaflow.git"  # r954_part2
+  "https://github.com/meteor/meteor.git"  # r955_part3
+  "https://github.com/ray-project/ray.git"  # r953
+  "https://github.com/temporalio/sdk-java.git"  # r953
+  "https://github.com/knative/serving.git"  # r955_part3
+  "https://github.com/hashicorp/terraform-provider-aws.git"  # r955_part3
+  "https://github.com/traefik/traefik.git"  # r953
+  "https://github.com/tsenart/vegeta.git"  # r953
+  # ── S23 (20) — proj 0h49m scan — ANCHOR: apm-agent-nodejs ──
+  "https://github.com/elastic/apm-agent-nodejs.git"  # r955_part3
+  "https://github.com/dotnet/aspnetcore.git"  # r953
+  "https://github.com/Azure/azure-monitor-baseline-alerts.git"  # r954_part2
+  "https://github.com/cortexproject/cortex.git"  # r953
+  "https://github.com/python/cpython.git"  # r954_part2
+  "https://github.com/emissary-ingress/emissary.git"  # r953
+  "https://github.com/etcd-io/etcd.git"  # r953
+  "https://github.com/rancher/fleet.git"  # r953
+  "https://github.com/hummingbird-project/hummingbird.git"  # r953
+  "https://github.com/codenotary/immudb.git"  # r953
+  "https://github.com/Netflix/mantis.git"  # r953
+  "https://github.com/netbox-community/netbox.git"  # r955_part3
+  "https://github.com/newrelic/newrelic-java-agent.git"  # r955_part3
+  "https://github.com/open-telemetry/opentelemetry-cpp.git"  # r955_part3
+  "https://github.com/kubeflow/pipelines.git"  # r953
+  "https://github.com/prestodb/presto.git"  # r955_part3
+  "https://github.com/spring-projects/spring-boot.git"  # r953
+  "https://github.com/tailscale/tailscale.git"  # r953
+  "https://github.com/microsoft/vscode.git"  # r954_part2
+  "https://github.com/wandb/wandb.git"  # r955_part3
+  # ── S24 (20) — proj 0h49m scan — ANCHOR: bagisto ──
+  "https://github.com/bagisto/bagisto.git"  # r954_part2
+  "https://github.com/apache/cassandra.git"  # r953
+  "https://github.com/cloudflare/cloudflared.git"  # r953
+  "https://github.com/newrelic/go-agent.git"  # r953
+  "https://github.com/go-micro/go-micro.git"  # r953
+  "https://github.com/jaegertracing/jaeger-ui.git"  # r954_part2
+  "https://github.com/liqotech/liqo.git"  # r953
+  "https://github.com/kube-logging/logging-operator.git"  # r953
+  "https://github.com/mlflow/mlflow.git"  # r955_part3
+  "https://github.com/numpy/numpy.git"  # r955_part3
+  "https://github.com/cloudflare/pint.git"  # r954_part2
+  "https://github.com/prometheus/pushgateway.git"  # r954_part2
+  "https://github.com/robusta-dev/robusta.git"  # r953
+  "https://github.com/SonarSource/sonarqube.git"  # r953
+  "https://github.com/influxdata/telegraf.git"  # r955_part3
+  "https://github.com/thingsboard/thingsboard.git"  # r955_part3
+  "https://github.com/trinodb/trino.git"  # r955_part3
+  "https://github.com/uptrace/uptrace.git"  # r953
+  "https://github.com/vitest-dev/vitest.git"  # r955_part3
+  "https://github.com/camunda/zeebe.git"  # r955_part3
+  # ── S25 (20) — proj 0h49m scan — ANCHOR: aws-load-balancer-controller ──
+  "https://github.com/kubernetes-sigs/aws-load-balancer-controller.git"  # r953
+  "https://github.com/camunda/camunda-bpm-platform.git"  # r955_part3
+  "https://github.com/openshift/cluster-monitoring-operator.git"  # r954_part2
+  "https://github.com/wundergraph/cosmo.git"  # r953
+  "https://github.com/apache/dubbo-go.git"  # r953
+  "https://github.com/FerretDB/FerretDB.git"  # r953
+  "https://github.com/apache/geode.git"  # r953
+  "https://github.com/hatchet-dev/hatchet.git"  # r953
+  "https://github.com/kubernetes/kubernetes.git"  # r953
+  "https://github.com/mem0ai/mem0.git"  # r955_part3
+  "https://github.com/moby/moby.git"  # r955_part3
+  "https://github.com/openfga/openfga.git"  # r955_part3
+  "https://github.com/openobserve/openobserve.git"  # r953
+  "https://github.com/open-telemetry/opentelemetry-dotnet.git"  # r953
+  "https://github.com/apache/ozone.git"  # r953
+  "https://github.com/sanic-org/sanic.git"  # r953
+  "https://github.com/sofastack/sofa-rpc.git"  # r953
+  "https://github.com/sqlfluff/sqlfluff.git"  # r954_part2
+  "https://github.com/AUTOMATIC1111/stable-diffusion-webui.git"  # r954_part2
+  "https://github.com/hashicorp/vault.git"  # r953
+  # ── S26 (20) — proj 0h49m scan — ANCHOR: ApplicationInsights-dotnet ──
+  "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
+  "https://github.com/home-assistant/core.git"  # r955_part3
+  "https://github.com/DataDog/datadog-agent.git"  # r953
+  "https://github.com/dropwizard/dropwizard.git"  # r953
+  "https://github.com/Effect-TS/effect.git"  # r954_part2
+  "https://github.com/google/go-cloud.git"  # r955_part3
+  "https://github.com/elastic/go-elasticsearch.git"  # r955_part3
+  "https://github.com/ethereum/go-ethereum.git"  # r955_part3
+  "https://github.com/kyverno/kyverno.git"  # r953
+  "https://github.com/milvus-io/milvus.git"  # r953
+  "https://github.com/apache/nifi.git"  # r953
+  "https://github.com/ory/oathkeeper.git"  # r953
+  "https://github.com/rclone/rclone.git"  # r953
+  "https://github.com/facebook/react-native.git"  # r954_part2
+  "https://github.com/supabase/realtime.git"  # r953
+  "https://github.com/hashicorp/serf.git"  # r953
+  "https://github.com/spring-projects/spring-amqp.git"  # r955_part3
+  "https://github.com/prometheus/statsd_exporter.git"  # r953
+  "https://github.com/weaviate/weaviate.git"  # r953
+  "https://github.com/zulip/zulip.git"  # r955_part3
+  # ── S27 (20) — proj 0h49m scan — ANCHOR: artillery ──
+  "https://github.com/artilleryio/artillery.git"  # r953
+  "https://github.com/kubernetes/autoscaler.git"  # r953
+  "https://github.com/Azure/azure-webjobs-sdk.git"  # r954_part2
+  "https://github.com/prometheus/blackbox_exporter.git"  # r954_part2
+  "https://github.com/bytebase/bytebase.git"  # r955_part3
+  "https://github.com/kubernetes-sigs/cluster-api.git"  # r953
+  "https://github.com/cockroachdb/cockroach.git"  # r953
+  "https://github.com/coder/coder.git"  # r953
+  "https://github.com/crossplane/crossplane.git"  # r953
+  "https://github.com/DataDog/dd-trace-js.git"  # r954_part2
+  "https://github.com/jaegertracing/jaeger.git"  # r954_part2
+  "https://github.com/magento/magento2.git"  # r955_part3
+  "https://github.com/dotnet/orleans.git"  # r953
+  "https://github.com/microsoft/promptflow.git"  # r953
+  "https://github.com/apache/skywalking.git"  # r954_part2
+  "https://github.com/authzed/spicedb.git"  # r954_part2
+  "https://github.com/grafana/synthetic-monitoring-agent.git"  # r953
+  "https://github.com/softwaremill/tapir.git"  # r955_part3
+  "https://github.com/VictoriaMetrics/VictoriaMetrics.git"  # r953
+  "https://github.com/grafana/xk6-browser.git"  # r955_part3
+  # ── S28 (20) — proj 0h49m scan — ANCHOR: armeria ──
+  "https://github.com/line/armeria.git"  # r953
+  "https://github.com/Budibase/budibase.git"  # r954_part2
+  "https://github.com/flutter/flutter.git"  # r954_part2
+  "https://github.com/fatedier/frp.git"  # r955_part3
+  "https://github.com/envoyproxy/gateway.git"  # r953
+  "https://github.com/github/gh-ost.git"  # r955_part3
+  "https://github.com/zeromicro/go-zero.git"  # r955_part3
+  "https://github.com/oracle/helidon.git"  # r953
+  "https://github.com/hyperf/hyperf.git"  # r953
+  "https://github.com/google/jax.git"  # r954_part2
+  "https://github.com/ipfs/kubo.git"  # r955_part3
+  "https://github.com/mattermost/mattermost.git"  # r953
+  "https://github.com/n8n-io/n8n.git"  # r953
+  "https://github.com/Odoo/odoo.git"  # r954_part2
+  "https://github.com/kubecost/opencost.git"  # r953
+  "https://github.com/App-vNext/Polly.git"  # r953
+  "https://github.com/prometheus-community/postgres_exporter.git"  # r953
+  "https://github.com/timescale/promscale.git"  # r953
+  "https://github.com/RocketChat/Rocket.Chat.git"  # r953
+  "https://github.com/apple/swift-distributed-actors.git"  # r954_part2
 )
 
-# Only one confirmed basename collision across this repo set
+# Only one confirmed basename collision across this repo set.
+# Same suffix-org collision-fix logic as the original launcher.
 COLLISION_NAMES="flux queues operator agent charts connect"
 
 TOTAL_REPOS=${#REPOS[@]}
-# Shard sizes regenerated by LPT repack 2026-05-23 (measured round922 times).
-SHARD_SIZES=(8 10 10 9 9 10 10 10 10 10 10 9 9 10 10 10 8 8 10 10 9 10 10 8 9 9 9 8)
-SHARD_STARTS=(0 8 18 28 37 46 56 66 76 86 96 106 115 124 134 144 154 162 170 180 190 199 209 219 227 236 245 254)
+# Shard sizing: LPT repack by round956 per-repo scan wall time (variable
+# 1..21 repos/shard). Counts must sum to 518; SHARD_STARTS is cumulative.
+SHARD_SIZES=(1 1 17 17 19 21 21 21 21 21 21 21 21 21 21 21 21 16 18 18 19 20 20 20 20 20 20 20)
+SHARD_STARTS=(0 1 2 19 36 55 76 97 118 139 160 181 202 223 244 265 286 307 323 341 359 378 398 418 438 458 478 498)
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
 echo "================================================================"
-echo "  MetricGuard Active Findings Scan Launcher"
+echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards"
+echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by round956 wall time)"
 echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
-echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (2hr)"
+echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
-echo "  Est. wall time: ~2-4hr"
+echo "  Est. wall time: ~3-6hr (2x r953-only baseline)"
 if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
 if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
-  echo "  MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE}  *** R934 Sprint 6 v8 cluster-demote sidecar ENABLED (audit mode) ***"
+  echo "  MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE}  *** R934 Sprint 6 v8 / r953 cluster-demote sidecar ENABLED (audit mode) ***"
 fi
 echo "================================================================"
 echo ""
@@ -495,16 +768,11 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
 set -x
 
-# ── Boot-time hard-deadline watchdog (R934 Sprint 6 v8) ────────────────
-# Armed BEFORE anything else so a hung scan can never outlive it. The
-# normal teardown is `shutdown -h now` at the end of this script; this is
-# the backstop for when the scan wedges and never reaches it. Kernel-level
-# delayed halt + a belt-and-suspenders background killer. With
-# --instance-initiated-shutdown-behavior=terminate the halt => terminate.
+# ── Boot-time hard-deadline watchdog ──────────────────────────────────
 shutdown -h +${INSTANCE_MAX_MINUTES} "MetricGuard watchdog: hard ${INSTANCE_MAX_MINUTES}m deadline" || true
 ( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 + 120 )); /sbin/shutdown -h now; halt -f ) &
 
-echo "=== MetricGuard ${ROUND} — Active Findings Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
+echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "Cores: \$(nproc)"
@@ -525,10 +793,6 @@ curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
 # Clone MetricGuard
-# D3.9: disable shell tracing around the token fetch + clone so the GitHub
-# token never lands in the shard log / CloudWatch. The token is passed to the
-# private clone via a one-shot http.extraheader (NOT embedded in the URL and
-# NOT written to a persistent global insteadOf), and is unset immediately after.
 REGION="us-east-1"
 set +x  # stop tracing — secret region
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
@@ -537,19 +801,7 @@ export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
-# SHA-or-branch clone, per round937 launcher post-mortem:
-# ``git clone --depth 1 --branch <ref>`` only accepts BRANCH/TAG names,
-# not arbitrary SHAs.  Round937 failed when MG_SCAN_BRANCH=d4e82ec68 was
-# passed: clone errored "fatal: Remote branch d4e82ec68 not found in
-# upstream origin", the script CONTINUED, ``cd MetricGuard`` silently
-# failed, and the venv was created at ``/opt/.venv`` instead of
-# ``/opt/MetricGuard/.venv`` — every shard failed with exit=1.
-#
-# Fix: probe the ref shape and branch the clone strategy.  A 7-40 char
-# hex string is treated as a SHA (fetch + checkout); anything else is a
-# branch/tag and uses the original shallow --branch path.  Both paths
-# fail-fast on missing MetricGuard directory afterwards so a regression
-# surfaces immediately instead of cascading.
+# SHA-or-branch clone (round937 launcher post-mortem):
 if [[ "${BRANCH}" =~ ^[a-f0-9]{7,40}$ ]]; then
   echo "=== MG_SCAN_BRANCH=${BRANCH} looks like a SHA — clone main + checkout ==="
   git clone \\
@@ -567,11 +819,8 @@ else
   cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
 fi
 unset GH_TOKEN GH_AUTH
-set -x  # resume tracing — secret no longer in scope
+set -x
 
-# Defensive guard: we MUST be in /opt/MetricGuard at this point so that
-# the venv lands at /opt/MetricGuard/.venv (matched at scan time by the
-# ``cd /opt/MetricGuard && source .venv/bin/activate`` step below).
 [ "\$(pwd)" = "/opt/MetricGuard" ] || { echo "ERROR: expected CWD=/opt/MetricGuard, got \$(pwd) — venv path will be wrong"; exit 1; }
 
 # Python venv + install
@@ -606,13 +855,6 @@ dotnet publish -c Release --self-contained -r linux-arm64 \
 cd /opt/MetricGuard
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
-# R918 FIX #20: auto-resolve Maven deps for Java SSA on EC2. Pre-R918 the
-# round917+918 corpus had 8 Java repos (strimzi-kafka-operator, dubbo,
-# risingwave/java×3, yugabyte-db×2, vitess/java) emit a warning
-# "pom.xml present without target/dependency/ — set MG_JAVA_AUTO_RESOLVE_DEPS=1"
-# and skip SSA entirely on those modules. EC2 has Maven installed (line above)
-# and unlimited build time, so the recall trade is worth the few-minute
-# ``mvn dependency:copy-dependencies`` step.
 export MG_JAVA_AUTO_RESOLVE_DEPS=1
 echo "=== Engine ready: \$(metricguard --version) ==="
 
@@ -625,10 +867,6 @@ REPOS_DIR="/opt/MetricGuard/repos"
 mkdir -p "\$REPOS_DIR"
 
 echo "=== Cloning \${#SHARD_REPOS[@]} repos for shard S${SHARD} ==="
-# R934 Sprint 1 Lane G — capture per-shard repo HEAD SHAs into
-# repo_shas.json so round94X+ scorecards / ledger xrefs can bind to
-# the exact commit each repo was scanned at.  Eliminates the
-# snippet-match fallback the ledger sync had to use for round941+.
 SHAS_FILE=/tmp/repo_shas.json
 echo "{" > "\$SHAS_FILE"
 shas_first=1
@@ -648,7 +886,6 @@ for url in "\${SHARD_REPOS[@]}"; do
     echo "[CLONE] \$name ..."
     git clone --depth 1 "\$url" "\$dest" || echo "[FAIL] \$name — clone failed"
   fi
-  # Record the HEAD SHA whether the clone was new or pre-existing.
   if [ -d "\$dest/.git" ]; then
     sha=\$(git -C "\$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
     if [ "\$shas_first" -eq 1 ]; then
@@ -665,7 +902,7 @@ echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captu
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
-echo "=== Starting Active Findings shard S${SHARD} scan ==="
+echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
 su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
@@ -691,13 +928,12 @@ else
   echo "SHARD_S${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT} commit=${GIT_COMMIT}" > /tmp/shard_done
 fi
 aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
-# R934 Sprint 1 Lane G — sync per-shard repo HEAD SHAs sidecar.
 if [ -f /tmp/repo_shas.json ]; then
   aws s3 cp /tmp/repo_shas.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/repo_shas.json --region ${REGION}
 fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
-echo "=== Active Findings Shard S${SHARD} COMPLETE — shutting down ==="
+echo "=== r953+r954+r955 Combined Shard S${SHARD} COMPLETE — shutting down ==="
 shutdown -h now
 USERDATA_EOF
 )
@@ -715,7 +951,7 @@ USERDATA_EOF
     --block-device-mappings "[{\"DeviceName\":\"/dev/xvda\",\"Ebs\":{\"VolumeSize\":${DISK_SIZE},\"VolumeType\":\"gp3\",\"Iops\":6000,\"Throughput\":400}}]" \
     --user-data "$USER_DATA" \
     --instance-initiated-shutdown-behavior terminate \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-active-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Wave,Value=active}]" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-combined-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Wave,Value=combined-r953-r954-r955}]" \
     --query 'Instances[0].InstanceId' \
     --output text 2>&1)
 
@@ -733,10 +969,9 @@ done
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 
 echo ""
-echo "All ${NUM_SHARDS} Active Findings instances launched. Waiting for IPs..."
+echo "All ${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
 sleep 15
 
-# Sidecar for .vscode/tasks.json — lets the "Tail All Shards" task resolve IPs by tag.
 mkdir -p "${HOME}/.metricguard"
 cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
 ROUND=${ROUND}
@@ -746,13 +981,15 @@ NUM_SHARDS=${NUM_SHARDS}
 SIDECAR_EOF
 echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
 
+# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × 28 shards.
+# 5h estimated wall (vs r953-only 3.5h baseline).
 HOURLY=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60" | bc))
-TOTAL=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60 * 3.5" | bc))
+TOTAL=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60 * 5" | bc))
 echo ""
 echo "================================================================"
-echo "  MetricGuard ${ROUND} — Active Findings (${NUM_SHARDS} shards)"
+echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${NUM_SHARDS} shards)"
 echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (64 vCPU, 128GB ARM64)"
-echo "  Cost: ~\$0.60/hr × ${NUM_SHARDS} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (3.5hr est.)"
+echo "  Cost: ~\$0.60/hr × ${NUM_SHARDS} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
 echo "================================================================"
 
 ACTUAL_SHARDS=${#INSTANCE_IDS[@]}
