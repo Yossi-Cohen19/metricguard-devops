@@ -1,11 +1,14 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — r953 + r954_part2 + r955_part3 combined corpus scan (518 repos)
-# Sources:
-#   repos_with_active_findings_r953/      (262 repos)
-#   repos_with_active_findings_r954_part2/ (119 repos)
-#   repos_with_active_findings_r955_part3/ (137 repos)
-# Total: 518 unique repos (dedup by repo name; identical-name repos kept once).
+# MetricGuard — Active Findings Scan (CANONICAL, full corpus: 519 repos)
+# Source: repos_with_active_findings/ — the consolidated full active-findings
+#   corpus (formerly the r953 + r954_part2 + r955_part3 subset trees, merged
+#   2026-06-17 per CLAUDE.md § Source-binding). Dedup by repo name.
+#
+# 2026-06-20: promoted to the canonical name `open_ec2_active_findings_scan.sh`.
+# The previous 263-repo subset launcher (pre-r953 corpus) is archived at
+#   scripts/ec2/archive/open_ec2_active_findings_scan_263repo_legacy.sh
+# Use THIS script for any full active-findings corpus scan / canary.
 #
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
@@ -22,7 +25,7 @@
 #   WITHIN each shard for readability; shard membership is what changed.
 # Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
-# Usage: bash scripts/ec2/open_ec2_r953_r954_r955_combined_scan.sh [round_number]
+# Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
@@ -652,11 +655,40 @@ REPOS=(
 # Same suffix-org collision-fix logic as the original launcher.
 COLLISION_NAMES="flux queues operator agent charts connect"
 
+# ── MG_REPOS_FILE override (targeted scans, e.g. a Java-only confirm run) ──
+# When MG_REPOS_FILE points at a newline-separated list of git URLs, REPLACE the
+# hard-coded REPOS corpus with that list, set NUM_SHARDS=${MG_NUM_SHARDS:-28},
+# and distribute the repos EVENLY across the shards (round-robin/snake, so any
+# big repos pre-sorted to the top land on different shards). Reuses ALL the
+# UserData / engine-build / spot / watchdog logic below. Empty => full corpus.
+if [ -n "${MG_REPOS_FILE:-}" ]; then
+  [ -r "${MG_REPOS_FILE}" ] || { echo "ERROR: MG_REPOS_FILE not readable: ${MG_REPOS_FILE}" >&2; exit 2; }
+  # bash-3.2-compatible read (macOS default bash has no `mapfile`).
+  REPOS=()
+  while IFS= read -r _u || [ -n "$_u" ]; do
+    case "$_u" in https://*) REPOS+=("$_u");; esac
+  done < "${MG_REPOS_FILE}"
+  [ "${#REPOS[@]}" -gt 0 ] || { echo "ERROR: MG_REPOS_FILE has no https:// URLs" >&2; exit 2; }
+  NUM_SHARDS="${MG_NUM_SHARDS:-28}"
+  [ "${NUM_SHARDS}" -gt "${#REPOS[@]}" ] && NUM_SHARDS="${#REPOS[@]}"
+  echo ">>> MG_REPOS_FILE override: ${#REPOS[@]} repos across ${NUM_SHARDS} shards (targeted scan)"
+  # Even contiguous split: first (N mod S) shards get one extra.
+  _n=${#REPOS[@]}; _base=$(( _n / NUM_SHARDS )); _extra=$(( _n % NUM_SHARDS ))
+  SHARD_SIZES=(); SHARD_STARTS=(); _start=0
+  for ((_k=0; _k<NUM_SHARDS; _k++)); do
+    _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
+    SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
+  done
+fi
+
 TOTAL_REPOS=${#REPOS[@]}
 # Shard sizing: LPT repack by round956 per-repo scan wall time (variable
 # 1..21 repos/shard). Counts must sum to 518; SHARD_STARTS is cumulative.
+# (Overridden above when MG_REPOS_FILE is set.)
+if [ -z "${MG_REPOS_FILE:-}" ]; then
 SHARD_SIZES=(1 1 17 17 19 21 21 21 21 21 21 21 21 21 21 21 21 16 18 18 19 20 20 20 20 20 20 20)
 SHARD_STARTS=(0 1 2 19 36 55 76 97 118 139 160 181 202 223 244 265 286 307 323 341 359 378 398 418 438 458 478 498)
+fi
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
@@ -750,7 +782,24 @@ echo ""
 declare -a INSTANCE_IDS
 declare -a FAILED_SHARDS
 
+# MG_ONLY_SHARDS — restrict the launch to a subset of shards (space- or
+# comma-separated shard numbers, e.g. "3 7 12"). Used to RESCUE shards whose
+# spot instance was reclaimed before writing its _DONE marker: relaunch with the
+# SAME round + the lost shard numbers, and each rescue re-clones exactly that
+# shard's repos (fixed SHARD_STARTS/SHARD_SIZES mapping) and writes to the same
+# ${ROUND}/shard-S<N>/ prefix. Empty (default) => launch all NUM_SHARDS.
+ONLY_SHARDS="${MG_ONLY_SHARDS:-}"
+ONLY_SHARDS="${ONLY_SHARDS//,/ }"
+if [ -n "${ONLY_SHARDS}" ]; then
+  echo ">>> MG_ONLY_SHARDS set — launching ONLY shards: ${ONLY_SHARDS}"
+fi
+
 for SHARD in $(seq 1 $NUM_SHARDS); do
+  if [ -n "${ONLY_SHARDS}" ]; then
+    _want=0
+    for _s in ${ONLY_SHARDS}; do [ "${_s}" = "${SHARD}" ] && _want=1 && break; done
+    [ "${_want}" = "1" ] || continue
+  fi
   idx=$(( SHARD - 1 ))
   START_IDX=${SHARD_STARTS[$idx]}
   END_IDX=$(( START_IDX + SHARD_SIZES[$idx] ))
