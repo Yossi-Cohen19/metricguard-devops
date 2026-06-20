@@ -39,14 +39,19 @@ source "$SIDECAR"
 # with sidecars written before the rescue scaffolding landed.
 : "${SHARD_PREFIX:=S}"
 
-TAG="metricguard-${ROUND}-active-${SHARD_PREFIX}${SHARD}"
+# The launcher's Name-tag MIDDLE segment varies by launcher generation:
+# `-active-` (archived 263-repo launcher), `-combined-` (current canonical
+# open_ec2_active_findings_scan.sh), `-R` rescue, etc. Match it with a wildcard
+# (AWS tag filters anchor `*` to the FULL value, so `-*-S2` never collides with
+# `-S20`/`-S22`) + the Round tag, so this works across launcher generations.
+TAG="metricguard-${ROUND}-*-${SHARD_PREFIX}${SHARD}"
 echo "Resolving ${TAG} in ${REGION}..."
 
 IP=""
 for attempt in 1 2 3 4 5 6; do
   IP=$(aws ec2 describe-instances \
     --region "$REGION" \
-    --filters "Name=tag:Name,Values=${TAG}" "Name=instance-state-name,Values=running" \
+    --filters "Name=tag:Round,Values=${ROUND}" "Name=tag:Name,Values=${TAG}" "Name=instance-state-name,Values=running" \
     --query 'Reservations[0].Instances[0].PublicIpAddress' \
     --output text 2>/dev/null)
   if [ -n "$IP" ] && [ "$IP" != "None" ]; then
