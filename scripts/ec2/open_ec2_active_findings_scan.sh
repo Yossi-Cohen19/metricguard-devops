@@ -13,16 +13,18 @@
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
 # Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3.
-# 28 shards × 64 vCPU = 1,792 vCPU total.
+# 40 shards × 64 vCPU = 2,560 vCPU total (fits the 2,600-vCPU spot quota).
+#   (Was 28 shards / 1,792 vCPU; bumped 2026-06-21 now that quota allows 40.)
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
-# Sharding: LPT (longest-processing-time-first) by measured per-repo scan
-#   wall time from round956 (commit f15c20106). Variable shard sizes (1..21
-#   repos) — the two giant monorepos that can't be split (azure-sdk-for-net
-#   ~93m, kibana ~59m) each get a near-dedicated shard; everything else is
-#   greedily packed onto the lightest shard. Projected scan-loop wall: max
-#   ~1h33m (azure floor), all other shards ~49m — spread 1.89x (was 4.9x
-#   under the old 14×19+14×18 alphabetical split). Repos kept alphabetical
-#   WITHIN each shard for readability; shard membership is what changed.
+# Sharding: the two giant monorepos that can't be split (azure-sdk-for-net
+#   ~93m, kibana ~59m) each get a dedicated shard (S1, S2); the remaining
+#   ~516 repos are split EVENLY across the other (NUM_SHARDS-2) shards. The
+#   SHARD_SIZES/SHARD_STARTS arrays are now COMPUTED from NUM_SHARDS +
+#   TOTAL_REPOS (see below), not hand-tuned, so changing NUM_SHARDS is a
+#   one-line edit. (The previous hand-tuned 28-shard LPT pack by round956
+#   per-repo wall time was retired with the 28→40 bump.) Wall time is still
+#   floored by azure's ~93m on S1; the even split just makes every other
+#   shard lighter (~14 repos vs the old ~20). Repos kept in array order.
 # Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
@@ -33,7 +35,7 @@ INSTANCE_TYPE="c7g.16xlarge"   # 64 vCPU, 128GB RAM, ARM64 Graviton3
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=28
+NUM_SHARDS=40
 WORKERS=62
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 # Round name is MANDATORY. The previous silent default `round72` caused
@@ -682,12 +684,26 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
 fi
 
 TOTAL_REPOS=${#REPOS[@]}
-# Shard sizing: LPT repack by round956 per-repo scan wall time (variable
-# 1..21 repos/shard). Counts must sum to 518; SHARD_STARTS is cumulative.
-# (Overridden above when MG_REPOS_FILE is set.)
+# Shard sizing (default corpus; overridden above when MG_REPOS_FILE is set).
+# S1 = azure-sdk-for-net (~93m) and S2 = kibana (~59m) are the two giant
+# monorepos that can't be split — each keeps a dedicated shard. The remaining
+# (TOTAL_REPOS-2) repos are split EVENLY across the other (NUM_SHARDS-2)
+# shards: the first (rest mod shards) shards get one extra repo. Computed (not
+# hand-tuned) so NUM_SHARDS is a one-line knob; correct-by-construction
+# (SHARD_SIZES always sums to TOTAL_REPOS, SHARD_STARTS is cumulative).
 if [ -z "${MG_REPOS_FILE:-}" ]; then
-SHARD_SIZES=(1 1 17 17 19 21 21 21 21 21 21 21 21 21 21 21 21 16 18 18 19 20 20 20 20 20 20 20)
-SHARD_STARTS=(0 1 2 19 36 55 76 97 118 139 160 181 202 223 244 265 286 307 323 341 359 378 398 418 438 458 478 498)
+  if [ "${NUM_SHARDS}" -lt 3 ]; then
+    echo "ERROR: NUM_SHARDS must be >= 3 (S1+S2 are dedicated giant-monorepo shards)." >&2
+    exit 2
+  fi
+  _rest_shards=$(( NUM_SHARDS - 2 ))
+  _rest_repos=$(( TOTAL_REPOS - 2 ))
+  _base=$(( _rest_repos / _rest_shards )); _extra=$(( _rest_repos % _rest_shards ))
+  SHARD_SIZES=(1 1); SHARD_STARTS=(0 1); _start=2
+  for ((_k=0; _k<_rest_shards; _k++)); do
+    _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
+    SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
+  done
 fi
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -1030,7 +1046,7 @@ NUM_SHARDS=${NUM_SHARDS}
 SIDECAR_EOF
 echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
 
-# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × 28 shards.
+# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × NUM_SHARDS shards.
 # 5h estimated wall (vs r953-only 3.5h baseline).
 HOURLY=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60" | bc))
 TOTAL=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60 * 5" | bc))
