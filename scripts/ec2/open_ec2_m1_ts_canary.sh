@@ -182,6 +182,10 @@ curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
+# C# SSA host-runtime fix (R971 Track C): export DOTNET_ROOT so the
+# framework-dependent Roslyn BuildHost subprocess resolves the runtime
+# (else hostfxr_resolve_sdk2 -> AdhocWorkspace degrade). See active-scan launcher.
+export DOTNET_ROOT=/usr/share/dotnet
 
 REGION="us-east-1"
 set +x
@@ -264,7 +268,7 @@ echo "" >> "\$SHAS_FILE"; echo "}" >> "\$SHAS_FILE"
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 echo "=== Starting Phase 3 TS canary shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 TERM=xterm-256color MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 TERM=xterm-256color MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
