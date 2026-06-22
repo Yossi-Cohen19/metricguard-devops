@@ -75,7 +75,7 @@ func LicenseAuth(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Han
 			// the dashboard surfaces a yellow banner asking the user to
 			// regenerate their key.
 			if legacyKey {
-				w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at dashboard.metricguard.io/settings (90-day grace period).")
+				w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at metricguard.io/settings (90-day grace period).")
 			}
 
 			// Inject org_id into request context for downstream handlers

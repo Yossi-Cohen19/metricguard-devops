@@ -260,7 +260,7 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 func writeNoCredits(w http.ResponseWriter, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusPaymentRequired)
-	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://dashboard.metricguard.io/credits"}`))
+	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://metricguard.io/credits"}`))
 }
 
 // claimReservationAtGate atomically consumes a CLI-supplied reservation: it

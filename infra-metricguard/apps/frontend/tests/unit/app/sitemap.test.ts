@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import sitemap from '@/app/sitemap';
 
-const ORIGIN = 'https://dashboard.metricguard.io';
+const ORIGIN = 'https://metricguard.io';
 
 describe('sitemap.ts', () => {
   const entries = sitemap();

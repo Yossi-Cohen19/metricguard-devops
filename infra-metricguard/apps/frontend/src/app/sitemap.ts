@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next';
 
-const SITE_URL = 'https://dashboard.metricguard.io';
+const SITE_URL = 'https://metricguard.io';
 
 export default function sitemap(): MetadataRoute.Sitemap {
   const lastModified = new Date();

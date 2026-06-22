@@ -355,7 +355,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 				TotalFindings: parseResult.FindingsInserted,
 				CriticalCount: parseResult.CriticalCount,
 				TotalCostUSD:  parseResult.TotalCost,
-				DashboardURL:  "https://dashboard.metricguard.io/overview",
+				DashboardURL:  "https://metricguard.io/overview",
 			}
 			go func(url, rid string, s integration.ScanSummary) {
 				c := integration.NewSlackClient(url)

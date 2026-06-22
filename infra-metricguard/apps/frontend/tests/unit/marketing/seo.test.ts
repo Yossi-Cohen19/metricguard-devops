@@ -3,7 +3,7 @@ import { buildMarketingMetadata, MARKETING_SEO, SITE_ORIGIN } from '@/lib/market
 
 describe('marketing SEO contract', () => {
   it('SITE_ORIGIN matches the canonical production host', () => {
-    expect(SITE_ORIGIN).toBe('https://dashboard.metricguard.io');
+    expect(SITE_ORIGIN).toBe('https://metricguard.io');
   });
 
   it('defines locked title + description + canonical + ogImage for all 4 pages', () => {

@@ -48,7 +48,9 @@ db:
 
 integrations:
   secretName: metricguard-integrations
-  frontendURL: https://dashboard.metricguard.io
+  # Drives single-origin CORS (Access-Control-Allow-Origin) + Stripe
+  # success/cancel/return URLs. Apex is canonical post-migration.
+  frontendURL: https://metricguard.io
 
 serviceAccount:
   annotations:

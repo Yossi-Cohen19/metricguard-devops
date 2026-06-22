@@ -99,3 +99,21 @@ resource "aws_route53_record" "dashboard" {
     evaluate_target_health = true
   }
 }
+
+# Apex (zone-root) alias → frontend ALB. The app is canonical at the apex
+# (metricguard.io); dashboard.metricguard.io is kept as a host that 301-redirects
+# to the apex (handled in the Next.js middleware). Zone-apex records MUST be an
+# ALIAS, not a CNAME.
+resource "aws_route53_record" "apex" {
+  count = var.frontend_alb_dns_name != "" ? 1 : 0
+
+  zone_id = aws_route53_zone.this.zone_id
+  name    = var.domain_name
+  type    = "A"
+
+  alias {
+    name                   = var.frontend_alb_dns_name
+    zone_id                = var.frontend_alb_zone_id
+    evaluate_target_health = true
+  }
+}

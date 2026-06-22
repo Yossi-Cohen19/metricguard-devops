@@ -11,7 +11,11 @@ environment: staging
 ingress:
   enabled: true
   className: alb
-  host: dashboard.metricguard.io
+  # Apex is canonical; dashboard.metricguard.io kept as a host so the Next.js
+  # middleware can 301-redirect it to the apex (zero-downtime cutover).
+  hosts:
+    - metricguard.io
+    - dashboard.metricguard.io
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip

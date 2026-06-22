@@ -99,7 +99,7 @@ func (h *LicenseHandler) Validate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if legacyKey {
-		w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at dashboard.metricguard.io/settings (90-day grace period).")
+		w.Header().Set("X-MG-Deprecated", "Your license key uses the deprecated mg_pro_* format. Regenerate at metricguard.io/settings (90-day grace period).")
 	}
 
 	if !lic.Active {
@@ -351,7 +351,7 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	)
 
 	if legacyKey {
-		w.Header().Set("X-MG-Deprecated", "Please regenerate your key at dashboard.metricguard.io/settings — mg_pro_* keys are deprecated")
+		w.Header().Set("X-MG-Deprecated", "Please regenerate your key at metricguard.io/settings — mg_pro_* keys are deprecated")
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -104,7 +104,22 @@ async function getClerkMiddleware() {
   });
 }
 
+// The app is canonical at the apex (metricguard.io). Requests arriving on the
+// legacy dashboard.metricguard.io host are permanently redirected to the same
+// path+query on the apex so old links/bookmarks keep working post-migration.
+const LEGACY_HOST = "dashboard.metricguard.io";
+const CANONICAL_HOST = "metricguard.io";
+
 export default async function middleware(request: NextRequest) {
+  const host = request.headers.get("host");
+  if (host === LEGACY_HOST) {
+    const url = request.nextUrl.clone();
+    url.hostname = CANONICAL_HOST;
+    url.protocol = "https";
+    url.port = "";
+    return NextResponse.redirect(url, 301);
+  }
+
   const nonce = generateNonce();
   const csp = buildCsp(nonce);
 

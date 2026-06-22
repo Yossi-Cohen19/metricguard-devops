@@ -167,7 +167,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     id: "saas",
     title: "SaaS dashboard integration (Credits or Enterprise)",
     description:
-      "Push results to dashboard.metricguard.io and authenticate the CLI.",
+      "Push results to metricguard.io and authenticate the CLI.",
     flags: [
       {
         flag: "--upload",

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 
-export const SITE_ORIGIN = 'https://dashboard.metricguard.io';
+export const SITE_ORIGIN = 'https://metricguard.io';
 
 export type MarketingRoute = 'landing' | 'pricing' | 'faq' | 'docs';
 

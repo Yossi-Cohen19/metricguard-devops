@@ -56,7 +56,7 @@ func TestSlack_SendScanSummary_PayloadShapeAndHit(t *testing.T) {
 	c := NewSlackClient(srv.URL)
 	if err := c.SendScanSummary(ScanSummary{
 		Repository: "metricguard/widgets", TotalFindings: 12, CriticalCount: 3,
-		TotalCostUSD: 250.75, DashboardURL: "https://dashboard.metricguard.io/overview",
+		TotalCostUSD: 250.75, DashboardURL: "https://metricguard.io/overview",
 	}); err != nil {
 		t.Fatalf("SendScanSummary: %v", err)
 	}

@@ -13,7 +13,9 @@ image:
   pullPolicy: Always
 
 ingress:
-  host: dashboard.metricguard.io
+  hosts:
+    - metricguard.io
+    - dashboard.metricguard.io
   className: alb
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod

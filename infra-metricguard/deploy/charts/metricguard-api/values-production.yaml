@@ -51,7 +51,7 @@ db:
   passwordSecretKey: ""
 
 integrations:
-  frontendURL: https://dashboard.metricguard.io
+  frontendURL: https://metricguard.io
 
 # IRSA binding (Sprint F / Codex Gate B blocker). The ClusterSecretStore
 # (templates/cluster-secret-store.yaml) authenticates ESO + the API to AWS
