@@ -48,11 +48,11 @@ const PROVIDER_LABELS: Record<LcflProvider, string> = {
 };
 
 const PROVIDER_BLURBS: Record<LcflProvider, string> = {
-  prometheus: "Queries your Prometheus server's PromQL API for live cardinality. Truly-windowed: --lcfl-window 30d hits the wire.",
-  datadog: "Queries DataDog /api/v2/metrics/{name}/all-tags. Window is advisory only — the public API is windowless.",
-  cloudwatch: "Queries CloudWatch ListMetrics (SigV4-signed). Window is advisory — ListMetrics reflects ~14d retention regardless.",
-  gcp: "Queries GCP Cloud Monitoring timeSeries.list. Truly-windowed since Sprint 1 Item 1.4b.",
-  azure: "Queries Azure Monitor microsoft.insights/metrics. Truly-windowed via timespan since Sprint 1 Item 1.4b.",
+  prometheus: "Queries your Prometheus server's PromQL API for live label cardinality using the requested LCFL window.",
+  datadog: "Queries DataDog /api/v2/metrics/{name}/all-tags. Window selection is advisory because the public API is windowless.",
+  cloudwatch: "Queries CloudWatch ListMetrics with SigV4-signed requests. ListMetrics reflects the provider's recent retention window.",
+  gcp: "Queries GCP Cloud Monitoring timeSeries.list using the requested LCFL window.",
+  azure: "Queries Azure Monitor microsoft.insights/metrics using a matching timespan.",
 };
 
 // Per-provider field definitions — drives the configure form rendering.
@@ -134,6 +134,7 @@ export function LcflProvidersSection({ isAdmin }: Props) {
   const [expanded, setExpanded] = useState<LcflProvider | null>(null);
   const [saving, setSaving] = useState<LcflProvider | null>(null);
   const [formState, setFormState] = useState<Record<string, string>>({});
+  const [clearState, setClearState] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     let cancelled = false;
@@ -164,8 +165,11 @@ export function LcflProvidersSection({ isAdmin }: Props) {
       // Copy any form fields the user populated into the body.
       const writable = body as unknown as Record<string, string | boolean>;
       for (const field of PROVIDER_FIELDS[provider]) {
-        const v = formState[`${provider}.${field.key}`];
-        if (v !== undefined && v !== "") {
+        const fieldStateKey = `${provider}.${field.key}`;
+        const v = formState[fieldStateKey];
+        if (clearState[fieldStateKey]) {
+          writable[field.key as string] = "";
+        } else if (v !== undefined && v !== "") {
           writable[field.key as string] = v;
         }
       }
@@ -179,6 +183,13 @@ export function LcflProvidersSection({ isAdmin }: Props) {
       setExpanded(null);
       // Drop any form values for this provider — masks are reloaded.
       setFormState((prev) => {
+        const next = { ...prev };
+        for (const field of PROVIDER_FIELDS[provider]) {
+          delete next[`${provider}.${field.key}`];
+        }
+        return next;
+      });
+      setClearState((prev) => {
         const next = { ...prev };
         for (const field of PROVIDER_FIELDS[provider]) {
           delete next[`${provider}.${field.key}`];
@@ -213,11 +224,9 @@ export function LcflProvidersSection({ isAdmin }: Props) {
       <CardHeader>
         <CardTitle>Live Cardinality Feedback Providers</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Wave-2 LCFL connects MetricGuard to your telemetry vendor for
-          post-classification cardinality verification. Enterprise tier
-          and Credits tier (Sprint 1 Item 1.2, 2026-05-30) are eligible.
-          Sensitive credentials are envelope-encrypted at rest (B-1
-          security label).
+          Enterprise organizations can connect approved telemetry providers
+          for post-classification cardinality verification. Credentials are
+          encrypted at rest and used only when the provider is enabled.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -278,43 +287,73 @@ export function LcflProvidersSection({ isAdmin }: Props) {
 
               {isExpanded && isAdmin && (
                 <div className="mt-4 space-y-3 border-t border-border pt-4">
-                  {PROVIDER_FIELDS[provider].map((field) => (
-                    <div key={field.key} className="flex flex-col gap-1">
-                      <label className="text-xs font-medium text-muted-foreground">
-                        {field.label}
-                      </label>
-                      {field.kind === "textarea" ? (
-                        <textarea
-                          className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
-                          rows={6}
-                          placeholder={field.placeholder ?? "(leave blank to keep existing)"}
-                          value={formState[`${provider}.${field.key}`] ?? ""}
-                          onChange={(e) =>
-                            setFormState((prev) => ({
-                              ...prev,
-                              [`${provider}.${field.key}`]: e.target.value,
-                            }))
-                          }
-                        />
-                      ) : (
-                        <input
-                          type={field.kind === "password" ? "password" : "text"}
-                          className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
-                          placeholder={
-                            field.placeholder ??
-                            "(leave blank to keep existing)"
-                          }
-                          value={formState[`${provider}.${field.key}`] ?? ""}
-                          onChange={(e) =>
-                            setFormState((prev) => ({
-                              ...prev,
-                              [`${provider}.${field.key}`]: e.target.value,
-                            }))
-                          }
-                        />
-                      )}
-                    </div>
-                  ))}
+                  {PROVIDER_FIELDS[provider].map((field) => {
+                    const fieldStateKey = `${provider}.${field.key}`;
+                    const willClear = clearState[fieldStateKey] === true;
+                    return (
+                      <div key={field.key} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between gap-3">
+                          <label className="text-xs font-medium text-muted-foreground">
+                            {field.label}
+                          </label>
+                          <label className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                            <input
+                              type="checkbox"
+                              className="h-3 w-3"
+                              checked={willClear}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setClearState((prev) => ({
+                                  ...prev,
+                                  [fieldStateKey]: checked,
+                                }));
+                                if (checked) {
+                                  setFormState((prev) => {
+                                    const next = { ...prev };
+                                    delete next[fieldStateKey];
+                                    return next;
+                                  });
+                                }
+                              }}
+                            />
+                            Clear
+                          </label>
+                        </div>
+                        {field.kind === "textarea" ? (
+                          <textarea
+                            className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                            rows={6}
+                            placeholder={field.placeholder ?? "(leave blank to keep existing)"}
+                            value={formState[fieldStateKey] ?? ""}
+                            disabled={willClear}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                [fieldStateKey]: e.target.value,
+                              }))
+                            }
+                          />
+                        ) : (
+                          <input
+                            type={field.kind === "password" ? "password" : "text"}
+                            className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                            placeholder={
+                              field.placeholder ??
+                              "(leave blank to keep existing)"
+                            }
+                            value={formState[fieldStateKey] ?? ""}
+                            disabled={willClear}
+                            onChange={(e) =>
+                              setFormState((prev) => ({
+                                ...prev,
+                                [fieldStateKey]: e.target.value,
+                              }))
+                            }
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
                   <div className="flex items-center gap-2 pt-2">
                     <button
                       type="button"
@@ -343,7 +382,8 @@ export function LcflProvidersSection({ isAdmin }: Props) {
                   <p className="text-xs text-muted-foreground">
                     Empty inputs leave existing values untouched. Sensitive
                     fields (tokens, secrets, service-account JSON) are
-                    encrypted at rest and never returned to the browser.
+                    encrypted at rest and never returned to the browser. Check
+                    Clear to remove a saved value.
                   </p>
                 </div>
               )}

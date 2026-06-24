@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 
+import { safeAuth } from "@/lib/auth-helper";
+import { hasPermission } from "@/lib/roles";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
+const MAX_PROXY_BODY_BYTES = 16 * 1024;
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -11,11 +15,34 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
+async function readBoundedJsonBody(request: NextRequest): Promise<{ bodyText: string } | NextResponse> {
+  const contentLength = request.headers.get("content-length");
+  if (contentLength && Number(contentLength) > MAX_PROXY_BODY_BYTES) {
+    return NextResponse.json({ error: "request body too large" }, { status: 413 });
+  }
+
+  const bodyText = await request.text();
+  if (new TextEncoder().encode(bodyText).length > MAX_PROXY_BODY_BYTES) {
+    return NextResponse.json({ error: "request body too large" }, { status: 413 });
+  }
+  try {
+    JSON.parse(bodyText);
+  } catch {
+    return NextResponse.json({ error: "invalid request body" }, { status: 400 });
+  }
+  return { bodyText };
+}
+
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ provider: string }> }
 ) {
   try {
+    const { orgRole } = await safeAuth();
+    if (!orgRole || !hasPermission(orgRole, "settings:manage")) {
+      return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    }
+
     const licenseKey = await getLicenseKey();
     if (!licenseKey) {
       return NextResponse.json(
@@ -25,7 +52,10 @@ export async function PUT(
     }
 
     const { provider } = await params;
-    const body = await request.json();
+    const parsedBody = await readBoundedJsonBody(request);
+    if (parsedBody instanceof NextResponse) {
+      return parsedBody;
+    }
 
     const res = await fetch(`${API_URL}/api/v1/integrations/${provider}`, {
       method: "PUT",
@@ -33,7 +63,8 @@ export async function PUT(
         "Content-Type": "application/json",
         "X-License-Key": licenseKey,
       },
-      body: JSON.stringify(body),
+      body: parsedBody.bodyText,
+      cache: "no-store",
     });
 
     // Forward the exact status code from the backend

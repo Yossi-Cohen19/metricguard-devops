@@ -17,10 +17,10 @@ import (
 // turns a key into uppercase. Mirrors metricguard/core/log_masking.py.
 var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)mg_[a-z][a-z0-9]{1,9}_[a-zA-Z0-9]{12,}`), // license keys
-	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                          // Stripe customer IDs
-	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),               // Stripe secret keys
-	regexp.MustCompile(`whsec_[a-zA-Z0-9/+=]+`),                     // Svix/Stripe webhook secrets (base64 incl. /+=)
-	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                          // Stripe subscription IDs
+	regexp.MustCompile(`cus_[a-zA-Z0-9]+`),                           // Stripe customer IDs
+	regexp.MustCompile(`sk_(live|test)_[a-zA-Z0-9]+`),                // Stripe secret keys
+	regexp.MustCompile(`whsec_[a-zA-Z0-9/+=]+`),                      // Svix/Stripe webhook secrets (base64 incl. /+=)
+	regexp.MustCompile(`sub_[a-zA-Z0-9]+`),                           // Stripe subscription IDs
 	// G2-Issue-14: Stripe object IDs that linkage-key into a customer's
 	// payment graph. Not PCI-DSS-blocking on their own (Stripe IDs
 	// aren't card data), but a SOC2-shaped leak when a log aggregator
@@ -45,13 +45,15 @@ var sensitivePatterns = []*regexp.Regexp{
 	// dump time (e.g. when a webhook handler logs forwarded headers).
 	// Mirror the regex shape so the same secrets are masked on both
 	// sides.
-	regexp.MustCompile(`(?i)Authorization['"]?\s*[:=]\s*['"]?(?:Bearer|Basic)\s+[^\s'"]{8,}`),           // Authorization: Bearer/Basic
-	regexp.MustCompile(`(?i)X-Scope-OrgID['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),                              // Mimir/Tempo multi-tenant header
-	regexp.MustCompile(`(?i)SIGNOZ-API-KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                             // SigNoz proprietary header
-	regexp.MustCompile(`(?i)(?:MG_MIMIR_TOKEN|MG_MIMIR_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),     // Mimir env vars
-	regexp.MustCompile(`(?i)(?:MG_TEMPO_TOKEN|MG_TEMPO_BASIC_AUTH|MG_TEMPO_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`), // Tempo env vars
-	regexp.MustCompile(`(?i)MG_SIGNOZ_API_KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                          // SigNoz env var
-	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`), // Wave-2 LCFL env vars (back-fill: not previously masked Go-side)
+	regexp.MustCompile(`(?i)Authorization['"]?\s*[:=]\s*['"]?(?:Bearer|Basic)\s+[^\s'"]{8,}`),                                                  // Authorization: Bearer/Basic
+	regexp.MustCompile(`(?i)X-Scope-OrgID['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),                                                                     // Mimir/Tempo multi-tenant header
+	regexp.MustCompile(`(?i)SIGNOZ-API-KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                                                                    // SigNoz proprietary header
+	regexp.MustCompile(`(?i)(?:MG_MIMIR_TOKEN|MG_MIMIR_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),                                             // Mimir env vars
+	regexp.MustCompile(`(?i)(?:MG_TEMPO_TOKEN|MG_TEMPO_BASIC_AUTH|MG_TEMPO_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),                         // Tempo env vars
+	regexp.MustCompile(`(?i)MG_SIGNOZ_API_KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                                                                 // SigNoz env var
+	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                  // Wave-2 LCFL env vars (back-fill: not previously masked Go-side)
+	regexp.MustCompile(`(?i)MG_GCP_SA_JSON['"]?\s*[:=]\s*['"]?.{8,}`),                                                                          // GCP service-account JSON can contain quotes/spaces
+	regexp.MustCompile(`(?i)(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`), // LCFL cloud-provider env vars
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.

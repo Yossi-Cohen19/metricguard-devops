@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +30,33 @@ func TestIsLcflProvider(t *testing.T) {
 		if IsLcflProvider(p) {
 			t.Errorf("IsLcflProvider(%q) = true; want false", p)
 		}
+	}
+}
+
+func TestDecodeConfigStrictFailsClosedOnBadEncryptedConfig(t *testing.T) {
+	good, err := crypto.New(map[string][]byte{"v1": bytes.Repeat([]byte{0x11}, 32)}, "v1")
+	if err != nil {
+		t.Fatalf("good crypto: %v", err)
+	}
+	wrong, err := crypto.New(map[string][]byte{"v1": bytes.Repeat([]byte{0x22}, 32)}, "v1")
+	if err != nil {
+		t.Fatalf("wrong crypto: %v", err)
+	}
+	enc, err := good.Encrypt([]byte(`{"prometheus_token":"keep"}`), LabelConfig)
+	if err != nil {
+		t.Fatalf("encrypt config: %v", err)
+	}
+
+	if _, err := decodeConfigStrict(wrong, enc, []byte(`{"prometheus_token":"legacy"}`)); !errors.Is(err, errConfigDecryptFailed) {
+		t.Fatalf("decodeConfigStrict must fail closed on bad ciphertext, got %v", err)
+	}
+
+	got, err := decodeConfigStrict(nil, nil, []byte(`{"prometheus_token":"legacy"}`))
+	if err != nil {
+		t.Fatalf("legacy plaintext decode should succeed: %v", err)
+	}
+	if string(got) != `{"prometheus_token":"legacy"}` {
+		t.Fatalf("legacy plaintext mismatch: got %s", string(got))
 	}
 }
 

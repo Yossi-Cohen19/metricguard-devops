@@ -116,6 +116,50 @@ func TestMaskingHandler_MasksWhsecWithBase64Specials(t *testing.T) {
 	}
 }
 
+func TestMaskingHandler_MasksLcflCloudProviderEnvVars(t *testing.T) {
+	cases := []struct {
+		name           string
+		message        string
+		mustNotContain string
+	}{
+		{
+			name:           "aws_secret_access_key",
+			message:        "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+			mustNotContain: "FEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+		},
+		{
+			name:           "aws_session_token",
+			message:        "AWS_SESSION_TOKEN=IQoJb3JpZ2luX2VjELongSecretSessionToken",
+			mustNotContain: "Z2luX2VjELongSecretSessionToken",
+		},
+		{
+			name:           "gcp_sa_json",
+			message:        `MG_GCP_SA_JSON={"private_key":"-----BEGIN PRIVATE KEY-----abc123"}`,
+			mustNotContain: "PRIVATE KEY-----abc123",
+		},
+		{
+			name:           "azure_client_secret",
+			message:        "AZURE_CLIENT_SECRET=az-secret-value-abcdefgh",
+			mustNotContain: "secret-value-abcdefgh",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+			logger := slog.New(NewMaskingHandler(inner))
+			logger.Info(tc.message)
+			out := buf.String()
+			if strings.Contains(out, tc.mustNotContain) {
+				t.Errorf("LCFL cloud env value leaked in masked output: %s", out)
+			}
+			if !strings.Contains(out, "***") {
+				t.Errorf("expected masking sentinel \"***\" in output, got: %s", out)
+			}
+		})
+	}
+}
+
 // TestMaskingHandler_PreservesNonSensitiveText guards against regex
 // over-broadening — the prefix patterns must not eat innocuous tokens
 // that happen to start with the same letters.

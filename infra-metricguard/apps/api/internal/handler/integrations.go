@@ -289,13 +289,11 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	// rank=46: wrap read + UPSERT in a single tx with SELECT … FOR UPDATE so
-	// two concurrent PUTs against the same (org, provider) row serialize
-	// behind the row lock instead of clobbering each other (last-writer-wins
-	// would silently drop the field the other PUT was setting). FOR UPDATE
-	// is a no-op on a missing row (pgx.ErrNoRows) so the new-row path stays
-	// the same; existing-row PUTs serialize behind the lock for the rest of
-	// this tx (the UPSERT below).
+	// rank=46: wrap read + UPSERT in a single tx. The transaction advisory
+	// lock serializes all concurrent PUTs for the same (org, provider),
+	// including the first-create race where SELECT ... FOR UPDATE has no row
+	// to lock yet. Existing rows still use FOR UPDATE below as a second,
+	// row-level guard for ordinary update serialization.
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
 		h.log.Error("integrations toggle: begin tx", "error", err, "provider", provider, "org_id", orgID)
@@ -304,14 +302,25 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
+	if _, err := tx.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1::text || ':' || $2::text, 0))`,
+		orgID, provider,
+	); err != nil {
+		h.log.Error("integrations toggle: advisory lock", "error", err, "provider", provider, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
+		return
+	}
+
 	// Load existing config so we can merge — caller only sends fields
-	// they want to change. B-1: read from the encrypted column only.
+	// they want to change. B-1: read from the encrypted column when present;
+	// legacy plaintext config is used only for pre-encryption rows.
 	var existingEnc []byte
+	var existingPlain string
 	if err := tx.QueryRow(ctx,
-		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2
+		`SELECT config_enc, COALESCE(config::text, '{}') FROM integration_configs WHERE org_id = $1 AND provider = $2
 		 FOR UPDATE`,
 		orgID, provider,
-	).Scan(&existingEnc); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	).Scan(&existingEnc, &existingPlain); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		// Transient DB error reading the existing row — surface as 503 so the
 		// caller can retry instead of silently overwriting with a blank merge
 		// blob (which would wipe Slack webhook URL / Jira API token).
@@ -320,8 +329,13 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := map[string]string{}
-	if len(existingEnc) > 0 {
-		decoded := decodeConfig(h.cr, existingEnc, nil)
+	if len(existingEnc) > 0 || strings.TrimSpace(existingPlain) != "" {
+		decoded, decErr := decodeConfigStrict(h.cr, existingEnc, []byte(existingPlain))
+		if decErr != nil {
+			h.log.Error("integrations toggle: existing config decrypt failed", "error", decErr, "provider", provider, "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
+			return
+		}
 		if err := json.Unmarshal(decoded, &cfg); err != nil {
 			// Existing row had bytes but the unmarshal failed — refuse to
 			// overwrite a corrupt blob with a merge that would silently drop

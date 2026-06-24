@@ -1,6 +1,11 @@
 package handler
 
-import "github.com/metricguard/api/internal/crypto"
+import (
+	"errors"
+	"fmt"
+
+	"github.com/metricguard/api/internal/crypto"
+)
 
 // Secret-at-rest dual-read/dual-write helpers shared by the license, billing,
 // integrations, onboarding, and SARIF handlers (B-1). The license JWT and the
@@ -15,6 +20,8 @@ const (
 	LabelJWT    = "jwt_token"
 	LabelConfig = "integration_config"
 )
+
+var errConfigDecryptFailed = errors.New("encrypted integration config could not be decrypted")
 
 // decodeJWT returns the plaintext license JWT for a row, preferring the
 // encrypted column (jwt_token_enc) and falling back to the legacy plaintext
@@ -49,6 +56,27 @@ func decodeConfig(cr *crypto.Crypto, enc, plain []byte) []byte {
 		return plain
 	}
 	return []byte("{}")
+}
+
+// decodeConfigStrict is for write paths that merge partial updates into an
+// existing config. If an encrypted config exists but cannot be decrypted, the
+// caller must fail closed instead of treating it as "{}" and wiping preserved
+// fields on the next write.
+func decodeConfigStrict(cr *crypto.Crypto, enc, plain []byte) ([]byte, error) {
+	if len(enc) > 0 {
+		if cr == nil {
+			return nil, errConfigDecryptFailed
+		}
+		pt, err := cr.Decrypt(enc, LabelConfig)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errConfigDecryptFailed, err)
+		}
+		return pt, nil
+	}
+	if len(plain) > 0 {
+		return plain, nil
+	}
+	return []byte("{}"), nil
 }
 
 // encodeConfig seals an integration-config JSON blob for the config_enc column.
