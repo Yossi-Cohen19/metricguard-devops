@@ -1,0 +1,362 @@
+"use client";
+
+// Sprint 2.1 — Wave-3 Frontend LCFL Providers section.
+//
+// Renders one card per LCFL provider (prometheus / datadog / cloudwatch
+// / gcp / azure) under Settings. Each card shows the current enabled
+// state, a masked summary of stored credentials, and a "Configure" form
+// that PUTs to /api/proxy/integrations/{provider} (server-side proxy
+// route mirrors the existing IntegrationsSection pattern; raw
+// X-License-Key never leaves the server boundary).
+//
+// Sensitive fields (tokens, secrets, service-account JSON) are
+// write-only: the GET response masks them so the cleartext never
+// reaches the client. Sending an empty string clears a field; sending
+// undefined leaves it untouched (mirrors the Go IntegrationsHandler
+// merge semantics).
+//
+// Plan ref: remaining_sprints.txt §Sprint 2.1.
+// Codex Gate A BLOCK#3 fix: type-only imports + proxy fetch (no
+// licenseKey prop) so the Clerk server module is not pulled into the
+// client bundle and the raw license key stays server-side.
+
+import { useEffect, useState } from "react";
+import { Loader2, Save } from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { toast } from "sonner";
+// Import from the client-safe @/lib/lcfl-types module (Codex BLOCK#3 fix).
+// Importing the runtime const LCFL_PROVIDERS from @/lib/api would drag
+// in @clerk/nextjs/server and next/cache via api.ts's top-level imports,
+// which fails `npm run build` for client components.
+import type {
+  LcflProvider,
+  LcflProviderConfig,
+  LcflProviderUpdate,
+} from "@/lib/lcfl-types";
+import { LCFL_PROVIDERS } from "@/lib/lcfl-types";
+
+interface Props {
+  isAdmin: boolean;
+}
+
+const PROVIDER_LABELS: Record<LcflProvider, string> = {
+  prometheus: "Prometheus",
+  datadog: "DataDog",
+  cloudwatch: "AWS CloudWatch",
+  gcp: "GCP Cloud Monitoring",
+  azure: "Azure Monitor",
+};
+
+const PROVIDER_BLURBS: Record<LcflProvider, string> = {
+  prometheus: "Queries your Prometheus server's PromQL API for live cardinality. Truly-windowed: --lcfl-window 30d hits the wire.",
+  datadog: "Queries DataDog /api/v2/metrics/{name}/all-tags. Window is advisory only — the public API is windowless.",
+  cloudwatch: "Queries CloudWatch ListMetrics (SigV4-signed). Window is advisory — ListMetrics reflects ~14d retention regardless.",
+  gcp: "Queries GCP Cloud Monitoring timeSeries.list. Truly-windowed since Sprint 1 Item 1.4b.",
+  azure: "Queries Azure Monitor microsoft.insights/metrics. Truly-windowed via timespan since Sprint 1 Item 1.4b.",
+};
+
+// Per-provider field definitions — drives the configure form rendering.
+type FieldKind = "url" | "text" | "password" | "textarea";
+interface FieldDef {
+  key: keyof LcflProviderUpdate;
+  label: string;
+  kind: FieldKind;
+  placeholder?: string;
+  // Where to find the masked/echoed value on the config response.
+  echoFrom?: keyof LcflProviderConfig;
+}
+
+const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
+  prometheus: [
+    { key: "prometheus_url", label: "Prometheus URL", kind: "url", echoFrom: "prometheus_url", placeholder: "https://prometheus.example.com" },
+    { key: "prometheus_token", label: "Bearer token (optional)", kind: "password", echoFrom: "prometheus_token_mask" },
+    { key: "prometheus_basic_auth_user", label: "Basic auth user (optional)", kind: "text", echoFrom: "prometheus_basic_auth_user" },
+    { key: "prometheus_basic_auth_pass", label: "Basic auth password (optional)", kind: "password" },
+  ],
+  datadog: [
+    { key: "datadog_api_key", label: "API key", kind: "password", echoFrom: "datadog_api_key_mask" },
+    { key: "datadog_app_key", label: "Application key", kind: "password", echoFrom: "datadog_app_key_mask" },
+    { key: "datadog_site", label: "Site", kind: "text", echoFrom: "datadog_site", placeholder: "datadoghq.com" },
+  ],
+  cloudwatch: [
+    { key: "aws_access_key_id", label: "AWS access key ID", kind: "text", echoFrom: "aws_access_key_id" },
+    { key: "aws_secret_access_key", label: "AWS secret access key", kind: "password", echoFrom: "aws_secret_access_key_mask" },
+    { key: "aws_session_token", label: "Session token (optional, STS)", kind: "password" },
+    { key: "aws_region", label: "Region", kind: "text", echoFrom: "aws_region", placeholder: "us-east-1" },
+  ],
+  gcp: [
+    { key: "gcp_service_account_json", label: "Service account JSON", kind: "textarea", echoFrom: "gcp_service_account_mask" },
+    { key: "gcp_project_id", label: "Project ID (optional, overrides JSON)", kind: "text", echoFrom: "gcp_project_id" },
+  ],
+  azure: [
+    { key: "azure_tenant_id", label: "Tenant ID", kind: "text", echoFrom: "azure_tenant_id" },
+    { key: "azure_client_id", label: "Client ID", kind: "text", echoFrom: "azure_client_id" },
+    { key: "azure_client_secret", label: "Client secret", kind: "password", echoFrom: "azure_client_secret_mask" },
+    { key: "azure_subscription_id", label: "Subscription ID", kind: "text", echoFrom: "azure_subscription_id" },
+    { key: "azure_resource_uri", label: "Resource URI", kind: "text", echoFrom: "azure_resource_uri", placeholder: "/subscriptions/<sub>/resourceGroups/<rg>/providers/microsoft.insights/components/<app>" },
+    { key: "azure_rate_per_series", label: "Negotiated $/series (optional)", kind: "text", echoFrom: "azure_rate_per_series" },
+  ],
+};
+
+// Browser-side fetch through the server proxy. The route handler at
+// /api/proxy/integrations attaches the per-org license key server-side
+// so the raw key never reaches this client component.
+async function fetchLcflConfigsViaProxy(): Promise<LcflProviderConfig[]> {
+  const res = await fetch("/api/proxy/integrations", { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || `Failed: ${res.status}`);
+  }
+  const all = (await res.json()) as Array<LcflProviderConfig & { provider: string }>;
+  const lcflSet = new Set<string>(LCFL_PROVIDERS);
+  return all.filter((c) => lcflSet.has(c.provider)) as LcflProviderConfig[];
+}
+
+async function updateLcflConfigViaProxy(
+  provider: LcflProvider,
+  body: LcflProviderUpdate,
+): Promise<LcflProviderConfig> {
+  const res = await fetch(`/api/proxy/integrations/${provider}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error || `Failed: ${res.status}`);
+  }
+  return (await res.json()) as LcflProviderConfig;
+}
+
+export function LcflProvidersSection({ isAdmin }: Props) {
+  const [loading, setLoading] = useState(true);
+  const [configs, setConfigs] = useState<Map<LcflProvider, LcflProviderConfig>>(new Map());
+  const [expanded, setExpanded] = useState<LcflProvider | null>(null);
+  const [saving, setSaving] = useState<LcflProvider | null>(null);
+  const [formState, setFormState] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchLcflConfigsViaProxy()
+      .then((rows) => {
+        if (cancelled) return;
+        const map = new Map<LcflProvider, LcflProviderConfig>();
+        for (const row of rows) {
+          map.set(row.provider, row);
+        }
+        setConfigs(map);
+      })
+      .catch((err) => {
+        toast.error(`Failed to load LCFL providers: ${(err as Error).message}`);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSave = async (provider: LcflProvider, nextEnabled: boolean) => {
+    setSaving(provider);
+    try {
+      const body: LcflProviderUpdate = { enabled: nextEnabled };
+      // Copy any form fields the user populated into the body.
+      const writable = body as unknown as Record<string, string | boolean>;
+      for (const field of PROVIDER_FIELDS[provider]) {
+        const v = formState[`${provider}.${field.key}`];
+        if (v !== undefined && v !== "") {
+          writable[field.key as string] = v;
+        }
+      }
+      const updated = await updateLcflConfigViaProxy(provider, body);
+      setConfigs((prev) => {
+        const next = new Map(prev);
+        next.set(provider, updated);
+        return next;
+      });
+      toast.success(`${PROVIDER_LABELS[provider]} ${nextEnabled ? "enabled" : "disabled"}`);
+      setExpanded(null);
+      // Drop any form values for this provider — masks are reloaded.
+      setFormState((prev) => {
+        const next = { ...prev };
+        for (const field of PROVIDER_FIELDS[provider]) {
+          delete next[`${provider}.${field.key}`];
+        }
+        return next;
+      });
+    } catch (err) {
+      toast.error(`Failed to save ${PROVIDER_LABELS[provider]}: ${(err as Error).message}`);
+    } finally {
+      setSaving(null);
+    }
+  };
+
+  if (loading) {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle>Live Cardinality Feedback Providers</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="flex items-center text-sm text-muted-foreground">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            Loading provider config…
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Live Cardinality Feedback Providers</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Wave-2 LCFL connects MetricGuard to your telemetry vendor for
+          post-classification cardinality verification. Enterprise tier
+          and Credits tier (Sprint 1 Item 1.2, 2026-05-30) are eligible.
+          Sensitive credentials are envelope-encrypted at rest (B-1
+          security label).
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {LCFL_PROVIDERS.map((provider) => {
+          const cfg = configs.get(provider);
+          const isExpanded = expanded === provider;
+          return (
+            <div
+              key={provider}
+              className="rounded-lg border border-border bg-background p-4"
+            >
+              <div className="flex items-start justify-between">
+                <div className="flex-1">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-base font-semibold">
+                      {PROVIDER_LABELS[provider]}
+                    </h3>
+                    {cfg?.enabled && (
+                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
+                        enabled
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {PROVIDER_BLURBS[provider]}
+                  </p>
+                  {cfg && (
+                    <div className="mt-2 text-xs text-muted-foreground">
+                      {PROVIDER_FIELDS[provider]
+                        .filter((f) => f.echoFrom)
+                        .map((f) => {
+                          const v = cfg[f.echoFrom!] as string | undefined;
+                          if (!v) return null;
+                          return (
+                            <div key={f.key}>
+                              <span className="font-mono">{f.label}:</span>{" "}
+                              <span className="font-mono">{v}</span>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+                      onClick={() =>
+                        setExpanded(isExpanded ? null : provider)
+                      }
+                    >
+                      {isExpanded ? "Cancel" : cfg ? "Edit" : "Configure"}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {isExpanded && isAdmin && (
+                <div className="mt-4 space-y-3 border-t border-border pt-4">
+                  {PROVIDER_FIELDS[provider].map((field) => (
+                    <div key={field.key} className="flex flex-col gap-1">
+                      <label className="text-xs font-medium text-muted-foreground">
+                        {field.label}
+                      </label>
+                      {field.kind === "textarea" ? (
+                        <textarea
+                          className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                          rows={6}
+                          placeholder={field.placeholder ?? "(leave blank to keep existing)"}
+                          value={formState[`${provider}.${field.key}`] ?? ""}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              [`${provider}.${field.key}`]: e.target.value,
+                            }))
+                          }
+                        />
+                      ) : (
+                        <input
+                          type={field.kind === "password" ? "password" : "text"}
+                          className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                          placeholder={
+                            field.placeholder ??
+                            "(leave blank to keep existing)"
+                          }
+                          value={formState[`${provider}.${field.key}`] ?? ""}
+                          onChange={(e) =>
+                            setFormState((prev) => ({
+                              ...prev,
+                              [`${provider}.${field.key}`]: e.target.value,
+                            }))
+                          }
+                        />
+                      )}
+                    </div>
+                  ))}
+                  <div className="flex items-center gap-2 pt-2">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      disabled={saving === provider}
+                      onClick={() => handleSave(provider, true)}
+                    >
+                      {saving === provider ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Save className="h-3 w-3" />
+                      )}
+                      Save &amp; enable
+                    </button>
+                    {cfg?.enabled && (
+                      <button
+                        type="button"
+                        className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+                        disabled={saving === provider}
+                        onClick={() => handleSave(provider, false)}
+                      >
+                        Save &amp; disable
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Empty inputs leave existing values untouched. Sensitive
+                    fields (tokens, secrets, service-account JSON) are
+                    encrypted at rest and never returned to the browser.
+                  </p>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {!isAdmin && (
+          <p className="text-xs text-muted-foreground">
+            Only organization admins can configure LCFL providers. Contact
+            your admin if you need to change these settings.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

@@ -6,6 +6,7 @@ import { PageH1 } from "@/components/dashboard/page-h1";
 import { LicenseKeyManager } from "@/components/dashboard/license-key-manager";
 import { BillingSection } from "@/components/dashboard/billing-section";
 import { IntegrationsSection } from "@/components/dashboard/integrations-section";
+import { LcflProvidersSection } from "@/components/dashboard/lcfl-providers-section";
 import { SettingsHealthStrip } from "@/components/dashboard/settings-health-strip";
 import { StripeWebhookDrought } from "@/components/dashboard/stripe-webhook-drought.client";
 import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
@@ -258,6 +259,19 @@ async function renderSettingsPage() {
       <section id="integrations" className="scroll-mt-24">
         <IntegrationsSection isAdmin={isAdmin} />
       </section>
+
+      {/* Wave-3 LCFL Providers Section (Sprint 2.1). Enterprise-only:
+          live cardinality feedback is gated to Enterprise in the scanner
+          (core/license.py cardinality_feedback_allowed), so the provider-
+          config UI only renders for Enterprise tenants to avoid offering a
+          control the tier can't exercise. The section uses the
+          /api/proxy/integrations server route so the raw license key never
+          crosses the server boundary; no licenseKey prop needed. */}
+      {(tier === "enterprise" || tier === "pro") && (
+        <section id="lcfl-providers" className="scroll-mt-24">
+          <LcflProvidersSection isAdmin={isAdmin} />
+        </section>
+      )}
 
       {/* Roles & Permissions */}
       <div id="roles" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">

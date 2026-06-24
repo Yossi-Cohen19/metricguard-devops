@@ -84,8 +84,12 @@ func TestHealthReadiness_MasterPoolUnreachable(t *testing.T) {
 	}
 	var body map[string]string
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if body["error"] != "database unreachable" {
-		t.Fatalf("error: got %q want \"database unreachable\" (body: %s)", body["error"], rec.Body.String())
+	// Pinned to the pool-distinct error string introduced in 5f7d64a86
+	// (rank=75): the master-pool failure surfaces "master_unreachable",
+	// distinct from the app-pool path's "app_pool_unreachable". The old
+	// generic "database unreachable" assertion was stale after that change.
+	if body["error"] != "master_unreachable" {
+		t.Fatalf("error: got %q want \"master_unreachable\" (body: %s)", body["error"], rec.Body.String())
 	}
 }
 

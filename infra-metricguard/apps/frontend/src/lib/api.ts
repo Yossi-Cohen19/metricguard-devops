@@ -22,6 +22,12 @@
 // @/lib/api-server — keep this module free of next/cache + Clerk
 // server-SDK imports so client bundles don't leak them.
 
+// Type-only import for FindingSummary / FindingDetail's `lcfl_status`
+// field. Runtime LCFL types/constants live in the client-safe
+// `@/lib/lcfl-types` module; a type-only import keeps this file free of
+// runtime deps, matching the client-safe split documented above.
+import type { LcflStatus } from "@/lib/lcfl-types";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
 interface ApiOptions {
@@ -87,7 +93,27 @@ export interface FindingSummary {
   // a per-row /findings/[id] fetch. See spec 2026-05-31 §4.2(b).
   classification?: string;
   ssa_sink?: string;
+  // Wave-2 LCFL sidecar fields (Sprint 2.1) — mirror the Go Finding
+  // struct + the CHECK constraint in 023_lcfl_finding_fields.sql.
+  // Absent on pre-Wave-2 uploads (NULL in DB → omitted from JSON).
+  observed_cardinality?: number;
+  observed_window?: string;
+  observed_provider?: string;
+  lcfl_status?: LcflStatus;
 }
+
+// Wave-2 LCFL classifier hint + Wave-3 provider types are defined in the
+// client-safe module `@/lib/lcfl-types` (Codex Gate A BLOCK#3 fix:
+// importing a runtime const from this file dragged server-only deps into
+// the client bundle). Re-exported here so existing import paths keep
+// working for consumers that already import from `@/lib/api`.
+export type {
+  LcflStatus,
+  LcflProvider,
+  LcflProviderConfig,
+  LcflProviderUpdate,
+} from "@/lib/lcfl-types";
+export { LCFL_STATUS_META, LCFL_PROVIDERS } from "@/lib/lcfl-types";
 
 export interface DFATrace {
   states: string[];
@@ -160,6 +186,12 @@ export interface FindingDetail {
     resolved_findings: number;
     net_cost_delta: number;
   };
+  // Wave-2 LCFL sidecar fields (Sprint 2.1) — same shape as
+  // FindingSummary for parity. Absent on pre-Wave-2 uploads.
+  observed_cardinality?: number;
+  observed_window?: string;
+  observed_provider?: string;
+  lcfl_status?: LcflStatus;
 }
 
 export interface FinOpsOverview {

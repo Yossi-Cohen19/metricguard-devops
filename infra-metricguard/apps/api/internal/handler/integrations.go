@@ -55,6 +55,55 @@ type IntegrationConfigResponse struct {
 	JiraTokenMask    string     `json:"jira_api_token_mask,omitempty"`
 	JiraProjectKey   string     `json:"jira_project_key,omitempty"`
 	LastAlertAt      *time.Time `json:"last_alert_at,omitempty"`
+
+	// Wave-3 LCFL provider fields (Sprint 2.2). All sensitive fields
+	// (api keys, tokens, secrets, service-account JSON) are masked in
+	// the response — frontend never sees the cleartext credential.
+	// Non-sensitive fields (URL, site, region, project_id, resource_uri,
+	// negotiated rate) are echoed verbatim so the UI can display
+	// "currently configured for project foo / region us-east-1 / etc."
+	PromURL        string `json:"prometheus_url,omitempty"`
+	PromTokenMask  string `json:"prometheus_token_mask,omitempty"`
+	PromBasicAuth  string `json:"prometheus_basic_auth_user,omitempty"`
+	DDAPIKeyMask   string `json:"datadog_api_key_mask,omitempty"`
+	DDAppKeyMask   string `json:"datadog_app_key_mask,omitempty"`
+	DDSite         string `json:"datadog_site,omitempty"`
+	AWSAccessKeyID string `json:"aws_access_key_id,omitempty"`
+	AWSSecretMask  string `json:"aws_secret_access_key_mask,omitempty"`
+	AWSRegion      string `json:"aws_region,omitempty"`
+	GCPServiceMask string `json:"gcp_service_account_mask,omitempty"`
+	GCPProjectID   string `json:"gcp_project_id,omitempty"`
+	AzTenantID     string `json:"azure_tenant_id,omitempty"`
+	AzClientID     string `json:"azure_client_id,omitempty"`
+	AzSecretMask   string `json:"azure_client_secret_mask,omitempty"`
+	AzSubID        string `json:"azure_subscription_id,omitempty"`
+	AzResourceURI  string `json:"azure_resource_uri,omitempty"`
+	AzRate         string `json:"azure_rate_per_series,omitempty"`
+}
+
+// lcflProviders is the set of providers added by Wave-2 LCFL (Sprint 1)
+// and exposed via the Wave-3 Settings UI (Sprint 2.2). The set matches
+// migration 024 (apps/api/migrations/024_lcfl_provider_configs.sql) which
+// extended the integration_configs CHECK constraint.
+//
+// NOTE: storing a provider config here is tier-agnostic; the SCANNER
+// enforces Enterprise-only LCFL execution (core/license.py
+// cardinality_feedback_allowed). A non-Enterprise tenant can persist a
+// config but it never drives an outbound query until the tier allows it.
+var lcflProviders = map[string]struct{}{
+	"prometheus": {},
+	"datadog":    {},
+	"cloudwatch": {},
+	"gcp":        {},
+	"azure":      {},
+}
+
+// IsLcflProvider returns true iff `provider` is one of the 5 LCFL
+// vendor keys persisted in `integration_configs` since migration 024.
+// Exposed for the worker (Sprint 2.3) to enumerate enabled tenants.
+func IsLcflProvider(provider string) bool {
+	_, ok := lcflProviders[provider]
+	return ok
 }
 
 // validSeverities are the threshold values the UI can request. Order matters:
@@ -158,6 +207,12 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 			c.JiraTokenMask = maskSecret(cfg["api_token"])
 			c.JiraProjectKey = cfg["project_key"]
 		}
+		// Wave-3 LCFL providers (Sprint 2.2) — mirror the per-provider
+		// surfaces. Sensitive fields masked; URLs / project IDs / regions
+		// echoed for the Settings UI display.
+		if IsLcflProvider(provider) {
+			populateLcflResponse(&c, provider, cfg)
+		}
 		configs = append(configs, c)
 	}
 	if err := rows.Err(); err != nil {
@@ -191,6 +246,29 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		JiraEmail      *string `json:"jira_email,omitempty"`
 		JiraAPIToken   *string `json:"jira_api_token,omitempty"`
 		JiraProjectKey *string `json:"jira_project_key,omitempty"`
+
+		// Wave-3 LCFL provider fields (Sprint 2.2). Same write-only
+		// semantics as the Jira/Slack fields: omitted/null leaves
+		// existing untouched; empty string clears.
+		PromURL               *string `json:"prometheus_url,omitempty"`
+		PromToken             *string `json:"prometheus_token,omitempty"`
+		PromBasicAuthUser     *string `json:"prometheus_basic_auth_user,omitempty"`
+		PromBasicAuthPass     *string `json:"prometheus_basic_auth_pass,omitempty"`
+		DDAPIKey              *string `json:"datadog_api_key,omitempty"`
+		DDAppKey              *string `json:"datadog_app_key,omitempty"`
+		DDSite                *string `json:"datadog_site,omitempty"`
+		AWSAccessKeyID        *string `json:"aws_access_key_id,omitempty"`
+		AWSSecretAccessKey    *string `json:"aws_secret_access_key,omitempty"`
+		AWSSessionToken       *string `json:"aws_session_token,omitempty"`
+		AWSRegion             *string `json:"aws_region,omitempty"`
+		GCPServiceAccountJSON *string `json:"gcp_service_account_json,omitempty"`
+		GCPProjectID          *string `json:"gcp_project_id,omitempty"`
+		AzTenantID            *string `json:"azure_tenant_id,omitempty"`
+		AzClientID            *string `json:"azure_client_id,omitempty"`
+		AzClientSecret        *string `json:"azure_client_secret,omitempty"`
+		AzSubscriptionID      *string `json:"azure_subscription_id,omitempty"`
+		AzResourceURI         *string `json:"azure_resource_uri,omitempty"`
+		AzRate                *string `json:"azure_rate_per_series,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
@@ -203,7 +281,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	// dispatches to Slack + Jira. Accepting a teams config silently dropped
 	// every alert; better to refuse the PUT so the dashboard surfaces the
 	// "unsupported provider" error and the customer doesn't think it's wired.
-	if provider != "jira" && provider != "slack" {
+	if provider != "jira" && provider != "slack" && !IsLcflProvider(provider) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid provider"})
 		return
 	}
@@ -278,9 +356,86 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Wave-3 LCFL provider field merging (Sprint 2.2). One branch per
+	// provider; each merges only the fields the request actually sent
+	// (nil = leave existing, empty string = explicit clear).
+	if provider == "prometheus" {
+		if req.PromURL != nil {
+			cfg["prometheus_url"] = strings.TrimSpace(*req.PromURL)
+		}
+		if req.PromToken != nil {
+			cfg["prometheus_token"] = strings.TrimSpace(*req.PromToken)
+		}
+		if req.PromBasicAuthUser != nil {
+			cfg["prometheus_basic_auth_user"] = strings.TrimSpace(*req.PromBasicAuthUser)
+		}
+		if req.PromBasicAuthPass != nil {
+			cfg["prometheus_basic_auth_pass"] = strings.TrimSpace(*req.PromBasicAuthPass)
+		}
+	}
+	if provider == "datadog" {
+		if req.DDAPIKey != nil {
+			cfg["datadog_api_key"] = strings.TrimSpace(*req.DDAPIKey)
+		}
+		if req.DDAppKey != nil {
+			cfg["datadog_app_key"] = strings.TrimSpace(*req.DDAppKey)
+		}
+		if req.DDSite != nil {
+			cfg["datadog_site"] = strings.TrimSpace(*req.DDSite)
+		}
+	}
+	if provider == "cloudwatch" {
+		if req.AWSAccessKeyID != nil {
+			cfg["aws_access_key_id"] = strings.TrimSpace(*req.AWSAccessKeyID)
+		}
+		if req.AWSSecretAccessKey != nil {
+			cfg["aws_secret_access_key"] = strings.TrimSpace(*req.AWSSecretAccessKey)
+		}
+		if req.AWSSessionToken != nil {
+			cfg["aws_session_token"] = strings.TrimSpace(*req.AWSSessionToken)
+		}
+		if req.AWSRegion != nil {
+			cfg["aws_region"] = strings.TrimSpace(*req.AWSRegion)
+		}
+	}
+	if provider == "gcp" {
+		if req.GCPServiceAccountJSON != nil {
+			cfg["gcp_service_account_json"] = strings.TrimSpace(*req.GCPServiceAccountJSON)
+		}
+		if req.GCPProjectID != nil {
+			cfg["gcp_project_id"] = strings.TrimSpace(*req.GCPProjectID)
+		}
+	}
+	if provider == "azure" {
+		if req.AzTenantID != nil {
+			cfg["azure_tenant_id"] = strings.TrimSpace(*req.AzTenantID)
+		}
+		if req.AzClientID != nil {
+			cfg["azure_client_id"] = strings.TrimSpace(*req.AzClientID)
+		}
+		if req.AzClientSecret != nil {
+			cfg["azure_client_secret"] = strings.TrimSpace(*req.AzClientSecret)
+		}
+		if req.AzSubscriptionID != nil {
+			cfg["azure_subscription_id"] = strings.TrimSpace(*req.AzSubscriptionID)
+		}
+		if req.AzResourceURI != nil {
+			cfg["azure_resource_uri"] = strings.TrimSpace(*req.AzResourceURI)
+		}
+		if req.AzRate != nil {
+			cfg["azure_rate_per_series"] = strings.TrimSpace(*req.AzRate)
+		}
+	}
+
 	// Refuse to enable Slack without a webhook URL — saves a confusing
 	// "toggled on but nothing fires" support ticket later. Same for Jira.
+	// LCFL providers mirror the metricguard CLI's gating via
+	// lcflValidateRequired so the worker can build a valid env-var triple.
 	if req.Enabled {
+		if err := lcflValidateRequired(provider, cfg); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
 		switch provider {
 		case "slack":
 			if cfg["webhook_url"] == "" {
@@ -343,6 +498,9 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		resp.JiraEmail = cfg["email"]
 		resp.JiraTokenMask = maskSecret(cfg["api_token"])
 		resp.JiraProjectKey = cfg["project_key"]
+	}
+	if IsLcflProvider(provider) {
+		populateLcflResponse(&resp, provider, cfg)
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -715,4 +873,172 @@ func GetJiraConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto) 
 		ProjectKey:  cfg["project_key"],
 		MinSeverity: normalizeMinSeverity(cfg["min_severity"]),
 	}
+}
+
+// lcflValidateRequired returns a client error when an LCFL provider is
+// being enabled without the minimum fields its scanner live-provider
+// requires. Slack/Jira keep their own validation in Toggle; this is a
+// no-op for non-LCFL providers.
+func lcflValidateRequired(provider string, cfg map[string]string) error {
+	switch provider {
+	case "prometheus":
+		// Match the scanner contract at
+		// metricguard/engines/live_providers/__init__.py — only
+		// MG_PROM_URL is required. Auth (Bearer token OR HTTP basic) is
+		// optional; some Prometheus instances are reachable
+		// unauthenticated (network-ACL'd or open by design). When auth
+		// IS supplied it must be self-consistent: not both modes at
+		// once, and basic-auth user+pass must be paired (Codex Gate A
+		// BLOCK#3 fix).
+		if cfg["prometheus_url"] == "" {
+			return errInvalid("prometheus_url is required to enable LCFL on Prometheus")
+		}
+		hasToken := cfg["prometheus_token"] != ""
+		hasBasicUser := cfg["prometheus_basic_auth_user"] != ""
+		hasBasicPass := cfg["prometheus_basic_auth_pass"] != ""
+		if hasToken && (hasBasicUser || hasBasicPass) {
+			return errInvalid("prometheus auth modes are mutually exclusive: set EITHER prometheus_token OR prometheus_basic_auth_user/pass, not both")
+		}
+		if hasBasicUser != hasBasicPass {
+			return errInvalid("prometheus basic auth requires BOTH prometheus_basic_auth_user and prometheus_basic_auth_pass (or neither)")
+		}
+	case "datadog":
+		if cfg["datadog_api_key"] == "" || cfg["datadog_app_key"] == "" || cfg["datadog_site"] == "" {
+			return errInvalid("datadog_api_key, datadog_app_key, and datadog_site are required to enable LCFL on DataDog")
+		}
+	case "cloudwatch":
+		if cfg["aws_access_key_id"] == "" || cfg["aws_secret_access_key"] == "" {
+			return errInvalid("aws_access_key_id and aws_secret_access_key are required to enable LCFL on CloudWatch")
+		}
+	case "gcp":
+		if cfg["gcp_service_account_json"] == "" {
+			return errInvalid("gcp_service_account_json is required to enable LCFL on GCP Cloud Monitoring")
+		}
+	case "azure":
+		missing := []string{}
+		for _, field := range []string{"azure_tenant_id", "azure_client_id", "azure_client_secret", "azure_subscription_id", "azure_resource_uri"} {
+			if cfg[field] == "" {
+				missing = append(missing, field)
+			}
+		}
+		if len(missing) > 0 {
+			return errInvalid("azure LCFL requires: " + strings.Join(missing, ", "))
+		}
+	}
+	return nil
+}
+
+// populateLcflResponse mirrors the masked `IntegrationConfigResponse`
+// surface for LCFL provider configs. Sensitive material is replaced with
+// `maskSecret` output; non-sensitive material (URLs, project IDs,
+// regions, resource URIs, negotiated rates) is echoed verbatim so the
+// Settings UI can render "currently configured" hints.
+func populateLcflResponse(c *IntegrationConfigResponse, provider string, cfg map[string]string) {
+	switch provider {
+	case "prometheus":
+		c.PromURL = cfg["prometheus_url"]
+		c.PromTokenMask = maskSecret(cfg["prometheus_token"])
+		c.PromBasicAuth = cfg["prometheus_basic_auth_user"] // not secret
+	case "datadog":
+		c.DDAPIKeyMask = maskSecret(cfg["datadog_api_key"])
+		c.DDAppKeyMask = maskSecret(cfg["datadog_app_key"])
+		c.DDSite = cfg["datadog_site"]
+	case "cloudwatch":
+		c.AWSAccessKeyID = cfg["aws_access_key_id"] // public per AWS convention
+		c.AWSSecretMask = maskSecret(cfg["aws_secret_access_key"])
+		c.AWSRegion = cfg["aws_region"]
+	case "gcp":
+		c.GCPServiceMask = maskSecret(cfg["gcp_service_account_json"])
+		c.GCPProjectID = cfg["gcp_project_id"]
+	case "azure":
+		c.AzTenantID = cfg["azure_tenant_id"]
+		c.AzClientID = cfg["azure_client_id"]
+		c.AzSecretMask = maskSecret(cfg["azure_client_secret"])
+		c.AzSubID = cfg["azure_subscription_id"]
+		c.AzResourceURI = cfg["azure_resource_uri"]
+		c.AzRate = cfg["azure_rate_per_series"]
+	}
+}
+
+// errInvalid wraps a static-string client error so the LCFL validator
+// branches stay terse without depending on errors.New everywhere.
+type errInvalid string
+
+func (e errInvalid) Error() string { return string(e) }
+
+// LcflProviderEnvVars returns the canonical scanner env-var triple for
+// the given LCFL provider. Used by the SaaS worker (Sprint 2.3) to map
+// per-tenant integration_configs rows to the MG_<VENDOR>_* env vars
+// the scanner reads. Returned map keys are env-var names; values are
+// drawn from the decrypted config map.
+//
+// Returns an empty map if `provider` is not an LCFL provider or no
+// credentials are stored (the scanner will route to NOT_QUERIED).
+func LcflProviderEnvVars(provider string, cfg map[string]string) map[string]string {
+	out := map[string]string{}
+	switch provider {
+	case "prometheus":
+		if cfg["prometheus_url"] != "" {
+			out["MG_PROM_ENABLED"] = "1"
+			out["MG_PROM_URL"] = cfg["prometheus_url"]
+			if cfg["prometheus_token"] != "" {
+				out["MG_PROM_TOKEN"] = cfg["prometheus_token"]
+			}
+			if cfg["prometheus_basic_auth_user"] != "" && cfg["prometheus_basic_auth_pass"] != "" {
+				out["MG_PROM_BASIC_AUTH"] = cfg["prometheus_basic_auth_user"] + ":" + cfg["prometheus_basic_auth_pass"]
+			}
+		}
+	case "datadog":
+		if cfg["datadog_api_key"] != "" && cfg["datadog_app_key"] != "" {
+			out["MG_DD_ENABLED"] = "1"
+			out["MG_DD_API_KEY"] = cfg["datadog_api_key"]
+			out["MG_DD_APP_KEY"] = cfg["datadog_app_key"]
+			if cfg["datadog_site"] != "" {
+				out["MG_DD_SITE"] = cfg["datadog_site"]
+			}
+		}
+	case "cloudwatch":
+		if cfg["aws_access_key_id"] != "" && cfg["aws_secret_access_key"] != "" {
+			out["MG_AWS_ENABLED"] = "1"
+			out["AWS_ACCESS_KEY_ID"] = cfg["aws_access_key_id"]
+			out["AWS_SECRET_ACCESS_KEY"] = cfg["aws_secret_access_key"]
+			if cfg["aws_session_token"] != "" {
+				out["AWS_SESSION_TOKEN"] = cfg["aws_session_token"]
+			}
+			if cfg["aws_region"] != "" {
+				out["MG_AWS_REGION"] = cfg["aws_region"]
+			}
+		}
+	case "gcp":
+		if cfg["gcp_service_account_json"] != "" {
+			out["MG_GCP_ENABLED"] = "1"
+			// The scanner reads GOOGLE_APPLICATION_CREDENTIALS as a
+			// path. The worker (Sprint 2.3) is responsible for writing
+			// the cfg["gcp_service_account_json"] contents to a tmpfile
+			// and pointing GOOGLE_APPLICATION_CREDENTIALS at it; the
+			// special "MG_GCP_SA_JSON" key in this map carries the
+			// cleartext for the worker to handle.
+			out["MG_GCP_SA_JSON"] = cfg["gcp_service_account_json"]
+			if cfg["gcp_project_id"] != "" {
+				out["MG_GCP_PROJECT_ID"] = cfg["gcp_project_id"]
+			}
+		}
+	case "azure":
+		if cfg["azure_tenant_id"] != "" && cfg["azure_client_id"] != "" && cfg["azure_client_secret"] != "" {
+			out["MG_AZ_ENABLED"] = "1"
+			out["AZURE_TENANT_ID"] = cfg["azure_tenant_id"]
+			out["AZURE_CLIENT_ID"] = cfg["azure_client_id"]
+			out["AZURE_CLIENT_SECRET"] = cfg["azure_client_secret"]
+			if cfg["azure_subscription_id"] != "" {
+				out["AZURE_SUBSCRIPTION_ID"] = cfg["azure_subscription_id"]
+			}
+			if cfg["azure_resource_uri"] != "" {
+				out["MG_AZ_RESOURCE_URI"] = cfg["azure_resource_uri"]
+			}
+			if cfg["azure_rate_per_series"] != "" {
+				out["MG_AZ_RATE"] = cfg["azure_rate_per_series"]
+			}
+		}
+	}
+	return out
 }
