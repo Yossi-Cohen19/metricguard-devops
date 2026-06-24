@@ -573,6 +573,80 @@ func (h *IntegrationsHandler) Last(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// LcflEnvResponse carries the scanner env-var map. Keys are MG_<VENDOR>_*
+// / cloud-SDK env-var names; values are the per-tenant credentials drawn
+// from the decrypted integration_configs rows.
+type LcflEnvResponse struct {
+	Env map[string]string `json:"env"`
+}
+
+// LcflEnv returns the MG_<VENDOR>_* environment-variable map the scanner
+// needs to run the Live Cardinality Feedback Loop against this org's
+// configured providers. The CLI (`metricguard scan`) calls this with its
+// X-License-Key at scan start and injects the result into its process env
+// before LCFL runs — so a tenant configures providers once in the
+// dashboard and every CI scan picks them up without per-pipeline secret
+// wiring.
+//
+// SECURITY: this returns the org's OWN decrypted credentials to the org's
+// OWN license key over HTTPS. It is mounted under LicenseAuth + ProGuard
+// and additionally RequirePro-gated (Enterprise plan), matching the
+// scanner's Enterprise-only LCFL gate (core/license.py
+// cardinality_feedback_allowed). Credential values are redacted in logs by
+// the slog MaskingHandler. Only ENABLED LCFL providers are included; a
+// disabled or unconfigured provider contributes nothing.
+//
+// GET /api/v1/integrations/lcfl/env  (LicenseAuth + ProGuard + RequirePro)
+func (h *IntegrationsHandler) LcflEnv(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+
+	rows, err := h.db.Query(ctx,
+		`SELECT provider, config_enc FROM integration_configs
+		 WHERE org_id = $1 AND enabled = true`,
+		orgID,
+	)
+	if err != nil {
+		h.log.Error("lcfl env: query integrations", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer rows.Close()
+
+	merged := map[string]string{}
+	for rows.Next() {
+		var (
+			provider string
+			encCfg   []byte
+		)
+		if err := rows.Scan(&provider, &encCfg); err != nil {
+			continue
+		}
+		if !IsLcflProvider(provider) {
+			continue
+		}
+		var cfg map[string]string
+		// B-1: secrets read from the encrypted column only.
+		if err := json.Unmarshal(decodeConfig(h.cr, encCfg, nil), &cfg); err != nil {
+			continue
+		}
+		for k, v := range LcflProviderEnvVars(provider, cfg) {
+			merged[k] = v
+		}
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("lcfl env: rows iteration", "error", err, "org_id", orgID)
+	}
+
+	writeJSON(w, http.StatusOK, LcflEnvResponse{Env: merged})
+}
+
 // recordIntegrationFire stamps integration_configs.last_alert_at = NOW()
 // for the (orgID, provider) tuple. Called from every real alert dispatch
 // site (SARIF scan-summary Slack, auto-created Jira issue, Settings test-

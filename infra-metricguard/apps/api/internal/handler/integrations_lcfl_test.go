@@ -4,8 +4,19 @@
 package handler
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/metricguard/api/internal/crypto"
 )
 
 func TestIsLcflProvider(t *testing.T) {
@@ -303,5 +314,166 @@ func TestLcflProviderEnvVarsEmptyOnMissingCreds(t *testing.T) {
 func TestLcflProviderEnvVarsUnknownProvider(t *testing.T) {
 	if got := LcflProviderEnvVars("jira", map[string]string{"jira_email": "a@b.c"}); len(got) != 0 {
 		t.Errorf("jira is not an LCFL provider; expected empty, got %+v", got)
+	}
+}
+
+// ── LcflEnv handler tests (Wave-3 scanner-fetch loop) ────────────────────
+
+// lcflEnvRow is one mocked integration_configs row (enabled provider +
+// its encrypted config blob).
+type lcflEnvRow struct {
+	provider string
+	encCfg   []byte
+}
+
+// lcflEnvRows is a minimal pgx.Rows over a fixed slice, enough to drive
+// IntegrationsHandler.LcflEnv (which only calls Next/Scan/Err/Close).
+type lcflEnvRows struct {
+	rows []lcflEnvRow
+	i    int
+}
+
+func (r *lcflEnvRows) Close()                                       {}
+func (r *lcflEnvRows) Err() error                                   { return nil }
+func (r *lcflEnvRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (r *lcflEnvRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (r *lcflEnvRows) Next() bool                                   { r.i++; return r.i <= len(r.rows) }
+func (r *lcflEnvRows) Scan(dest ...any) error {
+	row := r.rows[r.i-1]
+	*(dest[0].(*string)) = row.provider
+	*(dest[1].(*[]byte)) = row.encCfg
+	return nil
+}
+func (r *lcflEnvRows) Values() ([]any, error) { return nil, nil }
+func (r *lcflEnvRows) RawValues() [][]byte    { return nil }
+func (r *lcflEnvRows) Conn() *pgx.Conn        { return nil }
+
+// lcflEnvDB is a DB whose Query returns the fixed rows; the other methods
+// are unused by LcflEnv.
+type lcflEnvDB struct{ rows *lcflEnvRows }
+
+func (d *lcflEnvDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, nil
+}
+func (d *lcflEnvDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return d.rows, nil
+}
+func (d *lcflEnvDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row { return nil }
+func (d *lcflEnvDB) Begin(ctx context.Context) (pgx.Tx, error)                     { return nil, nil }
+
+func newLcflTestCrypto(t *testing.T) *crypto.Crypto {
+	t.Helper()
+	cr, err := crypto.New(map[string][]byte{"v1": bytes.Repeat([]byte{0x44}, 32)}, "v1")
+	if err != nil {
+		t.Fatalf("crypto.New: %v", err)
+	}
+	return cr
+}
+
+func encLcflCfg(t *testing.T, cr *crypto.Crypto, m map[string]string) []byte {
+	t.Helper()
+	raw, _ := json.Marshal(m)
+	enc, err := encodeConfig(cr, raw)
+	if err != nil {
+		t.Fatalf("encodeConfig: %v", err)
+	}
+	return enc
+}
+
+// TestLcflEnvHandler proves the handler merges the env-var maps for every
+// ENABLED LCFL provider, skips non-LCFL rows (slack), and masks nothing in
+// the env payload (the scanner needs cleartext to authenticate).
+func TestLcflEnvHandler(t *testing.T) {
+	cr := newLcflTestCrypto(t)
+	db := &lcflEnvDB{rows: &lcflEnvRows{rows: []lcflEnvRow{
+		{provider: "prometheus", encCfg: encLcflCfg(t, cr, map[string]string{
+			"prometheus_url":   "https://prom.acme.io",
+			"prometheus_token": "secret-token",
+		})},
+		{provider: "datadog", encCfg: encLcflCfg(t, cr, map[string]string{
+			"datadog_api_key": "dd-api",
+			"datadog_app_key": "dd-app",
+			"datadog_site":    "datadoghq.eu",
+		})},
+		// Non-LCFL provider must be ignored even though it is enabled.
+		{provider: "slack", encCfg: encLcflCfg(t, cr, map[string]string{
+			"webhook_url": "https://hooks.slack.com/xxx",
+		})},
+	}}}
+	h := NewIntegrationsHandler(db, slog.Default(), cr)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_test"))
+	rec := httptest.NewRecorder()
+	h.LcflEnv(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp LcflEnvResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
+	}
+	want := map[string]string{
+		"MG_PROM_ENABLED": "1",
+		"MG_PROM_URL":     "https://prom.acme.io",
+		"MG_PROM_TOKEN":   "secret-token",
+		"MG_DD_ENABLED":   "1",
+		"MG_DD_API_KEY":   "dd-api",
+		"MG_DD_APP_KEY":   "dd-app",
+		"MG_DD_SITE":      "datadoghq.eu",
+	}
+	for k, v := range want {
+		if resp.Env[k] != v {
+			t.Errorf("env[%q]: got %q want %q", k, resp.Env[k], v)
+		}
+	}
+	// Slack must contribute nothing — no webhook or slack-shaped key.
+	for k := range resp.Env {
+		if strings.Contains(strings.ToLower(k), "slack") || strings.Contains(strings.ToLower(k), "webhook") {
+			t.Errorf("non-LCFL provider leaked into env: %q", k)
+		}
+	}
+}
+
+// TestLcflEnvUnauthorizedWithoutOrg pins the 401 path when no org is in
+// context (LicenseAuth normally guarantees one).
+func TestLcflEnvUnauthorizedWithoutOrg(t *testing.T) {
+	h := NewIntegrationsHandler(&lcflEnvDB{rows: &lcflEnvRows{}}, slog.Default(), newLcflTestCrypto(t))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
+	rec := httptest.NewRecorder()
+	h.LcflEnv(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status: got %d want 401 (body: %s)", rec.Code, rec.Body.String())
+	}
+}
+
+// TestLcflEnvRouteNoConflict proves the new static `/integrations/lcfl/env`
+// route coexists with the param `/integrations/{provider}/last` sibling on
+// a chi router without a registration panic, and that GET .../lcfl/env
+// dispatches to LcflEnv (not the {provider} param route).
+func TestLcflEnvRouteNoConflict(t *testing.T) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			t.Fatalf("chi route registration panicked (sibling conflict): %v", rec)
+		}
+	}()
+	cr := newLcflTestCrypto(t)
+	h := NewIntegrationsHandler(&lcflEnvDB{rows: &lcflEnvRows{}}, slog.Default(), cr)
+
+	r := chi.NewRouter()
+	r.Get("/integrations", h.List)
+	r.Put("/integrations/{provider}", h.Toggle)
+	r.Post("/integrations/{provider}/test", h.Test)
+	r.Get("/integrations/{provider}/last", h.Last)
+	r.Get("/integrations/lcfl/env", h.LcflEnv)
+
+	req := httptest.NewRequest(http.MethodGet, "/integrations/lcfl/env", nil)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_test"))
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /integrations/lcfl/env routed wrong: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
 }

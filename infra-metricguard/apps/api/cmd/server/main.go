@@ -410,6 +410,15 @@ func main() {
 			// there is no integration_configs row for (org, provider).
 			r.Get("/integrations/{provider}/last", integrationsH.Last)
 
+			// Wave-3 LCFL: the scanner (metricguard scan) fetches the
+			// per-tenant LCFL provider env-var map at scan start with its
+			// X-License-Key and injects MG_<VENDOR>_* before LCFL runs, so
+			// configuring providers once in the dashboard drives every CI
+			// scan. RequirePro-gated (Enterprise plan) to match the
+			// scanner's Enterprise-only cardinality-feedback gate; returns
+			// the org's own decrypted creds to the org's own license key.
+			r.With(middleware.RequirePro).Get("/integrations/lcfl/env", integrationsH.LcflEnv)
+
 			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
 			// Audit batch rank=13 — same per-org dashboard read cap as the
 			// other aggregation endpoints.
