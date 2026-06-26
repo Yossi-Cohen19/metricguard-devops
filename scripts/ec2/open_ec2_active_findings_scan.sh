@@ -100,7 +100,7 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 518 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# 479 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
 # Dedup by repo name (case-sensitive). Alphabetical-by-name sequential
 # sharding. Trailing comment tags origin campaign for provenance.
 # ──────────────────────────────────────────────────────────────────
@@ -118,7 +118,6 @@ REPOS=(
   "https://github.com/influxdata/kapacitor.git"  # r953
   "https://github.com/m3db/m3.git"  # r953
   "https://github.com/moodle/moodle.git"  # r954_part2
-  "https://github.com/NServiceBus/NServiceBus.git"  # r954_part2
   "https://github.com/Arize-ai/phoenix.git"  # r953
   "https://github.com/PrefectHQ/prefect.git"  # r954_part2
   "https://github.com/RasaHQ/rasa.git"  # r954_part2
@@ -136,20 +135,16 @@ REPOS=(
   "https://github.com/BerriAI/litellm.git"  # r953
   "https://github.com/google/mtail.git"  # r954_part2
   "https://github.com/hashicorp/nomad-autoscaler.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-python-contrib.git"  # r954_part2
   "https://github.com/VictoriaMetrics/operator.git"  # r953
   "https://github.com/prometheus/prometheus.git"  # r953
   "https://github.com/crossplane/provider-aws.git"  # r954_part2
   "https://github.com/apache/rocketmq-connect.git"  # r954_part2
   "https://github.com/microsoft/semantic-kernel.git"  # r953
-  "https://github.com/soto-project/soto.git"  # r955_part3
   "https://github.com/syncthing/syncthing.git"  # r953
   "https://github.com/palantir/tritium.git"  # r955_part3
   # ── S5 (19) — proj 0h49m scan — ANCHOR: amazon-cloudwatch-agent ──
   "https://github.com/aws/amazon-cloudwatch-agent.git"  # r954_part2
   "https://github.com/apache/apisix.git"  # r954_part2
-  "https://github.com/commanded/commanded.git"  # r955_part3
-  "https://github.com/denoland/deno.git"  # r954_part2
   "https://github.com/dexidp/dex.git"  # r955_part3
   "https://github.com/forem/forem.git"  # r954_part2
   "https://github.com/grpc/grpc-go.git"  # r955_part3
@@ -159,7 +154,6 @@ REPOS=(
   "https://github.com/mongodb/mongo.git"  # r955_part3
   "https://github.com/prometheus/node_exporter.git"  # r953
   "https://github.com/open-telemetry/opentelemetry-go-contrib.git"  # r953
-  "https://github.com/psycopg/psycopg.git"  # r955_part3
   "https://github.com/Radarr/Radarr.git"  # r954_part2
   "https://github.com/seata/seata.git"  # r953
   "https://github.com/apache/shardingsphere.git"  # r953
@@ -180,7 +174,6 @@ REPOS=(
   "https://github.com/DataDog/integrations-core.git"  # r953
   "https://github.com/micronaut-projects/micronaut-micrometer.git"  # r953
   "https://github.com/netbirdio/netbird.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-python.git"  # r955_part3
   "https://github.com/paritytech/polkadot-sdk.git"  # r953
   "https://github.com/apache/samza.git"  # r953
   "https://github.com/getsentry/sentry-go.git"  # r955_part3
@@ -189,7 +182,6 @@ REPOS=(
   "https://github.com/typeorm/typeorm.git"  # r955_part3
   # ── S7 (21) — proj 0h49m scan — ANCHOR: airflow ──
   "https://github.com/apache/airflow.git"  # r953
-  "https://github.com/honeycombio/beeline-python.git"  # r954_part2
   "https://github.com/caddyserver/caddy.git"  # r953
   "https://github.com/apache/camel.git"  # r953
   "https://github.com/dapr/dapr.git"  # r955_part3
@@ -233,7 +225,6 @@ REPOS=(
   "https://github.com/spring-cloud/spring-cloud-gateway.git"  # r955_part3
   # ── S9 (21) — proj 0h49m scan — ANCHOR: argo-cd ──
   "https://github.com/argoproj/argo-cd.git"  # r953
-  "https://github.com/autometrics-dev/autometrics-rs.git"  # r954_part2
   "https://github.com/Azure/azure-functions-host.git"  # r953
   "https://github.com/centrifugal/centrifugo.git"  # r953
   "https://github.com/distribution/distribution.git"  # r953
@@ -256,14 +247,10 @@ REPOS=(
   # ── S10 (21) — proj 0h49m scan — ANCHOR: alloy ──
   "https://github.com/grafana/alloy.git"  # r953
   "https://github.com/runatlantis/atlantis.git"  # r955_part3
-  "https://github.com/dashbitco/broadway.git"  # r955_part3
-  "https://github.com/ChartsOrg/Charts.git"  # r954_part2
-  "https://github.com/hazelcast/hazelcast-jet.git"  # r953
   "https://github.com/Infisical/infisical.git"  # r953
   "https://github.com/jina-ai/jina.git"  # r954_part2
   "https://github.com/provectus/kafka-ui.git"  # r955_part3
   "https://github.com/kserve/kserve.git"  # r953
-  "https://github.com/localstack/localstack.git"  # r955_part3
   "https://github.com/Cysharp/MagicOnion.git"  # r953
   "https://github.com/metriport/metriport.git"  # r955_part3
   "https://github.com/newrelic/node-newrelic.git"  # r955_part3
@@ -279,7 +266,6 @@ REPOS=(
   "https://github.com/google/cadvisor.git"  # r955_part3
   "https://github.com/alibaba/canal.git"  # r954_part2
   "https://github.com/concourse/concourse.git"  # r953
-  "https://github.com/DataDog/datadogpy.git"  # r953
   "https://github.com/hyperledger/fabric.git"  # r953
   "https://github.com/grafana/grafana.git"  # r953
   "https://github.com/infinispan/infinispan.git"  # r953
@@ -305,7 +291,6 @@ REPOS=(
   "https://github.com/confident-ai/deepeval.git"  # r954_part2
   "https://github.com/django/django.git"  # r954_part2
   "https://github.com/envoyproxy/envoy.git"  # r954_part2
-  "https://github.com/lm-sys/FastChat.git"  # r954_part2
   "https://github.com/OpenFeign/feign.git"  # r953
   "https://github.com/apache/flink.git"  # r953
   "https://github.com/fluxcd/flux.git"  # r955_part3
@@ -322,7 +307,6 @@ REPOS=(
   # ── S13 (21) — proj 0h49m scan — ANCHOR: authelia ──
   "https://github.com/authelia/authelia.git"  # r954_part2
   "https://github.com/eclipse/ditto.git"  # r953
-  "https://github.com/pallets/flask.git"  # r955_part3
   "https://github.com/grpc-ecosystem/go-grpc-middleware.git"  # r955_part3
   "https://github.com/great-expectations/great_expectations.git"  # r953
   "https://github.com/apache/hive.git"  # r953
@@ -333,11 +317,9 @@ REPOS=(
   "https://github.com/quarkusio/quarkus.git"  # r953
   "https://github.com/readysettech/readyset.git"  # r953
   "https://github.com/resilience4j/resilience4j.git"  # r955_part3
-  "https://github.com/ReactiveX/RxSwift.git"  # r954_part2
   "https://github.com/SeldonIO/seldon-core.git"  # r953
   "https://github.com/prometheus/snmp_exporter.git"  # r954_part2
   "https://github.com/spring-projects/spring-batch.git"  # r953
-  "https://github.com/symfony/symfony.git"  # r955_part3
   "https://github.com/vectordotdev/vector.git"  # r953
   "https://github.com/vllm-project/vllm.git"  # r953
   "https://github.com/wildfly/wildfly.git"  # r955_part3
@@ -350,7 +332,6 @@ REPOS=(
   "https://github.com/goharbor/harbor.git"  # r953
   "https://github.com/newrelic/helm-charts.git"  # r954_part2
   "https://github.com/http4k/http4k.git"  # r955_part3
-  "https://github.com/cilium/hubble.git"  # r953
   "https://github.com/langfuse/langfuse.git"  # r954_part2
   "https://github.com/elastic/logstash.git"  # r954_part2
   "https://github.com/kubernetes-sigs/metrics-server.git"  # r954_part2
@@ -390,7 +371,6 @@ REPOS=(
   "https://github.com/automatisch/automatisch.git"  # r954_part2
   "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
   "https://github.com/redpanda-data/connect.git"  # r953
-  "https://github.com/devstream-io/devstream.git"  # r953
   "https://github.com/glasskube/glasskube.git"  # r955_part3
   "https://github.com/VictoriaMetrics/helm-charts.git"  # r954_part2
   "https://github.com/k3s-io/k3s.git"  # r955_part3
@@ -400,10 +380,8 @@ REPOS=(
   "https://github.com/grafana/mimir.git"  # r953
   "https://github.com/zalando/nakadi.git"  # r953
   "https://github.com/NuGet/NuGetGallery.git"  # r953
-  "https://github.com/opensearch-project/OpenSearch.git"  # r955_part3
   "https://github.com/Azure/prometheus-collector.git"  # r953
   "https://github.com/getredash/redash.git"  # r953
-  "https://github.com/Netflix/servo.git"  # r954_part2
   "https://github.com/DataDog/terraform-provider-datadog.git"  # r954_part2
   "https://github.com/baptisteArno/typebot.io.git"  # r954_part2
   "https://github.com/yugabyte/yugabyte-db.git"  # r953
@@ -426,7 +404,6 @@ REPOS=(
   "https://github.com/kubernetes-sigs/prometheus-adapter.git"  # r953
   "https://github.com/jenkinsci/prometheus-plugin.git"  # r953
   "https://github.com/apache/spark.git"  # r954_part2
-  "https://github.com/Netflix/spectator-py.git"  # r954_part2
   "https://github.com/supabase/supavisor.git"  # r953
   "https://github.com/cilium/tetragon.git"  # r953
   # ── S18 (16) — proj 0h49m scan — ANCHOR: apm-agent-java ──
@@ -444,7 +421,6 @@ REPOS=(
   "https://github.com/pomerium/pomerium.git"  # r953
   "https://github.com/PostHog/posthog.git"  # r953
   "https://github.com/oliver006/redis_exporter.git"  # r953
-  "https://github.com/confluentinc/schema-registry.git"  # r955_part3
   "https://github.com/prometheus-community/windows_exporter.git"  # r954_part2
   # ── S19 (18) — proj 0h49m scan — ANCHOR: aptabase ──
   "https://github.com/aptabase/aptabase.git"  # r954_part2
@@ -466,7 +442,6 @@ REPOS=(
   "https://github.com/ydb-platform/ydb.git"  # r955_part3
   "https://github.com/Netflix/zuul.git"  # r953
   # ── S20 (18) — proj 0h49m scan — ANCHOR: ansible ──
-  "https://github.com/ansible/ansible.git"  # r954_part2
   "https://github.com/ansible/awx.git"  # r953
   "https://github.com/cert-manager/cert-manager.git"  # r953
   "https://github.com/chaos-mesh/chaos-mesh.git"  # r953
@@ -487,7 +462,6 @@ REPOS=(
   # ── S21 (19) — proj 0h49m scan — ANCHOR: aptos-core ──
   "https://github.com/aptos-labs/aptos-core.git"  # r953
   "https://github.com/apache/beam.git"  # r953
-  "https://github.com/Rapptz/discord.py.git"  # r954_part2
   "https://github.com/firebase/firebase-js-sdk.git"  # r954_part2
   "https://github.com/hashicorp/go-metrics.git"  # r954_part2
   "https://github.com/atlassian/gostatsd.git"  # r953
@@ -517,7 +491,6 @@ REPOS=(
   "https://github.com/deepset-ai/haystack.git"  # r954_part2
   "https://github.com/ory/keto.git"  # r955_part3
   "https://github.com/marqo-ai/marqo.git"  # r953
-  "https://github.com/Netflix/metaflow.git"  # r954_part2
   "https://github.com/meteor/meteor.git"  # r955_part3
   "https://github.com/ray-project/ray.git"  # r953
   "https://github.com/temporalio/sdk-java.git"  # r953
@@ -530,16 +503,13 @@ REPOS=(
   "https://github.com/dotnet/aspnetcore.git"  # r953
   "https://github.com/Azure/azure-monitor-baseline-alerts.git"  # r954_part2
   "https://github.com/cortexproject/cortex.git"  # r953
-  "https://github.com/python/cpython.git"  # r954_part2
   "https://github.com/emissary-ingress/emissary.git"  # r953
   "https://github.com/etcd-io/etcd.git"  # r953
   "https://github.com/rancher/fleet.git"  # r953
   "https://github.com/hummingbird-project/hummingbird.git"  # r953
   "https://github.com/codenotary/immudb.git"  # r953
   "https://github.com/Netflix/mantis.git"  # r953
-  "https://github.com/netbox-community/netbox.git"  # r955_part3
   "https://github.com/newrelic/newrelic-java-agent.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-cpp.git"  # r955_part3
   "https://github.com/kubeflow/pipelines.git"  # r953
   "https://github.com/prestodb/presto.git"  # r955_part3
   "https://github.com/spring-projects/spring-boot.git"  # r953
@@ -547,7 +517,6 @@ REPOS=(
   "https://github.com/microsoft/vscode.git"  # r954_part2
   "https://github.com/wandb/wandb.git"  # r955_part3
   # ── S24 (20) — proj 0h49m scan — ANCHOR: bagisto ──
-  "https://github.com/bagisto/bagisto.git"  # r954_part2
   "https://github.com/apache/cassandra.git"  # r953
   "https://github.com/cloudflare/cloudflared.git"  # r953
   "https://github.com/newrelic/go-agent.git"  # r953
@@ -583,10 +552,7 @@ REPOS=(
   "https://github.com/openobserve/openobserve.git"  # r953
   "https://github.com/open-telemetry/opentelemetry-dotnet.git"  # r953
   "https://github.com/apache/ozone.git"  # r953
-  "https://github.com/sanic-org/sanic.git"  # r953
   "https://github.com/sofastack/sofa-rpc.git"  # r953
-  "https://github.com/sqlfluff/sqlfluff.git"  # r954_part2
-  "https://github.com/AUTOMATIC1111/stable-diffusion-webui.git"  # r954_part2
   "https://github.com/hashicorp/vault.git"  # r953
   # ── S26 (20) — proj 0h49m scan — ANCHOR: ApplicationInsights-dotnet ──
   "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
@@ -623,8 +589,6 @@ REPOS=(
   "https://github.com/jaegertracing/jaeger.git"  # r954_part2
   "https://github.com/magento/magento2.git"  # r955_part3
   "https://github.com/dotnet/orleans.git"  # r953
-  "https://github.com/microsoft/promptflow.git"  # r953
-  "https://github.com/apache/skywalking.git"  # r954_part2
   "https://github.com/authzed/spicedb.git"  # r954_part2
   "https://github.com/grafana/synthetic-monitoring-agent.git"  # r953
   "https://github.com/softwaremill/tapir.git"  # r955_part3
@@ -639,8 +603,6 @@ REPOS=(
   "https://github.com/github/gh-ost.git"  # r955_part3
   "https://github.com/zeromicro/go-zero.git"  # r955_part3
   "https://github.com/oracle/helidon.git"  # r953
-  "https://github.com/hyperf/hyperf.git"  # r953
-  "https://github.com/google/jax.git"  # r954_part2
   "https://github.com/ipfs/kubo.git"  # r955_part3
   "https://github.com/mattermost/mattermost.git"  # r953
   "https://github.com/n8n-io/n8n.git"  # r953
@@ -650,7 +612,6 @@ REPOS=(
   "https://github.com/prometheus-community/postgres_exporter.git"  # r953
   "https://github.com/timescale/promscale.git"  # r953
   "https://github.com/RocketChat/Rocket.Chat.git"  # r953
-  "https://github.com/apple/swift-distributed-actors.git"  # r954_part2
 )
 
 # Only one confirmed basename collision across this repo set.
