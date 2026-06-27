@@ -16,10 +16,14 @@ export function SourceToSinkSection() {
       <div className="relative z-10 mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
         <ScrollReveal>
           <div className="mb-12 text-center">
-            <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
+            <span className="mb-4 inline-flex items-center gap-2 rounded-full border border-sky-400/20 bg-sky-400/[0.06] px-3 py-1 font-mono text-[11px] uppercase tracking-[0.22em] text-sky-300/80">
+              <span className="h-1.5 w-1.5 animate-mg-live-dot rounded-full bg-sky-400" />
+              The pipeline
+            </span>
+            <h2 className="bg-gradient-to-b from-white to-slate-400 bg-clip-text text-3xl font-semibold tracking-tight text-transparent md:text-5xl">
               {SECTION_COPY.heading}
             </h2>
-            <p className="mx-auto mt-3 max-w-2xl text-sm text-slate-400 md:text-base">
+            <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-slate-400 md:text-base">
               {SECTION_COPY.subcopy}
             </p>
           </div>
