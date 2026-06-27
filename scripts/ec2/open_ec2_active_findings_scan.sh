@@ -614,9 +614,13 @@ REPOS=(
   "https://github.com/RocketChat/Rocket.Chat.git"  # r953
 )
 
-# Only one confirmed basename collision across this repo set.
-# Same suffix-org collision-fix logic as the original launcher.
-COLLISION_NAMES="flux queues operator agent charts connect"
+# Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
+# from the final REPOS array below (after any MG_REPOS_FILE override), so the list
+# can never go stale. A hardcoded list previously missed `helm-charts` (newrelic /
+# prometheus-community / VictoriaMetrics) and `go-metrics` (armon / hashicorp),
+# letting them collide into a single mg_<name>.json that read as one repo "split"
+# across shards. Colliding basenames get org-prefixed (e.g. newrelic-helm-charts)
+# so every repo produces a unique output and is scanned exactly once in one shard.
 
 # ── MG_REPOS_FILE override (targeted scans, e.g. a Java-only confirm run) ──
 # When MG_REPOS_FILE points at a newline-separated list of git URLs, REPLACE the
@@ -643,6 +647,18 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
     SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
   done
 fi
+
+# Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
+# arrays). Emits the basenames that appear under MORE THAN ONE distinct org;
+# those get org-prefixed in the per-shard clone loop so they never collide.
+COLLISION_NAMES="$(
+  for _u in "${REPOS[@]}"; do
+    _bn="$(basename "$_u" .git)"
+    _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+    printf '%s %s\n' "$_bn" "$_org"
+  done | sort -u | awk '{print $1}' | uniq -d | tr '\n' ' ' | sed -E 's/ +$//'
+)"
+echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
 TOTAL_REPOS=${#REPOS[@]}
 # Shard sizing (default corpus; overridden above when MG_REPOS_FILE is set).
@@ -896,7 +912,8 @@ echo "=== Engine ready: \$(metricguard --version) ==="
 SHARD_REPOS=(
 ${SHARD_REPO_LIST})
 
-COLLISION_NAMES="flux queues operator agent charts connect"
+# Injected from the launcher's auto-detected cross-org collision set (see above).
+COLLISION_NAMES="${COLLISION_NAMES}"
 REPOS_DIR="/opt/MetricGuard/repos"
 mkdir -p "\$REPOS_DIR"
 
