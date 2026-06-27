@@ -12,14 +12,14 @@ export type XrayPhase = (typeof XRAY_PHASES)[number];
 export const XRAY_FINAL_PHASE: XrayPhase = 'cost_counted';
 
 // Dwell per phase, ms. Deliberately slow so the eye can follow the red dot
-// travel source → param → sink before the verdict lights (2026-06-27: ~2.7×
-// the original 60/220/220/280/180 timing, per landing-polish feedback).
+// travel source → param → sink before the verdict lights (2026-06-27: nudged
+// up again to ~3.4× the original 60/220/220/280/180, per landing feedback).
 const STEP_MS: Partial<Record<XrayPhase, number>> = {
-  idle: 140,
-  pulse_source: 620,
-  pulse_param: 620,
-  pulse_sink: 720,
-  critical_lit: 340,
+  idle: 180,
+  pulse_source: 800,
+  pulse_param: 800,
+  pulse_sink: 900,
+  critical_lit: 420,
 };
 
 export interface UseXrayTraceSequenceOpts {

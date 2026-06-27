@@ -11,15 +11,15 @@ describe('useXrayTraceSequence', () => {
       useXrayTraceSequence({ reducedMotion: false, visible: true, key: 'go' }),
     );
     expect(result.current.phase).toBe('idle');
-    act(() => { vi.advanceTimersByTime(140); });
+    act(() => { vi.advanceTimersByTime(180); });
     expect(result.current.phase).toBe('pulse_source');
-    act(() => { vi.advanceTimersByTime(620); });
+    act(() => { vi.advanceTimersByTime(800); });
     expect(result.current.phase).toBe('pulse_param');
-    act(() => { vi.advanceTimersByTime(620); });
+    act(() => { vi.advanceTimersByTime(800); });
     expect(result.current.phase).toBe('pulse_sink');
-    act(() => { vi.advanceTimersByTime(720); });
+    act(() => { vi.advanceTimersByTime(900); });
     expect(result.current.phase).toBe('critical_lit');
-    act(() => { vi.advanceTimersByTime(340); });
+    act(() => { vi.advanceTimersByTime(420); });
     expect(result.current.phase).toBe('cost_counted');
   });
 
@@ -35,10 +35,10 @@ describe('useXrayTraceSequence', () => {
       ({ visible }) => useXrayTraceSequence({ reducedMotion: false, visible, key: 'go' }),
       { initialProps: { visible: false } },
     );
-    act(() => { vi.advanceTimersByTime(3000); });
+    act(() => { vi.advanceTimersByTime(4000); });
     expect(result.current.phase).toBe('idle');
     rerender({ visible: true });
-    act(() => { vi.advanceTimersByTime(140); });
+    act(() => { vi.advanceTimersByTime(180); });
     expect(result.current.phase).toBe('pulse_source');
   });
 
@@ -47,10 +47,10 @@ describe('useXrayTraceSequence', () => {
       ({ key }) => useXrayTraceSequence({ reducedMotion: false, visible: true, key }),
       { initialProps: { key: 'go' } },
     );
-    act(() => { vi.advanceTimersByTime(3000); });
+    act(() => { vi.advanceTimersByTime(4000); });
     expect(result.current.phase).toBe('cost_counted');
     rerender({ key: 'py' });
-    act(() => { vi.advanceTimersByTime(140); });
+    act(() => { vi.advanceTimersByTime(180); });
     expect(result.current.phase).toBe('pulse_source');
   });
 

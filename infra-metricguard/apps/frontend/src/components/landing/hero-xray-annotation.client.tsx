@@ -98,6 +98,48 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
         </motion.span>
       </div>
 
+      {/* Primary actions pinned to the top so they're reachable without
+          scrolling the annotation column. */}
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenOverlay(activeOverlay === 'why' ? null : 'why')}
+          className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+            activeOverlay === 'why'
+              ? 'border-[var(--mg-info)]/60 bg-[var(--mg-info)]/10 text-foreground'
+              : 'border-border/40 text-muted-foreground hover:text-foreground'
+          }`}
+          aria-expanded={activeOverlay === 'why'}
+          aria-controls="xray-overlay-why"
+          data-testid="xray-why-risky-toggle"
+        >
+          <span>Why is this risky?</span>
+          <ChevronRight
+            aria-hidden="true"
+            className={`h-3 w-3 transition-transform ${activeOverlay === 'why' ? 'rotate-90' : ''}`}
+          />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onOpenOverlay(activeOverlay === 'fix' ? null : 'fix')}
+          className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
+            activeOverlay === 'fix'
+              ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-200'
+              : 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300 hover:bg-emerald-500/10'
+          }`}
+          aria-expanded={activeOverlay === 'fix'}
+          aria-controls="xray-overlay-fix"
+          data-testid="xray-remediation-toggle"
+        >
+          <span>Remediation — bound the label</span>
+          <ChevronRight
+            aria-hidden="true"
+            className={`h-3 w-3 transition-transform ${activeOverlay === 'fix' ? 'rotate-90' : ''}`}
+          />
+        </button>
+      </div>
+
       {/* Deterministic-proof trust badge — which engine proved this, not an LLM. */}
       <div
         data-testid="xray-proof-engine"
@@ -180,47 +222,6 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
           </p>
         )}
       </div>
-
-      {/* Why-is-this-risky toggle — opens an overlay panel covering the full
-          IDE area so the body has room to breathe (the annotation column
-          itself is too narrow). */}
-      <button
-        type="button"
-        onClick={() => onOpenOverlay(activeOverlay === 'why' ? null : 'why')}
-        className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
-          activeOverlay === 'why'
-            ? 'border-[var(--mg-info)]/60 bg-[var(--mg-info)]/10 text-foreground'
-            : 'border-border/40 text-muted-foreground hover:text-foreground'
-        }`}
-        aria-expanded={activeOverlay === 'why'}
-        aria-controls="xray-overlay-why"
-        data-testid="xray-why-risky-toggle"
-      >
-        <span>Why is this risky?</span>
-        <ChevronRight
-          aria-hidden="true"
-          className={`h-3 w-3 transition-transform ${activeOverlay === 'why' ? 'rotate-90' : ''}`}
-        />
-      </button>
-
-      <button
-        type="button"
-        onClick={() => onOpenOverlay(activeOverlay === 'fix' ? null : 'fix')}
-        className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
-          activeOverlay === 'fix'
-            ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-200'
-            : 'border-emerald-500/30 bg-emerald-500/5 text-emerald-300 hover:bg-emerald-500/10'
-        }`}
-        aria-expanded={activeOverlay === 'fix'}
-        aria-controls="xray-overlay-fix"
-        data-testid="xray-remediation-toggle"
-      >
-        <span>Remediation — bound the label</span>
-        <ChevronRight
-          aria-hidden="true"
-          className={`h-3 w-3 transition-transform ${activeOverlay === 'fix' ? 'rotate-90' : ''}`}
-        />
-      </button>
 
       <div
         data-testid="xray-ssa-pill"
