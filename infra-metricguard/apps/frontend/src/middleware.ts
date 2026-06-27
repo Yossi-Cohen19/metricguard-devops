@@ -154,7 +154,11 @@ export default async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
+    // NOTE: keep static media extensions (incl. mp4/webm — the landing ambient
+    // loops) in this exclusion list. Anything NOT excluded here falls through to
+    // the Clerk middleware, which fail-closes to 404 in production (it passes
+    // through in dev — which is why a missing extension only breaks staging).
+    "/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|mp4|webm|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)",
     "/(api|trpc)(.*)",
   ],
 };

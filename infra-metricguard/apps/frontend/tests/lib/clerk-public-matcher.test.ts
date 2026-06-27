@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 // middleware uses at runtime. Admin routes are NOT tested here — they
 // run through a separate isAdminRoute → 404 layer.
 
-import { PUBLIC_ROUTE_PATTERNS } from '@/middleware';
+import { PUBLIC_ROUTE_PATTERNS, config } from '@/middleware';
 
 // Minimal NextRequest-like double — Clerk's createRouteMatcher only
 // reads .nextUrl.pathname (or .url for the next-runtime fallback).
@@ -95,6 +95,35 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
         isPublic(fakeRequest(sample) as unknown as Request),
         `pattern ${pattern} did not match its representative path ${sample}`,
       ).toBe(true);
+    }
+  });
+});
+
+// The static-extension exclusion regex (config.matcher[0]). Paths it does NOT
+// match bypass the Clerk middleware and are served as static files. A missing
+// extension here makes the asset fall through to middleware → 404 in production
+// (but pass-through in dev) — exactly the bug that froze the landing ambient
+// loops (.webm/.mp4) on staging while they animated fine locally.
+describe('Clerk middleware: static-asset exclusion (config.matcher)', () => {
+  const matcherRe = new RegExp(`^${config.matcher[0]}$`);
+
+  it('excludes media/static assets (incl. ambient .webm/.mp4) from the middleware', () => {
+    const excluded = [
+      '/hero-ambient/loop.webm',
+      '/hero-ambient/loop.mp4',
+      '/source-to-sink-ambient/loop.webm',
+      '/source-to-sink-ambient/loop.mp4',
+      '/see-it-run-ambient/loop.webm',
+      '/hero-ambient/poster.png', // sanity: images were already excluded
+    ];
+    for (const p of excluded) {
+      expect(matcherRe.test(p), `${p} should bypass the middleware (static asset)`).toBe(false);
+    }
+  });
+
+  it('still routes real page/app paths through the middleware', () => {
+    for (const p of ['/findings', '/settings', '/overview']) {
+      expect(matcherRe.test(p), `${p} should run through the middleware`).toBe(true);
     }
   });
 });
