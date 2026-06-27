@@ -190,7 +190,7 @@ export function HeroXray() {
                     'repeating-linear-gradient(to bottom, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
                 }}
               />
-              <pre className="h-full overflow-x-auto overflow-y-auto font-mono text-[11px] leading-6 md:text-[13px]">
+              <pre className="h-full overflow-x-auto overflow-y-auto font-mono text-[10px] leading-5 md:text-[11.5px] md:leading-[1.45]">
                 {lines.map((line, i) => {
                   const lineNo = i + 1;
                   const isHighlight = lineNo === sample.highlightLine;

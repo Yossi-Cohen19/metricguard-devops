@@ -2,7 +2,7 @@
 
 import type { RefObject } from 'react';
 import { motion } from 'motion/react';
-import { ChevronRight } from 'lucide-react';
+import { ChevronRight, ShieldCheck } from 'lucide-react';
 import { DURATION, EASE } from '@/lib/motion';
 import { useCountUp } from '@/lib/motion/use-count-up';
 import { useXrayPhase, useXrayReducedMotion } from '@/components/landing/hero-xray/xray-trace-context';
@@ -13,6 +13,35 @@ const HOP_LABEL: Record<XraySample['taintHops'][number]['role'], string> = {
   source: 'SOURCE',
   param: 'PARAM',
   sink: 'SINK',
+};
+
+// The deterministic engine that proved each finding — surfaced as a trust
+// badge ("no LLMs in the analysis path"). Names match the Engine Surface Map:
+// Go/TS/Java carry "-SSA-" rule ids (SSA-validated); the rest are proven by
+// their language DFA engine. Mirrors the real scan-JSON `validated_by` field.
+const PROOF_ENGINE: Record<XraySample['language'], string> = {
+  go: 'Go SSA',
+  ts: 'TypeScript SSA',
+  js: 'JavaScript DFA',
+  java: 'JDT SSA',
+  cs: 'C# DFA',
+  py: 'Python DFA',
+  rs: 'Rust DFA',
+  rb: 'Ruby DFA',
+  php: 'PHP DFA',
+  cpp: 'C++ DFA',
+  scala: 'Scala DFA',
+  swift: 'Swift DFA',
+  dart: 'Dart DFA',
+  ex: 'Elixir DFA',
+  lua: 'Lua DFA',
+  kt: 'Kotlin DFA',
+  groovy: 'Groovy DFA',
+  hcl: 'HCL DFA',
+  sh: 'Shell DFA',
+  sql: 'SQL DFA',
+  json: 'JSON scanner',
+  yaml: 'YAML scanner',
 };
 
 interface Props {
@@ -39,6 +68,11 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
       ? animatedCost
       : 0;
   const critical = phase === 'critical_lit';
+  // Deterministic-proof badge: SSA-validated (Go/TS/Java) vs DFA-proven (rest),
+  // derived from the sample's own rule id so it stays per-language accurate.
+  const isSsaProven = sample.ruleId.includes('-SSA-');
+  const proofVerb = isSsaProven ? 'SSA-validated' : 'DFA-proven';
+  const proofEngine = PROOF_ENGINE[sample.language];
   return (
     <motion.aside
       key={sample.language}
@@ -64,6 +98,31 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
         </motion.span>
       </div>
 
+      {/* Deterministic-proof trust badge — which engine proved this, not an LLM. */}
+      <div
+        data-testid="xray-proof-engine"
+        className="flex items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/[0.06] px-2 py-1"
+      >
+        <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+        <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
+          {proofVerb}
+        </span>
+        <span className="font-mono text-[10px] text-muted-foreground">· {proofEngine}</span>
+      </div>
+
+      {/* Taint trace header + cardinality verdict on the leaked label. */}
+      <div className="flex items-center justify-between">
+        <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted-foreground">
+          Taint trace
+        </span>
+        <span
+          data-testid="xray-cardinality-class"
+          className="rounded-sm border border-[var(--mg-danger)]/30 bg-[var(--mg-danger)]/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--mg-danger)]"
+        >
+          Unbounded
+        </span>
+      </div>
+
       <ol className="space-y-1.5">
         {sample.taintHops.map((hop) => {
           const isActive =
@@ -79,18 +138,20 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
               ref={hop.role === 'sink' ? (sinkRef as RefObject<HTMLLIElement | null>) : undefined}
               className="flex items-start gap-2 rounded-md px-1 font-mono text-[11px] transition-all duration-200 data-[trace-active=true]:bg-red-500/10 data-[trace-active=true]:ring-1 data-[trace-active=true]:ring-red-400/60"
             >
-              <span className="w-12 shrink-0 font-semibold uppercase tracking-wider text-muted-foreground">
+              <span className="w-12 shrink-0 pt-px font-semibold uppercase tracking-wider text-muted-foreground">
                 {HOP_LABEL[hop.role]}
               </span>
-              <code
-                className={
-                  hop.role === 'sink'
-                    ? 'break-all text-red-300'
-                    : 'break-all text-foreground'
-                }
-              >
-                {hop.symbol}
-              </code>
+              {/* Symbol + file:line stacked in a column so the location line
+                  never competes with the symbol for row width (a long filename
+                  was collapsing break-all symbols to one char per line). */}
+              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <code className={hop.role === 'sink' ? 'break-all text-red-300' : 'break-all text-foreground'}>
+                  {hop.symbol}
+                </code>
+                <span className="truncate text-[9px] tabular-nums text-muted-foreground/55">
+                  {hop.file}:{hop.line}
+                </span>
+              </span>
             </li>
           );
         })}
