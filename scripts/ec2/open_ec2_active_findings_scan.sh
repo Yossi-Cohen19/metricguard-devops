@@ -16,15 +16,19 @@
 # 40 shards × 64 vCPU = 2,560 vCPU total (fits the 2,600-vCPU spot quota).
 #   (Was 28 shards / 1,792 vCPU; bumped 2026-06-21 now that quota allows 40.)
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
-# Sharding: the two giant monorepos that can't be split (azure-sdk-for-net
-#   ~93m, kibana ~59m) each get a dedicated shard (S1, S2); the remaining
-#   ~516 repos are split EVENLY across the other (NUM_SHARDS-2) shards. The
-#   SHARD_SIZES/SHARD_STARTS arrays are now COMPUTED from NUM_SHARDS +
-#   TOTAL_REPOS (see below), not hand-tuned, so changing NUM_SHARDS is a
-#   one-line edit. (The previous hand-tuned 28-shard LPT pack by round956
-#   per-repo wall time was retired with the 28→40 bump.) Wall time is still
-#   floored by azure's ~93m on S1; the even split just makes every other
-#   shard lighter (~14 repos vs the old ~20). Repos kept in array order.
+# Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, median of rounds 981/983/985 on
+#   c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
+#   shard's wall == sum of its repos' scan times; LPT assigns each repo
+#   (heaviest first) to the currently-lightest shard. Deterministic (stable
+#   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
+#   reproduces the identical shard composition. NUM_SHARDS stays a one-line
+#   knob — LPT re-packs for any count. The two unsplittable giant monorepos
+#   (azure-sdk-for-net ~99m, kibana ~60m) are the two heaviest weights, so
+#   LPT naturally seeds them onto S1/S2 alone; azure's ~99m is the hard
+#   makespan floor and every other shard packs to ~38-60m (was 18-89m under
+#   the old even-by-count split). Preview the plan WITHOUT launching:
+#   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
 # Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
@@ -614,6 +618,48 @@ REPOS=(
   "https://github.com/RocketChat/Rocket.Chat.git"  # r953
 )
 
+# ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
+# ONE integer per REPOS[] entry, SAME ORDER (479 values). Median of
+# SCAN_RESULT 'elapsed=' across Reports/scans/round{981,983,985}/shard-S*/
+# shard-S*.log (c7g.16xlarge, 62 workers). Drives the LPT shard balancer
+# below: repos scan sequentially within a shard, so shard wall == sum of
+# its repos' scan times. Keep in sync with REPOS — on count mismatch the
+# balancer logs a warning and falls back to the old even-by-count split.
+# Regenerate after editing REPOS by re-extracting medians from the latest
+# full-corpus scan logs (same grep as above) in REPOS order.
+REPO_WEIGHTS_SEC=(
+  5941 3613 62 40 7 18 66 60 189 2105 154 124 29 23 8 113
+  23 26 124 2582 8 33 179 74 16 25 66 102 126 47 143 62
+  14 96 43 32 145 80 220 37 56 1494 22 71 219 90 264 26
+  13 58 211 7 462 814 72 122 83 256 55 220 22 14 128 165
+  80 32 26 394 46 82 38 612 139 482 52 327 33 48 163 174
+  141 71 22 9 73 5 211 26 119 841 131 6 15 39 47 133
+  82 9 157 29 25 20 208 194 185 176 429 61 78 72 163 65
+  64 95 17 47 151 898 32 7 332 81 24 31 329 238 140 16
+  197 52 253 53 441 9 253 76 30 157 58 24 92 236 95 38
+  856 41 335 40 153 125 94 1654 307 58 8 387 37 25 142 40
+  44 16 71 78 213 297 108 191 82 59 63 34 15 99 20 781
+  36 35 454 343 140 7 64 211 45 444 771 73 264 15 19 373
+  97 140 27 211 730 33 42 58 10 84 61 82 198 493 21 67
+  577 11 121 6 120 184 39 24 46 57 63 132 142 230 422 29
+  277 21 228 34 24 82 274 54 214 50 305 6 6 117 39 14
+  70 128 425 491 1746 163 121 214 21 114 37 16 59 26 605 487
+  209 31 151 58 46 73 127 546 507 67 287 89 224 22 130 48
+  158 181 63 532 8 483 32 22 27 216 14 72 100 46 22 236
+  116 68 10 31 133 71 57 103 2461 10 23 27 147 87 58 67
+  39 195 9 131 25 45 263 172 71 50 12 1743 21 42 96 84
+  223 12 22 24 38 52 76 126 113 327 234 1442 70 145 156 343
+  107 12 43 59 25 87 50 229 1040 23 130 72 56 38 422 295
+  35 31 160 323 302 40 925 201 23 10 114 34 159 94 50 54
+  984 79 20 31 334 152 117 36 101 45 10 80 59 200 144 380
+  250 396 835 50 169 30 98 45 31 85 43 191 13 29 22 11
+  245 153 438 341 72 53 807 65 563 25 138 78 50 346 258 3629
+  39 126 51 139 32 191 42 329 36 58 1846 61 82 41 953 138
+  188 412 420 97 79 207 20 13 27 10 630 47 34 414 44 11
+  216 109 1691 679 54 169 63 720 120 91 22 38 165 28 145 132
+  226 25 117 24 61 151 54 473 532 532 73 34 10 41 414
+)
+
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
 # from the final REPOS array below (after any MG_REPOS_FILE override), so the list
 # can never go stale. A hardcoded list previously missed `helm-charts` (newrelic /
@@ -661,35 +707,100 @@ COLLISION_NAMES="$(
 echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
 TOTAL_REPOS=${#REPOS[@]}
-# Shard sizing (default corpus; overridden above when MG_REPOS_FILE is set).
-# S1 = azure-sdk-for-net (~93m) and S2 = kibana (~59m) are the two giant
-# monorepos that can't be split — each keeps a dedicated shard. The remaining
-# (TOTAL_REPOS-2) repos are split EVENLY across the other (NUM_SHARDS-2)
-# shards: the first (rest mod shards) shards get one extra repo. Computed (not
-# hand-tuned) so NUM_SHARDS is a one-line knob; correct-by-construction
-# (SHARD_SIZES always sums to TOTAL_REPOS, SHARD_STARTS is cumulative).
+# ── Shard balancer (default corpus) ────────────────────────────────────────
+# LPT bin-pack by measured per-repo scan time (REPO_WEIGHTS_SEC). Builds
+# SHARD_MEMBERS[k] = space-separated REPOS[] indices for shard k. The
+# MG_REPOS_FILE override keeps its contiguous even split (converted to
+# SHARD_MEMBERS in the unify block just below). Pure awk/sort — bash-3.2 safe.
 if [ -z "${MG_REPOS_FILE:-}" ]; then
   if [ "${NUM_SHARDS}" -lt 3 ]; then
-    echo "ERROR: NUM_SHARDS must be >= 3 (S1+S2 are dedicated giant-monorepo shards)." >&2
+    echo "ERROR: NUM_SHARDS must be >= 3 (azure + kibana each want their own shard)." >&2
     exit 2
   fi
-  _rest_shards=$(( NUM_SHARDS - 2 ))
-  _rest_repos=$(( TOTAL_REPOS - 2 ))
-  _base=$(( _rest_repos / _rest_shards )); _extra=$(( _rest_repos % _rest_shards ))
-  SHARD_SIZES=(1 1); SHARD_STARTS=(0 1); _start=2
-  for ((_k=0; _k<_rest_shards; _k++)); do
-    _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
-    SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
+  if [ "${#REPO_WEIGHTS_SEC[@]}" -ne "${TOTAL_REPOS}" ]; then
+    # Weight table drifted from REPOS — degrade safely to the old even split.
+    echo "WARN: REPO_WEIGHTS_SEC has ${#REPO_WEIGHTS_SEC[@]} entries but REPOS has ${TOTAL_REPOS};" >&2
+    echo "      regenerate the weight table. Falling back to even-by-count split." >&2
+    _rest_shards=$(( NUM_SHARDS - 2 )); _rest_repos=$(( TOTAL_REPOS - 2 ))
+    _base=$(( _rest_repos / _rest_shards )); _extra=$(( _rest_repos % _rest_shards ))
+    SHARD_SIZES=(1 1); SHARD_STARTS=(0 1); _start=2
+    for ((_k=0; _k<_rest_shards; _k++)); do
+      _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
+      SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
+    done
+    SHARD_MEMBERS=(); SHARD_EST_MIN=()
+    for ((_k=0; _k<NUM_SHARDS; _k++)); do
+      _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
+      for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
+      SHARD_MEMBERS[$_k]="${_mem# }"; SHARD_EST_MIN[$_k]=0
+    done
+  else
+    # Emit "weight idx" per repo, sort heaviest-first (tie: idx asc, so the
+    # assignment is stable/deterministic), then greedy-assign each repo to the
+    # currently-lightest shard. awk prints "k|count|est_min|idx idx ..." per shard.
+    _assign="$(
+      _i=0
+      while [ "${_i}" -lt "${TOTAL_REPOS}" ]; do
+        printf '%s %s\n' "${REPO_WEIGHTS_SEC[$_i]}" "${_i}"
+        _i=$(( _i + 1 ))
+      done | sort -k1,1rn -k2,2n | awk -v K="${NUM_SHARDS}" '
+        BEGIN { for (i=0;i<K;i++) load[i]=0 }
+        { idx=$2; wt=$1;
+          m=0; for (i=1;i<K;i++) if (load[i]<load[m]) m=i;
+          load[m]+=wt; members[m]=members[m] " " idx; cnt[m]++ }
+        END { for (i=0;i<K;i++) printf "%d|%d|%d|%s\n", i, cnt[i], int(load[i]/60), members[i] }
+      '
+    )"
+    SHARD_MEMBERS=(); SHARD_EST_MIN=(); _assigned=0
+    while IFS='|' read -r _k _cnt _emin _mem; do
+      [ -n "${_k}" ] || continue
+      SHARD_MEMBERS[$_k]="${_mem# }"
+      SHARD_EST_MIN[$_k]="${_emin}"
+      _assigned=$(( _assigned + _cnt ))
+    done <<EOF_ASSIGN
+${_assign}
+EOF_ASSIGN
+    if [ "${_assigned}" -ne "${TOTAL_REPOS}" ]; then
+      echo "ERROR: LPT placed ${_assigned} repos but corpus has ${TOTAL_REPOS}." >&2
+      exit 2
+    fi
+  fi
+fi
+
+# Unify: the MG_REPOS_FILE path still computes contiguous SHARD_STARTS/
+# SHARD_SIZES above — expand them to SHARD_MEMBERS so the launch loop below is
+# identical for both the default LPT path and the targeted-file path.
+if [ -n "${MG_REPOS_FILE:-}" ]; then
+  SHARD_MEMBERS=(); SHARD_EST_MIN=()
+  for ((_k=0; _k<NUM_SHARDS; _k++)); do
+    _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
+    for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
+    SHARD_MEMBERS[$_k]="${_mem# }"; SHARD_EST_MIN[$_k]=0
   done
 fi
 
+# MG_PRINT_SPLIT — preview the shard plan (counts + est scan minutes) and exit
+# BEFORE any AWS call / launch. Lets you eyeball the balance for a given
+# NUM_SHARDS without spending a cent.
+if [ -n "${MG_PRINT_SPLIT:-}" ]; then
+  echo ">>> Shard plan: ${TOTAL_REPOS} repos / ${NUM_SHARDS} shards (LPT by measured scan time)"
+  _tot=0; _maxm=0
+  for ((_k=0; _k<NUM_SHARDS; _k++)); do
+    _c=0; for _x in ${SHARD_MEMBERS[$_k]}; do _c=$(( _c + 1 )); done
+    _m=${SHARD_EST_MIN[$_k]:-0}; [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
+    printf '    S%-3d %3d repos  ~%3sm\n' "$(( _k + 1 ))" "${_c}" "${_m}"
+    _tot=$(( _tot + _c ))
+  done
+  echo ">>> placed ${_tot} repos; makespan floor ~${_maxm}m"
+  exit 0
+fi
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
 echo "================================================================"
 echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by round956 wall time)"
+echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by measured EC2 scan wall time)"
 echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
@@ -779,7 +890,7 @@ declare -a FAILED_SHARDS
 # comma-separated shard numbers, e.g. "3 7 12"). Used to RESCUE shards whose
 # spot instance was reclaimed before writing its _DONE marker: relaunch with the
 # SAME round + the lost shard numbers, and each rescue re-clones exactly that
-# shard's repos (fixed SHARD_STARTS/SHARD_SIZES mapping) and writes to the same
+# shard's repos (deterministic LPT mapping: same REPOS + NUM_SHARDS reproduce it) and writes to the same
 # ${ROUND}/shard-S<N>/ prefix. Empty (default) => launch all NUM_SHARDS.
 ONLY_SHARDS="${MG_ONLY_SHARDS:-}"
 ONLY_SHARDS="${ONLY_SHARDS//,/ }"
@@ -794,16 +905,15 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
     [ "${_want}" = "1" ] || continue
   fi
   idx=$(( SHARD - 1 ))
-  START_IDX=${SHARD_STARTS[$idx]}
-  END_IDX=$(( START_IDX + SHARD_SIZES[$idx] ))
-  SHARD_COUNT=${SHARD_SIZES[$idx]}
-
+  SHARD_MEMBER_IDX="${SHARD_MEMBERS[$idx]}"
+  SHARD_COUNT=0
   SHARD_REPO_LIST=""
-  for i in $(seq $START_IDX $((END_IDX - 1))); do
+  for i in ${SHARD_MEMBER_IDX}; do
     SHARD_REPO_LIST="${SHARD_REPO_LIST}  \"${REPOS[$i]}\""$'\n'
+    SHARD_COUNT=$(( SHARD_COUNT + 1 ))
   done
 
-  echo "Shard S${SHARD}: repos ${START_IDX}-$((END_IDX - 1)) (${SHARD_COUNT} repos)"
+  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan)"
 
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
