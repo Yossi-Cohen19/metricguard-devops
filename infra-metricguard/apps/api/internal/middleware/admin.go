@@ -33,38 +33,62 @@ func adminAttemptedIDSink(ctx context.Context) *string {
 }
 
 // adminGuardUnreachableSentinel is the impossible-to-match value used
-// when no ADMIN_USER_ID is configured. We feed it into the
-// constant-time compare instead of short-circuiting so the response
-// timing is identical to a configured-but-wrong-ID rejection — closes
-// the G1-23 timing oracle.
-const adminGuardUnreachableSentinel = "\x00admin-unconfigured\x00"
+// when no ADMIN_USER_ID / ADMIN_API_SECRET is configured. We feed it into
+// the constant-time compare instead of short-circuiting so the response
+// timing is identical to a configured-but-wrong rejection — closes the
+// G1-23 timing oracle. Two distinct sentinels keep the two legs from ever
+// matching each other when both are unconfigured.
+const (
+	adminGuardUnreachableSentinel       = "\x00admin-unconfigured\x00"
+	adminGuardUnreachableSecretSentinel = "\x00admin-secret-unconfigured\x00"
+)
 
 // AdminGuard restricts access to admin-only endpoints.
-// Compares the X-Admin-User-ID header against the configured admin user ID.
-// Returns 403 Forbidden if the header is missing or doesn't match.
 //
-// G1-23: in production the empty-config branch (ADMIN_USER_ID="")
-// is unreachable because config.Validate refuses to start. In dev
-// the previous code's short-circuit `if adminUserID == ""` allowed
-// an external observer to time-distinguish "unconfigured server"
-// from "configured but wrong ID". The constant-time compare now
-// runs in both cases. Production is also protected by
-// config.Validate (G1-05).
-func AdminGuard(adminUserID string) func(http.Handler) http.Handler {
-	expected := adminUserID
-	if expected == "" {
-		expected = adminGuardUnreachableSentinel
+// Defense in depth (P5-ADMIN-001): the request must present BOTH
+//   - X-Admin-User-ID matching the configured ADMIN_USER_ID, AND
+//   - X-Admin-Secret  matching the configured ADMIN_API_SECRET.
+//
+// The user id alone is a *knowable* identifier — a Clerk `user_*` id leaks
+// via JWT `sub`, Clerk dashboard URLs, and org-member listings — so gating
+// the public admin API on it alone let a direct (Clerk-bypassing,
+// license-bypassing) call to api.metricguard.io read every tenant's data.
+// The shared secret is held only by the API and the frontend's server-side
+// proxy (never reaches the browser), mirroring the existing
+// MG_INTERNAL_PROVISION_TOKEN pattern. Returns 403 Forbidden if either leg
+// is missing or doesn't match.
+//
+// G1-23: in production the empty-config branches (ADMIN_USER_ID="" /
+// ADMIN_API_SECRET="") are unreachable because config.Validate refuses to
+// start (G1-05). In dev a short-circuit would let an external observer
+// time-distinguish "unconfigured server" from "configured but wrong"; the
+// constant-time compare runs in every case via the sentinels instead.
+func AdminGuard(adminUserID, adminSecret string) func(http.Handler) http.Handler {
+	expectedID := adminUserID
+	if expectedID == "" {
+		expectedID = adminGuardUnreachableSentinel
+	}
+	expectedSecret := adminSecret
+	if expectedSecret == "" {
+		expectedSecret = adminGuardUnreachableSecretSentinel
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			userID := r.Header.Get("X-Admin-User-ID")
-			if subtle.ConstantTimeCompare([]byte(userID), []byte(expected)) != 1 {
+			secret := r.Header.Get("X-Admin-Secret")
+			// Evaluate both legs unconditionally (no &&-short-circuit) so the
+			// pair of constant-time compares always runs — a wrong user id
+			// must not skip the secret compare and vice-versa, keeping the
+			// G1-23 timing-oracle protection across both legs.
+			idOK := subtle.ConstantTimeCompare([]byte(userID), []byte(expectedID)) == 1
+			secretOK := subtle.ConstantTimeCompare([]byte(secret), []byte(expectedSecret)) == 1
+			if !idOK || !secretOK {
 				// rank=75: record the attempted X-Admin-User-ID prefix on the
 				// AuditLog-provided sink so the post-chain audit line carries
-				// "who tried" without leaking the raw header. The write itself
-				// is constant-time relative to the success branch (a pointer
-				// store on a fixed-size string), so the G1-23 timing-oracle
-				// protection is preserved.
+				// "who tried" without leaking the raw header. The secret is
+				// never recorded. The write itself is constant-time relative
+				// to the success branch (a pointer store on a fixed-size
+				// string), so the G1-23 timing-oracle protection is preserved.
 				if sink := adminAttemptedIDSink(r.Context()); sink != nil {
 					*sink = SafePrefix(userID)
 				}

@@ -28,6 +28,12 @@
 // runtime deps, matching the client-safe split documented above.
 import type { LcflStatus } from "@/lib/lcfl-types";
 
+// Client-safe: a pure function reading the server-only ADMIN_API_SECRET env
+// var (no Clerk / next/cache deps). The admin fetchers below are only invoked
+// from Server Components, and the non-NEXT_PUBLIC secret is never inlined into
+// a client bundle — so this keeps the client-bundle-clean contract above.
+import { adminApiHeaders } from "@/lib/admin-headers";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
 interface ApiOptions {
@@ -454,7 +460,7 @@ export async function fetchAdminMetrics(userId: string): Promise<AdminMetrics> {
   const res = await fetch(`${API_URL}/api/v1/admin/metrics`, {
     headers: {
       "Content-Type": "application/json",
-      "X-Admin-User-ID": userId,
+      ...adminApiHeaders(userId),
     },
     cache: "no-store",
   });
@@ -532,7 +538,7 @@ export interface AdminOrgDetail {
 
 async function adminGet<T>(path: string, userId: string): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
-    headers: { "Content-Type": "application/json", "X-Admin-User-ID": userId },
+    headers: { "Content-Type": "application/json", ...adminApiHeaders(userId) },
     cache: "no-store",
   });
   if (!res.ok) throw new Error(`Admin API error: ${res.status}`);

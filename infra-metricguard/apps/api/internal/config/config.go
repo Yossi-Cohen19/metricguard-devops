@@ -106,8 +106,15 @@ type Config struct {
 	RequireRLS bool
 
 	// App
-	FrontendURL         string
-	AdminUserID         string
+	FrontendURL string
+	AdminUserID string
+	// AdminAPISecret is the shared secret the frontend Next.js proxy
+	// injects as the X-Admin-Secret header so AdminGuard can verify it
+	// alongside ADMIN_USER_ID. The user id alone is a knowable Clerk
+	// identifier; the secret (server-to-server only, never browser-visible)
+	// stops a direct public-API call from reaching /api/v1/admin/*.
+	// Required in non-dev. Mirrors MG_INTERNAL_PROVISION_TOKEN.
+	AdminAPISecret      string
 	FounderSlackWebhook string
 }
 
@@ -164,6 +171,7 @@ func Load() (*Config, error) {
 
 		FrontendURL:         envOrDefault("FRONTEND_URL", "http://dashboard.metricguard.local"),
 		AdminUserID:         os.Getenv("ADMIN_USER_ID"),
+		AdminAPISecret:      os.Getenv("ADMIN_API_SECRET"),
 		FounderSlackWebhook: os.Getenv("FOUNDER_SLACK_WEBHOOK_URL"),
 	}
 
@@ -317,6 +325,19 @@ func (c *Config) Validate(log *slog.Logger) error {
 		}
 	} else if c.AdminUserID == "" {
 		log.Warn("ADMIN_USER_ID not configured — /api/v1/admin/* will return 403 (dev mode only)")
+	}
+	// P5-ADMIN-001: ADMIN_API_SECRET is the second AdminGuard leg. Without
+	// it, /api/v1/admin/* would be gated only by the (knowable) ADMIN_USER_ID
+	// header — a direct, Clerk-bypassing call to the public API could read
+	// every tenant's data. AdminGuard already fails closed when the secret is
+	// empty, but (as with ADMIN_USER_ID, G1-05) a startup warning nobody reads
+	// is not a control. Promote to a refuse-to-start gate in non-dev.
+	if c.Env != "dev" {
+		if c.AdminAPISecret == "" {
+			errs = append(errs, "ADMIN_API_SECRET required in non-dev environments — /api/v1/admin/* would otherwise be gated only by a knowable Clerk user id")
+		}
+	} else if c.AdminAPISecret == "" {
+		log.Warn("ADMIN_API_SECRET not configured — /api/v1/admin/* will return 403 (dev mode only)")
 	}
 	// G2-Issue-5: MG_JWT_PRIVATE_KEY_PEM is mandatory in non-dev.
 	// Pre-S30 a deploy that forgot to mount the Ed25519 signing key

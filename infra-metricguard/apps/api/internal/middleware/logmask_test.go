@@ -160,6 +160,58 @@ func TestMaskingHandler_MasksLcflCloudProviderEnvVars(t *testing.T) {
 	}
 }
 
+// TestMaskingHandler_MasksAdminAPISecret covers the P5-ADMIN-001 admin
+// shared secret in both its env-var (ADMIN_API_SECRET=…) and on-the-wire
+// header (X-Admin-Secret: …) forms. The non-secret X-Admin-User-ID stays
+// readable (it is recorded as a SafePrefix in the audit trail by design).
+func TestMaskingHandler_MasksAdminAPISecret(t *testing.T) {
+	cases := []struct {
+		name           string
+		message        string
+		mustNotContain string
+	}{
+		{
+			name:           "env_var_form",
+			message:        "ADMIN_API_SECRET=s3cret-admin-value-abcdefgh",
+			mustNotContain: "s3cret-admin-value-abcdefgh",
+		},
+		{
+			name:           "header_form",
+			message:        "forwarded headers: X-Admin-Secret: s3cret-admin-value-abcdefgh",
+			mustNotContain: "s3cret-admin-value-abcdefgh",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+			logger := slog.New(NewMaskingHandler(inner))
+			logger.Info(tc.message)
+			out := buf.String()
+			if strings.Contains(out, tc.mustNotContain) {
+				t.Errorf("admin secret leaked in masked output: %s", out)
+			}
+			if !strings.Contains(out, "***") {
+				t.Errorf("expected masking sentinel \"***\" in output, got: %s", out)
+			}
+		})
+	}
+}
+
+// TestMaskingHandler_PreservesAdminUserIDHeader pins that the non-secret
+// X-Admin-User-ID header is NOT masked — the audit trail intentionally
+// records its SafePrefix, and over-masking it would blind incident triage.
+func TestMaskingHandler_PreservesAdminUserIDHeader(t *testing.T) {
+	var buf bytes.Buffer
+	inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	logger := slog.New(NewMaskingHandler(inner))
+	logger.Info("admin attempt", "actor", "X-Admin-User-ID=user_2abcDEF")
+	out := buf.String()
+	if !strings.Contains(out, "user_2abcDEF") {
+		t.Errorf("X-Admin-User-ID (non-secret) must not be masked; got: %s", out)
+	}
+}
+
 // TestMaskingHandler_PreservesNonSensitiveText guards against regex
 // over-broadening — the prefix patterns must not eat innocuous tokens
 // that happen to start with the same letters.

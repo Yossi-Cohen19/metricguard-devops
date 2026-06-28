@@ -183,6 +183,21 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: admin-user-id
                   optional: true
+            # P5-ADMIN-001: shared secret AdminGuard verifies ALONGSIDE
+            # ADMIN_USER_ID. The Clerk user id alone is a knowable identifier;
+            # without this secret a direct, Clerk-bypassing call to the public
+            # API could read /api/v1/admin/*. Injected by the frontend admin
+            # proxy as X-Admin-Secret (never browser-visible). Required at
+            # startup in non-dev — config.Validate refuses to boot without it
+            # (mount stays optional so the failure is a clear app-level log,
+            # mirroring ADMIN_USER_ID). MUST equal the frontend chart's
+            # admin-api-secret value.
+            - name: ADMIN_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: admin-api-secret
+                  optional: true
             - name: JIRA_BASE_URL
               valueFrom:
                 secretKeyRef:

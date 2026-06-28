@@ -1,7 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 const getOrgLicenseKey = vi.fn();
-vi.mock('@/lib/api', () => ({ getOrgLicenseKey }));
+// The route resolves getOrgLicenseKey from `@/lib/api-server` (it is defined
+// there — api-server.ts:68 — after the server-only helpers were split out of
+// `@/lib/api`). Mocking `@/lib/api` here was stale: it never intercepted the
+// route's dynamic `import('@/lib/api-server')`, so the real helper ran (no
+// Clerk session in the test → null) and the happy-path case 401'd. Mock the
+// module the route actually imports.
+vi.mock('@/lib/api-server', () => ({ getOrgLicenseKey }));
 const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
 

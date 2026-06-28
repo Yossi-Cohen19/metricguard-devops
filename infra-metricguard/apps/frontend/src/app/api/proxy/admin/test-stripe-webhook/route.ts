@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAdminUserId } from "@/lib/admin-auth";
+import { adminApiHeaders } from "@/lib/admin-headers";
 import { safeAuth } from "@/lib/auth-helper";
 import { hasPermission } from "@/lib/roles";
 
@@ -60,7 +61,7 @@ export async function POST() {
         headers: {
           "Content-Type": "application/json",
           "X-License-Key": licenseKey,
-          "X-Admin-User-ID": adminUserId,
+          ...adminApiHeaders(adminUserId),
         },
         body: "{}",
         cache: "no-store",

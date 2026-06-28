@@ -101,4 +101,23 @@ describe('POST /api/proxy/admin/test-stripe-webhook (Inc 13 Task 13.8)', () => {
     // Backend AdminGuard requires both headers (closes 13.8 backend integration).
     expect(call[1].headers['X-Admin-User-ID']).toBe('user_admin_1');
   });
+
+  // P5-ADMIN-001: the backend AdminGuard now also requires X-Admin-Secret;
+  // the proxy must inject it (from the server-only ADMIN_API_SECRET) so the
+  // Test-webhook button keeps working against an admin while a direct
+  // public-API call without the secret is rejected.
+  it('forwards the X-Admin-Secret shared secret when ADMIN_API_SECRET is set', async () => {
+    vi.stubEnv('ADMIN_API_SECRET', 'shh-admin-secret');
+    safeAuth.mockResolvedValue({ orgRole: 'org:admin', orgId: 'org_x' });
+    getOrgLicenseKey.mockResolvedValue('mg_ent_xxx');
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ event_id: 'evt_test_123' }), { status: 200 }),
+    );
+    const res = await POST();
+    expect(res.status).toBe(200);
+    const call = fetchMock.mock.calls[0];
+    expect(call[1].headers['X-Admin-User-ID']).toBe('user_admin_1');
+    expect(call[1].headers['X-Admin-Secret']).toBe('shh-admin-secret');
+    vi.unstubAllEnvs();
+  });
 });

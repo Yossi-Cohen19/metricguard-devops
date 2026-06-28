@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 
 import { getAdminUserId } from "@/lib/admin-auth";
+import { adminApiHeaders } from "@/lib/admin-headers";
 
 const API_URL =
   process.env.NEXT_PUBLIC_API_URL ||
@@ -35,7 +36,7 @@ export async function GET(
   let upstream: Response;
   try {
     upstream = await fetch(`${API_URL}/api/v1/admin/reports/${id}/raw`, {
-      headers: { "X-Admin-User-ID": userId },
+      headers: adminApiHeaders(userId),
       cache: "no-store",
     });
   } catch {

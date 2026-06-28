@@ -64,6 +64,17 @@ spec:
                   name: {{ .Values.clerkSecretName }}
                   key: admin-user-id
                   optional: true
+            # P5-ADMIN-001: shared admin API secret the server-side admin proxy
+            # (lib/admin-headers.ts) injects as X-Admin-Secret when calling the
+            # Go API's /api/v1/admin/* routes. Server-only — no NEXT_PUBLIC_
+            # prefix, so it is never inlined into the client bundle. MUST equal
+            # the API chart's admin-api-secret value or every admin call 403s.
+            - name: ADMIN_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.clerkSecretName }}
+                  key: admin-api-secret
+                  optional: true
             {{- if .Values.devtestEnabled }}
             # Plan 4 Phase 3 / Carry-over C-2 — opt-in flag for /devtest/*
             # routes (hero, overview) used by the screenshot harness to

@@ -54,6 +54,10 @@ var sensitivePatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),                  // Wave-2 LCFL env vars (back-fill: not previously masked Go-side)
 	regexp.MustCompile(`(?i)MG_GCP_SA_JSON['"]?\s*[:=]\s*['"]?.{8,}`),                                                                          // GCP service-account JSON can contain quotes/spaces
 	regexp.MustCompile(`(?i)(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`), // LCFL cloud-provider env vars
+	// P5-ADMIN-001: the admin shared secret in env-var (ADMIN_API_SECRET=…)
+	// and HTTP-header (X-Admin-Secret: …) forms. Targets only the `-Secret`
+	// key so the non-secret X-Admin-User-ID header stays readable for audit.
+	regexp.MustCompile(`(?i)(?:ADMIN_API_SECRET|X-Admin-Secret)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.

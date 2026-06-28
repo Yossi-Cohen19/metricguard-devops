@@ -37,6 +37,7 @@ func TestValidate_AllowsMissingJWTPrivateKeyInDev(t *testing.T) {
 	c := minimalNonDevConfig()
 	c.Env = "dev"
 	c.AdminUserID = "" // dev-mode also allows ADMIN_USER_ID empty
+	c.AdminAPISecret = ""
 	c.ClerkSecretKey = ""
 	c.ClerkWebhookSecret = ""
 	c.InternalProvisionToken = ""
@@ -44,6 +45,32 @@ func TestValidate_AllowsMissingJWTPrivateKeyInDev(t *testing.T) {
 
 	if err := c.Validate(silentLogger()); err != nil {
 		t.Fatalf("dev-mode Validate must not refuse on missing JWT key; got: %v", err)
+	}
+}
+
+// P5-ADMIN-001 (pre-launch Phase 5): ADMIN_API_SECRET is the shared
+// proxy-secret that AdminGuard verifies alongside ADMIN_USER_ID. Without
+// it the public admin API would be gated only by a knowable Clerk user id.
+// Same refuse-to-start gate shape as ADMIN_USER_ID / MG_INTERNAL_PROVISION_TOKEN.
+func TestValidate_RefusesMissingAdminAPISecretInNonDev(t *testing.T) {
+	c := minimalNonDevConfig()
+	c.AdminAPISecret = ""
+
+	err := c.Validate(silentLogger())
+	if err == nil {
+		t.Fatal("expected Validate to error when ADMIN_API_SECRET is unset in non-dev; got nil")
+	}
+	if !strings.Contains(err.Error(), "ADMIN_API_SECRET required in non-dev environments") {
+		t.Errorf("expected error to mention ADMIN_API_SECRET gate; got: %v", err)
+	}
+}
+
+func TestValidate_AcceptsAdminAPISecretInNonDev(t *testing.T) {
+	c := minimalNonDevConfig()
+	c.AdminAPISecret = "a-real-high-entropy-admin-secret"
+
+	if err := c.Validate(silentLogger()); err != nil {
+		t.Fatalf("Validate failed with a populated ADMIN_API_SECRET: %v", err)
 	}
 }
 
@@ -64,6 +91,7 @@ func TestValidate_AllowsMissingCryptoDEKInDev(t *testing.T) {
 	c := minimalNonDevConfig()
 	c.Env = "dev"
 	c.AdminUserID = ""
+	c.AdminAPISecret = ""
 	c.ClerkSecretKey = ""
 	c.ClerkWebhookSecret = ""
 	c.InternalProvisionToken = ""
@@ -80,6 +108,7 @@ func minimalNonDevConfig() *Config {
 		FrontendURL:            "https://dashboard.example.com",
 		Env:                    "production",
 		AdminUserID:            "user_admin",
+		AdminAPISecret:         "admin-api-secret",
 		ClerkSecretKey:         "sk_clerk",
 		ClerkWebhookSecret:     "whsec_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", // valid Svix shape: whsec_ + base64(32 bytes)
 		InternalProvisionToken: "internal-token",

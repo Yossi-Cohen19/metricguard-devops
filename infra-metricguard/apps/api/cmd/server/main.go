@@ -229,7 +229,7 @@ func main() {
 			// the legacy-key warning.
 			w.Header().Set("Access-Control-Allow-Origin", cfg.FrontendURL)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID, X-MG-Reservation-Id")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-License-Key, X-Admin-User-ID, X-Admin-Secret, X-MG-Reservation-Id")
 			w.Header().Set("Access-Control-Expose-Headers", "X-MG-Deprecated, X-MG-Reservation-Id")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 			w.Header().Add("Vary", "Origin")
@@ -430,13 +430,13 @@ func main() {
 		})
 
 		// Admin-only: super admin metrics (protected by ADMIN_USER_ID check)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/metrics", adminH.Metrics)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/recent-orgs", adminH.RecentOrgs)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/scan-errors", adminH.RecentScanErrors)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/stripe-drift", adminH.StripeDrift)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Get("/admin/coupons/{code}/stats", couponsH.AdminStats)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/metrics", adminH.Metrics)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/recent-orgs", adminH.RecentOrgs)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/scan-errors", adminH.RecentScanErrors)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/stripe-drift", adminH.StripeDrift)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/coupons/{code}/stats", couponsH.AdminStats)
 		// Plan 4 Phase 3 Inc 13.8 — Stripe webhook drought test trigger.
 		// Admin-only diagnostic: creates a real test-mode SetupIntent
 		// against Stripe; Stripe fires `setup_intent.created` back at
@@ -445,7 +445,7 @@ func main() {
 		// proxy at apps/frontend/src/app/api/proxy/admin/test-stripe-webhook
 		// graceful-degrades to 502 stripe_unreachable when this endpoint
 		// is missing.
-		r.With(middleware.AdminGuard(cfg.AdminUserID)).Post("/admin/test-stripe-webhook", billingH.TestStripeWebhook)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/test-stripe-webhook", billingH.TestStripeWebhook)
 	})
 
 	// Server

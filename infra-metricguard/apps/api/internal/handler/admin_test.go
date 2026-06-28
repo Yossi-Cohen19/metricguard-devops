@@ -51,7 +51,7 @@ func (c *captureHandler) findMessage(needle string) (slog.Record, bool) {
 // 403 on a request with no X-Admin-User-ID. Audit batch rank=2 — no
 // behavioural coverage existed for this middleware before.
 func TestAdminGuard_RejectsMissingHeader(t *testing.T) {
-	guard := middleware.AdminGuard("admin_user_42")
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("inner handler must not run when X-Admin-User-ID is missing")
 	})
@@ -71,7 +71,7 @@ func TestAdminGuard_RejectsMissingHeader(t *testing.T) {
 // TestAdminGuard_RejectsWrongID proves a request with the WRONG admin id is
 // rejected (the typical attacker / curious-engineer case).
 func TestAdminGuard_RejectsWrongID(t *testing.T) {
-	guard := middleware.AdminGuard("admin_user_42")
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("inner handler must not run for the wrong admin id")
 	})
@@ -90,7 +90,7 @@ func TestAdminGuard_RejectsWrongID(t *testing.T) {
 // empty value (curl -H 'X-Admin-User-ID:'). Constant-time compare against
 // the unreachable-sentinel must reject.
 func TestAdminGuard_RejectsEmptyID(t *testing.T) {
-	guard := middleware.AdminGuard("admin_user_42")
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("inner handler must not run for an empty admin id")
 	})
@@ -109,7 +109,7 @@ func TestAdminGuard_RejectsEmptyID(t *testing.T) {
 // passes through to the inner handler when the header value matches the
 // configured admin user.
 func TestAdminGuard_AcceptsCorrectID(t *testing.T) {
-	guard := middleware.AdminGuard("admin_user_42")
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
 	called := false
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		called = true
@@ -118,14 +118,37 @@ func TestAdminGuard_AcceptsCorrectID(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/admin/metrics", nil)
 	req.Header.Set("X-Admin-User-ID", "admin_user_42")
+	req.Header.Set("X-Admin-Secret", "admin_secret_99")
 	rec := httptest.NewRecorder()
 	guard(inner).ServeHTTP(rec, req)
 
 	if !called {
-		t.Fatal("inner handler did not run despite matching admin id")
+		t.Fatal("inner handler did not run despite matching admin id + secret")
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+	}
+}
+
+// TestAdminGuard_RejectsCorrectIDMissingSecret pins the P5-ADMIN-001
+// defense-in-depth contract from the handler-package surface: a request
+// with the correct (knowable) X-Admin-User-ID but no X-Admin-Secret is
+// rejected. This is the exact direct-call-to-public-API attack the shared
+// secret closes.
+func TestAdminGuard_RejectsCorrectIDMissingSecret(t *testing.T) {
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Fatal("inner handler must not run when X-Admin-Secret is missing")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/admin/metrics", nil)
+	req.Header.Set("X-Admin-User-ID", "admin_user_42")
+	// No X-Admin-Secret — the knowable user id alone must not pass.
+	rec := httptest.NewRecorder()
+	guard(inner).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
 	}
 }
 
@@ -133,7 +156,7 @@ func TestAdminGuard_AcceptsCorrectID(t *testing.T) {
 // byte-exact, not case-insensitive. A trivial guard against future code
 // drift that might pre-lowercase the header value.
 func TestAdminGuard_RejectsCaseMismatch(t *testing.T) {
-	guard := middleware.AdminGuard("admin_user_42")
+	guard := middleware.AdminGuard("admin_user_42", "admin_secret_99")
 	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Fatal("inner handler must not run for a case-mismatched admin id")
 	})
