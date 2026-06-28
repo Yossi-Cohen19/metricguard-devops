@@ -106,6 +106,11 @@ func (h *AdminHandler) WebhookActivity(w http.ResponseWriter, r *http.Request) {
 				recent = append(recent, e)
 			}
 		}
+		// Best-effort enrichment (the drought signal comes from the MAX query
+		// above), so a mid-iteration error logs rather than failing the card.
+		if err := rows.Err(); err != nil {
+			h.log.Warn("admin: webhook activity recent iteration", "error", err)
+		}
 		rows.Close()
 	}
 
@@ -122,6 +127,9 @@ func (h *AdminHandler) WebhookActivity(w http.ResponseWriter, r *http.Request) {
 			if err := rows.Scan(&b.EventType, &b.Count); err == nil {
 				hist = append(hist, b)
 			}
+		}
+		if err := rows.Err(); err != nil {
+			h.log.Warn("admin: webhook activity histogram iteration", "error", err)
 		}
 		rows.Close()
 	}
