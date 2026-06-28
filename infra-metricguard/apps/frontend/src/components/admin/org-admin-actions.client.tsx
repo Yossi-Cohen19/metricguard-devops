@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -32,6 +32,24 @@ export function OrgAdminActions({
   const [delta, setDelta] = useState(0);
   const [grantTier, setGrantTier] = useState<string>("enterprise");
   const [submitting, setSubmitting] = useState(false);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+
+  // a11y: focus the (required) reason field when a modal opens, and let Escape
+  // cancel when no request is in flight.
+  useEffect(() => {
+    if (!open) return;
+    reasonRef.current?.focus();
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape" && !submitting) {
+        setOpen(null);
+        setReason("");
+        setDelta(0);
+        setGrantTier("enterprise");
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, submitting]);
 
   function reset() {
     setOpen(null);
@@ -175,6 +193,7 @@ export function OrgAdminActions({
                 Reason (required — recorded in the audit log)
               </span>
               <textarea
+                ref={reasonRef}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 rows={2}
