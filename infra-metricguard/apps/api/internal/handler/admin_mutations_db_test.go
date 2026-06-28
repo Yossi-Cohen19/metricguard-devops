@@ -110,8 +110,19 @@ func TestAdminSetOrgActive_DB(t *testing.T) {
 	if actor != "user_founder_test" || reason != "customer requested suspension" {
 		t.Fatalf("audit actor/reason mismatch: %q / %q", actor, reason)
 	}
-	if !bytes.Contains(before, []byte(`"active":true`)) || !bytes.Contains(after, []byte(`"active":false`)) {
-		t.Fatalf("audit before/after mismatch: before=%s after=%s", before, after)
+	// Assert the before/after state STRUCTURALLY — Postgres returns JSONB with
+	// spaces (`{"active": true}`), so a byte-search for compact JSON is brittle.
+	var beforeState, afterState struct {
+		Active bool `json:"active"`
+	}
+	if err := json.Unmarshal(before, &beforeState); err != nil {
+		t.Fatalf("unmarshal before_state %s: %v", before, err)
+	}
+	if err := json.Unmarshal(after, &afterState); err != nil {
+		t.Fatalf("unmarshal after_state %s: %v", after, err)
+	}
+	if !beforeState.Active || afterState.Active {
+		t.Fatalf("audit before/after mismatch: before.active=%v (want true) after.active=%v (want false)", beforeState.Active, afterState.Active)
 	}
 
 	// 4) Re-enable with a fresh action_id.
