@@ -107,5 +107,13 @@ func (h *AdminHandler) ListOrgs(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, o)
 	}
+	// Fail loudly on a mid-iteration error (e.g. a dropped connection): rows.Next()
+	// returning false otherwise looks identical to a clean end-of-results, which
+	// would serve a truncated list to the founder as if it were complete.
+	if err := rows.Err(); err != nil {
+		h.log.Error("admin: list orgs iteration", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
 	writeJSON(w, http.StatusOK, out)
 }
