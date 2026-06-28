@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { AdminKPI } from "@/components/admin/admin-kpi";
 import { FinOpsDebtHero } from "@/components/admin/finops-debt-hero";
 import { CouponTable } from "@/components/admin/coupon-table";
+import { CouponCreator } from "@/components/admin/coupon-creator.client";
 import { AdminHeader } from "@/components/admin/admin-header";
 import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import {
@@ -295,6 +296,10 @@ async function renderAdminPage() {
         totalRedemptions={m.total_coupon_redemptions}
         totalCreditsGranted={m.credits_granted_by_coupons}
       />
+
+      {/* Founder coupon creator (Batch D mutation) */}
+      <CouponCreator />
+
 
       {/* Stripe drift indicator */}
       {drift && drift.stripe_reachable && (

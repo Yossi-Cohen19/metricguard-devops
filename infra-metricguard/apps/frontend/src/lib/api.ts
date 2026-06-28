@@ -606,6 +606,29 @@ export interface AdminWebhookActivity {
 export const fetchAdminWebhookActivity = (userId: string) =>
   adminGet<AdminWebhookActivity>(`/api/v1/admin/webhook-activity`, userId);
 
+// P5-ADMIN-012 (Batch D): the founder mutation audit trail.
+export interface AdminAuditEntry {
+  id: string;
+  action_id: string;
+  actor_user_id: string;
+  org_id: string;
+  action: string;
+  reason: string;
+  before_state: unknown;
+  after_state: unknown;
+  created_at: string;
+}
+
+export const fetchAdminAuditLog = (
+  userId: string,
+  params: { orgId?: string; limit?: number } = {},
+) => {
+  const qs = new URLSearchParams();
+  if (params.orgId) qs.set("org_id", params.orgId);
+  qs.set("limit", String(params.limit ?? 50));
+  return adminGet<AdminAuditEntry[]>(`/api/v1/admin/audit-log?${qs.toString()}`, userId);
+};
+
 export const fetchAdminOrgDetail = (userId: string, orgId: string) =>
   adminGet<AdminOrgDetail>(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}`, userId);
 

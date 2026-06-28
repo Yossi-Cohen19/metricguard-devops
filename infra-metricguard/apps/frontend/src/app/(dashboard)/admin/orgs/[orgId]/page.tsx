@@ -20,8 +20,15 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { fetchAdminOrgDetail, type AdminOrgDetail } from "@/lib/api";
+import {
+  fetchAdminAuditLog,
+  fetchAdminOrgDetail,
+  type AdminAuditEntry,
+  type AdminOrgDetail,
+} from "@/lib/api";
 import { getAdminUserId } from "@/lib/admin-auth";
+import { OrgAdminActions } from "@/components/admin/org-admin-actions.client";
+import { AdminAuditLogCard } from "@/components/admin/audit-log-card";
 
 const tierColors: Record<string, string> = {
   pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
@@ -59,6 +66,10 @@ async function renderOrgDetailPage({ params }: PageProps) {
   }
 
   if (!detail) notFound();
+
+  const audit = await fetchAdminAuditLog(userId, { orgId }).catch(
+    () => [] as AdminAuditEntry[],
+  );
 
   const {
     license: lic,
@@ -102,6 +113,24 @@ async function renderOrgDetailPage({ params }: PageProps) {
           )}
         </div>
       </div>
+
+      {/* Admin actions (Batch D mutations — confirm + reason + audit) */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Admin actions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <OrgAdminActions
+            orgId={lic.org_id}
+            active={lic.active}
+            tier={lic.tier}
+            credits={lic.credits}
+          />
+          <p className="mt-2 text-xs text-muted-foreground">
+            Every action requires a reason and is recorded in the audit log below.
+          </p>
+        </CardContent>
+      </Card>
 
       {/* License summary */}
       <Card>
@@ -500,6 +529,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
           </div>
         </CardContent>
       </Card>
+
+      {/* Admin audit log (P5-ADMIN-012) — this org's mutation trail */}
+      <AdminAuditLogCard entries={audit} />
     </div>
   );
 }
