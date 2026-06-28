@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  CreditCard,
   Crown,
   DollarSign,
   ExternalLink,
@@ -58,7 +59,15 @@ async function renderOrgDetailPage({ params }: PageProps) {
 
   if (!detail) notFound();
 
-  const { license: lic, recent_scans, findings_by_severity, credit_purchases, coupon_redemptions } = detail;
+  const {
+    license: lic,
+    recent_scans,
+    findings_by_severity,
+    credit_purchases,
+    coupon_redemptions,
+    credits_used,
+    stripe_subscription,
+  } = detail;
   const totalFindings = Object.values(findings_by_severity).reduce((s, n) => s + n, 0);
   const totalSpent = credit_purchases.reduce((s, p) => s + p.amount_usd, 0);
 
@@ -110,6 +119,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
               {lic.reserved_credits > 0 && (
                 <p className="text-xs text-muted-foreground">{lic.reserved_credits} reserved</p>
               )}
+              {credits_used >= 0 && (
+                <p className="text-xs text-muted-foreground">{credits_used} used</p>
+              )}
             </div>
             <div>
               <p className="text-xs text-muted-foreground uppercase tracking-wider">Lifetime scans</p>
@@ -125,6 +137,60 @@ async function renderOrgDetailPage({ params }: PageProps) {
               </p>
             </div>
           </div>
+        </CardContent>
+      </Card>
+
+      {/* Billing / Stripe — live read-only payer state. Founder-only page, so
+          the Stripe customer id is shown for the dashboard deep-link. */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <CreditCard aria-hidden="true" className="h-4 w-4" />
+            Billing
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {stripe_subscription ? (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">Subscription</p>
+                <Badge variant="outline" className="mt-1">
+                  {stripe_subscription.status}
+                </Badge>
+                {stripe_subscription.cancel_at_period_end && (
+                  <p className="text-xs text-muted-foreground mt-1">Cancels at period end</p>
+                )}
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">Monthly</p>
+                <p className="text-2xl font-bold tabular-nums">
+                  ${stripe_subscription.monthly_amount_usd.toFixed(2)}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">Renews</p>
+                <p className="text-sm">
+                  {stripe_subscription.current_period_end > 0
+                    ? new Date(stripe_subscription.current_period_end * 1000).toLocaleDateString()
+                    : "—"}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground uppercase tracking-wider">Stripe customer</p>
+                <p className="font-mono text-sm break-all">{lic.stripe_customer_id || "—"}</p>
+              </div>
+            </div>
+          ) : lic.stripe_customer_id ? (
+            <p className="text-sm text-muted-foreground">
+              Stripe customer{" "}
+              <span className="font-mono">{lic.stripe_customer_id}</span> — no active
+              subscription on file (or Stripe unreachable).
+            </p>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              No Stripe customer on file (credits / legacy org).
+            </p>
+          )}
         </CardContent>
       </Card>
 

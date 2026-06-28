@@ -84,6 +84,7 @@ async function renderAdminPage() {
       past_due: 0,
       mrr_usd: 0,
       arr_usd: 0,
+      mrr_source: "estimated",
       credit_revenue_all_time_usd: 0,
       credit_revenue_30d_usd: 0,
       total_credits_purchased: 0,
@@ -138,7 +139,11 @@ async function renderAdminPage() {
             title="MRR"
             value={fmtUSD(m.mrr_usd)}
             icon={TrendingUp}
-            subtext={`${m.tier_enterprise} Enterprise × $${ENTERPRISE_MONTHLY_USD}/mo`}
+            subtext={
+              m.mrr_source === "stripe"
+                ? "Live from active Stripe subscriptions"
+                : `Estimated · ${m.tier_enterprise} Enterprise × $${ENTERPRISE_MONTHLY_USD}/mo`
+            }
             variant="success"
             animatedNumeric={{ value: m.mrr_usd, prefix: "$" }}
           />
@@ -246,7 +251,7 @@ async function renderAdminPage() {
             title="Enterprise"
             value={m.tier_enterprise.toLocaleString()}
             icon={Crown}
-            subtext={fmtUSDPrecise(m.tier_enterprise * 800) + "/mo"}
+            subtext={fmtUSDPrecise(m.tier_enterprise * ENTERPRISE_MONTHLY_USD) + "/mo at list"}
             variant="success"
             href="/admin/orgs?tier=enterprise"
           />

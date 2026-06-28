@@ -49,8 +49,12 @@ type adminMetrics struct {
 	PastDue        int `json:"past_due"`
 
 	// Revenue.
-	MRRUSD                float64 `json:"mrr_usd"`
-	ARRUSD                float64 `json:"arr_usd"`
+	MRRUSD float64 `json:"mrr_usd"`
+	ARRUSD float64 `json:"arr_usd"`
+	// MRRSource is "stripe" when mrr_usd/arr_usd reflect real summed Stripe
+	// subscription revenue, or "estimated" when Stripe was unset/unreachable
+	// and the figures fall back to enterprise_count × $999.
+	MRRSource             string  `json:"mrr_source"`
 	CreditRevenueAllTime  float64 `json:"credit_revenue_all_time_usd"`
 	CreditRevenue30dUSD   float64 `json:"credit_revenue_30d_usd"`
 	TotalCreditsPurchased int     `json:"total_credits_purchased"`
@@ -163,7 +167,16 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 		`SELECT COUNT(*) FROM licenses WHERE active = true AND created_at > NOW() - INTERVAL '30 days'`)
 
 	// --- Revenue ---
+	// Real MRR is the sum of active Stripe subscription amounts (the same
+	// read-only list the StripeDrift card already calls). Fall back to the
+	// enterprise_count × $999 estimate when Stripe is unset/unreachable so the
+	// dashboard always renders a number; mrr_source tells the UI which it is.
 	m.MRRUSD = float64(m.TierEnterprise) * MRRPerEnterpriseSeat
+	m.MRRSource = "estimated"
+	if realMRR, ok := stripeActiveMRR(ctx, h.log); ok {
+		m.MRRUSD = realMRR
+		m.MRRSource = "stripe"
+	}
 	m.ARRUSD = m.MRRUSD * 12
 
 	var amountAllCents, amount30dCents int64
@@ -446,10 +459,11 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		Active        bool       `json:"active"`
 		LegacyKey     bool       `json:"legacy_key"`
 		PaymentStatus string     `json:"payment_status"`
-		ScanCount     int        `json:"scan_count"`
-		ExpiresAt     time.Time  `json:"expires_at"`
-		CreatedAt     time.Time  `json:"created_at"`
-		JWTExpires    *time.Time `json:"jwt_expires_at,omitempty"`
+		ScanCount        int        `json:"scan_count"`
+		ExpiresAt        time.Time  `json:"expires_at"`
+		CreatedAt        time.Time  `json:"created_at"`
+		JWTExpires       *time.Time `json:"jwt_expires_at,omitempty"`
+		StripeCustomerID string     `json:"stripe_customer_id"`
 	}
 	// B-1: the raw license key is no longer stored in plaintext (only its
 	// SHA-256 hash), so the admin detail view cannot render a masked key from
@@ -458,12 +472,14 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	err := h.db.QueryRow(ctx, `
 		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier,
 		       credits, reserved_credits, active, legacy_key, payment_status,
-		       scan_count, expires_at, created_at, jwt_expires_at
+		       scan_count, expires_at, created_at, jwt_expires_at,
+		       COALESCE(stripe_customer_id, '')
 		FROM licenses WHERE org_id = $1 AND active = true
 	`, orgID).Scan(
 		&lic.OrgID, &lic.OrgName, &lic.Tier,
 		&lic.Credits, &lic.Reserved, &lic.Active, &lic.LegacyKey, &lic.PaymentStatus,
 		&lic.ScanCount, &lic.ExpiresAt, &lic.CreatedAt, &lic.JWTExpires,
+		&lic.StripeCustomerID,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
@@ -559,6 +575,26 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
+	// Credits used = completed Reserve→Complete cycles (one credit each). The
+	// current balance + reserved holds + purchases are already shown; this adds
+	// lifetime consumption. -1 sentinel keeps "unknown" distinct from genuine 0.
+	creditsUsed := 0
+	if err := h.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM scan_reservations WHERE org_id = $1 AND status = 'completed'`,
+		orgID,
+	).Scan(&creditsUsed); err != nil {
+		h.log.Warn("admin: org credits_used query", "error", err, "org_id", orgID)
+		creditsUsed = -1
+	}
+
+	// Live Stripe subscription state for the payer panel. Read-only; nil when
+	// the org has no stripe_customer_id (credits/legacy) or Stripe is
+	// unset/unreachable — the UI renders "no Stripe customer on file".
+	var subscription *orgSubscription
+	if sub, ok := stripeSubscriptionForCustomer(ctx, h.log, lic.StripeCustomerID); ok {
+		subscription = sub
+	}
+
 	if scans == nil {
 		scans = []scanRow{}
 	}
@@ -575,6 +611,8 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		"findings_by_severity": findingsBySeverity,
 		"credit_purchases":     purchases,
 		"coupon_redemptions":   redemptions,
+		"credits_used":         creditsUsed,
+		"stripe_subscription":  subscription, // null when none on file
 	})
 }
 

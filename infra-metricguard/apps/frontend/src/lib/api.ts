@@ -418,6 +418,9 @@ export interface AdminMetrics {
   // Revenue
   mrr_usd: number;
   arr_usd: number;
+  // "stripe" when mrr/arr are real summed Stripe subscription revenue,
+  // "estimated" when they fall back to enterprise_count × $999.
+  mrr_source: "stripe" | "estimated";
   credit_revenue_all_time_usd: number;
   credit_revenue_30d_usd: number;
   total_credits_purchased: number;
@@ -514,7 +517,19 @@ export interface AdminOrgDetail {
     expires_at: string;
     created_at: string;
     jwt_expires_at?: string | null;
+    stripe_customer_id: string;
   };
+  // Lifetime credits consumed (completed reservations); -1 when unknown.
+  credits_used: number;
+  // Live Stripe subscription state; null when no customer/subscription on file
+  // or Stripe is unreachable.
+  stripe_subscription: {
+    id: string;
+    status: string;
+    monthly_amount_usd: number;
+    current_period_end: number; // unix seconds; 0 if unknown
+    cancel_at_period_end: boolean;
+  } | null;
   recent_scans: Array<{
     id: string;
     repository: string;
