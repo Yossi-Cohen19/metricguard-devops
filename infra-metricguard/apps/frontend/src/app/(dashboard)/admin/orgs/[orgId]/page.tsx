@@ -14,6 +14,7 @@ import {
   Gift,
   GitCommit,
   Key,
+  Plug,
   Zap,
 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -67,9 +68,12 @@ async function renderOrgDetailPage({ params }: PageProps) {
     coupon_redemptions,
     credits_used,
     stripe_subscription,
+    reservations,
+    integrations,
   } = detail;
   const totalFindings = Object.values(findings_by_severity).reduce((s, n) => s + n, 0);
   const totalSpent = credit_purchases.reduce((s, p) => s + p.amount_usd, 0);
+  const unverifiedPurchases = credit_purchases.filter((p) => !p.verified).length;
 
   return (
     <div className="space-y-6">
@@ -232,6 +236,99 @@ async function renderOrgDetailPage({ params }: PageProps) {
         </Card>
       </div>
 
+      {/* Credit ledger / reservations (read-only) */}
+      <Card
+        className={
+          unverifiedPurchases > 0 || reservations.stuck_pending > 0
+            ? "border-warning/40"
+            : undefined
+        }
+      >
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Zap aria-hidden="true" className="h-4 w-4 text-primary" />
+            Credit ledger
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Completed</p>
+              <p className="text-2xl font-bold tabular-nums">{reservations.completed}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Pending</p>
+              <p className="text-2xl font-bold tabular-nums">{reservations.pending}</p>
+              {reservations.stuck_pending > 0 && (
+                <p className="text-xs text-warning">
+                  {reservations.stuck_pending} stuck (past expiry)
+                </p>
+              )}
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">Expired</p>
+              <p className="text-2xl font-bold tabular-nums">{reservations.expired}</p>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground uppercase tracking-wider">
+                Unverified purchases
+              </p>
+              <p
+                className={`text-2xl font-bold tabular-nums ${unverifiedPurchases > 0 ? "text-warning" : ""}`}
+              >
+                {unverifiedPurchases}
+              </p>
+              {unverifiedPurchases > 0 && (
+                <p className="text-xs text-warning">Possible mis-billing — reconcile</p>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Integrations / LCFL providers (per-org, read-only) */}
+      {integrations.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Plug aria-hidden="true" className="h-4 w-4" />
+              Integrations &amp; LCFL providers
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="divide-y divide-border">
+              {integrations.map((it) => (
+                <li
+                  key={it.provider}
+                  className="flex items-center justify-between gap-4 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium">{it.provider}</span>
+                    {it.is_lcfl && (
+                      <Badge variant="outline" className="text-[10px]">
+                        LCFL
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    {it.enabled ? (
+                      <Badge variant="success">Enabled</Badge>
+                    ) : (
+                      <Badge variant="outline">Off</Badge>
+                    )}
+                    <span className="text-xs text-muted-foreground w-40 text-right">
+                      {it.last_alert_at
+                        ? `fired ${new Date(it.last_alert_at).toLocaleDateString()}`
+                        : "—"}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Findings breakdown */}
       {totalFindings > 0 && (
         <Card>
@@ -285,6 +382,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
                         </span>
                       )}
                       <span>· {new Date(s.created_at).toLocaleString()}</span>
+                      <span>
+                        · {s.finding_count} finding{s.finding_count === 1 ? "" : "s"}
+                      </span>
                     </p>
                   </div>
                   <Button asChild variant="outline" size="sm" className="gap-2 shrink-0">

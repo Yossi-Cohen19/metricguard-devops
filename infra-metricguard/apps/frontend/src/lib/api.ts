@@ -536,18 +536,34 @@ export interface AdminOrgDetail {
     branch: string;
     commit_sha: string;
     created_at: string;
+    finding_count: number;
   }>;
   findings_by_severity: Record<string, number>;
   credit_purchases: Array<{
     credits: number;
     amount_usd: number;
     stripe_checkout_session: string;
+    verified: boolean;
     created_at: string;
   }>;
   coupon_redemptions: Array<{
     code: string;
     credits: number;
     redeemed_at: string;
+  }>;
+  // Credit reservation ledger (P5-ADMIN-006). stuck_pending = pending past expiry.
+  reservations: {
+    pending: number;
+    completed: number;
+    expired: number;
+    stuck_pending: number;
+  };
+  // Per-org integration / LCFL providers (P5-ADMIN-009).
+  integrations: Array<{
+    provider: string;
+    is_lcfl: boolean;
+    enabled: boolean;
+    last_alert_at: string | null;
   }>;
 }
 

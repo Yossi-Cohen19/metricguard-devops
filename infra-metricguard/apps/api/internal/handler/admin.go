@@ -492,23 +492,28 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	lic.Key = "•••• (stored hashed — full key in Clerk)"
 
-	// Recent scans (last 20)
+	// Recent scans (last 20) with a finding count per report (P5-ADMIN-008).
 	type scanRow struct {
-		ID         string    `json:"id"`
-		Repository string    `json:"repository"`
-		Branch     string    `json:"branch"`
-		CommitSHA  string    `json:"commit_sha"`
-		CreatedAt  time.Time `json:"created_at"`
+		ID           string    `json:"id"`
+		Repository   string    `json:"repository"`
+		Branch       string    `json:"branch"`
+		CommitSHA    string    `json:"commit_sha"`
+		CreatedAt    time.Time `json:"created_at"`
+		FindingCount int       `json:"finding_count"`
 	}
 	var scans []scanRow
 	if rows, qerr := h.db.Query(ctx, `
-		SELECT id, repository, COALESCE(branch, ''), COALESCE(commit_sha, ''), created_at
-		FROM sarif_reports WHERE org_id = $1
-		ORDER BY created_at DESC LIMIT 20
+		SELECT s.id, s.repository, COALESCE(s.branch, ''), COALESCE(s.commit_sha, ''),
+		       s.created_at, COUNT(f.id)
+		FROM sarif_reports s
+		LEFT JOIN findings f ON f.report_id = s.id
+		WHERE s.org_id = $1
+		GROUP BY s.id, s.repository, s.branch, s.commit_sha, s.created_at
+		ORDER BY s.created_at DESC LIMIT 20
 	`, orgID); qerr == nil {
 		for rows.Next() {
 			var s scanRow
-			if err := rows.Scan(&s.ID, &s.Repository, &s.Branch, &s.CommitSHA, &s.CreatedAt); err == nil {
+			if err := rows.Scan(&s.ID, &s.Repository, &s.Branch, &s.CommitSHA, &s.CreatedAt, &s.FindingCount); err == nil {
 				scans = append(scans, s)
 			}
 		}
@@ -530,23 +535,27 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// Credit purchases
+	// Credit purchases. `verified=false` flags an amount-drift / mis-billing the
+	// webhook recorded without crediting the wallet (P5-ADMIN-006 double-meter
+	// detection) — surfaced here for manual reconciliation.
 	type purchase struct {
 		Credits       int       `json:"credits"`
 		AmountUSD     float64   `json:"amount_usd"`
 		StripeSession string    `json:"stripe_checkout_session"`
+		Verified      bool      `json:"verified"`
 		CreatedAt     time.Time `json:"created_at"`
 	}
 	var purchases []purchase
 	if rows, qerr := h.db.Query(ctx, `
-		SELECT credits, amount_cents, COALESCE(stripe_checkout_session, ''), created_at
+		SELECT credits, amount_cents, COALESCE(stripe_checkout_session, ''),
+		       COALESCE(verified, true), created_at
 		FROM credit_purchases WHERE org_id = $1
 		ORDER BY created_at DESC
 	`, orgID); qerr == nil {
 		for rows.Next() {
 			var p purchase
 			var cents int
-			if err := rows.Scan(&p.Credits, &cents, &p.StripeSession, &p.CreatedAt); err == nil {
+			if err := rows.Scan(&p.Credits, &cents, &p.StripeSession, &p.Verified, &p.CreatedAt); err == nil {
 				p.AmountUSD = float64(cents) / 100.0
 				purchases = append(purchases, p)
 			}
@@ -587,6 +596,50 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		creditsUsed = -1
 	}
 
+	// Reservation ledger: breakdown by status + a stuck-pending count
+	// (pending past its expiry, i.e. awaiting the next sweep) (P5-ADMIN-006).
+	reservations := map[string]int{"pending": 0, "completed": 0, "expired": 0, "stuck_pending": 0}
+	if rows, qerr := h.db.Query(ctx,
+		`SELECT status, COUNT(*) FROM scan_reservations WHERE org_id = $1 GROUP BY status`,
+		orgID); qerr == nil {
+		for rows.Next() {
+			var st string
+			var n int
+			if err := rows.Scan(&st, &n); err == nil {
+				reservations[st] = n
+			}
+		}
+		rows.Close()
+	}
+	var stuckPending int
+	if err := h.db.QueryRow(ctx,
+		`SELECT COUNT(*) FROM scan_reservations WHERE org_id = $1 AND status = 'pending' AND expires_at < NOW()`,
+		orgID).Scan(&stuckPending); err == nil {
+		reservations["stuck_pending"] = stuckPending
+	}
+
+	// Per-org integration / LCFL providers: provider + enabled + last_alert_at
+	// (no config decrypt on the admin path — masked-value preview is a follow-up).
+	type integ struct {
+		Provider    string     `json:"provider"`
+		IsLcfl      bool       `json:"is_lcfl"`
+		Enabled     bool       `json:"enabled"`
+		LastAlertAt *time.Time `json:"last_alert_at"`
+	}
+	integrations := []integ{}
+	if rows, qerr := h.db.Query(ctx,
+		`SELECT provider, enabled, last_alert_at FROM integration_configs WHERE org_id = $1 ORDER BY provider`,
+		orgID); qerr == nil {
+		for rows.Next() {
+			var it integ
+			if err := rows.Scan(&it.Provider, &it.Enabled, &it.LastAlertAt); err == nil {
+				it.IsLcfl = IsLcflProvider(it.Provider)
+				integrations = append(integrations, it)
+			}
+		}
+		rows.Close()
+	}
+
 	// Live Stripe subscription state for the payer panel. Read-only; nil when
 	// the org has no stripe_customer_id (credits/legacy) or Stripe is
 	// unset/unreachable — the UI renders "no Stripe customer on file".
@@ -613,6 +666,8 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		"coupon_redemptions":   redemptions,
 		"credits_used":         creditsUsed,
 		"stripe_subscription":  subscription, // null when none on file
+		"reservations":         reservations,
+		"integrations":         integrations,
 	})
 }
 
