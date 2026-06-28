@@ -569,6 +569,27 @@ export const fetchAdminScanErrors = (userId: string, limit = 20) =>
 export const fetchAdminStripeDrift = (userId: string) =>
   adminGet<AdminStripeDrift>(`/api/v1/admin/stripe-drift`, userId);
 
+// P5-ADMIN-009 (Batch C1): per-provider configured/enabled integration counts.
+export interface AdminLcflProvider {
+  provider: string;
+  is_lcfl: boolean;
+  configured: number;
+  enabled: number;
+}
+
+export const fetchAdminLcflSummary = (userId: string) =>
+  adminGet<AdminLcflProvider[]>(`/api/v1/admin/lcfl-summary`, userId);
+
+// P5-ADMIN-007 (Batch C1): Stripe webhook activity (successes only) + drought.
+export interface AdminWebhookActivity {
+  last_event_at: string | null;
+  recent: Array<{ event_id: string; event_type: string; received_at: string }>;
+  type_histogram_7d: Array<{ event_type: string; count: number }>;
+}
+
+export const fetchAdminWebhookActivity = (userId: string) =>
+  adminGet<AdminWebhookActivity>(`/api/v1/admin/webhook-activity`, userId);
+
 export const fetchAdminOrgDetail = (userId: string, orgId: string) =>
   adminGet<AdminOrgDetail>(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}`, userId);
 

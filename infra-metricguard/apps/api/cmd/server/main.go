@@ -434,6 +434,8 @@ func main() {
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/recent-orgs", adminH.RecentOrgs)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/scan-errors", adminH.RecentScanErrors)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/stripe-drift", adminH.StripeDrift)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/lcfl-summary", adminH.LcflSummary)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/webhook-activity", adminH.WebhookActivity)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs", adminH.ListOrgs)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)
