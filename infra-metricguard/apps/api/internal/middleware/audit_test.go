@@ -103,6 +103,7 @@ func TestAuditLog_EveryAuditedPathEmitsRecord(t *testing.T) {
 		{http.MethodPost, "/api/v1/findings/abc-123/jira", "findings.jira"},
 		{http.MethodPut, "/api/v1/integrations/slack", "integrations.toggle"},
 		{http.MethodGet, "/api/v1/admin/metrics", "admin.read"},
+		{http.MethodPost, "/api/v1/admin/orgs/org_x/set-active", "admin.write"},
 	}
 
 	if len(rows) != len(auditedPaths) {

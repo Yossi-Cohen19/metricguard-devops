@@ -42,6 +42,10 @@ var auditedPaths = map[string]string{
 	"POST /api/v1/findings/":                "findings.jira", // POST .../jira sub-route
 	"PUT /api/v1/integrations/":             "integrations.toggle",
 	"GET /api/v1/admin/":                    "admin.read",
+	// Phase 5 Batch D — founder mutations. The admin_audit_log table is the
+	// authoritative record (actor/reason/before/after); this is a cheap
+	// access-log second channel covering every POST /admin/* mutation.
+	"POST /api/v1/admin/": "admin.write",
 }
 
 // AuditLog is middleware that emits structured audit log entries for
