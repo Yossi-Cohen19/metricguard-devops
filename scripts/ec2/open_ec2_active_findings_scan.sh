@@ -905,11 +905,10 @@ dotnet publish -c Release --self-contained -r linux-arm64 \
 cd /opt/MetricGuard
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
-# Internal audit scans must emit the FULL JSON envelope (raw findings); the
-# customer default is public-only. Also set on the inline `su` env below — a
-# `su - ec2-user` login shell resets env, so this outer export alone does not
-# reach the scan process.
-export MG_RAW_JSON=1
+# Keep default JSON output public-facing. The OSS harness leaves MG_RAW_JSON
+# unset so the CLI writes both mg_<repo>.json (public) and
+# mg_<repo>.dev.json (row-complete internal envelope for scoring).
+unset MG_RAW_JSON
 export MG_JAVA_AUTO_RESOLVE_DEPS=1
 echo "=== Engine ready: \$(metricguard --version) ==="
 
@@ -959,16 +958,16 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_RAW_JSON=1 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_RAW_JSON=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
 # ── Upload results ─────────────────────────────────────────────────
 REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-REPORT_COUNT=\$(ls \${REPORT_DIR}/mg_*.json 2>/dev/null | wc -l)
+REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*.json' ! -name '*.dev.json' 2>/dev/null | wc -l)
 if [ "\${REPORT_COUNT}" -eq 0 ]; then
   for candidate in /opt/MetricGuard/Reports/oss_*/; do
-    c=\$(ls "\${candidate}"mg_*.json 2>/dev/null | wc -l)
+    c=\$(find "\${candidate}" -maxdepth 1 -name 'mg_*.json' ! -name '*.dev.json' 2>/dev/null | wc -l)
     if [ "\${c}" -gt 0 ]; then
       REPORT_DIR="\${candidate%/}"
       REPORT_COUNT="\${c}"
@@ -978,6 +977,8 @@ if [ "\${REPORT_COUNT}" -eq 0 ]; then
 fi
 echo "=== Reports: \${REPORT_COUNT} in \${REPORT_DIR} ==="
 if [ "\${REPORT_COUNT}" -gt 0 ]; then
+  # Upload the whole report directory: public mg_<repo>.json, dev
+  # mg_<repo>.dev.json, executive markdown, and per-repo scan logs.
   aws s3 sync \${REPORT_DIR}/ ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/ --exclude "oss_round*/*" --region ${REGION}
   echo "SHARD_S${SHARD}_COMPLETE reports=\${REPORT_COUNT} commit=${GIT_COMMIT}" > /tmp/shard_done
 else
@@ -1074,7 +1075,7 @@ done
 
 echo ""
 echo "Check done:  aws s3 ls ${S3_BUCKET}/${ROUND}/ --recursive | grep _DONE"
-echo "Pull reports (JSON + executive .md + logs):"
-echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # JSON + logs only"
+echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
+echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"
 echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
