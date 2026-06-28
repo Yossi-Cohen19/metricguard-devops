@@ -207,8 +207,12 @@ func (h *AdminHandler) AdjustOrgCredits(w http.ResponseWriter, r *http.Request) 
 	}
 	defer tx.Rollback(ctx)
 
-	var curCredits int
-	err = tx.QueryRow(ctx, `SELECT credits FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&curCredits)
+	// Lock BOTH credits and reserved_credits — a revoke must not drop the
+	// wallet below the credits the org has reserved for in-flight scans.
+	var curCredits, curReserved int
+	err = tx.QueryRow(ctx,
+		`SELECT credits, reserved_credits FROM licenses WHERE org_id = $1 FOR UPDATE`,
+		orgID).Scan(&curCredits, &curReserved)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -218,13 +222,30 @@ func (h *AdminHandler) AdjustOrgCredits(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	newCredits := curCredits + req.Delta
-	if newCredits < 0 {
-		newCredits = 0 // revoke can never drive the wallet negative
+	// A revoke floors at reserved_credits so the invariant
+	// `credits >= reserved_credits` (available = credits - reserved >= 0) holds
+	// while scans are mid-reservation; otherwise the next reservation
+	// completion (`credits = credits - 1`) would violate the credits >= 0
+	// CHECK. A grant is never floored. effective_delta reports what actually
+	// applied when a revoke was partially absorbed by the reserved floor.
+	floor := curReserved
+	if floor < 0 {
+		floor = 0
 	}
+	newCredits := curCredits + req.Delta
+	if req.Delta < 0 && newCredits < floor {
+		newCredits = floor
+	}
+	if newCredits < 0 {
+		newCredits = 0
+	}
+	effectiveDelta := newCredits - curCredits
 
-	before := jsonState(map[string]any{"credits": curCredits})
-	after := jsonState(map[string]any{"credits": newCredits, "delta": req.Delta})
+	before := jsonState(map[string]any{"credits": curCredits, "reserved_credits": curReserved})
+	after := jsonState(map[string]any{
+		"credits": newCredits, "reserved_credits": curReserved,
+		"requested_delta": req.Delta, "effective_delta": effectiveDelta,
+	})
 	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, orgID, "org.adjust_credits", req.Reason, before, after)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
@@ -243,8 +264,12 @@ func (h *AdminHandler) AdjustOrgCredits(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
 		return
 	}
-	h.log.Info("admin mutation applied", "action", "org.adjust_credits", "org_id", orgID, "delta", req.Delta)
-	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "credits": newCredits, "delta": req.Delta})
+	h.log.Info("admin mutation applied", "action", "org.adjust_credits", "org_id", orgID,
+		"requested_delta", req.Delta, "effective_delta", effectiveDelta)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied": true, "credits": newCredits,
+		"requested_delta": req.Delta, "effective_delta": effectiveDelta,
+	})
 }
 
 // --- Grant license / set entitlement tier (P5-ADMIN-005/010) ---

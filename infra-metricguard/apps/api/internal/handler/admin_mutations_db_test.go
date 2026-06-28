@@ -325,3 +325,78 @@ func TestAdminCreateCoupon_DB(t *testing.T) {
 		t.Fatalf("failed coupon create left %d orphan audit rows, want 0", orphan)
 	}
 }
+
+// TestAdminAdjustCredits_RespectsReserved_DB covers the Codex D-v1 BLOCK: a
+// revoke must not drop credits below reserved_credits while scans are
+// mid-reservation, or the next reservation completion (credits-1) violates the
+// credits >= 0 CHECK.
+func TestAdminAdjustCredits_RespectsReserved_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	const org = "org_d_credits_reserved_test"
+	const key = "mg_ent_d_credits_reserved_00000000000000000000"
+	_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active, credits, reserved_credits)
+		 VALUES ($1, $2, $3, 'credits', now() + interval '30 days', true, 10, 5)`,
+		key, license.HashKey(key), org,
+	); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	})
+
+	router := adminMutationRouter(NewAdminHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	path := "/api/v1/admin/orgs/" + org + "/adjust-credits"
+
+	// Revoke 100 — far more than the 5 available (credits 10 - reserved 5).
+	rec := adminPost(t, router, path, map[string]any{"action_id": "d-credits-reserved-1", "reason": "clawback", "delta": -100})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body.String())
+	}
+
+	var credits, reserved int
+	_ = pool.QueryRow(ctx, `SELECT credits, reserved_credits FROM licenses WHERE org_id = $1`, org).Scan(&credits, &reserved)
+	if credits < reserved {
+		t.Fatalf("invariant broken: credits=%d < reserved_credits=%d", credits, reserved)
+	}
+	if credits != 5 {
+		t.Fatalf("credits=%d, want 5 (floored at reserved_credits)", credits)
+	}
+
+	// The response reports the EFFECTIVE delta (only -5 applied, not -100).
+	var resp struct {
+		Credits        int `json:"credits"`
+		EffectiveDelta int `json:"effective_delta"`
+		RequestedDelta int `json:"requested_delta"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &resp)
+	if resp.Credits != 5 || resp.EffectiveDelta != -5 || resp.RequestedDelta != -100 {
+		t.Fatalf("response %+v, want credits=5 effective_delta=-5 requested_delta=-100", resp)
+	}
+
+	// The wallet can still complete a reservation without violating credits >= 0.
+	if _, err := pool.Exec(ctx, `UPDATE licenses SET credits = credits - 1 WHERE org_id = $1`, org); err != nil {
+		t.Fatalf("reservation completion broke the wallet check after admin revoke: %v", err)
+	}
+
+	// The audit row records the effective state.
+	var after []byte
+	_ = pool.QueryRow(ctx, `SELECT after_state FROM admin_audit_log WHERE action_id = 'd-credits-reserved-1'`).Scan(&after)
+	var afterState struct {
+		Credits        int `json:"credits"`
+		EffectiveDelta int `json:"effective_delta"`
+	}
+	if err := json.Unmarshal(after, &afterState); err != nil {
+		t.Fatalf("unmarshal after_state %s: %v", after, err)
+	}
+	if afterState.Credits != 5 || afterState.EffectiveDelta != -5 {
+		t.Fatalf("audit after_state %s, want credits=5 effective_delta=-5", after)
+	}
+}

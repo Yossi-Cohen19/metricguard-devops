@@ -64,7 +64,11 @@ export function OrgAdminActions({
         toast.error(data?.error || `Failed (${res.status})`);
         return;
       }
-      toast.success(data?.already_applied ? "Already applied (no change)." : okMsg);
+      // Surface the effective new balance for credit adjustments — a revoke can
+      // be partially floored at the org's reserved credits, so requested != applied.
+      const balance =
+        typeof data?.credits === "number" ? ` Balance: ${data.credits}.` : "";
+      toast.success((data?.already_applied ? "Already applied (no change)." : okMsg) + balance);
       reset();
       router.refresh();
     } catch {
