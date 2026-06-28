@@ -274,12 +274,12 @@ func (h *AdminHandler) AdjustOrgCredits(w http.ResponseWriter, r *http.Request) 
 
 // --- Grant license / set entitlement tier (P5-ADMIN-005/010) ---
 
-var grantableTiers = map[string]bool{"enterprise": true, "credits": true, "free": true}
+var grantableTiers = map[string]bool{"enterprise": true, "credits": true}
 
 // validateLicenseTier checks the tier is one we allow an admin to grant. Pure.
 func validateLicenseTier(tier string) error {
 	if !grantableTiers[tier] {
-		return errors.New("tier must be one of: enterprise, credits, free")
+		return errors.New("tier must be one of: enterprise, credits")
 	}
 	return nil
 }

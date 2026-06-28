@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 
 type ActionKind = "set-active" | "adjust-credits" | "grant-license";
 
-const GRANT_TIERS = ["enterprise", "credits", "free"] as const;
+const GRANT_TIERS = ["enterprise", "credits"] as const;
 
 export function OrgAdminActions({
   orgId,
@@ -151,7 +151,7 @@ export function OrgAdminActions({
                     ? "The org's license becomes inactive — uploads and entitlement are rejected until re-enabled."
                     : "Restores the org's license to active.")}
                 {open === "adjust-credits" &&
-                  `Current balance: ${credits}. Positive grants, negative revokes (floors at 0).`}
+                  `Current balance: ${credits}. Positive grants, negative revokes floor at reserved credits.`}
                 {open === "grant-license" &&
                   `Current tier: ${tier}. Sets the entitlement tier and re-activates the org (effective immediately).`}
               </p>

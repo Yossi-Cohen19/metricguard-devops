@@ -54,12 +54,12 @@ func TestValidateCreditDelta(t *testing.T) {
 }
 
 func TestValidateLicenseTier(t *testing.T) {
-	for _, ok := range []string{"enterprise", "credits", "free"} {
+	for _, ok := range []string{"enterprise", "credits"} {
 		if err := validateLicenseTier(ok); err != nil {
 			t.Fatalf("validateLicenseTier(%q) unexpected error: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "pro", "basic", "ENTERPRISE", "random"} {
+	for _, bad := range []string{"", "pro", "basic", "free", "ENTERPRISE", "random"} {
 		if err := validateLicenseTier(bad); err == nil {
 			t.Fatalf("validateLicenseTier(%q) expected error", bad)
 		}
