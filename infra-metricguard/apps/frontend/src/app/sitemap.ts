@@ -8,6 +8,8 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { url: `${SITE_URL}/`,                        lastModified, changeFrequency: 'weekly',  priority: 1.0 },
     { url: `${SITE_URL}/pricing`,                 lastModified, changeFrequency: 'weekly',  priority: 0.9 },
     { url: `${SITE_URL}/docs`,                    lastModified, changeFrequency: 'weekly',  priority: 0.8 },
+    // Public rules reference — generated rule index findings link to (P9-DOC-013).
+    { url: `${SITE_URL}/docs/rules`,              lastModified, changeFrequency: 'weekly',  priority: 0.7 },
     { url: `${SITE_URL}/faq`,                     lastModified, changeFrequency: 'monthly', priority: 0.6 },
     // FAQ audience-aware variants — auxiliary URLs alongside the canonical /faq.
     // Both render the same DOM with visibility:hidden on inactive blocks for SEO

@@ -26,12 +26,16 @@ describe("DOCS_RULE_PREFIXES data shape", () => {
 });
 
 describe("RulesTeaserGrid", () => {
-  it("renders 7 anchor cards linking to /docs/rules/* hrefs", () => {
+  it("renders 7 cards linking into the /docs/rules index", () => {
     render(<RulesTeaserGrid />);
     const links = screen.getAllByRole("link");
     expect(links).toHaveLength(7);
     for (const link of links) {
-      expect(link.getAttribute("href")).toMatch(/^\/docs\/rules\//);
+      // P9-DOC-013: cards now link to a family anchor on the generated rules
+      // index, e.g. /docs/rules#python (Next's <Link> normalizes the trailing
+      // slash before the hash). The legacy /docs/rules/<language> routes are
+      // dead and no longer asserted.
+      expect(link.getAttribute("href")).toMatch(/^\/docs\/rules[/#]/);
     }
   });
 });
