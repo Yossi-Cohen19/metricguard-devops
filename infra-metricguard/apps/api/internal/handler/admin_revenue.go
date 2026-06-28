@@ -5,9 +5,23 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 )
+
+// stripeAPIBase is the Stripe REST base URL. A package-level var (not a const)
+// so tests can point the read-only Stripe fetchers at an httptest server and
+// exercise the HTTP status-code boundary without a live call.
+var stripeAPIBase = "https://api.stripe.com"
+
+// stripeOK reports whether a Stripe response is a 2xx. A non-2xx (401 bad key,
+// 429 rate limit, 5xx outage) returns an `{"error":...}` body that decodes
+// cleanly into an empty data slice — so without this check a Stripe failure
+// would masquerade as "$0, real data" instead of falling back to the estimate.
+func stripeOK(resp *http.Response) bool {
+	return resp.StatusCode/100 == 2
+}
 
 // P5-ADMIN-003 (Batch B-1): real MRR/ARR from active Stripe subscriptions.
 //
@@ -83,8 +97,12 @@ func stripeSubscriptionForCustomer(ctx context.Context, log *slog.Logger, custom
 	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 
-	url := "https://api.stripe.com/v1/subscriptions?status=all&limit=1&customer=" + customerID
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
+	q := url.Values{}
+	q.Set("status", "all")
+	q.Set("limit", "1")
+	q.Set("customer", customerID)
+	req, err := http.NewRequestWithContext(cctx, http.MethodGet,
+		stripeAPIBase+"/v1/subscriptions?"+q.Encode(), nil)
 	if err != nil {
 		return nil, false
 	}
@@ -95,6 +113,10 @@ func stripeSubscriptionForCustomer(ctx context.Context, log *slog.Logger, custom
 		return nil, false
 	}
 	defer resp.Body.Close()
+	if !stripeOK(resp) {
+		log.Debug("stripe org subscription: non-2xx", "status", resp.StatusCode)
+		return nil, false
+	}
 
 	var body struct {
 		Data []stripeSubscription `json:"data"`
@@ -166,11 +188,14 @@ func stripeActiveMRR(ctx context.Context, log *slog.Logger) (float64, bool) {
 	var all []stripeSubscription
 	startingAfter := ""
 	for page := 0; page < 10; page++ {
-		url := "https://api.stripe.com/v1/subscriptions?limit=100&status=active"
+		q := url.Values{}
+		q.Set("limit", "100")
+		q.Set("status", "active")
 		if startingAfter != "" {
-			url += "&starting_after=" + startingAfter
+			q.Set("starting_after", startingAfter)
 		}
-		req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet,
+			stripeAPIBase+"/v1/subscriptions?"+q.Encode(), nil)
 		if err != nil {
 			return -1, false
 		}
@@ -180,12 +205,16 @@ func stripeActiveMRR(ctx context.Context, log *slog.Logger) (float64, bool) {
 			log.Debug("stripe mrr: request failed", "error", err)
 			return -1, false
 		}
+		if !stripeOK(resp) {
+			resp.Body.Close()
+			log.Debug("stripe mrr: non-2xx", "status", resp.StatusCode)
+			return -1, false
+		}
 		var body struct {
 			HasMore bool                 `json:"has_more"`
 			Data    []stripeSubscription `json:"data"`
 		}
-		dec := json.NewDecoder(resp.Body)
-		if err := dec.Decode(&body); err != nil {
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 			resp.Body.Close()
 			return -1, false
 		}

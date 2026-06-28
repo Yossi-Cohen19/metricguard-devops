@@ -717,11 +717,11 @@ func stripeActiveSubscriptionCount(ctx context.Context, log *slog.Logger) (int, 
 	count := 0
 	startingAfter := ""
 	for page := 0; page < 10; page++ {
-		url := "https://api.stripe.com/v1/subscriptions?limit=100&status=active"
+		reqURL := stripeAPIBase + "/v1/subscriptions?limit=100&status=active"
 		if startingAfter != "" {
-			url += "&starting_after=" + startingAfter
+			reqURL += "&starting_after=" + startingAfter
 		}
-		req, err := http.NewRequestWithContext(cctx, http.MethodGet, url, nil)
+		req, err := http.NewRequestWithContext(cctx, http.MethodGet, reqURL, nil)
 		if err != nil {
 			return -1, false
 		}
@@ -729,6 +729,11 @@ func stripeActiveSubscriptionCount(ctx context.Context, log *slog.Logger) (int, 
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			log.Debug("stripe drift: request failed", "error", err)
+			return -1, false
+		}
+		if !stripeOK(resp) {
+			resp.Body.Close()
+			log.Debug("stripe drift: non-2xx", "status", resp.StatusCode)
 			return -1, false
 		}
 		var body struct {
