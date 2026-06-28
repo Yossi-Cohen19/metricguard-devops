@@ -572,5 +572,29 @@ export const fetchAdminStripeDrift = (userId: string) =>
 export const fetchAdminOrgDetail = (userId: string, orgId: string) =>
   adminGet<AdminOrgDetail>(`/api/v1/admin/orgs/${encodeURIComponent(orgId)}`, userId);
 
+// P5-ADMIN-004 (Batch B-2): founder org search/list. Free-text q matches an
+// exact org id, an org-name substring, or a license key (server-side by hash);
+// tier/filter come from the dashboard KPI card links.
+export interface AdminOrgRow {
+  org_id: string;
+  org_name: string;
+  tier: string;
+  credits: number;
+  payment_status: string;
+  created_at: string;
+}
+
+export const fetchAdminOrgs = (
+  userId: string,
+  params: { q?: string; tier?: string; filter?: string; limit?: number } = {},
+) => {
+  const qs = new URLSearchParams();
+  if (params.q) qs.set("q", params.q);
+  if (params.tier) qs.set("tier", params.tier);
+  if (params.filter) qs.set("filter", params.filter);
+  qs.set("limit", String(params.limit ?? 50));
+  return adminGet<AdminOrgRow[]>(`/api/v1/admin/orgs?${qs.toString()}`, userId);
+};
+
 // rank=80: --- Legacy --- section removed (fetchFindings + SARIFSummary
 // had zero callers).
