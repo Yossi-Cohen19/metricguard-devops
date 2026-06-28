@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { DOCS_RULE_PREFIXES } from "@/app/(public)/docs/_data/rule-prefixes";
 
 /** Total width of the SVG severity bar in px. */
@@ -43,7 +44,8 @@ function SeverityBar({ buckets }: { buckets: [number, number, number, number, nu
 
 /**
  * Pure RSC — no client JS.
- * Renders a 7-card grid of rule-prefix anchors for SEO indexing and docs navigation.
+ * Renders a 7-card grid of rule-prefix links into the /docs/rules index
+ * (P9-DOC-013) for SEO indexing and docs navigation.
  */
 export function RulesTeaserGrid() {
   return (
@@ -52,9 +54,10 @@ export function RulesTeaserGrid() {
       data-testid="rules-teaser-grid"
     >
       {DOCS_RULE_PREFIXES.map((rp) => (
-        <article
+        <Link
           key={rp.id}
-          className="flex flex-col gap-3 rounded-xl border border-border/50 bg-card/30 p-5"
+          href={rp.href}
+          className="flex flex-col gap-3 rounded-xl border border-border/50 bg-card/30 p-5 transition-colors hover:border-border hover:bg-card/50"
           aria-label={`${rp.label} — ${rp.count} rules`}
         >
           {/* Language badge */}
@@ -87,7 +90,7 @@ export function RulesTeaserGrid() {
               info → critical severity distribution
             </p>
           </div>
-        </article>
+        </Link>
       ))}
     </div>
   );
