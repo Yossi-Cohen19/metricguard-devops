@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/metricguard/api/internal/license"
 )
@@ -21,21 +22,33 @@ import (
 // Postgres — neither `go test ./...` nor a no-DSN CI run exercises these, so a
 // staging/EC2 DSN run is required before enabling admin mutations in prod.
 
-func setActiveRouter(h *AdminHandler) *chi.Mux {
+func adminMutationRouter(h *AdminHandler) *chi.Mux {
 	r := chi.NewRouter()
 	r.Post("/api/v1/admin/orgs/{org_id}/set-active", h.SetOrgActive)
+	r.Post("/api/v1/admin/orgs/{org_id}/adjust-credits", h.AdjustOrgCredits)
+	r.Post("/api/v1/admin/orgs/{org_id}/grant-license", h.GrantLicense)
+	r.Post("/api/v1/admin/coupons", h.CreateCoupon)
 	r.Get("/api/v1/admin/audit-log", h.AuditLog)
 	return r
 }
 
-func postSetActive(t *testing.T, router *chi.Mux, orgID, actionID, reason string, active bool) *httptest.ResponseRecorder {
+// adminPost posts a JSON body to an admin mutation route with the founder header.
+func adminPost(t *testing.T, router *chi.Mux, path string, body map[string]any) *httptest.ResponseRecorder {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"action_id": actionID, "reason": reason, "active": active})
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/admin/orgs/"+orgID+"/set-active", bytes.NewReader(body))
+	b, _ := json.Marshal(body)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(b))
 	req.Header.Set("X-Admin-User-ID", "user_founder_test")
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	return rec
+}
+
+func setActiveRouter(h *AdminHandler) *chi.Mux { return adminMutationRouter(h) }
+
+func postSetActive(t *testing.T, router *chi.Mux, orgID, actionID, reason string, active bool) *httptest.ResponseRecorder {
+	t.Helper()
+	return adminPost(t, router, "/api/v1/admin/orgs/"+orgID+"/set-active",
+		map[string]any{"action_id": actionID, "reason": reason, "active": active})
 }
 
 func TestAdminSetOrgActive_DB(t *testing.T) {
@@ -159,5 +172,156 @@ func TestAdminSetOrgActive_MissingOrg_DB(t *testing.T) {
 	rec := postSetActive(t, router, "org_does_not_exist_d_test", "d-missing-0001", "test", false)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing org: status %d, want 404", rec.Code)
+	}
+}
+
+func seedOrgLicense(t *testing.T, pool *pgxpool.Pool, org, key string) {
+	t.Helper()
+	ctx := context.Background()
+	_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active, credits)
+		 VALUES ($1, $2, $3, 'credits', now() + interval '30 days', true, 10)`,
+		key, license.HashKey(key), org,
+	); err != nil {
+		t.Fatalf("seed license: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
+	})
+}
+
+func TestAdminAdjustCredits_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	const org = "org_d_credits_test"
+	seedOrgLicense(t, pool, org, "mg_ent_d_credits_0000000000000000000000000000")
+	router := adminMutationRouter(NewAdminHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	path := "/api/v1/admin/orgs/" + org + "/adjust-credits"
+
+	// Grant +25 (seed is 10 → 35).
+	rec := adminPost(t, router, path, map[string]any{"action_id": "d-credits-grant-1", "reason": "goodwill", "delta": 25})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("grant: %d %s", rec.Code, rec.Body.String())
+	}
+	var credits int
+	_ = pool.QueryRow(ctx, `SELECT credits FROM licenses WHERE org_id = $1`, org).Scan(&credits)
+	if credits != 35 {
+		t.Fatalf("after grant credits=%d, want 35", credits)
+	}
+
+	// Idempotent replay of the SAME action_id does not grant again.
+	rec = adminPost(t, router, path, map[string]any{"action_id": "d-credits-grant-1", "reason": "goodwill", "delta": 25})
+	_ = pool.QueryRow(ctx, `SELECT credits FROM licenses WHERE org_id = $1`, org).Scan(&credits)
+	if credits != 35 {
+		t.Fatalf("idempotent replay changed credits to %d, want 35", credits)
+	}
+
+	// Revoke -100 floors at 0 (never negative).
+	rec = adminPost(t, router, path, map[string]any{"action_id": "d-credits-revoke-1", "reason": "refund clawback", "delta": -100})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke: %d", rec.Code)
+	}
+	_ = pool.QueryRow(ctx, `SELECT credits FROM licenses WHERE org_id = $1`, org).Scan(&credits)
+	if credits != 0 {
+		t.Fatalf("after revoke credits=%d, want 0 (floored)", credits)
+	}
+
+	// delta=0 is rejected.
+	rec = adminPost(t, router, path, map[string]any{"action_id": "d-credits-zero-1", "reason": "x", "delta": 0})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("delta=0 status %d, want 400", rec.Code)
+	}
+}
+
+func TestAdminGrantLicense_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	const org = "org_d_grant_test"
+	seedOrgLicense(t, pool, org, "mg_ent_d_grant_00000000000000000000000000000")
+	router := adminMutationRouter(NewAdminHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	path := "/api/v1/admin/orgs/" + org + "/grant-license"
+
+	rec := adminPost(t, router, path, map[string]any{"action_id": "d-grant-1", "reason": "manual enterprise onboarding", "tier": "enterprise"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("grant-license: %d %s", rec.Code, rec.Body.String())
+	}
+	var tier string
+	var active bool
+	_ = pool.QueryRow(ctx, `SELECT tier, active FROM licenses WHERE org_id = $1`, org).Scan(&tier, &active)
+	if tier != "enterprise" || !active {
+		t.Fatalf("after grant tier=%q active=%v, want enterprise/true", tier, active)
+	}
+
+	// Invalid tier rejected.
+	rec = adminPost(t, router, path, map[string]any{"action_id": "d-grant-bad-1", "reason": "x", "tier": "platinum"})
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad tier status %d, want 400", rec.Code)
+	}
+}
+
+func TestAdminCreateCoupon_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+
+	const code = "DTESTCOUPON1"
+	_, _ = pool.Exec(ctx, `DELETE FROM coupons WHERE code = $1`, code)
+	_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE action_id LIKE 'd-coupon-%'`)
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM coupons WHERE code = $1`, code)
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE action_id LIKE 'd-coupon-%'`)
+	})
+	router := adminMutationRouter(NewAdminHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	path := "/api/v1/admin/coupons"
+
+	rec := adminPost(t, router, path, map[string]any{
+		"action_id": "d-coupon-create-1", "reason": "launch promo",
+		"code": code, "description": "Launch", "credits": 5, "expires_in_days": 30,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("create coupon: %d %s", rec.Code, rec.Body.String())
+	}
+	var credits int
+	if err := pool.QueryRow(ctx, `SELECT credits FROM coupons WHERE code = $1`, code).Scan(&credits); err != nil {
+		t.Fatalf("coupon not created: %v", err)
+	}
+	if credits != 5 {
+		t.Fatalf("coupon credits=%d, want 5", credits)
+	}
+
+	// Idempotent replay (same action_id) → already_applied, still exactly one coupon row.
+	rec = adminPost(t, router, path, map[string]any{
+		"action_id": "d-coupon-create-1", "reason": "launch promo",
+		"code": code, "description": "Launch", "credits": 5, "expires_in_days": 30,
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("replay status %d", rec.Code)
+	}
+	var couponCount int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM coupons WHERE code = $1`, code).Scan(&couponCount)
+	if couponCount != 1 {
+		t.Fatalf("coupon count=%d after replay, want 1", couponCount)
+	}
+
+	// A DIFFERENT action reusing the existing code → 409, and no orphan audit row.
+	rec = adminPost(t, router, path, map[string]any{
+		"action_id": "d-coupon-dup-2", "reason": "oops",
+		"code": code, "description": "dup", "credits": 9, "expires_in_days": 30,
+	})
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate code status %d, want 409", rec.Code)
+	}
+	var orphan int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM admin_audit_log WHERE action_id = 'd-coupon-dup-2'`).Scan(&orphan)
+	if orphan != 0 {
+		t.Fatalf("failed coupon create left %d orphan audit rows, want 0", orphan)
 	}
 }

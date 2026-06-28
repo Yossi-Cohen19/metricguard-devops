@@ -439,6 +439,9 @@ func main() {
 		// Phase 5 Batch D — founder mutation audit log (read) + mutations (write).
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/audit-log", adminH.AuditLog)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/orgs/{org_id}/set-active", adminH.SetOrgActive)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/orgs/{org_id}/adjust-credits", adminH.AdjustOrgCredits)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/orgs/{org_id}/grant-license", adminH.GrantLicense)
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/coupons", adminH.CreateCoupon)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs", adminH.ListOrgs)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Phase 5 Batch D (P5-ADMIN-010/011/012): founder super-admin MUTATIONS.
@@ -147,6 +149,303 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("admin mutation applied", "action", "org.set_active", "org_id", orgID, "active", req.Active)
 	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "active": req.Active})
+}
+
+// --- Grant / revoke credits (P5-ADMIN-006/010) ---
+
+const maxCreditAdjustment = 1_000_000
+
+// validateCreditDelta bounds the credit adjustment. Pure (unit-tested).
+func validateCreditDelta(delta int) error {
+	if delta == 0 {
+		return errors.New("delta must be non-zero")
+	}
+	if delta > maxCreditAdjustment || delta < -maxCreditAdjustment {
+		return fmt.Errorf("delta out of range (|delta| <= %d)", maxCreditAdjustment)
+	}
+	return nil
+}
+
+type adjustCreditsRequest struct {
+	ActionID string `json:"action_id"`
+	Reason   string `json:"reason"`
+	Delta    int    `json:"delta"` // positive = grant, negative = revoke
+}
+
+// AdjustOrgCredits grants (delta>0) or revokes (delta<0) credits. Revoke floors
+// at 0. Mirrors the coupon-redeem credit tx shape.
+//
+// POST /api/v1/admin/orgs/{org_id}/adjust-credits  {action_id, reason, delta}
+func (h *AdminHandler) AdjustOrgCredits(w http.ResponseWriter, r *http.Request) {
+	orgID := chi.URLParam(r, "org_id")
+	if orgID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "org_id required"})
+		return
+	}
+	var req adjustCreditsRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminMutationBody)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	if err := validateMutationCommon(req.ActionID, req.Reason); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := validateCreditDelta(req.Delta); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	actor := r.Header.Get("X-Admin-User-ID")
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var curCredits int
+	err = tx.QueryRow(ctx, `SELECT credits FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&curCredits)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	newCredits := curCredits + req.Delta
+	if newCredits < 0 {
+		newCredits = 0 // revoke can never drive the wallet negative
+	}
+
+	before := jsonState(map[string]any{"credits": curCredits})
+	after := jsonState(map[string]any{"credits": newCredits, "delta": req.Delta})
+	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, orgID, "org.adjust_credits", req.Reason, before, after)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if !claimed {
+		writeJSON(w, http.StatusOK, map[string]any{"applied": false, "already_applied": true, "credits": curCredits})
+		return
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE licenses SET credits = $1 WHERE org_id = $2`, newCredits, orgID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
+		return
+	}
+	h.log.Info("admin mutation applied", "action", "org.adjust_credits", "org_id", orgID, "delta", req.Delta)
+	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "credits": newCredits, "delta": req.Delta})
+}
+
+// --- Grant license / set entitlement tier (P5-ADMIN-005/010) ---
+
+var grantableTiers = map[string]bool{"enterprise": true, "credits": true, "free": true}
+
+// validateLicenseTier checks the tier is one we allow an admin to grant. Pure.
+func validateLicenseTier(tier string) error {
+	if !grantableTiers[tier] {
+		return errors.New("tier must be one of: enterprise, credits, free")
+	}
+	return nil
+}
+
+type grantLicenseRequest struct {
+	ActionID string `json:"action_id"`
+	Reason   string `json:"reason"`
+	Tier     string `json:"tier"`
+}
+
+// GrantLicense sets an org's license tier (and ensures active=true). ProGuard
+// reads the tier from the DB (tier.go), so the entitlement takes effect on the
+// org's next request — no JWT re-issue needed. Reversible (grant a lower tier).
+//
+// POST /api/v1/admin/orgs/{org_id}/grant-license  {action_id, reason, tier}
+func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
+	orgID := chi.URLParam(r, "org_id")
+	if orgID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "org_id required"})
+		return
+	}
+	var req grantLicenseRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminMutationBody)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	if err := validateMutationCommon(req.ActionID, req.Reason); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := validateLicenseTier(req.Tier); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	actor := r.Header.Get("X-Admin-User-ID")
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var curTier string
+	var curActive bool
+	err = tx.QueryRow(ctx, `SELECT tier, active FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&curTier, &curActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	before := jsonState(map[string]any{"tier": curTier, "active": curActive})
+	after := jsonState(map[string]any{"tier": req.Tier, "active": true})
+	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, orgID, "org.grant_license", req.Reason, before, after)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if !claimed {
+		writeJSON(w, http.StatusOK, map[string]any{"applied": false, "already_applied": true, "tier": curTier})
+		return
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE licenses SET tier = $1, active = true WHERE org_id = $2`, req.Tier, orgID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
+		return
+	}
+	h.log.Info("admin mutation applied", "action", "org.grant_license", "org_id", orgID, "tier", req.Tier)
+	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "tier": req.Tier})
+}
+
+// --- Create coupon (global; P5-ADMIN-010) ---
+
+type createCouponRequest struct {
+	ActionID       string `json:"action_id"`
+	Reason         string `json:"reason"`
+	Code           string `json:"code"`
+	Description    string `json:"description"`
+	Credits        int    `json:"credits"`
+	ExpiresInDays  int    `json:"expires_in_days"`
+	MaxRedemptions *int   `json:"max_redemptions"` // null = unlimited (still 1/org)
+}
+
+func isCouponCodeChar(rn rune) bool {
+	return (rn >= 'A' && rn <= 'Z') || (rn >= 'a' && rn <= 'z') ||
+		(rn >= '0' && rn <= '9') || rn == '-' || rn == '_'
+}
+
+// validateCouponInput checks the coupon fields. Pure (unit-tested).
+func validateCouponInput(code string, credits, expiresInDays int, maxRedemptions *int) error {
+	code = strings.TrimSpace(code)
+	if n := len(code); n < 3 || n > 64 {
+		return errors.New("code must be 3-64 characters")
+	}
+	for _, rn := range code {
+		if !isCouponCodeChar(rn) {
+			return errors.New("code may contain only letters, digits, '-' and '_'")
+		}
+	}
+	if credits <= 0 || credits > 100000 {
+		return errors.New("credits must be 1-100000")
+	}
+	if expiresInDays <= 0 || expiresInDays > 3650 {
+		return errors.New("expires_in_days must be 1-3650")
+	}
+	if maxRedemptions != nil && *maxRedemptions <= 0 {
+		return errors.New("max_redemptions must be positive or omitted")
+	}
+	return nil
+}
+
+// CreateCoupon creates a global promotional coupon. The coupon code is the
+// PRIMARY KEY (natural dedup); the action_id idempotency claim happens first so
+// a retry of the same action no-ops, while a different action reusing an
+// existing code returns 409.
+//
+// POST /api/v1/admin/coupons  {action_id, reason, code, description, credits, expires_in_days, max_redemptions?}
+func (h *AdminHandler) CreateCoupon(w http.ResponseWriter, r *http.Request) {
+	var req createCouponRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminMutationBody)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	if err := validateMutationCommon(req.ActionID, req.Reason); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := validateCouponInput(req.Code, req.Credits, req.ExpiresInDays, req.MaxRedemptions); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	code := strings.TrimSpace(req.Code)
+	actor := r.Header.Get("X-Admin-User-ID")
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	// Claim the action_id FIRST (idempotency) so a same-action retry no-ops
+	// before we attempt the insert. Coupons are global → org_id is "".
+	after := jsonState(map[string]any{
+		"code": code, "credits": req.Credits, "expires_in_days": req.ExpiresInDays,
+	})
+	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, "", "coupon.create", req.Reason, nil, after)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if !claimed {
+		writeJSON(w, http.StatusOK, map[string]any{"applied": false, "already_applied": true, "code": code})
+		return
+	}
+
+	_, err = tx.Exec(ctx, `
+		INSERT INTO coupons (code, description, credits, expires_at, max_redemptions)
+		VALUES ($1, $2, $3, NOW() + make_interval(days => $4), $5)`,
+		code, req.Description, req.Credits, req.ExpiresInDays, req.MaxRedemptions)
+	if err != nil {
+		// A different action_id reusing an existing code → PK unique violation.
+		// The deferred rollback also undoes the audit claim (no orphan row).
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "coupon code already exists"})
+			return
+		}
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
+		return
+	}
+	h.log.Info("admin mutation applied", "action", "coupon.create", "code", code, "credits", req.Credits)
+	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "code": code, "credits": req.Credits})
 }
 
 // --- Audit log read (P5-ADMIN-012) ---

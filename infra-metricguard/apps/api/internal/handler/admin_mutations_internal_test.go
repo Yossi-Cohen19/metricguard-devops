@@ -37,3 +37,65 @@ func TestValidateMutationCommon(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateCreditDelta(t *testing.T) {
+	cases := []struct {
+		delta   int
+		wantErr bool
+	}{
+		{100, false}, {-50, false}, {1_000_000, false}, {-1_000_000, false},
+		{0, true}, {1_000_001, true}, {-1_000_001, true},
+	}
+	for _, tc := range cases {
+		if err := validateCreditDelta(tc.delta); (err != nil) != tc.wantErr {
+			t.Fatalf("validateCreditDelta(%d) err=%v, wantErr=%v", tc.delta, err, tc.wantErr)
+		}
+	}
+}
+
+func TestValidateLicenseTier(t *testing.T) {
+	for _, ok := range []string{"enterprise", "credits", "free"} {
+		if err := validateLicenseTier(ok); err != nil {
+			t.Fatalf("validateLicenseTier(%q) unexpected error: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "pro", "basic", "ENTERPRISE", "random"} {
+		if err := validateLicenseTier(bad); err == nil {
+			t.Fatalf("validateLicenseTier(%q) expected error", bad)
+		}
+	}
+}
+
+func intptr(n int) *int { return &n }
+
+func TestValidateCouponInput(t *testing.T) {
+	cases := []struct {
+		name    string
+		code    string
+		credits int
+		days    int
+		max     *int
+		wantErr bool
+	}{
+		{"valid", "LAUNCH50", 3, 30, nil, false},
+		{"underscore + dash ok", "MG_2026-Q1", 3, 30, nil, false},
+		{"max positive ok", "OK1xyz", 3, 30, intptr(5), false},
+		{"code too short", "ab", 3, 30, nil, true},
+		{"code too long", strings.Repeat("a", 65), 3, 30, nil, true},
+		{"code with space", "BAD CODE", 3, 30, nil, true},
+		{"code with symbol", "BAD$CODE", 3, 30, nil, true},
+		{"credits zero", "OK1xyz", 0, 30, nil, true},
+		{"credits over cap", "OK1xyz", 100001, 30, nil, true},
+		{"days zero", "OK1xyz", 3, 0, nil, true},
+		{"days over cap", "OK1xyz", 3, 3651, nil, true},
+		{"max zero", "OK1xyz", 3, 30, intptr(0), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateCouponInput(tc.code, tc.credits, tc.days, tc.max)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateCouponInput(%q,%d,%d) err=%v, wantErr=%v", tc.code, tc.credits, tc.days, err, tc.wantErr)
+			}
+		})
+	}
+}
