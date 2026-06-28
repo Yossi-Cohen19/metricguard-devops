@@ -8,9 +8,9 @@
 #
 # The .scan_log files contain Rich's full Live dashboard output (Layers panel,
 # language breakdown, scan-progress bar, candidate findings) — the same UI you
-# see when running `metricguard scan` locally. See oss_scan_simple.sh:79-86 for
-# the design note explaining why the dashboard goes to per-repo files rather
-# than the shard log.
+# see when running `metricguard scan` locally. oss_scan_simple.sh wraps each
+# per-repo scan in a PTY capture so the scanner keeps its interactive progress
+# renderer while the shard wrapper still stores that UI in a per-repo file.
 #
 # Usage: tail_live_shard.sh <shard-number>
 set -uo pipefail
