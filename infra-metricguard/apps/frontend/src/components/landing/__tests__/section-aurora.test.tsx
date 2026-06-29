@@ -26,6 +26,16 @@ describe("SectionAurora", () => {
     expect(layer.className).toContain("rgba(34,211,238"); // cyan
     expect(layer.className).toContain("rgba(139,92,246"); // violet
   });
+
+  it("fades out at the top and bottom edges so it blends into neighbor sections", () => {
+    render(<SectionAurora />);
+    const layer = screen.getByTestId("section-aurora");
+    // A vertical mask dissolves the glow before the section border, so the
+    // section does not read as a hard bright band against its flat-dark
+    // neighbors (the "make it smooth" requirement).
+    expect(layer.className).toContain("mask-image");
+    expect(layer.className).toContain("linear-gradient(to_bottom");
+  });
 });
 
 describe("SourceToSinkSection layering", () => {

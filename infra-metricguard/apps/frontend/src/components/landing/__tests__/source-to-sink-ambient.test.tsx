@@ -65,8 +65,8 @@ describe("SourceToSinkAmbient", () => {
     expect(screen.queryByTestId("source-to-sink-video")).not.toBeInTheDocument();
   });
 
-  it("uses opacity-30 so the foreground pipeline reads", () => {
+  it("uses opacity-20 so the foreground pipeline reads and the gradient shows through", () => {
     render(<SourceToSinkAmbient />);
-    expect(screen.getByTestId("source-to-sink").className).toContain("opacity-30");
+    expect(screen.getByTestId("source-to-sink").className).toContain("opacity-20");
   });
 });
