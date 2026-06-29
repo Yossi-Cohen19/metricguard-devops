@@ -36,9 +36,10 @@ export async function GET() {
     }
 
     const org = await res.json();
-    const metadata = org.public_metadata ?? {};
-    const licenseKey = metadata.metricguard_license_key;
-    let tier = metadata.tier || "free";
+    const publicMetadata = org.public_metadata ?? {};
+    const privateMetadata = org.private_metadata ?? {};
+    const licenseKey = privateMetadata.metricguard_license_key;
+    let tier = publicMetadata.tier || "free";
 
     if (typeof licenseKey === "string" && licenseKey.length > 0) {
       try {
@@ -59,7 +60,7 @@ export async function GET() {
 
     return NextResponse.json({
       tier,
-      stripe_customer_id: metadata.stripe_customer_id || null,
+      stripe_customer_id: publicMetadata.stripe_customer_id || null,
     });
   } catch {
     return NextResponse.json({ tier: "free", stripe_customer_id: null });

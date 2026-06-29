@@ -41,7 +41,7 @@ const fetchLicenseKeyFromClerkOrNull = async (
       return { ok: false };
     }
     const org = await res.json();
-    return { ok: true, key: org.public_metadata?.metricguard_license_key || null };
+    return { ok: true, key: org.private_metadata?.metricguard_license_key || null };
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error("clerk_metadata_fetch_threw", { orgId, message: (e as Error)?.message });
@@ -50,9 +50,9 @@ const fetchLicenseKeyFromClerkOrNull = async (
 };
 
 /**
- * Get the organisation's license key from Clerk org metadata.
- * Set by an Admin in the Settings page and stored in Clerk's organisation
- * publicMetadata. Cached for 60 s per orgId via Next.js unstable_cache;
+ * Get the organisation's license key from Clerk private org metadata.
+ * Set by backend provisioning / billing sync and cached for 60 s per orgId
+ * via Next.js unstable_cache;
  * the regenerate flow calls invalidateOrgLicenseKey(orgId) to force the
  * next read to bypass the cache.
  *

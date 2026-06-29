@@ -49,7 +49,15 @@ export async function POST() {
       body: JSON.stringify({ org_id: orgId }),
     });
 
-    const data = await res.json();
+    const data: unknown = await res.json();
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const sanitized = { ...(data as Record<string, unknown>) };
+      if ("license_key" in sanitized) {
+        delete sanitized.license_key;
+        sanitized.license_key_provisioned = true;
+      }
+      return NextResponse.json(sanitized, { status: res.status });
+    }
     return NextResponse.json(data, { status: res.status });
   } catch {
     return NextResponse.json({ error: "provisioning failed" }, { status: 500 });

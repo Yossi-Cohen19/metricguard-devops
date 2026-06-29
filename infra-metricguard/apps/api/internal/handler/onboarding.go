@@ -351,10 +351,10 @@ func (h *OnboardingHandler) provision(
 	}()
 
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"status":      "provisioned",
-		"license_key": licenseKey,
-		"tier":        "credits",
-		"credits":     0,
+		"status":                  "provisioned",
+		"license_key_provisioned": true,
+		"tier":                    "credits",
+		"credits":                 0,
 	})
 }
 

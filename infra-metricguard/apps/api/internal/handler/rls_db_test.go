@@ -3,10 +3,29 @@ package handler
 import (
 	"context"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func TestRLSMigrationIncludesPolicyBodies(t *testing.T) {
+	up, err := os.ReadFile("../../migrations/pending/020d_rls.sql")
+	if err != nil {
+		t.Fatalf("read 020d_rls.sql: %v", err)
+	}
+	if !strings.Contains(string(up), "'policy_bodies'") {
+		t.Fatal("020d_rls.sql must include policy_bodies in the org-scoped RLS table list")
+	}
+
+	down, err := os.ReadFile("../../migrations/pending/020d_rls_down.sql")
+	if err != nil {
+		t.Fatalf("read 020d_rls_down.sql: %v", err)
+	}
+	if !strings.Contains(string(down), "'policy_bodies'") {
+		t.Fatal("020d_rls_down.sql must include policy_bodies in the rollback table list")
+	}
+}
 
 // TestRLS_OrgScopedDB validates B-2 row-level security end-to-end through the Go
 // OrgScopedDB layer against a live Postgres with migration pending/020d applied.

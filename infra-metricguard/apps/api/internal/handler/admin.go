@@ -450,15 +450,15 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	var lic struct {
-		OrgID         string     `json:"org_id"`
-		OrgName       string     `json:"org_name"`
-		Tier          string     `json:"tier"`
-		Key           string     `json:"key_masked"`
-		Credits       int        `json:"credits"`
-		Reserved      int        `json:"reserved_credits"`
-		Active        bool       `json:"active"`
-		LegacyKey     bool       `json:"legacy_key"`
-		PaymentStatus string     `json:"payment_status"`
+		OrgID            string     `json:"org_id"`
+		OrgName          string     `json:"org_name"`
+		Tier             string     `json:"tier"`
+		Key              string     `json:"key_masked"`
+		Credits          int        `json:"credits"`
+		Reserved         int        `json:"reserved_credits"`
+		Active           bool       `json:"active"`
+		LegacyKey        bool       `json:"legacy_key"`
+		PaymentStatus    string     `json:"payment_status"`
 		ScanCount        int        `json:"scan_count"`
 		ExpiresAt        time.Time  `json:"expires_at"`
 		CreatedAt        time.Time  `json:"created_at"`
@@ -467,7 +467,7 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	// B-1: the raw license key is no longer stored in plaintext (only its
 	// SHA-256 hash), so the admin detail view cannot render a masked key from
-	// the DB. The full key lives in Clerk public_metadata; admin shows only a
+	// the DB. The full key lives in Clerk private_metadata; admin shows only a
 	// non-secret placeholder.
 	err := h.db.QueryRow(ctx, `
 		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier,
