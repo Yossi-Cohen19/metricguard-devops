@@ -28,24 +28,21 @@ export default function PublicLayout({
 }) {
   return (
     <TooltipProvider delayDuration={300}>
-      {/* 2026-06-09 (v3) — .mg-page-mesh paints 5 distributed radial
-          gradients down the entire scroll height (emerald, cyan, violet
-          stops at 8% / 27% / 44% / 62% / 80% Y). Sits underneath the
-          top-bounded animated orbs + DevTool grid below, so the hero
-          gets the cinematic moment AND the rest of the page stays in
-          ambient color instead of dropping to flat dark. */}
+      {/* .mg-page-mesh paints the long-form landing canvas. The absolute
+          aurora below is only the hero accent; the page mesh owns the color
+          continuity down the scroll height. */}
       <div className="mg-page-mesh relative min-h-screen overflow-x-hidden bg-background text-foreground">
         {/* Aurora mesh — three overlapping blurred orbs, gently drifting */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[1100px] overflow-hidden"
+          className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[1350px] overflow-hidden [mask-image:linear-gradient(to_bottom,#000_0%,#000_56%,transparent_100%)]"
         >
           {/* Emerald center (brand primary) */}
-          <div className="mg-aurora-drift-1 absolute left-1/2 top-[-100px] h-[800px] w-[1100px] -translate-x-1/2 rounded-full bg-emerald-500/[0.18] blur-3xl" />
+          <div className="mg-aurora-drift-1 absolute left-1/2 top-[-120px] h-[820px] w-[1160px] -translate-x-1/2 rounded-full bg-emerald-500/[0.16] blur-3xl" />
           {/* Violet right (warm complement) */}
-          <div className="mg-aurora-drift-2 absolute right-[-100px] top-[40px] h-[600px] w-[700px] rounded-full bg-violet-500/[0.14] blur-3xl" />
+          <div className="mg-aurora-drift-2 absolute right-[-120px] top-[56px] h-[620px] w-[760px] rounded-full bg-violet-500/[0.12] blur-3xl" />
           {/* Cyan left (cool complement) */}
-          <div className="mg-aurora-drift-3 absolute left-[-100px] top-[180px] h-[600px] w-[700px] rounded-full bg-cyan-500/[0.13] blur-3xl" />
+          <div className="mg-aurora-drift-3 absolute left-[-120px] top-[210px] h-[620px] w-[760px] rounded-full bg-cyan-500/[0.11] blur-3xl" />
         </div>
 
         {/* DevTool grid — 24px slate lines with radial fade-out mask. Reads
@@ -53,7 +50,7 @@ export default function PublicLayout({
         <div
           aria-hidden="true"
           data-testid="public-devtool-grid"
-          className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[1100px] bg-[linear-gradient(to_right,rgba(148,163,184,0.05)_1px,transparent_1px),linear-gradient(to_bottom,rgba(148,163,184,0.05)_1px,transparent_1px)] bg-[size:24px_24px] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_0%,#000_40%,transparent_90%)]"
+          className="pointer-events-none absolute inset-x-0 top-0 z-0 h-[1350px] bg-[linear-gradient(to_right,rgba(148,163,184,0.045)_1px,transparent_1px),linear-gradient(to_bottom,rgba(148,163,184,0.045)_1px,transparent_1px)] bg-[size:24px_24px] [mask-image:radial-gradient(ellipse_72%_66%_at_50%_0%,#000_38%,transparent_92%)]"
         />
 
         {/* Bottom radial — single soft cyan behind the final CTA */}

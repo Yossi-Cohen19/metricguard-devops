@@ -71,7 +71,7 @@ describe("SeeItRunAmbient", () => {
     expect(el).toHaveClass("pointer-events-none");
     expect(el).toHaveClass("z-0");
     // Lower opacity than the hero ambient so terminal text stays readable.
-    expect(el).toHaveClass("opacity-25");
+    expect(el).toHaveClass("opacity-[0.14]");
     expect(el).toHaveAttribute("aria-hidden", "true");
   });
 });

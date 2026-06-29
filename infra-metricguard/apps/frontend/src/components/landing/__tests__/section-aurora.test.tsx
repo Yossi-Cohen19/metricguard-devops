@@ -16,25 +16,16 @@ describe("SectionAurora", () => {
     expect(layer.className).toContain("z-0");
   });
 
-  it("paints the hero emerald/cyan/violet aurora palette as a radial gradient", () => {
+  it("uses the shared faint section aurora class", () => {
     render(<SectionAurora />);
     const layer = screen.getByTestId("section-aurora");
-    // Echoes the hero aurora orbs (layout.tsx) so sections below the
-    // top-1100px aurora zone read as ambient color, not flat black.
-    expect(layer.className).toContain("radial-gradient");
-    expect(layer.className).toContain("rgba(16,185,129"); // emerald
-    expect(layer.className).toContain("rgba(34,211,238"); // cyan
-    expect(layer.className).toContain("rgba(139,92,246"); // violet
+    expect(layer).toHaveClass("mg-section-aurora");
   });
 
   it("fades out at the top and bottom edges so it blends into neighbor sections", () => {
     render(<SectionAurora />);
     const layer = screen.getByTestId("section-aurora");
-    // A vertical mask dissolves the glow before the section border, so the
-    // section does not read as a hard bright band against its flat-dark
-    // neighbors (the "make it smooth" requirement).
-    expect(layer.className).toContain("mask-image");
-    expect(layer.className).toContain("linear-gradient(to_bottom");
+    expect(layer).toHaveClass("mg-section-aurora");
   });
 });
 

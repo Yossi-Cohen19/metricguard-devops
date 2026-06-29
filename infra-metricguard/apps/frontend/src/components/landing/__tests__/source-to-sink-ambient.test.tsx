@@ -65,8 +65,8 @@ describe("SourceToSinkAmbient", () => {
     expect(screen.queryByTestId("source-to-sink-video")).not.toBeInTheDocument();
   });
 
-  it("uses opacity-20 so the foreground pipeline reads and the gradient shows through", () => {
+  it("uses low opacity so the global mesh remains the dominant background", () => {
     render(<SourceToSinkAmbient />);
-    expect(screen.getByTestId("source-to-sink").className).toContain("opacity-20");
+    expect(screen.getByTestId("source-to-sink").className).toContain("opacity-[0.04]");
   });
 });
