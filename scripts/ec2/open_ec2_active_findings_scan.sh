@@ -1074,10 +1074,14 @@ echo "=== Scan exit: \${SCAN_EXIT} ==="
 
 # ── Upload results ─────────────────────────────────────────────────
 REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*.json' ! -name '*.dev.json' 2>/dev/null | wc -l)
+# R986: count one artifact per scanned repo via the unambiguous executive-md
+# name. The old 'mg_*.json ! -name *.dev.json' glob undercounted dotted-name
+# repos (e.g. trigger.dev: its public mg_trigger.dev.json ends in '.dev.json'
+# and was wrongly excluded, so shard _DONE markers reported reports=N-1).
+REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
 if [ "\${REPORT_COUNT}" -eq 0 ]; then
   for candidate in /opt/MetricGuard/Reports/oss_*/; do
-    c=\$(find "\${candidate}" -maxdepth 1 -name 'mg_*.json' ! -name '*.dev.json' 2>/dev/null | wc -l)
+    c=\$(find "\${candidate}" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
     if [ "\${c}" -gt 0 ]; then
       REPORT_DIR="\${candidate%/}"
       REPORT_COUNT="\${c}"
