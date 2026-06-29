@@ -24,6 +24,7 @@ import { SeeItRunAmbient } from "@/components/landing/see-it-run/see-it-run-ambi
 import { ThreeSurfacesAside } from "@/components/landing/see-it-run/three-surfaces-aside";
 import { HeroXray } from "@/components/landing/hero-xray.client";
 import { HeroAmbient } from "@/components/landing/hero-ambient.client";
+import { SectionAurora } from "@/components/landing/_ambient/section-aurora";
 import { SourceToSinkSection } from "@/components/landing/source-to-sink/source-to-sink-section";
 import { CopyableInstall } from "@/components/landing/copyable-install.client";
 import { StepCommand } from "@/components/landing/step-command.client";
@@ -265,6 +266,7 @@ export default function LandingPage() {
           (added in the component wire-up commit); the inner content gets
           `relative z-10` so the SeeItRun terminal foreground stays above it. */}
       <section className="relative overflow-hidden border-b border-border">
+        <SectionAurora />
         <SeeItRunAmbient />
         <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
           <SeeItRunSection>
