@@ -155,7 +155,7 @@ export default function DocsPage() {
                   title: "Install",
                   cmd: "pip install metricguard==1.0.0",
                   body:
-                    "Pure-Python install with optional bundled native engines. Supports macOS (including Apple Silicon), Linux (x86_64 and ARM64), and Windows.",
+                    "Python package install with optional helper engines verified by metricguard health. Supports macOS, Linux, and Windows.",
                 },
                 {
                   icon: FileText,
@@ -318,7 +318,8 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="install" kicker="Setup" title="Install & requirements">
-              MetricGuard ships as a single Python package with optional native helpers.
+              MetricGuard ships as a Python package. The license enables the engines; the local
+              machine still needs the helper runtimes that each deep engine uses.
             </SectionHeading>
 
             <div className="space-y-4">
@@ -327,34 +328,58 @@ export default function DocsPage() {
                 <CodeBlock>{`# Requires Python 3.11+
 pip install metricguard==1.0.0
 
+# Optional full Python dependency set: Semgrep, tree-sitter DFA grammars, Rich UI
+pip install "metricguard[pro]"
+
 metricguard --version
 metricguard health`}</CodeBlock>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">Optional native engines</h3>
+                <h3 className="mb-2 text-base font-semibold">Engine requirements</h3>
                 <ul className="space-y-1.5 text-sm text-muted-foreground">
                   <li>
-                    <span className="text-foreground">Go SSA</span> — bundled binary{" "}
-                    <code className="font-mono text-xs">mg-go-ssa</code>; falls back gracefully if
-                    missing.
+                    <span className="text-foreground">Base scanner</span> — Python 3.11+
+                    and repository read access. Python 3.12 is recommended for CI images.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Semgrep + DFA grammars</span> — install{" "}
+                    <code className="font-mono text-xs">metricguard[pro]</code> or the specific
+                    optional extras for the 22-language rule layer and tree-sitter DFA engines.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Go SSA</span> —{" "}
+                    <code className="font-mono text-xs">mg-go-ssa</code> from the Docker/release
+                    bundle or <code className="font-mono text-xs">MG_GO_SSA_BINARY</code>; target
+                    Go repos also need a working <code className="font-mono text-xs">go</code>
+                    toolchain for module loading.
                   </li>
                   <li>
                     <span className="text-foreground">TypeScript SSA</span> — needs Node.js 18+
-                    and a project <code className="font-mono text-xs">tsconfig.json</code>.
+                    and <code className="font-mono text-xs">npm ci --omit=dev</code> in{" "}
+                    <code className="font-mono text-xs">metricguard/scanners/deep_scan/typescript</code>.
                   </li>
                   <li>
-                    <span className="text-foreground">C# SSA</span> — needs the .NET 10 runtime;
-                    bundled <code className="font-mono text-xs">mg-cs-ssa</code> otherwise.
+                    <span className="text-foreground">C# SSA</span> — needs{" "}
+                    <code className="font-mono text-xs">mg-cs-ssa</code> from the Docker/release
+                    bundle or <code className="font-mono text-xs">MG_CS_SSA_BINARY</code>; source
+                    builds require the .NET 10 SDK.
                   </li>
                   <li>
-                    <span className="text-foreground">Java SSA</span> — needs JDK 21+; bundled{" "}
-                    <code className="font-mono text-xs">mg-java-ssa.jar</code>.
+                    <span className="text-foreground">Java SSA</span> — needs Java 21+ to execute{" "}
+                    <code className="font-mono text-xs">mg-java-ssa.jar</code>; source builds
+                    require Maven and JDK 21+.
+                  </li>
+                  <li>
+                    <span className="text-foreground">LCFL live cardinality</span> — Enterprise
+                    license, explicit <code className="font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code>
+                    credentials, and outbound HTTPS to the telemetry provider.
                   </li>
                 </ul>
                 <p className="mt-3 text-xs text-muted-foreground">
-                  Missing any of the above logs a warning — the scan continues with the engines
-                  that are available.
+                  Missing optional helpers log a warning and degrade that engine. Run{" "}
+                  <code className="font-mono text-xs">metricguard health</code> before enforcing
+                  CI when you expect the full engine stack.
                 </p>
               </div>
             </div>

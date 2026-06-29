@@ -45,7 +45,7 @@ const COLUMNS: readonly BvBColumn[] = [
       '22 languages, 5 SSA engines, 2,063 rules',
       'Live cardinality feedback (LCFL)',
       'SARIF + JUnit + compliance evidence',
-      'NBD SLA · on-prem / air-gap by arrangement',
+      'Private support terms · on-prem / air-gap by arrangement',
     ],
     emphasized: true,
   },

@@ -14,6 +14,13 @@ describe('sitemap.ts', () => {
     expect(urls).toContain(`${ORIGIN}/docs`);
   });
 
+  it('emits public legal and policy URLs', () => {
+    expect(urls).toContain(`${ORIGIN}/terms`);
+    expect(urls).toContain(`${ORIGIN}/privacy`);
+    expect(urls).toContain(`${ORIGIN}/subprocessors`);
+    expect(urls).toContain(`${ORIGIN}/refunds`);
+  });
+
   it('emits both FAQ audience query-param variants as auxiliary URLs', () => {
     expect(urls).toContain(`${ORIGIN}/faq?audience=dev`);
     expect(urls).toContain(`${ORIGIN}/faq?audience=manager`);
