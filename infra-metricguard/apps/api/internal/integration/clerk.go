@@ -24,10 +24,20 @@ func NewClerkClient(secretKey string) *ClerkClient {
 	}
 }
 
-// patchOrgMetadata sends a PATCH to Clerk to merge fields into public_metadata.
-func (c *ClerkClient) patchOrgMetadata(orgID string, fields map[string]any) error {
-	metadata := map[string]any{
-		"public_metadata": fields,
+type orgMetadataPatch struct {
+	PublicMetadata  map[string]any `json:"public_metadata,omitempty"`
+	PrivateMetadata map[string]any `json:"private_metadata,omitempty"`
+}
+
+// patchOrgMetadata sends a PATCH to Clerk to merge fields into org metadata.
+func (c *ClerkClient) patchOrgMetadata(
+	orgID string,
+	publicFields map[string]any,
+	privateFields map[string]any,
+) error {
+	metadata := orgMetadataPatch{
+		PublicMetadata:  publicFields,
+		PrivateMetadata: privateFields,
 	}
 
 	body, err := json.Marshal(metadata)
@@ -62,13 +72,17 @@ func (c *ClerkClient) UpdateOrgTier(orgID, tier, stripeCustomerID string) error 
 	return c.patchOrgMetadata(orgID, map[string]any{
 		"tier":               tier,
 		"stripe_customer_id": stripeCustomerID,
-	})
+	}, nil)
 }
 
-// UpdateOrgLicenseKey stores the license key in the organization's public_metadata
-// so the frontend can read it via getOrgLicenseKey().
+// UpdateOrgLicenseKey stores the license key in private_metadata. It also
+// clears the legacy public_metadata field so older exposed values are removed
+// on the next successful sync.
 func (c *ClerkClient) UpdateOrgLicenseKey(orgID, licenseKey string) error {
 	return c.patchOrgMetadata(orgID, map[string]any{
+		"metricguard_license_key":         nil,
+		"metricguard_license_provisioned": licenseKey != "",
+	}, map[string]any{
 		"metricguard_license_key": licenseKey,
 	})
 }
@@ -76,8 +90,11 @@ func (c *ClerkClient) UpdateOrgLicenseKey(orgID, licenseKey string) error {
 // UpdateOrgOnUpgrade atomically sets tier, Stripe customer, and license key in a single PATCH.
 func (c *ClerkClient) UpdateOrgOnUpgrade(orgID, tier, stripeCustomerID, licenseKey string) error {
 	return c.patchOrgMetadata(orgID, map[string]any{
-		"tier":                    tier,
-		"stripe_customer_id":     stripeCustomerID,
+		"tier":                            tier,
+		"stripe_customer_id":              stripeCustomerID,
+		"metricguard_license_key":         nil,
+		"metricguard_license_provisioned": licenseKey != "",
+	}, map[string]any{
 		"metricguard_license_key": licenseKey,
 	})
 }

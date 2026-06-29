@@ -2,6 +2,9 @@
 // with test_mode: true so on-call doesn't page. Subject prefix '[TEST]'.
 import { NextRequest, NextResponse } from 'next/server';
 
+import { safeAuth } from '@/lib/auth-helper';
+import { hasPermission } from '@/lib/roles';
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || 'https://api.metricguard.io';
 const ALLOWED_PROVIDERS = new Set(['slack', 'jira']);
 
@@ -15,6 +18,11 @@ async function getLicenseKey(): Promise<string | null> {
 }
 
 export async function POST(_request: NextRequest, { params }: { params: Promise<{ provider: string }> }) {
+  const { orgRole } = await safeAuth();
+  if (!orgRole || !hasPermission(orgRole, 'settings:manage')) {
+    return NextResponse.json({ error: 'forbidden' }, { status: 403 });
+  }
+
   const { provider } = await params;
   if (!ALLOWED_PROVIDERS.has(provider)) {
     return NextResponse.json({ error: 'Unknown provider' }, { status: 400 });

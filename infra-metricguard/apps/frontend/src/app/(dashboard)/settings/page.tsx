@@ -147,14 +147,16 @@ async function renderSettingsPage() {
       });
       if (res.ok) {
         const org = await res.json();
+        const publicMetadata = org.public_metadata ?? {};
+        const privateMetadata = org.private_metadata ?? {};
         // The raw license key is an API credential — only read it for users
         // with license:manage. Viewers get tier/customer-id (non-secret) only
         // and never have the key bound server-side (Sprint D1 BLOCK-2).
-        licenseKey = isAdmin ? org.public_metadata?.metricguard_license_key || null : null;
-        tier = org.public_metadata?.tier || "free";
-        stripeCustomerId = org.public_metadata?.stripe_customer_id || null;
-        demoMode = Boolean(org.public_metadata?.demo_mode);
-        lastWebhookAt = org.public_metadata?.last_webhook_at || null;
+        licenseKey = isAdmin ? privateMetadata.metricguard_license_key || null : null;
+        tier = publicMetadata.tier || "free";
+        stripeCustomerId = publicMetadata.stripe_customer_id || null;
+        demoMode = Boolean(publicMetadata.demo_mode);
+        lastWebhookAt = publicMetadata.last_webhook_at || null;
       }
     }
   } catch {

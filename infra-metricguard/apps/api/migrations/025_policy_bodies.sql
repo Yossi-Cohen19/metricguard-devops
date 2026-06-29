@@ -11,9 +11,8 @@
 -- (policy_hash, org_id) is the PK rather than policy_hash alone so the
 -- GET endpoint can scope its lookup to the requesting org without
 -- leaking another org's YAML when a starter policy with an identical
--- hash is shared across tenants. RLS on the table is enforced through
--- the existing OrgScopedDB SET LOCAL app.org_id pattern (no per-table
--- policy change needed for the org-scoped reads here).
+-- hash is shared across tenants. The coordinated pending/020d RLS step
+-- includes policy_bodies in the org-isolation policy table list.
 --
 -- The CLI does not yet send policy_body on upload; the SaaS-side schema
 -- + handler land first so that when a CLI release wires it up the dash
