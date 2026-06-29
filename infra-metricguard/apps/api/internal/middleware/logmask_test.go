@@ -142,6 +142,16 @@ func TestMaskingHandler_MasksLcflCloudProviderEnvVars(t *testing.T) {
 			message:        "AZURE_CLIENT_SECRET=az-secret-value-abcdefgh",
 			mustNotContain: "secret-value-abcdefgh",
 		},
+		{
+			name:           "prometheus_token",
+			message:        "MG_PROM_TOKEN=prometheus-bearer-token-abcdefgh",
+			mustNotContain: "prometheus-bearer-token-abcdefgh",
+		},
+		{
+			name:           "datadog_api_key",
+			message:        "MG_DD_API_KEY=datadog-api-key-abcdefgh",
+			mustNotContain: "datadog-api-key-abcdefgh",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
