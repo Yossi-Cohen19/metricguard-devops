@@ -10,10 +10,13 @@ import { maskKey, maskKeyToken } from '@/lib/settings/mask-key';
 // Yossi-flagged "mg_basi*****" support-ticket bug).
 
 describe('maskKey (Spec §8.2(b) + Inc 13 Task 13.4 — U+2022 bullets + mg_ prefix)', () => {
+  const legacyBasicFixtureKey = 'mg_basic_fixturetoken_never_secret_3d4e';
+  const creditsFixtureKey = 'mg_credits_fixturetoken_never_secret_wxyz';
+
   it('renders Enterprise label + mg_ prefix + U+2022 bullets + last-4 (the Yossi bug fix)', () => {
     // Raw key starts with mg_basic_ (Stripe legacy issuance) but
     // /api/v1/license/info already reports tier=enterprise.
-    const out = maskKey('mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e', 'enterprise');
+    const out = maskKey(legacyBasicFixtureKey, 'enterprise');
     expect(out).toBe('Enterprise key · mg_••••3d4e');
     expect(out).not.toMatch(/basi/i);
     // Defensive: ensure we're using the U+2022 BULLET (•), not ASCII '*'.
@@ -21,17 +24,15 @@ describe('maskKey (Spec §8.2(b) + Inc 13 Task 13.4 — U+2022 bullets + mg_ pre
     expect(out).not.toContain('*');
   });
   it('renders Credits label for a mg_credits_* key', () => {
-    expect(maskKey('mg_credits_AAAAAAAAAAAAAAAAAAAAAAAAwxyz', 'credits')).toBe(
-      'Credits key · mg_••••wxyz',
-    );
+    expect(maskKey(creditsFixtureKey, 'credits')).toBe('Credits key · mg_••••wxyz');
   });
   it('renders Free label for a mg_free_* key', () => {
-    expect(maskKey('mg_free_QQQQQQQQQQQQQQQQQQQQQQQQQQpqrs', 'free')).toBe(
+    expect(maskKey('mg_free_fixturetoken_never_secret_pqrs', 'free')).toBe(
       'Free key · mg_••••pqrs',
     );
   });
   it('renders Enterprise label even for an unknown-prefix raw key when tier=enterprise', () => {
-    expect(maskKey('mg_legacyformat_ZZ1122334455wxyz', 'enterprise')).toBe(
+    expect(maskKey('mg_legacyformat_fixturetoken_never_secret_wxyz', 'enterprise')).toBe(
       'Enterprise key · mg_••••wxyz',
     );
   });
@@ -41,7 +42,7 @@ describe('maskKey (Spec §8.2(b) + Inc 13 Task 13.4 — U+2022 bullets + mg_ pre
   it('never leaks the literal token "basic" or "basi" in the rendered string', () => {
     const tiers = ['enterprise', 'credits', 'free', 'pro'] as const;
     for (const t of tiers) {
-      expect(maskKey('mg_basic_aaaaaaaaaaaaaaaaaaaaaaaa1234', t)).not.toMatch(/basi/i);
+      expect(maskKey('mg_basic_fixturetoken_never_secret_1234', t)).not.toMatch(/basi/i);
     }
   });
 });
@@ -53,7 +54,7 @@ describe('maskKeyToken (Inc 13 Task 13.4 — token-only form for CI snippets)', 
   // just the masked token portion (`mg_••••<last4>`) which is the actual
   // string CIInstallSnippets's `replaceAll(maskedKey, rawKey)` swap targets.
   it('returns the mg_ prefix + bullets + last-4 form for a normal key', () => {
-    expect(maskKeyToken('mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e')).toBe('mg_••••3d4e');
+    expect(maskKeyToken('mg_basic_fixturetoken_never_secret_3d4e')).toBe('mg_••••3d4e');
   });
   it('returns the no-key placeholder for null', () => {
     expect(maskKeyToken(null)).toBe('mg_••••••••');

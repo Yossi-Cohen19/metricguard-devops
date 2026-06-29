@@ -6,9 +6,9 @@ import PricingPage from '../page';
 vi.mock('next/link', () => ({ default: ({ children, href }: any) => <a href={href}>{children}</a> }));
 
 describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
-  it('renders the shared ProofStrip role=complementary aria-label="MetricGuard at a glance"', () => {
+  it('renders the shared ProofStrip as a labelled proof-metrics region', () => {
     render(<PricingPage />);
-    expect(screen.getByRole('complementary', { name: /metricguard at a glance/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /metricguard proof metrics/i })).toBeInTheDocument();
   });
 
   it('TrustStrip surfaces the 1,500+ OSS-repos anchor + 94.82% precision (single source of truth from trust-numbers.ts)', () => {

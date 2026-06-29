@@ -40,9 +40,10 @@ describe('<PricingCards />', () => {
     const ent = screen.getByTestId('pricing-card-enterprise');
     const fallback = within(ent).getByRole('link', { name: /^email sales$/i });
     expect(fallback.getAttribute('href')).toMatch(/^mailto:contact@metricguard\.io/);
-    // The fallback is a small text link, not the primary button (smaller
-    // text size + emerald-300 inline-link style, not the emerald-500 fill).
-    expect(fallback.className).toMatch(/text-emerald-300/);
+    // The fallback is a small text link, not the primary button. It is always
+    // underlined so the inline link does not depend on color alone.
+    expect(fallback.className).toMatch(/text-emerald-200/);
+    expect(fallback.className).toMatch(/underline/);
     expect(fallback.className).not.toMatch(/bg-emerald-500/);
   });
 

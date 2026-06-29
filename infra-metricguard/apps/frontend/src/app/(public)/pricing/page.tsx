@@ -17,7 +17,7 @@ export const metadata: Metadata = buildMarketingMetadata('pricing');
 
 export default function PricingPage() {
   return (
-    <main className="mx-auto max-w-6xl px-6 pt-16 pb-16 md:pt-24 md:pb-24">
+    <div className="mx-auto max-w-6xl px-6 pt-16 pb-16 md:pt-24 md:pb-24">
       <PricingJsonLd />
 
       <header className="mb-20 md:mb-32">
@@ -96,6 +96,6 @@ export default function PricingPage() {
       <RoiCalculator />
       <PricingFaq items={PRICING_FAQ} />
       <EnterpriseContactCta />
-    </main>
+    </div>
   );
 }

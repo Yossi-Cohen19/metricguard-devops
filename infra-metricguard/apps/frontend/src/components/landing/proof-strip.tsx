@@ -44,9 +44,8 @@ const BLOCKS: ReadonlyArray<Block> = [
 
 export function ProofStrip() {
   return (
-    <div
-      role="complementary"
-      aria-label="MetricGuard at a glance"
+    <section
+      aria-label="MetricGuard proof metrics"
       className="w-full border-t border-white/5 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-slate-900/50 to-transparent pb-8 pt-8"
     >
       <div className="mx-auto flex max-w-6xl flex-col flex-wrap items-center justify-center gap-8 px-4 md:flex-row md:gap-0 md:divide-x md:divide-white/10 md:px-6">
@@ -81,6 +80,6 @@ export function ProofStrip() {
           );
         })}
       </div>
-    </div>
+    </section>
   );
 }

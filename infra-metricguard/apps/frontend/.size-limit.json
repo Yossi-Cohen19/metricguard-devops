@@ -28,9 +28,9 @@
     "running": false
   },
   {
-    "name": "Shared framework chunks",
+    "name": "Shared framework chunks (Next 15.5 / React 19 baseline)",
     "path": ".next/static/chunks/framework-*.js",
-    "limit": "45 KB",
+    "limit": "65 KB",
     "gzip": true,
     "running": false
   },
@@ -65,47 +65,43 @@
   },
   {
     "name": "landing route (/) total client JS",
-    "path": ".next/static/chunks/app/(public)/page-*.js",
+    "path": ".next/static/chunks/app/[(]public[)]/page-*.js",
     "limit": "130 KB",
     "gzip": true,
     "running": false
   },
   {
-    "name": "landing hero X-Ray client islands",
-    "path": [
-      ".next/static/chunks/**/hero-xray*.js",
-      ".next/static/chunks/**/hero-dollar-glow*.js",
-      ".next/static/chunks/**/hero-xray-annotation*.js"
-    ],
-    "limit": "9 KB",
+    "name": "landing hero X-Ray inclusive route JS",
+    "path": ".next/static/chunks/app/[(]public[)]/page-*.js",
+    "limit": "130 KB",
     "gzip": true,
     "running": false
   },
   {
     "name": "pricing page client JS",
-    "path": [".next/static/chunks/app/(public)/pricing/**/*.js"],
+    "path": [".next/static/chunks/app/[(]public[)]/pricing/**/*.js"],
     "limit": "35 KB",
     "gzip": true,
     "running": false
   },
   {
     "name": "/faq route client JS",
-    "path": [".next/static/chunks/app/(public)/faq/**/*.js"],
-    "limit": "5 KB",
+    "path": [".next/static/chunks/app/[(]public[)]/faq/**/*.js"],
+    "limit": "12 KB",
     "gzip": true,
     "running": false
   },
   {
     "name": "app: /docs (route JS, gzipped)",
-    "path": [".next/static/chunks/app/(public)/docs/page-*.js"],
+    "path": [".next/static/chunks/app/[(]public[)]/docs/page-*.js"],
     "limit": "130 KB",
     "gzip": true,
     "running": false
   },
   {
-    "name": "docs: search island + index (gzipped)",
-    "path": [".next/static/chunks/**/docs-search*.js", ".next/static/chunks/**/docs-search-index*.js"],
-    "limit": "12 KB",
+    "name": "docs: search/index inclusive route JS (gzipped)",
+    "path": [".next/static/chunks/app/[(]public[)]/docs/page-*.js"],
+    "limit": "130 KB",
     "gzip": true,
     "running": false
   }

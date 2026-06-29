@@ -88,7 +88,7 @@ describe('Findings page populated branch — Phase 2 integration pin', () => {
       };
     });
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
-    const ui = await Page();
+    const ui = await Page({ searchParams: Promise.resolve({}) });
     const { container } = render(ui as React.ReactElement);
     // Task 7.1 header meta line
     expect(container.textContent).toMatch(/2 open/);
@@ -117,7 +117,7 @@ describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.
       };
     });
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
-    const ui = await Page();
+    const ui = await Page({ searchParams: Promise.resolve({}) });
     const { container, getByRole } = render(ui as React.ReactElement);
 
     // 7.3 — ghost rail mounted above activation panel

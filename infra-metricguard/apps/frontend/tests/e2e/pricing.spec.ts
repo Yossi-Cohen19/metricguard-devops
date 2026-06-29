@@ -34,8 +34,8 @@ test.describe('/pricing increment 5', () => {
     expect(results.violations).toEqual([]);
   });
 
-  test('deep-link #faq-credits-expire opens that accordion item on first paint', async ({ page }) => {
-    await page.goto('/pricing#faq-credits-expire');
-    await expect(page.getByText(/credits purchased on PAYG never expire/i)).toBeVisible();
+  test('deep-link #faq-do-credits-expire opens that accordion item on first paint', async ({ page }) => {
+    await page.goto('/pricing#faq-do-credits-expire');
+    await expect(page.getByText(/pay-as-you-go credits never expire/i)).toBeVisible();
   });
 });

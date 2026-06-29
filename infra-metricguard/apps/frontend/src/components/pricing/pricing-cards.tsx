@@ -116,7 +116,7 @@ export function PricingCards() {
             On-prem, air-gap, or volume above 50 credits?{' '}
             <a
               href="mailto:contact@metricguard.io?subject=MetricGuard%20Enterprise"
-              className="text-emerald-300 underline-offset-4 hover:underline"
+              className="text-emerald-200 underline underline-offset-4 hover:text-emerald-100"
             >
               Email sales
             </a>

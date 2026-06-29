@@ -11,6 +11,9 @@ import { LicenseKeyManager } from '@/components/dashboard/license-key-manager';
 // mg_ prefix preserved.
 
 describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
+  const legacyBasicFixtureKey = 'mg_basic_fixturetoken_never_secret_3d4e';
+  const creditsFixtureKey = 'mg_credits_fixturetoken_never_secret_wxyz';
+
   beforeEach(() => {
     // Stub the fetch the client-side tier-check effect issues. We want the
     // server-rendered tier prop to be used (no client override), so resolve
@@ -29,7 +32,7 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
       <LicenseKeyManager
         isAdmin
         orgId="org_x"
-        licenseKey="mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e"
+        licenseKey={legacyBasicFixtureKey}
         tier="enterprise"
       />,
     );
@@ -54,7 +57,7 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
       <LicenseKeyManager
         isAdmin
         orgId="org_x"
-        licenseKey="mg_basic_5f8a2c1d9e7b3a4f6c8d9e0a1b2c3d4e"
+        licenseKey={legacyBasicFixtureKey}
         tier="enterprise"
       />,
     );
@@ -71,7 +74,7 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
       <LicenseKeyManager
         isAdmin
         orgId="org_x"
-        licenseKey="mg_credits_AAAAAAAAAAAAAAAAAAAAAAAAwxyz"
+        licenseKey={creditsFixtureKey}
         tier="credits"
       />,
     );
@@ -90,7 +93,7 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
       value: { writeText },
     });
 
-    const key = 'mg_credits_AAAAAAAAAAAAAAAAAAAAAAAAwxyz';
+    const key = creditsFixtureKey;
     render(
       <LicenseKeyManager
         isAdmin

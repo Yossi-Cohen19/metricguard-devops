@@ -70,7 +70,7 @@ export default async function FindingsPage({
   searchParams,
 }: {
   searchParams?: Promise<FindingsSearchParams>;
-} = {}) {
+}) {
   // Top-level try/catch — anything that escapes safeAuth, the data loaders,
   // OR the server-render of <TopOfBacklogRail>/<FindingsTabs> degrades to
   // the no-scans EmptyState instead of tripping (dashboard)/error.tsx.
