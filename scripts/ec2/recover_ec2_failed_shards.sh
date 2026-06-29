@@ -71,7 +71,7 @@ done
 # ── Shard definitions (must match open_ec2_active_findings_scan.sh) ──
 SHARD_SIZES=(13 14 14 14 12 13 13 13 13 12 10 12 13 13 13 13 11 11 13 13 13 13 14 12 12 13 13 13)
 SHARD_STARTS=(0 13 27 41 55 67 80 93 106 119 131 141 153 166 179 192 205 216 227 240 253 266 279 293 305 317 330 343)
-COLLISION_NAMES="flux"
+# COLLISION_NAMES is auto-detected from REPOS below (was hardcoded "flux").
 
 REPOS=(
   # ── S1 (13) ─ K8s ecosystem ────────────────────────────────────
@@ -459,6 +459,18 @@ REPOS=(
   "https://github.com/APITable/apitable.git"
   "https://github.com/open-feature/flagd.git"
 )
+
+# Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
+# arrays); colliding basenames get org-prefixed in the clone loop. Replaces the
+# former hardcoded "flux" (2026-06-27, matches open_ec2_active_findings_scan.sh).
+COLLISION_NAMES="$(
+  for _u in "${REPOS[@]}"; do
+    _bn="$(basename "$_u" .git)"
+    _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+    printf '%s %s\n' "$_bn" "$_org"
+  done | sort -u | awk '{print $1}' | uniq -d | tr '\n' ' ' | sed -E 's/ +$//'
+)"
+echo ">>> Auto-detected collision basenames: ${COLLISION_NAMES:-<none>}"
 
 # ── Helper: check if the ORIGINAL EC2 instance for a shard is still active ──
 # Returns 0 if there's a still-running original instance (DON'T recover yet).

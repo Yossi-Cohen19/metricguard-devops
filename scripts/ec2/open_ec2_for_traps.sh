@@ -232,6 +232,10 @@ export FORCE_COLOR=1
 # launcher line 563 which sets MG_FORCE_ENTERPRISE=1 on its scan env).
 # Without this, post-PR-#13 engines exit 2 in <2s with "No license found".
 export MG_FORCE_ENTERPRISE=1
+# Internal/benchmark scan: emit the FULL JSON envelope (raw findings) — this
+# launcher invokes `metricguard scan` directly (not via oss_scan_simple.sh), and
+# trap evaluation reads `findings`. Customer scans default to public-only.
+export MG_RAW_JSON=1
 
 metricguard scan --help > /dev/null 2>&1
 echo "Engine ready: $(metricguard --version 2>/dev/null || echo 'unknown')"
