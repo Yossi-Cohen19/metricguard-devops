@@ -32,9 +32,9 @@ const PAYG_BULLETS: CardBullet[] = [
 const ENTERPRISE_BULLETS: CardBullet[] = [
   { text: 'Unlimited CLI, CI/CD, and dashboard uploads' },
   { text: 'GitHub Action, PR comments, --staged, and policy gates' },
-  { text: 'Live Cardinality Feedback across opt-in vendor APIs' },
+  { text: 'Live Cardinality Feedback across opt-in scanner-side vendor APIs' },
   { text: 'Executive reports and compliance evidence bundle' },
-  { text: 'Private support and next-business-day SLA' },
+  { text: 'Private support; response terms set by Enterprise agreement' },
   { text: 'On-prem, air-gap, or self-hosted by arrangement' },
 ];
 

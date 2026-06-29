@@ -42,11 +42,26 @@ export function SiteFooter() {
           <Link href={footerUtm('/faq')} className="hover:text-foreground transition-colors">
             FAQ
           </Link>
+          <Link href={footerUtm('/terms')} className="hover:text-foreground transition-colors">
+            Terms
+          </Link>
+          <Link href={footerUtm('/privacy')} className="hover:text-foreground transition-colors">
+            Privacy
+          </Link>
+          <Link href={footerUtm('/subprocessors')} className="hover:text-foreground transition-colors">
+            Subprocessors
+          </Link>
+          <Link href={footerUtm('/refunds')} className="hover:text-foreground transition-colors">
+            Refunds
+          </Link>
           <a
             href="mailto:security@metricguard.io"
             className="hover:text-foreground transition-colors"
           >
-            Security &amp; Privacy
+            Security
+          </a>
+          <a href="mailto:support@metricguard.io" className="hover:text-foreground transition-colors">
+            Support
           </a>
           <a href="mailto:contact@metricguard.io" className="hover:text-foreground transition-colors">
             Contact

@@ -22,12 +22,13 @@ export function LcflTeaser() {
           <p id="lcfl-teaser-heading" className="text-sm leading-relaxed text-foreground md:text-base">
             <strong className="font-semibold text-foreground">Connect live telemetry, only when you opt in.</strong>{" "}
             <span className="text-muted-foreground">
-              Enterprise live APIs are off by default. Enable Datadog, Prometheus,
+              Enterprise scanner-side live APIs are off by default. Enable Datadog, Prometheus,
               CloudWatch, GCP, Azure, Mimir, Tempo, or SigNoz explicitly with{" "}
               <code className="rounded bg-white/[0.04] px-1 py-0.5 font-mono text-xs text-emerald-300">
                 MG_&lt;VENDOR&gt;_ENABLED=1
               </code>
-              ; MetricGuard keeps SSA-validated findings in NEEDS_REVIEW until
+              ; dashboard-managed setup currently covers Datadog, Prometheus,
+              CloudWatch, GCP, and Azure. MetricGuard keeps SSA-validated findings in NEEDS_REVIEW until
               runtime cardinality proves the risk.
             </span>
           </p>

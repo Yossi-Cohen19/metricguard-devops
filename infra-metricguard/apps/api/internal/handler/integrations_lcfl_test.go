@@ -378,12 +378,20 @@ func (r *lcflEnvRows) Conn() *pgx.Conn        { return nil }
 
 // lcflEnvDB is a DB whose Query returns the fixed rows; the other methods
 // are unused by LcflEnv.
-type lcflEnvDB struct{ rows *lcflEnvRows }
+type lcflEnvDB struct {
+	rows        *lcflEnvRows
+	lastSQL     string
+	lastArgs    []any
+	queryCalled bool
+}
 
 func (d *lcflEnvDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	return pgconn.CommandTag{}, nil
 }
 func (d *lcflEnvDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	d.queryCalled = true
+	d.lastSQL = sql
+	d.lastArgs = append([]any(nil), args...)
 	return d.rows, nil
 }
 func (d *lcflEnvDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row { return nil }
@@ -464,15 +472,71 @@ func TestLcflEnvHandler(t *testing.T) {
 	}
 }
 
+// TestLcflEnvHandlerScopesTheCredentialQuery pins the abuse-control shape of
+// the secret-bearing endpoint: credentials are selected only for the org in the
+// authenticated context and only for enabled integrations.
+func TestLcflEnvHandlerScopesTheCredentialQuery(t *testing.T) {
+	db := &lcflEnvDB{rows: &lcflEnvRows{}}
+	h := NewIntegrationsHandler(db, slog.Default(), newLcflTestCrypto(t))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_scope"))
+	rec := httptest.NewRecorder()
+	h.LcflEnv(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !db.queryCalled {
+		t.Fatal("expected LcflEnv to issue the scoped integration_configs query")
+	}
+	if !strings.Contains(db.lastSQL, "WHERE org_id = $1 AND enabled = true") {
+		t.Fatalf("LCFL env query must be org-scoped and enabled-only; got SQL: %s", db.lastSQL)
+	}
+	if len(db.lastArgs) != 1 || db.lastArgs[0] != "org_scope" {
+		t.Fatalf("LCFL env query args = %#v; want only authenticated org_id", db.lastArgs)
+	}
+}
+
+// TestLcflEnvSkipsBadCiphertext proves a corrupted/wrong-DEK config row fails
+// closed: it contributes no scanner env vars instead of falling back to a
+// plaintext secret source or returning partial garbage.
+func TestLcflEnvSkipsBadCiphertext(t *testing.T) {
+	db := &lcflEnvDB{rows: &lcflEnvRows{rows: []lcflEnvRow{
+		{provider: "datadog", encCfg: []byte("not-a-valid-envelope")},
+	}}}
+	h := NewIntegrationsHandler(db, slog.Default(), newLcflTestCrypto(t))
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_test"))
+	rec := httptest.NewRecorder()
+	h.LcflEnv(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp LcflEnvResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
+	}
+	if len(resp.Env) != 0 {
+		t.Fatalf("bad LCFL ciphertext should not emit env vars, got %+v", resp.Env)
+	}
+}
+
 // TestLcflEnvUnauthorizedWithoutOrg pins the 401 path when no org is in
 // context (LicenseAuth normally guarantees one).
 func TestLcflEnvUnauthorizedWithoutOrg(t *testing.T) {
-	h := NewIntegrationsHandler(&lcflEnvDB{rows: &lcflEnvRows{}}, slog.Default(), newLcflTestCrypto(t))
+	db := &lcflEnvDB{rows: &lcflEnvRows{}}
+	h := NewIntegrationsHandler(db, slog.Default(), newLcflTestCrypto(t))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
 	rec := httptest.NewRecorder()
 	h.LcflEnv(rec, req)
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status: got %d want 401 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if db.queryCalled {
+		t.Fatal("missing org context must fail before any integration_configs query")
 	}
 }
 

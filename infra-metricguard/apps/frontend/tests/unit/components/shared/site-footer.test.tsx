@@ -9,10 +9,35 @@ describe('<SiteFooter />', () => {
     expect(screen.queryByText(/status\.metricguard\.io/)).toBeNull();
   });
 
-  it('renders Security & Privacy link to /legal/security', () => {
+  it('renders legal policy links with footer UTM', () => {
     render(<SiteFooter />);
-    const security = screen.getByRole('link', { name: /security.*privacy/i });
-    expect(security.getAttribute('href')).toBe('/legal/security');
+    for (const [name, path] of [
+      ['Terms', '/terms'],
+      ['Privacy', '/privacy'],
+      ['Subprocessors', '/subprocessors'],
+      ['Refunds', '/refunds'],
+    ] as const) {
+      const link = screen.getByRole('link', { name: new RegExp(`^${name}$`, 'i') });
+      const href = link.getAttribute('href') ?? '';
+      expect(href).toMatch(new RegExp(`^${path}\\?`));
+      expect(href).toContain('utm_source=footer');
+    }
+  });
+
+  it('renders security, support, and contact email links', () => {
+    render(<SiteFooter />);
+    expect(screen.getByRole('link', { name: /^security$/i })).toHaveAttribute(
+      'href',
+      'mailto:security@metricguard.io',
+    );
+    expect(screen.getByRole('link', { name: /^support$/i })).toHaveAttribute(
+      'href',
+      'mailto:support@metricguard.io',
+    );
+    expect(screen.getByRole('link', { name: /^contact$/i })).toHaveAttribute(
+      'href',
+      'mailto:contact@metricguard.io',
+    );
   });
 
   it('routes the Pricing footer link to /pricing (not /#pricing) with footer UTM', () => {

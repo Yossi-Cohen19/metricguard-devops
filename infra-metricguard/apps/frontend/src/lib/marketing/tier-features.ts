@@ -58,11 +58,11 @@ export const TIER_FEATURES: readonly TierFeatureRow[] = [
   { id: 'comp-policy', group: 'compliance', label: 'Policy YAML (severity + budgets)', values: { payg: true, enterprise: true } },
   { id: 'comp-webhook', group: 'compliance', label: 'Policy webhook automation', values: { payg: false, enterprise: true } },
   { id: 'comp-evidence', group: 'compliance', label: 'Compliance evidence bundle', values: { payg: false, enterprise: true } },
-  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Datadog, Prom, CloudWatch, GCP, Azure, Mimir, Tempo, SigNoz, OTel router', values: { payg: false, enterprise: true } },
+  { id: 'comp-lcfl', group: 'compliance', label: 'Live Cardinality Feedback (LCFL)', hint: 'Dashboard-managed: Datadog, Prom, CloudWatch, GCP, Azure. Scanner env can also use Mimir, Tempo, SigNoz, and the OTel router.', values: { payg: false, enterprise: true } },
   // --- Support (3 rows) ---
   { id: 'sup-community', group: 'support', label: 'Community (GitHub issues)', values: { payg: true, enterprise: true } },
   { id: 'sup-slack', group: 'support', label: 'Slack / Jira routing + shared channel', values: { payg: false, enterprise: true } },
-  { id: 'sup-sla', group: 'support', label: 'Response SLA', values: { payg: 'Best-effort', enterprise: 'Next business day' } },
+  { id: 'sup-sla', group: 'support', label: 'Support response', values: { payg: 'Best-effort', enterprise: 'By agreement' } },
   // --- Air-Gap (3 rows) ---
   { id: 'air-offline', group: 'airgap', label: 'Offline license grace (7d)', values: { payg: true, enterprise: true } },
   { id: 'air-onprem', group: 'airgap', label: 'On-prem / air-gap / self-hosted', hint: 'By arrangement — email sales with environment + compliance requirements', values: { payg: false, enterprise: true } },

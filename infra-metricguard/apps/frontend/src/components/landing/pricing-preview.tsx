@@ -21,7 +21,7 @@ const PAYG_HIGHLIGHTS = [
 
 const ENTERPRISE_HIGHLIGHTS = [
   "Unlimited CI/CD gates across every PR",
-  "Live cardinality feedback (Datadog / Prom / CW / GCP / Azure / Mimir / Tempo / SigNoz)",
+  "Scanner-side live cardinality feedback (Datadog / Prom / CW / GCP / Azure / Mimir / Tempo / SigNoz)",
   "Compliance evidence bundle + executive report",
   "On-prem, air-gap, or self-hosted by arrangement",
 ];
