@@ -69,12 +69,26 @@ func TestValidate_RequireRLSWithoutAppUserRefusesInNonDev(t *testing.T) {
 	}
 }
 
-func TestValidate_RequireRLSWithAppUserPasses(t *testing.T) {
+func TestValidate_RequireRLSWithoutAppPasswordRefusesInNonDev(t *testing.T) {
+	c := minimalNonDevConfig()
+	c.RequireRLS = true
+	c.AppDBUser = "metricguard_app"
+	c.AppDBPassword = ""
+	err := c.Validate(silentLogger())
+	if err == nil {
+		t.Fatal("expected Validate to refuse MG_REQUIRE_RLS without MG_DB_APP_PASSWORD in non-dev; got nil")
+	}
+	if !strings.Contains(err.Error(), "MG_DB_APP_PASSWORD required when MG_REQUIRE_RLS") {
+		t.Errorf("expected MG_DB_APP_PASSWORD/MG_REQUIRE_RLS gate error; got: %v", err)
+	}
+}
+
+func TestValidate_RequireRLSWithAppUserAndPasswordPasses(t *testing.T) {
 	c := minimalNonDevConfig()
 	c.RequireRLS = true
 	c.AppDBUser = "metricguard_app"
 	if err := c.Validate(silentLogger()); err != nil {
-		t.Fatalf("Validate refused RLS-required config with an app user set: %v", err)
+		t.Fatalf("Validate refused RLS-required config with app user/password set: %v", err)
 	}
 }
 

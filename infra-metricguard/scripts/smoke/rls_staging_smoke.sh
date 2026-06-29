@@ -11,6 +11,7 @@
 #
 # Optional:
 #   MG_ENV              evidence environment label, default "staging"
+#   MG_TEST_DB_APP_ROLE expected non-BYPASSRLS request role, default "metricguard_app"
 #
 # This script does not print DSNs or credential values. Evidence is written to
 # scripts/smoke/evidence/rls_<env>_<timestamp>.json.
@@ -22,6 +23,7 @@ REPO_ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 API_DIR="${REPO_ROOT}/infra-metricguard/apps/api"
 EVIDENCE_DIR="${SCRIPT_DIR}/evidence"
 ENVIRONMENT="${MG_ENV:-staging}"
+EXPECTED_APP_ROLE="${MG_TEST_DB_APP_ROLE:-metricguard_app}"
 RUN_TS="$(date -u +%Y%m%dT%H%M%SZ)"
 RESULT="FAIL"
 declare -a STEPS=()
@@ -103,6 +105,25 @@ if [[ -z "$master_user" || -z "$app_user" ]]; then
   exit 1
 fi
 step connect PASS "master/app pools reachable"
+
+if [[ "$master_user" == "$app_user" ]]; then
+  step role_separation FAIL "master and app DSNs resolve to the same role"
+  exit 1
+fi
+step role_separation PASS "master/app roles are distinct"
+
+if [[ "$app_user" != "$EXPECTED_APP_ROLE" ]]; then
+  step app_role_name FAIL "request role current_user=${app_user}, expected=${EXPECTED_APP_ROLE}"
+  exit 1
+fi
+step app_role_name PASS "request role matches expected app role"
+
+master_bypass="$(psql_master 'SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user')"
+if [[ "$master_bypass" != "t" ]]; then
+  step master_role FAIL "master role must have BYPASSRLS for migrations/background/admin paths"
+  exit 1
+fi
+step master_role PASS "master role has BYPASSRLS"
 
 app_bypass="$(psql_app 'SELECT rolbypassrls FROM pg_roles WHERE rolname = current_user')"
 if [[ "$app_bypass" != "f" ]]; then
