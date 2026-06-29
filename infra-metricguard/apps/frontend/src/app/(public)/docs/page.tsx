@@ -108,7 +108,7 @@ const PLATFORM_GROUPS: { title: string; description: string; items: string[] }[]
     title: "Product analytics & event platforms",
     description:
       "Event-shaped sinks where high-cardinality user properties cause the same Denial-of-Wallet pattern.",
-    items: ["Mixpanel", "Amplitude", "Segment", "PostHog", "LaunchDarkly", "k6", "Axiom"],
+    items: ["Mixpanel", "Amplitude", "PostHog", "LaunchDarkly", "k6", "Axiom"],
   },
 ];
 
