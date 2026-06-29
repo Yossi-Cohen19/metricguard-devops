@@ -51,7 +51,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
       { value: '22',             label: 'Languages',          iconClass: expect.stringContaining('lucide-terminal') },
       { value: '2,063',          label: 'Rules',              iconClass: expect.stringContaining('lucide-shield-check') },
       { value: '22 DFA + 5 SSA', label: 'Engines',            iconClass: expect.stringContaining('lucide-cpu') },
-      { value: '93.69%',         label: 'Precision',          iconClass: expect.stringContaining('lucide-target') },
+      { value: '94.82%',         label: 'Precision',          iconClass: expect.stringContaining('lucide-target') },
       { value: '1,500+',         label: 'Validated OSS Repos', iconClass: expect.stringContaining('lucide-circle-check') },
     ]);
   });
@@ -85,7 +85,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     const { renderToString } = await import('react-dom/server');
     const { ProofStrip } = await import('@/components/landing/proof-strip');
     const html = renderToString(<ProofStrip />);
-    expect(html).toContain('93.69%');
+    expect(html).toContain('94.82%');
     expect(html).toContain('Precision');
     expect(html).toContain('Languages');
     expect(html).toContain('Validated OSS Repos');

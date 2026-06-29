@@ -697,21 +697,31 @@
   .mg-aurora-drift-3 { animation: none; }
 }
 
-/* 2026-06-09 (v3) — Full-page ambient mesh. Five radial gradients
-   distributed down the wrapper so the entire scroll height carries
-   ambient brand color, not just the hero. Static (no animation) —
-   the animated drift orbs at the top of (public)/layout.tsx are the
-   only motion. Opacities are intentionally low (8-12%) so the mesh
-   reads as atmosphere, not UI. */
+/* Full-page ambient mesh. The landing surface should read as one long
+   atmospheric canvas: richer near the hero, then soft teal/cyan/violet pools
+   that carry the eye through the mid-page sections without creating local
+   bright bands. */
 .mg-page-mesh {
   background-image:
-    radial-gradient(ellipse 60% 22% at 50% 8%,  rgba(16, 185, 129, 0.10), transparent 60%),
-    radial-gradient(ellipse 45% 18% at 15% 27%, rgba(34, 211, 238, 0.08), transparent 60%),
-    radial-gradient(ellipse 45% 18% at 85% 44%, rgba(139, 92, 246, 0.08), transparent 60%),
-    radial-gradient(ellipse 50% 20% at 30% 62%, rgba(16, 185, 129, 0.07), transparent 60%),
-    radial-gradient(ellipse 55% 22% at 70% 80%, rgba(34, 211, 238, 0.09), transparent 60%);
+    radial-gradient(ellipse 58% 16% at 50% 7%, rgba(16, 185, 129, 0.11), transparent 66%),
+    radial-gradient(ellipse 46% 13% at 16% 22%, rgba(34, 211, 238, 0.075), transparent 68%),
+    radial-gradient(ellipse 44% 14% at 86% 31%, rgba(139, 92, 246, 0.062), transparent 70%),
+    radial-gradient(ellipse 54% 17% at 24% 47%, rgba(16, 185, 129, 0.068), transparent 70%),
+    radial-gradient(ellipse 42% 14% at 82% 56%, rgba(124, 58, 237, 0.052), transparent 72%),
+    radial-gradient(ellipse 56% 18% at 28% 70%, rgba(16, 185, 129, 0.066), transparent 72%),
+    radial-gradient(ellipse 52% 18% at 74% 78%, rgba(34, 211, 238, 0.058), transparent 72%),
+    radial-gradient(ellipse 64% 20% at 50% 93%, rgba(34, 211, 238, 0.05), transparent 74%),
+    linear-gradient(180deg, hsl(224 32% 6%) 0%, hsl(222 30% 7%) 22%, hsl(228 27% 6%) 48%, hsl(226 30% 7%) 72%, hsl(228 28% 5%) 100%);
   background-repeat: no-repeat;
   background-attachment: scroll;
+}
+
+.mg-section-aurora {
+  background-image:
+    radial-gradient(ellipse 120% 72% at 50% 42%, rgba(16, 185, 129, 0.055), transparent 74%),
+    radial-gradient(ellipse 76% 62% at 3% 44%, rgba(34, 211, 238, 0.04), transparent 70%),
+    radial-gradient(ellipse 76% 62% at 97% 50%, rgba(139, 92, 246, 0.04), transparent 72%);
+  mask-image: linear-gradient(to bottom, transparent 0%, black 22%, black 78%, transparent 100%);
 }
 
 /* M3 — language coverage chart fill/race animation.

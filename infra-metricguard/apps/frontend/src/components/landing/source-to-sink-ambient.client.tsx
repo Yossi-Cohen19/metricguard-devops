@@ -3,15 +3,14 @@
 
 import { AmbientVideo } from "./_ambient/ambient-video";
 
-// Campaign #2 backdrop — the warp-burst loop relocated from the retired
-// Cardinality Explosion section. Lower opacity than that section (was 0.80)
-// so the code-rendered pipeline reads clearly on top.
+// Campaign #2 backdrop. Keep this as a quiet motion texture; the continuous
+// landing-page mesh owns the actual background flow.
 export function SourceToSinkAmbient() {
   return (
     <AmbientVideo
       testId="source-to-sink"
       srcDir="/source-to-sink-ambient"
-      opacityClassName="opacity-30"
+      opacityClassName="opacity-[0.04]"
     />
   );
 }

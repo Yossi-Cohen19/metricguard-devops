@@ -1,4 +1,5 @@
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
+import { SectionAurora } from "@/components/landing/_ambient/section-aurora";
 import { SourceToSinkAmbient } from "@/components/landing/source-to-sink-ambient.client";
 import { SourceToSinkPipeline } from "@/components/landing/source-to-sink/source-to-sink-pipeline.client";
 import { SECTION_COPY } from "@/components/landing/source-to-sink/source-to-sink-data";
@@ -12,6 +13,7 @@ export function SourceToSinkSection() {
       data-testid="source-to-sink-section"
       className="relative overflow-hidden border-b border-border"
     >
+      <SectionAurora />
       <SourceToSinkAmbient />
       <div className="relative z-10 mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
         <ScrollReveal>

@@ -1,5 +1,5 @@
-import { render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { SourceToSinkPipeline } from "../source-to-sink-pipeline.client";
 
 function setSearch(search: string) {
@@ -25,6 +25,16 @@ function setReducedMotion(matches: boolean) {
     })),
   });
 }
+
+beforeAll(() => {
+  // Radix Popover (the (?) click-to-explain) needs these in jsdom for click /
+  // pointer interactions; jsdom doesn't implement them.
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  proto.hasPointerCapture ??= () => false;
+  proto.setPointerCapture ??= () => {};
+  proto.releasePointerCapture ??= () => {};
+  proto.scrollIntoView ??= () => {};
+});
 
 beforeEach(() => {
   // Stub IO so it never fires → default mode stays at step 0 (offscreen).
@@ -94,5 +104,37 @@ describe("SourceToSinkPipeline", () => {
     setReducedMotion(true); // final state → all lit
     render(<SourceToSinkPipeline />);
     expect(screen.getByTestId("s2s-annotation-1")).toHaveAttribute("aria-hidden", "false");
+  });
+
+  it("frames the walkthrough as a single label's journey", () => {
+    render(<SourceToSinkPipeline />);
+    expect(screen.getByTestId("s2s-demo-tag")).toHaveTextContent(/one label's journey/i);
+  });
+
+  it("exposes a (?) explain control for all 5 layers, regardless of lit state", () => {
+    setReducedMotion(false); // step 0 — gates unlit, controls still present
+    render(<SourceToSinkPipeline />);
+    const names = ["Semgrep", "DFA", "SSA", "Signal classifier", "LCFL"];
+    names.forEach((name, i) => {
+      expect(screen.getByTestId(`s2s-explain-${i + 1}`)).toHaveAccessibleName(`How ${name} works`);
+    });
+  });
+
+  it("opens a click-to-explain popover naming the SSA analyzers", async () => {
+    render(<SourceToSinkPipeline />);
+    fireEvent.click(screen.getByTestId("s2s-explain-3"));
+    const body = await screen.findByTestId("s2s-explainer-3");
+    expect(body).toHaveTextContent(/Roslyn/);
+    expect(body).toHaveTextContent(/Go SSA-IR/);
+  });
+
+  it("shows the classifier's three outcomes, colour-coded, under the verdict layer", () => {
+    setReducedMotion(true); // final state → verdict layer lit
+    render(<SourceToSinkPipeline />);
+    expect(screen.getByTestId("s2s-verdict-danger")).toHaveTextContent("TRUE_DANGER");
+    expect(screen.getByTestId("s2s-verdict-review")).toHaveTextContent("NEEDS_REVIEW");
+    expect(screen.getByTestId("s2s-verdict-noise")).toHaveTextContent("NOISE");
+    expect(screen.getByTestId("s2s-verdict-review").className).toMatch(/amber/);
+    expect(screen.getByTestId("s2s-verdict-noise").className).toMatch(/emerald/);
   });
 });
