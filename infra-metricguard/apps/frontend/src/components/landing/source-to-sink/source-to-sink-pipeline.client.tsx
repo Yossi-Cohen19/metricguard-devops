@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  HelpCircle,
   Radar,
   RotateCcw,
   ScanSearch,
@@ -13,8 +14,10 @@ import {
 } from "lucide-react";
 import { useAmbientGate } from "../_ambient/use-ambient-gate";
 import { useSourceToSinkSequence } from "./use-source-to-sink-sequence";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   PIPELINE_LAYERS,
+  SECTION_COPY,
   SOURCE_LINE_PREFIX,
   SOURCE_LINE_SUFFIX,
   TOKEN_LABEL,
@@ -84,6 +87,16 @@ export function SourceToSinkPipeline() {
           className="pointer-events-none absolute inset-x-0 -top-24 h-48"
           style={{ background: "radial-gradient(60% 100% at 50% 0%, rgba(56,189,248,0.14), transparent 70%)" }}
         />
+
+        {/* Demo eyebrow — frames the animated walkthrough as a SINGLE
+            illustrative label, distinct from the corpus-wide benchmark band. */}
+        <div
+          data-testid="s2s-demo-tag"
+          className="relative mb-6 flex items-center gap-2 font-mono text-[11px] uppercase tracking-[0.2em] text-sky-300/60"
+        >
+          <span aria-hidden="true" className="h-1 w-1 rounded-full bg-sky-400/70" />
+          {SECTION_COPY.demoTag}
+        </div>
 
         <div
           data-testid="s2s-row"
@@ -207,6 +220,33 @@ export function SourceToSinkPipeline() {
                   >
                     {l.annotation}
                   </span>
+
+                  {/* (?) click-to-explain — always available, independent of the
+                      animation's lit state, so visitors can explore any layer. */}
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        data-testid={`s2s-explain-${l.n}`}
+                        aria-label={`How ${l.label} works`}
+                        className="mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full border border-white/10 bg-white/[0.03] text-slate-500 transition-colors duration-200 hover:border-sky-400/40 hover:text-sky-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-400/60"
+                      >
+                        <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="center" className="text-left">
+                      <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-sky-300/70">
+                        {l.n} · {l.caption}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-foreground">{l.label}</p>
+                      <p
+                        data-testid={`s2s-explainer-${l.n}`}
+                        className="mt-2 text-[13px] leading-relaxed text-slate-300"
+                      >
+                        {l.explainer}
+                      </p>
+                    </PopoverContent>
+                  </Popover>
                 </li>
               );
             })}

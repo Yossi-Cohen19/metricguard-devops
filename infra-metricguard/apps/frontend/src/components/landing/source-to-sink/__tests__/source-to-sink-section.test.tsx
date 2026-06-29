@@ -16,7 +16,7 @@ describe("SourceToSinkSection", () => {
     expect(
       screen.getByRole("heading", { name: "Five layers. One verdict." }),
     ).toBeInTheDocument();
-    expect(screen.getByText(/before it ever reaches the metric sink/i)).toBeInTheDocument();
+    expect(screen.getByText(/before it reaches the metric sink/i)).toBeInTheDocument();
     expect(screen.getByTestId("source-to-sink-pipeline")).toBeInTheDocument();
     expect(screen.getByTestId("source-to-sink")).toBeInTheDocument(); // ambient container
   });

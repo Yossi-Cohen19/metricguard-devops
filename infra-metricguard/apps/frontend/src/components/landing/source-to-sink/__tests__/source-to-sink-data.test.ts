@@ -55,4 +55,30 @@ describe("source-to-sink-data", () => {
       "counter.WithLabelValues(userID)",
     );
   });
+
+  it("gives every layer a non-empty click-to-explain body", () => {
+    for (const l of PIPELINE_LAYERS) {
+      expect(l.explainer.length).toBeGreaterThan(40);
+    }
+  });
+
+  it("names the SSA analyzers in the SSA explainer", () => {
+    const ssa = PIPELINE_LAYERS[2].explainer;
+    expect(ssa).toContain("Go SSA-IR");
+    expect(ssa).toContain("JDT");
+    expect(ssa).toContain("Roslyn");
+    expect(ssa).toContain("TypeScript");
+  });
+
+  it("keeps the LCFL explainer honest about the no-connection default", () => {
+    const lcfl = PIPELINE_LAYERS[4].explainer.toLowerCase();
+    expect(lcfl).toContain("estimate");
+    expect(lcfl).toContain("not live telemetry");
+  });
+
+  it("frames the demo as a single label's journey, distinct from the corpus", () => {
+    expect(SECTION_COPY.demoTag.toLowerCase()).toContain("one label");
+    expect(SECTION_COPY.subcopy.toLowerCase()).toContain("one unbounded label");
+    expect(SECTION_COPY.subcopy.toLowerCase()).toContain("metric sink");
+  });
 });

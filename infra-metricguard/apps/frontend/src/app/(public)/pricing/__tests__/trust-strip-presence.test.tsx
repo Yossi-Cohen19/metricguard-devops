@@ -11,7 +11,7 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
     expect(screen.getByRole('complementary', { name: /metricguard at a glance/i })).toBeInTheDocument();
   });
 
-  it('TrustStrip surfaces the 1,500+ OSS-repos anchor + 93.69% precision (single source of truth from trust-numbers.ts)', () => {
+  it('TrustStrip surfaces the 1,500+ OSS-repos anchor + 94.82% precision (single source of truth from trust-numbers.ts)', () => {
     render(<PricingPage />);
     // After the 2026-06-09 v3 "premium metrics row" rewrite (metallic
     // gradient + Lucide icons + vertical dividers + radial backdrop), the
@@ -21,7 +21,7 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
     // visible anchor is the 1,500+ OSS-repo block. Label retitled
     // 2026-06-09: "OSS Repos" → "Validated OSS Repos".
     expect(screen.getByText('1,500+')).toBeInTheDocument();
-    expect(screen.getByText('93.69%')).toBeInTheDocument();
+    expect(screen.getByText('94.82%')).toBeInTheDocument();
     expect(
       screen.getByText(
         (_content, el) =>
