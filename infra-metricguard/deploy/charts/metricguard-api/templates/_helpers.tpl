@@ -40,7 +40,7 @@ required secrets are missing. Only enforced when environment == "production".
 {{- fail "metricguard-api: production requires db.passwordSecretKey (the RDS MasterUserSecret SecretArn from `aws rds describe-db-instances`). Leaving it empty silently falls back to the non-rotating app-managed secret." -}}
 {{- end -}}
 {{- if not .Values.requireSecrets -}}
-{{- fail "metricguard-api: production requires requireSecrets=true so MG_JWT_PRIVATE_KEY_PEM, MG_CRYPTO_DEK and MG_DB_APP_* are mandatory (optional:false) and the pod fails to start if absent." -}}
+{{- fail "metricguard-api: production requires requireSecrets=true so mandatory runtime secrets are rendered optional:false and the pod fails to start if absent." -}}
 {{- end -}}
 {{- $roleArn := index (.Values.serviceAccount.annotations | default dict) "eks.amazonaws.com/role-arn" -}}
 {{- if or (not $roleArn) (contains "REPLACE_WITH" $roleArn) -}}

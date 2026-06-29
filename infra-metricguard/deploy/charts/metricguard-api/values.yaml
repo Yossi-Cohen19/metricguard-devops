@@ -43,11 +43,16 @@ ingress:
 environment: local
 
 # Fail-closed secret enforcement (Sprint F / audit A37-004). When true,
-# MG_JWT_PRIVATE_KEY_PEM, MG_CRYPTO_DEK and MG_DB_APP_* are mandatory
-# (optional:false) so the pod refuses to start if any is absent. Production
-# overlays set this true; dev/local keep it false so missing integration
-# secrets don't block local installs.
+# mandatory runtime secrets are rendered optional:false so the pod refuses to
+# start if any is absent. Production overlays set this true; dev/local keep it
+# false so missing integration secrets don't block local installs.
 requireSecrets: false
+
+# Optional RLS request-role pool. Leave disabled until migration 020d and the
+# metricguard/db-app-credentials secret are provisioned; when enabled, the API
+# connects tenant handlers through MG_DB_APP_USER/PASSWORD.
+rlsRequestRole:
+  enabled: false
 
 # AWS region (used by ClusterSecretStore)
 aws:
