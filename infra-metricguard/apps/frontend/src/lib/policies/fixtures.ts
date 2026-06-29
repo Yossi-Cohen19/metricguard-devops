@@ -91,14 +91,14 @@ scopes:
 // Pinned timestamps so deriveDrift / deriveScopeMatrix produce deterministic
 // output across runs. The newest is row 2; everything else is older.
 const T = {
-  row1: '2026-05-20T10:00:00.000Z',
-  row2: '2026-05-28T10:14:22.000Z',
-  row3: '2026-05-21T08:00:00.000Z',
-  row4: '2026-05-22T08:00:00.000Z',
-  row5: '2026-05-23T08:00:00.000Z',
-  row6: '2026-05-24T08:00:00.000Z',
-  row7: '2026-05-25T08:00:00.000Z',
-  row8: '2026-05-26T08:00:00.000Z',
+  row1: '2026-06-20T10:00:00.000Z',
+  row2: '2026-06-28T10:14:22.000Z',
+  row3: '2026-06-21T08:00:00.000Z',
+  row4: '2026-06-22T08:00:00.000Z',
+  row5: '2026-06-23T08:00:00.000Z',
+  row6: '2026-06-24T08:00:00.000Z',
+  row7: '2026-06-25T08:00:00.000Z',
+  row8: '2026-06-26T08:00:00.000Z',
 };
 
 const HASH_BILLING_V1 = 'a3f1b9c2e5f60718293a4b5c6d7e8f90';
@@ -268,7 +268,7 @@ export const fixturePolicyResultsNoDrift: PolicyResult[] = [
     org_id: 'org-demo',
     policy_hash: HASH_LEDGER_V1,
     passed: true,
-    evaluated_at: '2026-05-25T10:00:00.000Z',
+    evaluated_at: '2026-06-25T10:00:00.000Z',
     repository: 'acme/ledger-svc',
     policy_body: POLICY_BODY_V1,
     policy_body_format: 'yaml',
@@ -280,7 +280,7 @@ export const fixturePolicyResultsNoDrift: PolicyResult[] = [
     org_id: 'org-demo',
     policy_hash: HASH_LEDGER_V1,
     passed: true,
-    evaluated_at: '2026-05-26T10:00:00.000Z',
+    evaluated_at: '2026-06-26T10:00:00.000Z',
     repository: 'acme/ledger-svc',
     policy_body: POLICY_BODY_V1,
     policy_body_format: 'yaml',

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,14 +25,19 @@ const integrationsToggleMaxBytes = 16 << 10
 
 // IntegrationsHandler manages per-org integration config (Jira auto-create, Slack, etc.).
 type IntegrationsHandler struct {
-	db  DB
-	log *slog.Logger
-	cr  *crypto.Crypto // envelope crypto for integration secrets at rest (B-1)
+	db                 DB
+	log                *slog.Logger
+	cr                 *crypto.Crypto // envelope crypto for integration secrets at rest (B-1)
+	internalProxyToken string
 }
 
 // NewIntegrationsHandler creates a new IntegrationsHandler.
-func NewIntegrationsHandler(db DB, log *slog.Logger, cr *crypto.Crypto) *IntegrationsHandler {
-	return &IntegrationsHandler{db: db, log: log, cr: cr}
+func NewIntegrationsHandler(db DB, log *slog.Logger, cr *crypto.Crypto, internalProxyToken ...string) *IntegrationsHandler {
+	token := ""
+	if len(internalProxyToken) > 0 {
+		token = strings.TrimSpace(internalProxyToken[0])
+	}
+	return &IntegrationsHandler{db: db, log: log, cr: cr, internalProxyToken: token}
 }
 
 // IntegrationConfigResponse is returned to the frontend. Sensitive fields
@@ -135,6 +141,18 @@ func SeveritiesAtOrAbove(threshold string) []string {
 	return out
 }
 
+func (h *IntegrationsHandler) requireDashboardMutationProxy(w http.ResponseWriter, r *http.Request) bool {
+	if h.internalProxyToken == "" {
+		return true
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Internal-Provision-Token"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.internalProxyToken)) != 1 {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return false
+	}
+	return true
+}
+
 func normalizeMinSeverity(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if severityRank(s) < 0 {
@@ -234,6 +252,9 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+	if !h.requireDashboardMutationProxy(w, r) {
 		return
 	}
 
@@ -840,6 +861,9 @@ func (h *IntegrationsHandler) Test(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+	if !h.requireDashboardMutationProxy(w, r) {
 		return
 	}
 

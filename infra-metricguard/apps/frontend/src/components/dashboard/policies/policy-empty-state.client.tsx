@@ -41,17 +41,19 @@ import { YamlTriColor } from './yaml-tricolor';
 
 const STARTER_POLICY = `# metricguard-policy.yml — starter
 # Gate CI on cardinality + cost rules.
-fail_on:
-  critical: 0          # Block PRs that introduce any CRITICAL finding
-  high: 5              # Allow up to 5 HIGH findings
+version: 1
+fail_on: high              # Fail on high/critical findings
 max_cost_per_pr_usd: 100   # Reject PRs whose findings exceed $100/mo waste
+max_findings_per_pr: 10
 
 # Per-scope tightening (optional)
-scope: prod
-fail_on:
-  critical: 0
-  high: 0
-  medium: 3
+scopes:
+  - path: services/billing/**
+    fail_on: critical
+    max_cost_usd: 50
+  - team: "@platform-observability"
+    fail_on: high
+    max_cost_usd: 200
 `;
 
 const INSTALL_CMD = 'metricguard scan . --policy ./metricguard-policy.yml --upload';

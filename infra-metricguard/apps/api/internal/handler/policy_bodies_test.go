@@ -3,6 +3,8 @@ package handler
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -16,6 +18,11 @@ import (
 
 	"github.com/metricguard/api/internal/model"
 )
+
+func policyHashFor(body string) string {
+	sum := sha256.Sum256([]byte(body))
+	return hex.EncodeToString(sum[:])
+}
 
 // TestPolicyUploadRequest_PolicyBodyRoundTrip is a pure JSON-decode test:
 // proves that the new policy_body field round-trips through
@@ -119,8 +126,8 @@ func TestPolicyBodies_UploadAndGet_HappyPath(t *testing.T) {
 	h, _, org, reportID, cleanup := policyBodiesTestSetup(t)
 	defer cleanup()
 
-	policyHash := "hashhappypath00000000000000000000000000000000000000000000000000"
 	policyBody := "fail_on:\n  critical: 0\n  high: 10\n"
+	policyHash := policyHashFor(policyBody)
 
 	rec := uploadPolicy(t, h, org, model.PolicyUploadRequest{
 		ReportID:   reportID,
@@ -202,8 +209,8 @@ func TestPolicyBodies_ReUpload_BumpsLastSeen(t *testing.T) {
 	h, ctx, org, reportID, cleanup := policyBodiesTestSetup(t)
 	defer cleanup()
 
-	policyHash := "hashreupload0000000000000000000000000000000000000000000000000000"
 	policyBody := "fail_on:\n  critical: 0\n"
+	policyHash := policyHashFor(policyBody)
 
 	rec := uploadPolicy(t, h, org, model.PolicyUploadRequest{
 		ReportID:   reportID,
@@ -288,8 +295,8 @@ func TestPolicyResults_WithMatchingBody_BodyPopulated(t *testing.T) {
 	h, _, org, reportID, cleanup := policyBodiesTestSetup(t)
 	defer cleanup()
 
-	policyHash := "hashresult_body_present_0000000000000000000000000000000000000000"
 	policyBody := "fail_on:\n  critical: 0\n"
+	policyHash := policyHashFor(policyBody)
 
 	rec := uploadPolicy(t, h, org, model.PolicyUploadRequest{
 		ReportID: reportID, PolicyHash: policyHash, Passed: true,
@@ -379,8 +386,8 @@ func TestPolicyResults_CrossOrgBody_NotLeaked(t *testing.T) {
 	defer cleanupB()
 	_ = ctxA
 
-	sharedHash := "hashresult_crossorg0000000000000000000000000000000000000000000000"
 	orgABody := "fail_on:\n  critical: 0\n  high: 10\n"
+	sharedHash := policyHashFor(orgABody)
 
 	if rec := uploadPolicy(t, hA, orgA, model.PolicyUploadRequest{
 		ReportID: reportA, PolicyHash: sharedHash, Passed: true,

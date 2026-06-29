@@ -25,10 +25,20 @@ export interface ActiveFilters {
   status: string[];
   has_ssa: boolean;
   archetype: string[];
+  finding_ids: string[];
 }
 
 export function emptyFilters(): ActiveFilters {
-  return { severity: [], repository: [], owner: [], fix_effort: [], status: [], has_ssa: false, archetype: [] };
+  return {
+    severity: [],
+    repository: [],
+    owner: [],
+    fix_effort: [],
+    status: [],
+    has_ssa: false,
+    archetype: [],
+    finding_ids: [],
+  };
 }
 
 export function parseFilters(sp: URLSearchParams): ActiveFilters {
@@ -39,6 +49,9 @@ export function parseFilters(sp: URLSearchParams): ActiveFilters {
   af.fix_effort = sp.getAll('fix_effort');
   af.status     = sp.getAll('status');
   af.archetype  = sp.getAll('archetype');
+  af.finding_ids = sp.getAll('finding_ids').flatMap((value) =>
+    value.split(',').map((id) => id.trim()).filter(Boolean),
+  );
   af.has_ssa    = sp.get('has_ssa') === '1';
   // Spec §4.2(c): legacy single-value severity + suppressed keys must stay readable.
   if (af.severity.length === 0) {
@@ -56,6 +69,7 @@ export function serializeFilters(af: ActiveFilters): string {
   for (const v of af.fix_effort) sp.append('fix_effort', v);
   for (const v of af.status)     sp.append('status', v);
   for (const v of af.archetype)  sp.append('archetype', v);
+  if (af.finding_ids.length > 0) sp.set('finding_ids', af.finding_ids.join(','));
   if (af.has_ssa) sp.set('has_ssa', '1');
   return sp.toString();
 }
@@ -74,6 +88,7 @@ export function applyFilters(data: FindingSummary[], af: ActiveFilters): Finding
     if (!inSet(af.fix_effort, f.fix_effort)) return false;
     if (!inSet(af.status, f.status)) return false;
     if (!inSet(af.archetype, f.cardinality_archetype)) return false;
+    if (!inSet(af.finding_ids, f.id)) return false;
     if (af.has_ssa) {
       if (f.classification !== 'TRUE_DANGER') return false;
       if (!f.ssa_sink) return false;

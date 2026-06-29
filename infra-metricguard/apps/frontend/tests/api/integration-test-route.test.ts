@@ -14,6 +14,7 @@ vi.mock('@/lib/auth-helper', () => ({ safeAuth }));
 vi.mock('@/lib/api-server', () => ({ getOrgLicenseKey }));
 const fetchMock = vi.fn();
 vi.stubGlobal('fetch', fetchMock);
+vi.stubEnv('MG_INTERNAL_PROVISION_TOKEN', 'internal-test-token');
 
 import { POST } from '@/app/api/proxy/integrations/[provider]/test/route';
 
@@ -58,6 +59,7 @@ describe('POST /api/proxy/integrations/[provider]/test', () => {
     expect(sentBody.test_mode).toBe(true);
     expect(sentBody.subject_prefix).toBe('[TEST]');
     expect(call[1].headers['X-License-Key']).toBe('mg_ent_xxx');
+    expect(call[1].headers['X-Internal-Provision-Token']).toBe('internal-test-token');
   });
 
   it('rejects unknown provider with 400', async () => {

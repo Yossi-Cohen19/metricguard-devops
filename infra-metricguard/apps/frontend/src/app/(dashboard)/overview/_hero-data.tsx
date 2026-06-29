@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
+import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -108,21 +109,19 @@ export interface HeroDataProps {
 export async function HeroData({ now }: HeroDataProps = {}) {
   // Awaited inside <Suspense> in overview/page.tsx; any throw escaping this
   // function lands in (dashboard)/error.tsx and replaces the entire
-  // overview route with "Page failed to load". Degrade to <Hero
-  // variant="no-scans" /> on any backend failure (API 5xx, auth glitch,
-  // license-key fetch transient).
+  // overview route with "Page failed to load". Backend failures render a
+  // ServiceUnavailable hero instead of a false no-scans state.
   try {
     const licenseKey = await getOrgLicenseKey();
     if (!licenseKey) return <Hero variant="no-scans" />;
 
     // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) + Task 6.4 (GAP 15) — fetch in
     // parallel so the no-scans + all-clean branches both have real
-    // resolved_savings + last-scan timestamps to render. Failures degrade to
-    // the no-scans hero instead of throwing.
+    // resolved_savings + last-scan timestamps to render.
     const [findingsRaw, overview, timeline] = await Promise.all([
-      fetchFindingsList(licenseKey, { status: "open" }) as Promise<HeroSourceFinding[]>,
-      fetchOverview(licenseKey).catch(() => null),
-      fetchTimeline(licenseKey, 30).catch(() => [] as TimelinePoint[]),
+      fetchFindingsList(licenseKey, { status: "open", sort: "cost", limit: 10 }) as Promise<HeroSourceFinding[]>,
+      fetchOverview(licenseKey),
+      fetchTimeline(licenseKey, 30),
     ]);
     const findings = findingsRaw ?? [];
 
@@ -159,11 +158,18 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     return (
       <HeroRotate intervalMs={10_000}>
         {top10.map((f) => (
-          <Hero key={f.id} variant="happy" finding={f} totalFindings={findings.length} demoMode={demoMode} />
+          <Hero
+            key={f.id}
+            variant="happy"
+            finding={f}
+            totalFindings={findings.length}
+            demoMode={demoMode}
+            initialAtRiskDollars={overview.total_estimated_cost}
+          />
         ))}
       </HeroRotate>
     );
   } catch {
-    return <Hero variant="no-scans" />;
+    return <ServiceUnavailable surface="Overview hero" />;
   }
 }

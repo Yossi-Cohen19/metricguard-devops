@@ -20,6 +20,66 @@ func mgResult(level string, mg metricGuardProps) sarifResult {
 	}
 }
 
+func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
+	raw := []byte(`{
+	  "engine_name": "metricguard",
+	  "engine_version": "9.9.9",
+	  "engine_commit": "abc123",
+	  "findings": [{
+	    "rule_id": "MG-GO-SSA-PARAM",
+	    "severity": "high",
+	    "message": "dynamic label",
+	    "file_path": "pkg/http/handler.go",
+	    "line_number": 42,
+	    "confidence_score": 92,
+	    "economic_impact": {
+	      "estimated_monthly_cost_usd": 123.45,
+	      "estimated_series_increase": 456
+	    },
+	    "classification": "NOISE",
+	    "false_positive_reason": "Go DFA: bounded enum",
+	    "fingerprint": "fp-native",
+	    "owner": "@platform",
+	    "label_or_tag_name": "route",
+	    "observed_cardinality": 17,
+	    "observed_window": "7d",
+	    "observed_provider": "datadog",
+	    "lcfl_status": "OBSERVED_BOUNDED"
+	  }]
+	}`)
+
+	report, err := decodeReport(raw)
+	if err != nil {
+		t.Fatalf("decodeReport: %v", err)
+	}
+	if len(report.Runs) != 1 || len(report.Runs[0].Results) != 1 {
+		t.Fatalf("unexpected converted report shape: %+v", report)
+	}
+
+	p := newTestParser()
+	f, err := p.resultToFinding(
+		report.Runs[0].Results[0],
+		"rep", "org", "repo", report.Runs[0].Tool.Driver.Name, report.Runs[0].Tool.Driver.Version,
+		"", "", nil,
+	)
+	if err != nil {
+		t.Fatalf("resultToFinding: %v", err)
+	}
+	if f.Severity != "high" || f.Status != "suppressed" || f.SuppressionReason != "Go DFA: bounded enum" {
+		t.Fatalf("native severity/status/reason mismatch: %+v", f)
+	}
+	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality != 456 {
+		t.Fatalf("native economic impact mismatch: cost=%v card=%v", f.EstimatedMonthlyCost, f.MetricCardinality)
+	}
+	if f.FilePath != "pkg/http/handler.go" || f.StartLine != 42 {
+		t.Fatalf("native location mismatch: file=%q line=%d", f.FilePath, f.StartLine)
+	}
+	if f.ObservedCardinality == nil || *f.ObservedCardinality != 17 ||
+		f.ObservedWindow != "7d" || f.ObservedProvider != "datadog" || f.LCFLStatus != "OBSERVED_BOUNDED" {
+		t.Fatalf("native LCFL sidecars mismatch: %+v", f)
+	}
+}
+
 // D2.2: canonical CLI severity must win over the lossy SARIF-level collapse.
 func TestSeverityPrefersMetricGuardOverLevel(t *testing.T) {
 	p := newTestParser()

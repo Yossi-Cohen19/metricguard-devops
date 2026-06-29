@@ -26,7 +26,7 @@ const RESULTS_WITH_DRIFT: PolicyResult[] = [
     org_id: 'org-demo',
     policy_hash: 'a3f1b9c2e5f60718293a4b5c6d7e8f90',
     passed: false,
-    evaluated_at: '2026-05-28T10:14:22.000Z',
+    evaluated_at: '2026-06-28T10:14:22.000Z',
     repository: 'acme/payments-api',
     policy_body: SAMPLE_BODY_B,
     policy_body_format: 'yaml',
@@ -47,7 +47,7 @@ const RESULTS_WITH_DRIFT: PolicyResult[] = [
     org_id: 'org-demo',
     policy_hash: '7c0d44ab17e3990b4c6d7e8f9011223a',
     passed: true,
-    evaluated_at: '2026-05-26T10:14:22.000Z',
+    evaluated_at: '2026-06-26T10:14:22.000Z',
     repository: 'acme/payments-api',
     policy_body: SAMPLE_BODY_A,
     policy_body_format: 'yaml',
@@ -61,6 +61,8 @@ vi.mock('@/lib/auth-helper', () => ({
 }));
 vi.mock('@/lib/api', () => ({
   fetchPolicyResults: vi.fn(),
+}));
+vi.mock('@/lib/api-server', () => ({
   getOrgLicenseKey: vi.fn(),
 }));
 vi.mock('@/lib/demo-mode/get-demo-mode', () => ({
@@ -74,7 +76,8 @@ vi.mock('@/lib/demo-mode/actions', () => ({
 
 import PoliciesPage from '@/app/(dashboard)/policies/page';
 import { PoliciesHeader } from '@/app/(dashboard)/policies/_render';
-import { fetchPolicyResults, getOrgLicenseKey } from '@/lib/api';
+import { fetchPolicyResults } from '@/lib/api';
+import { getOrgLicenseKey } from '@/lib/api-server';
 
 async function renderPage() {
   const ui = await PoliciesPage();
@@ -93,7 +96,7 @@ describe('PoliciesPage (Inc 4 Task 4.8 wiring)', () => {
     await renderPage();
 
     // Starter-policy block from PolicyEmptyState.
-    expect(screen.getByText(/define your first policy/i)).toBeInTheDocument();
+    expect(screen.getByText(/arm the policy gate/i)).toBeInTheDocument();
     expect(screen.getByTestId('policy-starter-yaml')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /copy starter policy/i })).toBeInTheDocument();
   });

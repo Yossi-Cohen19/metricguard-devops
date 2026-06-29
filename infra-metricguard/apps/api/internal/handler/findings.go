@@ -14,6 +14,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/model"
 )
@@ -42,6 +43,43 @@ const (
 	maxFindingsLimit     = 1000
 )
 
+func int64Ptr(v pgtype.Int8) *int64 {
+	if !v.Valid {
+		return nil
+	}
+	n := v.Int64
+	return &n
+}
+
+func normalizeFindingIDs(raw string) (string, bool) {
+	parts := strings.Split(raw, ",")
+	ids := make([]string, 0, len(parts))
+	for _, part := range parts {
+		id := strings.TrimSpace(part)
+		if id == "" {
+			continue
+		}
+		if len(ids) >= 200 || !isUUIDLike(id) {
+			return "", false
+		}
+		ids = append(ids, id)
+	}
+	return strings.Join(ids, ","), true
+}
+
+func isUUIDLike(s string) bool {
+	if len(s) < 32 || len(s) > 36 {
+		return false
+	}
+	for _, r := range s {
+		if (r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F') || r == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // List returns findings for the authenticated org.
 // GET /api/v1/findings?severity=critical&status=open&limit=200&offset=0
 //
@@ -63,6 +101,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	repo := r.URL.Query().Get("repository")
 	showSuppressed := r.URL.Query().Get("suppressed") == "true"
 	sortParam := r.URL.Query().Get("sort")
+	findingIDsRaw := r.URL.Query().Get("finding_ids")
 
 	limit := defaultFindingsLimit
 	if v := r.URL.Query().Get("limit"); v != "" {
@@ -109,6 +148,20 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		args = append(args, repo)
 		argIdx++
 	}
+	if findingIDsRaw != "" {
+		findingIDs, ok := normalizeFindingIDs(findingIDsRaw)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid finding_ids"})
+			return
+		}
+		if findingIDs == "" {
+			whereClause += ` AND false`
+		} else {
+			whereClause += fmt.Sprintf(` AND id = ANY(string_to_array($%d, ',')::uuid[])`, argIdx)
+			args = append(args, findingIDs)
+			argIdx++
+		}
+	}
 
 	// Total count first — lets the dashboard render "N of M".
 	var total int
@@ -127,11 +180,15 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		orderBy = ` ORDER BY estimated_monthly_cost DESC NULLS LAST, created_at DESC`
 	}
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
-	                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
-	                 COALESCE(classification, '') AS classification,
-	                 COALESCE(ssa_sink, '')       AS ssa_sink,
-	                 COALESCE(fix_effort, '')     AS fix_effort
-	          FROM findings` + whereClause + orderBy +
+		                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
+		                 COALESCE(classification, '') AS classification,
+		                 COALESCE(ssa_sink, '')       AS ssa_sink,
+		                 COALESCE(fix_effort, '')     AS fix_effort,
+		                 observed_cardinality,
+		                 COALESCE(observed_window, '')   AS observed_window,
+		                 COALESCE(observed_provider, '') AS observed_provider,
+		                 COALESCE(lcfl_status, '')       AS lcfl_status
+		          FROM findings` + whereClause + orderBy +
 		fmt.Sprintf(` LIMIT $%d OFFSET $%d`, argIdx, argIdx+1)
 	args = append(args, limit, offset)
 
@@ -146,13 +203,16 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	var findings []model.FindingSummary
 	for rows.Next() {
 		var f model.FindingSummary
+		var observedCardinality pgtype.Int8
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
 			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
 			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt,
-			&f.Classification, &f.SSASink, &f.FixEffort); err != nil {
+			&f.Classification, &f.SSASink, &f.FixEffort,
+			&observedCardinality, &f.ObservedWindow, &f.ObservedProvider, &f.LCFLStatus); err != nil {
 			h.log.Error("failed to scan finding", "error", err)
 			continue
 		}
+		f.ObservedCardinality = int64Ptr(observedCardinality)
 		findings = append(findings, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -197,6 +257,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 
 	var f model.Finding
 	var rawCodeBefore, rawCodeAfter string
+	var observedCardinality pgtype.Int8
 	err := h.db.QueryRow(ctx,
 		// D2.4: the detail view now selects the enterprise columns it was
 		// silently dropping (fingerprint/owner/label/metric/tier/category/
@@ -207,11 +268,12 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		        start_line, end_line, confidence, is_true_positive, engine_name, engine_version,
 		        engine_commit, dfa_trace, code_before, code_after, remediation_hint,
 		        estimated_monthly_cost, metric_cardinality, status, jira_issue_key,
-		        fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
-		        classification, ssa_sink, matched_gate, api_hint, cardinality_class,
-		        engine_confidence, why_risky, taint_path, evidence,
-		        created_at, resolved_at
-		 FROM findings WHERE id = $1 AND org_id = $2`,
+			        fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
+			        classification, ssa_sink, matched_gate, api_hint, cardinality_class,
+			        engine_confidence, why_risky, taint_path, evidence,
+			        observed_cardinality, COALESCE(observed_window, ''), COALESCE(observed_provider, ''), COALESCE(lcfl_status, ''),
+			        created_at, resolved_at
+			 FROM findings WHERE id = $1 AND org_id = $2`,
 		findingID, orgID,
 	).Scan(
 		&f.ID, &f.ReportID, &f.OrgID, &f.RuleID, &f.Severity, &f.Message,
@@ -222,6 +284,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.Fingerprint, &f.Owner, &f.SuppressionReason, &f.LabelName, &f.MetricName, &f.ScanTier, &f.Category,
 		&f.Classification, &f.SSASink, &f.MatchedGate, &f.APIHint, &f.CardinalityClass,
 		&f.EngineConfidence, &f.WhyRisky, &f.TaintPath, &f.Evidence,
+		&observedCardinality, &f.ObservedWindow, &f.ObservedProvider, &f.LCFLStatus,
 		&f.CreatedAt, &f.ResolvedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -240,6 +303,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 
 	f.CodeBefore = model.SplitLines(rawCodeBefore)
 	f.CodeAfter = model.SplitLines(rawCodeAfter)
+	f.ObservedCardinality = int64Ptr(observedCardinality)
 
 	// D2.4: normalize the empty JSONB defaults ('{}' / '[]') to nil so the
 	// `omitempty` tags drop them from the response. The dashboard distinguishes
@@ -332,7 +396,7 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 
 	err := h.db.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(estimated_monthly_cost), 0),
+			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
 			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'resolved'), 0),
 			COUNT(*) FILTER (WHERE status = 'open'),

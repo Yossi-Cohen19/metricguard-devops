@@ -29,9 +29,14 @@ export async function POST(_request: NextRequest, { params }: { params: Promise<
   }
   const licenseKey = await getLicenseKey();
   if (!licenseKey) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const internalToken = process.env.MG_INTERNAL_PROVISION_TOKEN;
   const res = await fetch(`${API_URL}/api/v1/integrations/${provider}/test`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-License-Key': licenseKey },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-License-Key': licenseKey,
+      ...(internalToken ? { 'X-Internal-Provision-Token': internalToken } : {}),
+    },
     body: JSON.stringify({
       test_mode: true,
       subject_prefix: '[TEST]',

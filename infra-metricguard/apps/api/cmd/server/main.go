@@ -196,7 +196,7 @@ func main() {
 		pool, log, clerkClient, founderAlerts, signer, cryptoEngine,
 		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
 	)
-	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine)
+	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine, cfg.InternalProvisionToken)
 	baselineH := handler.NewBaselineHandler(scopedDB, log)
 	policyH := handler.NewPolicyHandler(scopedDB, log)
 	adminH := handler.NewAdminHandler(pool, log)

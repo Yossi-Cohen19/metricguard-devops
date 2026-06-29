@@ -10,6 +10,7 @@ import { layoutTreemap } from "@/lib/treemap/layout";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
 import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
 import { ScanStatusPill } from "@/components/strips/scan-status-pill.client";
@@ -95,30 +96,31 @@ export default async function OverviewPage() {
     );
   }
 
-  const data = await loadOverviewData(licenseKey);
+  let data;
+  try {
+    data = await loadOverviewData(licenseKey);
+  } catch (err) {
+    // eslint-disable-next-line no-console
+    console.error(
+      "[dashboard:overview] render fallback",
+      JSON.stringify({
+        route: "/overview",
+        loader: "loadOverviewData",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
+    return (
+      <div className="space-y-6">
+        {headerBlock}
+        <ServiceUnavailable surface="Overview" />
+      </div>
+    );
+  }
 
-  // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) — no-scans state now flows through
-  // the full hero+strips shell. <HeroData/> detects total_scans === 0 and
-  // renders <Hero variant="no-scans"/> at the same 400px geometry, so the
-  // layout doesn't shift when the first scan lands. The Risk + KPI strips
-  // render with zeroed values from the empty overview snapshot below when
-  // the API fails or returns no data.
-  const overview: FinOpsOverview = data?.overview ?? {
-    total_estimated_cost: 0,
-    potential_savings: 0,
-    resolved_savings: 0,
-    open_findings_count: 0,
-    resolved_findings_count: 0,
-    suppressed_count: 0,
-    total_scans: 0,
-    team_count: 0,
-    policy_pass_rate: 1,
-    baseline_coverage: 0,
-  };
-
-  const timeline: TimelinePoint[] = data?.timeline ?? [];
-  const repos: RepositoryCost[] = data?.repos ?? [];
-  const findings: FindingSummary[] = data?.findings ?? [];
+  const overview: FinOpsOverview = data.overview;
+  const timeline: TimelinePoint[] = data.timeline;
+  const repos: RepositoryCost[] = data.repos;
+  const findings: FindingSummary[] = data.findings;
 
   const severityCounts = findings.reduce(
     (acc, f) => {

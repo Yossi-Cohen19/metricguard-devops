@@ -26,7 +26,7 @@
 export const dynamic = "force-dynamic";
 
 import { PoliciesHeader, renderPoliciesPage } from "./_render";
-import { PolicyEmptyState } from "@/components/dashboard/policies/policy-empty-state.client";
+import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 
 export default async function PoliciesPage() {
   try {
@@ -35,7 +35,7 @@ export default async function PoliciesPage() {
     return (
       <div className="space-y-6">
         <PoliciesHeader />
-        <PolicyEmptyState />
+        <ServiceUnavailable surface="Policies" />
       </div>
     );
   }

@@ -11,6 +11,11 @@ import { FindingsEmptyGhostRail } from "@/components/findings/findings-empty-gho
 import { FindingsFirstScanPanel } from "@/components/findings/findings-first-scan-panel";
 import { RecentScansTimeline } from "@/components/findings/recent-scans-timeline";
 
+type FindingsSearchParams = {
+  repository?: string | string[];
+  finding_ids?: string | string[];
+};
+
 async function getLicenseKey(): Promise<string | null> {
   try {
     const { getOrgLicenseKey } = await import("@/lib/api-server");
@@ -20,9 +25,29 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
-async function loadFindings(licenseKey: string): Promise<FindingSummary[] | null> {
+function firstParam(value: string | string[] | undefined): string | undefined {
+  return Array.isArray(value) ? value[0] : value;
+}
+
+function parseFindingIds(value: string | string[] | undefined): string[] | undefined {
+  const raw = firstParam(value);
+  if (!raw) return undefined;
+  const ids = raw.split(",").map((id) => id.trim()).filter(Boolean);
+  return ids.length > 0 ? ids : undefined;
+}
+
+async function loadFindings(
+  licenseKey: string,
+  filters: FindingsSearchParams = {},
+): Promise<FindingSummary[] | null> {
   try {
-    return await fetchFindingsList(licenseKey, { suppressed: true });
+    return await fetchFindingsList(licenseKey, {
+      status: "open",
+      repository: firstParam(filters.repository),
+      finding_ids: parseFindingIds(filters.finding_ids),
+      sort: "cost",
+      allPages: true,
+    });
   } catch (err) {
     // Audit batch rank=30 — structured fallback line so the outage is
     // visible in pod stdout. The page now distinguishes a thrown
@@ -41,14 +66,19 @@ async function loadFindings(licenseKey: string): Promise<FindingSummary[] | null
   }
 }
 
-export default async function FindingsPage() {
+export default async function FindingsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<FindingsSearchParams>;
+} = {}) {
   // Top-level try/catch — anything that escapes safeAuth, the data loaders,
   // OR the server-render of <TopOfBacklogRail>/<FindingsTabs> degrades to
   // the no-scans EmptyState instead of tripping (dashboard)/error.tsx.
   try {
     await safeAuth();
+    const params = (await searchParams) ?? {};
     const licenseKey = await getLicenseKey();
-    const findings = licenseKey ? await loadFindings(licenseKey) : null;
+    const findings = licenseKey ? await loadFindings(licenseKey, params) : null;
 
     if (!licenseKey) {
       return (

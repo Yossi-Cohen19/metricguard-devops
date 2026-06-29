@@ -173,7 +173,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--upload",
         status: "preview",
         help:
-          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Credits-tier uploads consume one credit each; Enterprise uploads are unlimited. Independent of --format — works with any output.",
+          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Credits-tier scan --upload uses the scan credit reservation; Enterprise uploads are unlimited. Independent of --format — works with any output.",
       },
       {
         flag: "--license-key",

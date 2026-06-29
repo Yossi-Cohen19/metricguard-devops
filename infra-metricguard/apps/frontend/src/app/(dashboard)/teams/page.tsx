@@ -16,6 +16,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, fetchByOwnerAt, fetchByOwnerResolved, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { EmptyState } from "@/components/dashboard/empty-state";
+import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
 import { TeamOnboardingProgress } from "@/components/dashboard/teams/team-onboarding-progress";
 import { PageHeader } from "@/components/dashboard/page-header";
@@ -27,12 +28,8 @@ import { WallOfFame } from "@/components/dashboard/teams/wall-of-fame";
 import { parsePeriod, periodPreviousBoundary, type Period } from "@/lib/teams/period";
 import type { ResolvedTeam } from "@/lib/teams/resolved";
 
-async function loadTeams(licenseKey: string): Promise<TeamSummary[] | null> {
-  try {
-    return await fetchByOwner(licenseKey);
-  } catch {
-    return null;
-  }
+async function loadTeams(licenseKey: string): Promise<TeamSummary[]> {
+  return fetchByOwner(licenseKey);
 }
 
 // Plan 4 Phase 2 Task 8.9 — real resolved-teams source. The Go handler
@@ -101,7 +98,6 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     period = parsePeriod(params.period ?? null);
 
     const licenseKey = await getOrgLicenseKey();
-    const teams = licenseKey ? await loadTeams(licenseKey) : null;
 
     if (!licenseKey) {
       return (
@@ -111,7 +107,9 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
         </div>
       );
     }
-    if (!teams || teams.length === 0) {
+
+    const teams = await loadTeams(licenseKey);
+    if (teams.length === 0) {
       return (
         <div className="space-y-6">
           <TeamsHeader period={period} />
@@ -188,7 +186,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     return (
       <div className="space-y-6">
         <TeamsHeader period={period} />
-        <EmptyState variant="no-scans" previewHref="/preview/teams" />
+        <ServiceUnavailable surface="Teams" />
       </div>
     );
   }

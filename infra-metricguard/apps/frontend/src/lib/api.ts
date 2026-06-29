@@ -261,6 +261,7 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   status?: string;
   owner?: string;
   repository?: string;
+  finding_ids?: string[];
   suppressed?: boolean;
   // Plan 2 Inc 3 Task 3.3 — Teams detail drawer asks for top-cost findings.
   // `sort` is whitelisted server-side ("cost" is the only accepted value
@@ -268,16 +269,24 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   // existing caller compiles unchanged.
   sort?: "cost";
   limit?: number;
+  offset?: number;
+  allPages?: boolean;
 }): Promise<FindingSummary[]> {
-  const query = new URLSearchParams();
-  if (params?.severity) query.set("severity", params.severity);
-  if (params?.status) query.set("status", params.status);
-  if (params?.owner) query.set("owner", params.owner);
-  if (params?.repository) query.set("repository", params.repository);
-  if (params?.suppressed) query.set("suppressed", "true");
-  if (params?.sort) query.set("sort", params.sort);
-  if (params?.limit) query.set("limit", String(params.limit));
-  const qs = query.toString();
+  const buildQuery = (offset?: number) => {
+    const query = new URLSearchParams();
+    if (params?.severity) query.set("severity", params.severity);
+    if (params?.status) query.set("status", params.status);
+    if (params?.owner) query.set("owner", params.owner);
+    if (params?.repository) query.set("repository", params.repository);
+    if (params?.finding_ids?.length) query.set("finding_ids", params.finding_ids.join(","));
+    if (params?.suppressed) query.set("suppressed", "true");
+    if (params?.sort) query.set("sort", params.sort);
+    const limit = params?.allPages ? (params.limit ?? 1000) : params?.limit;
+    if (limit) query.set("limit", String(limit));
+    const requestedOffset = offset ?? params?.offset;
+    if (requestedOffset) query.set("offset", String(requestedOffset));
+    return query.toString();
+  };
   // The List handler returns a paginated wrapper
   // `{ findings: [...], total, limit, offset }` (see api/internal/handler/
   // findings.go:163). Every consumer here expects a bare array, so unwrap
@@ -286,12 +295,39 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   // iteration (`[...findings].sort(...)`, `findings.filter(...)`) cannot
   // throw `TypeError: a is not iterable` and trip the dashboard error
   // boundary. Root cause of the 2026-06-01 /findings outage.
-  const res = await apiCall<{ findings?: FindingSummary[] } | FindingSummary[]>(
-    `/api/v1/findings${qs ? `?${qs}` : ""}`,
-    { licenseKey },
-  );
-  if (Array.isArray(res)) return res;
-  return Array.isArray(res?.findings) ? res.findings : [];
+  type FindingsEnvelope = {
+    findings?: FindingSummary[];
+    total?: number;
+    limit?: number;
+    offset?: number;
+  };
+  const fetchPage = async (offset?: number): Promise<FindingsEnvelope | FindingSummary[]> => {
+    const qs = buildQuery(offset);
+    return apiCall<FindingsEnvelope | FindingSummary[]>(
+      `/api/v1/findings${qs ? `?${qs}` : ""}`,
+      { licenseKey },
+    );
+  };
+
+  if (!params?.allPages) {
+    const res = await fetchPage();
+    if (Array.isArray(res)) return res;
+    return Array.isArray(res?.findings) ? res.findings : [];
+  }
+
+  const out: FindingSummary[] = [];
+  let offset = params.offset ?? 0;
+  for (let guard = 0; guard < 100; guard += 1) {
+    const res = await fetchPage(offset);
+    if (Array.isArray(res)) return offset === 0 ? res : out;
+    const page = Array.isArray(res?.findings) ? res.findings : [];
+    out.push(...page);
+    const total = typeof res?.total === "number" ? res.total : out.length;
+    const limit = typeof res?.limit === "number" && res.limit > 0 ? res.limit : page.length;
+    if (page.length === 0 || out.length >= total || limit === 0) break;
+    offset = (typeof res?.offset === "number" ? res.offset : offset) + limit;
+  }
+  return out;
 }
 
 export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {
@@ -641,6 +677,7 @@ export interface AdminOrgRow {
   tier: string;
   credits: number;
   payment_status: string;
+  active: boolean;
   created_at: string;
 }
 

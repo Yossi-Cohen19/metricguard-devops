@@ -63,6 +63,8 @@ var scanErrorMaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(?:MG_TEMPO_TOKEN|MG_TEMPO_BASIC_AUTH|MG_TEMPO_TENANT_ID)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
 	regexp.MustCompile(`(?i)MG_SIGNOZ_API_KEY['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
 	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
+	regexp.MustCompile(`(?i)MG_GCP_SA_JSON['"]?\s*[:=]\s*['"]?.{8,}`),
+	regexp.MustCompile(`(?i)(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
 }
 
 func maskScanErrorMessage(s string) string {
@@ -206,13 +208,16 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Repository == "" || req.Report == nil {
+	if req.Report == nil {
 		uploadOutcome = "missing_fields"
-		h.recordScanError(orgID, req.Repository, "missing_fields", "repository or report missing")
+		h.recordScanError(orgID, req.Repository, "missing_fields", "report missing")
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
-			Message: "repository and report fields are required",
+			Message: "report field is required",
 		})
 		return
+	}
+	if req.Repository == "" {
+		req.Repository = "redacted"
 	}
 
 	rawReport, err := json.Marshal(req.Report)

@@ -10,16 +10,12 @@ export interface OverviewData {
   findings: FindingSummary[];
 }
 
-export async function loadOverviewData(licenseKey: string): Promise<OverviewData | null> {
-  try {
-    const [overview, timeline, repos, findings] = await Promise.all([
-      fetchOverview(licenseKey),
-      fetchTimeline(licenseKey, 30),
-      fetchByRepository(licenseKey),
-      fetchFindingsList(licenseKey, { status: "open" }),
-    ]);
-    return { overview, timeline, repos, findings };
-  } catch {
-    return null;
-  }
+export async function loadOverviewData(licenseKey: string): Promise<OverviewData> {
+  const [overview, timeline, repos, findings] = await Promise.all([
+    fetchOverview(licenseKey),
+    fetchTimeline(licenseKey, 30),
+    fetchByRepository(licenseKey),
+    fetchFindingsList(licenseKey, { status: "open", sort: "cost", allPages: true }),
+  ]);
+  return { overview, timeline, repos, findings };
 }

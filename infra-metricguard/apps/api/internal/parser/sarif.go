@@ -53,6 +53,67 @@ type sarifReport struct {
 	Runs []sarifRun `json:"runs"`
 }
 
+type nativeReport struct {
+	Findings      []nativeFinding `json:"findings"`
+	EngineName    string          `json:"engine_name,omitempty"`
+	EngineVersion string          `json:"engine_version,omitempty"`
+	EngineCommit  string          `json:"engine_commit,omitempty"`
+}
+
+type nativeFinding struct {
+	RuleID               string          `json:"rule_id"`
+	Severity             string          `json:"severity"`
+	Message              string          `json:"message"`
+	FilePath             string          `json:"file_path"`
+	LineNumber           int             `json:"line_number"`
+	EndLine              int             `json:"end_line"`
+	Confidence           float64         `json:"confidence"`
+	ConfidenceScore      float64         `json:"confidence_score"`
+	Engine               string          `json:"engine,omitempty"`
+	EngineVersion        string          `json:"engine_version,omitempty"`
+	EngineCommit         string          `json:"engine_commit,omitempty"`
+	EconomicImpact       *nativeEconomic `json:"economic_impact,omitempty"`
+	DFATrace             json.RawMessage `json:"dfa_trace,omitempty"`
+	Remediation          *remediation    `json:"remediation,omitempty"`
+	RemediationHint      string          `json:"remediation_hint,omitempty"`
+	Fingerprint          string          `json:"fingerprint,omitempty"`
+	Owner                string          `json:"owner,omitempty"`
+	MetricName           string          `json:"metric_name,omitempty"`
+	LabelName            string          `json:"label_name,omitempty"`
+	LabelOrTagName       string          `json:"label_or_tag_name,omitempty"`
+	ScanTier             string          `json:"scan_tier,omitempty"`
+	Category             string          `json:"category,omitempty"`
+	IsSuppressed         bool            `json:"is_suppressed,omitempty"`
+	BaselineSuppressed   bool            `json:"baseline_suppressed,omitempty"`
+	InlineSuppressed     bool            `json:"inline_suppressed,omitempty"`
+	SuppressionReason    string          `json:"suppression_reason,omitempty"`
+	FalsePositiveReason  string          `json:"false_positive_reason,omitempty"`
+	DFAFPReason          string          `json:"dfa_fp_reason,omitempty"`
+	Classification       string          `json:"classification,omitempty"`
+	SignalClassification string          `json:"signal_classification,omitempty"`
+	Status               string          `json:"status,omitempty"`
+	SSASink              string          `json:"ssa_sink,omitempty"`
+	TaintPath            json.RawMessage `json:"taint_path,omitempty"`
+	MatchedGate          string          `json:"matched_gate,omitempty"`
+	APIHint              string          `json:"api_hint,omitempty"`
+	CardinalityClass     string          `json:"cardinality_class,omitempty"`
+	EngineConfidence     string          `json:"engine_confidence,omitempty"`
+	WhyRisky             string          `json:"why_risky,omitempty"`
+	Evidence             json.RawMessage `json:"evidence,omitempty"`
+	FixEffort            string          `json:"fix_effort,omitempty"`
+	ObservedCardinality  *int64          `json:"observed_cardinality,omitempty"`
+	ObservedWindow       string          `json:"observed_window,omitempty"`
+	ObservedProvider     string          `json:"observed_provider,omitempty"`
+	LCFLStatus           string          `json:"lcfl_status,omitempty"`
+}
+
+type nativeEconomic struct {
+	EstimatedMonthlyCostUSD float64 `json:"estimated_monthly_cost_usd"`
+	EstimatedMonthlyCost    float64 `json:"estimated_monthly_cost"`
+	MetricCardinality       int     `json:"metric_cardinality"`
+	EstimatedSeriesIncrease int     `json:"estimated_series_increase"`
+}
+
 type sarifRun struct {
 	Tool       sarifTool       `json:"tool"`
 	Results    []sarifResult   `json:"results"`
@@ -152,7 +213,7 @@ type metricGuardProps struct {
 	// rank=49: scanner-emitted ROI bucket (low|medium|high). Drives the
 	// dashboard Quick Wins ranking; absent / unknown values fall through to
 	// 'medium'.
-	FixEffort        string          `json:"fix_effort,omitempty"`
+	FixEffort string `json:"fix_effort,omitempty"`
 	// Wave-2 LCFL — live observed cardinality bag stamped by the
 	// scanner's Step 5i pass. See engines/lcfl/pass_runner.py and the
 	// SARIF exporter for the emission contract. Pre-Wave-2 SARIFs omit
@@ -266,12 +327,178 @@ type policyResultProps struct {
 	Violations []json.RawMessage `json:"violations"`
 }
 
+func decodeReport(rawReport []byte) (*sarifReport, error) {
+	var probe struct {
+		Runs     *json.RawMessage `json:"runs"`
+		Findings *json.RawMessage `json:"findings"`
+	}
+	if err := json.Unmarshal(rawReport, &probe); err != nil {
+		return nil, fmt.Errorf("parsing report JSON: %w", err)
+	}
+	if probe.Runs != nil {
+		var report sarifReport
+		if err := json.Unmarshal(rawReport, &report); err != nil {
+			return nil, fmt.Errorf("parsing SARIF JSON: %w", err)
+		}
+		return &report, nil
+	}
+	if probe.Findings != nil {
+		var report nativeReport
+		if err := json.Unmarshal(rawReport, &report); err != nil {
+			return nil, fmt.Errorf("parsing native MetricGuard JSON: %w", err)
+		}
+		return nativeToSARIF(report), nil
+	}
+	return nil, fmt.Errorf("unrecognized report format: expected SARIF runs or native MetricGuard findings")
+}
+
+func nativeToSARIF(report nativeReport) *sarifReport {
+	engineName := report.EngineName
+	if strings.TrimSpace(engineName) == "" {
+		engineName = "MetricGuard"
+	}
+	run := sarifRun{
+		Tool: sarifTool{Driver: sarifDriver{
+			Name:    engineName,
+			Version: report.EngineVersion,
+		}},
+		Results: make([]sarifResult, 0, len(report.Findings)),
+	}
+	if report.EngineCommit != "" || report.EngineVersion != "" {
+		raw, _ := json.Marshal(sarifRunProperties{MetricGuard: &runMetricGuardProps{
+			EngineCommit:  report.EngineCommit,
+			EngineVersion: report.EngineVersion,
+		}})
+		run.Properties = raw
+	}
+	for _, f := range report.Findings {
+		run.Results = append(run.Results, nativeFindingToSARIFResult(f))
+	}
+	return &sarifReport{Runs: []sarifRun{run}}
+}
+
+func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
+	line := f.LineNumber
+	if line == 0 {
+		line = 1
+	}
+	endLine := f.EndLine
+	if endLine == 0 {
+		endLine = line
+	}
+	confidence := f.Confidence
+	if confidence == 0 && f.ConfidenceScore > 0 {
+		confidence = f.ConfidenceScore
+		if confidence > 1 {
+			confidence = confidence / 100
+		}
+	}
+	classification := f.Classification
+	if classification == "" {
+		classification = f.SignalClassification
+	}
+	status := f.Status
+	if status == "" {
+		switch strings.ToLower(classification) {
+		case "noise":
+			status = "suppressed"
+		default:
+			status = "open"
+		}
+	}
+	isSuppressed := f.IsSuppressed || f.BaselineSuppressed || f.InlineSuppressed || status == "suppressed"
+	suppressionReason := f.SuppressionReason
+	if suppressionReason == "" {
+		suppressionReason = f.FalsePositiveReason
+	}
+	if suppressionReason == "" {
+		suppressionReason = f.DFAFPReason
+	}
+	mg := &metricGuardProps{
+		Confidence:        confidence,
+		Engine:            f.Engine,
+		EngineVersion:     f.EngineVersion,
+		EngineCommit:      f.EngineCommit,
+		DFATrace:          f.DFATrace,
+		Remediation:       f.Remediation,
+		RemediationHint:   f.RemediationHint,
+		Fingerprint:       f.Fingerprint,
+		Owner:             f.Owner,
+		MetricName:        f.MetricName,
+		LabelName:         f.LabelName,
+		LabelOrTagName:    f.LabelOrTagName,
+		ScanTier:          f.ScanTier,
+		Category:          f.Category,
+		IsSuppressed:      isSuppressed,
+		SuppressionReason: suppressionReason,
+		Severity:          strings.ToLower(f.Severity),
+		Classification:    classification,
+		Status:            status,
+		SSASink:           f.SSASink,
+		TaintPath:         f.TaintPath,
+		MatchedGate:       f.MatchedGate,
+		APIHint:           f.APIHint,
+		CardinalityClass:  f.CardinalityClass,
+		EngineConfidence:  f.EngineConfidence,
+		WhyRisky:          f.WhyRisky,
+		Evidence:          f.Evidence,
+		FixEffort:         f.FixEffort,
+	}
+	if f.EconomicImpact != nil {
+		cost := f.EconomicImpact.EstimatedMonthlyCost
+		if cost == 0 {
+			cost = f.EconomicImpact.EstimatedMonthlyCostUSD
+		}
+		cardinality := f.EconomicImpact.MetricCardinality
+		if cardinality == 0 {
+			cardinality = f.EconomicImpact.EstimatedSeriesIncrease
+		}
+		mg.EconomicImpact = &economicImpact{
+			EstimatedMonthlyCost: cost,
+			MetricCardinality:    cardinality,
+		}
+	}
+	if f.LCFLStatus != "" || f.ObservedCardinality != nil || f.ObservedWindow != "" || f.ObservedProvider != "" {
+		mg.LCFL = &lcflProps{
+			Status:      f.LCFLStatus,
+			Cardinality: f.ObservedCardinality,
+			Window:      f.ObservedWindow,
+			Provider:    f.ObservedProvider,
+		}
+	}
+	return sarifResult{
+		RuleID:  f.RuleID,
+		Level:   severityToLevel(f.Severity),
+		Message: sarifMessage{Text: f.Message},
+		Locations: []sarifLocation{{
+			PhysicalLocation: sarifPhysicalLocation{
+				ArtifactLocation: sarifArtifact{URI: f.FilePath},
+				Region:           sarifRegion{StartLine: line, EndLine: endLine},
+			},
+		}},
+		Properties: sarifProperties{MetricGuard: mg},
+	}
+}
+
+func severityToLevel(severity string) string {
+	switch strings.ToLower(strings.TrimSpace(severity)) {
+	case "critical", "high":
+		return "error"
+	case "medium":
+		return "note"
+	case "low", "info":
+		return "none"
+	default:
+		return "warning"
+	}
+}
+
 // Parse extracts findings from raw SARIF JSON and inserts them into the DB.
 // Everything runs in a single transaction — if any step fails, the whole upload is rolled back.
 func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository string, rawReport []byte) (*ParseResult, error) {
-	var report sarifReport
-	if err := json.Unmarshal(rawReport, &report); err != nil {
-		return nil, fmt.Errorf("parsing SARIF JSON: %w", err)
+	report, err := decodeReport(rawReport)
+	if err != nil {
+		return nil, err
 	}
 
 	tx, err := p.db.Begin(ctx)
@@ -517,30 +744,30 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 
 // findingRow holds all DB columns for a findings INSERT.
 type findingRow struct {
-	ID                   string
-	ReportID             string
-	OrgID                string
-	RuleID               string
-	Severity             string
-	Message              string
-	Repository           string
-	FilePath             string
-	StartLine            int
-	EndLine              int
-	Confidence           float64
-	EngineName           string
-	EngineVersion        string
-	EngineCommit         string
-	DFATrace             json.RawMessage
-	CodeBefore           string
-	CodeAfter            string
+	ID            string
+	ReportID      string
+	OrgID         string
+	RuleID        string
+	Severity      string
+	Message       string
+	Repository    string
+	FilePath      string
+	StartLine     int
+	EndLine       int
+	Confidence    float64
+	EngineName    string
+	EngineVersion string
+	EngineCommit  string
+	DFATrace      json.RawMessage
+	CodeBefore    string
+	CodeAfter     string
 	// R934-FOLLOWUP Phase 7 §E A4 (REP-002): engine safety-gate
 	// verdict on CodeAfter. Mirrors RemediationSuggestion.code_after_safe.
 	// Persisted to the findings table by a follow-up migration; the
 	// current INSERT below does not yet write this column (the field
 	// is plumbed end-to-end so the migration can land without
 	// re-touching the parser).
-	CodeAfterSafe        bool
+	CodeAfterSafe bool
 	// R934-FOLLOWUP Phase 7 §D A3 (REP-001): sidecar status from
 	// Step 5a.9 unsafe-remediation clear. Mirrors
 	// RemediationSuggestion.report_status. Persisted by a follow-up
@@ -577,8 +804,8 @@ type findingRow struct {
 	// rank=49: scanner-emitted Quick Wins ROI bucket ("low"|"medium"|"high").
 	// Empty means "scanner did not declare one" — the dashboard treats
 	// absent / unknown values as "medium" when ranking.
-	FixEffort           string
-	CreatedAt           time.Time
+	FixEffort string
+	CreatedAt time.Time
 }
 
 func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {

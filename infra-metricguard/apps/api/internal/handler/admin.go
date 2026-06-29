@@ -474,7 +474,7 @@ func (h *AdminHandler) OrgDetail(w http.ResponseWriter, r *http.Request) {
 		       credits, reserved_credits, active, legacy_key, payment_status,
 		       scan_count, expires_at, created_at, jwt_expires_at,
 		       COALESCE(stripe_customer_id, '')
-		FROM licenses WHERE org_id = $1 AND active = true
+		FROM licenses WHERE org_id = $1
 	`, orgID).Scan(
 		&lic.OrgID, &lic.OrgName, &lic.Tier,
 		&lic.Credits, &lic.Reserved, &lic.Active, &lic.LegacyKey, &lic.PaymentStatus,

@@ -194,38 +194,12 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   const pathname = usePathname();
   const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(null);
 
-  // 60-second sessionStorage cache for the tier+balance read. Without
-  // this, every layout remount (e.g. a hard route segment change)
-  // triggers two Clerk-roundtrip fetches even though tier rarely
-  // changes between dashboard navigations.
+  // Fetch fresh tier+balance for the active Clerk org. This used to keep a
+  // 60-second sessionStorage cache under one global key, which meant org
+  // switching could briefly show the previous org's tier or credit balance.
   useEffect(() => {
-    const CACHE_KEY = "mg.sidebar.tierInfo";
-    const TTL_MS = 60_000;
-
-    const cached = (() => {
-      try {
-        const raw = sessionStorage.getItem(CACHE_KEY);
-        if (!raw) return null;
-        const parsed = JSON.parse(raw) as { at: number; value: { tier: string; available?: number } };
-        if (Date.now() - parsed.at > TTL_MS) return null;
-        return parsed.value;
-      } catch {
-        return null;
-      }
-    })();
-
-    if (cached) {
-      setTierInfo(cached);
-      return;
-    }
-
     const controller = new AbortController();
     const persist = (value: { tier: string; available?: number }) => {
-      try {
-        sessionStorage.setItem(CACHE_KEY, JSON.stringify({ at: Date.now(), value }));
-      } catch {
-        // sessionStorage may be unavailable (privacy mode); silently skip.
-      }
       setTierInfo(value);
     };
 

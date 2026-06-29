@@ -37,12 +37,8 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
-async function loadResults(licenseKey: string): Promise<PolicyResult[] | null> {
-  try {
-    return await fetchPolicyResults(licenseKey);
-  } catch {
-    return null;
-  }
+async function loadResults(licenseKey: string): Promise<PolicyResult[]> {
+  return fetchPolicyResults(licenseKey);
 }
 
 /**

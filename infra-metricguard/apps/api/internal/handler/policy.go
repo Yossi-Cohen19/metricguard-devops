@@ -2,10 +2,13 @@ package handler
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -145,6 +148,16 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid violations payload"})
 		return
+	}
+	if req.PolicyBody != "" {
+		sum := sha256.Sum256([]byte(req.PolicyBody))
+		computedPolicyHash := hex.EncodeToString(sum[:])
+		if req.PolicyHash == "" {
+			req.PolicyHash = computedPolicyHash
+		} else if !strings.EqualFold(req.PolicyHash, computedPolicyHash) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "policy_hash does not match policy_body"})
+			return
+		}
 	}
 
 	var id string

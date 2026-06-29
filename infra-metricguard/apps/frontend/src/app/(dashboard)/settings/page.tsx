@@ -132,6 +132,7 @@ async function renderSettingsPage() {
 
   // Fetch org metadata from Clerk (license key + cached tier) server-side
   let licenseKey: string | null = null;
+  let serverLicenseKey: string | null = null;
   let tier: string = "free";
   let stripeCustomerId: string | null = null;
   let demoMode = false;
@@ -152,7 +153,8 @@ async function renderSettingsPage() {
         // The raw license key is an API credential — only read it for users
         // with license:manage. Viewers get tier/customer-id (non-secret) only
         // and never have the key bound server-side (Sprint D1 BLOCK-2).
-        licenseKey = isAdmin ? privateMetadata.metricguard_license_key || null : null;
+        serverLicenseKey = privateMetadata.metricguard_license_key || null;
+        licenseKey = isAdmin ? serverLicenseKey : null;
         tier = publicMetadata.tier || "free";
         stripeCustomerId = publicMetadata.stripe_customer_id || null;
         demoMode = Boolean(publicMetadata.demo_mode);
@@ -169,14 +171,14 @@ async function renderSettingsPage() {
   let purchasedAt: string | null = null;
   let expiresAt: string | null = null;
   let paymentStatus: string | null = null;
-  if (licenseKey) {
+  if (serverLicenseKey) {
     try {
       const apiUrl =
         process.env.NEXT_PUBLIC_API_URL ||
         process.env.METRICGUARD_API_URL ||
         "https://api.metricguard.io";
       const res = await fetch(`${apiUrl}/api/v1/license/info`, {
-        headers: { "X-License-Key": licenseKey },
+        headers: { "X-License-Key": serverLicenseKey },
         cache: "no-store",
       });
       if (res.ok) {
@@ -194,7 +196,7 @@ async function renderSettingsPage() {
   return (
     <div className="space-y-12">
       <SettingsHealthStrip
-        licenseProvisioned={Boolean(licenseKey) || tier === "free"}
+        licenseProvisioned={Boolean(serverLicenseKey) || tier === "free"}
         expiresAt={expiresAt}
         lastWebhookAt={lastWebhookAt}
         demoMode={demoMode}

@@ -137,6 +137,9 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
+                      {!o.active && (
+                        <Badge variant="secondary">Inactive</Badge>
+                      )}
                       {o.payment_status === "past_due" && (
                         <Badge variant="destructive">Past due</Badge>
                       )}

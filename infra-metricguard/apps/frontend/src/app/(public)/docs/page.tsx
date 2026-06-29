@@ -578,14 +578,17 @@ metricguard scan . --baseline metricguard-baseline.json --fail-on high`}</CodeBl
                   <code className="font-mono text-xs">metricguard-policy.yml</code>.
                 </p>
                 <CodeBlock>{`# metricguard-policy.yml
+version: 1
 max_cost_per_pr_usd: 500
 fail_on: high
-max_new_findings: 10
+max_findings_per_pr: 10
 scopes:
   - path: services/billing/**
-    severity: critical
+    fail_on: critical
+    max_cost_usd: 250
   - team: "@platform-observability"
-    max_cost_per_pr_usd: 200`}</CodeBlock>
+    fail_on: high
+    max_cost_usd: 200`}</CodeBlock>
               </div>
             </div>
           </section>

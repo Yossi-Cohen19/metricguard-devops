@@ -8,50 +8,50 @@ import (
 
 // Finding represents an enriched finding parsed from SARIF + v3 engine output.
 type Finding struct {
-	ID                   string     `json:"id"`
-	ReportID             string     `json:"report_id"`
-	OrgID                string     `json:"org_id"`
-	RuleID               string     `json:"rule_id"`
-	Severity             string     `json:"severity"`
-	Message              string     `json:"message"`
-	Repository           string     `json:"repository"`
-	FilePath             string     `json:"file_path"`
-	StartLine            int        `json:"start_line"`
-	EndLine              int        `json:"end_line"`
+	ID         string `json:"id"`
+	ReportID   string `json:"report_id"`
+	OrgID      string `json:"org_id"`
+	RuleID     string `json:"rule_id"`
+	Severity   string `json:"severity"`
+	Message    string `json:"message"`
+	Repository string `json:"repository"`
+	FilePath   string `json:"file_path"`
+	StartLine  int    `json:"start_line"`
+	EndLine    int    `json:"end_line"`
 
 	// v3 Scorecard
-	Confidence           float64    `json:"confidence"`
-	IsTruePositive       *bool      `json:"is_true_positive"`
-	EngineName           string     `json:"engine_name"`
-	EngineVersion        string     `json:"engine_version"`
-	EngineCommit         string     `json:"engine_commit,omitempty"`
-	DFATrace             any        `json:"dfa_trace,omitempty"`
+	Confidence     float64 `json:"confidence"`
+	IsTruePositive *bool   `json:"is_true_positive"`
+	EngineName     string  `json:"engine_name"`
+	EngineVersion  string  `json:"engine_version"`
+	EngineCommit   string  `json:"engine_commit,omitempty"`
+	DFATrace       any     `json:"dfa_trace,omitempty"`
 
 	// Remediation
-	CodeBefore           []string   `json:"code_before"`
-	CodeAfter            []string   `json:"code_after"`
-	RemediationHint      string     `json:"remediation_hint"`
+	CodeBefore      []string `json:"code_before"`
+	CodeAfter       []string `json:"code_after"`
+	RemediationHint string   `json:"remediation_hint"`
 	// rank=49: scanner-emitted ROI hint (low|medium|high). Empty when
 	// the scanner did not declare one; the dashboard treats absent / unknown
 	// values as 'medium' for Quick Wins ranking.
-	FixEffort            string     `json:"fix_effort,omitempty"`
+	FixEffort string `json:"fix_effort,omitempty"`
 
 	// FinOps
-	EstimatedMonthlyCost float64    `json:"estimated_monthly_cost"`
-	MetricCardinality    int        `json:"metric_cardinality"`
+	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
+	MetricCardinality    int     `json:"metric_cardinality"`
 
 	// Status
-	Status               string     `json:"status"`
-	JiraIssueKey         string     `json:"jira_issue_key,omitempty"`
+	Status       string `json:"status"`
+	JiraIssueKey string `json:"jira_issue_key,omitempty"`
 
 	// Enterprise fields
-	Fingerprint          string     `json:"fingerprint,omitempty"`
-	Owner                string     `json:"owner,omitempty"`
-	SuppressionReason    string     `json:"suppression_reason,omitempty"`
-	LabelName            string     `json:"label_name,omitempty"`
-	MetricName           string     `json:"metric_name,omitempty"`
-	ScanTier             string     `json:"scan_tier,omitempty"`
-	Category             string     `json:"category,omitempty"`
+	Fingerprint       string `json:"fingerprint,omitempty"`
+	Owner             string `json:"owner,omitempty"`
+	SuppressionReason string `json:"suppression_reason,omitempty"`
+	LabelName         string `json:"label_name,omitempty"`
+	MetricName        string `json:"metric_name,omitempty"`
+	ScanTier          string `json:"scan_tier,omitempty"`
+	Category          string `json:"category,omitempty"`
 
 	// D2.3/D2.4: final classification + Sprint-12 structured evidence. These
 	// carry the scanner's verdict and proof through to the dashboard detail view
@@ -77,8 +77,8 @@ type Finding struct {
 	ObservedProvider    string `json:"observed_provider,omitempty"`
 	LCFLStatus          string `json:"lcfl_status,omitempty"`
 
-	CreatedAt            time.Time  `json:"created_at"`
-	ResolvedAt           *time.Time `json:"resolved_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
 }
 
 // SplitLines splits a multi-line string by newlines into a string slice.
@@ -107,25 +107,29 @@ type FindingSummary struct {
 	Classification       string    `json:"classification,omitempty"` // R934 SSA evidence denorm
 	SSASink              string    `json:"ssa_sink,omitempty"`       // R934 SSA evidence denorm
 	FixEffort            string    `json:"fix_effort,omitempty"`     // rank=49 Quick Wins ROI bucket
+	ObservedCardinality  *int64    `json:"observed_cardinality,omitempty"`
+	ObservedWindow       string    `json:"observed_window,omitempty"`
+	ObservedProvider     string    `json:"observed_provider,omitempty"`
+	LCFLStatus           string    `json:"lcfl_status,omitempty"`
 	CreatedAt            time.Time `json:"created_at"`
 }
 
 // TimelinePoint represents a data point for the FinOps debt timeline chart.
 type TimelinePoint struct {
-	Date              string  `json:"date"`                // "2026-03-27"
-	TotalCost         float64 `json:"total_cost"`
-	OpenFindings      int     `json:"open_findings"`
-	ResolvedFindings  int     `json:"resolved_findings"`
-	SuppressedCount   int     `json:"suppressed_count"`
+	Date             string  `json:"date"` // "2026-03-27"
+	TotalCost        float64 `json:"total_cost"`
+	OpenFindings     int     `json:"open_findings"`
+	ResolvedFindings int     `json:"resolved_findings"`
+	SuppressedCount  int     `json:"suppressed_count"`
 }
 
 // RepositoryCost aggregates cost data per repository.
 type RepositoryCost struct {
-	Repository       string  `json:"repository"`
-	TotalCost        float64 `json:"total_cost"`
-	FindingCount     int     `json:"finding_count"`
-	CriticalCount    int     `json:"critical_count"`
-	HighCount        int     `json:"high_count"`
+	Repository    string  `json:"repository"`
+	TotalCost     float64 `json:"total_cost"`
+	FindingCount  int     `json:"finding_count"`
+	CriticalCount int     `json:"critical_count"`
+	HighCount     int     `json:"high_count"`
 }
 
 // BulkUpdateRequest is the payload for bulk status updates.
@@ -137,12 +141,12 @@ type BulkUpdateRequest struct {
 
 // CardinalityHotspot aggregates cardinality risk by repository.
 type CardinalityHotspot struct {
-	Repository        string  `json:"repository"`
-	TotalFindings     int     `json:"total_findings"`
-	CriticalCount     int     `json:"critical_count"`
-	HighCount         int     `json:"high_count"`
-	EstimatedCost     float64 `json:"estimated_cost"`
-	TopCardinality    int     `json:"top_cardinality"`
+	Repository     string  `json:"repository"`
+	TotalFindings  int     `json:"total_findings"`
+	CriticalCount  int     `json:"critical_count"`
+	HighCount      int     `json:"high_count"`
+	EstimatedCost  float64 `json:"estimated_cost"`
+	TopCardinality int     `json:"top_cardinality"`
 }
 
 // FinOpsOverview provides aggregate FinOps metrics for the dashboard.
@@ -157,8 +161,8 @@ type FinOpsOverview struct {
 	// rank=49: rolling 30-day scan count, handler-derived per request (no
 	// materialized view). Drives the credits/_data.ts runway upsell ("you've
 	// run N scans this month") and the burn-rate card on /overview.
-	Scans30d              int     `json:"scans_30d"`
-	TeamCount             int     `json:"team_count"`
-	PolicyPassRate        float64 `json:"policy_pass_rate"`    // 0.0-1.0
-	BaselineCoverage      int     `json:"baseline_coverage"`   // repos with baselines
+	Scans30d         int     `json:"scans_30d"`
+	TeamCount        int     `json:"team_count"`
+	PolicyPassRate   float64 `json:"policy_pass_rate"`  // 0.0-1.0
+	BaselineCoverage int     `json:"baseline_coverage"` // repos with baselines
 }

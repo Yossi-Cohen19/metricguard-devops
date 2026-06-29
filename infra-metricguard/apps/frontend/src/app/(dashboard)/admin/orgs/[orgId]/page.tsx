@@ -104,6 +104,7 @@ async function renderOrgDetailPage({ params }: PageProps) {
           <p className="text-sm text-muted-foreground font-mono">{lic.org_id}</p>
         </div>
         <div className="flex items-center gap-2">
+          {!lic.active && <Badge variant="secondary">Inactive</Badge>}
           <Badge variant="outline" className={tierColors[lic.tier] || tierColors.free}>
             {lic.tier.toUpperCase()}
           </Badge>

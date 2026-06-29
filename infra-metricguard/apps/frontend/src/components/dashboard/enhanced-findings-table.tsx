@@ -61,6 +61,7 @@ import { FindingsActiveFilterPills } from "@/components/findings/findings-active
 import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
 import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-drawer.client";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
+import { LCFL_STATUS_META } from "@/lib/lcfl-types";
 
 const columnHelper = createColumnHelper<FindingSummary>();
 
@@ -91,6 +92,26 @@ function formatConfidence(finding: FindingSummary): string {
 function nonEmpty(value: string | null | undefined, fallback = "—"): string {
   const trimmed = value?.trim();
   return trimmed && trimmed.length > 0 ? trimmed : fallback;
+}
+
+function lcflStatusMeta(status: string | null | undefined) {
+  if (!status) return null;
+  return status in LCFL_STATUS_META
+    ? LCFL_STATUS_META[status as keyof typeof LCFL_STATUS_META]
+    : null;
+}
+
+function lcflToneClass(tone: "neutral" | "success" | "danger" | "warning"): string {
+  switch (tone) {
+    case "success":
+      return "border-success/30 bg-success/10 text-success";
+    case "danger":
+      return "border-severity-critical/30 bg-severity-critical/10 text-severity-critical";
+    case "warning":
+      return "border-severity-medium/30 bg-severity-medium/10 text-severity-medium";
+    default:
+      return "border-border bg-muted/30 text-muted-foreground";
+  }
 }
 
 function InlineCopyValue({
@@ -233,6 +254,7 @@ function FindingInspector({
   const effort = finding.fix_effort
     ? `${finding.fix_effort}${finding.estimated_fix_minutes ? ` · ${finding.estimated_fix_minutes}m` : ""}`
     : "Unscored";
+  const lcflMeta = lcflStatusMeta(finding.lcfl_status);
 
   return (
     <Card className="sticky top-20 h-fit overflow-hidden border-primary/20 bg-card/85 shadow-[0_18px_80px_rgba(15,23,42,0.22)] backdrop-blur">
@@ -305,6 +327,45 @@ function FindingInspector({
           </div>
 
           <FindingSignalTrace finding={finding} />
+
+          {lcflMeta && (
+            <div
+              data-testid="finding-lcfl-evidence"
+              className="rounded-lg border border-border/80 bg-background/50 p-3 text-sm"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Live cardinality
+                </p>
+                <span
+                  className={cn(
+                    "rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",
+                    lcflToneClass(lcflMeta.tone),
+                  )}
+                >
+                  {lcflMeta.label}
+                </span>
+              </div>
+              <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                <div>
+                  <dt className="text-muted-foreground">Provider</dt>
+                  <dd className="mt-1 truncate font-mono">{nonEmpty(finding.observed_provider)}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Window</dt>
+                  <dd className="mt-1 truncate font-mono">{nonEmpty(finding.observed_window)}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Series</dt>
+                  <dd className="mt-1 truncate font-mono tabular-nums">
+                    {typeof finding.observed_cardinality === "number"
+                      ? finding.observed_cardinality.toLocaleString()
+                      : "—"}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
 
           <Link
             href={`/findings/${finding.id}`}
@@ -475,7 +536,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     // tolerated by parseFilters). showSuppressed remains a separate hide/show toggle.
     let result = applyFilters(data, filters);
     if (!showSuppressed) {
-      result = result.filter(f => f.status !== "suppressed");
+      result = result.filter(f => f.status === "open");
     }
     return result;
   }, [data, filters, showSuppressed]);
@@ -686,6 +747,24 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         return <span className={`text-sm font-medium tabular-nums ${color}`}>{pct}%</span>;
       },
     }),
+    columnHelper.accessor("lcfl_status", {
+      header: "LCFL",
+      cell: (info) => {
+        const meta = lcflStatusMeta(info.getValue());
+        if (!meta) return <span className="text-xs text-muted-foreground">—</span>;
+        return (
+          <Badge
+            variant="outline"
+            className={cn(
+              "font-mono text-[10px] uppercase tracking-wider",
+              lcflToneClass(meta.tone),
+            )}
+          >
+            {meta.label}
+          </Badge>
+        );
+      },
+    }),
     columnHelper.accessor("fix_priority_score", {
       header: ({ column }) => (
         <button
@@ -740,7 +819,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     initialState: { pagination: { pageSize: 15 } },
   });
 
-  const suppressedCount = data.filter(f => f.status === "suppressed").length;
+  const hiddenCount = data.filter(f => f.status !== "open").length;
 
   return (
     <div className="space-y-4">
@@ -752,7 +831,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         </div>
 
         <div className="flex items-center gap-3">
-          {suppressedCount > 0 && (
+          {hiddenCount > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -762,7 +841,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
               {showSuppressed
                 ? <EyeOff aria-hidden="true" className="h-3.5 w-3.5" />
                 : <Eye aria-hidden="true" className="h-3.5 w-3.5" />}
-              {showSuppressed ? "Hide" : "Show"} {suppressedCount} suppressed
+              {showSuppressed ? "Hide" : "Show"} {hiddenCount} closed
             </Button>
           )}
 

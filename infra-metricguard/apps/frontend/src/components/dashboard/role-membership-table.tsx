@@ -18,28 +18,35 @@ export async function RoleMembershipTable({ orgId, callerUserId, isAdmin, demoMo
     );
   }
   return (
-    <div className="mt-4 overflow-hidden rounded-lg border border-border">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b border-border bg-muted">
-            <th className="px-4 py-2 text-left font-medium text-muted-foreground">Member</th>
-            <th className="px-4 py-2 text-left font-medium text-muted-foreground">Role</th>
-            <th className="px-4 py-2 text-right font-medium text-muted-foreground">Change role</th>
-          </tr>
-        </thead>
-        <tbody>
-          {members.map((m, index) => (
-            <RoleMembershipRow
-              key={m.id}
-              membership={m}
-              callerUserId={callerUserId}
-              isAdmin={isAdmin}
-              demoMode={demoMode}
-              displayIndex={index}
-            />
-          ))}
-        </tbody>
-      </table>
+    <div className="mt-4 space-y-2">
+      {members.length >= 25 && (
+        <p className="text-xs text-muted-foreground">
+          Showing the first 25 organization members from Clerk.
+        </p>
+      )}
+      <div className="overflow-hidden rounded-lg border border-border">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-border bg-muted">
+              <th className="px-4 py-2 text-left font-medium text-muted-foreground">Member</th>
+              <th className="px-4 py-2 text-left font-medium text-muted-foreground">Role</th>
+              <th className="px-4 py-2 text-right font-medium text-muted-foreground">Change role</th>
+            </tr>
+          </thead>
+          <tbody>
+            {members.map((m, index) => (
+              <RoleMembershipRow
+                key={m.id}
+                membership={m}
+                callerUserId={callerUserId}
+                isAdmin={isAdmin}
+                demoMode={demoMode}
+                displayIndex={index}
+              />
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

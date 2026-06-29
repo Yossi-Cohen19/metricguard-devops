@@ -56,12 +56,14 @@ export async function PUT(
     if (parsedBody instanceof NextResponse) {
       return parsedBody;
     }
+    const internalToken = process.env.MG_INTERNAL_PROVISION_TOKEN;
 
     const res = await fetch(`${API_URL}/api/v1/integrations/${provider}`, {
       method: "PUT",
       headers: {
         "Content-Type": "application/json",
         "X-License-Key": licenseKey,
+        ...(internalToken ? { "X-Internal-Provision-Token": internalToken } : {}),
       },
       body: parsedBody.bodyText,
       cache: "no-store",

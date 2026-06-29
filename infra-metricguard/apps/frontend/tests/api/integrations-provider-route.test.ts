@@ -10,6 +10,7 @@ vi.mock("@/lib/api-server", () => ({ getOrgLicenseKey }));
 
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
+vi.stubEnv("MG_INTERNAL_PROVISION_TOKEN", "internal-test-token");
 
 import { PUT } from "@/app/api/proxy/integrations/[provider]/route";
 
@@ -90,6 +91,7 @@ describe("PUT /api/proxy/integrations/{provider}", () => {
     const [, init] = fetchMock.mock.calls[0];
     expect(init.method).toBe("PUT");
     expect(init.headers["X-License-Key"]).toBe("mg_ent_test_123456789012");
+    expect(init.headers["X-Internal-Provision-Token"]).toBe("internal-test-token");
     expect(init.body).toBe(body);
     expect(init.cache).toBe("no-store");
   });

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { safeAuth } from "@/lib/auth-helper";
+import { hasPermission } from "@/lib/roles";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
 
@@ -13,6 +15,11 @@ async function getLicenseKey(): Promise<string | null> {
 
 export async function POST(request: NextRequest) {
   try {
+    const { orgRole } = await safeAuth();
+    if (!orgRole || !hasPermission(orgRole, "license:manage")) {
+      return NextResponse.json({ error: "forbidden" }, { status: 403 });
+    }
+
     const licenseKey = await getLicenseKey();
     if (!licenseKey) {
       return NextResponse.json(

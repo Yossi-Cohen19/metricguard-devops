@@ -33,6 +33,29 @@ func TestIsLcflProvider(t *testing.T) {
 	}
 }
 
+func TestIntegrationsDashboardMutationProxyTokenRequired(t *testing.T) {
+	h := NewIntegrationsHandler(nil, slog.Default(), nil, "internal-token")
+	for _, tt := range []struct {
+		name   string
+		method string
+		path   string
+		call   func(http.ResponseWriter, *http.Request)
+	}{
+		{name: "toggle", method: http.MethodPut, path: "/api/v1/integrations/slack", call: h.Toggle},
+		{name: "test", method: http.MethodPost, path: "/api/v1/integrations/slack/test", call: h.Test},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(tt.method, tt.path, strings.NewReader(`{"enabled":false}`))
+			req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_token_guard"))
+			rec := httptest.NewRecorder()
+			tt.call(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want %d; body=%s", rec.Code, http.StatusForbidden, rec.Body.String())
+			}
+		})
+	}
+}
+
 func TestDecodeConfigStrictFailsClosedOnBadEncryptedConfig(t *testing.T) {
 	good, err := crypto.New(map[string][]byte{"v1": bytes.Repeat([]byte{0x11}, 32)}, "v1")
 	if err != nil {

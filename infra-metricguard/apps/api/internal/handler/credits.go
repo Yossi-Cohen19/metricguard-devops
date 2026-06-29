@@ -29,13 +29,13 @@ func NewCreditsHandler(db DB, log *slog.Logger) *CreditsHandler {
 // credits columns today (audit batch rank=3 follow-up) so we default to
 // empty strings and credits=1 (Reserve/Complete are 1-credit ops).
 type ledgerReservation struct {
-	ID         string  `json:"id"`
-	Repo       string  `json:"repo"`
-	Branch     string  `json:"branch"`
-	Credits    int     `json:"credits"`
-	CreatedAt  string  `json:"created_at"`
-	ExpiresAt  string  `json:"expires_at"`
-	State      string  `json:"state"` // 'active' | 'consumed' | 'expired'
+	ID        string `json:"id"`
+	Repo      string `json:"repo"`
+	Branch    string `json:"branch"`
+	Credits   int    `json:"credits"`
+	CreatedAt string `json:"created_at"`
+	ExpiresAt string `json:"expires_at"`
+	State     string `json:"state"` // 'active' | 'consumed' | 'expired'
 }
 
 type ledgerPurchase struct {
@@ -116,8 +116,8 @@ func (h *CreditsHandler) Reservations(w http.ResponseWriter, r *http.Request) {
 
 // Ledger aggregates purchases, coupon redemptions, reservations, and the
 // current balance into the shape the Credits page's LedgerInput consumer
-// expects. All four reads happen on the same connection (a read-only
-// transaction) so the response is a point-in-time snapshot. GET
+// expects. All four reads happen on the same transaction so the response is a
+// point-in-time snapshot. GET
 // /api/v1/credits/ledger.
 //
 // Audit batch rank=3.
@@ -137,8 +137,16 @@ func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 		Reservations: make([]ledgerReservation, 0),
 	}
 
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("credits Ledger: begin tx", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	// Purchases — credit_purchases rows in created-at descending order.
-	purchaseRows, err := h.db.Query(ctx,
+	purchaseRows, err := tx.Query(ctx,
 		`SELECT credits, amount_cents, COALESCE(stripe_checkout_session, ''), created_at
 		 FROM credit_purchases WHERE org_id = $1 ORDER BY created_at DESC`,
 		orgID,
@@ -163,10 +171,16 @@ func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 			CreatedAt:             createdAt.UTC().Format(time.RFC3339),
 		})
 	}
+	if err := purchaseRows.Err(); err != nil {
+		purchaseRows.Close()
+		h.log.Error("credits Ledger: purchases rows", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
 	purchaseRows.Close()
 
 	// Coupons.
-	couponRows, err := h.db.Query(ctx,
+	couponRows, err := tx.Query(ctx,
 		`SELECT coupon_code, credits_granted, redeemed_at
 		 FROM coupon_redemptions WHERE org_id = $1 ORDER BY redeemed_at DESC`,
 		orgID,
@@ -190,11 +204,17 @@ func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 			RedeemedAt: redeemedAt.UTC().Format(time.RFC3339),
 		})
 	}
+	if err := couponRows.Err(); err != nil {
+		couponRows.Close()
+		h.log.Error("credits Ledger: coupons rows", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
 	couponRows.Close()
 
 	// Reservations — all states. The frontend uses the 'state' field to
 	// distinguish a still-held hold from a consumed/expired one.
-	resvRows, err := h.db.Query(ctx,
+	resvRows, err := tx.Query(ctx,
 		`SELECT id, status, created_at, expires_at FROM scan_reservations
 		 WHERE org_id = $1 ORDER BY created_at DESC`,
 		orgID,
@@ -228,12 +248,18 @@ func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 			State:     state,
 		})
 	}
+	if err := resvRows.Err(); err != nil {
+		resvRows.Close()
+		h.log.Error("credits Ledger: reservations rows", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
 	resvRows.Close()
 
 	// balanceNow — current credits column (already deducted on Complete,
 	// matching the unifyLedger() running-balance derivation).
 	var balanceNow int
-	if err := h.db.QueryRow(ctx,
+	if err := tx.QueryRow(ctx,
 		`SELECT credits FROM licenses WHERE org_id = $1 AND active = true`,
 		orgID,
 	).Scan(&balanceNow); err != nil {
@@ -242,6 +268,11 @@ func (h *CreditsHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.BalanceNow = balanceNow
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("credits Ledger: commit", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "query failed"})
+		return
+	}
 
 	writeJSON(w, http.StatusOK, resp)
 }

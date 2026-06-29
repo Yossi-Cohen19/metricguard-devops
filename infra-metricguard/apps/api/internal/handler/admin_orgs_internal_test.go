@@ -67,8 +67,22 @@ func TestBuildAdminOrgsFilter(t *testing.T) {
 		}
 	})
 
+	t.Run("filter active", func(t *testing.T) {
+		where, _ := buildAdminOrgsFilter("", "", "active")
+		if !strings.Contains(where, "active = true") {
+			t.Fatalf("where = %q", where)
+		}
+	})
+
+	t.Run("filter inactive", func(t *testing.T) {
+		where, _ := buildAdminOrgsFilter("", "", "inactive")
+		if !strings.Contains(where, "active = false") {
+			t.Fatalf("where = %q", where)
+		}
+	})
+
 	t.Run("unknown tier/filter are ignored (no clause)", func(t *testing.T) {
-		where, args := buildAdminOrgsFilter("", "bogus", "active")
+		where, args := buildAdminOrgsFilter("", "bogus", "bogus")
 		if where != "" || len(args) != 0 {
 			t.Fatalf("unknown tier/filter must be ignored; got (%q, %v)", where, args)
 		}

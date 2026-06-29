@@ -26,10 +26,11 @@ type adminOrgRow struct {
 	Tier          string    `json:"tier"`
 	Credits       int       `json:"credits"`
 	PaymentStatus string    `json:"payment_status"`
+	Active        bool      `json:"active"`
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// buildAdminOrgsFilter builds the WHERE suffix (after the base `active = true`)
+// buildAdminOrgsFilter builds the optional WHERE suffix for the org search/list
 // and its args for the org search/list query. The free-text q is fully
 // parameterized; tier/filter are matched against a fixed allowlist and emitted
 // as literals (never interpolated user input), so the only injection surface —
@@ -57,6 +58,10 @@ func buildAdminOrgsFilter(q, tier, filter string) (string, []any) {
 	}
 
 	switch filter {
+	case "active":
+		clauses = append(clauses, "active = true")
+	case "inactive":
+		clauses = append(clauses, "active = false")
 	case "past_due":
 		clauses = append(clauses, "payment_status = 'past_due'")
 	}
@@ -86,8 +91,8 @@ func (h *AdminHandler) ListOrgs(w http.ResponseWriter, r *http.Request) {
 	where, args := buildAdminOrgsFilter(q, tier, filter)
 	sql := `
 		SELECT org_id, COALESCE(NULLIF(org_name, ''), '(unnamed)'), tier,
-		       credits, COALESCE(payment_status, ''), created_at
-		FROM licenses WHERE active = true` + where + `
+		       credits, COALESCE(payment_status, ''), active, created_at
+		FROM licenses WHERE true` + where + `
 		ORDER BY created_at DESC LIMIT $` + strconv.Itoa(len(args)+1)
 	args = append(args, limit)
 
@@ -102,7 +107,7 @@ func (h *AdminHandler) ListOrgs(w http.ResponseWriter, r *http.Request) {
 	out := []adminOrgRow{}
 	for rows.Next() {
 		var o adminOrgRow
-		if err := rows.Scan(&o.OrgID, &o.OrgName, &o.Tier, &o.Credits, &o.PaymentStatus, &o.CreatedAt); err != nil {
+		if err := rows.Scan(&o.OrgID, &o.OrgName, &o.Tier, &o.Credits, &o.PaymentStatus, &o.Active, &o.CreatedAt); err != nil {
 			continue
 		}
 		out = append(out, o)

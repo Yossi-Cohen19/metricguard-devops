@@ -15,18 +15,19 @@ type PolicyResult struct {
 
 // PolicyViolation represents a single policy violation within a scan.
 type PolicyViolation struct {
-	Rule       string `json:"rule"`
-	Message    string `json:"message"`
-	Scope      string `json:"scope,omitempty"`       // path or team scope
-	Threshold  string `json:"threshold,omitempty"`
-	Actual     string `json:"actual,omitempty"`
+	Rule       string   `json:"rule"`
+	Message    string   `json:"message"`
+	Scope      string   `json:"scope,omitempty"` // path or team scope
+	Threshold  string   `json:"threshold,omitempty"`
+	Actual     string   `json:"actual,omitempty"`
+	FindingIDs []string `json:"finding_ids,omitempty"`
 }
 
 // PolicyUploadRequest is the payload from the CLI after evaluating
 // metricguard-policy.yml against a scan.
 type PolicyUploadRequest struct {
-	ReportID   string            `json:"report_id"`              // SARIF report ID returned from /sarif/upload
-	PolicyHash string            `json:"policy_hash,omitempty"`  // SHA256 of policy YAML
+	ReportID   string            `json:"report_id"`             // SARIF report ID returned from /sarif/upload
+	PolicyHash string            `json:"policy_hash,omitempty"` // SHA256 of policy YAML
 	Passed     bool              `json:"passed"`
 	Violations []PolicyViolation `json:"violations"`
 	// PolicyBody is the raw YAML of metricguard-policy.yml. Optional —
