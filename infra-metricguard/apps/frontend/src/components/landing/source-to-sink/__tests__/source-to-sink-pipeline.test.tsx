@@ -127,4 +127,14 @@ describe("SourceToSinkPipeline", () => {
     expect(body).toHaveTextContent(/Roslyn/);
     expect(body).toHaveTextContent(/Go SSA-IR/);
   });
+
+  it("shows the classifier's three outcomes, colour-coded, under the verdict layer", () => {
+    setReducedMotion(true); // final state → verdict layer lit
+    render(<SourceToSinkPipeline />);
+    expect(screen.getByTestId("s2s-verdict-danger")).toHaveTextContent("TRUE_DANGER");
+    expect(screen.getByTestId("s2s-verdict-review")).toHaveTextContent("NEEDS_REVIEW");
+    expect(screen.getByTestId("s2s-verdict-noise")).toHaveTextContent("NOISE");
+    expect(screen.getByTestId("s2s-verdict-review").className).toMatch(/amber/);
+    expect(screen.getByTestId("s2s-verdict-noise").className).toMatch(/emerald/);
+  });
 });

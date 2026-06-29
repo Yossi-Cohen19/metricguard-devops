@@ -18,6 +18,9 @@ export interface PipelineLayer {
   icon: "scan" | "flow" | "taint" | "verdict" | "radar";
   tone: "scan" | "danger";
   explainer: string;
+  // The verdict layer (4) sets this to show the classifier's three possible
+  // outcomes colour-coded; other layers leave it undefined and use `annotation`.
+  verdicts?: { label: string; tone: "danger" | "review" | "noise" }[];
 }
 
 export const TOKEN_LABEL = "userID";
@@ -64,6 +67,11 @@ export const PIPELINE_LAYERS: PipelineLayer[] = [
     tone: "danger",
     explainer:
       "16 gates and 80+ heuristics, plus the fp_proof boundedness prover, sort every survivor into TRUE_DANGER, NEEDS_REVIEW or NOISE. This is where 95% are proven safe and suppressed — so you only see what matters.",
+    verdicts: [
+      { label: "TRUE_DANGER", tone: "danger" },
+      { label: "NEEDS_REVIEW", tone: "review" },
+      { label: "NOISE", tone: "noise" },
+    ],
   },
   {
     n: 5,

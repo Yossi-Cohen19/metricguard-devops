@@ -33,6 +33,13 @@ const ICONS: Record<string, LucideIcon> = {
   radar: Radar,
 };
 
+// Colour per classifier outcome shown stacked under the verdict layer.
+const VERDICT_TONE: Record<"danger" | "review" | "noise", string> = {
+  danger: "text-rose-400",
+  review: "text-amber-300",
+  noise: "text-emerald-400",
+};
+
 export function SourceToSinkPipeline() {
   const { posterOnly } = useAmbientGate();
   // visible is one-way (IO disconnects after first hit); replayKey drives re-sequencing.
@@ -211,15 +218,31 @@ export function SourceToSinkPipeline() {
                   >
                     {l.label}
                   </span>
-                  <span
-                    data-testid={`s2s-annotation-${l.n}`}
-                    aria-hidden={!lit}
-                    className={`max-w-[14ch] text-[11px] leading-tight transition-opacity duration-300 ${
-                      lit ? "opacity-100" : "opacity-0"
-                    } ${danger ? "font-mono font-semibold text-rose-400" : "text-sky-300/70"}`}
-                  >
-                    {l.annotation}
-                  </span>
+                  {l.verdicts ? (
+                    <div
+                      data-testid={`s2s-annotation-${l.n}`}
+                      aria-hidden={!lit}
+                      className={`flex flex-col items-center gap-0.5 font-mono text-[11px] font-semibold leading-tight transition-opacity duration-300 ${
+                        lit ? "opacity-100" : "opacity-0"
+                      }`}
+                    >
+                      {l.verdicts.map((v) => (
+                        <span key={v.label} data-testid={`s2s-verdict-${v.tone}`} className={VERDICT_TONE[v.tone]}>
+                          {v.label}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <span
+                      data-testid={`s2s-annotation-${l.n}`}
+                      aria-hidden={!lit}
+                      className={`max-w-[14ch] text-[11px] leading-tight transition-opacity duration-300 ${
+                        lit ? "opacity-100" : "opacity-0"
+                      } ${danger ? "font-mono font-semibold text-rose-400" : "text-sky-300/70"}`}
+                    >
+                      {l.annotation}
+                    </span>
+                  )}
 
                   {/* (?) click-to-explain — always available, independent of the
                       animation's lit state, so visitors can explore any layer. */}

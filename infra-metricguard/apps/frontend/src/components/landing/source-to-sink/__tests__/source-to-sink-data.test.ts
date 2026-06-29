@@ -81,4 +81,12 @@ describe("source-to-sink-data", () => {
     expect(SECTION_COPY.subcopy.toLowerCase()).toContain("one unbounded label");
     expect(SECTION_COPY.subcopy.toLowerCase()).toContain("metric sink");
   });
+
+  it("exposes the classifier's three colour-coded outcomes on the verdict layer", () => {
+    const v = PIPELINE_LAYERS[3].verdicts;
+    expect(v?.map((x) => x.label)).toEqual(["TRUE_DANGER", "NEEDS_REVIEW", "NOISE"]);
+    expect(v?.map((x) => x.tone)).toEqual(["danger", "review", "noise"]);
+    // other layers stay single-annotation
+    expect(PIPELINE_LAYERS[0].verdicts).toBeUndefined();
+  });
 });
