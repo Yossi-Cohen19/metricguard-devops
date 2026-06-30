@@ -42,6 +42,9 @@ required secrets are missing. Only enforced when environment == "production".
 {{- if not .Values.requireSecrets -}}
 {{- fail "metricguard-api: production requires requireSecrets=true so mandatory runtime secrets are rendered optional:false and the pod fails to start if absent." -}}
 {{- end -}}
+{{- if ne (.Values.runtimeEnv | default "dev") "production" -}}
+{{- fail "metricguard-api: production requires runtimeEnv=production so MG_ENV enables non-dev startup gates." -}}
+{{- end -}}
 {{- $roleArn := index (.Values.serviceAccount.annotations | default dict) "eks.amazonaws.com/role-arn" -}}
 {{- if or (not $roleArn) (contains "REPLACE_WITH" $roleArn) -}}
 {{- fail "metricguard-api: production requires serviceAccount.annotations.\"eks.amazonaws.com/role-arn\" bound to the production API IRSA role (arn:aws:iam::<ACCOUNT>:role/metricguard-production-irsa-api). The ClusterSecretStore authenticates ESO + the API to Secrets Manager through this ServiceAccount; without it secret access fails even after OIDC is populated. Fill the production account id in values-production.yaml." -}}

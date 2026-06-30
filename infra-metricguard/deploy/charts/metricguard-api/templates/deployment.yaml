@@ -51,6 +51,8 @@ spec:
               containerPort: {{ .Values.metrics.port }}
               protocol: TCP
           env:
+            - name: MG_ENV
+              value: {{ .Values.runtimeEnv | default "dev" | quote }}
             - name: MG_PORT
               value: {{ .Values.service.port | quote }}
             - name: MG_METRICS_PORT
@@ -176,6 +178,15 @@ spec:
                 secretKeyRef:
                   name: {{ .Values.integrations.secretName }}
                   key: clerk-secret-key
+                  optional: true
+            # Clerk Path 1 — Svix signing secret for POST /api/v1/orgs/provision.
+            # Keep runtimeEnv=dev until this value exists and the Clerk webhook
+            # destination is configured; non-dev config refuses to boot without it.
+            - name: CLERK_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: clerk-webhook-secret
                   optional: true
             # Self-provision (Path 2) — shared token the API verifies on
             # POST /api/v1/orgs/self-provision. The frontend proxy sends it as

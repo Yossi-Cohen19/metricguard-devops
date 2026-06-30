@@ -25,6 +25,7 @@ ingress:
     secretName: api-metricguard-tls
 
 environment: production
+runtimeEnv: production
 
 # Fail-closed: mandatory runtime secrets are rendered optional:false, so the API
 # pod will not start if any is missing from the metricguard-integrations secret

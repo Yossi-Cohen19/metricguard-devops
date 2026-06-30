@@ -39,8 +39,14 @@ ingress:
     #   cert-manager.io/cluster-issuer: letsencrypt-prod
     # secretName: api-metricguard-tls
 
-# Environment: local, staging, production (controls ESO template rendering)
+# Environment: local, staging, production (controls Helm/ESO template rendering)
 environment: local
+
+# Runtime MG_ENV passed to the API. Keep separate from `environment` so staging
+# can render AWS ESO resources before the Clerk webhook secret is provisioned.
+# Flip staging from dev -> staging only after `metricguard/clerk:webhook_secret`
+# exists and the Clerk endpoint is configured.
+runtimeEnv: dev
 
 # Fail-closed secret enforcement (Sprint F / audit A37-004). When true,
 # mandatory runtime secrets are rendered optional:false so the pod refuses to

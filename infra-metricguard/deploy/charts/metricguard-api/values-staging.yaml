@@ -7,6 +7,10 @@ image:
   pullPolicy: Always
 
 environment: staging
+# Runtime stays dev until Clerk Path 1 is ready. After the Clerk webhook
+# endpoint is configured and `metricguard/clerk:webhook_secret` exists, flip this
+# to `staging` to re-enable non-dev startup gates.
+runtimeEnv: dev
 
 aws:
   region: us-east-1
