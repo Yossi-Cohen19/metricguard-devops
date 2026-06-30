@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-react";
 import { toast } from "sonner";
 import { LicenseBadge } from "@/components/dashboard/license-badge";
+import { displayTierForLicense } from "@/lib/license/tier";
 import { maskKey } from "@/lib/settings/mask-key";
 import { cn } from "@/lib/utils";
 
@@ -56,6 +57,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
     return () => controller.abort();
   }, []);
   const effectiveTier = shouldUseClientTier(clientTier, tier) ? clientTier : tier ?? clientTier ?? null;
+  const displayTier = displayTierForLicense(effectiveTier, Boolean(licenseKey));
   const [regenState, setRegenState] = useState<
     | { stage: "idle" }
     | { stage: "confirming" }
@@ -190,7 +192,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
   // body even for orgs whose DB tier was already Enterprise. The new
   // tier-decoupled maskKey() emits `Enterprise key · mg_••••5f3a`, sourcing
   // the tier from licenses.tier (DB) and showing only the last-4 of the key.
-  const maskedKey = maskKey(licenseKey, effectiveTier ?? "free");
+  const maskedKey = maskKey(licenseKey, displayTier);
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(licenseKey);
@@ -252,7 +254,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
           column (via /api/proxy/billing/tier-check), with the server-rendered
           Clerk metadata as fallback. A mg_basic_* key linked to an enterprise
           tier still renders "Enterprise" here. */}
-      <LicenseBadge tier={effectiveTier} maskedKey={maskedKey} />
+      <LicenseBadge tier={displayTier} maskedKey={maskedKey} />
       <div className="flex items-center gap-2">
         <div
           className={cn(

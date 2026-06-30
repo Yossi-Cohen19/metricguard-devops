@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { LicenseBadge } from '@/components/dashboard/license-badge';
-import { tierLabel } from '@/lib/license/tier';
+import { displayTierForLicense, tierLabel } from '@/lib/license/tier';
 
 describe('tierLabel', () => {
   it('maps BASIC -> Basic', () => {
@@ -42,5 +42,22 @@ describe('<LicenseBadge /> (Plan 4 Phase 1 Task 6.15)', () => {
   it('shows Pay-as-you-Go Credits when tier is credits', () => {
     render(<LicenseBadge tier="credits" maskedKey="mg_credit*****" />);
     expect(screen.getByText('Pay-as-you-Go Credits')).toBeInTheDocument();
+  });
+});
+
+describe('displayTierForLicense', () => {
+  it('maps stale free metadata to credits when a license exists', () => {
+    expect(displayTierForLicense('free', true)).toBe('credits');
+    expect(displayTierForLicense(undefined, true)).toBe('credits');
+  });
+
+  it('keeps the no-license sentinel as free', () => {
+    expect(displayTierForLicense('free', false)).toBe('free');
+    expect(displayTierForLicense(undefined, false)).toBe('free');
+  });
+
+  it('preserves Enterprise for provisioned Enterprise orgs', () => {
+    expect(displayTierForLicense('enterprise', true)).toBe('enterprise');
+    expect(displayTierForLicense('pro', true)).toBe('pro');
   });
 });

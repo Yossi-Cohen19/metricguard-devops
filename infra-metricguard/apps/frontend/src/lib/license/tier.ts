@@ -30,3 +30,27 @@ export function tierLabel(tier: string | null | undefined): string {
   if (normalized in LABELS) return LABELS[normalized as Tier];
   return 'Free';
 }
+
+export function displayTierForLicense(
+  tier: string | null | undefined,
+  licenseProvisioned: boolean,
+): Tier {
+  const normalized = (tier ?? '').toLowerCase();
+  if (normalized === 'enterprise' || normalized === 'pro') return normalized;
+  if (normalized === 'credits') return 'credits';
+
+  // There is no customer-facing free tier. `free` and `basic` can still appear
+  // from legacy DB rows or stale Clerk metadata; once a MetricGuard license key
+  // exists, render and route that org as Pay-as-you-Go Credits.
+  if (licenseProvisioned) return 'credits';
+  return 'free';
+}
+
+export function isEnterpriseTier(tier: string | null | undefined): boolean {
+  const normalized = (tier ?? '').toLowerCase();
+  return normalized === 'enterprise' || normalized === 'pro';
+}
+
+export function isCreditsTier(tier: string | null | undefined): boolean {
+  return (tier ?? '').toLowerCase() === 'credits';
+}

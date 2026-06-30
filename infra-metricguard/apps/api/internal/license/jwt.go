@@ -79,7 +79,9 @@ const (
 // it (1) lied to customers about their product tier in the dashboard
 // key display and (2) made the CLI's tier-routing logs harder to read.
 // TierCredits → mg_credits_; TierBasic stays on mg_basic_ for back-compat
-// with the retired Basic product (legacy rows pre-credits migration).
+// with the retired Basic product (legacy rows pre-credits migration). Unknown
+// or unset values default to Credits because there is no customer-facing Free
+// tier.
 func PrefixForTier(tier Tier) string {
 	switch tier {
 	case TierEnterprise, Tier("pro"):
@@ -89,8 +91,7 @@ func PrefixForTier(tier Tier) string {
 	case TierBasic:
 		return "mg_basic_"
 	default:
-		// Legacy 'pro' / 'free' rows graduate to mg_basic_.
-		return "mg_basic_"
+		return "mg_credits_"
 	}
 }
 
@@ -104,6 +105,22 @@ func CanonicalTier(tier Tier) Tier {
 		return TierEnterprise
 	}
 	return tier
+}
+
+// AccessTierForActiveLicense maps a tier read from an ACTIVE licenses row onto
+// the product tier the API should honor. This must not be used for "no row"
+// sentinels: only a real active license row graduates legacy free/basic/unknown
+// spellings to Credits. There is no customer-facing free tier.
+func AccessTierForActiveLicense(tier Tier) Tier {
+	tier = CanonicalTier(tier)
+	switch tier {
+	case TierEnterprise:
+		return TierEnterprise
+	case TierCredits, TierBasic:
+		return TierCredits
+	default:
+		return TierCredits
+	}
 }
 
 // Signer signs JWTs with an Ed25519 private key.

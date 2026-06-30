@@ -15,6 +15,7 @@ import { RoleMembershipTable } from "@/components/dashboard/role-membership-tabl
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
 import { SettingsSectionNav } from "@/components/dashboard/settings-section-nav";
 import { maskKeyToken } from "@/lib/settings/mask-key";
+import { displayTierForLicense, tierLabel } from "@/lib/license/tier";
 import { getAdminUserId } from "@/lib/admin-auth";
 import { fetchAdminWebhookActivity, type AdminWebhookActivity } from "@/lib/api";
 
@@ -36,9 +37,7 @@ function SettingsHeader() {
 }
 
 function planLabel(tier: string): string {
-  if (tier === "pro" || tier === "enterprise") return "Enterprise";
-  if (tier === "credits") return "Credits";
-  return "Free";
+  return tierLabel(tier);
 }
 
 function formatWebhookDate(lastWebhookAt: string | null): string {
@@ -157,7 +156,7 @@ async function renderSettingsPage() {
         // and never have the key bound server-side (Sprint D1 BLOCK-2).
         serverLicenseKey = privateMetadata.metricguard_license_key || null;
         licenseKey = isAdmin ? serverLicenseKey : null;
-        tier = publicMetadata.tier || "free";
+        tier = displayTierForLicense(publicMetadata.tier || "free", Boolean(serverLicenseKey));
         stripeCustomerId = publicMetadata.stripe_customer_id || null;
         demoMode = Boolean(publicMetadata.demo_mode);
         lastWebhookAt = publicMetadata.last_webhook_at || null;
@@ -185,7 +184,7 @@ async function renderSettingsPage() {
       });
       if (res.ok) {
         const info = await res.json();
-        if (info.tier) tier = info.tier;
+        if (info.tier) tier = displayTierForLicense(info.tier, true);
         purchasedAt = info.purchased_at || null;
         expiresAt = info.expires_at || null;
         paymentStatus = info.payment_status || null;
@@ -212,7 +211,7 @@ async function renderSettingsPage() {
   return (
     <div className="space-y-12">
       <SettingsHealthStrip
-        licenseProvisioned={Boolean(serverLicenseKey) || tier === "free"}
+        licenseProvisioned={Boolean(serverLicenseKey)}
         expiresAt={expiresAt}
         lastWebhookAt={effectiveLastWebhookAt}
         demoMode={demoMode}

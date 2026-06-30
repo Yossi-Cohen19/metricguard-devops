@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { displayTierForLicense } from "@/lib/license/tier";
 
 function apiBaseUrl(): string {
   return (
@@ -39,9 +40,10 @@ export async function GET() {
     const publicMetadata = org.public_metadata ?? {};
     const privateMetadata = org.private_metadata ?? {};
     const licenseKey = privateMetadata.metricguard_license_key;
-    let tier = publicMetadata.tier || "free";
+    const hasLicense = typeof licenseKey === "string" && licenseKey.length > 0;
+    let tier = displayTierForLicense(publicMetadata.tier || "free", hasLicense);
 
-    if (typeof licenseKey === "string" && licenseKey.length > 0) {
+    if (hasLicense) {
       try {
         const infoRes = await fetch(`${apiBaseUrl()}/api/v1/license/info`, {
           headers: { "X-License-Key": licenseKey },
@@ -50,7 +52,7 @@ export async function GET() {
         if (infoRes.ok) {
           const info = await infoRes.json();
           if (typeof info.tier === "string" && info.tier.length > 0) {
-            tier = info.tier;
+            tier = displayTierForLicense(info.tier, true);
           }
         }
       } catch {
