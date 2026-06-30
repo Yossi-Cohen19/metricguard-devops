@@ -3,28 +3,83 @@ package handler
 import (
 	"context"
 	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestRLSMigrationIncludesPolicyBodies(t *testing.T) {
+func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
+	orgTables, err := orgScopedTablesFromMigrations()
+	if err != nil {
+		t.Fatalf("discover org-scoped tables: %v", err)
+	}
+	if len(orgTables) == 0 {
+		t.Fatal("no org-scoped tables discovered from migrations")
+	}
+
 	up, err := os.ReadFile("../../migrations/pending/020d_rls.sql")
 	if err != nil {
 		t.Fatalf("read 020d_rls.sql: %v", err)
 	}
-	if !strings.Contains(string(up), "'policy_bodies'") {
-		t.Fatal("020d_rls.sql must include policy_bodies in the org-scoped RLS table list")
-	}
-
 	down, err := os.ReadFile("../../migrations/pending/020d_rls_down.sql")
 	if err != nil {
 		t.Fatalf("read 020d_rls_down.sql: %v", err)
 	}
-	if !strings.Contains(string(down), "'policy_bodies'") {
-		t.Fatal("020d_rls_down.sql must include policy_bodies in the rollback table list")
+	smoke, err := os.ReadFile("../../../../scripts/smoke/rls_staging_smoke.sh")
+	if err != nil {
+		t.Fatalf("read rls_staging_smoke.sh: %v", err)
 	}
+
+	upText := string(up)
+	downText := string(down)
+	smokeText := string(smoke)
+	for _, table := range orgTables {
+		if table == "orgs" {
+			if !strings.Contains(upText, "ALTER TABLE orgs FORCE ROW LEVEL SECURITY") ||
+				!strings.Contains(upText, "CREATE POLICY orgs_self_isolation ON orgs") {
+				t.Fatal("020d_rls.sql must force RLS and create orgs_self_isolation on orgs")
+			}
+		} else if !strings.Contains(upText, "'"+table+"'") {
+			t.Fatalf("020d_rls.sql must include %s in the org-scoped RLS table list", table)
+		}
+		if !strings.Contains(downText, "'"+table+"'") {
+			t.Fatalf("020d_rls_down.sql must include %s in the rollback table list", table)
+		}
+		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(table) + `\b`).MatchString(smokeText) {
+			t.Fatalf("rls_staging_smoke.sh must include %s in TENANT_TABLES", table)
+		}
+	}
+}
+
+func orgScopedTablesFromMigrations() ([]string, error) {
+	paths, err := filepath.Glob("../../migrations/[0-9]*.sql")
+	if err != nil {
+		return nil, err
+	}
+	tableRe := regexp.MustCompile(`(?is)CREATE TABLE IF NOT EXISTS\s+([a-z_]+)\s*\((.*?)\);`)
+	seen := map[string]struct{}{}
+	for _, path := range paths {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, match := range tableRe.FindAllStringSubmatch(string(b), -1) {
+			table, body := match[1], match[2]
+			if strings.Contains(body, "org_id") {
+				seen[table] = struct{}{}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for table := range seen {
+		out = append(out, table)
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // TestRLS_OrgScopedDB validates B-2 row-level security end-to-end through the Go

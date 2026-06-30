@@ -114,6 +114,7 @@ func minimalNonDevConfig() *Config {
 		InternalProvisionToken: "internal-token",
 		JWTPrivateKeyPEM:       "-----BEGIN PRIVATE KEY-----\nfake\n-----END PRIVATE KEY-----\n",
 		CryptoDEK:              "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", // 32 zero bytes, base64
+		AppDBPassword:          "app-role-password",
 	}
 }
 

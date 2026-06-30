@@ -374,6 +374,9 @@ func (c *Config) Validate(log *slog.Logger) error {
 	if c.Env != "dev" && c.RequireRLS && c.AppDBUser == "" {
 		errs = append(errs, "MG_DB_APP_USER required when MG_REQUIRE_RLS is set in non-dev environments — refusing to serve tenant traffic on the BYPASSRLS master pool")
 	}
+	if c.Env != "dev" && c.RequireRLS && c.AppDBPassword == "" {
+		errs = append(errs, "MG_DB_APP_PASSWORD required when MG_REQUIRE_RLS is set in non-dev environments — refusing to boot with an incomplete RLS request-role DSN")
+	}
 
 	if len(errs) > 0 {
 		return fmt.Errorf("config validation failed:\n  - %s", strings.Join(errs, "\n  - "))

@@ -22,7 +22,7 @@ function generateNonce(): string {
   return btoa(binary);
 }
 
-function buildCsp(nonce: string): string {
+export function buildCsp(nonce: string): string {
   // Next.js dev mode (HMR / React Refresh / source-map eval) requires
   // 'unsafe-eval'. Production builds compile statically and never need
   // it, so we gate the relaxation on NODE_ENV !== 'production'. Without
