@@ -1,7 +1,7 @@
 # MetricGuard v3 — Operations Manual
 
 > **Owner:** Platform Team
-> **Last Updated:** 2026-03-17
+> **Last Updated:** 2026-06-30
 > **Stack:** AWS EKS · ArgoCD · RDS PostgreSQL · Next.js · Go API · Stripe · Clerk
 
 ---
@@ -40,8 +40,10 @@
 ```
 
 **Key endpoints:**
-- `https://dashboard.metricguard.io` — Customer dashboard
+- `https://metricguard.io` — Production dashboard
+- `https://dashboard.metricguard.io` — Legacy dashboard host, redirects to the production dashboard
 - `https://api.metricguard.io` — API (license validation, SARIF upload, billing)
+- `https://staging.metricguard.io` / `https://staging-api.metricguard.io` — Staging dashboard and API
 
 ---
 
@@ -703,9 +705,9 @@ per environment in `environments/<env>/monitoring/terragrunt.hcl` (Sprint F /
 audit A38-OPS-NC-001). All alarms route to one on-call SNS topic:
 
 - **On-call routing (fail-closed):** `var.alarm_email` has **no default** and a
-  format validation, so `terragrunt apply` errors until a real address replaces
-  the `REPLACE_WITH_ONCALL_EMAIL` placeholder. Confirm the email subscription
-  before relying on alerts.
+  format validation. Production and staging currently route to
+  `contact@metricguard.io`; confirm the AWS SNS email subscription before
+  relying on alerts.
 - **Provisioned alarms:** RDS CPU / free-storage / connections; synthetic
   Route53 health checks + alarms for `api.metricguard.io/healthz` and
   `dashboard.metricguard.io/api/health`; and opt-in ALB 5xx / p99-latency /
@@ -777,26 +779,20 @@ echo "=== RDS ===" && aws rds describe-db-instances \
 
 ### WAF Blocking Legitimate Traffic
 
-> **WAF attachment state (verify before troubleshooting):** the `modules/waf`
-> module exists but is **NOT instantiated in any environment** — there is no
-> `waf/terragrunt.hcl` under `environments/staging`, `environments/production`,
-> or `environments/local`, and `memory/current_state.md` records WAF as "Not
-> applied". So **staging today has no WAF**, and there is no
-> `aws-waf-logs-metricguard-*` log group until the module is wired and applied.
-> Do not chase WAF logs during an outage unless `aws wafv2 list-web-acls
-> --scope REGIONAL` shows an attached WebACL for the environment.
+> **WAF attachment state (2026-06-30):** production and staging both have
+> regional WebACLs created by `environments/<env>/waf/terragrunt.hcl`. The ALB
+> association is driven by the Helm ingress annotation
+> `alb.ingress.kubernetes.io/wafv2-acl-arn` in the API and frontend values files,
+> so keep those values in sync with the WAF stack outputs.
 
 Per environment:
 
-- **Staging:** no WAF attached. Public exposure is the ALB + EKS endpoint
-  controls only. To add WAF, instantiate the module in
-  `environments/staging/waf/terragrunt.hcl`, set `alb_arn`, and apply.
-- **Production:** WAF is intended but only protects traffic once the module is
-  instantiated in `environments/production/waf/terragrunt.hcl` and applied. The
-  CloudWatch log group is then `aws-waf-logs-<acl_name>` (derived in
-  `modules/waf/main.tf`), not a hard-coded name.
+- **Production:** `metricguard-production-waf`, logs in
+  `aws-waf-logs-metricguard-production-waf`.
+- **Staging:** `metricguard-staging-waf`, logs in
+  `aws-waf-logs-metricguard-staging-waf`.
 
-If WAF IS attached and blocking legitimate traffic:
+If WAF is blocking legitimate traffic:
 
 1. Confirm the WebACL + log group name: `aws wafv2 list-web-acls --scope REGIONAL`
    then `aws wafv2 get-logging-configuration --resource-arn <web-acl-arn>`.
@@ -814,7 +810,8 @@ If WAF IS attached and blocking legitimate traffic:
 | Resource | Config | Est. Cost |
 |----------|--------|-----------|
 | EKS Cluster | Control plane | $73 |
-| EKS Nodes | 3x t4g.large (Graviton) | ~$180 |
+| Production EKS nodes | 2x On-Demand Graviton baseline (`t4g.large` / `m7g.medium`) | ~$120 |
+| Staging EKS nodes | 1-2x Spot Graviton baseline (`t4g.medium` / `t4g.large` / `m6g.large` / `m7g.large`) | variable, lower than On-Demand |
 | RDS | db.t4g.medium Multi-AZ | ~$58 |
 | NAT Gateway | Single (1 AZ) | ~$32 |
 | ALB | 1 ALB | ~$16 |
@@ -825,7 +822,8 @@ If WAF IS attached and blocking legitimate traffic:
 ### Cost Reduction Levers
 
 - **Savings Plans:** 1-year compute commitment → ~40% savings on EC2/EKS
-- **Spot Instances:** Karpenter configured for Spot on async workloads
+- **Spot Instances:** staging baseline node group is Spot; keep production baseline On-Demand and add Spot only for burst/async capacity after launch stabilization.
+- **ECR lifecycle:** production ECR repositories expire untagged images after 7 days and retain the latest 30 `v*` image tags.
 - **Single NAT:** Already using single NAT (flip `single_nat_gateway=false` for HA when revenue justifies)
 - **RDS Reserved:** 1-year reserved instance → ~40% savings
 - **Scale to Zero:** ArgoCD can scale replicas to 0 during off-hours via CronJob
