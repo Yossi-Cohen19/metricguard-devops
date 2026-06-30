@@ -6,6 +6,7 @@ import Link from "next/link";
 import { CreditCard, ExternalLink, Loader2, CheckCircle2, Coins } from "lucide-react";
 import { toast } from "sonner";
 import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
+import { isEnterpriseTier, isCreditsTier, tierLabel } from "@/lib/license/tier";
 
 interface Props {
   isAdmin: boolean;
@@ -40,8 +41,8 @@ export function BillingSection({
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const isEnterprise = tier === "pro" || tier === "enterprise";
-  const isCredits = tier === "credits";
+  const isEnterprise = isEnterpriseTier(tier);
+  const isCredits = isCreditsTier(tier);
 
   // Post-checkout JWT staleness: when Stripe redirects back with ?billing=success,
   // the webhook may not have fired yet. Poll Clerk metadata until tier reads "pro".
@@ -202,7 +203,7 @@ export function BillingSection({
             <p className="text-xs text-muted-foreground uppercase tracking-wider font-medium mb-1">Current Plan</p>
             <div className="flex items-center gap-2">
               <p className="text-2xl font-bold text-primary">
-                {isEnterprise ? "Enterprise" : isCredits ? "Pay-as-you-Go Credits" : "Free"}
+                {tierLabel(tier)}
               </p>
               {isEnterprise && (
                 <CheckCircle2 aria-hidden="true" className="h-5 w-5 text-severity-resolved" />
@@ -210,7 +211,7 @@ export function BillingSection({
             </div>
             <p className="text-xs text-muted-foreground mt-0.5">
               {isEnterprise
-                ? "Unlimited scans \u00B7 All SSA engines \u00B7 CI/CD features \u00B7 Priority support"
+                ? "Unlimited scans \u00B7 All SSA engines \u00B7 CI/CD features \u00B7 Credits wallet available"
                 : isCredits
                 ? "1 credit = 1 full scan \u00B7 All engines included \u00B7 Credits never expire"
                 : "No active plan \u00B7 Upload scans requires credits or Enterprise"}
@@ -242,12 +243,12 @@ export function BillingSection({
               <p className="text-2xl font-bold tabular-nums">${ENTERPRISE_MONTHLY_USD}<span className="text-sm font-normal text-muted-foreground">/mo</span></p>
             </div>
           )}
-          {isCredits && (
+          {(isCredits || isEnterprise) && (
             <Link
               href="/credits"
               className="text-sm font-medium text-primary underline-offset-4 hover:underline"
             >
-              {"View balance \u2192"}
+              {isEnterprise ? "Buy credits \u2192" : "View balance \u2192"}
             </Link>
           )}
         </div>

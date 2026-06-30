@@ -90,6 +90,26 @@ describe('<LicenseKeyManager /> masked-key format (Inc 13 Task 13.4)', () => {
     }
   });
 
+  it('renders stale free metadata with a provisioned key as Credits, not Free', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ({ ok: true, json: async () => ({ tier: 'free' }) })),
+    );
+    render(
+      <LicenseKeyManager
+        isAdmin
+        orgId="org_x"
+        licenseKey={creditsFixtureKey}
+        tier="free"
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByText('Credits key · mg_••••wxyz').length).toBeGreaterThan(0);
+      expect(document.body.textContent ?? '').not.toContain('Free key');
+    });
+  });
+
   it('swaps the copy control to a success check after copying the hidden key', async () => {
     const writeText = vi.fn(async () => undefined);
     Object.defineProperty(navigator, 'clipboard', {

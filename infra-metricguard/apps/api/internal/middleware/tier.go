@@ -55,10 +55,11 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 				`SELECT tier, scan_count, payment_status, past_due_since, grace_until FROM licenses WHERE org_id = $1 AND active = true ORDER BY created_at DESC LIMIT 1`,
 				orgID,
 			).Scan(&tier, &scanCount, &paymentStatus, &pastDueSince, &graceUntil)
+			storedTier := tier
 
 			switch {
 			case err == nil:
-				// happy path
+				tier = string(license.AccessTierForActiveLicense(license.Tier(tier)))
 			case errors.Is(err, pgx.ErrNoRows):
 				// No row — caller does not have a provisioned license.
 				// Fall through with free tier so the next-in-chain gate
@@ -87,7 +88,7 @@ func ProGuard(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) http.Handle
 				license.Tier(tier), paymentStatus, pastDueSince, graceUntil, time.Now(),
 			)); effective != tier {
 				log.Info("ProGuard: effective tier downgrade",
-					"org_id", orgID, "stored_tier", tier, "effective_tier", effective,
+					"org_id", orgID, "stored_tier", storedTier, "effective_tier", effective,
 					"payment_status", paymentStatus)
 				tier = effective
 			}
@@ -129,10 +130,10 @@ func RequirePro(next http.Handler) http.Handler {
 //
 //   - pro / enterprise — pass through, no per-scan deduction.
 //   - credits          — atomically reserve 1 credit; reservation_id is put
-//                        into the request context so the handler can complete
-//                        it on success or release it on failure.
-//                        If the CLI already reserved (X-MG-Reservation-Id
-//                        header), the existing reservation is reused.
+//     into the request context so the handler can complete
+//     it on success or release it on failure.
+//     If the CLI already reserved (X-MG-Reservation-Id
+//     header), the existing reservation is reused.
 //   - free / unknown   — 402 with `{error:"no_credits", upgrade_url}`.
 //
 // On insufficient credits the response body is `{error:"no_credits", ...}` so
@@ -146,7 +147,7 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 				return
 			}
 			if tier != "credits" {
-				writeNoCredits(w, "free tier cannot upload — buy credits or upgrade to Enterprise")
+				writeNoCredits(w, "no credits available — buy credits or upgrade to Enterprise")
 				return
 			}
 

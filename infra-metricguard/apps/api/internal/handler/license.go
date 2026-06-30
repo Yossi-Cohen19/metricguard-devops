@@ -230,7 +230,8 @@ func (h *LicenseHandler) Info(w http.ResponseWriter, r *http.Request) {
 	// Enterprise org is surfaced as its downgraded tier; payment_status is still
 	// returned so the UI can prompt to fix billing. stored_tier preserves the
 	// raw row value for transparency.
-	effectiveTier := license.EffectiveTier(license.Tier(tier), paymentStatus, pastDueSince, graceUntil, time.Now())
+	accessTier := license.AccessTierForActiveLicense(license.Tier(tier))
+	effectiveTier := license.EffectiveTier(accessTier, paymentStatus, pastDueSince, graceUntil, time.Now())
 
 	// For Enterprise we surface jwt_expires_at as the renewal date (the JWT
 	// is re-issued by the customer.subscription.updated webhook each billing
@@ -307,15 +308,7 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jwtTier := license.CanonicalTier(license.Tier(tier))
-	switch jwtTier {
-	case license.TierCredits, license.TierBasic, license.TierEnterprise:
-		// ok
-	default:
-		// Legacy free/unknown rows map to credits — they keep their old
-		// keys until the user regenerates, but receive a credits-tier JWT.
-		jwtTier = license.TierCredits
-	}
+	jwtTier := license.AccessTierForActiveLicense(license.Tier(tier))
 
 	// BILLING-002: honor the billing lifecycle via the shared EffectiveTier
 	// helper (same definition used by the upload gate + /license/info). It
@@ -426,7 +419,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	jwtTier := license.CanonicalTier(license.Tier(tier))
+	jwtTier := license.AccessTierForActiveLicense(license.Tier(tier))
 	if !isKnownTier(jwtTier) {
 		jwtTier = license.TierCredits
 	}

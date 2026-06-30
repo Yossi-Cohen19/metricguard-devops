@@ -185,10 +185,10 @@ func TestPrefixForTier(t *testing.T) {
 		{TierEnterprise, "mg_ent_"},
 		{TierCredits, "mg_credits_"},
 		{TierBasic, "mg_basic_"},
-		{Tier("pro"), "mg_ent_"},    // legacy 'pro' is Enterprise-equivalent
-		{Tier("free"), "mg_basic_"}, // legacy 'free' → basic fallback
-		{Tier(""), "mg_basic_"},     // empty / unset → basic fallback
-		{Tier("unknown"), "mg_basic_"},
+		{Tier("pro"), "mg_ent_"},      // legacy 'pro' is Enterprise-equivalent
+		{Tier("free"), "mg_credits_"}, // legacy 'free' → credits default
+		{Tier(""), "mg_credits_"},     // empty / unset → credits default
+		{Tier("unknown"), "mg_credits_"},
 	}
 	for _, tc := range cases {
 		got := PrefixForTier(tc.tier)
@@ -213,6 +213,26 @@ func TestCanonicalTier(t *testing.T) {
 	for _, tc := range cases {
 		if got := CanonicalTier(tc.tier); got != tc.want {
 			t.Errorf("CanonicalTier(%q) = %q; want %q", tc.tier, got, tc.want)
+		}
+	}
+}
+
+func TestAccessTierForActiveLicense(t *testing.T) {
+	cases := []struct {
+		tier Tier
+		want Tier
+	}{
+		{TierEnterprise, TierEnterprise},
+		{TierCredits, TierCredits},
+		{TierBasic, TierCredits},
+		{Tier("pro"), TierEnterprise},
+		{Tier("free"), TierCredits},
+		{Tier("unknown"), TierCredits},
+		{Tier(""), TierCredits},
+	}
+	for _, tc := range cases {
+		if got := AccessTierForActiveLicense(tc.tier); got != tc.want {
+			t.Errorf("AccessTierForActiveLicense(%q) = %q; want %q", tc.tier, got, tc.want)
 		}
 	}
 }

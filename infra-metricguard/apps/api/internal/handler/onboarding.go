@@ -87,7 +87,7 @@ func NewOnboardingHandler(
 	}
 }
 
-// ProvisionOrg creates a free-tier license for a new organization in
+// ProvisionOrg creates a Credits-tier license for a new organization in
 // response to a signed Clerk webhook.
 //
 // POST /api/v1/orgs/provision
@@ -433,12 +433,9 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		return false, "", 0, nil
 	}
 
-	jwtTier := license.CanonicalTier(license.Tier(storedTier))
-	if !isKnownTier(jwtTier) {
-		jwtTier = license.TierCredits
-	}
+	jwtTier := license.AccessTierForActiveLicense(license.Tier(storedTier))
 	dbTier := storedTier
-	if storedTier == "free" || storedTier == "pro" || storedTier == "" {
+	if storedTier == "free" || storedTier == "pro" || storedTier == "basic" || storedTier == "" {
 		dbTier = string(jwtTier)
 	}
 
