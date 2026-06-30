@@ -13,6 +13,7 @@
 // will land.
 
 import { getOrgLicenseKey } from '@/lib/api-server';
+import { metricguardApiUrl } from '@/lib/api-url';
 import {
   fetchReservations,
   fetchLedger,
@@ -22,10 +23,7 @@ import type { LedgerReservation, LedgerInput } from '@/lib/credits/ledger';
 import type { AutoRefillState } from '@/lib/credits/fixtures';
 import { getDemoMode } from '@/lib/demo-mode/get-demo-mode';
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.METRICGUARD_API_URL ||
-  'https://api.metricguard.io';
+const API_URL = metricguardApiUrl();
 
 // Audit batch rank=30 — discriminated return so the page can tell
 // "wallet legitimately at zero / no prior purchases" apart from

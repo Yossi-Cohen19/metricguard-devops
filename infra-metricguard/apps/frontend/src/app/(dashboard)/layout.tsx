@@ -1,12 +1,10 @@
 import { DashboardLayoutShell } from "./_layout-shell.client";
 import { getOrgLicenseKey } from "@/lib/api-server";
+import { metricguardApiUrl } from "@/lib/api-url";
 import { readDemoModeCookie } from "@/lib/demo-mode/actions";
 import { displayTierForLicense, type Tier } from "@/lib/license/tier";
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.METRICGUARD_API_URL ||
-  "https://api.metricguard.io";
+const API_URL = metricguardApiUrl();
 
 async function readInitialLicenseTier(): Promise<Tier | null> {
   const licenseKey = await getOrgLicenseKey();

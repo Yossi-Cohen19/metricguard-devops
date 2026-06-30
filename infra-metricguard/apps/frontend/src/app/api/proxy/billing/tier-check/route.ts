@@ -1,13 +1,6 @@
 import { NextResponse } from "next/server";
+import { metricguardApiUrl } from "@/lib/api-url";
 import { displayTierForLicense } from "@/lib/license/tier";
-
-function apiBaseUrl(): string {
-  return (
-    process.env.NEXT_PUBLIC_API_URL ||
-    process.env.METRICGUARD_API_URL ||
-    "https://api.metricguard.io"
-  );
-}
 
 /**
  * Lightweight endpoint for BillingSection to poll for tier updates
@@ -60,7 +53,7 @@ export async function GET() {
     let tier = displayTierForLicense(publicMetadata.tier || "free", hasLicense);
 
     try {
-      const infoRes = await fetch(`${apiBaseUrl()}/api/v1/license/info`, {
+      const infoRes = await fetch(`${metricguardApiUrl()}/api/v1/license/info`, {
         headers: { "X-License-Key": licenseKey },
         cache: "no-store",
       });

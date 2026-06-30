@@ -7,8 +7,9 @@
 // placeholder. No frontend change is needed once SaaS ships.
 
 import { NextRequest, NextResponse } from 'next/server';
+import { metricguardApiUrl } from '@/lib/api-url';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || 'https://api.metricguard.io';
+const API_URL = metricguardApiUrl();
 const ALLOWED_PROVIDERS = new Set(['slack', 'jira']);
 
 async function getLicenseKey(): Promise<string | null> {

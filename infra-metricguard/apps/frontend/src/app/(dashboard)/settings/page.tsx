@@ -18,6 +18,7 @@ import { maskKeyToken } from "@/lib/settings/mask-key";
 import { displayTierForLicense, tierLabel } from "@/lib/license/tier";
 import { getAdminUserId } from "@/lib/admin-auth";
 import { fetchAdminWebhookActivity, type AdminWebhookActivity } from "@/lib/api";
+import { metricguardApiUrl } from "@/lib/api-url";
 
 function SettingsHeader() {
   return (
@@ -174,11 +175,7 @@ async function renderSettingsPage() {
   let paymentStatus: string | null = null;
   if (serverLicenseKey) {
     try {
-      const apiUrl =
-        process.env.NEXT_PUBLIC_API_URL ||
-        process.env.METRICGUARD_API_URL ||
-        "https://api.metricguard.io";
-      const res = await fetch(`${apiUrl}/api/v1/license/info`, {
+      const res = await fetch(`${metricguardApiUrl()}/api/v1/license/info`, {
         headers: { "X-License-Key": serverLicenseKey },
         cache: "no-store",
       });

@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { safeAuth } from "@/lib/auth-helper";
+import { metricguardApiUrl } from "@/lib/api-url";
 import { hasPermission } from "@/lib/roles";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
+const API_URL = metricguardApiUrl();
 
 async function getLicenseKey(): Promise<string | null> {
   try {

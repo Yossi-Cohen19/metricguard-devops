@@ -33,8 +33,9 @@ import type { LcflStatus } from "@/lib/lcfl-types";
 // from Server Components, and the non-NEXT_PUBLIC secret is never inlined into
 // a client bundle — so this keeps the client-bundle-clean contract above.
 import { adminApiHeaders } from "@/lib/admin-headers";
+import { metricguardApiUrl } from "@/lib/api-url";
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || "https://api.metricguard.io";
+const API_URL = metricguardApiUrl();
 
 interface ApiOptions {
   method?: string;

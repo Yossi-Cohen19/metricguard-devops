@@ -1,11 +1,12 @@
 import { getOrgLicenseKey } from "@/lib/api-server";
+import { metricguardApiUrl } from "@/lib/api-url";
 import {
   fixtureReservations, fixtureLedger, fixtureAutoRefill, validateCouponFixture,
   type AutoRefillState, type CouponValidation,
 } from './fixtures';
 import type { LedgerInput, LedgerReservation } from './ledger';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || process.env.METRICGUARD_API_URL || 'https://api.metricguard.io';
+const API_URL = metricguardApiUrl();
 
 function useFixtures(): boolean {
   return process.env.MG_CREDITS_USE_FIXTURES === '1';

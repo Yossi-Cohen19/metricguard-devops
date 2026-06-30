@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getAdminUserId } from "@/lib/admin-auth";
 import { adminApiHeaders } from "@/lib/admin-headers";
+import { metricguardApiUrl } from "@/lib/api-url";
 import { safeAuth } from "@/lib/auth-helper";
 import { hasPermission } from "@/lib/roles";
 
@@ -16,10 +17,7 @@ export const runtime = "nodejs";
 // that flag and (a) surfaces a toast to the admin and (b) emits the Sentry
 // alert so the silent-drought failure mode is no longer silent.
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.METRICGUARD_API_URL ||
-  "https://api.metricguard.io";
+const API_URL = metricguardApiUrl();
 
 async function getLicenseKey(): Promise<string | null> {
   try {

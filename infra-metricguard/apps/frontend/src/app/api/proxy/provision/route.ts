@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { auth } from "@clerk/nextjs/server";
+import { metricguardApiUrl } from "@/lib/api-url";
 
-const API_URL =
-  process.env.NEXT_PUBLIC_API_URL ||
-  process.env.METRICGUARD_API_URL ||
-  "https://api.metricguard.io";
+const API_URL = metricguardApiUrl();
 
 // Shared secret between this Next.js server-side proxy and the Go API.
 // Kept in MG_INTERNAL_PROVISION_TOKEN on both sides; never exposed to
