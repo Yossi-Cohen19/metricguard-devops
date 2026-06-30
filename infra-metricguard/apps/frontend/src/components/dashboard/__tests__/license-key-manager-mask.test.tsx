@@ -3,6 +3,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { LicenseKeyManager } from '@/components/dashboard/license-key-manager';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
+
 // Plan 4 Phase 3 Inc 13 Task 13.4 (CRITICAL GAP-2) — pin the visible mask
 // format on LicenseKeyManager's main display. The previous prefix-mask
 // (mg_basi*****) leaked the literal "basi" body even for Enterprise orgs.

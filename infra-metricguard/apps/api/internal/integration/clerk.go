@@ -29,6 +29,50 @@ type orgMetadataPatch struct {
 	PrivateMetadata map[string]any `json:"private_metadata,omitempty"`
 }
 
+// OrgMetadata is the subset of Clerk's organization response we need for
+// server-side reconciliation. The raw license key lives only in
+// private_metadata, so callers must never log this struct.
+type OrgMetadata struct {
+	PublicMetadata  map[string]any `json:"public_metadata"`
+	PrivateMetadata map[string]any `json:"private_metadata"`
+}
+
+// GetOrgMetadata returns the public/private metadata for one Clerk org.
+func (c *ClerkClient) GetOrgMetadata(orgID string) (OrgMetadata, error) {
+	if c == nil {
+		return OrgMetadata{}, fmt.Errorf("clerk client is nil")
+	}
+	req, err := http.NewRequest(http.MethodGet,
+		fmt.Sprintf("%s/organizations/%s", c.baseURL, orgID), nil)
+	if err != nil {
+		return OrgMetadata{}, fmt.Errorf("create request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+c.secretKey)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return OrgMetadata{}, fmt.Errorf("clerk API call: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		return OrgMetadata{}, fmt.Errorf("clerk API error: status %d", resp.StatusCode)
+	}
+
+	var org OrgMetadata
+	if err := json.NewDecoder(resp.Body).Decode(&org); err != nil {
+		return OrgMetadata{}, fmt.Errorf("decode organization metadata: %w", err)
+	}
+	if org.PublicMetadata == nil {
+		org.PublicMetadata = map[string]any{}
+	}
+	if org.PrivateMetadata == nil {
+		org.PrivateMetadata = map[string]any{}
+	}
+	return org, nil
+}
+
 // patchOrgMetadata sends a PATCH to Clerk to merge fields into org metadata.
 func (c *ClerkClient) patchOrgMetadata(
 	orgID string,

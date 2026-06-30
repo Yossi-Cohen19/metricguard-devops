@@ -55,6 +55,12 @@ integrations:
   # Drives single-origin CORS (Access-Control-Allow-Origin) + Stripe
   # success/cancel/return URLs. Apex is canonical post-migration.
   frontendURL: https://metricguard.io
+  # Phase 2 smoke, 2026-06-30: the Stripe test-mode webhook endpoint is pinned
+  # to 2026-03-25.dahlia while the deployed stripe-go expects 2025-08-27.basil.
+  # Keep this staging migration knob on until the endpoint can be recreated at
+  # the SDK-pinned version; production must stay false unless a coordinated
+  # Stripe API-version migration is underway.
+  stripeIgnoreApiVersionMismatch: true
 
 serviceAccount:
   annotations:

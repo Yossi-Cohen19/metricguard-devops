@@ -99,6 +99,8 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: stripe-webhook-secret
                   optional: true
+            - name: STRIPE_IGNORE_API_VERSION_MISMATCH
+              value: {{ .Values.integrations.stripeIgnoreApiVersionMismatch | default false | quote }}
             - name: STRIPE_PRO_PRICE_ID
               valueFrom:
                 secretKeyRef:

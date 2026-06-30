@@ -84,6 +84,7 @@ db:
 integrations:
   secretName: metricguard-integrations
   frontendURL: http://dashboard.metricguard.local
+  stripeIgnoreApiVersionMismatch: false
 
 # Health check
 health:

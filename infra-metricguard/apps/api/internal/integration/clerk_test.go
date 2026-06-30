@@ -46,6 +46,39 @@ func metadataMap(t *testing.T, body map[string]any, key string) map[string]any {
 	return m
 }
 
+func TestGetOrgMetadataReadsPrivateAndPublicMetadata(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Fatalf("method = %s, want GET", r.Method)
+		}
+		if r.URL.Path != "/organizations/org_test" {
+			t.Fatalf("path = %s, want /organizations/org_test", r.URL.Path)
+		}
+		if got := r.Header.Get("Authorization"); got != "Bearer sk_test" {
+			t.Fatalf("Authorization = %q, want Bearer sk_test", got)
+		}
+		_, _ = w.Write([]byte(`{
+			"public_metadata": {"tier": "credits"},
+			"private_metadata": {"metricguard_license_key": "mg_credits_secret"}
+		}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	client := NewClerkClient("sk_test")
+	client.baseURL = srv.URL
+
+	got, err := client.GetOrgMetadata("org_test")
+	if err != nil {
+		t.Fatalf("GetOrgMetadata: %v", err)
+	}
+	if got.PublicMetadata["tier"] != "credits" {
+		t.Fatalf("public tier = %#v, want credits", got.PublicMetadata["tier"])
+	}
+	if got.PrivateMetadata["metricguard_license_key"] != "mg_credits_secret" {
+		t.Fatalf("private license key = %#v, want raw key", got.PrivateMetadata["metricguard_license_key"])
+	}
+}
+
 func TestUpdateOrgLicenseKeyStoresRawKeyOnlyInPrivateMetadata(t *testing.T) {
 	client, body := captureClerkPatch(t)
 

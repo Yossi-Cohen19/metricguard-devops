@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { Check, Copy, Eye, EyeOff, Loader2, RefreshCw, Shield } from "lucide-react";
 import { toast } from "sonner";
 import { LicenseBadge } from "@/components/dashboard/license-badge";
@@ -30,6 +31,7 @@ function shouldUseClientTier(clientTier: string | null, serverTier: string | nul
 }
 
 export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier }: Props) {
+  const router = useRouter();
   const [revealed, setRevealed] = useState(false);
   const [copied, setCopied] = useState(false);
   const [licenseKey, setLicenseKey] = useState(initialKey);
@@ -100,6 +102,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
             if (data.license_key) {
               setLicenseKey(data.license_key);
               setRetrying(false);
+              router.refresh();
               return;
             }
           }
@@ -114,7 +117,7 @@ export function LicenseKeyManager({ isAdmin, orgId, licenseKey: initialKey, tier
     return () => {
       controller.abort();
     };
-  }, [initialKey]);
+  }, [initialKey, isAdmin, router]);
 
   // Viewers without license:manage never see, reveal, or copy the raw key.
   // The key is not even sent to their browser (settings/page.tsx passes null).

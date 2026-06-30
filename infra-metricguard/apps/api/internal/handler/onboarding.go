@@ -1,12 +1,14 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -304,10 +306,25 @@ func (h *OnboardingHandler) provision(
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Row already existed — concurrent webhook delivery or a
 		// post-signup proxy fallback. Roll back the orgs INSERT (it was a
-		// no-op via ON CONFLICT but the tx still has to release) and
-		// return the existing key shape for backward compat with the
-		// dashboard; do NOT trigger a Clerk PATCH from this branch — G3-03.
+		// no-op via ON CONFLICT but the tx still has to release). If Clerk
+		// confirms the raw key is missing, recover by migrating a validated
+		// legacy public key into private metadata or, if none exists, rotating
+		// the existing DB row to a fresh key. Otherwise leave the row untouched
+		// so a transient Clerk read miss cannot invalidate CI.
 		_ = tx.Rollback(ctx)
+		recovered, tier, credits, recoverErr := h.recoverMissingClerkLicenseKey(ctx, orgID)
+		if recoverErr != nil {
+			h.log.Error("self-provision recovery skipped", "error", recoverErr, "org_id", orgID)
+		}
+		if recovered {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"status":                  "recovered_existing_license",
+				"license_key_provisioned": true,
+				"tier":                    tier,
+				"credits":                 credits,
+			})
+			return
+		}
 		writeJSON(w, http.StatusOK, map[string]string{
 			"status":  "already_provisioned",
 			"message": "organization already has a license",
@@ -356,6 +373,140 @@ func (h *OnboardingHandler) provision(
 		"tier":                    "credits",
 		"credits":                 0,
 	})
+}
+
+// recoverMissingClerkLicenseKey repairs a narrow post-signup dead end:
+// licenses.key_hash exists, but Clerk private_metadata no longer contains the
+// raw key, so the dashboard cannot ever reveal it. If an old public-metadata
+// key is still present and matches the DB hash, migrate it into private
+// metadata without invalidating CI. Otherwise, mint a fresh key. To avoid
+// rotating keys on a transient dashboard-side metadata miss, this path first
+// asks Clerk directly and only repairs when Clerk confirms the private key is
+// absent.
+func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
+	ctx context.Context,
+	orgID string,
+) (bool, string, int, error) {
+	if h.clerk == nil {
+		return false, "", 0, nil
+	}
+	meta, err := h.clerk.GetOrgMetadata(orgID)
+	if err != nil {
+		return false, "", 0, fmt.Errorf("check Clerk metadata: %w", err)
+	}
+	if key, _ := meta.PrivateMetadata["metricguard_license_key"].(string); strings.TrimSpace(key) != "" {
+		return false, "", 0, nil
+	}
+	legacyPublicKey, _ := meta.PublicMetadata["metricguard_license_key"].(string)
+	legacyPublicKey = strings.TrimSpace(legacyPublicKey)
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		return false, "", 0, fmt.Errorf("begin recovery tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	var (
+		oldJWTEnc        []byte
+		oldJWTPlain      string
+		keyHash          []byte
+		storedTier       string
+		stripeCustomerID string
+		active           bool
+		credits          int
+	)
+	if err := tx.QueryRow(ctx, `
+		SELECT jwt_token_enc, COALESCE(jwt_token, ''), key_hash, tier,
+		       COALESCE(stripe_customer_id, ''), active, credits
+		FROM licenses
+		WHERE org_id = $1
+		FOR UPDATE
+	`, orgID).Scan(
+		&oldJWTEnc, &oldJWTPlain, &keyHash, &storedTier, &stripeCustomerID, &active, &credits,
+	); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, "", 0, nil
+		}
+		return false, "", 0, fmt.Errorf("read existing license: %w", err)
+	}
+	if !active {
+		return false, "", 0, nil
+	}
+
+	jwtTier := license.Tier(storedTier)
+	if !isKnownTier(jwtTier) {
+		jwtTier = license.TierCredits
+	}
+	dbTier := storedTier
+	if storedTier == "free" || storedTier == "pro" || storedTier == "" {
+		dbTier = string(jwtTier)
+	}
+
+	if legacyPublicKey != "" {
+		if bytes.Equal(keyHash, license.HashKey(legacyPublicKey)) {
+			clerkTier := storedTier
+			if clerkTier == "" {
+				clerkTier = string(jwtTier)
+			}
+			if err := h.clerk.UpdateOrgOnUpgrade(orgID, clerkTier, stripeCustomerID, legacyPublicKey); err != nil {
+				return false, "", 0, fmt.Errorf("migrate legacy public key to Clerk private metadata: %w", err)
+			}
+			h.log.Info("self-provision migrated legacy public Clerk license key", "org_id", orgID, "tier", clerkTier)
+			return true, clerkTier, credits, nil
+		}
+		h.log.Warn("legacy public Clerk license key did not match DB hash; rotating recovery key", "org_id", orgID)
+	}
+
+	newKey, err := generateLicenseKey(license.PrefixForTier(jwtTier))
+	if err != nil {
+		return false, "", 0, fmt.Errorf("generate recovery key: %w", err)
+	}
+	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
+	if err != nil {
+		return false, "", 0, fmt.Errorf("sign recovery JWT: %w", err)
+	}
+	jwtEnc, err := encodeJWT(h.cr, jwt)
+	if err != nil {
+		return false, "", 0, fmt.Errorf("encrypt recovery JWT: %w", err)
+	}
+
+	oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
+	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'self_provision_recovery')
+			 ON CONFLICT (jti) DO NOTHING`,
+			oldJTI, orgID,
+		); err != nil {
+			return false, "", 0, fmt.Errorf("revoke old recovery jti: %w", err)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `
+		UPDATE licenses
+		SET tier = $1,
+		    key_hash = $2,
+		    jwt_token = '',
+		    jwt_token_enc = $3,
+		    jwt_expires_at = $4,
+		    legacy_key = false
+		WHERE org_id = $5 AND active = true
+	`, dbTier, license.HashKey(newKey), jwtEnc, jwtExp, orgID); err != nil {
+		return false, "", 0, fmt.Errorf("update recovered license: %w", err)
+	}
+
+	if err := h.clerk.UpdateOrgOnUpgrade(orgID, dbTier, stripeCustomerID, newKey); err != nil {
+		return false, "", 0, fmt.Errorf("patch recovered key to Clerk: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		// Best-effort cleanup: avoid leaving Clerk with a freshly displayed
+		// key that the DB did not commit. The old DB key remains authoritative.
+		_ = h.clerk.UpdateOrgLicenseKey(orgID, "")
+		return false, "", 0, fmt.Errorf("commit recovery tx: %w", err)
+	}
+
+	h.log.Info("self-provision recovered missing Clerk license key", "org_id", orgID, "tier", dbTier)
+	return true, dbTier, credits, nil
 }
 
 // sanitizeOrgName strips ASCII control characters (other than tab) from
