@@ -19,9 +19,11 @@ ingress:
   className: alb
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
+    alb.ingress.kubernetes.io/group.name: metricguard-production
+    alb.ingress.kubernetes.io/healthcheck-path: /api/health
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80,"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
     alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
   tls:
