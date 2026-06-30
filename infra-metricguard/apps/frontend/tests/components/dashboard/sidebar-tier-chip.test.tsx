@@ -42,13 +42,13 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(SIDEBAR_SRC).toContain('data-testid="sidebar-tier-dot"');
   });
 
-  it('TierChip renders Free label when tier is null/undefined/free (iteration 2: chip always shows)', () => {
-    expect(SIDEBAR_SRC).toMatch(/tierLabelLocal\(tier\s*\?\?\s*"free"\)/);
+  it('TierChip does not turn unknown/null tier state into a visible Free chip', () => {
+    expect(SIDEBAR_SRC).toContain('if (!tier) return null');
+    expect(SIDEBAR_SRC).not.toMatch(/tierLabelLocal\(tier\s*\?\?\s*"free"\)/);
   });
 
   it('TierChip maps enterprise/pro tier to "Enterprise" label', () => {
-    // Match either the inline-ternary form or a regular if-branch
-    expect(SIDEBAR_SRC).toMatch(/t\s*===\s*"enterprise"\s*\|\|\s*t\s*===\s*"pro"/);
+    expect(SIDEBAR_SRC).toContain('isEnterpriseTier(t)');
     expect(SIDEBAR_SRC).toContain('return "Enterprise"');
   });
 
@@ -66,7 +66,8 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     tier: string | null | undefined;
     collapsed: boolean;
   }) {
-    const t = tier ?? 'free';
+    if (!tier) return null;
+    const t = tier;
     const label =
       t === 'enterprise' || t === 'pro'
         ? 'Enterprise'
@@ -94,13 +95,13 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(dot.getAttribute('aria-label')).toMatch(/license tier:\s*enterprise/i);
   });
 
-  it('tier=free → renders "Free" chip (iteration 2: chip always shows)', () => {
+  it('tier=free → renders "Free" chip when free is a known tier value', () => {
     render(<StandaloneTierChip tier="free" collapsed={false} />);
     expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('Free');
   });
 
-  it('tier=null → renders "Free" chip (no fallback to null)', () => {
+  it('tier=null → renders no chip instead of inventing Free', () => {
     render(<StandaloneTierChip tier={null} collapsed={false} />);
-    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('Free');
+    expect(screen.queryByTestId('sidebar-tier-chip')).not.toBeInTheDocument();
   });
 });

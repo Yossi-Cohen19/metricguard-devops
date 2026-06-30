@@ -28,6 +28,9 @@ function shouldUseClientTier(clientTier: string | null, serverTier: string | nul
   if (!serverTier) return true;
   const client = clientTier.toLowerCase();
   const server = serverTier.toLowerCase();
+  if (server === "enterprise" || server === "pro") {
+    return client === "enterprise" || client === "pro";
+  }
   return !(client === "free" && PAID_TIERS.has(server));
 }
 

@@ -20,7 +20,10 @@ export async function GET() {
     const { auth } = await import("@clerk/nextjs/server");
     const session = await auth();
     if (!session.orgId) {
-      return NextResponse.json({ tier: "free", stripe_customer_id: null });
+      return NextResponse.json(
+        { error: "no_active_org", stripe_customer_id: null },
+        { status: 401 },
+      );
     }
 
     const clerkApiKey = process.env.CLERK_SECRET_KEY;
@@ -33,7 +36,10 @@ export async function GET() {
     );
 
     if (!res.ok) {
-      return NextResponse.json({ tier: "free", stripe_customer_id: null });
+      return NextResponse.json(
+        { error: "clerk_metadata_unavailable", stripe_customer_id: null },
+        { status: 503 },
+      );
     }
 
     const org = await res.json();
@@ -41,23 +47,44 @@ export async function GET() {
     const privateMetadata = org.private_metadata ?? {};
     const licenseKey = privateMetadata.metricguard_license_key;
     const hasLicense = typeof licenseKey === "string" && licenseKey.length > 0;
+    if (!hasLicense) {
+      return NextResponse.json(
+        {
+          error: "license_not_provisioned",
+          stripe_customer_id: publicMetadata.stripe_customer_id || null,
+        },
+        { status: 409 },
+      );
+    }
+
     let tier = displayTierForLicense(publicMetadata.tier || "free", hasLicense);
 
-    if (hasLicense) {
-      try {
-        const infoRes = await fetch(`${apiBaseUrl()}/api/v1/license/info`, {
-          headers: { "X-License-Key": licenseKey },
-          cache: "no-store",
-        });
-        if (infoRes.ok) {
-          const info = await infoRes.json();
-          if (typeof info.tier === "string" && info.tier.length > 0) {
-            tier = displayTierForLicense(info.tier, true);
-          }
-        }
-      } catch {
-        // Clerk metadata remains the fallback if the licensing API is unavailable.
+    try {
+      const infoRes = await fetch(`${apiBaseUrl()}/api/v1/license/info`, {
+        headers: { "X-License-Key": licenseKey },
+        cache: "no-store",
+      });
+      if (!infoRes.ok) {
+        return NextResponse.json(
+          {
+            error: "license_info_unavailable",
+            stripe_customer_id: publicMetadata.stripe_customer_id || null,
+          },
+          { status: 503 },
+        );
       }
+      const info = await infoRes.json();
+      if (typeof info.tier === "string" && info.tier.length > 0) {
+        tier = displayTierForLicense(info.tier, true);
+      }
+    } catch {
+      return NextResponse.json(
+        {
+          error: "license_info_unavailable",
+          stripe_customer_id: publicMetadata.stripe_customer_id || null,
+        },
+        { status: 503 },
+      );
     }
 
     return NextResponse.json({
@@ -65,6 +92,9 @@ export async function GET() {
       stripe_customer_id: publicMetadata.stripe_customer_id || null,
     });
   } catch {
-    return NextResponse.json({ tier: "free", stripe_customer_id: null });
+    return NextResponse.json(
+      { error: "tier_check_unavailable", stripe_customer_id: null },
+      { status: 503 },
+    );
   }
 }

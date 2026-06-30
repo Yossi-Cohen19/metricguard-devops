@@ -19,9 +19,11 @@ const CommandPalette = dynamic(
 export function DashboardLayoutShell({
   children,
   demoMode,
+  initialTier,
 }: {
   children: React.ReactNode;
   demoMode: boolean;
+  initialTier?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -33,6 +35,7 @@ export function DashboardLayoutShell({
         onToggle={() => setCollapsed(!collapsed)}
         mobileOpen={mobileOpen}
         onMobileClose={() => setMobileOpen(false)}
+        initialTier={initialTier}
       />
       <div className="flex flex-1 flex-col overflow-hidden">
         <Header
