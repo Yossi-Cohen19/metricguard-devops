@@ -262,9 +262,9 @@ export function PlatformCoverageBand() {
             })}
           </div>
           <p className="mt-8 text-center text-xs text-slate-500">
-            Dashboard-managed LCFL covers Prometheus, Datadog, CloudWatch, GCP, and Azure.
-            Additional live-cardinality backends are scanner-side env options. Static detection
-            runs locally in CLI and CI.
+            Dashboard-managed LCFL can be configured for Prometheus, Datadog, CloudWatch,
+            GCP, and Azure. Additional live-cardinality backends are scanner-side env
+            options. Static detection runs locally in CLI and CI.
           </p>
         </div>
       </div>

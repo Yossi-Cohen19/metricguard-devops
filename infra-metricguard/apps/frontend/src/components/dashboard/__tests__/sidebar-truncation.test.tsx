@@ -1,5 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
 // Plan 4 Phase 3 Inc 13 Task 13.14 — long org/repo names must
@@ -21,6 +21,19 @@ vi.mock('next/dynamic', () => ({
 }));
 
 import { Sidebar } from '@/components/dashboard/sidebar';
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      throw new Error('client_endpoint_blocked');
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe('<Sidebar /> org/repo line truncation (Inc 13 Task 13.14)', () => {
   it('renders the org-switcher wrapper with min-w-0 so long names truncate', () => {
@@ -61,5 +74,31 @@ describe('<Sidebar /> org/repo line truncation (Inc 13 Task 13.14)', () => {
         process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = original;
       }
     }
+  });
+
+  it('renders an authoritative server-provided Enterprise tier before the client probe runs', () => {
+    render(
+      <Sidebar collapsed={false} onToggle={() => {}} initialTier="enterprise" />,
+    );
+
+    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent(
+      'Enterprise',
+    );
+    expect(screen.queryByText('Free')).not.toBeInTheDocument();
+  });
+
+  it('does not downgrade a server-provided paid tier when the client tier probe is blocked', async () => {
+    const fetchMock = vi.mocked(global.fetch);
+    const { findByTestId } = render(
+      <Sidebar collapsed={false} onToggle={() => {}} initialTier="credits" />,
+    );
+
+    const chip = await findByTestId('sidebar-tier-chip');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/proxy/billing/tier-check',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+    expect(chip).toHaveTextContent('Pay-as-you-Go');
+    expect(screen.queryByText('Free')).not.toBeInTheDocument();
   });
 });

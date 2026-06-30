@@ -53,10 +53,10 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-xl font-semibold text-foreground">Live Cardinality Feedback</h2>
           <p className="mt-3">
-            Enterprise LCFL is opt-in. Dashboard-managed provider credentials currently cover
-            Prometheus, Datadog, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor. The CLI
-            can also use environment-provided provider credentials for additional scanner-side
-            live-provider integrations when explicitly enabled by your organization.
+            Enterprise LCFL is opt-in. Dashboard-managed provider credentials can be configured
+            for Prometheus, Datadog, AWS CloudWatch, GCP Cloud Monitoring, and Azure Monitor.
+            The CLI can also use environment-provided provider credentials for additional
+            scanner-side live-provider integrations when explicitly enabled by your organization.
           </p>
         </section>
 

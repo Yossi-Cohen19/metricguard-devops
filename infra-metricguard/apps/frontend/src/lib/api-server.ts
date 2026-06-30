@@ -15,16 +15,20 @@ import { unstable_cache, revalidateTag } from "next/cache";
 export const LICENSE_KEY_CACHE_TAG = (orgId: string) => `license-key:${orgId}`;
 
 // rank=54: split the Clerk fetch into an ok-or-fail discriminated result
-// so unstable_cache only memoizes successful reads. A transient !res.ok
-// or thrown fetch (DNS blip, Clerk 5xx) used to be cached as null for
-// the full 60s revalidate window — every caller for the next minute then
-// saw "no license key" even after Clerk recovered. Returning the typed
-// failure shape from fetchOrNull lets the outer getOrgLicenseKey skip the
-// unstable_cache wrap on failure so the next caller retries Clerk
-// immediately.
+// so unstable_cache only memoizes successful license-key reads. A transient
+// !res.ok, thrown fetch, or missing private metadata key must not be cached
+// as null for the full 60s revalidate window — every caller for the next
+// minute would otherwise see "no license key" even after provisioning or
+// metadata recovery completes.
 type ClerkLicenseFetchResult =
-  | { ok: true; key: string | null }
+  | { ok: true; key: string }
   | { ok: false };
+
+class LicenseKeyUnavailableError extends Error {
+  constructor() {
+    super("license_key_unavailable");
+  }
+}
 
 const fetchLicenseKeyFromClerkOrNull = async (
   orgId: string,
@@ -41,7 +45,11 @@ const fetchLicenseKeyFromClerkOrNull = async (
       return { ok: false };
     }
     const org = await res.json();
-    return { ok: true, key: org.private_metadata?.metricguard_license_key || null };
+    const key = org.private_metadata?.metricguard_license_key;
+    if (typeof key !== "string" || key.length === 0) {
+      return { ok: false };
+    }
+    return { ok: true, key };
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error("clerk_metadata_fetch_threw", { orgId, message: (e as Error)?.message });
@@ -61,9 +69,9 @@ const fetchLicenseKeyFromClerkOrNull = async (
  * type is the contract. Throwing here previously bubbled to
  * (dashboard)/error.tsx for users without an org context.
  *
- * rank=54: only cache the ok branch so transient failures don't poison
- * the 60s window. Failure returns null AND bypasses the cache so the
- * next caller hits Clerk immediately.
+ * rank=54/Phase 2: only cache the ok-with-key branch so transient failures
+ * and not-yet-provisioned metadata don't poison the 60s window. Failure
+ * returns null and invalidates the tag so the next caller retries Clerk.
  */
 export async function getOrgLicenseKey(): Promise<string | null> {
   const { orgId } = await auth();
@@ -72,20 +80,21 @@ export async function getOrgLicenseKey(): Promise<string | null> {
   const cached = unstable_cache(
     async () => {
       const result = await fetchLicenseKeyFromClerkOrNull(orgId);
-      return result;
+      if (!result.ok) {
+        throw new LicenseKeyUnavailableError();
+      }
+      return result.key;
     },
     [`org-license-key`, orgId],
     { tags: [LICENSE_KEY_CACHE_TAG(orgId)], revalidate: 60 },
   );
-  const wrapped = await cached();
-  if (!wrapped.ok) {
-    // Transient — bypass the just-cached entry so the next caller
-    // retries Clerk. Clerk's own metadata writes will revalidateTag()
-    // the entry on the next successful write.
+  try {
+    return await cached();
+  } catch {
+    // Transient or not-yet-provisioned — keep the next request fresh.
     revalidateTag(LICENSE_KEY_CACHE_TAG(orgId));
     return null;
   }
-  return wrapped.key;
 }
 
 export function invalidateOrgLicenseKey(orgId: string): void {

@@ -17,10 +17,11 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { isCreditsTier, isEnterpriseTier } from "@/lib/license/tier";
+import { cn } from "@/lib/utils";
 
 const OrganizationSwitcher = dynamic(
   () => import("@clerk/nextjs").then((mod) => mod.OrganizationSwitcher),
@@ -63,6 +64,7 @@ interface SidebarProps {
   onToggle: () => void;
   mobileOpen?: boolean;
   onMobileClose?: () => void;
+  initialTier?: string | null;
 }
 
 function TierChip({
@@ -81,7 +83,8 @@ function TierChip({
   // their current tier is. The prior "hide on free" gate was opinionated
   // sidebar cleanliness but it left free orgs with no tier indicator at
   // all, defeating the Yossi-flagged bug fix.
-  const label = tierLabelLocal(tier ?? "free");
+  if (!tier) return null;
+  const label = tierLabelLocal(tier);
   if (collapsed) {
     return (
       <span
@@ -105,10 +108,30 @@ function TierChip({
 
 function tierLabelLocal(tier: string): string {
   const t = tier.toLowerCase();
-  if (t === "enterprise" || t === "pro") return "Enterprise";
+  if (isEnterpriseTier(t)) return "Enterprise";
   if (t === "credits") return "Pay-as-you-Go";
   if (t === "basic") return "Basic";
   return "Free";
+}
+
+function normalizeTierInfo(tier: string | null | undefined): { tier: string } | null {
+  if (!tier) return null;
+  const normalized = tier.toLowerCase();
+  if (isEnterpriseTier(normalized)) return { tier: normalized };
+  if (isCreditsTier(normalized)) return { tier: "credits" };
+  if (normalized === "basic") return { tier: "basic" };
+  return { tier: "free" };
+}
+
+function shouldAcceptClientTier(
+  currentTier: string | null | undefined,
+  nextTier: string | null | undefined,
+): boolean {
+  if (!nextTier) return false;
+  if (isEnterpriseTier(currentTier)) return isEnterpriseTier(nextTier);
+  const currentPaid = isEnterpriseTier(currentTier) || isCreditsTier(currentTier);
+  const nextPaid = isEnterpriseTier(nextTier) || isCreditsTier(nextTier);
+  return nextPaid || !currentPaid;
 }
 
 function NavItems({
@@ -143,9 +166,9 @@ function NavItems({
               const active = pathname.startsWith(item.href);
               const isCreditItem = item.href === "/credits";
               const pill = !collapsed && isCreditItem && tierInfo ? (
-                tierInfo.tier === "enterprise" || tierInfo.tier === "pro" ? (
+                isEnterpriseTier(tierInfo.tier) ? (
                   <span className="ml-auto text-[10px] font-semibold rounded-full bg-severity-medium/20 text-severity-medium px-1.5 py-0.5 leading-none">ENT</span>
-                ) : tierInfo.tier === "credits" ? (
+                ) : isCreditsTier(tierInfo.tier) ? (
                   <span className="ml-auto text-[10px] font-mono font-semibold rounded-full bg-primary/15 text-primary px-1.5 py-0.5 leading-none">
                     {tierInfo.available ?? "—"}
                   </span>
@@ -190,9 +213,22 @@ function NavItems({
   );
 }
 
-export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: SidebarProps) {
+export function Sidebar({
+  collapsed,
+  onToggle,
+  mobileOpen,
+  onMobileClose,
+  initialTier,
+}: SidebarProps) {
   const pathname = usePathname();
-  const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(null);
+  const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(() =>
+    normalizeTierInfo(initialTier)
+  );
+
+  useEffect(() => {
+    const normalized = normalizeTierInfo(initialTier);
+    if (normalized) setTierInfo(normalized);
+  }, [initialTier]);
 
   // Fetch fresh tier+balance for the active Clerk org. This used to keep a
   // 60-second sessionStorage cache under one global key, which meant org
@@ -200,14 +236,17 @@ export function Sidebar({ collapsed, onToggle, mobileOpen, onMobileClose }: Side
   useEffect(() => {
     const controller = new AbortController();
     const persist = (value: { tier: string; available?: number }) => {
-      setTierInfo(value);
+      setTierInfo((current) => {
+        if (!shouldAcceptClientTier(current?.tier, value.tier)) return current;
+        return value;
+      });
     };
 
     fetch("/api/proxy/billing/tier-check", { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!d || controller.signal.aborted) return;
-        if (d.tier === "credits") {
+        if (isCreditsTier(d.tier)) {
           fetch("/api/credits/balance", { signal: controller.signal })
             .then((r) => (r.ok ? r.json() : null))
             .then((b) => {
