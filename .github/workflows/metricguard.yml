@@ -44,3 +44,7 @@ jobs:
           # a known, expected failure mode for community PRs and the run
           # is non-required.
           license-key: ${{ secrets.MG_LICENSE_KEY }}
+          # Phase 2 staging canary: the repo secret is a staging license key,
+          # so activation must target the staging API instead of the CLI's
+          # production default.
+          api-url: https://staging-api.metricguard.io
