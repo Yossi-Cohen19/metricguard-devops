@@ -41,12 +41,13 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--diff",
         help:
-          "Only scan files changed vs. BASE_REF (e.g. origin/main, HEAD~1). Requires the scan path to be a Git repository.",
+          "Only scan files changed vs. BASE_REF (e.g. origin/main, HEAD~1). Requires a Git worktree; if no Git repository is found, MetricGuard falls back to a full scan with a warning.",
       },
       {
         flag: "--staged",
+        enterpriseOnly: true,
         help:
-          "Only scan files currently staged with git add. Ideal for pre-commit workflows. Mutually exclusive with --diff.",
+          "Only scan files currently staged with git add. Enterprise CI/CD feature. Requires a Git worktree; if no Git repository is found, MetricGuard falls back to a full scan with a warning. Mutually exclusive with --diff.",
       },
     ],
   },
@@ -92,8 +93,9 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       },
       {
         flag: "--pr-comment-file",
+        enterpriseOnly: true,
         help:
-          "Generate a Markdown PR comment with executive summary, findings table, and one-click GitHub suggestion blocks. Use with: gh pr comment $PR --body-file <FILE>",
+          "Generate a Markdown PR comment with executive summary, findings table, and copy/paste remediation snippets. Use with: gh pr comment $PR --body-file <FILE>",
       },
       {
         flag: "--report executive",
@@ -102,12 +104,13 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       },
       {
         flag: "--report-file",
-        help: "Write the --report output to FILE (default: stdout).",
+        help:
+          "Write the --report output to FILE. If omitted, the report is printed after the main output on stdout; set --output/--report-file to keep JSON/SARIF/JUnit streams separate.",
       },
       {
         flag: "--export-patch",
         help:
-          "Export remediation suggestions as a unified diff .patch file. Review with git apply --check FILE; apply with git apply FILE.",
+          "Export remediation suggestions as a human-readable review file (copy/paste only; not a unified diff and not valid for git apply / patch).",
       },
       {
         flag: "--evidence",
@@ -125,13 +128,13 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--fail-on",
         exampleHref: "#ci-cd",
         help:
-          "Minimum severity that produces a non-zero exit code (critical, high, medium, low, info). Overrides the value in metricguard.yml.",
+          "Minimum severity that exits 1 when an actionable finding at or above this threshold is found (critical, high, medium, low, info). Overrides the value in metricguard.yml.",
       },
       {
         flag: "--policy",
         exampleHref: "#suppression",
         help:
-          "Path to a metricguard-policy.yml with FinOps cost budgets, severity gates, and per-team / per-directory scoped rules. Policy violations cause a non-zero exit code.",
+          "Path to a metricguard-policy.yml with FinOps cost budgets, severity gates, and per-team / per-directory scoped rules. Policy violations exit 1; missing or invalid explicit policy files exit 2.",
       },
     ],
   },
@@ -173,7 +176,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--upload",
         status: "preview",
         help:
-          "Upload scan results (SARIF) to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Credits-tier scan --upload uses the scan credit reservation; Enterprise uploads are unlimited. Independent of --format — works with any output.",
+          "Upload scan results to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Upload is independent of --format: MetricGuard generates the SaaS SARIF payload internally even when local output is json or junit. Credits-tier scan --upload uses the scan credit reservation; Enterprise uploads are unlimited.",
       },
       {
         flag: "--license-key",
