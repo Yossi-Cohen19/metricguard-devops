@@ -33,7 +33,8 @@ ingress:
 apiUrl: http://metricguard-api-metricguard-api:8080
 
 awsSecrets:
-  prefix: metricguard/production
+  prefix: metricguard
+  suffix: -prod
 
 resources:
   requests:

@@ -38,7 +38,8 @@ aws:
   region: us-east-1
 
 awsSecrets:
-  prefix: metricguard/production
+  prefix: metricguard
+  suffix: -prod
 
 resources:
   requests:
@@ -58,6 +59,7 @@ db:
 
 integrations:
   frontendURL: https://metricguard.io
+  stripeIgnoreApiVersionMismatch: true
 
 # IRSA binding (Sprint F / Codex Gate B blocker). The ClusterSecretStore
 # (templates/cluster-secret-store.yaml) authenticates ESO + the API to AWS

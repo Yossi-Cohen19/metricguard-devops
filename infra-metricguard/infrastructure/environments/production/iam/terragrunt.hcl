@@ -38,14 +38,14 @@ locals {
   # so the IRSA blast radius is exactly the secrets in use, nothing more.
   # Keep this list in sync with deploy/charts/*/templates/externalsecret*.yaml.
   app_secret_arns = [
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/stripe-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/jwt-signing-key-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/crypto-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/db-app-credentials-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/db-credentials-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/clerk-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/jira-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/slack-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/stripe-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jwt-signing-key-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/crypto-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-app-credentials-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-credentials-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-prod-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-prod-*",
     # RDS-managed master secret (auto-rotated). Scoped to the rds!db- family
     # rather than every rds!* secret in the account.
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-*",

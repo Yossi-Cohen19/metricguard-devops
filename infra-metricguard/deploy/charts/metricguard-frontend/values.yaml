@@ -44,6 +44,7 @@ clerkSecretName: metricguard-clerk-credentials
 # overwriting staging secrets in the same AWS account.
 awsSecrets:
   prefix: metricguard
+  suffix: ""
 
 # Backend API URL (internal cluster DNS)
 apiUrl: http://metricguard-api-metricguard-api:8080

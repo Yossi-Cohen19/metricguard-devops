@@ -73,6 +73,7 @@ aws:
 # overwriting staging secrets in the same AWS account.
 awsSecrets:
   prefix: metricguard
+  suffix: ""
 
 resources:
   requests:
