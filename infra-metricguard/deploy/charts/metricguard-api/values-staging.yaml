@@ -7,10 +7,10 @@ image:
   pullPolicy: Always
 
 environment: staging
-# Runtime stays dev until Clerk Path 1 is ready. After the Clerk webhook
-# endpoint is configured and `metricguard/clerk:webhook_secret` exists, flip this
-# to `staging` to re-enable non-dev startup gates.
-runtimeEnv: dev
+# Runtime is staging now that Clerk Path 1 is verified: the Svix secret exists,
+# ExternalSecret syncs it, and a real `organization.created` replay provisioned
+# a credits-tier license.
+runtimeEnv: staging
 
 aws:
   region: us-east-1
