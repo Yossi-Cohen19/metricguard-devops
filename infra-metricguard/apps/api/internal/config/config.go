@@ -280,8 +280,9 @@ func (c *Config) Validate(log *slog.Logger) error {
 	// Clerk is mandatory outside dev. Without CLERK_SECRET_KEY the
 	// outbound metadata sync silently breaks; without
 	// CLERK_WEBHOOK_SECRET the /orgs/provision endpoint cannot verify
-	// signatures and falls open. Similarly, the frontend proxy fallback
-	// at /orgs/self-provision needs MG_INTERNAL_PROVISION_TOKEN.
+	// signatures and rejects every webhook with 401. Similarly, the
+	// frontend proxy fallback at /orgs/self-provision needs
+	// MG_INTERNAL_PROVISION_TOKEN.
 	if c.Env != "dev" {
 		if c.ClerkSecretKey == "" {
 			errs = append(errs, "CLERK_SECRET_KEY required in non-dev environments")
