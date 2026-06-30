@@ -173,8 +173,10 @@ func TestSignDeepScanToken_HasIssAudNbf(t *testing.T) {
 // again. Pre-fix, the function returned "mg_basic_" for both Credits and
 // Basic, so a Credits customer's regenerated key showed the legacy
 // product's prefix in the dashboard even though the JWT inside said
-// tier:credits. CLI was unaffected (it reads the JWT, not the prefix),
-// but the UX was wrong and tier-routing logs were confusing.
+// tier:credits. Legacy `pro` rows are the inverse: they are
+// Enterprise-equivalent and must not regenerate another mg_basic key.
+// CLI was unaffected when it already had a valid JWT (it reads the JWT, not
+// the prefix), but refresh/regenerate and tier-routing logs were confusing.
 func TestPrefixForTier(t *testing.T) {
 	cases := []struct {
 		tier Tier
@@ -183,7 +185,7 @@ func TestPrefixForTier(t *testing.T) {
 		{TierEnterprise, "mg_ent_"},
 		{TierCredits, "mg_credits_"},
 		{TierBasic, "mg_basic_"},
-		{Tier("pro"), "mg_basic_"},  // legacy 'pro' → basic fallback
+		{Tier("pro"), "mg_ent_"},    // legacy 'pro' is Enterprise-equivalent
 		{Tier("free"), "mg_basic_"}, // legacy 'free' → basic fallback
 		{Tier(""), "mg_basic_"},     // empty / unset → basic fallback
 		{Tier("unknown"), "mg_basic_"},
@@ -192,6 +194,25 @@ func TestPrefixForTier(t *testing.T) {
 		got := PrefixForTier(tc.tier)
 		if got != tc.want {
 			t.Errorf("PrefixForTier(%q) = %q; want %q", tc.tier, got, tc.want)
+		}
+	}
+}
+
+func TestCanonicalTier(t *testing.T) {
+	cases := []struct {
+		tier Tier
+		want Tier
+	}{
+		{TierEnterprise, TierEnterprise},
+		{TierCredits, TierCredits},
+		{TierBasic, TierBasic},
+		{Tier("pro"), TierEnterprise},
+		{Tier("free"), Tier("free")},
+		{Tier("unknown"), Tier("unknown")},
+	}
+	for _, tc := range cases {
+		if got := CanonicalTier(tc.tier); got != tc.want {
+			t.Errorf("CanonicalTier(%q) = %q; want %q", tc.tier, got, tc.want)
 		}
 	}
 }

@@ -1,0 +1,5 @@
+-- Down for 033_normalize_legacy_pro_tier.sql
+--
+-- No automatic reverse migration. Once `pro` rows have been normalized to
+-- `enterprise`, there is no safe way to distinguish formerly-legacy rows from
+-- rows that were already Enterprise without a separate audit snapshot.

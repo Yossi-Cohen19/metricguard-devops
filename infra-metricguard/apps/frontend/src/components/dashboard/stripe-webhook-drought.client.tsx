@@ -26,8 +26,9 @@ const ALERT_THRESHOLD_DAYS = 7;
 
 export interface StripeWebhookDroughtProps {
   isAdmin: boolean;
+  canTestWebhook?: boolean;
   // ISO timestamp of the most recent processed Stripe webhook, or null when
-  // no event has been seen yet for this org.
+  // no event has been seen yet by the backend liveness source.
   lastWebhookAt: string | null;
   // Inject `now` for deterministic test fixtures. Production code defaults
   // to the wall clock.
@@ -43,6 +44,7 @@ function daysSince(iso: string | null, now: Date): number | null {
 
 export function StripeWebhookDrought({
   isAdmin,
+  canTestWebhook = false,
   lastWebhookAt,
   nowOverride,
 }: StripeWebhookDroughtProps) {
@@ -111,8 +113,8 @@ export function StripeWebhookDrought({
     }
   }
 
-  // No staleness AND admin → still show the button as a self-service test
-  // affordance (matches the spec's "Test webhook" surface).
+  // No staleness AND platform-admin permission → still show the button as a
+  // self-service test affordance (matches the spec's "Test webhook" surface).
   if (!isAdmin && !stale) return null;
 
   return (
@@ -162,7 +164,7 @@ export function StripeWebhookDrought({
             ? 'Stripe webhook never seen'
             : `Last event ${days ?? 0}d ago`}
         </p>
-        {isAdmin && (
+        {canTestWebhook && (
           <Button
             size="sm"
             variant="outline"

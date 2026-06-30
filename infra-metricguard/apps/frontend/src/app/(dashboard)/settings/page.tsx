@@ -15,6 +15,8 @@ import { RoleMembershipTable } from "@/components/dashboard/role-membership-tabl
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
 import { SettingsSectionNav } from "@/components/dashboard/settings-section-nav";
 import { maskKeyToken } from "@/lib/settings/mask-key";
+import { getAdminUserId } from "@/lib/admin-auth";
+import { fetchAdminWebhookActivity, type AdminWebhookActivity } from "@/lib/api";
 
 function SettingsHeader() {
   return (
@@ -192,13 +194,27 @@ async function renderSettingsPage() {
       // Keep Clerk-derived tier if license/info is unreachable
     }
   }
+  let platformAdminUserId: string | null = null;
+  let platformLastWebhookAt: string | null = null;
+  try {
+    platformAdminUserId = await getAdminUserId();
+    if (platformAdminUserId) {
+      const webhook = await fetchAdminWebhookActivity(platformAdminUserId).catch(
+        () => null as AdminWebhookActivity | null,
+      );
+      platformLastWebhookAt = webhook?.last_event_at ?? null;
+    }
+  } catch {
+    // Keep Clerk-derived org metadata if the admin-only liveness read is unavailable.
+  }
+  const effectiveLastWebhookAt = platformLastWebhookAt ?? lastWebhookAt;
 
   return (
     <div className="space-y-12">
       <SettingsHealthStrip
         licenseProvisioned={Boolean(serverLicenseKey) || tier === "free"}
         expiresAt={expiresAt}
-        lastWebhookAt={lastWebhookAt}
+        lastWebhookAt={effectiveLastWebhookAt}
         demoMode={demoMode}
         tier={tier}
       />
@@ -208,7 +224,7 @@ async function renderSettingsPage() {
       <SettingsOperationsGrid
         tier={tier}
         licenseKey={licenseKey}
-        lastWebhookAt={lastWebhookAt}
+        lastWebhookAt={effectiveLastWebhookAt}
         isAdmin={isAdmin}
       />
 
@@ -256,7 +272,11 @@ async function renderSettingsPage() {
             handler ships in a parallel SaaS LCFL session — until then,
             the route degrades to a structured "stripe_unreachable" 502
             and the panel surfaces an admin-friendly hint. */}
-        <StripeWebhookDrought isAdmin={isAdmin} lastWebhookAt={lastWebhookAt} />
+        <StripeWebhookDrought
+          isAdmin={isAdmin}
+          canTestWebhook={Boolean(platformAdminUserId)}
+          lastWebhookAt={effectiveLastWebhookAt}
+        />
       </section>
 
       {/* Integrations Section */}

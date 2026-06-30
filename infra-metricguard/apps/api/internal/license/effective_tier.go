@@ -23,6 +23,7 @@ const DunningWindow = 7 * 24 * time.Hour
 // `now` is injected for testability. Nil pastDueSince/graceUntil are treated as
 // "no cutoff reached yet" (in-grace), matching the prior refresh behavior.
 func EffectiveTier(tier Tier, paymentStatus string, pastDueSince, graceUntil *time.Time, now time.Time) Tier {
+	tier = CanonicalTier(tier)
 	if tier != TierEnterprise {
 		return tier
 	}

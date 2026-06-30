@@ -433,7 +433,7 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		return false, "", 0, nil
 	}
 
-	jwtTier := license.Tier(storedTier)
+	jwtTier := license.CanonicalTier(license.Tier(storedTier))
 	if !isKnownTier(jwtTier) {
 		jwtTier = license.TierCredits
 	}
@@ -444,7 +444,7 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 
 	if legacyPublicKey != "" {
 		if bytes.Equal(keyHash, license.HashKey(legacyPublicKey)) {
-			clerkTier := storedTier
+			clerkTier := dbTier
 			if clerkTier == "" {
 				clerkTier = string(jwtTier)
 			}

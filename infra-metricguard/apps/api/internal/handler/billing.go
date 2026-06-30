@@ -952,9 +952,9 @@ func (h *BillingHandler) handleSubscriptionDeleted(ctx context.Context, tx pgx.T
 // call it directly. Returns a post-commit callback (Clerk PATCH + founder
 // notify) the caller runs only after committing the tx.
 func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgID string) (func(), error) {
-	basicKey, err := generateLicenseKey("mg_basic_")
+	creditsKey, err := generateLicenseKey(license.PrefixForTier(license.TierCredits))
 	if err != nil {
-		return nil, fmt.Errorf("generate basic license key: %w", err)
+		return nil, fmt.Errorf("generate credits license key: %w", err)
 	}
 	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierCredits, 30*24*time.Hour)
 	if err != nil {
@@ -1006,14 +1006,14 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		     jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
 		     grace_until = NULL
 		 WHERE org_id = $1`,
-		orgID, license.HashKey(basicKey), jwtEnc, jwtExp,
+		orgID, license.HashKey(creditsKey), jwtEnc, jwtExp,
 	); err != nil {
 		return nil, fmt.Errorf("downgrade license tier in DB: %w", err)
 	}
 
 	postCommit := func() {
 		if h.clerk != nil {
-			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", basicKey); err != nil {
+			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", creditsKey); err != nil {
 				h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)
 			}
 		}

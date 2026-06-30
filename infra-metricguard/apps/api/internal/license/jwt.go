@@ -82,7 +82,7 @@ const (
 // with the retired Basic product (legacy rows pre-credits migration).
 func PrefixForTier(tier Tier) string {
 	switch tier {
-	case TierEnterprise:
+	case TierEnterprise, Tier("pro"):
 		return "mg_ent_"
 	case TierCredits:
 		return "mg_credits_"
@@ -92,6 +92,18 @@ func PrefixForTier(tier Tier) string {
 		// Legacy 'pro' / 'free' rows graduate to mg_basic_.
 		return "mg_basic_"
 	}
+}
+
+// CanonicalTier maps legacy DB tier spellings onto the product tiers carried
+// inside new JWTs. `pro` was the pre-Enterprise paid tier name and is still
+// accepted by API gates, so token minting must treat it as Enterprise. Other
+// unknown values are handled by callers so no-row/free states do not
+// accidentally gain paid access.
+func CanonicalTier(tier Tier) Tier {
+	if tier == Tier("pro") {
+		return TierEnterprise
+	}
+	return tier
 }
 
 // Signer signs JWTs with an Ed25519 private key.

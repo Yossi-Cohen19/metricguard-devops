@@ -7,9 +7,9 @@ import { StripeWebhookDrought } from '@/components/dashboard/stripe-webhook-drou
 // Pins:
 //   1. >7d silence renders role="alert" + days-since text.
 //   2. lastWebhookAt = null renders "never seen" alert + days label.
-//   3. Recent (< 7d) silence and admin user → no alert, but Test button
-//      still visible.
-//   4. Admin clicks Test webhook → POST to the proxy route; success path
+//   3. Recent (< 7d) silence and platform-admin permission → no alert, but
+//      Test button still visible.
+//   4. Platform admin clicks Test webhook → POST to the proxy route; success path
 //      surfaces a sonner toast.
 //   5. 502 stripe_unreachable degradation surfaces a useful admin hint
 //      (handler not yet shipped in the parallel SaaS session).
@@ -56,17 +56,32 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     ).toMatch(/Stripe webhook never seen/i);
   });
 
-  it('does NOT render the alert for recent (< 7d) silence but keeps the Test button visible (admin)', () => {
+  it('does NOT render the alert for recent (< 7d) silence but keeps the Test button visible for platform admins', () => {
     const lastWebhookAt = '2026-06-01T12:00:00Z'; // 2 days before NOW
     render(
       <StripeWebhookDrought
         isAdmin
+        canTestWebhook
         lastWebhookAt={lastWebhookAt}
         nowOverride={NOW}
       />,
     );
     expect(screen.queryByTestId('stripe-alert-stale')).toBeNull();
     expect(screen.getByTestId('stripe-test-webhook-btn')).toBeInTheDocument();
+  });
+
+  it('hides the Test button for org admins who are not platform admins', () => {
+    const lastWebhookAt = '2026-05-15T00:00:00Z'; // 19d before NOW
+    render(
+      <StripeWebhookDrought
+        isAdmin
+        canTestWebhook={false}
+        lastWebhookAt={lastWebhookAt}
+        nowOverride={NOW}
+      />,
+    );
+    expect(screen.getByTestId('stripe-alert-stale')).toBeInTheDocument();
+    expect(screen.queryByTestId('stripe-test-webhook-btn')).toBeNull();
   });
 
   it('renders nothing for non-admin viewers on a healthy webhook (no alert)', () => {
@@ -101,7 +116,7 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     render(
-      <StripeWebhookDrought isAdmin lastWebhookAt={null} nowOverride={NOW} />,
+      <StripeWebhookDrought isAdmin canTestWebhook lastWebhookAt={null} nowOverride={NOW} />,
     );
     fireEvent.click(screen.getByTestId('stripe-test-webhook-btn'));
     await waitFor(() => {

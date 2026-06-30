@@ -307,12 +307,12 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	jwtTier := license.Tier(tier)
+	jwtTier := license.CanonicalTier(license.Tier(tier))
 	switch jwtTier {
 	case license.TierCredits, license.TierBasic, license.TierEnterprise:
 		// ok
 	default:
-		// Legacy `pro` and `free` rows map to credits — they keep their old
+		// Legacy free/unknown rows map to credits — they keep their old
 		// keys until the user regenerates, but receive a credits-tier JWT.
 		jwtTier = license.TierCredits
 	}
@@ -426,17 +426,17 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	newKey, err := generateRandomKey(license.PrefixForTier(license.Tier(tier)))
+	jwtTier := license.CanonicalTier(license.Tier(tier))
+	if !isKnownTier(jwtTier) {
+		jwtTier = license.TierCredits
+	}
+	newKey, err := generateRandomKey(license.PrefixForTier(jwtTier))
 	if err != nil {
 		h.log.Error("regenerate: key generation", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
 		return
 	}
 
-	jwtTier := license.Tier(tier)
-	if !isKnownTier(jwtTier) {
-		jwtTier = license.TierCredits
-	}
 	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
 	if err != nil {
 		h.log.Error("regenerate: signing", "error", err, "org_id", orgID)

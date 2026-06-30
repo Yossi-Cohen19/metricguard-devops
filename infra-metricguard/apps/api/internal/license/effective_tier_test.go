@@ -20,12 +20,14 @@ func TestEffectiveTier(t *testing.T) {
 		{"credits unaffected", TierCredits, "active", nil, nil, TierCredits},
 		{"basic unaffected", TierBasic, "past_due", ptr(-30 * 24 * time.Hour), nil, TierBasic},
 		{"active enterprise keeps enterprise", TierEnterprise, "active", nil, nil, TierEnterprise},
+		{"legacy pro is enterprise-equivalent", Tier("pro"), "active", nil, nil, TierEnterprise},
 		{"enterprise nil-status keeps enterprise", TierEnterprise, "", nil, nil, TierEnterprise},
 
 		// Past-due dunning window (7 days).
 		{"past_due within window keeps enterprise", TierEnterprise, "past_due", ptr(-6 * 24 * time.Hour), nil, TierEnterprise},
 		{"past_due at window boundary keeps enterprise", TierEnterprise, "past_due", ptr(-DunningWindow), nil, TierEnterprise},
 		{"past_due beyond window downgrades", TierEnterprise, "past_due", ptr(-8 * 24 * time.Hour), nil, TierCredits},
+		{"legacy pro past_due beyond window downgrades", Tier("pro"), "past_due", ptr(-8 * 24 * time.Hour), nil, TierCredits},
 		{"past_due nil since keeps enterprise", TierEnterprise, "past_due", nil, nil, TierEnterprise},
 
 		// Canceled grace window.

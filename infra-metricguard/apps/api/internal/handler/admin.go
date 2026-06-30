@@ -45,7 +45,7 @@ type adminMetrics struct {
 	// Tier breakdown.
 	TierEnterprise int `json:"tier_enterprise"`
 	TierCredits    int `json:"tier_credits"`
-	TierFreeLegacy int `json:"tier_free_legacy"` // legacy mg_free_* / mg_pro_*
+	TierFreeLegacy int `json:"tier_free_legacy"` // legacy mg_free_* / retired free rows
 	PastDue        int `json:"past_due"`
 
 	// Revenue.
@@ -123,12 +123,12 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 			}
 			m.TotalOrgs += n
 			switch {
-			case legacy || tier == "free" || tier == "pro":
-				m.TierFreeLegacy += n
+			case tier == "enterprise" || tier == "pro":
+				m.TierEnterprise += n
 			case tier == "credits" || tier == "basic":
 				m.TierCredits += n
-			case tier == "enterprise":
-				m.TierEnterprise += n
+			case legacy || tier == "free":
+				m.TierFreeLegacy += n
 			}
 		}
 		rows.Close()
