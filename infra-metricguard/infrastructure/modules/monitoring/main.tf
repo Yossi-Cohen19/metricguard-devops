@@ -10,7 +10,14 @@
 # ============================================================================
 
 locals {
-  name_prefix = "${var.project_name}-${var.environment}"
+  name_prefix             = "${var.project_name}-${var.environment}"
+  resolved_alb_arn_suffix = var.alb_arn_suffix != "" ? var.alb_arn_suffix : try(split("loadbalancer/", data.aws_lb.alb[0].arn)[1], "")
+}
+
+data "aws_lb" "alb" {
+  count = var.enable_alb_alarms && var.alb_arn_suffix == "" && var.alb_name != "" ? 1 : 0
+
+  name = var.alb_name
 }
 
 # ----------------------------------------------------------------------------
@@ -91,11 +98,18 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
   evaluation_periods  = 2
   period              = 300
   statistic           = "Sum"
-  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  dimensions          = { LoadBalancer = local.resolved_alb_arn_suffix }
   alarm_description   = "ALB target 5xx (covers API + SARIF-upload + billing-webhook HTTP failures at the edge)"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
+
+  lifecycle {
+    precondition {
+      condition     = local.resolved_alb_arn_suffix != ""
+      error_message = "enable_alb_alarms=true requires either alb_arn_suffix or alb_name so CloudWatch can target the ALB LoadBalancer dimension."
+    }
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "alb_latency" {
@@ -108,11 +122,18 @@ resource "aws_cloudwatch_metric_alarm" "alb_latency" {
   evaluation_periods  = 3
   period              = 300
   extended_statistic  = "p99"
-  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  dimensions          = { LoadBalancer = local.resolved_alb_arn_suffix }
   alarm_description   = "ALB p99 target response time above ${var.alb_p99_latency_seconds}s"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
+
+  lifecycle {
+    precondition {
+      condition     = local.resolved_alb_arn_suffix != ""
+      error_message = "enable_alb_alarms=true requires either alb_arn_suffix or alb_name so CloudWatch can target the ALB LoadBalancer dimension."
+    }
+  }
 }
 
 resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
@@ -125,11 +146,18 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
   evaluation_periods  = 2
   period              = 60
   statistic           = "Maximum"
-  dimensions          = { LoadBalancer = var.alb_arn_suffix }
+  dimensions          = { LoadBalancer = local.resolved_alb_arn_suffix }
   alarm_description   = "ALB has unhealthy targets"
   alarm_actions       = [aws_sns_topic.alerts.arn]
   ok_actions          = [aws_sns_topic.alerts.arn]
   treat_missing_data  = "notBreaching"
+
+  lifecycle {
+    precondition {
+      condition     = local.resolved_alb_arn_suffix != ""
+      error_message = "enable_alb_alarms=true requires either alb_arn_suffix or alb_name so CloudWatch can target the ALB LoadBalancer dimension."
+    }
+  }
 }
 
 # ----------------------------------------------------------------------------

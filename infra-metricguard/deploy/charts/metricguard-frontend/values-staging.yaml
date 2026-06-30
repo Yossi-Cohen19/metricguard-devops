@@ -15,11 +15,13 @@ ingress:
   # dashboard.metricguard.io.
   hosts:
     - staging.metricguard.io
+  wafv2AclArn: "arn:aws:wafv2:us-east-1:123456789012:regional/webacl/metricguard-staging-waf/REDACTED-0000-0000-0000-00000000waf2"
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80,"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
     alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
     alb.ingress.kubernetes.io/healthcheck-path: /api/health
     alb.ingress.kubernetes.io/group.name: metricguard-staging
@@ -47,3 +49,8 @@ devtestEnabled: true
 pdb:
   enabled: true
   minAvailable: 1
+
+networkPolicy:
+  enabled: true
+  albIngressCidrs:
+    - 10.0.0.0/16

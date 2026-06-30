@@ -69,6 +69,12 @@ variable "alb_arn_suffix" {
   default     = ""
 }
 
+variable "alb_name" {
+  description = "Optional ALB name to look up when alb_arn_suffix is not supplied."
+  type        = string
+  default     = ""
+}
+
 variable "alb_5xx_threshold" {
   description = "ALB HTTPCode_Target_5XX_Count alarm threshold per period."
   type        = number

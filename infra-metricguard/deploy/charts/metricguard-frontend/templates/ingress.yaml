@@ -1,13 +1,20 @@
 {{- if .Values.ingress.enabled }}
+{{- $annotations := dict -}}
+{{- range $key, $value := (.Values.ingress.annotations | default dict) }}
+{{- $_ := set $annotations $key $value }}
+{{- end }}
+{{- if .Values.ingress.wafv2AclArn }}
+{{- $_ := set $annotations "alb.ingress.kubernetes.io/wafv2-acl-arn" .Values.ingress.wafv2AclArn }}
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ include "metricguard-frontend.fullname" . }}
   labels:
     {{- include "metricguard-frontend.labels" . | nindent 4 }}
-  {{- with .Values.ingress.annotations }}
+  {{- if $annotations }}
   annotations:
-    {{- toYaml . | nindent 4 }}
+    {{- toYaml $annotations | nindent 4 }}
   {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}

@@ -13,8 +13,9 @@ variable "environment" {
 }
 
 variable "alb_arn" {
-  description = "ARN of the ALB to associate the WAF with"
+  description = "Optional ARN of an existing ALB to associate directly. Leave null when the AWS Load Balancer Controller attaches the Web ACL via the alb.ingress.kubernetes.io/wafv2-acl-arn annotation."
   type        = string
+  default     = null
 }
 
 variable "rate_limit" {

@@ -36,6 +36,10 @@ ingress:
   enabled: true
   className: nginx
   host: dashboard.metricguard.local
+  # Optional AWS WAFv2 Web ACL ARN. When set, templates render
+  # alb.ingress.kubernetes.io/wafv2-acl-arn. Keep empty until the environment
+  # WAF stack has been applied and its `web_acl_arn` output is available.
+  wafv2AclArn: ""
   annotations: {}
   tls:
     enabled: false
@@ -78,3 +82,9 @@ autoscaling:
   maxReplicas: 8
   targetCPUUtilizationPercentage: 70
   targetMemoryUtilizationPercentage: 80
+
+# Optional ingress-only NetworkPolicy. This deliberately avoids egress default
+# deny because the frontend calls the API and external Clerk endpoints.
+networkPolicy:
+  enabled: false
+  albIngressCidrs: []

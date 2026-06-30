@@ -11,16 +11,18 @@ dependency "rds" {
   config_path = "../rds"
 
   mock_outputs = {
-    db_instance_id = "metricguard-staging-pg-mock"
+    db_address = "metricguard-staging-pg.mock.local"
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
 }
 
 inputs = {
-  db_instance_id = dependency.rds.outputs.db_instance_id
+  # CloudWatch's DBInstanceIdentifier dimension needs `metricguard-staging-pg`.
+  # The RDS module's historical db_instance_id output resolves to the AWS DB
+  # resource ID in live state, so derive the identifier from the RDS endpoint.
+  db_instance_id = split(".", dependency.rds.outputs.db_address)[0]
 
-  # FAIL-CLOSED placeholder — replace before apply (audit A38-OPS-NC-001).
-  alarm_email = "REPLACE_WITH_ONCALL_EMAIL"
+  alarm_email = "contact@metricguard.io"
 
   synthetic_endpoints = {
     api = {
@@ -34,5 +36,6 @@ inputs = {
   }
 
   enable_alb_alarms = false
+  alb_name          = ""
   alb_arn_suffix    = ""
 }

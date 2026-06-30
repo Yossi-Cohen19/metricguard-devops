@@ -718,6 +718,15 @@ audit A38-OPS-NC-001). All alarms route to one on-call SNS topic:
   / SARIF-upload **custom** metrics (success/failure counters) require the API
   to emit them to CloudWatch (or structured logs for a metric filter). Until
   then those paths are covered only at the ALB edge.
+- **Logging gap (2026-06-30):** application/container logs are currently
+  available through live `kubectl logs` only. There is no committed Container
+  Insights / Fluent Bit / CloudWatch Logs forwarding stack for API or frontend
+  pods, and live AWS inventory showed no `/aws/containerinsights/*` or
+  `/aws/eks/*` application log groups. Before public launch, add a GitOps-managed
+  log-forwarder (AWS for Fluent Bit or EKS Container Insights), create
+  production/staging application log groups with bounded retention, prove the
+  existing API/frontend secret masking survives forwarding, and add metric
+  filters or custom metrics for SARIF-upload and billing-webhook failures.
 
 The thresholds below are the human reference; the code in `modules/monitoring`
 is the source of truth for what actually pages.

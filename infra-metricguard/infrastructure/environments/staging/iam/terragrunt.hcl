@@ -11,6 +11,15 @@ terraform {
   source = "../../../modules/iam_base"
 }
 
+dependency "kms" {
+  config_path = "../kms"
+  mock_outputs = {
+    key_arns = {
+      rds = "arn:aws:kms:us-east-1:000000000000:key/mock"
+    }
+  }
+}
+
 locals {
   # EKS OIDC provider (populated after cluster creation, stable for cluster lifetime)
   eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000001"
@@ -19,6 +28,22 @@ locals {
   # AWS account
   aws_account_id = "123456789012"
   aws_region     = "us-east-1"
+
+  # Exact staging Secrets Manager ARNs used by the rendered staging
+  # ExternalSecrets. Keep this in sync with deploy/charts/* staging values.
+  # Do not use `metricguard/<name>-*` here: that would also match
+  # `metricguard/<name>-prod-*` in the shared AWS account.
+  app_secret_arns = [
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-credentials-qpJV2j",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/stripe-GDqVTC",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jwt-signing-key-JT5mJu",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/crypto-21L8sW",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-SEtW2w",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-ACDvIa",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-ju2iox",
+    # RDS-managed master user secret for metricguard-staging-pg.
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-REDACTED",
+  ]
 }
 
 inputs = {
@@ -28,7 +53,7 @@ inputs = {
   # GitHub Actions OIDC — CI/CD role for ECR push (NO EKS access)
   github_oidc_enabled = true
   github_repo         = "Yossi-Cohen19/MetricGuard"
-  github_ci_ecr_arns  = [
+  github_ci_ecr_arns = [
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-api",
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-frontend",
   ]
@@ -45,22 +70,34 @@ inputs = {
             Effect = "Allow"
             Action = [
               "secretsmanager:GetSecretValue",
-              "secretsmanager:ListSecrets",
               "secretsmanager:DescribeSecret"
             ]
-            Resource = [
-              "arn:aws:secretsmanager:us-east-1:123456789012:secret:metricguard/*",
-              "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!*"
+            Resource = local.app_secret_arns
+          },
+          {
+            Effect = "Allow"
+            Action = [
+              "kms:Decrypt",
+              "kms:DescribeKey"
             ]
+            Resource = [
+              dependency.kms.outputs.key_arns["rds"]
+            ]
+            Condition = {
+              StringEquals = {
+                "kms:CallerAccount" = local.aws_account_id
+                "kms:ViaService"    = "secretsmanager.${local.aws_region}.amazonaws.com"
+              }
+            }
           }
         ]
       })
     }
 
     "alb-controller" = {
-      namespace       = "kube-system"
-      service_account = "aws-load-balancer-controller"
-      policy_arns     = []
+      namespace          = "kube-system"
+      service_account    = "aws-load-balancer-controller"
+      policy_arns        = []
       inline_policy_json = ""
     }
 
@@ -77,10 +114,23 @@ inputs = {
               "secretsmanager:GetSecretValue",
               "secretsmanager:DescribeSecret"
             ]
-            Resource = [
-              "arn:aws:secretsmanager:us-east-1:123456789012:secret:metricguard/*",
-              "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!*"
+            Resource = local.app_secret_arns
+          },
+          {
+            Effect = "Allow"
+            Action = [
+              "kms:Decrypt",
+              "kms:DescribeKey"
             ]
+            Resource = [
+              dependency.kms.outputs.key_arns["rds"]
+            ]
+            Condition = {
+              StringEquals = {
+                "kms:CallerAccount" = local.aws_account_id
+                "kms:ViaService"    = "secretsmanager.${local.aws_region}.amazonaws.com"
+              }
+            }
           }
         ]
       })

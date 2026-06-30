@@ -11,33 +11,37 @@ dependency "rds" {
   config_path = "../rds"
 
   mock_outputs = {
-    db_instance_id = "metricguard-production-pg-mock"
+    db_address = "metricguard-production-pg.mock.local"
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
 }
 
 inputs = {
-  db_instance_id = dependency.rds.outputs.db_instance_id
+  # CloudWatch's DBInstanceIdentifier dimension needs `metricguard-production-pg`.
+  # The RDS module's historical db_instance_id output resolves to the AWS DB
+  # resource ID in live state, so derive the identifier from the RDS endpoint.
+  db_instance_id = split(".", dependency.rds.outputs.db_address)[0]
 
-  # FAIL-CLOSED: this placeholder fails var.alarm_email validation, so
-  # `terragrunt apply` errors until a real on-call address is set. Replace it
-  # before applying (audit A38-OPS-NC-001).
-  alarm_email = "REPLACE_WITH_ONCALL_EMAIL"
+  alarm_email = "contact@metricguard.io"
 
   # Synthetic uptime for the public endpoints. Upload/billing HTTP failures are
-  # covered at the edge by the ALB 5xx alarm once enable_alb_alarms is set after
-  # the ALB controller provisions the load balancer (fill alb_arn_suffix then).
+  # covered at the edge by the ALB 5xx alarm.
   synthetic_endpoints = {
     api = {
       fqdn          = "api.metricguard.io"
       resource_path = "/healthz"
     }
     frontend = {
+      fqdn          = "metricguard.io"
+      resource_path = "/api/health"
+    }
+    dashboard = {
       fqdn          = "dashboard.metricguard.io"
       resource_path = "/api/health"
     }
   }
 
-  enable_alb_alarms = false # flip true + set alb_arn_suffix after first deploy
+  enable_alb_alarms = true
+  alb_name          = "k8s-metricguardproduc-64ad58b361"
   alb_arn_suffix    = ""
 }

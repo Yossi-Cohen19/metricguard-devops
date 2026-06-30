@@ -27,6 +27,7 @@ image:
 ingress:
   host: api.metricguard.io
   className: alb
+  wafv2AclArn: "arn:aws:wafv2:us-east-1:123456789012:regional/webacl/metricguard-production-waf/REDACTED-0000-0000-0000-00000000waf3"
   annotations:
     cert-manager.io/cluster-issuer: letsencrypt-prod
     alb.ingress.kubernetes.io/group.name: metricguard-production
@@ -35,6 +36,7 @@ ingress:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80,"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
+    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
     alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
   tls:
     enabled: true
@@ -90,3 +92,8 @@ integrations:
 serviceAccount:
   annotations:
     eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/metricguard-production-irsa-api"
+
+networkPolicy:
+  enabled: true
+  albIngressCidrs:
+    - 10.0.0.0/16
