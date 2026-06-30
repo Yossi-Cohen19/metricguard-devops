@@ -177,6 +177,17 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: clerk-secret-key
                   optional: true
+            # Self-provision (Path 2) — shared token the API verifies on
+            # POST /api/v1/orgs/self-provision. The frontend proxy sends it as
+            # X-Internal-Provision-Token. Optional mount so an absent value is a
+            # clear app-level 401 log rather than a boot failure. MUST equal the
+            # frontend chart's internal-provision-token value (same AWS source).
+            - name: MG_INTERNAL_PROVISION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: internal-provision-token
+                  optional: true
             # Admin gate — Clerk user ID granted access to /api/v1/admin/*.
             # Empty string disables admin endpoints entirely (returns 403).
             - name: ADMIN_USER_ID

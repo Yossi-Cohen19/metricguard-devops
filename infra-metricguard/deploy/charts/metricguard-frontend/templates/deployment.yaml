@@ -75,6 +75,17 @@ spec:
                   name: {{ .Values.clerkSecretName }}
                   key: admin-api-secret
                   optional: true
+            # Self-provision (Path 2) — server-only shared token the proxy
+            # (app/api/proxy/provision/route.ts) forwards to the API as
+            # X-Internal-Provision-Token. No NEXT_PUBLIC_ prefix (never in the
+            # client bundle). Optional mount. MUST equal the API chart's
+            # internal-provision-token value or self-provision 401s.
+            - name: MG_INTERNAL_PROVISION_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.clerkSecretName }}
+                  key: internal-provision-token
+                  optional: true
             {{- if .Values.devtestEnabled }}
             # Plan 4 Phase 3 / Carry-over C-2 — opt-in flag for /devtest/*
             # routes (hero, overview) used by the screenshot harness to
