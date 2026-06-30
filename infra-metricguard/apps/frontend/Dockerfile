@@ -15,14 +15,16 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 
-# Build args for Clerk public keys (safe to embed in client bundle)
-# Clerk key is NOT needed at build time — ClerkProvider uses `dynamic` prop
-# and all pages use force-dynamic, so no prerendering occurs.
+# Build args for Clerk public keys (safe to embed in client bundle, but still
+# environment-specific). NEXT_PUBLIC_* values are baked into the client bundle at
+# `next build`; runtime K8s secrets cannot repair a bundle built with the wrong
+# Clerk instance.
+ARG METRICGUARD_BUILD_ENV=production
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 ARG NEXT_PUBLIC_CLERK_SIGN_IN_URL=/sign-in
 ARG NEXT_PUBLIC_CLERK_SIGN_UP_URL=/sign-up
-ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=/overview
-ARG NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=/overview
+ARG NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=/overview
+ARG NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=/overview
 
 # Public-facing API URL — baked into the client bundle at build time. Override
 # this for self-hosted deployments; the production default points at our SaaS.
@@ -32,9 +34,11 @@ ARG NEXT_PUBLIC_API_URL=https://api.metricguard.io
 ENV NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 ENV NEXT_PUBLIC_CLERK_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_SIGN_IN_URL
 ENV NEXT_PUBLIC_CLERK_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_SIGN_UP_URL
-ENV NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_IN_URL
-ENV NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL=$NEXT_PUBLIC_CLERK_AFTER_SIGN_UP_URL
+ENV NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL=$NEXT_PUBLIC_CLERK_SIGN_IN_FALLBACK_REDIRECT_URL
+ENV NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL=$NEXT_PUBLIC_CLERK_SIGN_UP_FALLBACK_REDIRECT_URL
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+
+RUN node scripts/validate-public-build-env.mjs
 
 RUN npm run build
 

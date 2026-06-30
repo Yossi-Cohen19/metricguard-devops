@@ -42,6 +42,16 @@ jobs:
           echo "tag=v${VER}-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
           echo "app_version=${VER}" >> "$GITHUB_OUTPUT"
 
+      - name: Validate staging Clerk publishable key
+        env:
+          CLERK_PUBLISHABLE_KEY: ${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+        run: |
+          case "$CLERK_PUBLISHABLE_KEY" in
+            pk_test_*) ;;
+            "") echo "::error::NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY is missing"; exit 1 ;;
+            *) echo "::error::staging frontend workflow requires a pk_test_* Clerk publishable key"; exit 1 ;;
+          esac
+
       - name: Configure AWS credentials via OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -76,7 +86,9 @@ jobs:
             ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
             ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:latest
           build-args: |
+            METRICGUARD_BUILD_ENV=staging
             NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=${{ secrets.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY }}
+            NEXT_PUBLIC_API_URL=https://staging-api.metricguard.io
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

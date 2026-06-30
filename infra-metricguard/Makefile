@@ -134,7 +134,7 @@ api-build: ## Build API Docker image for local registry
 
 .PHONY: frontend-build
 frontend-build: ## Build Frontend Docker image for local registry
-	@docker build -t $(LOCAL_REGISTRY)/metricguard-frontend:dev apps/frontend/
+	@docker build --build-arg METRICGUARD_BUILD_ENV=local -t $(LOCAL_REGISTRY)/metricguard-frontend:dev apps/frontend/
 	@docker push $(LOCAL_REGISTRY)/metricguard-frontend:dev
 	@echo "Image pushed to $(LOCAL_REGISTRY)/metricguard-frontend:dev"
 
