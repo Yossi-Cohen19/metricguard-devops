@@ -44,6 +44,12 @@ variable "github_oidc_enabled" {
   default     = false
 }
 
+variable "github_oidc_provider_arn" {
+  description = "Existing GitHub Actions OIDC provider ARN. When set, reuse it instead of creating an account-wide provider."
+  type        = string
+  default     = ""
+}
+
 variable "github_repo" {
   description = "GitHub repository in 'owner/repo' format for OIDC trust policy"
   type        = string

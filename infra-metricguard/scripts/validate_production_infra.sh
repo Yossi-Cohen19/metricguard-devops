@@ -47,16 +47,35 @@ hdr "2. production helm render is placeholder-free + fail-closed (A37-002)"
 if command -v helm >/dev/null 2>&1; then
   for chart in metricguard-api metricguard-frontend; do
     vp="${CHARTS}/${chart}/values-production.yaml"
-    # The render MUST fail while the cert placeholder is present.
-    if helm template t "${CHARTS}/${chart}" -f "$vp" >/dev/null 2>&1; then
-      fail "${chart}: production render succeeded with placeholders present (guard missing)"
+    # The committed production values must render cleanly and contain no
+    # placeholder strings now that the real cert/db pointers are provisioned.
+    if rendered="$(helm template t "${CHARTS}/${chart}" -f "$vp" 2>&1)"; then
+      if grep -q 'REPLACE_WITH' <<<"$rendered"; then
+        fail "${chart}: production render still contains REPLACE_WITH placeholder"
+      else
+        pass "${chart}: production render succeeds with no placeholders"
+      fi
     else
-      pass "${chart}: production render fails closed on placeholder"
+      fail "${chart}: production render failed unexpectedly"
     fi
-    # And the placeholder string must still be the trigger (not silently removed).
-    grep -q 'REPLACE_WITH_ACM_CERT_ARN' "$vp" \
-      && pass "${chart}: ACM cert ARN is an explicit placeholder (operator must fill)" \
-      || skip "${chart}: ACM cert ARN already filled (real deploy)"
+
+    # The fail-closed guard must still reject an explicitly injected cert
+    # placeholder, even though the committed production values are filled.
+    if helm template t "${CHARTS}/${chart}" -f "$vp" \
+      --set-string 'ingress.annotations.alb\.ingress\.kubernetes\.io/certificate-arn=REPLACE_WITH_ACM_CERT_ARN' \
+      >/dev/null 2>&1; then
+      fail "${chart}: production render allowed injected ACM placeholder"
+    else
+      pass "${chart}: production render fails closed on injected ACM placeholder"
+    fi
+
+    if [[ "$chart" == "metricguard-api" ]]; then
+      if helm template t "${CHARTS}/${chart}" -f "$vp" --set-string 'db.passwordSecretKey=' >/dev/null 2>&1; then
+        fail "${chart}: production render allowed empty db.passwordSecretKey"
+      else
+        pass "${chart}: production render fails closed on empty db.passwordSecretKey"
+      fi
+    fi
   done
 else
   skip "helm not installed — production render checks skipped"

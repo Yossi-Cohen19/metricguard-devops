@@ -10,4 +10,5 @@ terraform {
 inputs = {
   vpc_cidr         = "10.0.0.0/16"
   enable_flow_logs = true
+  cluster_name     = "metricguard-production-eks"
 }

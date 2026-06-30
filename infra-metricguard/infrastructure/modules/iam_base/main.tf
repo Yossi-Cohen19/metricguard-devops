@@ -8,6 +8,9 @@
 locals {
   name_prefix  = "${var.project_name}-${var.environment}"
   irsa_enabled = var.eks_oidc_provider_arn != "" && var.eks_oidc_provider_url != ""
+  github_oidc_provider_arn = var.github_oidc_enabled ? (
+    var.github_oidc_provider_arn != "" ? var.github_oidc_provider_arn : aws_iam_openid_connect_provider.github[0].arn
+  ) : ""
 }
 
 data "aws_caller_identity" "current" {}
@@ -125,9 +128,9 @@ resource "aws_iam_role" "irsa" {
   })
 
   tags = {
-    Name             = "${local.name_prefix}-irsa-${each.key}"
-    ServiceAccount   = each.value.service_account
-    Namespace        = each.value.namespace
+    Name           = "${local.name_prefix}-irsa-${each.key}"
+    ServiceAccount = each.value.service_account
+    Namespace      = each.value.namespace
   }
 }
 
@@ -172,7 +175,7 @@ resource "aws_iam_role_policy" "irsa_inline" {
 # ============================================================================
 
 resource "aws_iam_openid_connect_provider" "github" {
-  count = var.github_oidc_enabled ? 1 : 0
+  count = var.github_oidc_enabled && var.github_oidc_provider_arn == "" ? 1 : 0
 
   url             = "https://token.actions.githubusercontent.com"
   client_id_list  = ["sts.amazonaws.com"]
@@ -191,7 +194,7 @@ resource "aws_iam_role" "github_ci" {
     Statement = [{
       Effect = "Allow"
       Principal = {
-        Federated = aws_iam_openid_connect_provider.github[0].arn
+        Federated = local.github_oidc_provider_arn
       }
       Action = "sts:AssumeRoleWithWebIdentity"
       Condition = {

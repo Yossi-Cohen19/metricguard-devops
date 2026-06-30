@@ -4,7 +4,7 @@
 # OIDC values are resolved from EKS state after initial cluster creation.
 # These values are stable for the lifetime of the cluster.
 include "root" {
-  path = find_in_parent_folders()
+  path = find_in_parent_folders("root.hcl")
 }
 
 terraform {
@@ -25,10 +25,10 @@ locals {
   #          arn:aws:iam::<ACCOUNT>:oidc-provider/<the issuer host+path without https://>
   #   or:  cd ../eks && terragrunt output -raw oidc_provider_arn
   #        cd ../eks && terragrunt output -raw oidc_provider_url
-  eks_oidc_provider_arn = "" # e.g. arn:aws:iam::ACCOUNT:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
-  eks_oidc_provider_url = "" # e.g. oidc.eks.us-east-1.amazonaws.com/id/CLUSTER_ID
+  eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000002"
+  eks_oidc_provider_url = "oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000002"
 
-  # AWS account — TODO: Replace with production account ID
+  # AWS account
   aws_account_id = "123456789012"
   aws_region     = "us-east-1"
 
@@ -38,14 +38,14 @@ locals {
   # so the IRSA blast radius is exactly the secrets in use, nothing more.
   # Keep this list in sync with deploy/charts/*/templates/externalsecret*.yaml.
   app_secret_arns = [
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/stripe-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jwt-signing-key-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/crypto-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-app-credentials-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-credentials-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-*",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/stripe-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/jwt-signing-key-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/crypto-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/db-app-credentials-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/db-credentials-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/clerk-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/jira-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/production/slack-*",
     # RDS-managed master secret (auto-rotated). Scoped to the rds!db- family
     # rather than every rds!* secret in the account.
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-*",
@@ -57,8 +57,9 @@ inputs = {
   eks_oidc_provider_url = local.eks_oidc_provider_url
 
   # GitHub Actions OIDC — CI/CD role for ECR push (NO EKS access)
-  github_oidc_enabled = true
-  github_repo         = "Yossi-Cohen19/MetricGuard"
+  github_oidc_enabled      = true
+  github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+  github_repo              = "Yossi-Cohen19/MetricGuard"
   github_ci_ecr_arns = [
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-api",
     "arn:aws:ecr:${local.aws_region}:${local.aws_account_id}:repository/metricguard-frontend",
@@ -92,7 +93,7 @@ inputs = {
       namespace          = "kube-system"
       service_account    = "aws-load-balancer-controller"
       policy_arns        = []
-      inline_policy_json = ""
+      inline_policy_json = file("${get_terragrunt_dir()}/aws_load_balancer_controller_policy.json")
     }
 
     "api" = {

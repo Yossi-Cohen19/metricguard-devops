@@ -1,6 +1,6 @@
 # Production RDS
 include "root" {
-  path = find_in_parent_folders()
+  path = find_in_parent_folders("root.hcl")
 }
 
 terraform {
@@ -21,7 +21,8 @@ dependency "eks" {
   config_path = "../eks"
 
   mock_outputs = {
-    node_security_group_id = "sg-mock"
+    node_security_group_id            = "sg-mock"
+    cluster_primary_security_group_id = "sg-mock-cluster"
   }
   mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
 }
@@ -36,12 +37,14 @@ dependency "kms" {
 }
 
 inputs = {
-  vpc_id                     = dependency.vpc.outputs.vpc_id
-  private_subnet_ids         = dependency.vpc.outputs.private_subnet_ids
-  eks_node_security_group_id = dependency.eks.outputs.node_security_group_id
-  kms_key_arn                = dependency.kms.outputs.key_arns["rds"]
+  vpc_id                        = dependency.vpc.outputs.vpc_id
+  private_subnet_ids            = dependency.vpc.outputs.private_subnet_ids
+  eks_node_security_group_id    = dependency.eks.outputs.node_security_group_id
+  eks_cluster_security_group_id = dependency.eks.outputs.cluster_primary_security_group_id
+  kms_key_arn                   = dependency.kms.outputs.key_arns["rds"]
 
   # Production: HA, larger instance, protection enabled
+  engine_version               = "16.13"
   instance_class               = "db.t4g.medium"
   multi_az                     = true
   deletion_protection          = true

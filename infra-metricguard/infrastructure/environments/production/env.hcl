@@ -2,5 +2,5 @@
 locals {
   environment    = "production"
   aws_region     = "us-east-1"
-  aws_account_id = "REPLACE_WITH_PROD_ACCOUNT_ID"
+  aws_account_id = "123456789012"
 }

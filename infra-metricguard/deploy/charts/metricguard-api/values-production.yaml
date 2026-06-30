@@ -19,7 +19,7 @@ ingress:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
-    alb.ingress.kubernetes.io/certificate-arn: REPLACE_WITH_ACM_CERT_ARN
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
   tls:
     enabled: true
     secretName: api-metricguard-tls
@@ -35,6 +35,9 @@ requireSecrets: true
 aws:
   region: us-east-1
 
+awsSecrets:
+  prefix: metricguard/production
+
 resources:
   requests:
     cpu: 250m
@@ -49,7 +52,7 @@ db:
   # MasterUserSecret.SecretArn returned by `aws rds describe-db-instances
   # --db-instance-identifier metricguard-production-pg`. Without this,
   # ESO falls back to the app-managed secret (which won't auto-rotate).
-  passwordSecretKey: ""
+  passwordSecretKey: "arn:aws:secretsmanager:us-east-1:123456789012:secret:rds!db-REDACTED"
 
 integrations:
   frontendURL: https://metricguard.io
@@ -65,4 +68,4 @@ integrations:
 # silently cannot read secrets even after OIDC is populated.
 serviceAccount:
   annotations:
-    eks.amazonaws.com/role-arn: "arn:aws:iam::REPLACE_WITH_PROD_ACCOUNT_ID:role/metricguard-production-irsa-api"
+    eks.amazonaws.com/role-arn: "arn:aws:iam::123456789012:role/metricguard-production-irsa-api"

@@ -39,6 +39,12 @@ resources:
 # Clerk secrets — injected via ESO or K8s secret
 clerkSecretName: metricguard-clerk-credentials
 
+# AWS Secrets Manager name prefix used by ESO remoteRefs. Staging currently
+# uses the legacy shared prefix; production overrides this to avoid reading or
+# overwriting staging secrets in the same AWS account.
+awsSecrets:
+  prefix: metricguard
+
 # Backend API URL (internal cluster DNS)
 apiUrl: http://metricguard-api-metricguard-api:8080
 

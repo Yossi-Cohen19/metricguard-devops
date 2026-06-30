@@ -1,6 +1,6 @@
 # Production EKS
 include "root" {
-  path = find_in_parent_folders()
+  path = find_in_parent_folders("root.hcl")
 }
 
 terraform {
@@ -60,4 +60,12 @@ inputs = {
   # or public access reappears in any production environment.
   cluster_endpoint_public_access       = false
   cluster_endpoint_public_access_cidrs = []
+
+  access_entries = {
+    "localadmin" = {
+      principal_arn = "arn:aws:iam::123456789012:user/localadmin"
+      policy_arn    = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+      access_scope  = "cluster"
+    }
+  }
 }

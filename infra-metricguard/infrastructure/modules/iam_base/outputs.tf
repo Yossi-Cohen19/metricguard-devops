@@ -43,7 +43,7 @@ output "irsa_role_arns" {
 # --- GitHub Actions CI/CD ---
 output "github_oidc_provider_arn" {
   description = "ARN of the GitHub Actions OIDC provider"
-  value       = var.github_oidc_enabled ? aws_iam_openid_connect_provider.github[0].arn : ""
+  value       = local.github_oidc_provider_arn
 }
 
 output "github_ci_role_arn" {

@@ -68,6 +68,12 @@ rlsRequestRole:
 aws:
   region: us-east-1
 
+# AWS Secrets Manager name prefix used by ESO remoteRefs. Staging currently
+# uses the legacy shared prefix; production overrides this to avoid reading or
+# overwriting staging secrets in the same AWS account.
+awsSecrets:
+  prefix: metricguard
+
 resources:
   requests:
     cpu: 100m

@@ -23,12 +23,15 @@ ingress:
     alb.ingress.kubernetes.io/target-type: ip
     alb.ingress.kubernetes.io/listen-ports: '[{"HTTPS":443}]'
     alb.ingress.kubernetes.io/ssl-redirect: "443"
-    alb.ingress.kubernetes.io/certificate-arn: REPLACE_WITH_ACM_CERT_ARN
+    alb.ingress.kubernetes.io/certificate-arn: "arn:aws:acm:us-east-1:123456789012:certificate/REDACTED-0000-0000-0000-00000000acm1"
   tls:
     enabled: true
     secretName: dashboard-metricguard-tls
 
 apiUrl: http://metricguard-api-metricguard-api:8080
+
+awsSecrets:
+  prefix: metricguard/production
 
 resources:
   requests:
