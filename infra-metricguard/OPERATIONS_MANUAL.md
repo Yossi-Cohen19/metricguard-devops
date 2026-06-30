@@ -45,6 +45,12 @@
 - `https://api.metricguard.io` — API (license validation, SARIF upload, billing)
 - `https://staging.metricguard.io` / `https://staging-api.metricguard.io` — Staging dashboard and API
 
+**EKS API access:**
+- Production EKS is private-only; use VPN/bastion/in-VPC automation for kubectl.
+- Staging EKS keeps public access for launch administration, restricted to the
+  current admin/VPN egress `/32` in
+  `infrastructure/environments/staging/eks/terragrunt.hcl`.
+
 ---
 
 ## 2. Launch Sequence

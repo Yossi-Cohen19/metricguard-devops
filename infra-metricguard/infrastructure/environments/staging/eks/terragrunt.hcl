@@ -54,6 +54,10 @@ inputs = {
   node_max_size                = 4
   node_launch_template_enabled = true
 
+  # Staging stays publicly reachable for admin kubectl during launch, but not
+  # from the whole internet. Update this CIDR when the admin/VPN egress changes.
+  cluster_endpoint_public_access_cidrs = ["198.51.100.16/32"]
+
   access_entries = {
     "localadmin" = {
       principal_arn = "arn:aws:iam::123456789012:user/localadmin"
