@@ -98,8 +98,9 @@ export function densityClassFor(platform: string): string {
 }
 
 export const PLATFORMS: readonly string[] = [
-  // Live API providers FIRST (Wave-2 + Wave-2.5 + OTel router) — these power
-  // runtime cardinality + pricing feedback into the scanner on Enterprise.
+  // Live-cardinality providers first. The first five are dashboard-managed LCFL
+  // connectors; Mimir / Tempo / SigNoz / OpenTelemetry are scanner-side env or
+  // router surfaces unless SaaS-managed support is added later.
   "Prometheus",
   "Datadog",
   "OpenTelemetry",
@@ -146,12 +147,12 @@ export const PLATFORMS: readonly string[] = [
 ];
 
 // Codex round-5 R5-3: extended with the Wave-2.5 OTel-routed backends
-// so the Detection Coverage band tags them with the "Live API" badge.
+// so the Detection Coverage band tags scanner-side live-cardinality support.
 // The OpenTelemetry entry is the router pseudo-vendor — for findings
 // with platform=otel it dispatches to whichever downstream backend
-// MG_OTEL_BACKEND selects (Mimir / Tempo / SigNoz / Prometheus). Tagging
-// it as Live API in its own right makes the customer-facing surface
-// match migration 030's accepted provider set.
+// MG_OTEL_BACKEND selects (Mimir / Tempo / SigNoz / Prometheus). This is
+// distinct from the dashboard-managed LCFL provider config, which currently
+// exposes Prometheus, Datadog, CloudWatch, GCP, and Azure.
 export const LIVE_INTEGRATED = new Set<string>([
   "Datadog",
   "Prometheus",
@@ -261,7 +262,9 @@ export function PlatformCoverageBand() {
             })}
           </div>
           <p className="mt-8 text-center text-xs text-slate-500">
-            Live API coverage is Enterprise-only. Static detection runs locally in CLI and CI.
+            Dashboard-managed LCFL covers Prometheus, Datadog, CloudWatch, GCP, and Azure.
+            Additional live-cardinality backends are scanner-side env options. Static detection
+            runs locally in CLI and CI.
           </p>
         </div>
       </div>

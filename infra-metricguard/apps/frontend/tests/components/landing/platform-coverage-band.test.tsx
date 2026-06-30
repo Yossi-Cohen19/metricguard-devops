@@ -4,10 +4,10 @@ import "@testing-library/jest-dom/vitest";
 import { PLATFORMS, COVERAGE_DENSITY, PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { LANGUAGE_COVERAGE } from "@/lib/marketing/language-coverage";
 
-// Codex round-5 R5-3: extended to the 9 Wave-2.5 live-integrated
-// providers — 5 Wave-2 (Datadog/Prom/CW/GCP/Azure) plus 4 Wave-2.5
-// (Mimir/Tempo/SigNoz/OpenTelemetry router). The OpenTelemetry pill
-// represents the router pseudo-vendor that dispatches platform=otel
+// Live-cardinality providers: 5 dashboard-managed connectors
+// (Datadog/Prom/CW/GCP/Azure) plus 4 scanner-side Wave-2.5 OTel-routed
+// surfaces (Mimir/Tempo/SigNoz/OpenTelemetry router). The OpenTelemetry
+// pill represents the router pseudo-vendor that dispatches platform=otel
 // findings to whichever downstream backend MG_OTEL_BACKEND selects.
 const LIVE = [
   "Datadog",
@@ -100,7 +100,7 @@ describe("<PlatformCoverageBand /> (Spec 3 §4.1 row 10 — demoted)", () => {
     expect(pills.length).toBeGreaterThanOrEqual(36);
   });
 
-  it("tags the 9 live providers with a Live API badge", () => {
+  it("tags the 9 live-cardinality providers with a Live API badge", () => {
     render(<PlatformCoverageBand />);
     for (const provider of LIVE) {
       const pill = screen.getByText(provider).closest("[data-platform-pill]");

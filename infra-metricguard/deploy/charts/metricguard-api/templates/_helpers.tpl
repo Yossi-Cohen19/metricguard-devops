@@ -25,12 +25,16 @@ Full name
 {{- end }}
 
 {{/*
-Production fail-closed validation (Sprint F / audit A37-002, A37-004).
+Chart fail-closed validation (Sprint F / audit A37-002, A37-004).
 Rendered (via `include` in deployment.yaml) so `helm template` errors out
-instead of emitting an undeployable manifest when production placeholders or
-required secrets are missing. Only enforced when environment == "production".
+instead of emitting an undeployable manifest. RLS consistency is enforced for
+all environments; production placeholder/secret checks are enforced when
+environment == "production".
 */}}
 {{- define "metricguard-api.validateProduction" -}}
+{{- if and .Values.rlsRequestRole.requireRLS (not .Values.rlsRequestRole.enabled) -}}
+{{- fail "metricguard-api: rlsRequestRole.requireRLS=true requires rlsRequestRole.enabled=true so MG_REQUIRE_RLS cannot be rendered without MG_DB_APP_USER/PASSWORD." -}}
+{{- end -}}
 {{- if eq .Values.environment "production" -}}
 {{- $cert := index .Values.ingress.annotations "alb.ingress.kubernetes.io/certificate-arn" -}}
 {{- if or (not $cert) (eq $cert "REPLACE_WITH_ACM_CERT_ARN") -}}

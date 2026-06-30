@@ -269,7 +269,7 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
-              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in. By default every live provider is off, so an Enterprise customer who never sets the env vars sees the same outbound surface as a default Pay-as-you-Go scan. Every integration uses read-only credentials — MetricGuard only queries cardinality and never writes to your telemetry backend.
+              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Dashboard-managed LCFL setup currently covers Prometheus, Datadog, CloudWatch, GCP, and Azure; Mimir, Tempo, SigNoz, and the OpenTelemetry router are scanner-side env options. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in or saved dashboard provider config. By default every live provider is off, so an Enterprise customer who never opts in sees the same outbound surface as a default Pay-as-you-Go scan. Every integration uses read-only credentials — MetricGuard only queries cardinality and never writes to your telemetry backend.
             </SectionHeading>
 
             <VendorTabs

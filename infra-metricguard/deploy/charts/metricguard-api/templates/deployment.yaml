@@ -159,9 +159,16 @@ spec:
                   key: crypto-data-key
                   optional: {{ not .Values.requireSecrets }}
             {{- if .Values.rlsRequestRole.enabled }}
-            # B-2 RLS request-role credentials. Optional — when set, tenant
-            # handlers connect as this non-BYPASSRLS role + SET LOCAL app.org_id
-            # so the DB enforces tenant isolation. Absent ⇒ RLS scoping inert.
+            {{- if .Values.rlsRequestRole.requireRLS }}
+            # Strict RLS proof/deploy mode. The API refuses to boot in non-dev
+            # if the app-role pool below cannot be created, preventing fallback
+            # to the BYPASSRLS master pool for tenant traffic.
+            - name: MG_REQUIRE_RLS
+              value: "1"
+            {{- end }}
+            # B-2 RLS request-role credentials. Tenant handlers connect as this
+            # non-BYPASSRLS role + SET LOCAL app.org_id so the DB enforces
+            # tenant isolation. Absent with MG_REQUIRE_RLS=1 => boot failure.
             - name: MG_DB_APP_USER
               valueFrom:
                 secretKeyRef:

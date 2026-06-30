@@ -81,7 +81,7 @@ export const PIPELINE_LAYERS: PipelineLayer[] = [
     icon: "radar",
     tone: "scan",
     explainer:
-      "Connect Prometheus, Datadog, CloudWatch, GCP, Azure, Mimir, Tempo or SigNoz and LCFL counts your real active series and projects real monthly cost. With no connection, the figure shown is a conservative archetype estimate — not live telemetry.",
+      "Connect dashboard-managed Prometheus, Datadog, CloudWatch, GCP or Azure, or use scanner-side env for Mimir, Tempo, SigNoz and the OTel router. LCFL counts real active series and projects monthly cost; with no connection, the figure shown is a conservative archetype estimate — not live telemetry.",
   },
 ];
 

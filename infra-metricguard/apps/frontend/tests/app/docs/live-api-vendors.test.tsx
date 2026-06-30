@@ -4,12 +4,13 @@ import { LIVE_API_VENDORS } from "@/app/(public)/docs/_data/live-api-vendors";
 import { VendorTabs } from "@/components/docs/vendor-tabs.client";
 
 describe("LIVE_API_VENDORS", () => {
-  it("contains the 5 Wave-2 LCFL vendors + the 4 Wave-2.5 OTel-routed vendors in order", () => {
+  it("contains the 5 dashboard-managed LCFL vendors + 4 scanner-side OTel-routed vendors in order", () => {
     // Codex round-2 D2: pre-Wave-2.5 the list had exactly 5 vendors.
     // Wave-2.5 added Grafana Mimir / Tempo / SigNoz + the OTel router
     // pseudo-vendor (which is documented as a routing meta-config that
-    // points at one of the three concrete backends above). Migration
-    // 030 accepts these 4 new strings in integration_configs.provider.
+    // points at one of the three concrete backends above). Migration 030
+    // accepts these 4 strings at the schema layer; the dashboard-managed
+    // LCFL env export still materializes only the first five providers.
     expect(LIVE_API_VENDORS.map(v => v.id)).toEqual([
       "datadog", "prometheus", "aws", "gcp", "azure",
       "mimir", "tempo", "signoz", "otel",

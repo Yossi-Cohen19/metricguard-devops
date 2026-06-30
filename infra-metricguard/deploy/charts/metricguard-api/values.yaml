@@ -56,9 +56,13 @@ requireSecrets: false
 
 # Optional RLS request-role pool. Leave disabled until migration 020d and the
 # metricguard/db-app-credentials secret are provisioned; when enabled, the API
-# connects tenant handlers through MG_DB_APP_USER/PASSWORD.
+# connects tenant handlers through MG_DB_APP_USER/PASSWORD. Set requireRLS only
+# for the coordinated proof/deploy where the app-role secret and migration are
+# present; it renders MG_REQUIRE_RLS=1 so the API refuses to serve tenant traffic
+# if the app-role pool is unavailable.
 rlsRequestRole:
   enabled: false
+  requireRLS: false
 
 # AWS region (used by ClusterSecretStore)
 aws:
