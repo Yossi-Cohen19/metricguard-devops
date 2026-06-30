@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -21,7 +22,7 @@ type JiraClient struct {
 // NewJiraClient creates a new JiraClient.
 func NewJiraClient(baseURL, email, token, projectKey string) *JiraClient {
 	return &JiraClient{
-		baseURL:    baseURL,
+		baseURL:    strings.TrimRight(baseURL, "/"),
 		email:      email,
 		token:      token,
 		projectKey: projectKey,

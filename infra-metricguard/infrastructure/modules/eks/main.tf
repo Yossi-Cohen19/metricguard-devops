@@ -6,8 +6,10 @@
 # ============================================================================
 
 locals {
-  name_prefix  = "${var.project_name}-${var.environment}"
-  cluster_name = "${local.name_prefix}-eks"
+  name_prefix        = "${var.project_name}-${var.environment}"
+  cluster_name       = "${local.name_prefix}-eks"
+  node_group_name    = "${local.cluster_name}-${var.node_group_name_suffix}"
+  node_instance_name = "${local.node_group_name}-node"
 }
 
 data "aws_region" "current" {}
@@ -153,16 +155,69 @@ resource "aws_iam_openid_connect_provider" "eks" {
 # ----------------------------------------------------------------------------
 # Managed Node Group (Graviton baseline — Karpenter takes over scaling later)
 # ----------------------------------------------------------------------------
+moved {
+  from = aws_launch_template.baseline
+  to   = aws_launch_template.baseline[0]
+}
+
+resource "aws_launch_template" "baseline" {
+  count = var.node_launch_template_enabled ? 1 : 0
+
+  name_prefix = "${local.node_group_name}-"
+
+  block_device_mappings {
+    device_name = "/dev/xvda"
+
+    ebs {
+      delete_on_termination = true
+      volume_size           = var.node_disk_size
+      volume_type           = "gp3"
+    }
+  }
+
+  tag_specifications {
+    resource_type = "instance"
+
+    tags = {
+      Name        = local.node_instance_name
+      Environment = var.environment
+      NodeType    = "graviton-baseline"
+    }
+  }
+
+  tag_specifications {
+    resource_type = "volume"
+
+    tags = {
+      Name        = "${local.node_instance_name}-vol"
+      Environment = var.environment
+    }
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
 resource "aws_eks_node_group" "baseline" {
   cluster_name    = aws_eks_cluster.this.name
-  node_group_name = "${local.cluster_name}-baseline"
+  node_group_name = local.node_group_name
   node_role_arn   = var.node_group_role_arn
   subnet_ids      = var.private_subnet_ids
 
   instance_types = var.node_instance_types
   capacity_type  = var.node_capacity_type
-  disk_size      = var.node_disk_size
+  disk_size      = var.node_launch_template_enabled ? null : var.node_disk_size
   ami_type       = "AL2023_ARM_64_STANDARD"
+
+  dynamic "launch_template" {
+    for_each = var.node_launch_template_enabled ? [1] : []
+
+    content {
+      id      = aws_launch_template.baseline[0].id
+      version = aws_launch_template.baseline[0].latest_version
+    }
+  }
 
   scaling_config {
     desired_size = var.node_desired_size
@@ -175,13 +230,25 @@ resource "aws_eks_node_group" "baseline" {
   }
 
   tags = {
-    Name        = "${local.cluster_name}-baseline"
+    Name        = local.node_group_name
     Environment = var.environment
     NodeType    = "graviton-baseline"
   }
 
   lifecycle {
-    ignore_changes = [scaling_config[0].desired_size]
+    create_before_destroy = true
+  }
+}
+
+resource "aws_autoscaling_group_tag" "node_name" {
+  count = var.node_launch_template_enabled ? 0 : 1
+
+  autoscaling_group_name = aws_eks_node_group.baseline.resources[0].autoscaling_groups[0].name
+
+  tag {
+    key                 = "Name"
+    value               = local.node_instance_name
+    propagate_at_launch = true
   }
 }
 

@@ -1,6 +1,19 @@
 # Default values for metricguard-frontend
 replicaCount: 2
 
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 25%
+    maxUnavailable: 25%
+
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+  topologyKeys:
+    - topology.kubernetes.io/zone
+
 # Environment: local, staging, production. Production enables the fail-closed
 # ACM-cert render guard (Sprint F / audit A37-002).
 environment: local

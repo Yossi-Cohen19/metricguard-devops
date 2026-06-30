@@ -43,10 +43,16 @@ inputs = {
   node_group_role_arn = dependency.iam.outputs.eks_node_group_role_arn
   secrets_kms_key_arn = dependency.kms.outputs.key_arns["eks-secrets"]
 
-  node_instance_types = ["t4g.medium"]
-  node_desired_size   = 2
-  node_min_size       = 1
-  node_max_size       = 5
+  # Staging is intentionally cost-optimized: stateless app workloads can tolerate
+  # Spot replacement, and the separate node group name lets OpenTofu create the
+  # Spot group before removing the old On-Demand baseline group.
+  node_group_name_suffix       = "baseline-spot"
+  node_instance_types          = ["t4g.medium", "t4g.large", "m6g.large", "m7g.large"]
+  node_capacity_type           = "SPOT"
+  node_desired_size            = 2
+  node_min_size                = 1
+  node_max_size                = 4
+  node_launch_template_enabled = true
 
   access_entries = {
     "localadmin" = {

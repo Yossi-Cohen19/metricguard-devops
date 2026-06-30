@@ -24,11 +24,11 @@ inputs = {
 
   synthetic_endpoints = {
     api = {
-      fqdn          = "api.metricguard.io"
+      fqdn          = "staging-api.metricguard.io"
       resource_path = "/healthz"
     }
     frontend = {
-      fqdn          = "dashboard.metricguard.io"
+      fqdn          = "staging.metricguard.io"
       resource_path = "/api/health"
     }
   }

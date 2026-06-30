@@ -1,6 +1,19 @@
 # Default values for metricguard-api
 replicaCount: 2
 
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 25%
+    maxUnavailable: 25%
+
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: ScheduleAnyway
+  topologyKeys:
+    - topology.kubernetes.io/zone
+
 image:
   repository: localhost:5050/metricguard-api
   # tag intentionally empty: deployment.yaml + migration-job.yaml fall back

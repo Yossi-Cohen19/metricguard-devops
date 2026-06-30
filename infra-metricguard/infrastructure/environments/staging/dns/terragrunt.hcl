@@ -10,18 +10,22 @@ terraform {
 inputs = {
   domain_name = "metricguard.io"
 
-  # ALB DNS values from ALB Controller (kubectl get ingress -n metricguard)
-  # API ALB: k8s-metricgu-metricgu-f9944a2265
+  # This stack owns the public hosted zone. Primary production aliases point to
+  # the production ALB; durable staging aliases use the staging ALB override
+  # fields below.
   api_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
   api_alb_zone_id  = "ZREDACTEDZONE2"
   additional_api_subdomains = [
     "staging-api",
   ]
+  additional_api_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
+  additional_api_alb_zone_id  = "ZREDACTEDZONE2"
 
-  # Frontend ALB: k8s-metricgu-metricgu-aee4fdb090
   frontend_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
   frontend_alb_zone_id  = "ZREDACTEDZONE2"
   additional_frontend_subdomains = [
     "staging",
   ]
+  additional_frontend_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
+  additional_frontend_alb_zone_id  = "ZREDACTEDZONE2"
 }

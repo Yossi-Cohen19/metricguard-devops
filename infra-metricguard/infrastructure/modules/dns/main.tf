@@ -6,7 +6,11 @@
 # ============================================================================
 
 locals {
-  name_prefix = "${var.project_name}-${var.environment}"
+  name_prefix                      = "${var.project_name}-${var.environment}"
+  additional_api_alb_dns_name      = var.additional_api_alb_dns_name != "" ? var.additional_api_alb_dns_name : var.api_alb_dns_name
+  additional_api_alb_zone_id       = var.additional_api_alb_zone_id != "" ? var.additional_api_alb_zone_id : var.api_alb_zone_id
+  additional_frontend_alb_dns_name = var.additional_frontend_alb_dns_name != "" ? var.additional_frontend_alb_dns_name : var.frontend_alb_dns_name
+  additional_frontend_alb_zone_id  = var.additional_frontend_alb_zone_id != "" ? var.additional_frontend_alb_zone_id : var.frontend_alb_zone_id
 }
 
 # ----------------------------------------------------------------------------
@@ -87,15 +91,16 @@ resource "aws_route53_record" "api" {
 }
 
 resource "aws_route53_record" "additional_api" {
-  for_each = var.api_alb_dns_name != "" ? toset(var.additional_api_subdomains) : []
+  for_each = local.additional_api_alb_dns_name != "" ? toset(var.additional_api_subdomains) : []
 
-  zone_id = aws_route53_zone.this.zone_id
-  name    = "${each.value}.${var.domain_name}"
-  type    = "A"
+  zone_id         = aws_route53_zone.this.zone_id
+  name            = "${each.value}.${var.domain_name}"
+  type            = "A"
+  allow_overwrite = true
 
   alias {
-    name                   = var.api_alb_dns_name
-    zone_id                = var.api_alb_zone_id
+    name                   = local.additional_api_alb_dns_name
+    zone_id                = local.additional_api_alb_zone_id
     evaluate_target_health = true
   }
 }
@@ -115,15 +120,16 @@ resource "aws_route53_record" "dashboard" {
 }
 
 resource "aws_route53_record" "additional_frontend" {
-  for_each = var.frontend_alb_dns_name != "" ? toset(var.additional_frontend_subdomains) : []
+  for_each = local.additional_frontend_alb_dns_name != "" ? toset(var.additional_frontend_subdomains) : []
 
-  zone_id = aws_route53_zone.this.zone_id
-  name    = "${each.value}.${var.domain_name}"
-  type    = "A"
+  zone_id         = aws_route53_zone.this.zone_id
+  name            = "${each.value}.${var.domain_name}"
+  type            = "A"
+  allow_overwrite = true
 
   alias {
-    name                   = var.frontend_alb_dns_name
-    zone_id                = var.frontend_alb_zone_id
+    name                   = local.additional_frontend_alb_dns_name
+    zone_id                = local.additional_frontend_alb_zone_id
     evaluate_target_health = true
   }
 }

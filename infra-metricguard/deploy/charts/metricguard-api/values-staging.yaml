@@ -18,12 +18,9 @@ aws:
 ingress:
   enabled: true
   className: alb
-  # Keep api.metricguard.io during the transition; staging-api.metricguard.io is
-  # the durable staging hostname so metricguard.io/api.metricguard.io can become
-  # production-only.
-  host: api.metricguard.io
+  # Durable staging hostname. Production owns api.metricguard.io.
+  host: staging-api.metricguard.io
   hosts:
-    - api.metricguard.io
     - staging-api.metricguard.io
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
@@ -59,8 +56,8 @@ db:
 integrations:
   secretName: metricguard-integrations
   # Drives single-origin CORS (Access-Control-Allow-Origin) + Stripe
-  # success/cancel/return URLs. Apex is canonical post-migration.
-  frontendURL: https://metricguard.io
+  # success/cancel/return URLs for the staging dashboard.
+  frontendURL: https://staging.metricguard.io
   # Phase 2 smoke, 2026-06-30: the Stripe test-mode webhook endpoint is pinned
   # to 2026-03-25.dahlia while the deployed stripe-go expects 2025-08-27.basil.
   # Keep this staging migration knob on until the endpoint can be recreated at

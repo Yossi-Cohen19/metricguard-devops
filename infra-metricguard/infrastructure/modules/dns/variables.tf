@@ -66,3 +66,27 @@ variable "frontend_alb_zone_id" {
   type        = string
   default     = ""
 }
+
+variable "additional_api_alb_dns_name" {
+  description = "Optional ALB DNS name for additional API aliases. Defaults to api_alb_dns_name."
+  type        = string
+  default     = ""
+}
+
+variable "additional_api_alb_zone_id" {
+  description = "Optional ALB hosted zone ID for additional API aliases. Defaults to api_alb_zone_id."
+  type        = string
+  default     = ""
+}
+
+variable "additional_frontend_alb_dns_name" {
+  description = "Optional ALB DNS name for additional frontend aliases. Defaults to frontend_alb_dns_name."
+  type        = string
+  default     = ""
+}
+
+variable "additional_frontend_alb_zone_id" {
+  description = "Optional ALB hosted zone ID for additional frontend aliases. Defaults to frontend_alb_zone_id."
+  type        = string
+  default     = ""
+}

@@ -65,6 +65,28 @@ func TestJira_CreateIssue_BasicAuthAndPayloadShape(t *testing.T) {
 	}
 }
 
+func TestJira_CreateIssue_TrimsTrailingBaseURLSlash(t *testing.T) {
+	var sawPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawPath = r.URL.Path
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"key":"MG-102"}`))
+	}))
+	defer srv.Close()
+
+	c := NewJiraClient(srv.URL+"///", "user@example.com", "token123", "MG")
+	key, err := c.CreateIssue(sampleFinding())
+	if err != nil {
+		t.Fatalf("CreateIssue: %v", err)
+	}
+	if key != "MG-102" {
+		t.Fatalf("returned key = %q, want MG-102", key)
+	}
+	if sawPath != "/rest/api/3/issue" {
+		t.Fatalf("request path = %q, want /rest/api/3/issue", sawPath)
+	}
+}
+
 func TestJira_CreateIssue_RetriesTaskToBugOn400(t *testing.T) {
 	var attempts int32
 	var lastIssueType atomic.Value

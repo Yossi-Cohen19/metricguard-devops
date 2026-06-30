@@ -47,6 +47,12 @@ variable "secrets_kms_key_arn" {
 }
 
 # --- Node Group ---
+variable "node_group_name_suffix" {
+  description = "Suffix for the managed node group name after the cluster name"
+  type        = string
+  default     = "baseline"
+}
+
 variable "node_instance_types" {
   description = "Instance types for the managed node group (Graviton preferred)"
   type        = list(string)
@@ -86,6 +92,12 @@ variable "node_disk_size" {
   description = "Disk size in GB for worker nodes"
   type        = number
   default     = 30
+}
+
+variable "node_launch_template_enabled" {
+  description = "Attach the module-managed launch template to the node group so EC2 instances/volumes receive Name tags at launch"
+  type        = bool
+  default     = false
 }
 
 # --- Access ---

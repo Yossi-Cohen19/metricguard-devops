@@ -11,6 +11,15 @@ terraform {
   source = "../../../modules/iam_base"
 }
 
+dependency "kms" {
+  config_path = "../kms"
+  mock_outputs = {
+    key_arns = {
+      rds = "arn:aws:kms:us-east-1:000000000000:key/mock"
+    }
+  }
+}
+
 locals {
   # EKS OIDC provider — populated after the production EKS cluster is created,
   # stable for the cluster lifetime. These MUST be filled before IRSA roles can
@@ -50,6 +59,7 @@ locals {
     # rather than every rds!* secret in the account.
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-*",
   ]
+
 }
 
 inputs = {
@@ -84,6 +94,22 @@ inputs = {
               "secretsmanager:DescribeSecret"
             ]
             Resource = local.app_secret_arns
+          },
+          {
+            Effect = "Allow"
+            Action = [
+              "kms:Decrypt",
+              "kms:DescribeKey"
+            ]
+            Resource = [
+              dependency.kms.outputs.key_arns["rds"]
+            ]
+            Condition = {
+              StringEquals = {
+                "kms:CallerAccount" = local.aws_account_id
+                "kms:ViaService"    = "secretsmanager.${local.aws_region}.amazonaws.com"
+              }
+            }
           }
         ]
       })
@@ -110,6 +136,22 @@ inputs = {
               "secretsmanager:DescribeSecret"
             ]
             Resource = local.app_secret_arns
+          },
+          {
+            Effect = "Allow"
+            Action = [
+              "kms:Decrypt",
+              "kms:DescribeKey"
+            ]
+            Resource = [
+              dependency.kms.outputs.key_arns["rds"]
+            ]
+            Condition = {
+              StringEquals = {
+                "kms:CallerAccount" = local.aws_account_id
+                "kms:ViaService"    = "secretsmanager.${local.aws_region}.amazonaws.com"
+              }
+            }
           }
         ]
       })

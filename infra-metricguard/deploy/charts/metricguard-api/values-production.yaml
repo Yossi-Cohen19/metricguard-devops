@@ -1,5 +1,19 @@
 # Production overrides for metricguard-api
-replicaCount: 3
+replicaCount: 2
+
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: DoNotSchedule
+  topologyKeys:
+    - topology.kubernetes.io/zone
+    - kubernetes.io/hostname
 
 image:
   repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-api
@@ -48,6 +62,9 @@ resources:
   limits:
     cpu: "1"
     memory: 512Mi
+
+migrations:
+  enabled: true
 
 db:
   sslMode: require

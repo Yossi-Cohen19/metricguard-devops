@@ -15,6 +15,10 @@ metadata:
     reloader.stakater.com/auto: "true"
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- with .Values.deploymentStrategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   selector:
     matchLabels:
       {{- include "metricguard-api.selectorLabels" . | nindent 6 }}
@@ -261,6 +265,12 @@ spec:
                   name: {{ .Values.integrations.secretName }}
                   key: slack-webhook-url
                   optional: true
+            - name: FOUNDER_SLACK_WEBHOOK_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: slack-webhook-url
+                  optional: true
           startupProbe:
             httpGet:
               path: {{ .Values.health.livenessPath }}
@@ -285,10 +295,14 @@ spec:
             failureThreshold: 3
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
+      {{- if .Values.topologySpread.enabled }}
       topologySpreadConstraints:
-        - maxSkew: 1
-          topologyKey: topology.kubernetes.io/zone
-          whenUnsatisfiable: ScheduleAnyway
+        {{- range .Values.topologySpread.topologyKeys }}
+        - maxSkew: {{ $.Values.topologySpread.maxSkew }}
+          topologyKey: {{ . }}
+          whenUnsatisfiable: {{ $.Values.topologySpread.whenUnsatisfiable }}
           labelSelector:
             matchLabels:
-              {{- include "metricguard-api.selectorLabels" . | nindent 14 }}
+              {{- include "metricguard-api.selectorLabels" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}

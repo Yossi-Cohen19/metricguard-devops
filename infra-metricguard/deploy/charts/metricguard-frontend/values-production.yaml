@@ -1,5 +1,19 @@
 # Production overrides for metricguard-frontend
-replicaCount: 3
+replicaCount: 2
+
+deploymentStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
+topologySpread:
+  enabled: true
+  maxSkew: 1
+  whenUnsatisfiable: DoNotSchedule
+  topologyKeys:
+    - topology.kubernetes.io/zone
+    - kubernetes.io/hostname
 
 environment: production
 

@@ -11,13 +11,10 @@ environment: staging
 ingress:
   enabled: true
   className: alb
-  # staging.metricguard.io is the durable staging hostname. Keep the legacy
-  # public hosts during the transition so production can later claim them with a
-  # controlled DNS/Ingress cutover.
+  # Durable staging hostname. Production owns metricguard.io and
+  # dashboard.metricguard.io.
   hosts:
     - staging.metricguard.io
-    - metricguard.io
-    - dashboard.metricguard.io
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
@@ -44,7 +41,7 @@ apiUrl: http://metricguard-api-metricguard-api:8080
 # Plan 4 Phase 3 / Carry-over C-2 — enable /devtest/* routes in staging only.
 # Production stays default-deny (no devtestEnabled value → templates omit the
 # env var → src/app/devtest/_gate.ts returns 404). Required for the screenshot
-# harness's happy-variant captures against dashboard.metricguard.io.
+# harness's happy-variant captures against staging.metricguard.io.
 devtestEnabled: true
 
 pdb:
