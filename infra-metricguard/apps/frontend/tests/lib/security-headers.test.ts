@@ -28,6 +28,10 @@ describe('Phase 6 security headers', () => {
 
       expect(csp).toContain("default-src 'self'");
       expect(csp).toContain("script-src 'nonce-phase6-nonce' 'strict-dynamic' 'self'");
+      expect(csp).toContain('https://clerk.metricguard.io');
+      expect(csp).toContain('https://accounts.metricguard.io');
+      expect(csp).toContain("connect-src 'self'");
+      expect(csp).toContain('frame-src https://*.clerk.com');
       expect(csp).toContain("object-src 'none'");
       expect(csp).toContain("base-uri 'self'");
       expect(csp).toContain("form-action 'self'");

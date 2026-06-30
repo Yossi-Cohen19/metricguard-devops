@@ -4,6 +4,12 @@ import type { NextRequest } from "next/server";
 const CLERK_KEY = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = CLERK_KEY && CLERK_KEY.startsWith("pk_") && CLERK_KEY.length > 20;
 const ADMIN_USER_ID = process.env.ADMIN_USER_ID;
+const CLERK_CSP_ORIGINS = [
+  "https://*.clerk.com",
+  "https://*.clerk.accounts.dev",
+  "https://clerk.metricguard.io",
+  "https://accounts.metricguard.io",
+].join(" ");
 
 if (process.env.NODE_ENV === "production" && ADMIN_USER_ID === "dev") {
   throw new Error(
@@ -32,12 +38,12 @@ export function buildCsp(nonce: string): string {
   const devEval = process.env.NODE_ENV === "production" ? "" : " 'unsafe-eval'";
   return [
     "default-src 'self'",
-    `script-src 'nonce-${nonce}' 'strict-dynamic' 'self'${devEval} https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com`,
+    `script-src 'nonce-${nonce}' 'strict-dynamic' 'self'${devEval} ${CLERK_CSP_ORIGINS} https://challenges.cloudflare.com`,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: https:",
     "worker-src 'self' blob:",
-    "connect-src 'self' https://*.clerk.com https://*.clerk.accounts.dev https://api.clerk.com",
-    "frame-src https://*.clerk.com https://*.clerk.accounts.dev https://challenges.cloudflare.com",
+    `connect-src 'self' ${CLERK_CSP_ORIGINS} https://api.clerk.com`,
+    `frame-src ${CLERK_CSP_ORIGINS} https://challenges.cloudflare.com`,
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'self'",
