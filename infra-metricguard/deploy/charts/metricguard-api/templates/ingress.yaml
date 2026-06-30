@@ -11,21 +11,28 @@ metadata:
   {{- end }}
 spec:
   ingressClassName: {{ .Values.ingress.className }}
+  {{- /* Support a multi-host list (.Values.ingress.hosts); fall back to the
+         legacy single .Values.ingress.host for backward compatibility. */}}
+  {{- $hosts := .Values.ingress.hosts | default (list .Values.ingress.host) }}
   {{- if .Values.ingress.tls.enabled }}
   tls:
     - hosts:
-        - {{ .Values.ingress.host }}
+        {{- range $hosts }}
+        - {{ . }}
+        {{- end }}
       secretName: {{ .Values.ingress.tls.secretName }}
   {{- end }}
   rules:
-    - host: {{ .Values.ingress.host }}
+    {{- range $hosts }}
+    - host: {{ . }}
       http:
         paths:
           - path: /
             pathType: Prefix
             backend:
               service:
-                name: {{ include "metricguard-api.fullname" . }}
+                name: {{ include "metricguard-api.fullname" $ }}
                 port:
-                  number: {{ .Values.service.port }}
+                  number: {{ $.Values.service.port }}
+    {{- end }}
 {{- end }}

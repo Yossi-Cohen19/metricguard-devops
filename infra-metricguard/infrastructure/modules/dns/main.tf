@@ -86,11 +86,39 @@ resource "aws_route53_record" "api" {
   }
 }
 
+resource "aws_route53_record" "additional_api" {
+  for_each = var.api_alb_dns_name != "" ? toset(var.additional_api_subdomains) : []
+
+  zone_id = aws_route53_zone.this.zone_id
+  name    = "${each.value}.${var.domain_name}"
+  type    = "A"
+
+  alias {
+    name                   = var.api_alb_dns_name
+    zone_id                = var.api_alb_zone_id
+    evaluate_target_health = true
+  }
+}
+
 resource "aws_route53_record" "dashboard" {
   count = var.frontend_alb_dns_name != "" ? 1 : 0
 
   zone_id = aws_route53_zone.this.zone_id
   name    = "${var.dashboard_subdomain}.${var.domain_name}"
+  type    = "A"
+
+  alias {
+    name                   = var.frontend_alb_dns_name
+    zone_id                = var.frontend_alb_zone_id
+    evaluate_target_health = true
+  }
+}
+
+resource "aws_route53_record" "additional_frontend" {
+  for_each = var.frontend_alb_dns_name != "" ? toset(var.additional_frontend_subdomains) : []
+
+  zone_id = aws_route53_zone.this.zone_id
+  name    = "${each.value}.${var.domain_name}"
   type    = "A"
 
   alias {

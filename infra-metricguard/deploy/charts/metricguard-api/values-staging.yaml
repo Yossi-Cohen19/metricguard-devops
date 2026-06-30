@@ -18,7 +18,13 @@ aws:
 ingress:
   enabled: true
   className: alb
+  # Keep api.metricguard.io during the transition; staging-api.metricguard.io is
+  # the durable staging hostname so metricguard.io/api.metricguard.io can become
+  # production-only.
   host: api.metricguard.io
+  hosts:
+    - api.metricguard.io
+    - staging-api.metricguard.io
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip

@@ -29,6 +29,18 @@ variable "dashboard_subdomain" {
   default     = "dashboard"
 }
 
+variable "additional_api_subdomains" {
+  description = "Additional API subdomains that should alias to the API ALB"
+  type        = list(string)
+  default     = []
+}
+
+variable "additional_frontend_subdomains" {
+  description = "Additional frontend subdomains that should alias to the frontend ALB"
+  type        = list(string)
+  default     = []
+}
+
 # --- ALB DNS (optional, empty = skip alias records) ---
 
 variable "api_alb_dns_name" {

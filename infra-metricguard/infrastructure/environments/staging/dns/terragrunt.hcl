@@ -14,8 +14,14 @@ inputs = {
   # API ALB: k8s-metricgu-metricgu-f9944a2265
   api_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
   api_alb_zone_id  = "ZREDACTEDZONE2"
+  additional_api_subdomains = [
+    "staging-api",
+  ]
 
   # Frontend ALB: k8s-metricgu-metricgu-aee4fdb090
   frontend_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
   frontend_alb_zone_id  = "ZREDACTEDZONE2"
+  additional_frontend_subdomains = [
+    "staging",
+  ]
 }
