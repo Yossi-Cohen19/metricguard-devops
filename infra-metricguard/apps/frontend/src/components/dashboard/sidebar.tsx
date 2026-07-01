@@ -146,7 +146,7 @@ function NavItems({
   onItemClick?: () => void;
 }) {
   return (
-    <nav className="flex-1 p-2 space-y-4 overflow-y-auto">
+    <nav aria-label="Primary dashboard" className="flex-1 p-2 space-y-4 overflow-y-auto">
       {navSections.map((section, idx) => (
         // Plan 4 Phase 2 Task 8.1 (GAP 11) — divider + spacing between
         // sections (not before the first one) to give the eyebrow real
@@ -157,7 +157,7 @@ function NavItems({
             // Bold-Editorial type ramp: mono + wider tracking + slightly
             // higher-contrast muted so the label reads at the same beat as
             // the new PageHeader eyebrow.
-            <p className="px-3 mb-1 text-[0.7rem] font-mono uppercase tracking-[0.16em] text-muted-foreground/80">
+            <p className="px-3 mb-1 text-[0.7rem] font-mono uppercase tracking-[0.16em] text-muted-foreground">
               {section.title}
             </p>
           )}
@@ -359,7 +359,13 @@ export function Sidebar({
             doesn't look broken. */}
         <div className={cn("flex items-center p-3", collapsed ? "flex-col gap-2" : "justify-between")}>
           {!isClerkConfigured && userFallback}
-          <Button variant="ghost" size="icon" onClick={onToggle} className="h-8 w-8">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={onToggle}
+            className="h-8 w-8"
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          >
             {collapsed ? <ChevronRight aria-hidden="true" className="h-4 w-4" /> : <ChevronLeft aria-hidden="true" className="h-4 w-4" />}
           </Button>
         </div>

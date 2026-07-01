@@ -72,7 +72,7 @@ export function Header({ onMobileMenuOpen, initialDemoMode = false }: HeaderProp
         )}
 
         {/* Breadcrumbs */}
-        <nav className="flex items-center gap-1 text-sm">
+        <nav aria-label="Breadcrumb" className="flex items-center gap-1 text-sm">
           <span className="text-muted-foreground">MetricGuard</span>
           {breadcrumbs.map((crumb) => (
             <span key={crumb.path} className="flex items-center gap-1">
@@ -89,6 +89,7 @@ export function Header({ onMobileMenuOpen, initialDemoMode = false }: HeaderProp
       <div className="flex items-center gap-3">
         <button
           onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
+          aria-label="Open command search"
           className="hidden items-center gap-2 rounded-md border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted sm:flex"
         >
           <span>Search...</span>

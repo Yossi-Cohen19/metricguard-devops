@@ -36,6 +36,7 @@ function clerkOrg(privateMetadata: Record<string, unknown>): Response {
 beforeEach(() => {
   cache.clear();
   vi.resetModules();
+  vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   mocks.auth.mockReset();
   mocks.revalidateTag.mockReset();
@@ -43,7 +44,20 @@ beforeEach(() => {
 });
 
 describe('getOrgLicenseKey cache behavior', () => {
+  it('returns null without touching Clerk when the publishable key is not configured', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', '');
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { getOrgLicenseKey } = await import('@/lib/api-server');
+
+    await expect(getOrgLicenseKey()).resolves.toBeNull();
+    expect(mocks.auth).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('does not cache missing Clerk private metadata as a 60-second null license key', async () => {
+    vi.stubEnv('NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY', 'pk_test_aaaaaaaaaaaaaaaaaaaaaaaa');
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(clerkOrg({}))

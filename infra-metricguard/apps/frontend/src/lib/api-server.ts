@@ -74,6 +74,12 @@ const fetchLicenseKeyFromClerkOrNull = async (
  * returns null and invalidates the tag so the next caller retries Clerk.
  */
 export async function getOrgLicenseKey(): Promise<string | null> {
+  const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+  const isClerkConfigured = !!clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
+  if (!isClerkConfigured) {
+    return null;
+  }
+
   const { orgId } = await auth();
   if (!orgId) return null;
 

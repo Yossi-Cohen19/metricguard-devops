@@ -597,6 +597,13 @@
   }
 }
 
+/* Admin /admin — scoped contrast lift for muted copy on the dark dashboard mesh. */
+@layer utilities {
+  .admin-a11y-scope :is(.text-muted-foreground, [class*="text-muted-foreground"]) {
+    color: hsl(220 12% 70%);
+  }
+}
+
 /* Admin /admin — subtle background pulse on the FinOps Debt hero block.
    4s cycle, gated to 0.01ms under prefers-reduced-motion per Spec 1 §3. */
 @keyframes admin-finops-pulse {

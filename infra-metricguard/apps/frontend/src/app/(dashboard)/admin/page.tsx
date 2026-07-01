@@ -71,7 +71,7 @@ async function loadAdmin<T>(
 
 function AdminFallback() {
   return (
-    <div className="space-y-6">
+    <div className="admin-a11y-scope space-y-6">
       <AdminHeader />
       <AdminState title="Admin console temporarily unavailable" tone="error">
         The founder shell loaded, but the dashboard data could not render. Retry
@@ -201,7 +201,7 @@ async function renderAdminPage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="admin-a11y-scope space-y-6">
       <AdminHeader />
 
       {partialIssues.length > 0 && (
