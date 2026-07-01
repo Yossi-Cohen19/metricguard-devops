@@ -12,6 +12,10 @@ environment: staging
 # a credits-tier license.
 runtimeEnv: staging
 
+rlsRequestRole:
+  enabled: true
+  requireRLS: true
+
 aws:
   region: us-east-1
 

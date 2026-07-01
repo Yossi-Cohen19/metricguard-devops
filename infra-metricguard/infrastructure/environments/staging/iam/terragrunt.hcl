@@ -41,6 +41,7 @@ locals {
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-SEtW2w",
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-ACDvIa",
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-ju2iox",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-app-credentials-4hpqBg",
     # RDS-managed master user secret for metricguard-staging-pg.
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-REDACTED",
   ]
