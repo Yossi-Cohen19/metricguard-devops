@@ -189,7 +189,7 @@ export DOTNET_ROOT=/usr/share/dotnet
 
 REGION="us-east-1"
 set +x
-GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
+GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 cd /opt

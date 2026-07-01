@@ -162,7 +162,7 @@ ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 REGION="us-east-1"
 set +x  # stop tracing — secret region
 GH_TOKEN=$(aws secretsmanager get-secret-value \
-  --secret-id metricguard/github-token \
+  --secret-id metricguard/staging/github-token \
   --region "$REGION" \
   --query SecretString --output text)
 

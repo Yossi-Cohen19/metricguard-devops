@@ -617,7 +617,7 @@ curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
 REGION="us-east-1"
-GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
+GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && echo "ERROR: No GitHub token" && exit 1
 
 git config --global url."https://x-access-token:\${GH_TOKEN}@github.com/".insteadOf "https://github.com/"

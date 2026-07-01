@@ -531,7 +531,7 @@ ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 # NOT written to a persistent global insteadOf), and is unset immediately after.
 REGION="us-east-1"
 set +x  # stop tracing — secret region
-GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/github-token --region "\$REGION" --query SecretString --output text)
+GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
