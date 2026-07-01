@@ -240,6 +240,16 @@
     border-color: hsl(222 35% 24% / 0.72);
   }
 
+  .dashboard-content-layer
+    :is(
+      .cl-organizationPreviewMainIdentifier,
+      .cl-organizationPreviewSecondaryIdentifier,
+      .cl-userPreviewMainIdentifier,
+      .cl-userPreviewSecondaryIdentifier
+    ) {
+    color: hsl(var(--foreground)) !important;
+  }
+
   .glass {
     @apply bg-card/60 backdrop-blur-xl border border-border/50;
   }
