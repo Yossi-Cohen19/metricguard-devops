@@ -26,7 +26,7 @@
 -- Idempotent.
 
 -- 1. The non-bypass request role. Password is set out-of-band (ESO-synced):
---    ALTER ROLE metricguard_app PASSWORD '<from metricguard/db-app-credentials>';
+--    ALTER ROLE metricguard_app PASSWORD '<from env db-app-credentials secret>';
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'metricguard_app') THEN

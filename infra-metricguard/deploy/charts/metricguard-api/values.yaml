@@ -61,8 +61,9 @@ environment: local
 
 # Runtime MG_ENV passed to the API. Keep separate from `environment` so staging
 # can render AWS ESO resources before the Clerk webhook secret is provisioned.
-# Flip staging from dev -> staging only after `metricguard/clerk:webhook_secret`
-# exists and the Clerk endpoint is configured.
+# Flip staging from dev -> staging only after
+# `metricguard/staging/clerk:webhook_secret` exists and the Clerk endpoint is
+# configured.
 runtimeEnv: dev
 
 # Fail-closed secret enforcement (Sprint F / audit A37-004). When true,
@@ -72,11 +73,11 @@ runtimeEnv: dev
 requireSecrets: false
 
 # Optional RLS request-role pool. Leave disabled until migration 020d and the
-# metricguard/db-app-credentials secret are provisioned; when enabled, the API
-# connects tenant handlers through MG_DB_APP_USER/PASSWORD. Set requireRLS only
-# for the coordinated proof/deploy where the app-role secret and migration are
-# present; it renders MG_REQUIRE_RLS=1 so the API refuses to serve tenant traffic
-# if the app-role pool is unavailable.
+# environment-specific db-app-credentials secret are provisioned; when enabled,
+# the API connects tenant handlers through MG_DB_APP_USER/PASSWORD. Set
+# requireRLS only for the coordinated proof/deploy where the app-role secret and
+# migration are present; it renders MG_REQUIRE_RLS=1 so the API refuses to serve
+# tenant traffic if the app-role pool is unavailable.
 rlsRequestRole:
   enabled: false
   requireRLS: false
@@ -85,9 +86,8 @@ rlsRequestRole:
 aws:
   region: us-east-1
 
-# AWS Secrets Manager name prefix used by ESO remoteRefs. Staging currently
-# uses the legacy shared prefix; production overrides this to avoid reading or
-# overwriting staging secrets in the same AWS account.
+# AWS Secrets Manager name prefix used by ESO remoteRefs. Staging overrides this
+# to `metricguard/staging`; production overrides with suffix `-prod`.
 awsSecrets:
   prefix: metricguard
   suffix: ""

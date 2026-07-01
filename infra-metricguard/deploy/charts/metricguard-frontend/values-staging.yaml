@@ -8,6 +8,10 @@ image:
 
 environment: staging
 
+awsSecrets:
+  prefix: metricguard/staging
+  suffix: ""
+
 ingress:
   enabled: true
   className: alb

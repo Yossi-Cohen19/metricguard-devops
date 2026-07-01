@@ -29,19 +29,19 @@ locals {
   aws_account_id = "123456789012"
   aws_region     = "us-east-1"
 
-  # Exact staging Secrets Manager ARNs used by the rendered staging
-  # ExternalSecrets. Keep this in sync with deploy/charts/* staging values.
-  # Do not use `metricguard/<name>-*` here: that would also match
-  # `metricguard/<name>-prod-*` in the shared AWS account.
+  # Staging Secrets Manager ARNs used by the rendered staging ExternalSecrets.
+  # Keep this in sync with deploy/charts/* staging values. Staging secrets live
+  # under `metricguard/staging/*`; production stays on `metricguard/*-prod`.
   app_secret_arns = [
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-credentials-qpJV2j",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/stripe-GDqVTC",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jwt-signing-key-JT5mJu",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/crypto-21L8sW",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/clerk-SEtW2w",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/jira-ACDvIa",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/slack-ju2iox",
-    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/db-app-credentials-4hpqBg",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/db-credentials-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/stripe-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/jwt-signing-key-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/crypto-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/clerk-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/jira-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/slack-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/github-token-*",
+    "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/db-app-credentials-*",
     # RDS-managed master user secret for metricguard-staging-pg.
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-REDACTED",
   ]

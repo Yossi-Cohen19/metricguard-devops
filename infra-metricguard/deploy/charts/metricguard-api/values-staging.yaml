@@ -19,6 +19,10 @@ rlsRequestRole:
 aws:
   region: us-east-1
 
+awsSecrets:
+  prefix: metricguard/staging
+  suffix: ""
+
 ingress:
   enabled: true
   className: alb

@@ -158,19 +158,19 @@ kubectl -n argocd get secret argocd-initial-admin-secret \
 
 ```bash
 # Stripe keys
-aws secretsmanager create-secret --name metricguard/stripe \
+aws secretsmanager create-secret --name metricguard/stripe-prod \
   --secret-string '{"secret_key":"sk_live_...","webhook_secret":"whsec_...","pro_price_id":"price_..."}'
 
 # Clerk keys
-aws secretsmanager create-secret --name metricguard/clerk \
+aws secretsmanager create-secret --name metricguard/clerk-prod \
   --secret-string '{"secret_key":"sk_live_..."}'
 
 # Jira (if configured)
-aws secretsmanager create-secret --name metricguard/jira \
+aws secretsmanager create-secret --name metricguard/jira-prod \
   --secret-string '{"base_url":"https://yourco.atlassian.net","email":"...","api_token":"...","project_key":"MG"}'
 
 # Slack (if configured)
-aws secretsmanager create-secret --name metricguard/slack \
+aws secretsmanager create-secret --name metricguard/slack-prod \
   --secret-string '{"webhook_url":"https://hooks.slack.com/services/..."}'
 
 # DB credentials (auto-created by RDS, but seed the ESO mapping)
@@ -491,7 +491,7 @@ deliberate step after the dependent image is fully rolled out):
 
 | File | Precondition | DOWN |
 |------|--------------|------|
-| `020d_rls.sql` | Provision the non-BYPASSRLS `metricguard_app` role + `metricguard/db-app-credentials` secret and roll out the RLS-aware image first. | `pending/020d_rls_down.sql` |
+| `020d_rls.sql` | Provision the non-BYPASSRLS `metricguard_app` role + the environment-specific app-role secret (`metricguard/staging/db-app-credentials` for staging; `metricguard/db-app-credentials-prod` for production) and roll out the RLS-aware image first. | `pending/020d_rls_down.sql` |
 | `021_drop_plaintext_secrets.sql` | New image (reads `key_hash`/`*_enc`) fully rolled out **and** backfill confirmed complete (zero old pods). Applying early causes an auth outage. | **No DOWN script** — recover from snapshot. |
 
 To apply a pending migration: move the file into `migrations/` (or `psql -f` it
