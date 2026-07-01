@@ -25,6 +25,7 @@ import { FinOpsDebtHero } from "@/components/admin/finops-debt-hero";
 import { CouponTable } from "@/components/admin/coupon-table";
 import { CouponCreator } from "@/components/admin/coupon-creator.client";
 import { AdminHeader } from "@/components/admin/admin-header";
+import { AdminState } from "@/components/admin/admin-state";
 import { ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 import {
   fetchAdminLcflSummary,
@@ -50,16 +51,32 @@ const fmtUSD = (n: number) =>
 const fmtUSDPrecise = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
+type AdminLoad<T> = {
+  data: T;
+  failed: boolean;
+  label: string;
+};
+
+async function loadAdmin<T>(
+  label: string,
+  task: Promise<T>,
+  fallback: T,
+): Promise<AdminLoad<T>> {
+  try {
+    return { data: await task, failed: false, label };
+  } catch {
+    return { data: fallback, failed: true, label };
+  }
+}
+
 function AdminFallback() {
   return (
     <div className="space-y-6">
       <AdminHeader />
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="h-24 rounded-lg border bg-muted/20" />
-        <div className="h-24 rounded-lg border bg-muted/20" />
-        <div className="h-24 rounded-lg border bg-muted/20" />
-        <div className="h-24 rounded-lg border bg-muted/20" />
-      </div>
+      <AdminState title="Admin console temporarily unavailable" tone="error">
+        The founder shell loaded, but the dashboard data could not render. Retry
+        after the admin API recovers.
+      </AdminState>
     </div>
   );
 }
@@ -70,49 +87,96 @@ async function renderAdminPage() {
     notFound();
   }
 
-  // Fetch all five admin endpoints in parallel; any individual failure falls
-  // back to a sensible empty value so the rest of the page still renders.
-  const [metrics, recentOrgs, scanErrors, drift, lcfl, webhook] = await Promise.all([
-    fetchAdminMetrics(userId).catch(() => null as AdminMetrics | null),
-    fetchAdminRecentOrgs(userId, 10).catch(() => [] as AdminRecentOrg[]),
-    fetchAdminScanErrors(userId, 20).catch(() => [] as AdminScanError[]),
-    fetchAdminStripeDrift(userId).catch(() => null as AdminStripeDrift | null),
-    fetchAdminLcflSummary(userId).catch(() => [] as AdminLcflProvider[]),
-    fetchAdminWebhookActivity(userId).catch(() => null as AdminWebhookActivity | null),
+  const fallbackMetrics: AdminMetrics = {
+    total_orgs: 0,
+    total_scans: 0,
+    total_users: -1,
+    new_orgs_7d: 0,
+    new_orgs_30d: 0,
+    tier_enterprise: 0,
+    tier_credits: 0,
+    tier_free_legacy: 0,
+    past_due: 0,
+    mrr_usd: 0,
+    arr_usd: 0,
+    mrr_source: "estimated",
+    credit_revenue_all_time_usd: 0,
+    credit_revenue_30d_usd: 0,
+    total_credits_purchased: 0,
+    scans_7d: 0,
+    scans_30d: 0,
+    active_orgs_30d: 0,
+    total_findings: 0,
+    open_findings: 0,
+    critical_open: 0,
+    total_coupon_redemptions: 0,
+    credits_granted_by_coupons: 0,
+    coupon_breakdown: [],
+    total_estimated_waste_usd: 0,
+    total_saved_usd: 0,
+    top_orgs: [],
+  };
+
+  const fallbackWebhook: AdminWebhookActivity = {
+    last_event_at: null,
+    recent: [],
+    type_histogram_7d: [],
+  };
+
+  const [
+    metricsResult,
+    recentOrgsResult,
+    scanErrorsResult,
+    driftResult,
+    lcflResult,
+    webhookResult,
+  ] = await Promise.all([
+    loadAdmin("metrics", fetchAdminMetrics(userId), fallbackMetrics),
+    loadAdmin(
+      "recent orgs",
+      fetchAdminRecentOrgs(userId, 10),
+      [] as AdminRecentOrg[],
+    ),
+    loadAdmin(
+      "scan failures",
+      fetchAdminScanErrors(userId, 20),
+      [] as AdminScanError[],
+    ),
+    loadAdmin(
+      "Stripe drift",
+      fetchAdminStripeDrift(userId),
+      null as AdminStripeDrift | null,
+    ),
+    loadAdmin(
+      "LCFL providers",
+      fetchAdminLcflSummary(userId),
+      [] as AdminLcflProvider[],
+    ),
+    loadAdmin(
+      "Stripe webhook activity",
+      fetchAdminWebhookActivity(userId),
+      fallbackWebhook,
+    ),
   ]);
 
-  const webhookDrought = webhookDroughtStatus(webhook?.last_event_at ?? null, Date.now());
+  const metrics = metricsResult.data;
+  const recentOrgs = recentOrgsResult.data;
+  const scanErrors = scanErrorsResult.data;
+  const drift = driftResult.data;
+  const lcfl = lcflResult.data;
+  const webhook = webhookResult.data;
+  const partialIssues = [
+    metricsResult,
+    recentOrgsResult,
+    scanErrorsResult,
+    driftResult,
+    lcflResult,
+    webhookResult,
+  ].filter((result) => result.failed);
 
-  const m: AdminMetrics =
-    metrics ?? {
-      total_orgs: 0,
-      total_scans: 0,
-      total_users: -1,
-      new_orgs_7d: 0,
-      new_orgs_30d: 0,
-      tier_enterprise: 0,
-      tier_credits: 0,
-      tier_free_legacy: 0,
-      past_due: 0,
-      mrr_usd: 0,
-      arr_usd: 0,
-      mrr_source: "estimated",
-      credit_revenue_all_time_usd: 0,
-      credit_revenue_30d_usd: 0,
-      total_credits_purchased: 0,
-      scans_7d: 0,
-      scans_30d: 0,
-      active_orgs_30d: 0,
-      total_findings: 0,
-      open_findings: 0,
-      critical_open: 0,
-      total_coupon_redemptions: 0,
-      credits_granted_by_coupons: 0,
-      coupon_breakdown: [],
-      total_estimated_waste_usd: 0,
-      total_saved_usd: 0,
-      top_orgs: [],
-    };
+  const webhookDrought = webhookDroughtStatus(webhook.last_event_at, Date.now());
+
+  const m = metrics;
 
   // Inc 12 Task 12.4 — empathetic "Last signup: Nd ago" chip text for
   // the New Orgs (7d) zero-state. Derived from the newest recentOrgs row.
@@ -139,6 +203,13 @@ async function renderAdminPage() {
   return (
     <div className="space-y-6">
       <AdminHeader />
+
+      {partialIssues.length > 0 && (
+        <AdminState title="Partial admin data loaded" tone="error">
+          Unavailable panel{partialIssues.length === 1 ? "" : "s"}:{" "}
+          {partialIssues.map((issue) => issue.label).join(", ")}.
+        </AdminState>
+      )}
 
       {/* Revenue — Inc 12 editorial 3-col grid; Credit Revenue (30d)
           folded into the all-time card subtext to preserve the rhythm. */}
@@ -300,57 +371,82 @@ async function renderAdminPage() {
       {/* Founder coupon creator (Batch D mutation) */}
       <CouponCreator />
 
-
       {/* Stripe drift indicator */}
-      {drift && drift.stripe_reachable && (
-        <Card className={drift.in_sync ? "border-success/30" : "border-warning/40"}>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <ShieldAlert
-                aria-hidden="true"
-                className={`h-4 w-4 ${drift.in_sync ? "text-success" : "text-warning"}`}
-              />
-              Stripe ↔ DB drift
-              {drift.in_sync ? (
-                <Badge variant="success" className="ml-2">In sync</Badge>
-              ) : (
-                <Badge variant="destructive" className="ml-2">
-                  {drift.drift !== undefined && drift.drift > 0 ? "+" : ""}
-                  {drift.drift} drift
-                </Badge>
+      <Card
+        className={
+          drift && drift.stripe_reachable
+            ? drift.in_sync
+              ? "border-success/30"
+              : "border-warning/40"
+            : "border-warning/40"
+        }
+      >
+        {drift && drift.stripe_reachable ? (
+          <>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <ShieldAlert
+                  aria-hidden="true"
+                  className={`h-4 w-4 ${drift.in_sync ? "text-success" : "text-warning"}`}
+                />
+                Stripe ↔ DB drift
+                {drift.in_sync ? (
+                  <Badge variant="success" className="ml-2">In sync</Badge>
+                ) : (
+                  <Badge variant="destructive" className="ml-2">
+                    {drift.drift !== undefined && drift.drift > 0 ? "+" : ""}
+                    {drift.drift} drift
+                  </Badge>
+                )}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <p className="text-muted-foreground text-xs uppercase tracking-wider">Stripe active subs</p>
+                  <p className="text-2xl font-bold tabular-nums">{drift.stripe_active_subscriptions}</p>
+                </div>
+                <div>
+                  <p className="text-muted-foreground text-xs uppercase tracking-wider">DB active enterprise</p>
+                  <p className="text-2xl font-bold tabular-nums">{drift.db_active_enterprise}</p>
+                </div>
+              </div>
+              {!drift.in_sync && (
+                <p className="mt-3 text-xs text-warning">
+                  Webhook may have missed a delivery. Replay recent Stripe events from the dashboard if drift persists.
+                </p>
               )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-4 text-sm">
-              <div>
-                <p className="text-muted-foreground text-xs uppercase tracking-wider">Stripe active subs</p>
-                <p className="text-2xl font-bold tabular-nums">{drift.stripe_active_subscriptions}</p>
-              </div>
-              <div>
-                <p className="text-muted-foreground text-xs uppercase tracking-wider">DB active enterprise</p>
-                <p className="text-2xl font-bold tabular-nums">{drift.db_active_enterprise}</p>
-              </div>
-            </div>
-            {!drift.in_sync && (
-              <p className="mt-3 text-xs text-warning">
-                Webhook may have missed a delivery. Replay recent Stripe events from the dashboard if drift persists.
-              </p>
-            )}
+            </CardContent>
+          </>
+        ) : (
+          <CardContent className="pt-6">
+            <AdminState title="Stripe drift unavailable" tone="error">
+              {driftResult.failed
+                ? "The admin drift endpoint did not respond."
+                : "Stripe was unreachable, so DB/subscription drift cannot be verified here."}
+            </AdminState>
           </CardContent>
-        </Card>
-      )}
+        )}
+      </Card>
 
       {/* Integrations & LCFL providers (global, read-only) */}
-      {lcfl.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Plug aria-hidden="true" className="h-4 w-4" />
-              Integrations &amp; LCFL providers
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Plug aria-hidden="true" className="h-4 w-4" />
+            Integrations &amp; LCFL providers
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {lcflResult.failed ? (
+            <AdminState title="LCFL provider summary unavailable" tone="error">
+              Provider counts could not be loaded from the admin API.
+            </AdminState>
+          ) : lcfl.length === 0 ? (
+            <AdminState title="No LCFL providers configured">
+              No integration rows are currently enabled or configured.
+            </AdminState>
+          ) : (
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
               {lcfl.map((p) => (
                 <div
@@ -371,64 +467,70 @@ async function renderAdminPage() {
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       {/* Stripe webhook activity — successful events only (failures live in
           metrics/logs, not SQL); a long silence raises the drought alarm. */}
-      {webhook && (
-        <Card className={webhookDrought.isDrought ? "border-warning/40" : undefined}>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Activity
-                aria-hidden="true"
-                className={`h-4 w-4 ${webhookDrought.isDrought ? "text-warning" : ""}`}
-              />
-              Stripe webhook activity
-              {!webhookDrought.hasEvents ? (
-                <Badge variant="outline" className="ml-2">No events yet</Badge>
-              ) : webhookDrought.isDrought ? (
-                <Badge variant="destructive" className="ml-2">
-                  Silent {Math.floor(webhookDrought.silenceMs / 3_600_000)}h
-                </Badge>
-              ) : (
-                <Badge variant="success" className="ml-2">Live</Badge>
-              )}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Card className={webhookDrought.isDrought ? "border-warning/40" : undefined}>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Activity
+              aria-hidden="true"
+              className={`h-4 w-4 ${webhookDrought.isDrought ? "text-warning" : ""}`}
+            />
+            Stripe webhook activity
             {!webhookDrought.hasEvents ? (
-              <p className="text-sm text-muted-foreground">
-                No Stripe webhook events recorded yet.
-              </p>
+              <Badge variant="outline" className="ml-2">No events yet</Badge>
+            ) : webhookDrought.isDrought ? (
+              <Badge variant="destructive" className="ml-2">
+                Silent {Math.floor(webhookDrought.silenceMs / 3_600_000)}h
+              </Badge>
             ) : (
-              <div className="space-y-3">
-                <p className="text-xs text-muted-foreground">
-                  Last event{" "}
-                  {webhook.last_event_at
-                    ? new Date(webhook.last_event_at).toLocaleString()
-                    : "—"}
-                  {" · "}successful events only (failures are in metrics/logs)
-                </p>
-                {webhook.type_histogram_7d.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {webhook.type_histogram_7d.map((b) => (
-                      <Badge
-                        key={b.event_type}
-                        variant="outline"
-                        className="font-mono text-[11px]"
-                      >
-                        {b.event_type} · {b.count}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </div>
+              <Badge variant="success" className="ml-2">Live</Badge>
             )}
-          </CardContent>
-        </Card>
-      )}
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {webhookResult.failed ? (
+            <AdminState title="Webhook activity unavailable" tone="error">
+              Recent Stripe webhook deliveries could not be loaded.
+            </AdminState>
+          ) : !webhookDrought.hasEvents ? (
+            <AdminState title="No Stripe webhook events recorded yet">
+              Successful event history is quiet. Failed deliveries live in metrics and logs.
+            </AdminState>
+          ) : (
+            <div className="space-y-3">
+              <p className="text-xs text-muted-foreground">
+                Last event{" "}
+                {webhook.last_event_at
+                  ? new Date(webhook.last_event_at).toLocaleString()
+                  : "—"}
+                {" · "}successful events only (failures are in metrics/logs)
+              </p>
+              {webhook.type_histogram_7d.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {webhook.type_histogram_7d.map((b) => (
+                    <Badge
+                      key={b.event_type}
+                      variant="outline"
+                      className="max-w-full truncate font-mono text-[11px]"
+                    >
+                      {b.event_type} · {b.count}
+                    </Badge>
+                  ))}
+                </div>
+              ) : (
+                <AdminState title="No event type histogram yet" className="py-3">
+                  Events exist, but no 7-day type counts were returned.
+                </AdminState>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Recent signups + scan errors (side-by-side) */}
       <div className="grid gap-6 lg:grid-cols-2">
@@ -441,10 +543,14 @@ async function renderAdminPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {recentOrgs.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-4 text-center">
-                No organisations yet.
-              </p>
+            {recentOrgsResult.failed ? (
+              <AdminState title="Latest signups unavailable" tone="error">
+                Recent organization rows could not be loaded.
+              </AdminState>
+            ) : recentOrgs.length === 0 ? (
+              <AdminState title="No organisations yet">
+                New customer signups will appear here as soon as an org is provisioned.
+              </AdminState>
             ) : (
               <ul className="space-y-2">
                 {recentOrgs.map((o) => (
@@ -457,7 +563,7 @@ async function renderAdminPage() {
                         <p className="text-sm font-medium truncate">{o.org_name}</p>
                         <p className="text-xs text-muted-foreground font-mono truncate">{o.org_id}</p>
                       </div>
-                      <div className="flex items-center gap-2 shrink-0">
+                      <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                         <Badge
                           variant="outline"
                           className={tierColors[o.tier] || tierColors.free}
@@ -494,10 +600,14 @@ async function renderAdminPage() {
             </CardTitle>
           </CardHeader>
           <CardContent>
-            {scanErrors.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-4 text-center">
-                No failures recorded. 🎉
-              </p>
+            {scanErrorsResult.failed ? (
+              <AdminState title="Scan failure feed unavailable" tone="error">
+                Recent parser/upload failures could not be loaded.
+              </AdminState>
+            ) : scanErrors.length === 0 ? (
+              <AdminState title="No failures recorded">
+                Upload and parser failures will be listed here when the API records them.
+              </AdminState>
             ) : (
               <ul className="space-y-2 max-h-96 overflow-y-auto">
                 {scanErrors.map((e) => (
@@ -505,8 +615,8 @@ async function renderAdminPage() {
                     key={e.id}
                     className="rounded-md border border-warning/20 bg-warning/5 px-3 py-2"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <code className="text-xs font-mono">{e.error_type}</code>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <code className="max-w-full truncate text-xs font-mono">{e.error_type}</code>
                       <span className="text-xs text-muted-foreground tabular-nums">
                         {new Date(e.created_at).toLocaleString()}
                       </span>
@@ -533,23 +643,23 @@ async function renderAdminPage() {
         </CardHeader>
         <CardContent>
           {m.top_orgs.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
-              No organizations yet.
-            </p>
+            <AdminState title="No active organisations yet">
+              Scan volume rankings will appear after customer uploads begin.
+            </AdminState>
           ) : (
             <div className="space-y-3">
               {m.top_orgs.map((org, i) => (
                 <Link
                   key={org.org_id}
                   href={`/admin/orgs/${org.org_id}`}
-                  className="flex items-center justify-between rounded-lg border border-border p-4 hover:bg-muted/50 transition-colors group"
+                  className="group flex flex-col gap-3 rounded-lg border border-border p-4 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="flex items-center gap-4">
-                    <span className="text-lg font-bold text-muted-foreground w-6">
+                  <div className="flex min-w-0 items-center gap-4">
+                    <span className="w-6 shrink-0 text-lg font-bold text-muted-foreground">
                       {i + 1}
                     </span>
-                    <div>
-                      <p className="font-mono text-sm">{org.org_id}</p>
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-sm">{org.org_id}</p>
                       <Badge
                         variant="outline"
                         className={tierColors[org.tier] || tierColors.free}
@@ -558,8 +668,8 @@ async function renderAdminPage() {
                       </Badge>
                     </div>
                   </div>
-                  <div className="text-right flex items-center gap-3">
-                    <div>
+                  <div className="flex items-center justify-between gap-3 text-left sm:text-right">
+                    <div className="min-w-0">
                       <p className="text-sm font-semibold">{org.scan_count} scans</p>
                       <p className="text-xs text-muted-foreground">
                         ${org.total_cost.toLocaleString()}/mo waste detected

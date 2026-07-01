@@ -20,6 +20,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AdminState } from "@/components/admin/admin-state";
 import {
   fetchAdminAuditLog,
   fetchAdminOrgDetail,
@@ -67,9 +68,13 @@ async function renderOrgDetailPage({ params }: PageProps) {
 
   if (!detail) notFound();
 
-  const audit = await fetchAdminAuditLog(userId, { orgId }).catch(
-    () => [] as AdminAuditEntry[],
-  );
+  let audit: AdminAuditEntry[] = [];
+  let auditLoadError = false;
+  try {
+    audit = await fetchAdminAuditLog(userId, { orgId });
+  } catch {
+    auditLoadError = true;
+  }
 
   const {
     license: lic,
@@ -90,20 +95,20 @@ async function renderOrgDetailPage({ params }: PageProps) {
     <div className="space-y-6">
       {/* Back link */}
       <Link
-        href="/admin"
+        href="/admin/orgs"
         className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeft aria-hidden="true" className="h-3.5 w-3.5" />
-        Back to admin
+        Back to organisations
       </Link>
 
       {/* Header */}
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{lic.org_name}</h1>
-          <p className="text-sm text-muted-foreground font-mono">{lic.org_id}</p>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="break-words text-2xl font-bold tracking-tight">{lic.org_name}</h1>
+          <p className="break-all font-mono text-sm text-muted-foreground">{lic.org_id}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           {!lic.active && <Badge variant="secondary">Inactive</Badge>}
           <Badge variant="outline" className={tierColors[lic.tier] || tierColors.free}>
             {lic.tier.toUpperCase()}
@@ -317,36 +322,40 @@ async function renderOrgDetailPage({ params }: PageProps) {
       </Card>
 
       {/* Integrations / LCFL providers (per-org, read-only) */}
-      {integrations.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Plug aria-hidden="true" className="h-4 w-4" />
-              Integrations &amp; LCFL providers
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Plug aria-hidden="true" className="h-4 w-4" />
+            Integrations &amp; LCFL providers
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {integrations.length === 0 ? (
+            <AdminState title="No integrations configured">
+              LCFL provider and integration rows will appear here after setup.
+            </AdminState>
+          ) : (
             <ul className="divide-y divide-border">
               {integrations.map((it) => (
                 <li
                   key={it.provider}
-                  className="flex items-center justify-between gap-4 py-2"
+                  className="flex flex-col gap-2 py-2 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="font-medium">{it.provider}</span>
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="truncate font-medium">{it.provider}</span>
                     {it.is_lcfl && (
                       <Badge variant="outline" className="text-[10px]">
                         LCFL
                       </Badge>
                     )}
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3 sm:justify-end">
                     {it.enabled ? (
                       <Badge variant="success">Enabled</Badge>
                     ) : (
                       <Badge variant="outline">Off</Badge>
                     )}
-                    <span className="text-xs text-muted-foreground w-40 text-right">
+                    <span className="text-xs text-muted-foreground sm:w-40 sm:text-right">
                       {it.last_alert_at
                         ? `fired ${new Date(it.last_alert_at).toLocaleDateString()}`
                         : "—"}
@@ -355,18 +364,22 @@ async function renderOrgDetailPage({ params }: PageProps) {
                 </li>
               ))}
             </ul>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       {/* Findings breakdown */}
-      {totalFindings > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">Findings by severity</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-5 gap-2 text-center">
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Findings by severity</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {totalFindings === 0 ? (
+            <AdminState title="No findings recorded">
+              Findings counts will populate after this org uploads scans.
+            </AdminState>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-5">
               {(["critical", "high", "medium", "low", "info"] as const).map((sev) => (
                 <div key={sev} className="rounded-md border border-border p-3">
                   <p className={`text-2xl font-bold tabular-nums ${severityColors[sev]}`}>
@@ -376,9 +389,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
                 </div>
               ))}
             </div>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       {/* Recent scans with raw SARIF link */}
       <Card>
@@ -391,19 +404,21 @@ async function renderOrgDetailPage({ params }: PageProps) {
         </CardHeader>
         <CardContent>
           {recent_scans.length === 0 ? (
-            <p className="text-sm text-muted-foreground py-4 text-center">
+            <AdminState title="No scans uploaded">
               This org has not uploaded any scans yet.
-            </p>
+            </AdminState>
           ) : (
             <ul className="space-y-2">
               {recent_scans.map((s) => (
                 <li
                   key={s.id}
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2"
+                  className="flex flex-col gap-3 rounded-md border border-border px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0">
-                    <p className="text-sm font-medium font-mono truncate">{s.repository || "(no repo)"}</p>
-                    <p className="text-xs text-muted-foreground flex items-center gap-2">
+                    <p className="text-sm font-medium font-mono truncate">
+                      {s.repository || "(no repo)"}
+                    </p>
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
                       {s.branch && <span>{s.branch}</span>}
                       {s.commit_sha && (
                         <span className="flex items-center gap-1">
@@ -417,7 +432,7 @@ async function renderOrgDetailPage({ params }: PageProps) {
                       </span>
                     </p>
                   </div>
-                  <Button asChild variant="outline" size="sm" className="gap-2 shrink-0">
+                  <Button asChild variant="outline" size="sm" className="shrink-0 gap-2">
                     <a
                       href={`/api/proxy/admin/reports/${s.id}/raw`}
                       target="_blank"
@@ -436,63 +451,74 @@ async function renderOrgDetailPage({ params }: PageProps) {
       </Card>
 
       {/* Credit purchases */}
-      {credit_purchases.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Zap aria-hidden="true" className="h-4 w-4 text-primary" />
-              Credit purchases
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
-                  <th className="text-left font-medium pb-2">Date</th>
-                  <th className="text-right font-medium pb-2">Credits</th>
-                  <th className="text-right font-medium pb-2">Amount</th>
-                  <th className="text-left font-medium pb-2 pl-4">Stripe session</th>
-                </tr>
-              </thead>
-              <tbody>
-                {credit_purchases.map((p, i) => (
-                  <tr key={i} className="border-b border-border/50">
-                    <td className="py-2 text-xs text-muted-foreground">
-                      {new Date(p.created_at).toLocaleString()}
-                    </td>
-                    <td className="py-2 text-right tabular-nums">{p.credits}</td>
-                    <td className="py-2 text-right tabular-nums font-semibold">
-                      ${p.amount_usd.toFixed(2)}
-                    </td>
-                    <td className="py-2 pl-4 text-xs font-mono text-muted-foreground truncate max-w-[200px]">
-                      {p.stripe_checkout_session || "—"}
-                    </td>
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Zap aria-hidden="true" className="h-4 w-4 text-primary" />
+            Credit purchases
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {credit_purchases.length === 0 ? (
+            <AdminState title="No credit purchases">
+              Stripe checkout purchases will appear here when this org buys credits.
+            </AdminState>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[660px] text-sm">
+                <caption className="sr-only">Credit purchase ledger</caption>
+                <thead>
+                  <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
+                    <th scope="col" className="text-left font-medium pb-2">Date</th>
+                    <th scope="col" className="text-right font-medium pb-2">Credits</th>
+                    <th scope="col" className="text-right font-medium pb-2">Amount</th>
+                    <th scope="col" className="text-left font-medium pb-2 pl-4">Stripe session</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      )}
+                </thead>
+                <tbody>
+                  {credit_purchases.map((p, i) => (
+                    <tr key={i} className="border-b border-border/50">
+                      <td className="py-2 text-xs text-muted-foreground">
+                        {new Date(p.created_at).toLocaleString()}
+                      </td>
+                      <td className="py-2 text-right tabular-nums">{p.credits}</td>
+                      <td className="py-2 text-right tabular-nums font-semibold">
+                        ${p.amount_usd.toFixed(2)}
+                      </td>
+                      <td className="py-2 pl-4 text-xs font-mono text-muted-foreground truncate max-w-[200px]">
+                        {p.stripe_checkout_session || "—"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Coupon redemptions */}
-      {coupon_redemptions.length > 0 && (
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Gift aria-hidden="true" className="h-4 w-4 text-primary" />
-              Coupons redeemed
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Gift aria-hidden="true" className="h-4 w-4 text-primary" />
+            Coupons redeemed
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {coupon_redemptions.length === 0 ? (
+            <AdminState title="No coupons redeemed">
+              Coupon usage for this org will be listed here after redemption.
+            </AdminState>
+          ) : (
             <ul className="space-y-2">
               {coupon_redemptions.map((r, i) => (
                 <li
                   key={i}
-                  className="flex items-center justify-between rounded-md border border-border px-3 py-2"
+                  className="flex flex-col gap-2 rounded-md border border-border px-3 py-2 sm:flex-row sm:items-center sm:justify-between"
                 >
-                  <code className="text-xs font-mono">{r.code}</code>
-                  <div className="flex items-center gap-3 text-sm">
+                  <code className="break-all text-xs font-mono">{r.code}</code>
+                  <div className="flex flex-wrap items-center gap-3 text-sm">
                     <span className="tabular-nums">+{r.credits} credits</span>
                     <span className="text-xs text-muted-foreground tabular-nums">
                       {new Date(r.redeemed_at).toLocaleDateString()}
@@ -501,9 +527,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
                 </li>
               ))}
             </ul>
-          </CardContent>
-        </Card>
-      )}
+          )}
+        </CardContent>
+      </Card>
 
       {/* Quick health summary */}
       <Card>
@@ -532,7 +558,7 @@ async function renderOrgDetailPage({ params }: PageProps) {
       </Card>
 
       {/* Admin audit log (P5-ADMIN-012) — this org's mutation trail */}
-      <AdminAuditLogCard entries={audit} />
+      <AdminAuditLogCard entries={audit} loadError={auditLoadError} />
     </div>
   );
 }

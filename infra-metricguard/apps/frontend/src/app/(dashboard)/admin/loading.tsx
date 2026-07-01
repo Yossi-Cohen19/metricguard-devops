@@ -1,6 +1,9 @@
 export default function AdminLoading() {
   return (
-    <div className="space-y-6 animate-pulse">
+    <div className="space-y-6 animate-pulse" aria-busy="true" aria-live="polite">
+      <p className="sr-only" role="status">
+        Loading founder admin dashboard
+      </p>
       <div className="flex items-center gap-3">
         <div className="h-6 w-6 rounded bg-muted" />
         <div>
@@ -9,7 +12,7 @@ export default function AdminLoading() {
         </div>
       </div>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {[1, 2, 3].map((i) => (
+        {[1, 2, 3, 4, 5, 6].map((i) => (
           <div key={i} className="rounded-xl border border-border bg-card p-6 space-y-2">
             <div className="h-4 w-32 rounded bg-muted" />
             <div className="h-8 w-20 rounded bg-muted" />

@@ -6,6 +6,7 @@ import { ArrowLeft, Building2, Search } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { AdminState } from "@/components/admin/admin-state";
 import { fetchAdminOrgs, type AdminOrgRow } from "@/lib/api";
 import { getAdminUserId } from "@/lib/admin-auth";
 
@@ -78,7 +79,7 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
 
       {/* Search — GET form so it works without client JS. tier/filter are
           carried through hidden inputs so a search refines the active filter. */}
-      <form method="get" className="flex gap-2">
+      <form method="get" className="flex flex-col gap-2 sm:flex-row">
         <label className="relative block flex-1">
           <span className="sr-only">Search organisations</span>
           <Search
@@ -95,7 +96,7 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
         </label>
         {tier && <input type="hidden" name="tier" value={tier} />}
         {filter && <input type="hidden" name="filter" value={filter} />}
-        <Button type="submit">Search</Button>
+        <Button type="submit" className="sm:w-auto">Search</Button>
       </form>
 
       {activeFilterLabel && (
@@ -113,50 +114,88 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
       <Card>
         <CardContent className="p-0">
           {loadError ? (
-            <p className="p-6 text-sm text-muted-foreground">
-              Could not load organisations. Please try again.
-            </p>
+            <div className="p-4">
+              <AdminState title="Could not load organisations" tone="error">
+                The admin API did not return the org list. Retry after the API recovers.
+              </AdminState>
+            </div>
           ) : orgs.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">
-              {q || activeFilterLabel
-                ? "No organisations match your search."
-                : "No organisations yet."}
-            </p>
+            <div className="p-4">
+              <AdminState
+                title={
+                  q || activeFilterLabel
+                    ? "No organisations match this search"
+                    : "No organisations yet"
+                }
+              >
+                {q || activeFilterLabel
+                  ? "Try a different org id, name, license key, tier, or status filter."
+                  : "Customer orgs will appear here after provisioning."}
+              </AdminState>
+            </div>
           ) : (
-            <ul className="divide-y divide-border">
-              {orgs.map((o) => (
-                <li key={o.org_id}>
-                  <Link
-                    href={`/admin/orgs/${encodeURIComponent(o.org_id)}`}
-                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-muted/50"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-medium truncate">{o.org_name}</p>
-                      <p className="text-xs text-muted-foreground font-mono truncate">
-                        {o.org_id}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {!o.active && (
-                        <Badge variant="secondary">Inactive</Badge>
-                      )}
-                      {o.payment_status === "past_due" && (
-                        <Badge variant="destructive">Past due</Badge>
-                      )}
-                      <Badge
-                        variant="outline"
-                        className={tierColors[o.tier] || tierColors.free}
-                      >
-                        {o.tier.toUpperCase()}
-                      </Badge>
-                      <span className="text-sm tabular-nums text-muted-foreground w-16 text-right">
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[680px] text-sm">
+                <caption className="sr-only">Founder organisation search results</caption>
+                <thead>
+                  <tr className="border-b border-border text-xs uppercase tracking-wider text-muted-foreground">
+                    <th scope="col" className="px-4 py-3 text-left font-medium">
+                      Organisation
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-left font-medium">
+                      Status
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-left font-medium">
+                      Tier
+                    </th>
+                    <th scope="col" className="px-4 py-3 text-right font-medium">
+                      Credits
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {orgs.map((o) => (
+                    <tr key={o.org_id} className="hover:bg-muted/50">
+                      <td className="px-4 py-3">
+                        <Link
+                          href={`/admin/orgs/${encodeURIComponent(o.org_id)}`}
+                          className="block min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <span className="block max-w-[24rem] truncate font-medium">
+                            {o.org_name}
+                          </span>
+                          <span className="block max-w-[24rem] truncate font-mono text-xs text-muted-foreground">
+                            {o.org_id}
+                          </span>
+                        </Link>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex flex-wrap gap-2">
+                          {!o.active && <Badge variant="secondary">Inactive</Badge>}
+                          {o.payment_status === "past_due" && (
+                            <Badge variant="destructive">Past due</Badge>
+                          )}
+                          {o.active && o.payment_status !== "past_due" && (
+                            <Badge variant="outline">Active</Badge>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge
+                          variant="outline"
+                          className={tierColors[o.tier] || tierColors.free}
+                        >
+                          {o.tier.toUpperCase()}
+                        </Badge>
+                      </td>
+                      <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
                         {o.credits} cr
-                      </span>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

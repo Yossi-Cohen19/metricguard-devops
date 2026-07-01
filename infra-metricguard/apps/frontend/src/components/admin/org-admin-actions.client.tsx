@@ -33,11 +33,15 @@ export function OrgAdminActions({
   const [grantTier, setGrantTier] = useState<string>("enterprise");
   const [submitting, setSubmitting] = useState(false);
   const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
 
   // a11y: focus the (required) reason field when a modal opens, and let Escape
-  // cancel when no request is in flight.
+  // cancel when no request is in flight. Keep Tab inside the modal and restore
+  // focus to the trigger after close so keyboard users do not lose context.
   useEffect(() => {
     if (!open) return;
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
     reasonRef.current?.focus();
     function onKey(e: KeyboardEvent) {
       if (e.key === "Escape" && !submitting) {
@@ -45,6 +49,23 @@ export function OrgAdminActions({
         setReason("");
         setDelta(0);
         setGrantTier("enterprise");
+        returnFocusRef.current?.focus();
+        returnFocusRef.current = null;
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])',
+      );
+      if (!focusable || focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -56,6 +77,8 @@ export function OrgAdminActions({
     setReason("");
     setDelta(0);
     setGrantTier("enterprise");
+    returnFocusRef.current?.focus();
+    returnFocusRef.current = null;
   }
   function close() {
     if (!submitting) reset();
@@ -120,13 +143,24 @@ export function OrgAdminActions({
           variant={active ? "outline" : "default"}
           size="sm"
           onClick={() => setOpen("set-active")}
+          aria-haspopup="dialog"
         >
           {active ? "Disable org" : "Re-enable org"}
         </Button>
-        <Button variant="outline" size="sm" onClick={() => setOpen("adjust-credits")}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setOpen("adjust-credits")}
+          aria-haspopup="dialog"
+        >
           Adjust credits
         </Button>
-        <Button variant="outline" size="sm" onClick={() => setOpen("grant-license")}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setOpen("grant-license")}
+          aria-haspopup="dialog"
+        >
           Grant license
         </Button>
       </div>
@@ -136,16 +170,20 @@ export function OrgAdminActions({
           role="dialog"
           aria-modal="true"
           aria-labelledby="org-action-title"
+          aria-describedby="org-action-description"
           className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 backdrop-blur-sm p-4"
         >
-          <div className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-6 shadow-2xl">
+          <div
+            ref={dialogRef}
+            className="w-full max-w-lg space-y-4 rounded-xl border border-border bg-card p-6 shadow-2xl"
+          >
             <div>
               <h2 id="org-action-title" className="text-lg font-semibold">
                 {open === "set-active" && (active ? "Disable this org?" : "Re-enable this org?")}
                 {open === "adjust-credits" && "Adjust credits"}
                 {open === "grant-license" && "Grant / set license tier"}
               </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
+              <p id="org-action-description" className="mt-1 text-sm text-muted-foreground">
                 {open === "set-active" &&
                   (active
                     ? "The org's license becomes inactive — uploads and entitlement are rejected until re-enabled."
@@ -158,23 +196,33 @@ export function OrgAdminActions({
             </div>
 
             {open === "adjust-credits" && (
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-muted-foreground">
+              <div className="block space-y-1">
+                <label
+                  htmlFor="admin-credit-delta"
+                  className="text-xs font-medium text-muted-foreground"
+                >
                   Delta (+grant / −revoke)
-                </span>
+                </label>
                 <input
+                  id="admin-credit-delta"
                   type="number"
                   value={delta}
                   onChange={(e) => setDelta(parseInt(e.target.value, 10) || 0)}
                   className="w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm tabular-nums focus:outline-none"
                 />
-              </label>
+              </div>
             )}
 
             {open === "grant-license" && (
-              <label className="block space-y-1">
-                <span className="text-xs font-medium text-muted-foreground">Tier</span>
+              <div className="block space-y-1">
+                <label
+                  htmlFor="admin-grant-tier"
+                  className="text-xs font-medium text-muted-foreground"
+                >
+                  Tier
+                </label>
                 <select
+                  id="admin-grant-tier"
                   value={grantTier}
                   onChange={(e) => setGrantTier(e.target.value)}
                   className="w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm focus:outline-none"
@@ -185,14 +233,18 @@ export function OrgAdminActions({
                     </option>
                   ))}
                 </select>
-              </label>
+              </div>
             )}
 
-            <label className="block space-y-1">
-              <span className="text-xs font-medium text-muted-foreground">
+            <div className="block space-y-1">
+              <label
+                htmlFor="admin-action-reason"
+                className="text-xs font-medium text-muted-foreground"
+              >
                 Reason (required — recorded in the audit log)
-              </span>
+              </label>
               <textarea
+                id="admin-action-reason"
                 ref={reasonRef}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
@@ -200,7 +252,7 @@ export function OrgAdminActions({
                 placeholder="e.g. customer support ticket #1234"
                 className="w-full rounded-lg border border-border bg-muted px-3 py-2 text-sm focus:outline-none"
               />
-            </label>
+            </div>
 
             <div className="flex justify-end gap-2">
               <Button variant="ghost" size="sm" onClick={close} disabled={submitting}>
