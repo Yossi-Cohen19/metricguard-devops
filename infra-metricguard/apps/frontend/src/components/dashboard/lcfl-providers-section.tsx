@@ -41,27 +41,44 @@ interface Props {
 
 const PROVIDER_LABELS: Record<LcflProvider, string> = {
   prometheus: "Prometheus",
-  datadog: "DataDog",
+  datadog: "Datadog",
   cloudwatch: "AWS CloudWatch",
   gcp: "GCP Cloud Monitoring",
   azure: "Azure Monitor",
+  mimir: "Grafana Mimir",
+  tempo: "Grafana Tempo",
+  signoz: "SigNoz",
 };
 
 const PROVIDER_BLURBS: Record<LcflProvider, string> = {
   prometheus: "Queries your Prometheus server's PromQL API for live label cardinality using the requested LCFL window.",
-  datadog: "Queries DataDog /api/v2/metrics/{name}/all-tags. Window selection is advisory because the public API is windowless.",
+  datadog: "Queries Datadog /api/v2/metrics/{name}/all-tags. Window selection is advisory because the public API is windowless.",
   cloudwatch: "Queries CloudWatch ListMetrics with SigV4-signed requests. ListMetrics reflects the provider's recent retention window.",
   gcp: "Queries GCP Cloud Monitoring timeSeries.list using the requested LCFL window.",
   azure: "Queries Azure Monitor microsoft.insights/metrics using a matching timespan.",
+  mimir: "Queries Grafana Mimir cardinality APIs, with Prometheus-compatible fallback when cardinality analysis is disabled.",
+  tempo: "Queries Grafana Tempo TraceQL-Metrics for span-attribute cardinality only when the explicit guard is enabled.",
+  signoz: "Queries SigNoz v5 query_range with count_distinct label aggregation and the SIGNOZ-API-KEY header.",
 };
 
+const PRIMARY_LCFL_PROVIDERS: LcflProvider[] = [
+  "prometheus",
+  "datadog",
+  "cloudwatch",
+  "gcp",
+  "azure",
+];
+
+const OTEL_BACKEND_PROVIDERS: LcflProvider[] = ["mimir", "tempo", "signoz"];
+
 // Per-provider field definitions — drives the configure form rendering.
-type FieldKind = "url" | "text" | "password" | "textarea";
+type FieldKind = "url" | "text" | "password" | "textarea" | "switch";
 interface FieldDef {
   key: keyof LcflProviderUpdate;
   label: string;
   kind: FieldKind;
   placeholder?: string;
+  help?: string;
   // Where to find the masked/echoed value on the config response.
   echoFrom?: keyof LcflProviderConfig;
 }
@@ -95,6 +112,28 @@ const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
     { key: "azure_subscription_id", label: "Subscription ID", kind: "text", echoFrom: "azure_subscription_id" },
     { key: "azure_resource_uri", label: "Resource URI", kind: "text", echoFrom: "azure_resource_uri", placeholder: "/subscriptions/<sub>/resourceGroups/<rg>/providers/microsoft.insights/components/<app>" },
     { key: "azure_rate_per_series", label: "Negotiated $/series (optional)", kind: "text", echoFrom: "azure_rate_per_series" },
+  ],
+  mimir: [
+    { key: "mimir_url", label: "Grafana Mimir URL", kind: "url", echoFrom: "mimir_url", placeholder: "https://mimir.example.com" },
+    { key: "mimir_tenant_id", label: "Tenant ID / X-Scope-OrgID (optional)", kind: "password", echoFrom: "mimir_tenant_id_mask" },
+    { key: "mimir_token", label: "Bearer token (optional)", kind: "password", echoFrom: "mimir_token_mask" },
+  ],
+  tempo: [
+    { key: "tempo_url", label: "Grafana Tempo URL", kind: "url", echoFrom: "tempo_url", placeholder: "https://tempo.example.com" },
+    { key: "tempo_tenant_id", label: "Tenant ID / X-Scope-OrgID (optional)", kind: "password", echoFrom: "tempo_tenant_id_mask" },
+    { key: "tempo_token", label: "Bearer token (optional)", kind: "password", echoFrom: "tempo_token_mask" },
+    { key: "tempo_basic_auth", label: "Basic auth user:password (optional)", kind: "password", echoFrom: "tempo_basic_auth_mask" },
+    {
+      key: "tempo_span_attr_guard",
+      label: "Enable Tempo span-attribute cardinality queries",
+      kind: "switch",
+      echoFrom: "tempo_span_attr_guard",
+      help: "Opt in only after confirming the Tempo query frontend can handle span-attribute cardinality requests.",
+    },
+  ],
+  signoz: [
+    { key: "signoz_url", label: "SigNoz URL", kind: "url", echoFrom: "signoz_url", placeholder: "https://signoz.example.com" },
+    { key: "signoz_api_key", label: "API key", kind: "password", echoFrom: "signoz_api_key_mask" },
   ],
 };
 
@@ -132,6 +171,7 @@ export function LcflProvidersSection({ isAdmin }: Props) {
   const [loading, setLoading] = useState(true);
   const [configs, setConfigs] = useState<Map<LcflProvider, LcflProviderConfig>>(new Map());
   const [expanded, setExpanded] = useState<LcflProvider | null>(null);
+  const [otelGroupExpanded, setOtelGroupExpanded] = useState(false);
   const [saving, setSaving] = useState<LcflProvider | null>(null);
   const [formState, setFormState] = useState<Record<string, string>>({});
   const [clearState, setClearState] = useState<Record<string, boolean>>({});
@@ -167,6 +207,12 @@ export function LcflProvidersSection({ isAdmin }: Props) {
       for (const field of PROVIDER_FIELDS[provider]) {
         const fieldStateKey = `${provider}.${field.key}`;
         const v = formState[fieldStateKey];
+        if (field.kind === "switch") {
+          if (v !== undefined) {
+            writable[field.key as string] = v === "1";
+          }
+          continue;
+        }
         if (clearState[fieldStateKey]) {
           writable[field.key as string] = "";
         } else if (v !== undefined && v !== "") {
@@ -203,6 +249,202 @@ export function LcflProvidersSection({ isAdmin }: Props) {
     }
   };
 
+  const renderProviderCard = (provider: LcflProvider, nested = false) => {
+    const cfg = configs.get(provider);
+    const isExpanded = nested || expanded === provider;
+    return (
+      <div
+        key={provider}
+        className={
+          nested
+            ? "rounded-md border border-border bg-background p-3"
+            : "rounded-lg border border-border bg-background p-4"
+        }
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-semibold">
+                {PROVIDER_LABELS[provider]}
+              </h3>
+              {cfg?.enabled && (
+                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
+                  enabled
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {PROVIDER_BLURBS[provider]}
+            </p>
+            {cfg && (
+              <div className="mt-2 text-xs text-muted-foreground">
+                {PROVIDER_FIELDS[provider]
+                  .filter((f) => f.echoFrom)
+                  .map((f) => {
+                    const raw = cfg[f.echoFrom!] as string | boolean | undefined;
+                    if (raw === undefined || raw === "" || raw === false) return null;
+                    const value = typeof raw === "boolean" ? "enabled" : raw;
+                    return (
+                      <div key={f.key}>
+                        <span className="font-mono">{f.label}:</span>{" "}
+                        <span className="font-mono">{value}</span>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </div>
+          <div className="flex shrink-0 items-center gap-2">
+            {isAdmin && !nested && (
+              <button
+                type="button"
+                className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+                onClick={() => setExpanded(isExpanded ? null : provider)}
+              >
+                {isExpanded ? "Cancel" : cfg ? "Edit" : "Configure"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {isExpanded && isAdmin && (
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            {PROVIDER_FIELDS[provider].map((field) => {
+              const fieldStateKey = `${provider}.${field.key}`;
+              if (field.kind === "switch") {
+                const checked =
+                  formState[fieldStateKey] !== undefined
+                    ? formState[fieldStateKey] === "1"
+                    : Boolean(field.echoFrom && cfg?.[field.echoFrom]);
+                return (
+                  <div key={field.key} className="flex flex-col gap-1">
+                    <label className="inline-flex items-start gap-2 text-xs font-medium text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 h-3 w-3"
+                        checked={checked}
+                        onChange={(e) =>
+                          setFormState((prev) => ({
+                            ...prev,
+                            [fieldStateKey]: e.target.checked ? "1" : "0",
+                          }))
+                        }
+                      />
+                      <span>{field.label}</span>
+                    </label>
+                    {field.help && (
+                      <p className="pl-5 text-xs text-muted-foreground">
+                        {field.help}
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+              const willClear = clearState[fieldStateKey] === true;
+              return (
+                <div key={field.key} className="flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-3">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      {field.label}
+                    </label>
+                    <label className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        className="h-3 w-3"
+                        checked={willClear}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setClearState((prev) => ({
+                            ...prev,
+                            [fieldStateKey]: checked,
+                          }));
+                          if (checked) {
+                            setFormState((prev) => {
+                              const next = { ...prev };
+                              delete next[fieldStateKey];
+                              return next;
+                            });
+                          }
+                        }}
+                      />
+                      Clear
+                    </label>
+                  </div>
+                  {field.kind === "textarea" ? (
+                    <textarea
+                      className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                      rows={6}
+                      placeholder={field.placeholder ?? "(leave blank to keep existing)"}
+                      value={formState[fieldStateKey] ?? ""}
+                      disabled={willClear}
+                      onChange={(e) =>
+                        setFormState((prev) => ({
+                          ...prev,
+                          [fieldStateKey]: e.target.value,
+                        }))
+                      }
+                    />
+                  ) : (
+                    <input
+                      type={
+                        field.kind === "password"
+                          ? "password"
+                          : field.kind === "url"
+                            ? "url"
+                            : "text"
+                      }
+                      className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                      placeholder={field.placeholder ?? "(leave blank to keep existing)"}
+                      value={formState[fieldStateKey] ?? ""}
+                      disabled={willClear}
+                      onChange={(e) =>
+                        setFormState((prev) => ({
+                          ...prev,
+                          [fieldStateKey]: e.target.value,
+                        }))
+                      }
+                    />
+                  )}
+                </div>
+              );
+            })}
+            <div className="flex items-center gap-2 pt-2">
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                disabled={saving === provider}
+                onClick={() => handleSave(provider, true)}
+              >
+                {saving === provider ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Save className="h-3 w-3" />
+                )}
+                Save &amp; enable
+              </button>
+              {cfg?.enabled && (
+                <button
+                  type="button"
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
+                  disabled={saving === provider}
+                  onClick={() => handleSave(provider, false)}
+                >
+                  Save &amp; disable
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Empty inputs leave existing values untouched. Sensitive fields
+              (tokens, secrets, tenant IDs, service-account JSON) are encrypted
+              at rest and never returned to the browser. Check Clear to remove
+              a saved value.
+            </p>
+          </div>
+        )}
+      </div>
+    );
+  };
+
   if (loading) {
     return (
       <Card>
@@ -219,177 +461,69 @@ export function LcflProvidersSection({ isAdmin }: Props) {
     );
   }
 
+  const otelEnabledProviders = OTEL_BACKEND_PROVIDERS.filter(
+    (provider) => configs.get(provider)?.enabled,
+  );
+
   return (
     <Card>
       <CardHeader>
         <CardTitle>Live Cardinality Feedback Providers</CardTitle>
         <p className="text-sm text-muted-foreground">
           Enterprise organizations can connect approved telemetry providers
-          for post-classification cardinality verification. Credentials are
-          encrypted at rest and used only when the provider is enabled.
+          for post-classification cardinality verification. For findings with
+          platform=otel, the scanner follows MG_OTEL_BACKEND to Prometheus,
+          Grafana Mimir, Grafana Tempo, or SigNoz; saved dashboard configs
+          supply the selected backend credentials only when enabled.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
-        {LCFL_PROVIDERS.map((provider) => {
-          const cfg = configs.get(provider);
-          const isExpanded = expanded === provider;
-          return (
-            <div
-              key={provider}
-              className="rounded-lg border border-border bg-background p-4"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex-1">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-semibold">
-                      {PROVIDER_LABELS[provider]}
-                    </h3>
-                    {cfg?.enabled && (
-                      <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800">
-                        enabled
-                      </span>
-                    )}
-                  </div>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {PROVIDER_BLURBS[provider]}
-                  </p>
-                  {cfg && (
-                    <div className="mt-2 text-xs text-muted-foreground">
-                      {PROVIDER_FIELDS[provider]
-                        .filter((f) => f.echoFrom)
-                        .map((f) => {
-                          const v = cfg[f.echoFrom!] as string | undefined;
-                          if (!v) return null;
-                          return (
-                            <div key={f.key}>
-                              <span className="font-mono">{f.label}:</span>{" "}
-                              <span className="font-mono">{v}</span>
-                            </div>
-                          );
-                        })}
-                    </div>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  {isAdmin && (
-                    <button
-                      type="button"
-                      className="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
-                      onClick={() =>
-                        setExpanded(isExpanded ? null : provider)
-                      }
+        {PRIMARY_LCFL_PROVIDERS.map((provider) => renderProviderCard(provider))}
+        <div className="rounded-lg border border-border bg-background p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-base font-semibold">
+                Grafana Stack &amp; OTel backends — Mimir · Tempo · SigNoz
+              </h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Configure downstream stores used by the OpenTelemetry backend
+                router. Choose the backend during scans with MG_OTEL_BACKEND.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {otelEnabledProviders.length > 0 ? (
+                  otelEnabledProviders.map((provider) => (
+                    <span
+                      key={provider}
+                      className="rounded-full bg-emerald-100 px-2 py-0.5 text-xs text-emerald-800"
                     >
-                      {isExpanded ? "Cancel" : cfg ? "Edit" : "Configure"}
-                    </button>
-                  )}
-                </div>
+                      {PROVIDER_LABELS[provider]} enabled
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    No OTel backend is enabled.
+                  </span>
+                )}
               </div>
-
-              {isExpanded && isAdmin && (
-                <div className="mt-4 space-y-3 border-t border-border pt-4">
-                  {PROVIDER_FIELDS[provider].map((field) => {
-                    const fieldStateKey = `${provider}.${field.key}`;
-                    const willClear = clearState[fieldStateKey] === true;
-                    return (
-                      <div key={field.key} className="flex flex-col gap-1">
-                        <div className="flex items-center justify-between gap-3">
-                          <label className="text-xs font-medium text-muted-foreground">
-                            {field.label}
-                          </label>
-                          <label className="inline-flex items-center gap-1 text-xs text-muted-foreground">
-                            <input
-                              type="checkbox"
-                              className="h-3 w-3"
-                              checked={willClear}
-                              onChange={(e) => {
-                                const checked = e.target.checked;
-                                setClearState((prev) => ({
-                                  ...prev,
-                                  [fieldStateKey]: checked,
-                                }));
-                                if (checked) {
-                                  setFormState((prev) => {
-                                    const next = { ...prev };
-                                    delete next[fieldStateKey];
-                                    return next;
-                                  });
-                                }
-                              }}
-                            />
-                            Clear
-                          </label>
-                        </div>
-                        {field.kind === "textarea" ? (
-                          <textarea
-                            className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
-                            rows={6}
-                            placeholder={field.placeholder ?? "(leave blank to keep existing)"}
-                            value={formState[fieldStateKey] ?? ""}
-                            disabled={willClear}
-                            onChange={(e) =>
-                              setFormState((prev) => ({
-                                ...prev,
-                                [fieldStateKey]: e.target.value,
-                              }))
-                            }
-                          />
-                        ) : (
-                          <input
-                            type={field.kind === "password" ? "password" : "text"}
-                            className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
-                            placeholder={
-                              field.placeholder ??
-                              "(leave blank to keep existing)"
-                            }
-                            value={formState[fieldStateKey] ?? ""}
-                            disabled={willClear}
-                            onChange={(e) =>
-                              setFormState((prev) => ({
-                                ...prev,
-                                [fieldStateKey]: e.target.value,
-                              }))
-                            }
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                  <div className="flex items-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      className="inline-flex items-center gap-1 rounded-md bg-primary px-3 py-1.5 text-xs text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                      disabled={saving === provider}
-                      onClick={() => handleSave(provider, true)}
-                    >
-                      {saving === provider ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Save className="h-3 w-3" />
-                      )}
-                      Save &amp; enable
-                    </button>
-                    {cfg?.enabled && (
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-muted disabled:opacity-50"
-                        disabled={saving === provider}
-                        onClick={() => handleSave(provider, false)}
-                      >
-                        Save &amp; disable
-                      </button>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Empty inputs leave existing values untouched. Sensitive
-                    fields (tokens, secrets, service-account JSON) are
-                    encrypted at rest and never returned to the browser. Check
-                    Clear to remove a saved value.
-                  </p>
-                </div>
+            </div>
+            {isAdmin && (
+              <button
+                type="button"
+                className="shrink-0 rounded-md border border-border px-3 py-1 text-xs hover:bg-muted"
+                onClick={() => setOtelGroupExpanded((value) => !value)}
+              >
+                {otelGroupExpanded ? "Collapse" : "Configure"}
+              </button>
+            )}
+          </div>
+          {otelGroupExpanded && isAdmin && (
+            <div className="mt-4 space-y-3 border-t border-border pt-4">
+              {OTEL_BACKEND_PROVIDERS.map((provider) =>
+                renderProviderCard(provider, true),
               )}
             </div>
-          );
-        })}
+          )}
+        </div>
         {!isAdmin && (
           <p className="text-xs text-muted-foreground">
             Only organization admins can configure LCFL providers. Contact

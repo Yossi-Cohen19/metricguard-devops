@@ -36,7 +36,7 @@ export const LCFL_STATUS_META: Record<
 
 // ── Wave-3 LCFL provider configuration (Sprint 2.2 backend, 2.1 UI) ───
 
-// Provider keys persisted in integration_configs since migration 024.
+// Provider keys persisted in integration_configs since migrations 024/030.
 // Mirrors the Go lcflProviders map in
 // infra-metricguard/apps/api/internal/handler/integrations.go.
 export type LcflProvider =
@@ -44,7 +44,10 @@ export type LcflProvider =
   | "datadog"
   | "cloudwatch"
   | "gcp"
-  | "azure";
+  | "azure"
+  | "mimir"
+  | "tempo"
+  | "signoz";
 
 export const LCFL_PROVIDERS: LcflProvider[] = [
   "prometheus",
@@ -52,6 +55,9 @@ export const LCFL_PROVIDERS: LcflProvider[] = [
   "cloudwatch",
   "gcp",
   "azure",
+  "mimir",
+  "tempo",
+  "signoz",
 ];
 
 // Shape returned by GET /api/v1/integrations. Each LCFL provider row
@@ -64,7 +70,7 @@ export interface LcflProviderConfig {
   prometheus_url?: string;
   prometheus_token_mask?: string;
   prometheus_basic_auth_user?: string;
-  // DataDog
+  // Datadog
   datadog_api_key_mask?: string;
   datadog_app_key_mask?: string;
   datadog_site?: string;
@@ -82,6 +88,19 @@ export interface LcflProviderConfig {
   azure_subscription_id?: string;
   azure_resource_uri?: string;
   azure_rate_per_series?: string;
+  // Grafana Mimir
+  mimir_url?: string;
+  mimir_tenant_id_mask?: string;
+  mimir_token_mask?: string;
+  // Grafana Tempo
+  tempo_url?: string;
+  tempo_tenant_id_mask?: string;
+  tempo_token_mask?: string;
+  tempo_basic_auth_mask?: string;
+  tempo_span_attr_guard?: boolean;
+  // SigNoz
+  signoz_url?: string;
+  signoz_api_key_mask?: string;
 }
 
 // PUT body — only sends fields the UI actually changes. Empty string
@@ -108,4 +127,14 @@ export interface LcflProviderUpdate {
   azure_subscription_id?: string;
   azure_resource_uri?: string;
   azure_rate_per_series?: string;
+  mimir_url?: string;
+  mimir_tenant_id?: string;
+  mimir_token?: string;
+  tempo_url?: string;
+  tempo_tenant_id?: string;
+  tempo_token?: string;
+  tempo_basic_auth?: string;
+  tempo_span_attr_guard?: boolean;
+  signoz_url?: string;
+  signoz_api_key?: string;
 }
