@@ -180,7 +180,11 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		orderBy = ` ORDER BY estimated_monthly_cost DESC NULLS LAST, created_at DESC`
 	}
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
-		                 confidence, estimated_monthly_cost, status, owner, fingerprint, category, created_at,
+		                 start_line, end_line, COALESCE(code_snippet, '') AS code_snippet,
+		                 confidence, estimated_monthly_cost, status, owner, fingerprint,
+		                 COALESCE(label_name, '') AS label_name,
+		                 COALESCE(metric_name, '') AS metric_name,
+		                 category, created_at,
 		                 COALESCE(classification, '') AS classification,
 		                 COALESCE(ssa_sink, '')       AS ssa_sink,
 		                 COALESCE(fix_effort, '')     AS fix_effort,
@@ -205,8 +209,9 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		var f model.FindingSummary
 		var observedCardinality pgtype.Int8
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
-			&f.FilePath, &f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
-			&f.Owner, &f.Fingerprint, &f.Category, &f.CreatedAt,
+			&f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
+			&f.Confidence, &f.EstimatedMonthlyCost, &f.Status,
+			&f.Owner, &f.Fingerprint, &f.LabelName, &f.MetricName, &f.Category, &f.CreatedAt,
 			&f.Classification, &f.SSASink, &f.FixEffort,
 			&observedCardinality, &f.ObservedWindow, &f.ObservedProvider, &f.LCFLStatus); err != nil {
 			h.log.Error("failed to scan finding", "error", err)
@@ -265,7 +270,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		// classification columns added by migration 022, so the dashboard can
 		// render the same provenance the local JSON path shows.
 		`SELECT id, report_id, org_id, rule_id, severity, message, repository, file_path,
-		        start_line, end_line, confidence, is_true_positive, engine_name, engine_version,
+		        start_line, end_line, COALESCE(code_snippet, ''), confidence, is_true_positive, engine_name, engine_version,
 		        engine_commit, dfa_trace, code_before, code_after, remediation_hint,
 		        estimated_monthly_cost, metric_cardinality, status, jira_issue_key,
 			        fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
@@ -277,7 +282,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		findingID, orgID,
 	).Scan(
 		&f.ID, &f.ReportID, &f.OrgID, &f.RuleID, &f.Severity, &f.Message,
-		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine,
+		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
 		&f.Confidence, &f.IsTruePositive, &f.EngineName, &f.EngineVersion,
 		&f.EngineCommit, &f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
 		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.Status, &f.JiraIssueKey,

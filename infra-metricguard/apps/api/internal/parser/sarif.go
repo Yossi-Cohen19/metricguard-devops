@@ -67,6 +67,8 @@ type nativeFinding struct {
 	FilePath             string          `json:"file_path"`
 	LineNumber           int             `json:"line_number"`
 	EndLine              int             `json:"end_line"`
+	CodeSnippet          string          `json:"code_snippet,omitempty"`
+	OffendingCodeSnippet string          `json:"offending_code_snippet,omitempty"`
 	Confidence           float64         `json:"confidence"`
 	ConfidenceScore      float64         `json:"confidence_score"`
 	Engine               string          `json:"engine,omitempty"`
@@ -155,8 +157,13 @@ type sarifArtifact struct {
 }
 
 type sarifRegion struct {
-	StartLine int `json:"startLine"`
-	EndLine   int `json:"endLine"`
+	StartLine int           `json:"startLine"`
+	EndLine   int           `json:"endLine"`
+	Snippet   *sarifSnippet `json:"snippet,omitempty"`
+}
+
+type sarifSnippet struct {
+	Text string `json:"text"`
 }
 
 type sarifProperties struct {
@@ -386,6 +393,10 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 	if endLine == 0 {
 		endLine = line
 	}
+	snippet := f.CodeSnippet
+	if snippet == "" {
+		snippet = f.OffendingCodeSnippet
+	}
 	confidence := f.Confidence
 	if confidence == 0 && f.ConfidenceScore > 0 {
 		confidence = f.ConfidenceScore
@@ -466,6 +477,11 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 			Provider:    f.ObservedProvider,
 		}
 	}
+	region := sarifRegion{StartLine: line, EndLine: endLine}
+	if snippet != "" {
+		region.Snippet = &sarifSnippet{Text: snippet}
+	}
+
 	return sarifResult{
 		RuleID:  f.RuleID,
 		Level:   severityToLevel(f.Severity),
@@ -473,7 +489,7 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		Locations: []sarifLocation{{
 			PhysicalLocation: sarifPhysicalLocation{
 				ArtifactLocation: sarifArtifact{URI: f.FilePath},
-				Region:           sarifRegion{StartLine: line, EndLine: endLine},
+				Region:           region,
 			},
 		}},
 		Properties: sarifProperties{MetricGuard: mg},
@@ -631,6 +647,12 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		f.FilePath = loc.ArtifactLocation.URI
 		f.StartLine = loc.Region.StartLine
 		f.EndLine = loc.Region.EndLine
+		if f.EndLine == 0 && f.StartLine > 0 {
+			f.EndLine = f.StartLine
+		}
+		if loc.Region.Snippet != nil {
+			f.CodeSnippet = loc.Region.Snippet.Text
+		}
 	}
 
 	// MetricGuard-specific properties
@@ -761,6 +783,7 @@ type findingRow struct {
 	DFATrace      json.RawMessage
 	CodeBefore    string
 	CodeAfter     string
+	CodeSnippet   string
 	// R934-FOLLOWUP Phase 7 §E A4 (REP-002): engine safety-gate
 	// verdict on CodeAfter. Mirrors RemediationSuggestion.code_after_safe.
 	// Persisted to the findings table by a follow-up migration; the
@@ -828,7 +851,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		INSERT INTO findings (
 			id, report_id, org_id, rule_id, severity, message, repository, file_path,
 			start_line, end_line, confidence, engine_name, engine_version, dfa_trace,
-			code_before, code_after, remediation_hint,
+			code_before, code_after, code_snippet, remediation_hint,
 			estimated_monthly_cost, metric_cardinality, status,
 			fingerprint, owner, suppression_reason, label_name, metric_name, scan_tier, category,
 			engine_commit,
@@ -840,19 +863,19 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
 			$9, $10, $11, $12, $13, $14,
-			$15, $16, $17,
-			$18, $19, $20,
-			$21, $22, $23, $24, $25, $26, $27,
-			$28,
-			$29, $30, $31, $32, $33,
-			$34, $35, $36, $37,
-			$38, $39, $40, $41,
-			$42,
-			$43
+			$15, $16, $17, $18,
+			$19, $20, $21,
+			$22, $23, $24, $25, $26, $27, $28,
+			$29,
+			$30, $31, $32, $33, $34,
+			$35, $36, $37, $38,
+			$39, $40, $41, $42,
+			$43,
+			$44
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
-		f.CodeBefore, f.CodeAfter, f.RemediationHint,
+		f.CodeBefore, f.CodeAfter, f.CodeSnippet, f.RemediationHint,
 		f.EstimatedMonthlyCost, f.MetricCardinality, f.Status,
 		f.Fingerprint, f.Owner, f.SuppressionReason, f.LabelName, f.MetricName, f.ScanTier, f.Category,
 		f.EngineCommit,

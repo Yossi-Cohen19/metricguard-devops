@@ -15,6 +15,9 @@ func TestFindingSummaryCarriesClassificationAndSSASink(t *testing.T) {
 		Message:              "unbounded user_id label",
 		Repository:           "orders-api",
 		FilePath:             "internal/billing/meter.go",
+		StartLine:            42,
+		EndLine:              42,
+		CodeSnippet:          "counter.WithLabelValues(userID).Inc()",
 		Confidence:           0.93,
 		EstimatedMonthlyCost: 1847.0,
 		Status:               "open",
@@ -36,10 +39,14 @@ func TestFindingSummaryCarriesClassificationAndSSASink(t *testing.T) {
 	if back["ssa_sink"] != "prometheus.NewCounterVec" {
 		t.Fatalf("expected ssa_sink field, got %v", back["ssa_sink"])
 	}
+	if back["start_line"] != float64(42) || back["code_snippet"] != "counter.WithLabelValues(userID).Inc()" {
+		t.Fatalf("expected line/snippet fields, got %v", back)
+	}
 
 	// Omitempty must hide both fields when blank — protects the +20 bytes-per-row budget.
 	row.Classification = ""
 	row.SSASink = ""
+	row.CodeSnippet = ""
 	b2, _ := json.Marshal(row)
 	var back2 map[string]any
 	_ = json.Unmarshal(b2, &back2)

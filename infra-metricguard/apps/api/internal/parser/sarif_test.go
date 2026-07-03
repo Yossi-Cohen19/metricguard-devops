@@ -31,6 +31,7 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	    "message": "dynamic label",
 	    "file_path": "pkg/http/handler.go",
 	    "line_number": 42,
+	    "offending_code_snippet": "counter.WithLabelValues(userID).Inc()",
 	    "confidence_score": 92,
 	    "economic_impact": {
 	      "estimated_monthly_cost_usd": 123.45,
@@ -71,8 +72,8 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality != 456 {
 		t.Fatalf("native economic impact mismatch: cost=%v card=%v", f.EstimatedMonthlyCost, f.MetricCardinality)
 	}
-	if f.FilePath != "pkg/http/handler.go" || f.StartLine != 42 {
-		t.Fatalf("native location mismatch: file=%q line=%d", f.FilePath, f.StartLine)
+	if f.FilePath != "pkg/http/handler.go" || f.StartLine != 42 || f.CodeSnippet != "counter.WithLabelValues(userID).Inc()" {
+		t.Fatalf("native location/snippet mismatch: file=%q line=%d snippet=%q", f.FilePath, f.StartLine, f.CodeSnippet)
 	}
 	if f.ObservedCardinality == nil || *f.ObservedCardinality != 17 ||
 		f.ObservedWindow != "7d" || f.ObservedProvider != "datadog" || f.LCFLStatus != "OBSERVED_BOUNDED" {
@@ -102,9 +103,9 @@ func TestSeverityFallsBackToLevelWhenAbsentOrInvalid(t *testing.T) {
 		mgSeverity string
 		want       string
 	}{
-		{"", "critical"},        // absent -> level=error -> critical
-		{"bogus", "critical"},   // invalid -> ignored -> level fallback
-		{"medium", "medium"},    // valid -> used
+		{"", "critical"},      // absent -> level=error -> critical
+		{"bogus", "critical"}, // invalid -> ignored -> level fallback
+		{"medium", "medium"},  // valid -> used
 	} {
 		f, _ := p.resultToFinding(
 			mgResult("error", metricGuardProps{Severity: tc.mgSeverity}),
@@ -193,6 +194,37 @@ func TestEvidenceFieldsParsed(t *testing.T) {
 	var hops []string
 	if err := json.Unmarshal(f.TaintPath, &hops); err != nil || len(hops) != 2 {
 		t.Fatalf("taint_path not parsed: %s (%v)", f.TaintPath, err)
+	}
+}
+
+func TestSARIFRegionSnippetParsed(t *testing.T) {
+	p := newTestParser()
+	f, err := p.resultToFinding(
+		sarifResult{
+			RuleID:  "MG-PY-001",
+			Level:   "error",
+			Message: sarifMessage{Text: "dynamic label"},
+			Locations: []sarifLocation{{
+				PhysicalLocation: sarifPhysicalLocation{
+					ArtifactLocation: sarifArtifact{URI: "smoke/app/metrics.py"},
+					Region: sarifRegion{
+						StartLine: 42,
+						Snippet:   &sarifSnippet{Text: "REQUESTS.labels(user_id=user_id).inc()"},
+					},
+				},
+			}},
+			Properties: sarifProperties{MetricGuard: &metricGuardProps{}},
+		},
+		"rep", "org", "repo", "MetricGuard", "1.5.3", "", "", nil,
+	)
+	if err != nil {
+		t.Fatalf("resultToFinding: %v", err)
+	}
+	if f.StartLine != 42 || f.EndLine != 42 {
+		t.Fatalf("line range mismatch: start=%d end=%d", f.StartLine, f.EndLine)
+	}
+	if f.CodeSnippet != "REQUESTS.labels(user_id=user_id).inc()" {
+		t.Fatalf("snippet not parsed: %q", f.CodeSnippet)
 	}
 }
 

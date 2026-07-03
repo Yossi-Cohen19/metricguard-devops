@@ -65,7 +65,7 @@ func TestFindingsEvidenceRoundTrip(t *testing.T) {
 	      "ruleId": "MG-GO-SSA-PARAM",
 	      "level": "error",
 	      "message": {"text": "dynamic label user_id"},
-	      "locations": [{"physicalLocation": {"artifactLocation": {"uri": "svc/h.go"}, "region": {"startLine": 12}}}],
+	      "locations": [{"physicalLocation": {"artifactLocation": {"uri": "svc/h.go"}, "region": {"startLine": 12, "snippet": {"text": "histogram.WithLabelValues(userID).Observe(1)"}}}}],
 	      "properties": {"metricguard": {
 	        "severity": "high",
 	        "classification": "true_danger",
@@ -131,6 +131,12 @@ func TestFindingsEvidenceRoundTrip(t *testing.T) {
 	}
 	if got["classification"] != "true_danger" {
 		t.Errorf("classification: want true_danger, got %v", got["classification"])
+	}
+	if got["start_line"] != float64(12) {
+		t.Errorf("start_line: want 12, got %v", got["start_line"])
+	}
+	if got["code_snippet"] != "histogram.WithLabelValues(userID).Observe(1)" {
+		t.Errorf("code_snippet not persisted: %v", got["code_snippet"])
 	}
 	// D2.4: Sprint-12 evidence survived.
 	if got["ssa_sink"] != "prometheus.NewHistogram" {
