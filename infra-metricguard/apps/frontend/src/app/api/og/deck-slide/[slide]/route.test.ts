@@ -47,7 +47,10 @@ describe('GET /api/og/deck-slide/[slide]', () => {
     expect(res.status).toBe(400);
   });
 
-  it('demo=1 anonymizes org name in cover slide bytes', async () => {
+  // PNG slide render legitimately exceeds the 5s default under full-suite
+  // parallel load (flaked in baseline-cleanup verification; passes in
+  // isolation). Long-running by nature — raise the per-test timeout.
+  it('demo=1 anonymizes org name in cover slide bytes', { timeout: 30_000 }, async () => {
     const res = await GET(urlFor('cover', { org: 'ZZZ_SENTINEL_ORG', demo: '1' }), {
       params: Promise.resolve({ slide: 'cover' }),
     });
