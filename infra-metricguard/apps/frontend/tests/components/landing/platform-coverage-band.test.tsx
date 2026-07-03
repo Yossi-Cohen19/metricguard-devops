@@ -15,8 +15,8 @@ const LIVE = [
   "AWS CloudWatch",
   "GCP Cloud Monitoring",
   "Azure Monitor",
-  "Mimir",
-  "Tempo",
+  "Grafana Mimir",
+  "Grafana Tempo",
   "SigNoz",
   "OpenTelemetry",
 ];

@@ -61,9 +61,9 @@ export const COVERAGE_DENSITY: Record<string, 1 | 2 | 3 | 4 | 5> = {
   'VictoriaMetrics': 4,
   'Thanos': 4,
   'Cortex': 4,
-  'Mimir': 4,
+  'Grafana Mimir': 4,
   'M3': 4,
-  'Tempo': 4,
+  'Grafana Tempo': 4,
   'SigNoz': 4,
   'StatsD': 4,
   'Axiom': 4,
@@ -107,8 +107,10 @@ export const PLATFORMS: readonly string[] = [
   "AWS CloudWatch",
   "GCP Cloud Monitoring",
   "Azure Monitor",
-  "Mimir",
-  "Tempo",
+  // Grafana-stack backends carry the brand prefix so customers scanning for
+  // "Grafana" recognize them (engine docs name them Grafana Mimir / Tempo).
+  "Grafana Mimir",
+  "Grafana Tempo",
   "SigNoz",
   // Static SDK / wire-format detection — aligned with the 40+ verified "Platforms
   // covered" list in CLAUDE.md so the band matches the broader product
@@ -159,8 +161,8 @@ export const LIVE_INTEGRATED = new Set<string>([
   "AWS CloudWatch",
   "GCP Cloud Monitoring",
   "Azure Monitor",
-  "Mimir",
-  "Tempo",
+  "Grafana Mimir",
+  "Grafana Tempo",
   "SigNoz",
   "OpenTelemetry",
 ]);
