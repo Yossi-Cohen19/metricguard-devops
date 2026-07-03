@@ -56,7 +56,6 @@ describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP
         finding={SAMPLE_FINDING}
         totalFindings={1}
         demoMode={false}
-        initialAtRiskDollars={47283}
       />,
     );
     expect(container.textContent ?? '').not.toContain('counter.WithLabelValues');
@@ -70,7 +69,6 @@ describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP
         finding={SAMPLE_FINDING}
         totalFindings={1}
         demoMode={false}
-        initialAtRiskDollars={47283}
       />,
     );
     expect(container.querySelector('[data-testid="hero-x-ray-panel"]')).toBeNull();

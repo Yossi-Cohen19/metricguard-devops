@@ -44,10 +44,29 @@ describe("HeroRotate", () => {
     expect(screen.getByRole("button", { name: /pause/i })).toBeInTheDocument();
   });
 
+  it("hides pager and pause controls when there is only one finding", () => {
+    render(<HeroRotate intervalMs={10_000}>{items(1)}</HeroRotate>);
+    expect(screen.queryByLabelText(/worst finding/i)).not.toBeInTheDocument();
+    expect(screen.queryByText("1/1")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /pause/i })).not.toBeInTheDocument();
+    expect(screen.getByText("slide 0")).toBeInTheDocument();
+  });
+
   it("advances to slide 2 when user clicks the › arrow", async () => {
     const user = userEvent.setup();
     render(<HeroRotate intervalMs={10_000}>{items(3)}</HeroRotate>);
     await user.click(screen.getByRole("button", { name: /next finding/i }));
+    expect(screen.getByText("2/3")).toBeInTheDocument();
+  });
+
+  it("auto-advances a 3-finding carousel when the progress animation completes", () => {
+    render(<HeroRotate intervalMs={10_000}>{items(3)}</HeroRotate>);
+    expect(screen.getByText("1/3")).toBeInTheDocument();
+    const progress = document.querySelector('[class*="progressFill"]');
+    expect(progress).not.toBeNull();
+    act(() => {
+      progress!.dispatchEvent(new Event("animationend", { bubbles: true }));
+    });
     expect(screen.getByText("2/3")).toBeInTheDocument();
   });
 
@@ -57,6 +76,18 @@ describe("HeroRotate", () => {
     await user.click(screen.getByRole("button", { name: /pause/i }));
     expect(localStorage.getItem("mg-hero-rotate-paused")).toBe("1");
     expect(screen.getByRole("button", { name: /resume/i })).toBeInTheDocument();
+  });
+
+  it("does not auto-advance while paused", async () => {
+    const user = userEvent.setup();
+    render(<HeroRotate intervalMs={10_000}>{items(3)}</HeroRotate>);
+    await user.click(screen.getByRole("button", { name: /pause/i }));
+    expect(screen.queryByText("1/3")).toBeInTheDocument();
+    expect(document.querySelector('[class*="progressFill"]')).not.toBeNull();
+    act(() => {
+      document.querySelector('[class*="progressFill"]')!.dispatchEvent(new Event("animationend", { bubbles: true }));
+    });
+    expect(screen.getByText("1/3")).toBeInTheDocument();
   });
 
   it("hides the pagination chip when prefers-reduced-motion: reduce", () => {

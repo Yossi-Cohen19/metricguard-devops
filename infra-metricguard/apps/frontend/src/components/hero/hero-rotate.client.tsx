@@ -29,6 +29,7 @@ export function HeroRotate({
   }, []);
   const reducedMotion = useReducedMotion();
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const showControls = total > 1;
 
   useEffect(() => {
     if (reducedMotion || paused || total <= 1) return;
@@ -58,36 +59,38 @@ export function HeroRotate({
 
   return (
     <div ref={rootRef} className={styles.rotateRoot} data-paused={paused} data-rm={reducedMotion}>
-      <div
-        className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full border border-neutral-700 bg-neutral-900/80 backdrop-blur text-xs font-mono text-neutral-300"
-        aria-label="Worst finding pagination"
-      >
-        <button type="button" onClick={prev} aria-label="Previous finding" className="hover:text-white">
-          <ChevronLeft className="h-3 w-3" />
-        </button>
-        {!reducedMotion && (
-          <span aria-live="polite">{index + 1}/{total}</span>
-        )}
-        <button type="button" onClick={next} aria-label="Next finding" className="hover:text-white">
-          <ChevronRight className="h-3 w-3" />
-        </button>
-        {!reducedMotion && (
-          <div className={styles.progressTrack} aria-hidden="true" key={`${index}-${paused}`}>
-            <div
-              className={styles.progressFill}
-              style={{ animationDuration: `${intervalMs}ms` }}
-            />
-          </div>
-        )}
-        <button
-          type="button"
-          onClick={togglePause}
-          aria-label={paused ? "Resume auto-rotate" : "Pause auto-rotate"}
-          className="hover:text-white"
+      {showControls && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full border border-neutral-700 bg-neutral-900/80 backdrop-blur text-xs font-mono text-neutral-300"
+          aria-label="Worst finding pagination"
         >
-          {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
-        </button>
-      </div>
+          <button type="button" onClick={prev} aria-label="Previous finding" className="hover:text-white">
+            <ChevronLeft className="h-3 w-3" />
+          </button>
+          {!reducedMotion && (
+            <span aria-live="polite">{index + 1}/{total}</span>
+          )}
+          <button type="button" onClick={next} aria-label="Next finding" className="hover:text-white">
+            <ChevronRight className="h-3 w-3" />
+          </button>
+          {!reducedMotion && (
+            <div className={styles.progressTrack} aria-hidden="true" key={`${index}-${paused}`}>
+              <div
+                className={styles.progressFill}
+                style={{ animationDuration: `${intervalMs}ms` }}
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={togglePause}
+            aria-label={paused ? "Resume auto-rotate" : "Pause auto-rotate"}
+            className="hover:text-white"
+          >
+            {paused ? <Play className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+          </button>
+        </div>
+      )}
       <div className="relative">{slides[index]}</div>
     </div>
   );
