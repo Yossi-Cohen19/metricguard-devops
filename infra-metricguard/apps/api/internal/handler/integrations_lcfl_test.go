@@ -21,7 +21,7 @@ import (
 )
 
 func TestIsLcflProvider(t *testing.T) {
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
 		if !IsLcflProvider(p) {
 			t.Errorf("IsLcflProvider(%q) = false; want true", p)
 		}
@@ -146,6 +146,29 @@ func TestLcflValidateRequired(t *testing.T) {
 			"azure_subscription_id": "sub",
 			"azure_resource_uri":    "/subscriptions/sub/...",
 		}, ""},
+		// Grafana Mimir
+		{"mimir_missing_url", "mimir", map[string]string{}, "mimir_url is required"},
+		{"mimir_complete_url_only", "mimir", map[string]string{
+			"mimir_url": "https://mimir.example/",
+		}, ""},
+		// Grafana Tempo
+		{"tempo_missing_url", "tempo", map[string]string{}, "tempo_url is required"},
+		{"tempo_complete_url_only", "tempo", map[string]string{
+			"tempo_url": "https://tempo.example/",
+		}, ""},
+		{"tempo_token_and_basic_rejected", "tempo", map[string]string{
+			"tempo_url":        "https://tempo.example/",
+			"tempo_token":      "tok",
+			"tempo_basic_auth": "u:p",
+		}, "mutually exclusive"},
+		// SigNoz
+		{"signoz_missing_api_key", "signoz", map[string]string{
+			"signoz_url": "https://signoz.example/",
+		}, "signoz_url and signoz_api_key"},
+		{"signoz_complete", "signoz", map[string]string{
+			"signoz_url":     "https://signoz.example/",
+			"signoz_api_key": "key",
+		}, ""},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -186,9 +209,19 @@ func TestPopulateLcflResponseMaskingHonored(t *testing.T) {
 		"azure_subscription_id":      "sub",
 		"azure_resource_uri":         "/subscriptions/sub/...",
 		"azure_rate_per_series":      "0.15",
+		"mimir_url":                  "https://mimir.example/",
+		"mimir_tenant_id":            "tenant-sensitive",
+		"mimir_token":                "mimir_token_secret",
+		"tempo_url":                  "https://tempo.example/",
+		"tempo_tenant_id":            "tempo-tenant-sensitive",
+		"tempo_token":                "tempo_token_secret",
+		"tempo_basic_auth":           "tempo_user:tempo_pass",
+		"tempo_span_attr_guard":      "1",
+		"signoz_url":                 "https://signoz.example/",
+		"signoz_api_key":             "signoz_key_secret",
 	}
 
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
 		c := IntegrationConfigResponse{Provider: p}
 		populateLcflResponse(&c, p, cfg)
 		switch p {
@@ -232,6 +265,30 @@ func TestPopulateLcflResponseMaskingHonored(t *testing.T) {
 			}
 			if c.AzTenantID == "" || c.AzClientID == "" || c.AzSubID == "" || c.AzResourceURI == "" || c.AzRate != "0.15" {
 				t.Errorf("azure: non-secret fields not preserved, got %+v", c)
+			}
+		case "mimir":
+			if c.MimirURL != "https://mimir.example/" {
+				t.Errorf("mimir: URL should echo unmasked, got %q", c.MimirURL)
+			}
+			if c.MimirTenantMask == cfg["mimir_tenant_id"] || c.MimirTokenMask == cfg["mimir_token"] {
+				t.Errorf("mimir: tenant/token NOT masked")
+			}
+		case "tempo":
+			if c.TempoURL != "https://tempo.example/" {
+				t.Errorf("tempo: URL should echo unmasked, got %q", c.TempoURL)
+			}
+			if c.TempoTenantMask == cfg["tempo_tenant_id"] || c.TempoTokenMask == cfg["tempo_token"] || c.TempoBasicMask == cfg["tempo_basic_auth"] {
+				t.Errorf("tempo: tenant/token/basic auth NOT masked")
+			}
+			if !c.TempoSpanAttrGuard {
+				t.Errorf("tempo: span attr guard should echo as enabled")
+			}
+		case "signoz":
+			if c.SignozURL != "https://signoz.example/" {
+				t.Errorf("signoz: URL should echo unmasked, got %q", c.SignozURL)
+			}
+			if c.SignozAPIKeyMask == cfg["signoz_api_key"] {
+				t.Errorf("signoz: API key NOT masked")
 			}
 		}
 	}
@@ -351,10 +408,94 @@ func TestLcflProviderEnvVarsAzure(t *testing.T) {
 	}
 }
 
+func TestLcflProviderEnvVarsMimir(t *testing.T) {
+	cfg := map[string]string{
+		"mimir_url":       "https://mimir.example/",
+		"mimir_tenant_id": "tenant-7",
+		"mimir_token":     "mimir-token",
+	}
+	got := LcflProviderEnvVars("mimir", cfg)
+	want := map[string]string{
+		"MG_MIMIR_ENABLED":   "1",
+		"MG_MIMIR_URL":       "https://mimir.example/",
+		"MG_MIMIR_TENANT_ID": "tenant-7",
+		"MG_MIMIR_TOKEN":     "mimir-token",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("mimir %s = %q; want %q", k, got[k], v)
+		}
+	}
+}
+
+func TestLcflProviderEnvVarsTempoSpanAttrGuardConditional(t *testing.T) {
+	cfg := map[string]string{
+		"tempo_url":        "https://tempo.example/",
+		"tempo_tenant_id":  "tenant-t",
+		"tempo_basic_auth": "u:p",
+	}
+	got := LcflProviderEnvVars("tempo", cfg)
+	want := map[string]string{
+		"MG_TEMPO_ENABLED":    "1",
+		"MG_TEMPO_URL":        "https://tempo.example/",
+		"MG_TEMPO_TENANT_ID":  "tenant-t",
+		"MG_TEMPO_BASIC_AUTH": "u:p",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("tempo %s = %q; want %q", k, got[k], v)
+		}
+	}
+	if _, ok := got["MG_TEMPO_SPAN_ATTR_GUARD"]; ok {
+		t.Fatalf("tempo span attr guard must not emit unless admin explicitly enabled it: %+v", got)
+	}
+
+	cfg["tempo_span_attr_guard"] = "1"
+	guarded := LcflProviderEnvVars("tempo", cfg)
+	if guarded["MG_TEMPO_SPAN_ATTR_GUARD"] != "1" {
+		t.Fatalf("tempo span attr guard missing after explicit opt-in: %+v", guarded)
+	}
+}
+
+func TestLcflProviderEnvVarsTempoToken(t *testing.T) {
+	cfg := map[string]string{
+		"tempo_url":   "https://tempo.example/",
+		"tempo_token": "tempo-token",
+	}
+	got := LcflProviderEnvVars("tempo", cfg)
+	if got["MG_TEMPO_ENABLED"] != "1" || got["MG_TEMPO_URL"] != "https://tempo.example/" {
+		t.Errorf("tempo base env vars wrong: %+v", got)
+	}
+	if got["MG_TEMPO_TOKEN"] != "tempo-token" {
+		t.Errorf("tempo token missing: %+v", got)
+	}
+	if _, ok := got["MG_TEMPO_BASIC_AUTH"]; ok {
+		t.Errorf("tempo basic auth must be absent when token is used: %+v", got)
+	}
+}
+
+func TestLcflProviderEnvVarsSignoz(t *testing.T) {
+	cfg := map[string]string{
+		"signoz_url":     "https://signoz.example/",
+		"signoz_api_key": "signoz-key",
+	}
+	got := LcflProviderEnvVars("signoz", cfg)
+	want := map[string]string{
+		"MG_SIGNOZ_ENABLED": "1",
+		"MG_SIGNOZ_URL":     "https://signoz.example/",
+		"MG_SIGNOZ_API_KEY": "signoz-key",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("signoz %s = %q; want %q", k, got[k], v)
+		}
+	}
+}
+
 func TestLcflProviderEnvVarsEmptyOnMissingCreds(t *testing.T) {
 	// Each provider should yield an empty map when credentials are
 	// missing — the scanner stamps NOT_QUERIED rather than crashing.
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
 		got := LcflProviderEnvVars(p, map[string]string{})
 		if len(got) != 0 {
 			t.Errorf("LcflProviderEnvVars(%q, empty) = %+v; want empty", p, got)
@@ -454,6 +595,21 @@ func TestLcflEnvHandler(t *testing.T) {
 			"datadog_app_key": "dd-app",
 			"datadog_site":    "datadoghq.eu",
 		})},
+		{provider: "mimir", encCfg: encLcflCfg(t, cr, map[string]string{
+			"mimir_url":       "https://mimir.acme.io",
+			"mimir_tenant_id": "tenant-a",
+			"mimir_token":     "mimir-secret",
+		})},
+		{provider: "tempo", encCfg: encLcflCfg(t, cr, map[string]string{
+			"tempo_url":             "https://tempo.acme.io",
+			"tempo_tenant_id":       "tenant-t",
+			"tempo_token":           "tempo-secret",
+			"tempo_span_attr_guard": "1",
+		})},
+		{provider: "signoz", encCfg: encLcflCfg(t, cr, map[string]string{
+			"signoz_url":     "https://signoz.acme.io",
+			"signoz_api_key": "signoz-secret",
+		})},
 		// Non-LCFL provider must be ignored even though it is enabled.
 		{provider: "slack", encCfg: encLcflCfg(t, cr, map[string]string{
 			"webhook_url": "https://hooks.slack.com/xxx",
@@ -474,13 +630,25 @@ func TestLcflEnvHandler(t *testing.T) {
 		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
 	}
 	want := map[string]string{
-		"MG_PROM_ENABLED": "1",
-		"MG_PROM_URL":     "https://prom.acme.io",
-		"MG_PROM_TOKEN":   "secret-token",
-		"MG_DD_ENABLED":   "1",
-		"MG_DD_API_KEY":   "dd-api",
-		"MG_DD_APP_KEY":   "dd-app",
-		"MG_DD_SITE":      "datadoghq.eu",
+		"MG_PROM_ENABLED":          "1",
+		"MG_PROM_URL":              "https://prom.acme.io",
+		"MG_PROM_TOKEN":            "secret-token",
+		"MG_DD_ENABLED":            "1",
+		"MG_DD_API_KEY":            "dd-api",
+		"MG_DD_APP_KEY":            "dd-app",
+		"MG_DD_SITE":               "datadoghq.eu",
+		"MG_MIMIR_ENABLED":         "1",
+		"MG_MIMIR_URL":             "https://mimir.acme.io",
+		"MG_MIMIR_TENANT_ID":       "tenant-a",
+		"MG_MIMIR_TOKEN":           "mimir-secret",
+		"MG_TEMPO_ENABLED":         "1",
+		"MG_TEMPO_URL":             "https://tempo.acme.io",
+		"MG_TEMPO_TENANT_ID":       "tenant-t",
+		"MG_TEMPO_TOKEN":           "tempo-secret",
+		"MG_TEMPO_SPAN_ATTR_GUARD": "1",
+		"MG_SIGNOZ_ENABLED":        "1",
+		"MG_SIGNOZ_URL":            "https://signoz.acme.io",
+		"MG_SIGNOZ_API_KEY":        "signoz-secret",
 	}
 	for k, v := range want {
 		if resp.Env[k] != v {

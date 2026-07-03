@@ -68,29 +68,38 @@ type IntegrationConfigResponse struct {
 	// Non-sensitive fields (URL, site, region, project_id, resource_uri,
 	// negotiated rate) are echoed verbatim so the UI can display
 	// "currently configured for project foo / region us-east-1 / etc."
-	PromURL        string `json:"prometheus_url,omitempty"`
-	PromTokenMask  string `json:"prometheus_token_mask,omitempty"`
-	PromBasicAuth  string `json:"prometheus_basic_auth_user,omitempty"`
-	DDAPIKeyMask   string `json:"datadog_api_key_mask,omitempty"`
-	DDAppKeyMask   string `json:"datadog_app_key_mask,omitempty"`
-	DDSite         string `json:"datadog_site,omitempty"`
-	AWSAccessKeyID string `json:"aws_access_key_id,omitempty"`
-	AWSSecretMask  string `json:"aws_secret_access_key_mask,omitempty"`
-	AWSRegion      string `json:"aws_region,omitempty"`
-	GCPServiceMask string `json:"gcp_service_account_mask,omitempty"`
-	GCPProjectID   string `json:"gcp_project_id,omitempty"`
-	AzTenantID     string `json:"azure_tenant_id,omitempty"`
-	AzClientID     string `json:"azure_client_id,omitempty"`
-	AzSecretMask   string `json:"azure_client_secret_mask,omitempty"`
-	AzSubID        string `json:"azure_subscription_id,omitempty"`
-	AzResourceURI  string `json:"azure_resource_uri,omitempty"`
-	AzRate         string `json:"azure_rate_per_series,omitempty"`
+	PromURL            string `json:"prometheus_url,omitempty"`
+	PromTokenMask      string `json:"prometheus_token_mask,omitempty"`
+	PromBasicAuth      string `json:"prometheus_basic_auth_user,omitempty"`
+	DDAPIKeyMask       string `json:"datadog_api_key_mask,omitempty"`
+	DDAppKeyMask       string `json:"datadog_app_key_mask,omitempty"`
+	DDSite             string `json:"datadog_site,omitempty"`
+	AWSAccessKeyID     string `json:"aws_access_key_id,omitempty"`
+	AWSSecretMask      string `json:"aws_secret_access_key_mask,omitempty"`
+	AWSRegion          string `json:"aws_region,omitempty"`
+	GCPServiceMask     string `json:"gcp_service_account_mask,omitempty"`
+	GCPProjectID       string `json:"gcp_project_id,omitempty"`
+	AzTenantID         string `json:"azure_tenant_id,omitempty"`
+	AzClientID         string `json:"azure_client_id,omitempty"`
+	AzSecretMask       string `json:"azure_client_secret_mask,omitempty"`
+	AzSubID            string `json:"azure_subscription_id,omitempty"`
+	AzResourceURI      string `json:"azure_resource_uri,omitempty"`
+	AzRate             string `json:"azure_rate_per_series,omitempty"`
+	MimirURL           string `json:"mimir_url,omitempty"`
+	MimirTenantMask    string `json:"mimir_tenant_id_mask,omitempty"`
+	MimirTokenMask     string `json:"mimir_token_mask,omitempty"`
+	TempoURL           string `json:"tempo_url,omitempty"`
+	TempoTenantMask    string `json:"tempo_tenant_id_mask,omitempty"`
+	TempoTokenMask     string `json:"tempo_token_mask,omitempty"`
+	TempoBasicMask     string `json:"tempo_basic_auth_mask,omitempty"`
+	TempoSpanAttrGuard bool   `json:"tempo_span_attr_guard,omitempty"`
+	SignozURL          string `json:"signoz_url,omitempty"`
+	SignozAPIKeyMask   string `json:"signoz_api_key_mask,omitempty"`
 }
 
-// lcflProviders is the set of providers added by Wave-2 LCFL (Sprint 1)
-// and exposed via the Wave-3 Settings UI (Sprint 2.2). The set matches
-// migration 024 (apps/api/migrations/024_lcfl_provider_configs.sql) which
-// extended the integration_configs CHECK constraint.
+// lcflProviders is the set of providers added by Wave-2/Wave-2.5 LCFL
+// and exposed via the Settings UI. The set matches migrations 024 and
+// 030, which extended the integration_configs CHECK constraint.
 //
 // NOTE: storing a provider config here is tier-agnostic; the SCANNER
 // enforces Enterprise-only LCFL execution (core/license.py
@@ -102,10 +111,13 @@ var lcflProviders = map[string]struct{}{
 	"cloudwatch": {},
 	"gcp":        {},
 	"azure":      {},
+	"mimir":      {},
+	"tempo":      {},
+	"signoz":     {},
 }
 
-// IsLcflProvider returns true iff `provider` is one of the 5 LCFL
-// vendor keys persisted in `integration_configs` since migration 024.
+// IsLcflProvider returns true iff `provider` is one of the LCFL
+// vendor keys persisted in `integration_configs` since migrations 024/030.
 // Exposed for the worker (Sprint 2.3) to enumerate enabled tenants.
 func IsLcflProvider(provider string) bool {
 	_, ok := lcflProviders[provider]
@@ -290,6 +302,16 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		AzSubscriptionID      *string `json:"azure_subscription_id,omitempty"`
 		AzResourceURI         *string `json:"azure_resource_uri,omitempty"`
 		AzRate                *string `json:"azure_rate_per_series,omitempty"`
+		MimirURL              *string `json:"mimir_url,omitempty"`
+		MimirTenantID         *string `json:"mimir_tenant_id,omitempty"`
+		MimirToken            *string `json:"mimir_token,omitempty"`
+		TempoURL              *string `json:"tempo_url,omitempty"`
+		TempoTenantID         *string `json:"tempo_tenant_id,omitempty"`
+		TempoToken            *string `json:"tempo_token,omitempty"`
+		TempoBasicAuth        *string `json:"tempo_basic_auth,omitempty"`
+		TempoSpanAttrGuard    *bool   `json:"tempo_span_attr_guard,omitempty"`
+		SignozURL             *string `json:"signoz_url,omitempty"`
+		SignozAPIKey          *string `json:"signoz_api_key,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
@@ -459,6 +481,46 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		}
 		if req.AzRate != nil {
 			cfg["azure_rate_per_series"] = strings.TrimSpace(*req.AzRate)
+		}
+	}
+	if provider == "mimir" {
+		if req.MimirURL != nil {
+			cfg["mimir_url"] = strings.TrimSpace(*req.MimirURL)
+		}
+		if req.MimirTenantID != nil {
+			cfg["mimir_tenant_id"] = strings.TrimSpace(*req.MimirTenantID)
+		}
+		if req.MimirToken != nil {
+			cfg["mimir_token"] = strings.TrimSpace(*req.MimirToken)
+		}
+	}
+	if provider == "tempo" {
+		if req.TempoURL != nil {
+			cfg["tempo_url"] = strings.TrimSpace(*req.TempoURL)
+		}
+		if req.TempoTenantID != nil {
+			cfg["tempo_tenant_id"] = strings.TrimSpace(*req.TempoTenantID)
+		}
+		if req.TempoToken != nil {
+			cfg["tempo_token"] = strings.TrimSpace(*req.TempoToken)
+		}
+		if req.TempoBasicAuth != nil {
+			cfg["tempo_basic_auth"] = strings.TrimSpace(*req.TempoBasicAuth)
+		}
+		if req.TempoSpanAttrGuard != nil {
+			if *req.TempoSpanAttrGuard {
+				cfg["tempo_span_attr_guard"] = "1"
+			} else {
+				cfg["tempo_span_attr_guard"] = ""
+			}
+		}
+	}
+	if provider == "signoz" {
+		if req.SignozURL != nil {
+			cfg["signoz_url"] = strings.TrimSpace(*req.SignozURL)
+		}
+		if req.SignozAPIKey != nil {
+			cfg["signoz_api_key"] = strings.TrimSpace(*req.SignozAPIKey)
 		}
 	}
 
@@ -1036,6 +1098,21 @@ func lcflValidateRequired(provider string, cfg map[string]string) error {
 		if len(missing) > 0 {
 			return errInvalid("azure LCFL requires: " + strings.Join(missing, ", "))
 		}
+	case "mimir":
+		if cfg["mimir_url"] == "" {
+			return errInvalid("mimir_url is required to enable LCFL on Grafana Mimir")
+		}
+	case "tempo":
+		if cfg["tempo_url"] == "" {
+			return errInvalid("tempo_url is required to enable LCFL on Grafana Tempo")
+		}
+		if cfg["tempo_token"] != "" && cfg["tempo_basic_auth"] != "" {
+			return errInvalid("tempo auth modes are mutually exclusive: set EITHER tempo_token OR tempo_basic_auth, not both")
+		}
+	case "signoz":
+		if cfg["signoz_url"] == "" || cfg["signoz_api_key"] == "" {
+			return errInvalid("signoz_url and signoz_api_key are required to enable LCFL on SigNoz")
+		}
 	}
 	return nil
 }
@@ -1069,6 +1146,19 @@ func populateLcflResponse(c *IntegrationConfigResponse, provider string, cfg map
 		c.AzSubID = cfg["azure_subscription_id"]
 		c.AzResourceURI = cfg["azure_resource_uri"]
 		c.AzRate = cfg["azure_rate_per_series"]
+	case "mimir":
+		c.MimirURL = cfg["mimir_url"]
+		c.MimirTenantMask = maskSecret(cfg["mimir_tenant_id"])
+		c.MimirTokenMask = maskSecret(cfg["mimir_token"])
+	case "tempo":
+		c.TempoURL = cfg["tempo_url"]
+		c.TempoTenantMask = maskSecret(cfg["tempo_tenant_id"])
+		c.TempoTokenMask = maskSecret(cfg["tempo_token"])
+		c.TempoBasicMask = maskSecret(cfg["tempo_basic_auth"])
+		c.TempoSpanAttrGuard = cfg["tempo_span_attr_guard"] == "1"
+	case "signoz":
+		c.SignozURL = cfg["signoz_url"]
+		c.SignozAPIKeyMask = maskSecret(cfg["signoz_api_key"])
 	}
 }
 
@@ -1150,6 +1240,40 @@ func LcflProviderEnvVars(provider string, cfg map[string]string) map[string]stri
 			if cfg["azure_rate_per_series"] != "" {
 				out["MG_AZ_RATE"] = cfg["azure_rate_per_series"]
 			}
+		}
+	case "mimir":
+		if cfg["mimir_url"] != "" {
+			out["MG_MIMIR_ENABLED"] = "1"
+			out["MG_MIMIR_URL"] = cfg["mimir_url"]
+			if cfg["mimir_tenant_id"] != "" {
+				out["MG_MIMIR_TENANT_ID"] = cfg["mimir_tenant_id"]
+			}
+			if cfg["mimir_token"] != "" {
+				out["MG_MIMIR_TOKEN"] = cfg["mimir_token"]
+			}
+		}
+	case "tempo":
+		if cfg["tempo_url"] != "" {
+			out["MG_TEMPO_ENABLED"] = "1"
+			out["MG_TEMPO_URL"] = cfg["tempo_url"]
+			if cfg["tempo_tenant_id"] != "" {
+				out["MG_TEMPO_TENANT_ID"] = cfg["tempo_tenant_id"]
+			}
+			if cfg["tempo_token"] != "" {
+				out["MG_TEMPO_TOKEN"] = cfg["tempo_token"]
+			}
+			if cfg["tempo_basic_auth"] != "" {
+				out["MG_TEMPO_BASIC_AUTH"] = cfg["tempo_basic_auth"]
+			}
+			if cfg["tempo_span_attr_guard"] == "1" {
+				out["MG_TEMPO_SPAN_ATTR_GUARD"] = "1"
+			}
+		}
+	case "signoz":
+		if cfg["signoz_url"] != "" && cfg["signoz_api_key"] != "" {
+			out["MG_SIGNOZ_ENABLED"] = "1"
+			out["MG_SIGNOZ_URL"] = cfg["signoz_url"]
+			out["MG_SIGNOZ_API_KEY"] = cfg["signoz_api_key"]
 		}
 	}
 	return out
