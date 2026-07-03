@@ -346,6 +346,7 @@ func (h *CreditsHandler) Reserve(w http.ResponseWriter, r *http.Request) {
 	if credits-reserved < 1 {
 		writeJSON(w, http.StatusPaymentRequired, map[string]string{
 			"error":   "insufficient credits",
+			"reason":  "no_credits",
 			"message": "Buy credits at https://metricguard.io/credits",
 		})
 		return

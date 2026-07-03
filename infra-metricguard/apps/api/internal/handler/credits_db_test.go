@@ -88,6 +88,33 @@ func uploadReceiptForReservation(t *testing.T, h *CreditsHandler, reservationID 
 	return id, status
 }
 
+func TestCredits_Reserve_InsufficientCreditsCarriesNoCreditsReason(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := NewCreditsHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	const org = "org_creditreserve_reason"
+	seedCreditsOrg(t, h, org, 0, 0)
+
+	rec := callCredits(h.Reserve, org, `{}`)
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("Reserve: got %d want 402 (%s)", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode Reserve 402 response: %v", err)
+	}
+	if body["error"] != "insufficient credits" {
+		t.Fatalf("error = %q, want insufficient credits", body["error"])
+	}
+	if body["reason"] != "no_credits" {
+		t.Fatalf("reason = %q, want no_credits", body["reason"])
+	}
+	if body["message"] == "" {
+		t.Fatalf("message missing from Reserve 402 response: %+v", body)
+	}
+}
+
 // TestCredits_Release_ReturnsHold proves /credits/release frees a pending
 // reservation's hold (reserved_credits decremented, status flipped to expired).
 func TestCredits_Release_ReturnsHold(t *testing.T) {
