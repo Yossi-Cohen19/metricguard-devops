@@ -92,8 +92,8 @@ describe('HeroXray', () => {
     const pre = container.querySelector('pre');
     expect(pre).not.toBeNull();
     // Smaller base font on mobile that scales up on md+
-    expect(pre!.className).toMatch(/text-\[11px\]/);
-    expect(pre!.className).toMatch(/md:text-\[13px\]/);
+    expect(pre!.className).toMatch(/text-\[10px\]/);
+    expect(pre!.className).toMatch(/md:text-\[11\.5px\]/);
     // NOTE: the right-edge mask-image was removed when the code/annotation
     // layout was split into a real 2-col grid (no more annotation overlap
     // → no more need to fade the right edge).

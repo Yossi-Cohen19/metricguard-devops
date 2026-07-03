@@ -3,8 +3,10 @@ import { HeroRotate } from "@/components/hero/hero-rotate.client";
 import { createAnonymizer, type Anonymizer } from "@/lib/demo-mode/anonymize";
 import {
   fetchFindingsList,
+  fetchFindingDetail,
   fetchOverview,
   fetchTimeline,
+  type FindingDetail,
   type FindingSummary,
   type TimelinePoint,
 } from "@/lib/api";
@@ -33,10 +35,10 @@ function formatRelative(then: Date, now: Date): string {
 }
 
 // FindingSummary on the real API surface (src/lib/api.ts) omits a few
-// hero-only enrichment fields (line_number, monthly_cost, code_snippet,
-// variable_name, ssa_trace). These travel as optional sidecars on hero
-// renders today; we widen the type locally and fall back to safe defaults
-// so the real API contract stays unchanged.
+// legacy hero-only enrichment fields (line_number, monthly_cost,
+// variable_name, ssa_trace). The current API carries start_line,
+// code_snippet, label_name, and metric_name directly; the old names stay here
+// as a compatibility layer for preview/test fixtures.
 type HeroSourceFinding = FindingSummary & {
   line_number?: number;
   monthly_cost?: number;
@@ -45,18 +47,49 @@ type HeroSourceFinding = FindingSummary & {
   ssa_trace?: string;
 };
 
-function toHero(f: HeroSourceFinding): HeroFinding {
-  const dangerVar = f.variable_name ?? "";
+function codeFromDetail(detail: FindingDetail | null): string {
+  if (!detail) return "";
+  const snippet = detail.code_snippet?.trim();
+  if (snippet) return snippet;
+  if (Array.isArray(detail.code_before) && detail.code_before.length > 0) {
+    return detail.code_before.join("\n").trim();
+  }
+  return "";
+}
+
+function languageFromRule(ruleId: string): string {
+  const lang = ruleId.split("-")[1]?.toLowerCase() ?? "plaintext";
+  const aliases: Record<string, string> = {
+    py: "python",
+    js: "javascript",
+    ts: "typescript",
+    go: "go",
+    cs: "csharp",
+    rs: "rust",
+  };
+  return aliases[lang] ?? lang;
+}
+
+function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): HeroFinding {
+  const dangerVar = f.variable_name ?? f.label_name ?? detail?.label_name ?? detail?.label_or_tag_name ?? "";
   const monthlyCost = Math.round(f.monthly_cost ?? f.estimated_monthly_cost ?? 0);
+  const line = f.start_line ?? f.line_number ?? detail?.start_line ?? 0;
+  const code = f.code_snippet?.trim() || codeFromDetail(detail);
+  const metric = f.metric_name ?? detail?.metric_name ?? "metric label";
+  const ssaTrace =
+    f.ssa_trace ??
+    (dangerVar
+      ? `${dangerVar} → ${metric} → cardinality risk`
+      : `${f.rule_id} → ${f.classification ?? detail?.classification ?? "engine proof"}`);
   return {
     id: f.id,
     file: `${f.repository}/${f.file_path}`,
-    line: f.line_number ?? 0,
-    language: f.rule_id.split("-")[1]?.toLowerCase() ?? "plaintext",
+    line,
+    language: languageFromRule(f.rule_id),
     ruleId: f.rule_id,
-    code: f.code_snippet ?? "",
+    code,
     dangerVar,
-    ssaTrace: f.ssa_trace ?? `${dangerVar} → label → [∞ cardinality]`,
+    ssaTrace,
     monthlyCost,
     // Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — visible wording is "users"
     // (CFO credibility hook from Spec §5.1) while the underlying math still
@@ -64,6 +97,21 @@ function toHero(f: HeroSourceFinding): HeroFinding {
     costMath: `~${(monthlyCost / 0.006 / 1e6).toFixed(1)}M users × $0.006/series/mo = $${monthlyCost.toLocaleString()}`,
     vendor: "Datadog",
   };
+}
+
+async function enrichHeroFinding(
+  licenseKey: string,
+  finding: HeroSourceFinding,
+): Promise<{ summary: HeroSourceFinding; detail: FindingDetail | null }> {
+  if ((finding.start_line ?? finding.line_number ?? 0) > 0 && finding.code_snippet?.trim()) {
+    return { summary: finding, detail: null };
+  }
+  try {
+    const detail = await fetchFindingDetail(licenseKey, finding.id);
+    return { summary: finding, detail };
+  } catch {
+    return { summary: finding, detail: null };
+  }
 }
 
 function anonymizeHero(f: HeroFinding, anon: Anonymizer): HeroFinding {
@@ -151,8 +199,11 @@ export async function HeroData({ now }: HeroDataProps = {}) {
 
     const demoMode = await readDemoModeCookie();
     const anon = demoMode ? createAnonymizer() : null;
-    const top10 = findings.slice(0, 10).map((f) => {
-      const h = toHero(f);
+    const enriched = await Promise.all(
+      findings.slice(0, 10).map((finding) => enrichHeroFinding(licenseKey, finding)),
+    );
+    const top10 = enriched.map(({ summary, detail }) => {
+      const h = toHero(summary, detail);
       return anon ? anonymizeHero(h, anon) : h;
     });
     return (

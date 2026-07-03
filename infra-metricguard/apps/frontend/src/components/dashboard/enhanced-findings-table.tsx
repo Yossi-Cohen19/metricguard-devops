@@ -94,6 +94,12 @@ function nonEmpty(value: string | null | undefined, fallback = "—"): string {
   return trimmed && trimmed.length > 0 ? trimmed : fallback;
 }
 
+function formatLocation(finding: Pick<FindingSummary, "file_path" | "start_line">): string {
+  return finding.start_line && finding.start_line > 0
+    ? `${finding.file_path}:${finding.start_line}`
+    : finding.file_path;
+}
+
 function lcflStatusMeta(status: string | null | undefined) {
   if (!status) return null;
   return status in LCFL_STATUS_META
@@ -680,8 +686,8 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     columnHelper.accessor("file_path", {
       header: "Location",
       cell: (info) => (
-        <InlineCopyValue value={info.getValue()} label="Copy file path" className="max-w-[18rem]">
-          <code className="text-xs font-mono text-muted-foreground">{info.getValue()}</code>
+        <InlineCopyValue value={formatLocation(info.row.original)} label="Copy location" className="max-w-[18rem]">
+          <code className="text-xs font-mono text-muted-foreground">{formatLocation(info.row.original)}</code>
         </InlineCopyValue>
       ),
     }),
@@ -978,7 +984,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                               openId={peekId}
                               licenseKey={licenseKey}
                               filePath={f.file_path}
-                              startLine={0}
+                              startLine={f.start_line ?? 0}
                               findingId={f.id}
                               onClose={closePeek}
                             />

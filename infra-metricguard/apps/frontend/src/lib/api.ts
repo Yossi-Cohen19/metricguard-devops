@@ -79,11 +79,16 @@ export interface FindingSummary {
   message: string;
   repository: string;
   file_path: string;
+  start_line?: number;
+  end_line?: number;
+  code_snippet?: string;
   confidence: number;
   estimated_monthly_cost: number;
   status: string;
   owner: string;
   fingerprint: string;
+  label_name?: string;
+  metric_name?: string;
   category: string;
   created_at: string;
   // R904 enrichment fields
@@ -142,7 +147,9 @@ export interface FindingDetail {
   is_true_positive: boolean | null;
   engine_name: string;
   engine_version: string;
+  engine_commit?: string;
   dfa_trace: DFATrace | null;
+  code_snippet?: string;
   code_before: string[];
   code_after: string[];
   remediation_hint: string;

@@ -1,7 +1,7 @@
 export const dynamic = "force-dynamic";
 
 import Link from "next/link";
-import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield, AlertTriangle, ChevronDown, Layers, Clock, Hash } from "lucide-react";
+import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield, AlertTriangle, Layers, Clock, Hash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Audit batch rank=17 — was a direct import. The dynamic wrapper defers
@@ -13,6 +13,12 @@ import { CodeDiff } from "./code-diff-dynamic.client";
 import { ConfidenceGauge } from "@/components/dashboard/confidence-gauge";
 import { DFATerminal } from "@/components/dashboard/dfa-terminal";
 import { FindingTaintTrace } from "@/components/findings/finding-taint-trace.client";
+import {
+  FindingEconomicBreakdown,
+  FindingEvidencePanel,
+  FindingProvenancePanel,
+  FindingSourceSnippet,
+} from "@/components/findings/finding-detail-enrichment";
 import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
@@ -37,6 +43,7 @@ const DEMO_FINDING: FindingDetail = {
   is_true_positive: null,
   engine_name: "metricguard-dfa",
   engine_version: "1.0.0",
+  engine_commit: "demo",
   estimated_monthly_cost: 1420,
   metric_cardinality: 2_400_000,
   status: "open",
@@ -107,6 +114,7 @@ var httpRequestsByUserBucket = prometheus.NewHistogramVec(
     archetype_rationale: "Matches 'user_id_like' archetype: suffix _id + HTTP context source",
   },
   label_or_tag_name: "user_id",
+  code_snippet: 'httpRequestsTotal.WithLabelValues(method, status, path, userID).Inc()',
 };
 
 async function getLicenseKey(): Promise<string | null> {
@@ -210,6 +218,9 @@ async function renderFindingDetailPage({
   const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "info" | "default"> = {
     critical: "critical", high: "high", medium: "medium", low: "low", info: "info",
   };
+  const hasCodeBefore = Array.isArray(finding.code_before) && finding.code_before.length > 0;
+  const hasCodeAfter = Array.isArray(finding.code_after) && finding.code_after.length > 0;
+  const hasRemediation = Boolean(finding.remediation_hint || hasCodeBefore || hasCodeAfter);
 
   return (
     <div className="space-y-6">
@@ -249,6 +260,8 @@ async function renderFindingDetailPage({
           </CardContent>
         </Card>
       )}
+
+      <FindingSourceSnippet finding={finding} />
 
       {/* Metadata grid */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -298,6 +311,11 @@ async function renderFindingDetailPage({
             />
           </CardContent>
         </Card>
+      </div>
+
+      <div className="grid gap-4 lg:grid-cols-[1fr_1fr]">
+        <FindingProvenancePanel finding={finding} />
+        <FindingEconomicBreakdown finding={finding} />
       </div>
 
       {/* R904 metadata row */}
@@ -400,67 +418,10 @@ async function renderFindingDetailPage({
         </div>
       )}
 
-      {/* D2.4: inter-procedural taint path (compact ordered hops) */}
-      {finding.taint_path && finding.taint_path.length > 0 && (
-        <div className="rounded-lg border border-border bg-card/50 px-4 py-3">
-          <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">Taint Path</p>
-          <ol className="flex flex-wrap items-center gap-1 text-xs font-mono">
-            {finding.taint_path.map((hop, i) => (
-              <li key={i} className="flex items-center gap-1">
-                {i > 0 && <span className="text-muted-foreground">→</span>}
-                <span>{hop}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-
       {/* D4: animated source → 5-layer → sink taint trace (real reading). */}
       <FindingTaintTrace finding={finding} />
 
-      {/* Evidence accordion — SSA trace + DFA reasoning */}
-      {finding.evidence && (finding.evidence.ssa_trace?.length || finding.evidence.dfa_reasoning?.length || finding.evidence.archetype_rationale) && (
-        <details className="group rounded-lg border border-border overflow-hidden">
-          <summary className="flex items-center justify-between px-4 py-3 cursor-pointer select-none bg-card hover:bg-muted/50 transition-colors">
-            <span className="text-sm font-medium">Evidence &amp; Analysis Trace</span>
-            <ChevronDown aria-hidden="true" className="h-4 w-4 text-muted-foreground transition-transform group-open:rotate-180" />
-          </summary>
-          <div className="divide-y divide-border bg-card/50">
-            {finding.evidence.ssa_trace && finding.evidence.ssa_trace.length > 0 && (
-              <div className="px-4 py-3">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">SSA Taint Trace</p>
-                <ol className="space-y-1">
-                  {finding.evidence.ssa_trace.map((line, i) => (
-                    <li key={i} className="flex gap-2 text-xs font-mono">
-                      <span className="shrink-0 text-muted-foreground">{i + 1}.</span>
-                      <span>{line}</span>
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            )}
-            {finding.evidence.dfa_reasoning && finding.evidence.dfa_reasoning.length > 0 && (
-              <div className="px-4 py-3">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-2">DFA Reasoning</p>
-                <ul className="space-y-1">
-                  {finding.evidence.dfa_reasoning.map((line, i) => (
-                    <li key={i} className="text-xs font-mono flex gap-2">
-                      <span className="text-severity-critical shrink-0">✗</span>
-                      <span>{line}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {finding.evidence.archetype_rationale && (
-              <div className="px-4 py-3">
-                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-1">Archetype</p>
-                <p className="text-xs font-mono">{finding.evidence.archetype_rationale}</p>
-              </div>
-            )}
-          </div>
-        </details>
-      )}
+      <FindingEvidencePanel finding={finding} />
 
       {/* DFA Trace — Terminal View (only if trace data exists, no evidence accordion) */}
       {!finding.evidence && (() => {
@@ -478,20 +439,47 @@ async function renderFindingDetailPage({
       {/* Code Diff. rank=86: guard with Array.isArray so a Go null
           (or a parser regression returning a non-array) doesn't crash
           the page on `.length` of null. */}
-      {Array.isArray(finding.code_before) && finding.code_before.length > 0
-        && Array.isArray(finding.code_after) && finding.code_after.length > 0 && (
+      {hasRemediation && (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Remediation</CardTitle>
-            <p className="text-sm text-muted-foreground">{finding.remediation_hint}</p>
+            {finding.remediation_hint && (
+              <p className="text-sm text-muted-foreground">{finding.remediation_hint}</p>
+            )}
           </CardHeader>
           <CardContent>
-            <CodeDiff
-              codeBefore={finding.code_before.join("\n")}
-              codeAfter={finding.code_after.join("\n")}
-              filePath={finding.file_path}
-              startLine={finding.start_line}
-            />
+            {hasCodeBefore && hasCodeAfter ? (
+              <CodeDiff
+                codeBefore={finding.code_before.join("\n")}
+                codeAfter={finding.code_after.join("\n")}
+                filePath={finding.file_path}
+                startLine={finding.start_line}
+              />
+            ) : (
+              <div className="grid gap-3 md:grid-cols-2">
+                {hasCodeBefore && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Before</p>
+                    <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 text-xs leading-5">
+                      <code>{finding.code_before.join("\n")}</code>
+                    </pre>
+                  </div>
+                )}
+                {hasCodeAfter && (
+                  <div>
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">After</p>
+                    <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 text-xs leading-5">
+                      <code>{finding.code_after.join("\n")}</code>
+                    </pre>
+                  </div>
+                )}
+                {!hasCodeAfter && (
+                  <div className="rounded-md border bg-muted/35 p-3 text-sm text-muted-foreground">
+                    Machine-safe replacement code is unavailable for this finding.
+                  </div>
+                )}
+              </div>
+            )}
           </CardContent>
         </Card>
       )}

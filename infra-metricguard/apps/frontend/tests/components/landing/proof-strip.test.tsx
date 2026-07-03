@@ -58,7 +58,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
 
   it('row container has a top border + faint radial-gradient backdrop', () => {
     const { container } = render(<ProofStrip />);
-    const root = container.querySelector('[role="complementary"]');
+    const root = container.querySelector('section[aria-label="MetricGuard proof metrics"]');
     expect(root).not.toBeNull();
     expect(root!.className).toMatch(/border-t/);
     expect(root!.className).toMatch(/border-white\/5|border-white\/10|border-slate/);
@@ -70,7 +70,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
 
   it('items separated by vertical dividers on desktop (md:divide-x divide-white/10)', () => {
     const { container } = render(<ProofStrip />);
-    const grid = container.querySelector('[role="complementary"] > div');
+    const grid = container.querySelector('section[aria-label="MetricGuard proof metrics"] > div');
     expect(grid).not.toBeNull();
     expect(grid!.className).toMatch(/md:divide-x/);
     expect(grid!.className).toMatch(/divide-white\/10/);
