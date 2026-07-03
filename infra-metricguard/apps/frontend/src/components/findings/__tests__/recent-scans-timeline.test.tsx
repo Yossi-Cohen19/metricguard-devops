@@ -5,10 +5,12 @@ import { RecentScansTimeline } from '@/components/findings/recent-scans-timeline
 
 // Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity widget pin.
 describe('<RecentScansTimeline /> (Inc 13 Task 13.10)', () => {
-  it('renders 4 skeleton rows + a Run-your-first-scan CTA when empty', () => {
+  it('renders 4 skeleton rows + the current CI-scan CTA when empty', () => {
     render(<RecentScansTimeline scans={[]} />);
     expect(screen.getAllByTestId('scan-skeleton-row')).toHaveLength(4);
-    const cta = screen.getByRole('link', { name: /run your first scan/i });
+    // 2026-06-29 bcd1e1c16 changed the empty-state CTA copy to point admins
+    // at wiring CI instead of a generic "run your first scan" instruction.
+    const cta = screen.getByRole('link', { name: /wire the first ci scan/i });
     expect(cta).toBeInTheDocument();
     expect(cta.getAttribute('href')).toBe('/settings#license-key');
   });

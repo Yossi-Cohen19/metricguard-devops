@@ -32,9 +32,10 @@ describe('<DriftRibbonWrapper />', () => {
 
     await userEvent.click(screen.getByRole('button', { name: /view diff/i }));
 
-    // Drawer mounts with an aria-label scoped to the repository.
+    // 2026-06-01 abc04f2d3 moved this drawer to Radix Sheet. SheetTitle now
+    // supplies the accessible name; aria-label is present but lower priority.
     const dlg = await screen.findByRole('dialog', {
-      name: /policy drift on api-gateway/i,
+      name: /policy diff.*api-gateway/i,
     });
     expect(dlg).toBeInTheDocument();
   });

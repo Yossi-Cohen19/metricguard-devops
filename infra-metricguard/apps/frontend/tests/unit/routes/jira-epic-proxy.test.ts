@@ -3,8 +3,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 // The route reaches the Go API via `getOrgLicenseKey()` + fetch. Stub both so
 // the test exercises validation + forwarding in isolation, just like
 // tests/unit/canva/share.route.test.ts pins fetch.
+//
+// 2026-05-30 90ddaa49b split server-only helpers out of `@/lib/api` into
+// `@/lib/api-server`; this route imports the server helper dynamically.
 const getOrgLicenseKey = vi.fn(async (): Promise<string | null> => 'mg_test_key');
-vi.mock('@/lib/api', () => ({ getOrgLicenseKey }));
+vi.mock('@/lib/api-server', () => ({ getOrgLicenseKey }));
 
 const fetchMock = vi.fn();
 

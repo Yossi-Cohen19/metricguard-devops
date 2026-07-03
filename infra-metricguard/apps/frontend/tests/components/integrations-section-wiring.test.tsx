@@ -12,21 +12,28 @@ beforeEach(() => {
       ]), { status: 200 }));
     }
     if (url.includes('/last')) {
-      return Promise.resolve(new Response(JSON.stringify({ last_fired_at: '2026-05-31T10:00:00Z', last_reference: 'MG-1247' }), { status: 200 }));
+      // 2026-06-09 9de505f4b wired IntegrationLastFired to the frontend
+      // fetcher shape `{ at, ref }`; earlier placeholder names were API-side.
+      return Promise.resolve(new Response(JSON.stringify({ at: '2026-05-31T10:00:00Z', ref: 'MG-1247' }), { status: 200 }));
     }
     return Promise.resolve(new Response('{}', { status: 200 }));
   }));
 });
 
 describe('<IntegrationsSection /> Spec 2 §8.2(c) wiring', () => {
-  it('renders Send-test button on the enabled Slack row only', async () => {
+  it('renders Send-test buttons with only the configured Slack one enabled', async () => {
     render(
       <SWRConfig value={{ provider: () => new Map() }}>
         <IntegrationsSection isAdmin={true} />
       </SWRConfig>,
     );
-    await waitFor(() => expect(screen.getByText(/Slack/i)).toBeInTheDocument());
-    expect(await screen.findByRole('button', { name: /Send test/i })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getAllByText(/Slack/i).length).toBeGreaterThan(0));
+    // 2026-06-09 841db2044 made unconfigured integrations render disabled
+    // Send-test buttons for empty-state discoverability instead of null.
+    const buttons = await screen.findAllByRole('button', { name: /Send test/i });
+    expect(buttons).toHaveLength(2);
+    expect(buttons.filter((button) => !button.hasAttribute('disabled'))).toHaveLength(1);
+    expect(buttons.filter((button) => button.hasAttribute('disabled'))).toHaveLength(1);
   });
 
   it('renders Last alert heartbeat under the Slack row', async () => {

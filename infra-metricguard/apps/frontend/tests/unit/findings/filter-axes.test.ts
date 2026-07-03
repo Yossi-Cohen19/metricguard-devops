@@ -43,6 +43,9 @@ describe('findings filter axes', () => {
     const af: ActiveFilters = {
       severity: ['high', 'critical'], repository: ['cortex'], owner: [],
       fix_effort: [], status: ['open'], has_ssa: true, archetype: [],
+      // 2026-06-29 e2241b47f added the finding_ids axis for policy drilldown
+      // links; hand-built ActiveFilters fixtures must include it.
+      finding_ids: [],
     };
     const round = parseFilters(new URLSearchParams(serializeFilters(af)));
     expect(round.severity.sort()).toEqual(['critical', 'high']);
@@ -59,7 +62,7 @@ describe('findings filter axes', () => {
     ];
     const filtered = applyFilters(data, {
       severity: ['critical'], repository: [], owner: ['team-a'],
-      fix_effort: [], status: [], has_ssa: false, archetype: [],
+      fix_effort: [], status: [], has_ssa: false, archetype: [], finding_ids: [],
     });
     expect(filtered.map((x) => x.id)).toEqual(['a']);
   });
@@ -72,7 +75,17 @@ describe('findings filter axes', () => {
     ];
     const filtered = applyFilters(data, {
       severity: [], repository: [], owner: [], fix_effort: [], status: [], has_ssa: true, archetype: [],
+      finding_ids: [],
     });
     expect(filtered.map((x) => x.id)).toEqual(['a']);
+  });
+
+  it('finding_ids filters to the exact policy drilldown rows', () => {
+    const data = [f({ id: 'a' }), f({ id: 'b' }), f({ id: 'c' })];
+    const filtered = applyFilters(data, {
+      severity: [], repository: [], owner: [], fix_effort: [], status: [],
+      has_ssa: false, archetype: [], finding_ids: ['b', 'c'],
+    });
+    expect(filtered.map((x) => x.id)).toEqual(['b', 'c']);
   });
 });

@@ -7,14 +7,22 @@ beforeEach(() => {
 });
 
 describe('<IntegrationTestButton />', () => {
-  it('renders nothing when enabled=false', () => {
-    const { container } = render(<IntegrationTestButton provider="slack" enabled={false} hasCredentials={true} />);
-    expect(container.firstChild).toBeNull();
+  it('renders a disabled discoverability button when enabled=false', () => {
+    // 2026-06-09 841db2044 changed this from null output to a disabled
+    // empty-state button so admins can discover the Send-test affordance.
+    render(<IntegrationTestButton provider="slack" enabled={false} hasCredentials={true} />);
+    const button = screen.getByRole('button', { name: /Send test/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', expect.stringMatching(/turn slack on/i));
   });
 
-  it('renders nothing when hasCredentials=false', () => {
-    const { container } = render(<IntegrationTestButton provider="slack" enabled={true} hasCredentials={false} />);
-    expect(container.firstChild).toBeNull();
+  it('renders a disabled discoverability button when hasCredentials=false', () => {
+    // 2026-06-09 841db2044 keeps the disabled button visible before
+    // credentials are configured, with a tooltip explaining the unlock step.
+    render(<IntegrationTestButton provider="slack" enabled={true} hasCredentials={false} />);
+    const button = screen.getByRole('button', { name: /Send test/i });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('title', expect.stringMatching(/configure slack/i));
   });
 
   it('renders a Send test button when enabled + credentials present', () => {

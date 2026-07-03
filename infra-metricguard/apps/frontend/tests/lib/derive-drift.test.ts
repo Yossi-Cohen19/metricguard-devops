@@ -11,6 +11,11 @@ import { describe, expect, it } from 'vitest';
 import { deriveDrift } from '@/lib/policies/derive-drift';
 import type { PolicyResult } from '@/lib/policies/types';
 
+// deriveDrift intentionally defaults `now` to the real clock. These fixtures
+// are from the 2026-06-01 policy-drift work (543c6318a/a01b87121), so pin the
+// clock near the fixture dates instead of letting the 30-day lookback age out.
+const DRIFT_TEST_NOW = new Date('2026-05-31T00:00:00Z');
+
 function makeResult(overrides: Partial<PolicyResult>): PolicyResult {
   return {
     id: 'pr_1',
@@ -40,7 +45,7 @@ describe('deriveDrift', () => {
       makeResult({ id: 'b', repository: 'acme/web', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z', policy_body: 'k: 2' }),
       makeResult({ id: 'c', repository: 'acme/api', policy_hash: 'k1', evaluated_at: '2026-05-31T00:00:00Z', policy_body: 'k: 3' }),
     ];
-    const drift = deriveDrift(results);
+    const drift = deriveDrift(results, { now: DRIFT_TEST_NOW });
     expect(drift).toHaveLength(1);
     expect(drift[0].repository).toBe('acme/web');
     expect(drift[0].previous_hash).toBe('h1');
@@ -53,7 +58,7 @@ describe('deriveDrift', () => {
       makeResult({ id: 'a', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z' }),
       makeResult({ id: 'b', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z', policy_body: 'k: 1' }),
     ];
-    const drift = deriveDrift(results);
+    const drift = deriveDrift(results, { now: DRIFT_TEST_NOW });
     expect(drift).toHaveLength(1);
     expect(drift[0].degraded).toBe(true);
     expect(drift[0].previous_body).toBeUndefined();
@@ -67,7 +72,7 @@ describe('deriveDrift', () => {
       makeResult({ id: 'a', policy_hash: 'h1', evaluated_at: '2026-05-29T00:00:00Z' }),
       makeResult({ id: 'b', policy_hash: 'h2', evaluated_at: '2026-05-30T00:00:00Z' }),
     ];
-    const drift = deriveDrift(results);
+    const drift = deriveDrift(results, { now: DRIFT_TEST_NOW });
     expect(drift).toHaveLength(1);
     expect(drift[0].degraded).toBe(true);
     expect(drift[0].previous_body).toBeUndefined();

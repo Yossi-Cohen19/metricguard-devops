@@ -34,7 +34,9 @@ describe('<PolicyEmptyState />', () => {
     const yaml = screen.getByTestId('policy-starter-yaml').textContent ?? '';
     expect(yaml).toMatch(/fail_on:/);
     expect(yaml).toMatch(/max_cost_per_pr_usd:/);
-    expect(yaml).toMatch(/scope:/);
+    // 2026-06-29 bcd1e1c16 aligned the starter policy with the plural
+    // `scopes:` schema used by the policy examples.
+    expect(yaml).toMatch(/scopes:/);
     expect(yaml.split('\n').length).toBeGreaterThanOrEqual(12);
   });
 

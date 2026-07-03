@@ -18,12 +18,14 @@ vi.mock('next/navigation', () => ({ usePathname: () => '/teams' }));
 import { Sidebar } from '@/components/dashboard/sidebar';
 
 describe('<Sidebar /> section eyebrow polish (GAP 11)', () => {
-  it('first eyebrow uses font-mono + uppercase + tracking-[0.16em] + muted/80', () => {
+  it('first eyebrow uses font-mono + uppercase + tracking-[0.16em] + muted foreground', () => {
     render(<Sidebar collapsed={false} onToggle={() => {}} />);
     const finOps = screen.getByText(/finops/i);
     expect(finOps.className).toMatch(/font-mono/);
     expect(finOps.className).toMatch(/uppercase/);
     expect(finOps.className).toMatch(/tracking-\[0\.16em\]/);
-    expect(finOps.className).toMatch(/text-muted-foreground\/80/);
+    // 2026-07-01 a85f17cf8 normalized this to the design-token class instead
+    // of the earlier opacity suffix.
+    expect(finOps.className).toMatch(/text-muted-foreground/);
   });
 });
