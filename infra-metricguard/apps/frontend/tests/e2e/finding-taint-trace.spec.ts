@@ -1,5 +1,5 @@
 // tests/e2e/finding-taint-trace.spec.ts
-// D4 — the real source→5-layer→sink taint trace on /findings/[id], exercised
+// D4 — the real source→sink taint trace on /findings/[id], exercised
 // against the no-auth /preview/findings/[id] fixture (TRUE_DANGER, $8,400/mo).
 import { expect, test } from "@playwright/test";
 
@@ -12,18 +12,22 @@ test.describe("Finding taint trace (D4)", () => {
     // (hardens vs the cold-run flake from #2).
     await page.getByTestId("finding-taint-trace").scrollIntoViewIfNeeded();
 
-    // 5 layer labels render in order.
+    // Real finding stages render in order; the preview fixture has no LCFL
+    // observation, so the fifth stage is the metric sink rather than a fake
+    // live-cardinality stage.
     await expect(page.getByTestId("ftt-label-1")).toHaveText("Semgrep");
     await expect(page.getByTestId("ftt-label-2")).toHaveText("DFA");
     await expect(page.getByTestId("ftt-label-3")).toHaveText("SSA");
     await expect(page.getByTestId("ftt-label-4")).toHaveText("Signal classifier");
-    await expect(page.getByTestId("ftt-label-5")).toHaveText("LCFL");
+    await expect(page.getByTestId("ftt-label-5")).toHaveText("Metric sink");
 
     // Resolves to the REAL finding verdict (classification + real cost) — not
     // an illustrative figure. Generous timeout for the stepped sequence.
     await expect(page.getByTestId("ftt-verdict-level")).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("ftt-verdict-level")).toContainText("TRUE_DANGER");
     await expect(page.getByTestId("ftt-verdict-level")).toContainText("$8,400");
+    await expect(page.getByTestId("ftt-verdict")).toContainText("reaches the metric sink");
+    await expect(page.getByText(/never reaches the metric sink/i)).toHaveCount(0);
   });
 
   test("the metric sink is drawn but never explodes", async ({ page }) => {

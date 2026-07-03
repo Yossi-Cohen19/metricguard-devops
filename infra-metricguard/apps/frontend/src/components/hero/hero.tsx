@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
-import { HeroMoneyTicker } from "./hero-money-ticker.client";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
 import { HeroBeam } from "./hero-beam.client";
@@ -30,7 +29,6 @@ export type HeroProps =
       finding: HeroFinding;
       totalFindings: number;
       demoMode: boolean;
-      initialAtRiskDollars?: number;
       /**
        * Plan 4 Phase 3 Inc 13 Task 13.1 — when true, overlay a "DEMO DATA"
        * ribbon on the happy-variant X-Ray. Used by `_hero-data.tsx` when
@@ -86,30 +84,16 @@ export function Hero(props: HeroProps) {
           Renders only when the happy variant is showing the synthetic
           SYNTHETIC_HERO_FINDING (i.e. there were zero real findings and
           `_hero-data.tsx` routed the empty branch here instead of to the
-          all-clean variant). Positioned just under the money-ticker chip
-          so the chip stays the primary affordance for real findings. */}
+          all-clean variant). */}
       {showDemoRibbon && (
         <span
           data-testid="hero-demo-data-ribbon"
           aria-label="Demo data — no real findings to display"
-          className="absolute top-12 right-3 z-10 inline-flex items-center rounded-full border border-[hsl(var(--mg-info)/0.4)] bg-[hsl(var(--mg-info)/0.15)] px-2 py-0.5 font-mono text-[11px] uppercase tracking-widest text-[hsl(var(--mg-info))] backdrop-blur"
+          className="absolute top-3 right-3 z-10 inline-flex items-center rounded-full border border-[hsl(var(--mg-info)/0.4)] bg-[hsl(var(--mg-info)/0.15)] px-2 py-0.5 font-mono text-[11px] uppercase tracking-widest text-[hsl(var(--mg-info))] backdrop-blur"
         >
           DEMO DATA
         </span>
       )}
-      {/* Floating money ticker chip — Spec §5.1 + Plan 4 Phase 1 Task 6.11.
-          Click-through to /findings?at_risk=true so the chip is a real CTA,
-          not just decoration. */}
-      <Link
-        href="/findings?at_risk=true"
-        data-testid="hero-money-ticker-chip"
-        className="absolute top-3 right-3 z-10 inline-flex items-center gap-2 rounded-full border border-neutral-800 bg-neutral-900/80 px-3 py-1.5 font-mono text-sm tabular-nums backdrop-blur hover:border-neutral-600"
-      >
-        <span className="text-[10px] uppercase tracking-widest text-white/60">
-          At risk right now
-        </span>
-        <HeroMoneyTicker initialAtRiskDollars={props.initialAtRiskDollars ?? 12500} />
-      </Link>
       <div
         data-hero-grid
         className="relative grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.28fr)_minmax(310px,0.72fr)]"

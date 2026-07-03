@@ -215,7 +215,6 @@ export async function HeroData({ now }: HeroDataProps = {}) {
             finding={f}
             totalFindings={findings.length}
             demoMode={demoMode}
-            initialAtRiskDollars={overview.total_estimated_cost}
           />
         ))}
       </HeroRotate>

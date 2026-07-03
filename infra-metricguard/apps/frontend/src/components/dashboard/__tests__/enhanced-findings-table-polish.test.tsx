@@ -61,6 +61,20 @@ const finding: FindingSummary = {
   cardinality_archetype: 'unbounded user label',
   classification: 'TRUE_DANGER',
   ssa_sink: 'prometheus.CounterVec.WithLabelValues',
+  matched_gate: 'ssa_validated',
+  cardinality_class: 'HIGH_CARDINALITY',
+  engine_confidence: 'high',
+  engine_name: 'metricguard-ssa',
+  engine_version: '1.5.3',
+  label_name: 'user_id',
+  metric_name: 'checkout_requests_total',
+  metric_cardinality: 1_400_000,
+  code_snippet: 'checkoutRequests.WithLabelValues(userID).Inc()',
+  taint_path: ['gin.Context.Query("user_id")', 'userID', 'WithLabelValues(userID)'],
+  evidence: {
+    ssa_trace: ['gin.Context.Query("user_id") reaches prometheus.CounterVec.WithLabelValues'],
+    dfa_reasoning: ['No boundedness proof found for user_id'],
+  },
 };
 
 describe('<EnhancedFindingsTable /> inspector polish', () => {
@@ -88,5 +102,22 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
     expect(screen.getAllByLabelText('Copy rule id').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy file path').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy owner').length).toBeGreaterThan(0);
+  });
+
+  it('brings enrichment into the selected-row inspector rail', () => {
+    render(<EnhancedFindingsTable data={[finding]} licenseKey="mg_test_key" />);
+
+    expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('Label');
+    expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('user_id');
+    expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('checkout_requests_total');
+
+    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('metricguard-ssa 1.5.3');
+    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('ssa_validated');
+    expect(screen.getByTestId('finding-inspector-snippet')).toHaveTextContent('checkoutRequests.WithLabelValues(userID).Inc()');
+    expect(screen.getByTestId('finding-inspector-evidence')).toHaveTextContent('gin.Context.Query("user_id")');
+
+    expect(screen.getByText('1,400,000')).toBeInTheDocument();
+    expect(screen.getByText('$3')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /open finding/i })).toHaveAttribute('href', '/findings/finding-1');
   });
 });

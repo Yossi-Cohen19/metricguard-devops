@@ -1,6 +1,6 @@
 // Public preview of a single Finding detail — no auth, fixture-backed.
 //
-// D4: mounts the animated source → 5-layer → sink taint trace
+// D4: mounts the animated source → sink taint trace
 // (<FindingTaintTrace />) against a sample FindingDetail so the real-reading
 // trace can be demoed without a SaaS row. Mirrors the wrapper chrome of
 // /preview/findings (preview banner + sign-up CTA). Same FindingDetail shape
@@ -18,9 +18,9 @@ export const metadata = {
 };
 
 // Sample finding — same shape the SaaS API returns for /findings/[id]. The
-// taint_path drives the source/token of the trace; evidence.ssa_trace feeds
-// the SSA gate annotation; classification + estimated_monthly_cost feed the
-// verdict.
+// taint_path drives the source/token of the trace; evidence.ssa_trace and
+// dfa_reasoning feed the real stage annotations; classification +
+// estimated_monthly_cost feed the verdict.
 const FIXTURE: FindingDetail = {
   id: "f-preview-001",
   report_id: "r-preview",
@@ -120,7 +120,7 @@ export default function PreviewFindingDetailPage() {
           </p>
         </div>
 
-        {/* D4 — animated source → 5-layer → sink taint trace. */}
+        {/* D4 — animated source → sink taint trace. */}
         <FindingTaintTrace finding={FIXTURE} />
 
         {/* Taint path + evidence accordion for parity with the dashboard. */}

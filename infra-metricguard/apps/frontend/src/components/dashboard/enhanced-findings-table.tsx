@@ -30,11 +30,15 @@ import {
   ArrowUpDown,
   Calculator,
   Check,
+  Code2,
   Copy,
+  Cpu,
   DollarSign,
   Eye,
   EyeOff,
+  Gauge,
   Route,
+  Tag,
   Target,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -98,6 +102,48 @@ function formatLocation(finding: Pick<FindingSummary, "file_path" | "start_line"
   return finding.start_line && finding.start_line > 0
     ? `${finding.file_path}:${finding.start_line}`
     : finding.file_path;
+}
+
+function formatSeries(value: number | null | undefined): string {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value.toLocaleString()
+    : "—";
+}
+
+function seriesForFinding(finding: FindingSummary): number | null {
+  if (typeof finding.metric_cardinality === "number" && finding.metric_cardinality > 0) {
+    return finding.metric_cardinality;
+  }
+  if (typeof finding.observed_cardinality === "number" && finding.observed_cardinality > 0) {
+    return finding.observed_cardinality;
+  }
+  return null;
+}
+
+function costPerThousand(finding: FindingSummary): string {
+  const series = seriesForFinding(finding);
+  if (!series) return "—";
+  const value = finding.estimated_monthly_cost / (series / 1000);
+  if (!Number.isFinite(value)) return "—";
+  return formatUsd(value);
+}
+
+function evidenceSummary(finding: FindingSummary): string {
+  const taint = Array.isArray(finding.taint_path)
+    ? finding.taint_path.filter((hop) => hop.trim().length > 0)
+    : [];
+  if (taint.length > 0) return taint.slice(0, 3).join(" → ");
+
+  const ssaTrace = finding.evidence?.ssa_trace?.find((entry) => entry.trim().length > 0);
+  if (ssaTrace) return ssaTrace;
+
+  const dfaReason = finding.evidence?.dfa_reasoning?.find((entry) => entry.trim().length > 0);
+  if (dfaReason) return dfaReason;
+
+  if (finding.why_risky?.trim()) return finding.why_risky.trim();
+  if (finding.ssa_sink?.trim()) return `Sink: ${finding.ssa_sink.trim()}`;
+  if (finding.classification?.trim()) return `Classifier verdict: ${finding.classification.trim()}`;
+  return finding.message;
 }
 
 function lcflStatusMeta(status: string | null | undefined) {
@@ -237,6 +283,86 @@ function FindingSignalTrace({ finding }: { finding: FindingSummary }) {
   );
 }
 
+function FindingSignalChips({ finding }: { finding: FindingSummary }) {
+  const chips = [
+    finding.label_name ? { label: "Label", value: finding.label_name, icon: Tag } : null,
+    finding.metric_name ? { label: "Metric", value: finding.metric_name, icon: Gauge } : null,
+    finding.category ? { label: "Category", value: finding.category, icon: Target } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string; icon: typeof Tag }>;
+
+  if (chips.length === 0) return null;
+
+  return (
+    <div data-testid="finding-inspector-signal-chips" className="flex flex-wrap gap-1.5">
+      {chips.map(({ label, value, icon: Icon }) => (
+        <span
+          key={`${label}:${value}`}
+          className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-background/60 px-2 py-1 text-xs"
+        >
+          <Icon aria-hidden="true" className="h-3 w-3 text-primary" />
+          <span className="text-muted-foreground">{label}</span>
+          <code className="max-w-[12rem] truncate font-mono text-foreground">{value}</code>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function FindingInspectorProvenance({ finding }: { finding: FindingSummary }) {
+  const engine = [finding.engine_name, finding.engine_version].filter(Boolean).join(" ");
+  const rows = [
+    { label: "Rule", value: finding.rule_id },
+    engine ? { label: "Engine", value: engine } : null,
+    finding.classification ? { label: "Verdict", value: finding.classification } : null,
+    finding.matched_gate ? { label: "Gate", value: finding.matched_gate } : null,
+    finding.cardinality_class ? { label: "Class", value: finding.cardinality_class } : null,
+    finding.engine_confidence ? { label: "Confidence", value: finding.engine_confidence } : null,
+    finding.ssa_sink ? { label: "Sink", value: finding.ssa_sink } : null,
+  ].filter(Boolean) as Array<{ label: string; value: string }>;
+
+  return (
+    <div data-testid="finding-inspector-provenance" className="rounded-lg border border-border/80 bg-background/50 p-3">
+      <div className="mb-2 flex items-center gap-2">
+        <Cpu aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
+        <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          Engine provenance
+        </p>
+      </div>
+      <dl className="grid gap-1.5 text-xs">
+        {rows.map((row) => (
+          <div key={`${row.label}:${row.value}`} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2">
+            <dt className="text-muted-foreground">{row.label}</dt>
+            <dd className="truncate font-mono">{row.value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
+function FindingInspectorSnippet({ finding }: { finding: FindingSummary }) {
+  const snippet = finding.code_snippet?.trim();
+  if (!snippet) return null;
+  return (
+    <div data-testid="finding-inspector-snippet" className="rounded-lg border border-border/80 bg-background/50 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Code2 aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
+          <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+            Source snippet
+          </p>
+        </div>
+        <span className="truncate font-mono text-[10px] text-muted-foreground">
+          {formatLocation(finding)}
+        </span>
+      </div>
+      <pre className="max-h-28 overflow-hidden whitespace-pre-wrap rounded-md bg-muted/35 p-2 text-xs leading-5">
+        <code>{snippet}</code>
+      </pre>
+    </div>
+  );
+}
+
 function FindingInspector({
   finding,
   index,
@@ -261,6 +387,7 @@ function FindingInspector({
     ? `${finding.fix_effort}${finding.estimated_fix_minutes ? ` · ${finding.estimated_fix_minutes}m` : ""}`
     : "Unscored";
   const lcflMeta = lcflStatusMeta(finding.lcfl_status);
+  const series = seriesForFinding(finding);
 
   return (
     <Card className="sticky top-20 h-fit overflow-hidden border-primary/20 bg-card/85 shadow-[0_18px_80px_rgba(15,23,42,0.22)] backdrop-blur">
@@ -313,6 +440,8 @@ function FindingInspector({
         </div>
 
         <div className="space-y-5 p-5">
+          <FindingSignalChips finding={finding} />
+
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Owner</p>
@@ -330,9 +459,34 @@ function FindingInspector({
                 <p className="truncate font-mono text-xs text-muted-foreground">{finding.file_path}</p>
               </InlineCopyValue>
             </div>
+            <div className="rounded-lg border border-border/80 bg-background/50 p-3">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Series</p>
+              <p className="mt-1 truncate font-mono text-xs tabular-nums">
+                {formatSeries(series)}
+              </p>
+            </div>
+            <div className="rounded-lg border border-border/80 bg-background/50 p-3">
+              <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Cost/1k</p>
+              <p className="mt-1 truncate font-mono text-xs tabular-nums text-severity-critical">
+                {costPerThousand(finding)}
+              </p>
+            </div>
           </div>
 
+          <FindingInspectorProvenance finding={finding} />
+
+          <FindingInspectorSnippet finding={finding} />
+
           <FindingSignalTrace finding={finding} />
+
+          <div data-testid="finding-inspector-evidence" className="rounded-lg border border-border/80 bg-background/50 p-3 text-sm">
+            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+              Evidence summary
+            </p>
+            <p className="mt-2 line-clamp-4 text-xs leading-5 text-muted-foreground">
+              {evidenceSummary(finding)}
+            </p>
+          </div>
 
           {lcflMeta && (
             <div

@@ -89,6 +89,7 @@ export interface FindingSummary {
   fingerprint: string;
   label_name?: string;
   metric_name?: string;
+  metric_cardinality?: number;
   category: string;
   created_at: string;
   // R904 enrichment fields
@@ -105,6 +106,19 @@ export interface FindingSummary {
   // a per-row /findings/[id] fetch. See spec 2026-05-31 §4.2(b).
   classification?: string;
   ssa_sink?: string;
+  matched_gate?: string;
+  cardinality_class?: string;
+  engine_confidence?: string;
+  engine_name?: string;
+  engine_version?: string;
+  why_risky?: string;
+  taint_path?: string[];
+  evidence?: {
+    ssa_trace?: string[];
+    dfa_reasoning?: string[];
+    archetype_rationale?: string;
+    [key: string]: unknown;
+  };
   // Wave-2 LCFL sidecar fields (Sprint 2.1) — mirror the Go Finding
   // struct + the CHECK constraint in 023_lcfl_finding_fields.sql.
   // Absent on pre-Wave-2 uploads (NULL in DB → omitted from JSON).
