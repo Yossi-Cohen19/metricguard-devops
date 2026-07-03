@@ -26,6 +26,9 @@ export const ENGINE_LAYERS: EngineLayer[] = [
   ] },
   { name: 'Layer 3 · Deep Analysis', engines: [{ name: 'SSA Taint (2)', desc: 'Go, TS/JS' }] },
   { name: 'Layer 4 · Precision', engines: [{ name: 'DFA Engines (22)', desc: 'Tree-sitter bounded proof' }] },
+  { name: 'Layer 5 · Live Cardinality', engines: [
+    { name: 'LCFL (8 providers)', desc: 'Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir/Tempo, SigNoz' },
+  ] },
 ];
 
 export const FILE_DISCOVERY: LangRow[] = [
