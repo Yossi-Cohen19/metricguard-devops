@@ -18,10 +18,12 @@ describe('Pricing hero — editorial whitespace + eyebrow (Spec §5.1 row 1 + §
     expect(eyebrow.className).toMatch(/tracking-/);
   });
 
-  it('main wrapper carries the editorial top padding class (pt-16 / md:pt-24)', () => {
+  it('page wrapper carries the editorial top padding class (pt-16 / md:pt-24)', () => {
     const { container } = render(<PricingPage />);
-    const main = container.querySelector('main');
-    expect(main?.className ?? '').toMatch(/pt-16|pt-24/);
+    // 2026-06-29 b9d127a99 changed page.tsx from <main> to <div> because
+    // the public route layout owns the semantic <main> wrapper.
+    const pageWrapper = container.firstElementChild;
+    expect(pageWrapper?.className ?? '').toMatch(/pt-16|pt-24/);
   });
 
   it('header carries the generous bottom margin (mb-20 / md:mb-32)', () => {

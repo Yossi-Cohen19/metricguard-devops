@@ -21,7 +21,9 @@ describe('Increment 1 dependency manifest (Spec 1 §9.1)', () => {
     ['@size-limit/preset-app', /^\^?11\./],
     ['@axe-core/playwright', /^\^?4\./],
     ['@playwright/test', /^\^?1\./],
-    ['vitest', /^\^?2\./],
+    // 2026-06-29 ac454c9e5 upgraded the test stack to Vitest 4 + Vite 8
+    // while closing Phase 6/8 blockers.
+    ['vitest', /^\^?4\./],
     ['@testing-library/react', /^\^?16\./],
   ];
 

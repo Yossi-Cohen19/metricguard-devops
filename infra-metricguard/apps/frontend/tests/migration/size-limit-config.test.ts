@@ -28,9 +28,11 @@ describe('size-limit CI gate config — Spec §9.2', () => {
     expect(hotspot!.limit).toBe('130 KB');
     expect(hotspot!.gzip).toBe(true);
 
-    const framework = cfg.find((e) => e.name === 'Shared framework chunks');
+    // 2026-06-29 b9d127a99 rebased the shared chunk budget for the
+    // Next 15.5 / React 19 baseline and annotated the entry name.
+    const framework = cfg.find((e) => e.name.startsWith('Shared framework chunks'));
     expect(framework, 'must define Shared framework chunks entry').toBeDefined();
-    expect(framework!.limit).toBe('45 KB');
+    expect(framework!.limit).toBe('65 KB');
     expect(framework!.gzip).toBe(true);
   });
 

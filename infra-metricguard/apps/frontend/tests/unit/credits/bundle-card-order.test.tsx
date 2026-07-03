@@ -25,8 +25,10 @@ describe('BundleCard render order (Plan 4 Inc 10 Task 1)', () => {
     );
     expect(savingsLike).toHaveLength(1);
   });
-  it('single-credit card omits the savings ghost-line entirely', () => {
+  it('single-credit card renders the baseline-pricing ghost-line', () => {
     render(<BundleLadder />);
-    expect(screen.queryByTestId('bundle-card-1-savings')).toBeNull();
+    // 2026-06-29 caf378417 gave the demoted single-credit card a baseline
+    // ghost-line so every card keeps the same vertical rhythm.
+    expect(screen.getByTestId('bundle-card-1-savings').textContent).toMatch(/baseline single-credit pricing/i);
   });
 });

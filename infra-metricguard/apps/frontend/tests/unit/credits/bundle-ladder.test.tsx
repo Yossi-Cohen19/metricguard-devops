@@ -23,11 +23,12 @@ describe('BundleLadder', () => {
     expect(leadPrice.textContent).toBe('$32/credit');
   });
 
-  it('shows the savings ghost line on every non-single-credit card', () => {
+  it('shows a savings/baseline ghost line on every bundle card', () => {
     render(<BundleLadder />);
     expect(screen.getByTestId('bundle-card-25-savings').textContent).toMatch(/Save \$/);
-    // Single-credit card has NO savings line
-    expect(screen.queryByTestId('bundle-card-1-savings')).toBeNull();
+    // 2026-06-29 caf378417 added a baseline ghost-line to the single-credit
+    // card so the ladder preserves equal card geometry.
+    expect(screen.getByTestId('bundle-card-1-savings').textContent).toMatch(/baseline single-credit pricing/i);
   });
 
   it('single-credit card is visually demoted without dimming the primary CTA', () => {

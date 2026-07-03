@@ -9,9 +9,11 @@ describe('/docs route budget config', () => {
     expect(cfg).toMatch(/"130 KB"/);
   });
 
-  it('size-limit declares a DocsSearch island sub-budget at 12 KB gz', () => {
+  it('size-limit declares the inclusive docs search/index route budget at 130 KB gz', () => {
     const cfg = readFileSync(resolve(__dirname, '../../.size-limit.json'), 'utf8');
-    expect(cfg).toMatch(/docs: search island/);
-    expect(cfg).toMatch(/"12 KB"/);
+    // 2026-06-29 b9d127a99 replaced the separate DocsSearch island budget
+    // with an inclusive route-JS budget after the Next 15 chunk-path rebasing.
+    expect(cfg).toMatch(/docs: search\/index inclusive route JS/);
+    expect(cfg).toMatch(/"130 KB"/);
   });
 });
