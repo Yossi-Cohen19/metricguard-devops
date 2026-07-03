@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -75,6 +76,18 @@ func reservationStatus(t *testing.T, h *CreditsHandler, id string) string {
 	return s
 }
 
+func uploadReceiptForReservation(t *testing.T, h *CreditsHandler, reservationID string) (string, string) {
+	t.Helper()
+	var id, status string
+	if err := h.db.QueryRow(context.Background(),
+		`SELECT id, status FROM upload_receipts WHERE reservation_id = $1`,
+		reservationID,
+	).Scan(&id, &status); err != nil {
+		t.Fatalf("read upload receipt: %v", err)
+	}
+	return id, status
+}
+
 // TestCredits_Release_ReturnsHold proves /credits/release frees a pending
 // reservation's hold (reserved_credits decremented, status flipped to expired).
 func TestCredits_Release_ReturnsHold(t *testing.T) {
@@ -137,6 +150,50 @@ func TestCredits_Complete_AlreadyCompleted_Idempotent200(t *testing.T) {
 	rec := callCredits(h.Complete, org, `{"reservation_id":"`+resID+`"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Complete on already-completed: got %d want 200 idempotent (%s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		OK            bool   `json:"ok"`
+		UploadReceipt string `json:"upload_receipt"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode Complete response: %v", err)
+	}
+	if !body.OK || !strings.HasPrefix(body.UploadReceipt, "mgr_") {
+		t.Fatalf("Complete response missing receipt: %+v", body)
+	}
+	if got, status := uploadReceiptForReservation(t, h, resID); got != body.UploadReceipt || status != "pending" {
+		t.Fatalf("receipt row got (%q,%q), want (%q,pending)", got, status, body.UploadReceipt)
+	}
+}
+
+func TestCredits_Complete_MintsSingleUseUploadReceipt(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := NewCreditsHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	const org = "org_creditreceipt"
+	seedCreditsOrg(t, h, org, 5, 1)
+	resID := newReservation(t, h, org, "pending")
+
+	rec := callCredits(h.Complete, org, `{"reservation_id":"`+resID+`"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Complete: got %d want 200 (%s)", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		OK            bool   `json:"ok"`
+		UploadReceipt string `json:"upload_receipt"`
+	}
+	if err := json.NewDecoder(rec.Body).Decode(&body); err != nil {
+		t.Fatalf("decode Complete response: %v", err)
+	}
+	if !body.OK {
+		t.Fatalf("Complete ok=false: %+v", body)
+	}
+	if !strings.HasPrefix(body.UploadReceipt, "mgr_") || len(body.UploadReceipt) < 36 {
+		t.Fatalf("upload_receipt = %q, want mgr_ opaque token", body.UploadReceipt)
+	}
+	if got, status := uploadReceiptForReservation(t, h, resID); got != body.UploadReceipt || status != "pending" {
+		t.Fatalf("receipt row got (%q,%q), want (%q,pending)", got, status, body.UploadReceipt)
 	}
 }
 

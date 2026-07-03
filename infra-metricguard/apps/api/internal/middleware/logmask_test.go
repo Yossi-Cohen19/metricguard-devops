@@ -208,6 +208,21 @@ func TestMaskingHandler_MasksAdminAPISecret(t *testing.T) {
 	}
 }
 
+func TestMaskingHandler_MasksUploadReceipt(t *testing.T) {
+	receipt := "mgr_" + strings.Repeat("a", 64)
+	var buf bytes.Buffer
+	inner := slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	logger := slog.New(NewMaskingHandler(inner))
+	logger.Info("receipt retry", "receipt", receipt, "header", "X-MG-Scan-Receipt: "+receipt)
+	out := buf.String()
+	if strings.Contains(out, receipt) {
+		t.Errorf("upload receipt leaked in masked output: %s", out)
+	}
+	if !strings.Contains(out, "***") {
+		t.Errorf("expected masking sentinel \"***\" in output, got: %s", out)
+	}
+}
+
 // TestMaskingHandler_PreservesAdminUserIDHeader pins that the non-secret
 // X-Admin-User-ID header is NOT masked — the audit trail intentionally
 // records its SafePrefix, and over-masking it would blind incident triage.

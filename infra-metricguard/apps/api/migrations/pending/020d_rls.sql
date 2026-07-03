@@ -50,7 +50,7 @@ DECLARE
         'licenses','sarif_reports','findings','integration_configs','teams',
         'baselines','policy_results','credit_purchases','scan_reservations',
         'coupon_redemptions','scan_errors','revoked_jwts','policy_bodies',
-        'admin_audit_log'
+        'admin_audit_log','upload_receipts'
     ];
 BEGIN
     FOREACH t IN ARRAY tables LOOP

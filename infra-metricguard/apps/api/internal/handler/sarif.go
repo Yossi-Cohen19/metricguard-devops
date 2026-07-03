@@ -65,6 +65,8 @@ var scanErrorMaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)(?:MG_DD_API_KEY|MG_DD_APP_KEY|MG_PROM_TOKEN|MG_PROM_BASIC_AUTH)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
 	regexp.MustCompile(`(?i)MG_GCP_SA_JSON['"]?\s*[:=]\s*['"]?.{8,}`),
 	regexp.MustCompile(`(?i)(?:AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AZURE_CLIENT_SECRET)['"]?\s*[:=]\s*['"]?[^\s'"]{8,}`),
+	regexp.MustCompile(`(?i)(?:MG_SCAN_RECEIPT|X-MG-Scan-Receipt)['"]?\s*[:=]\s*['"]?mgr_[a-f0-9]{32,}`),
+	regexp.MustCompile(`(?i)mgr_[a-f0-9]{32,}`),
 }
 
 func maskScanErrorMessage(s string) string {

@@ -129,11 +129,11 @@ func RequirePro(next http.Handler) http.Handler {
 // model:
 //
 //   - pro / enterprise — pass through, no per-scan deduction.
-//   - credits          — atomically reserve 1 credit; reservation_id is put
-//     into the request context so the handler can complete
-//     it on success or release it on failure.
-//     If the CLI already reserved (X-MG-Reservation-Id
-//     header), the existing reservation is reused.
+//   - credits          — a valid X-MG-Scan-Receipt skips metering once.
+//     Otherwise, atomically reserve 1 credit; reservation_id is put into the
+//     request context so the handler can complete it on success or release it
+//     on failure. If the CLI already reserved (X-MG-Reservation-Id header),
+//     the existing reservation is reused.
 //   - free / unknown   — 402 with `{error:"no_credits", upgrade_url}`.
 //
 // On insufficient credits the response body is `{error:"no_credits", ...}` so
@@ -157,6 +157,15 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"org context required"}`))
 				return
+			}
+
+			if receipt := r.Header.Get("X-MG-Scan-Receipt"); receipt != "" {
+				if redeemUploadReceiptAtGate(r.Context(), db, log, receipt, orgID) {
+					next.ServeHTTP(w, r)
+					return
+				}
+				log.Warn("RequireCreditOrPro: scan receipt not redeemable; falling back to metered path",
+					"org_id", orgID, "receipt", safeReceiptSuffix(receipt))
 			}
 
 			// Re-use a CLI-driven reservation if one was passed in — but ONLY
@@ -320,4 +329,32 @@ func claimReservationAtGate(parent context.Context, db *pgxpool.Pool, log *slog.
 		return false
 	}
 	return true
+}
+
+func redeemUploadReceiptAtGate(parent context.Context, db *pgxpool.Pool, log *slog.Logger, receiptID, orgID string) bool {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+
+	var redeemed string
+	if err := db.QueryRow(ctx,
+		`UPDATE upload_receipts
+		 SET status = 'redeemed', redeemed_at = NOW()
+		 WHERE id = $1 AND org_id = $2 AND status = 'pending'
+		 RETURNING id`,
+		receiptID, orgID,
+	).Scan(&redeemed); err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			log.Warn("redeemUploadReceiptAtGate: redeem query",
+				"error", err, "receipt", safeReceiptSuffix(receiptID))
+		}
+		return false
+	}
+	return true
+}
+
+func safeReceiptSuffix(receipt string) string {
+	if len(receipt) <= 8 {
+		return "***"
+	}
+	return "..." + receipt[len(receipt)-8:]
 }

@@ -83,6 +83,10 @@ func insertReservation(t *testing.T, pool *pgxpool.Pool, org, status string, exp
 // reservation header. It returns the recorder plus whether the wrapped handler
 // (the "upload") was reached and the reservation id it saw in context.
 func callUpload(pool *pgxpool.Pool, org, reservationHeader string) (*httptest.ResponseRecorder, *bool, *string) {
+	return callUploadWithReceipt(pool, org, reservationHeader, "")
+}
+
+func callUploadWithReceipt(pool *pgxpool.Pool, org, reservationHeader, receiptHeader string) (*httptest.ResponseRecorder, *bool, *string) {
 	reached := false
 	seenResID := ""
 	sink := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -100,9 +104,24 @@ func callUpload(pool *pgxpool.Pool, org, reservationHeader string) (*httptest.Re
 	if reservationHeader != "" {
 		req.Header.Set("X-MG-Reservation-Id", reservationHeader)
 	}
+	if receiptHeader != "" {
+		req.Header.Set("X-MG-Scan-Receipt", receiptHeader)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec, &reached, &seenResID
+}
+
+func insertUploadReceipt(t *testing.T, pool *pgxpool.Pool, org, reservationID string) string {
+	t.Helper()
+	var id string
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO upload_receipts (org_id, reservation_id) VALUES ($1, $2) RETURNING id`,
+		org, reservationID,
+	).Scan(&id); err != nil {
+		t.Fatalf("insert upload receipt: %v", err)
+	}
+	return id
 }
 
 func TestReservation_ZeroCredit_ForgedRandomHeader_Rejected(t *testing.T) {
@@ -268,5 +287,70 @@ func TestReservation_OwnValidPending_PassesThrough(t *testing.T) {
 	}
 	if *seen != resID {
 		t.Fatalf("reservation id in context = %q, want %q", *seen, resID)
+	}
+}
+
+func TestUploadReceipt_ValidReceiptSkipsMeteringOnce(t *testing.T) {
+	pool := reservationTestPool(t)
+	defer pool.Close()
+	const org = "org_receipt_valid"
+	seedCreditsOrgMW(t, pool, org, 0, 0)
+	resID := insertReservation(t, pool, org, "completed", time.Now().Add(time.Hour))
+	receipt := insertUploadReceipt(t, pool, org, resID)
+
+	rec, reached, seen := callUploadWithReceipt(pool, org, "", receipt)
+	if !*reached {
+		t.Fatalf("valid receipt was not honored: %d (%s)", rec.Code, rec.Body.String())
+	}
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("got %d want 201", rec.Code)
+	}
+	if *seen != "" {
+		t.Fatalf("receipt path must not stamp a reservation id, got %q", *seen)
+	}
+
+	var status string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status FROM upload_receipts WHERE id = $1`, receipt).Scan(&status); err != nil {
+		t.Fatalf("read receipt status: %v", err)
+	}
+	if status != "redeemed" {
+		t.Fatalf("receipt status = %q, want redeemed", status)
+	}
+
+	rec, reached, _ = callUploadWithReceipt(pool, org, "", receipt)
+	if *reached {
+		t.Fatal("reused receipt bypassed metering")
+	}
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("reused receipt got %d want 402 (%s)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUploadReceipt_CrossOrgFallsBackToMeteredPath(t *testing.T) {
+	pool := reservationTestPool(t)
+	defer pool.Close()
+	const victim = "org_receipt_victim"
+	const attacker = "org_receipt_attacker"
+	seedCreditsOrgMW(t, pool, victim, 0, 0)
+	seedCreditsOrgMW(t, pool, attacker, 0, 0)
+	resID := insertReservation(t, pool, victim, "completed", time.Now().Add(time.Hour))
+	receipt := insertUploadReceipt(t, pool, victim, resID)
+
+	rec, reached, _ := callUploadWithReceipt(pool, attacker, "", receipt)
+	if *reached {
+		t.Fatal("cross-org receipt bypassed metering")
+	}
+	if rec.Code != http.StatusPaymentRequired {
+		t.Fatalf("cross-org receipt got %d want 402 (%s)", rec.Code, rec.Body.String())
+	}
+
+	var status string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status FROM upload_receipts WHERE id = $1`, receipt).Scan(&status); err != nil {
+		t.Fatalf("read receipt status: %v", err)
+	}
+	if status != "pending" {
+		t.Fatalf("victim receipt status = %q, want pending", status)
 	}
 }

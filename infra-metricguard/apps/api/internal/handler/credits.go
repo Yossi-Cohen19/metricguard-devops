@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // creditsBodyMaxBytes caps the credits-wallet POST bodies (complete,
@@ -439,6 +441,12 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		).Scan(&status)
 		if serr == nil && status == "completed" {
 			// Idempotent: the credit was already deducted on the first call.
+			uploadReceipt, err := ensureUploadReceipt(ctx, tx, orgID, req.ReservationID)
+			if err != nil {
+				h.log.Error("credits Complete: idempotent receipt", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+				return
+			}
 			// Commit the (no-op) tx so the connection is returned cleanly.
 			if err := tx.Commit(ctx); err != nil {
 				h.log.Error("credits Complete: idempotent commit", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
@@ -446,7 +454,7 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			h.log.Info("credit complete idempotent (already completed)", "org_id", orgID, "reservation_id", req.ReservationID)
-			writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "upload_receipt": uploadReceipt})
 			return
 		}
 		writeJSON(w, http.StatusConflict, map[string]string{
@@ -475,6 +483,13 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	uploadReceipt, err := ensureUploadReceipt(ctx, tx, orgID, req.ReservationID)
+	if err != nil {
+		h.log.Error("credits Complete: create receipt", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		h.log.Error("credits Complete: commit", "error", err, "org_id", orgID, "reservation_id", req.ReservationID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
@@ -482,7 +497,20 @@ func (h *CreditsHandler) Complete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h.log.Info("credit deducted", "org_id", orgID, "reservation_id", req.ReservationID)
-	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "upload_receipt": uploadReceipt})
+}
+
+func ensureUploadReceipt(ctx context.Context, tx pgx.Tx, orgID, reservationID string) (string, error) {
+	var receipt string
+	err := tx.QueryRow(ctx,
+		`INSERT INTO upload_receipts (org_id, reservation_id)
+		 VALUES ($1, $2)
+		 ON CONFLICT (reservation_id)
+		 DO UPDATE SET org_id = upload_receipts.org_id
+		 RETURNING id`,
+		orgID, reservationID,
+	).Scan(&receipt)
+	return receipt, err
 }
 
 // Release returns a reserved-but-unused scan credit to the wallet. The CLI

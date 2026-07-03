@@ -58,6 +58,8 @@ var sensitivePatterns = []*regexp.Regexp{
 	// and HTTP-header (X-Admin-Secret: …) forms. Targets only the `-Secret`
 	// key so the non-secret X-Admin-User-ID header stays readable for audit.
 	regexp.MustCompile(`(?i)(?:ADMIN_API_SECRET|X-Admin-Secret)['"]?\s*[:=]\s*['"]?[^\s'"]{4,}`),
+	regexp.MustCompile(`(?i)(?:MG_SCAN_RECEIPT|X-MG-Scan-Receipt)['"]?\s*[:=]\s*['"]?mgr_[a-f0-9]{32,}`),
+	regexp.MustCompile(`(?i)mgr_[a-f0-9]{32,}`),
 }
 
 // sensitiveKeys are attribute keys whose values should always be masked.
@@ -66,6 +68,8 @@ var sensitiveKeys = map[string]bool{
 	"stripe_customer_id": true,
 	"license_key":        true,
 	"secret_key":         true,
+	"receipt":            true,
+	"upload_receipt":     true,
 }
 
 // MaskingHandler wraps an slog.Handler to redact sensitive values from log output.
