@@ -60,9 +60,13 @@ describe('LandingPage hero integration', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(22);
   });
 
-  it('renders the ProofStrip with all 5 tokens', () => {
+  it('renders the split Engine and Benchmark stat bands with 5 tokens each', () => {
     render(<LandingPage />);
-    expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(5);
+    // 2026-06-26 b4dabf5b0 split the old landing ProofStrip into two
+    // landing-only bands: EngineStrip for capabilities and BenchmarkStrip for
+    // corpus results. ProofStrip remains the pricing/shared trust component.
+    expect(screen.getAllByTestId('engine-strip-token')).toHaveLength(5);
+    expect(screen.getAllByTestId('benchmark-strip-token')).toHaveLength(5);
   });
 
   it('primary CTA is "Get Started" and links to /sign-up — no $50/scan, no Talk to Sales', () => {
@@ -118,9 +122,9 @@ describe('LandingPage hero integration', () => {
 });
 
 // ---------------------------------------------------------------------------
-// M3 Task 2 Commit A — ProofStrip wrapped in <ScrollReveal>
+// M3 Task 2 Commit A — landing stat bands wrapped in <ScrollReveal>
 // ---------------------------------------------------------------------------
-describe('LandingPage — M3 Task 2 Commit A: ProofStrip wrapped in ScrollReveal', () => {
+describe('LandingPage — M3 Task 2 Commit A: stat bands wrapped in ScrollReveal', () => {
   beforeAll(() => {
     if (typeof window.matchMedia !== 'function') {
       Object.defineProperty(window, 'matchMedia', {
@@ -147,7 +151,7 @@ describe('LandingPage — M3 Task 2 Commit A: ProofStrip wrapped in ScrollReveal
     }
   });
 
-  it('ProofStrip tokens are visible under data-snapshot mode (ScrollReveal short-circuits to plain div, no opacity:0)', () => {
+  it('Engine/Benchmark tokens are visible under data-snapshot mode (ScrollReveal short-circuits to plain div, no opacity:0)', () => {
     // Simulate the screenshot-harness snapshot mode that ScrollReveal detects
     // via document.documentElement.dataset.snapshot === "true". In this mode
     // ScrollReveal renders a plain <div> instead of a motion.div, so all
@@ -160,10 +164,13 @@ describe('LandingPage — M3 Task 2 Commit A: ProofStrip wrapped in ScrollReveal
     document.documentElement.dataset.snapshot = 'true';
     try {
       const { container } = render(<LandingPage />);
-      // ProofStrip renders 5 tokens with data-testid="proof-strip-token".
-      const tokens = container.querySelectorAll('[data-testid="proof-strip-token"]');
-      expect(tokens.length).toBe(5);
-      // Under snapshot mode, no ancestor of any proof-strip-token should have
+      // 2026-06-26 b4dabf5b0: landing no longer renders ProofStrip here;
+      // it renders EngineStrip + BenchmarkStrip, each with 5 tokens.
+      const tokens = container.querySelectorAll(
+        '[data-testid="engine-strip-token"], [data-testid="benchmark-strip-token"]',
+      );
+      expect(tokens.length).toBe(10);
+      // Under snapshot mode, no ancestor of any stat-band token should have
       // inline opacity:0 (which a bare motion.div would have at initial state).
       for (const token of tokens) {
         let el: HTMLElement | null = token as HTMLElement;

@@ -61,26 +61,30 @@ beforeAll(() => {
   }
 });
 
-describe('Landing page — Recent cardinality bombs rotating callout (Plan 4 Phase 1 Task 5.2)', () => {
-  it('renders a Recent cardinality bombs section heading', () => {
+describe('Landing page — current pipeline section after retired Recent Bombs callout', () => {
+  it('renders the Source → Sink replacement section heading', () => {
     render(<Page />);
-    expect(screen.getByRole('heading', { name: /recent cardinality bombs/i })).toBeInTheDocument();
+    // 2026-06-25 dea90c5aa retired the landing Recent Bombs/HeroRotate
+    // callout; 2026-06-26 138b2714d replaced that slot with Source → Sink.
+    expect(screen.getByRole('heading', { name: /five layers\. one verdict\./i })).toBeInTheDocument();
   });
 
-  it('renders the HeroRotate pagination strip (Worst finding pagination)', () => {
+  it('does not render the retired Recent cardinality bombs HeroRotate callout', () => {
     render(<Page />);
-    expect(screen.getByLabelText(/worst finding pagination/i)).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /recent cardinality bombs/i })).toBeNull();
+    expect(screen.queryByLabelText(/worst finding pagination/i)).toBeNull();
   });
 
-  it("renders the first rotating bomb slide (request_id Datadog tag) on initial paint", () => {
+  it('renders the five current pipeline layer labels', () => {
     render(<Page />);
-    expect(
-      screen.getByRole('heading', { name: /request_id leaks into a datadog tag/i }),
-    ).toBeInTheDocument();
+    for (const label of ['Semgrep', 'DFA', 'SSA', 'Signal classifier', 'LCFL']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
   });
 
-  it('pagination strip shows 1/3 (three rotating slides wired)', () => {
+  it('renders the illustrative TRUE_DANGER verdict instead of a rotating slide counter', () => {
     render(<Page />);
-    expect(screen.getByText('1/3')).toBeInTheDocument();
+    expect(screen.getAllByText(/TRUE_DANGER/).length).toBeGreaterThan(0);
+    expect(screen.queryByText('1/3')).toBeNull();
   });
 });
