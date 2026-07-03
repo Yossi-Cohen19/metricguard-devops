@@ -10,6 +10,11 @@ type contextKey string
 const (
 	orgIDKey         contextKey = "org_id"
 	reservationIDKey contextKey = "reservation_id"
+	// uploadReceiptIDKey is set by RequireCreditOrPro after it atomically
+	// redeems an already-paid scan receipt. SARIFHandler.Upload restores that
+	// receipt to pending if the upload fails before the report is durably
+	// stored, mirroring the gate-billed reservation refund path.
+	uploadReceiptIDKey contextKey = "upload_receipt_id"
 	// reservationBilledKey is set true by RequireCreditOrPro when it has
 	// ALREADY atomically claimed + deducted the credit for a CLI-supplied
 	// reservation at the gate (the race-safe path). When set, the SARIF
@@ -34,6 +39,10 @@ func OrgIDKey() contextKey { return orgIDKey }
 // ReservationIDKey returns the context key used to thread a credit
 // reservation through `RequireCreditOrPro` to the SARIF handler.
 func ReservationIDKey() contextKey { return reservationIDKey }
+
+// UploadReceiptIDKey returns the context key used to thread a redeemed
+// already-paid upload receipt through `RequireCreditOrPro` to the SARIF handler.
+func UploadReceiptIDKey() contextKey { return uploadReceiptIDKey }
 
 // ReservationBilledKey returns the context key set by RequireCreditOrPro when
 // the credit for a CLI-supplied reservation was already claimed + deducted at

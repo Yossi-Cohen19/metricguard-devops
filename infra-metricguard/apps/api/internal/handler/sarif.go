@@ -141,7 +141,8 @@ func NewSARIFHandler(db *pgxpool.Pool, scoped DB, log *slog.Logger, notifier *in
 // Credit billing: if RequireCreditOrPro placed a reservation_id in the
 // request context, this handler completes it on a successful parse or
 // releases it if storage / parse fails — guaranteeing a credit is never
-// spent for a failed upload.
+// spent for a failed upload. If the gate redeemed an already-paid upload
+// receipt, this handler restores it when the upload fails before storage.
 func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// Audit batch rank=28 — domain RED counters. tier label is read once
 	// here so every exit path uses the same value (Context().Value is
@@ -158,6 +159,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	reservationID, _ := r.Context().Value(reservationIDKey).(string)
+	uploadReceiptID, _ := r.Context().Value(uploadReceiptIDKey).(string)
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	// billedAtGate: the middleware already atomically claimed + deducted the
 	// credit for a CLI-supplied reservation (INFRA-001 race-safe path). In that
@@ -167,6 +169,12 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	billed := billedAtGate
 	storedOK := false
 	defer func() {
+		if uploadReceiptID != "" && !storedOK {
+			// The gate already redeemed this already-paid scan receipt, but
+			// the report was not durably stored. Make the receipt retryable so
+			// a transient upload failure cannot meter the customer twice.
+			h.restoreUploadReceipt(uploadReceiptID, orgID)
+		}
 		if reservationID == "" {
 			return
 		}
@@ -565,6 +573,39 @@ func (h *SARIFHandler) refundReservation(reservationID, orgID string) {
 		return
 	}
 	h.log.Info("credit refunded (upload failed after gate billing)", "reservation_id", reservationID)
+}
+
+// restoreUploadReceipt makes an already-paid scan receipt retryable again when
+// the upload gate redeemed it but SARIFHandler.Upload failed before the report
+// row was durably stored. The update is org-scoped and status-gated, so forged,
+// cross-org, pending, or already-restored receipts are no-ops.
+func (h *SARIFHandler) restoreUploadReceipt(receiptID, orgID string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	tag, err := h.db.Exec(ctx,
+		`UPDATE upload_receipts
+		 SET status = 'pending', redeemed_at = NULL
+		 WHERE id = $1 AND org_id = $2 AND status = 'redeemed'`,
+		receiptID, orgID,
+	)
+	if err != nil {
+		h.log.Error("restore upload receipt: update",
+			"error", err, "receipt_suffix", safeUploadReceiptSuffix(receiptID))
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		return
+	}
+	h.log.Info("upload receipt restored (upload failed before storage)",
+		"receipt_suffix", safeUploadReceiptSuffix(receiptID))
+}
+
+func safeUploadReceiptSuffix(receipt string) string {
+	if len(receipt) <= 8 {
+		return "***"
+	}
+	return "..." + receipt[len(receipt)-8:]
 }
 
 // autoCreateJiraForCriticals queries critical findings for a report and

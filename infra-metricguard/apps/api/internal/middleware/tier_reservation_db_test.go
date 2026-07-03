@@ -87,11 +87,18 @@ func callUpload(pool *pgxpool.Pool, org, reservationHeader string) (*httptest.Re
 }
 
 func callUploadWithReceipt(pool *pgxpool.Pool, org, reservationHeader, receiptHeader string) (*httptest.ResponseRecorder, *bool, *string) {
+	rec, reached, seenResID, _ := callUploadWithReceiptContext(pool, org, reservationHeader, receiptHeader)
+	return rec, reached, seenResID
+}
+
+func callUploadWithReceiptContext(pool *pgxpool.Pool, org, reservationHeader, receiptHeader string) (*httptest.ResponseRecorder, *bool, *string, *string) {
 	reached := false
 	seenResID := ""
+	seenReceiptID := ""
 	sink := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached = true
 		seenResID, _ = r.Context().Value(handler.ReservationIDKey()).(string)
+		seenReceiptID, _ = r.Context().Value(handler.UploadReceiptIDKey()).(string)
 		w.WriteHeader(http.StatusCreated)
 	})
 	mw := RequireCreditOrPro(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -109,7 +116,7 @@ func callUploadWithReceipt(pool *pgxpool.Pool, org, reservationHeader, receiptHe
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	return rec, &reached, &seenResID
+	return rec, &reached, &seenResID, &seenReceiptID
 }
 
 func insertUploadReceipt(t *testing.T, pool *pgxpool.Pool, org, reservationID string) string {
@@ -298,7 +305,7 @@ func TestUploadReceipt_ValidReceiptSkipsMeteringOnce(t *testing.T) {
 	resID := insertReservation(t, pool, org, "completed", time.Now().Add(time.Hour))
 	receipt := insertUploadReceipt(t, pool, org, resID)
 
-	rec, reached, seen := callUploadWithReceipt(pool, org, "", receipt)
+	rec, reached, seen, seenReceipt := callUploadWithReceiptContext(pool, org, "", receipt)
 	if !*reached {
 		t.Fatalf("valid receipt was not honored: %d (%s)", rec.Code, rec.Body.String())
 	}
@@ -307,6 +314,9 @@ func TestUploadReceipt_ValidReceiptSkipsMeteringOnce(t *testing.T) {
 	}
 	if *seen != "" {
 		t.Fatalf("receipt path must not stamp a reservation id, got %q", *seen)
+	}
+	if *seenReceipt != receipt {
+		t.Fatalf("receipt id in context = %q, want %q", *seenReceipt, receipt)
 	}
 
 	var status string

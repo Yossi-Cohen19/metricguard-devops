@@ -112,6 +112,16 @@ func uploadCtx(orgID, reservationID string, billed bool, tier string) context.Co
 	return ctx
 }
 
+// uploadCtxWithReceipt mirrors the receipt path after RequireCreditOrPro has
+// already redeemed X-MG-Scan-Receipt and stamped the receipt id onto context.
+func uploadCtxWithReceipt(orgID, receiptID, tier string) context.Context {
+	ctx := uploadCtx(orgID, "", false, tier)
+	if receiptID != "" {
+		ctx = context.WithValue(ctx, uploadReceiptIDKey, receiptID)
+	}
+	return ctx
+}
+
 // doUpload runs SARIFHandler.Upload synchronously against an httptest
 // recorder using ctx as r.Context(). Any goroutines spawned by Upload
 // (recordScanError, Slack/Jira fanout) are NOT awaited here — see
@@ -169,6 +179,30 @@ func clearSarifReports(t *testing.T, pool *pgxpool.Pool, orgID string) {
 		_, _ = pool.Exec(ctx, `DELETE FROM findings WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id = $1`, orgID)
 	})
+}
+
+func newUploadReceiptRow(t *testing.T, pool *pgxpool.Pool, org, reservationID, status string) string {
+	t.Helper()
+	var id string
+	if err := pool.QueryRow(context.Background(),
+		`INSERT INTO upload_receipts (org_id, reservation_id, status, redeemed_at)
+		 VALUES ($1, $2, $3, CASE WHEN $3::text = 'redeemed' THEN NOW() ELSE NULL END)
+		 RETURNING id`,
+		org, reservationID, status,
+	).Scan(&id); err != nil {
+		t.Fatalf("insert upload receipt: %v", err)
+	}
+	return id
+}
+
+func uploadReceiptStateOf(t *testing.T, pool *pgxpool.Pool, id string) (status string, redeemedAtNull bool) {
+	t.Helper()
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status, redeemed_at IS NULL FROM upload_receipts WHERE id = $1`, id,
+	).Scan(&status, &redeemedAtNull); err != nil {
+		t.Fatalf("read upload receipt: %v", err)
+	}
+	return status, redeemedAtNull
 }
 
 // (1) Metered happy path — credits=5/reserved=1 + valid SARIF →
@@ -265,6 +299,60 @@ func TestSarifUpload_BilledAtGatePreStorageFailureRefunds(t *testing.T) {
 	}
 	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
 		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
+	}
+}
+
+func TestSarifUpload_RestoresReceiptOnPreStorageFailureAndRetryFree(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_receipt_restore"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	resID := newResvRow(t, pool, org, "completed")
+	receipt := newUploadReceiptRow(t, pool, org, resID, "redeemed")
+	h := newUploadHandler(t, pool)
+
+	rr := doUpload(h, uploadCtxWithReceipt(org, receipt, "credits"), []byte("not-json"))
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s, want 400", rr.Code, rr.Body.String())
+	}
+	if c, r := walletOf(t, pool, org); c != 0 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 0/0 (receipt path must not meter)", c, r)
+	}
+	status, redeemedAtNull := uploadReceiptStateOf(t, pool, receipt)
+	if status != "pending" || !redeemedAtNull {
+		t.Fatalf("receipt state=%q redeemed_at_null=%v, want pending/true", status, redeemedAtNull)
+	}
+	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
+		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
+	}
+
+	// Simulate the retry passing through RequireCreditOrPro again: the restored
+	// receipt is redeemable, the handler stores the report, and no reservation
+	// or wallet mutation is needed for the already-paid scan.
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE upload_receipts
+		 SET status = 'redeemed', redeemed_at = NOW()
+		 WHERE id = $1 AND org_id = $2 AND status = 'pending'`,
+		receipt, org,
+	); err != nil {
+		t.Fatalf("redeem restored receipt for retry: %v", err)
+	}
+
+	body := uploadRequestBody(t, "acme/foo", minimalValidSARIFReport(), 0)
+	rr = doUpload(h, uploadCtxWithReceipt(org, receipt, "credits"), body)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("retry status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	}
+	if c, r := walletOf(t, pool, org); c != 0 || r != 0 {
+		t.Fatalf("retry wallet=%d/%d, want 0/0 (free already-paid upload)", c, r)
+	}
+	status, redeemedAtNull = uploadReceiptStateOf(t, pool, receipt)
+	if status != "redeemed" || redeemedAtNull {
+		t.Fatalf("retry receipt state=%q redeemed_at_null=%v, want redeemed/false", status, redeemedAtNull)
 	}
 }
 

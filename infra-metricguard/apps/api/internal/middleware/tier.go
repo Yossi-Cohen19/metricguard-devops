@@ -130,10 +130,11 @@ func RequirePro(next http.Handler) http.Handler {
 //
 //   - pro / enterprise — pass through, no per-scan deduction.
 //   - credits          — a valid X-MG-Scan-Receipt skips metering once.
-//     Otherwise, atomically reserve 1 credit; reservation_id is put into the
-//     request context so the handler can complete it on success or release it
-//     on failure. If the CLI already reserved (X-MG-Reservation-Id header),
-//     the existing reservation is reused.
+//     The redeemed receipt id is put into the request context so the handler
+//     can restore it if upload storage fails. Otherwise, atomically reserve 1
+//     credit; reservation_id is put into the request context so the handler can
+//     complete it on success or release it on failure. If the CLI already
+//     reserved (X-MG-Reservation-Id header), the existing reservation is reused.
 //   - free / unknown   — 402 with `{error:"no_credits", upgrade_url}`.
 //
 // On insufficient credits the response body is `{error:"no_credits", ...}` so
@@ -161,7 +162,8 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 
 			if receipt := r.Header.Get("X-MG-Scan-Receipt"); receipt != "" {
 				if redeemUploadReceiptAtGate(r.Context(), db, log, receipt, orgID) {
-					next.ServeHTTP(w, r)
+					ctx := context.WithValue(r.Context(), handler.UploadReceiptIDKey(), receipt)
+					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
 				log.Warn("RequireCreditOrPro: scan receipt not redeemable; falling back to metered path",
