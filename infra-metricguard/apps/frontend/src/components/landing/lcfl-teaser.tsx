@@ -27,8 +27,8 @@ export function LcflTeaser() {
               <code className="rounded bg-white/[0.04] px-1 py-0.5 font-mono text-xs text-emerald-300">
                 MG_&lt;VENDOR&gt;_ENABLED=1
               </code>
-              ; dashboard-managed setup currently covers Datadog, Prometheus,
-              CloudWatch, GCP, and Azure. MetricGuard keeps SSA-validated findings in NEEDS_REVIEW until
+              ; dashboard-managed setup covers Datadog, Prometheus, CloudWatch,
+              GCP, Azure, Grafana Mimir, Grafana Tempo, and SigNoz. MetricGuard keeps SSA-validated findings in NEEDS_REVIEW until
               runtime cardinality proves the risk.
             </span>
           </p>

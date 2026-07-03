@@ -4,11 +4,10 @@ import "@testing-library/jest-dom/vitest";
 import { PLATFORMS, COVERAGE_DENSITY, PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { LANGUAGE_COVERAGE } from "@/lib/marketing/language-coverage";
 
-// Live-cardinality providers: 5 dashboard-managed connectors
-// (Datadog/Prom/CW/GCP/Azure) plus 4 scanner-side Wave-2.5 OTel-routed
-// surfaces (Mimir/Tempo/SigNoz/OpenTelemetry router). The OpenTelemetry
-// pill represents the router pseudo-vendor that dispatches platform=otel
-// findings to whichever downstream backend MG_OTEL_BACKEND selects.
+// Live-cardinality providers: 8 dashboard-managed concrete backends plus
+// the OpenTelemetry router pseudo-vendor. The OpenTelemetry pill represents
+// the router that dispatches platform=otel findings to whichever downstream
+// backend MG_OTEL_BACKEND selects.
 const LIVE = [
   "Datadog",
   "Prometheus",

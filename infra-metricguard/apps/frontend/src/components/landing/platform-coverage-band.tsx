@@ -98,9 +98,9 @@ export function densityClassFor(platform: string): string {
 }
 
 export const PLATFORMS: readonly string[] = [
-  // Live-cardinality providers first. The first five are dashboard-managed LCFL
-  // connectors; Mimir / Tempo / SigNoz / OpenTelemetry are scanner-side env or
-  // router surfaces unless SaaS-managed support is added later.
+  // Live-cardinality providers first. The concrete backends are dashboard-
+  // managed LCFL connectors; OpenTelemetry is the router pseudo-vendor that
+  // sends platform=otel findings to the selected downstream backend.
   "Prometheus",
   "Datadog",
   "OpenTelemetry",
@@ -153,8 +153,7 @@ export const PLATFORMS: readonly string[] = [
 // The OpenTelemetry entry is the router pseudo-vendor — for findings
 // with platform=otel it dispatches to whichever downstream backend
 // MG_OTEL_BACKEND selects (Mimir / Tempo / SigNoz / Prometheus). This is
-// distinct from the dashboard-managed LCFL provider config, which currently
-// exposes Prometheus, Datadog, CloudWatch, GCP, and Azure.
+// distinct from the dashboard-managed LCFL provider config.
 export const LIVE_INTEGRATED = new Set<string>([
   "Datadog",
   "Prometheus",
@@ -265,8 +264,8 @@ export function PlatformCoverageBand() {
           </div>
           <p className="mt-8 text-center text-xs text-slate-500">
             Dashboard-managed LCFL can be configured for Prometheus, Datadog, CloudWatch,
-            GCP, and Azure. Additional live-cardinality backends are scanner-side env
-            options. Static detection runs locally in CLI and CI.
+            GCP, Azure, Grafana Mimir, Grafana Tempo, and SigNoz. Static detection
+            runs locally in CLI and CI.
           </p>
         </div>
       </div>

@@ -17,7 +17,7 @@ export const DOCS_SECTION_MANIFEST: DocsSection[] = [
   { id: 'rules',           label: 'Rules by language',                group: 'Reference',       blurb: 'Per-language rule prefixes with severity distribution.' },
   { id: 'scan-flags',      label: 'scan flag reference',              group: 'Reference',       blurb: 'Every flag accepted by metricguard scan.' },
   { id: 'output-formats',  label: 'Output formats',                   group: 'Reference',       blurb: 'JSON, SARIF, JUnit.' },
-  { id: 'live-api',        label: 'Live API integration (Enterprise)', group: 'Integration',    blurb: 'Dashboard-managed Datadog, Prometheus, CloudWatch, GCP, Azure; scanner-side Mimir, Tempo, SigNoz, OTel.' },
+  { id: 'live-api',        label: 'Live API integration (Enterprise)', group: 'Integration',    blurb: 'Dashboard-managed Datadog, Prometheus, CloudWatch, GCP, Azure, Mimir, Tempo, SigNoz, and the OTel router.' },
   { id: 'ci-cd',           label: 'CI/CD integration',                group: 'Integration',     blurb: 'GitHub Actions, GitLab, Jenkins, Azure Pipelines, CircleCI, pre-commit.' },
   { id: 'suppression',     label: 'Suppression & baselines',          group: 'Operations',      blurb: 'Inline ignores, baseline snapshots, policy gates.' },
   { id: 'precision',       label: 'Precision controls',               group: 'Operations',      blurb: 'Custom metric sinks, the ORM schema registry, and the Signal Quality classifier.' },
