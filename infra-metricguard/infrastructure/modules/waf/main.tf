@@ -106,6 +106,54 @@ resource "aws_wafv2_web_acl" "this" {
       managed_rule_group_statement {
         vendor_name = "AWS"
         name        = "AWSManagedRulesCommonRuleSet"
+
+        dynamic "scope_down_statement" {
+          for_each = var.allow_prelaunch_body_route_exceptions ? [1] : []
+
+          content {
+            not_statement {
+              statement {
+                and_statement {
+                  statement {
+                    regex_match_statement {
+                      field_to_match {
+                        method {}
+                      }
+                      regex_string = "^(?:POST|PUT)$"
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
+                  }
+
+                  statement {
+                    regex_match_statement {
+                      field_to_match {
+                        uri_path {}
+                      }
+                      regex_string = "^/api/(?:v1/sarif/upload|(?:v1|proxy)/integrations/[^/]+)$"
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
+                  }
+
+                  # These two authenticated API surfaces legitimately carry
+                  # payloads that CRS body rules flag: LCFL provider configs may
+                  # store loopback/in-network telemetry URLs, and scanner
+                  # report uploads exceed CRS's 8 KiB body cap. The SaaS does
+                  # not fetch provider URLs; it encrypts and stores them for
+                  # the scanner to use later in the customer's execution
+                  # environment. Uploads are still app-authenticated,
+                  # size-limited, and parsed by the Go API; rate limiting,
+                  # KnownBadInputs, IP reputation, and SQLi rules remain active.
+                }
+              }
+            }
+          }
+        }
       }
     }
 

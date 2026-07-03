@@ -35,3 +35,9 @@ variable "enable_logging" {
   type        = bool
   default     = true
 }
+
+variable "allow_prelaunch_body_route_exceptions" {
+  description = "When true, scope AWS CRS body subrules away from authenticated prelaunch API routes that legitimately store loopback telemetry endpoints or accept larger scanner reports. Other WAF rule groups still evaluate the request."
+  type        = bool
+  default     = false
+}
