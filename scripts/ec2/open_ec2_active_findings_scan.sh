@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (CANONICAL, full corpus: 519 repos)
+# MetricGuard — Active Findings Scan (CANONICAL, full corpus: 459 repos)
 # Source: repos_with_active_findings/ — the consolidated full active-findings
 #   corpus (formerly the r953 + r954_part2 + r955_part3 subset trees, merged
 #   2026-06-17 per CLAUDE.md § Source-binding). Dedup by repo name.
@@ -104,7 +104,7 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 479 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# 459 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
 # Dedup by repo name (case-sensitive). Alphabetical-by-name sequential
 # sharding. Trailing comment tags origin campaign for provenance.
 # ──────────────────────────────────────────────────────────────────
@@ -229,7 +229,6 @@ REPOS=(
   "https://github.com/spring-cloud/spring-cloud-gateway.git"  # r955_part3
   # ── S9 (21) — proj 0h49m scan — ANCHOR: argo-cd ──
   "https://github.com/argoproj/argo-cd.git"  # r953
-  "https://github.com/Azure/azure-functions-host.git"  # r953
   "https://github.com/centrifugal/centrifugo.git"  # r953
   "https://github.com/distribution/distribution.git"  # r953
   "https://github.com/emitter-io/emitter.git"  # r955_part3
@@ -310,7 +309,6 @@ REPOS=(
   "https://github.com/pingcap/tidb.git"  # r953
   # ── S13 (21) — proj 0h49m scan — ANCHOR: authelia ──
   "https://github.com/authelia/authelia.git"  # r954_part2
-  "https://github.com/eclipse/ditto.git"  # r953
   "https://github.com/grpc-ecosystem/go-grpc-middleware.git"  # r955_part3
   "https://github.com/great-expectations/great_expectations.git"  # r953
   "https://github.com/apache/hive.git"  # r953
@@ -358,14 +356,12 @@ REPOS=(
   "https://github.com/dotnet/dotnet-monitor.git"  # r954_part2
   "https://github.com/EventStore/EventStore.git"  # r953
   "https://github.com/fluxcd/flagger.git"  # r955_part3
-  "https://github.com/TryGhost/Ghost.git"  # r953
   "https://github.com/prometheus-community/helm-charts.git"  # r954_part2
   "https://github.com/grafana/jsonnet-libs.git"  # r953
   "https://github.com/minio/minio.git"  # r953
   "https://github.com/moleculerjs/moleculer.git"  # r955_part3
   "https://github.com/open-telemetry/opentelemetry-rust.git"  # r955_part3
   "https://github.com/Quartznet/quartznet.git"  # r953
-  "https://github.com/redwoodjs/redwood.git"  # r953
   "https://github.com/getsentry/sentry.git"  # r953
   "https://github.com/supabase/supabase.git"  # r955_part3
   "https://github.com/gravitational/teleport.git"  # r953
@@ -374,12 +370,10 @@ REPOS=(
   "https://github.com/argoproj/argo-workflows.git"  # r954_part2
   "https://github.com/automatisch/automatisch.git"  # r954_part2
   "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
-  "https://github.com/redpanda-data/connect.git"  # r953
   "https://github.com/glasskube/glasskube.git"  # r955_part3
   "https://github.com/VictoriaMetrics/helm-charts.git"  # r954_part2
   "https://github.com/k3s-io/k3s.git"  # r955_part3
   "https://github.com/kamon-io/kamon.git"  # r955_part3
-  "https://github.com/dotnet/maui.git"  # r953
   "https://github.com/metabase/metabase.git"  # r954_part2
   "https://github.com/grafana/mimir.git"  # r953
   "https://github.com/zalando/nakadi.git"  # r953
@@ -405,7 +399,6 @@ REPOS=(
   "https://github.com/traceloop/openllmetry.git"  # r955_part3
   "https://github.com/open-telemetry/opentelemetry-collector-contrib.git"  # r953
   "https://github.com/open-telemetry/opentelemetry-java-contrib.git"  # r955_part3
-  "https://github.com/kubernetes-sigs/prometheus-adapter.git"  # r953
   "https://github.com/jenkinsci/prometheus-plugin.git"  # r953
   "https://github.com/apache/spark.git"  # r954_part2
   "https://github.com/supabase/supavisor.git"  # r953
@@ -421,7 +414,6 @@ REPOS=(
   "https://github.com/falcosecurity/falcosidekick.git"  # r953
   "https://github.com/microsoft/onnxruntime.git"  # r955_part3
   "https://github.com/open-policy-agent/opa.git"  # r955_part3
-  "https://github.com/paritytech/polkadot.git"  # r953
   "https://github.com/pomerium/pomerium.git"  # r953
   "https://github.com/PostHog/posthog.git"  # r953
   "https://github.com/oliver006/redis_exporter.git"  # r953
@@ -431,7 +423,6 @@ REPOS=(
   "https://github.com/determined-ai/determined.git"  # r953
   "https://github.com/feast-dev/feast.git"  # r955_part3
   "https://github.com/flipt-io/flipt.git"  # r955_part3
-  "https://github.com/influxdata/flux.git"  # r953
   "https://github.com/kubernetes/ingress-nginx.git"  # r953
   "https://github.com/apache/kafka.git"  # r953
   "https://github.com/danielqsj/kafka_exporter.git"  # r953
@@ -468,7 +459,6 @@ REPOS=(
   "https://github.com/apache/beam.git"  # r953
   "https://github.com/firebase/firebase-js-sdk.git"  # r954_part2
   "https://github.com/hashicorp/go-metrics.git"  # r954_part2
-  "https://github.com/atlassian/gostatsd.git"  # r953
   "https://github.com/grpc/grpc-java.git"  # r954_part2
   "https://github.com/jaegertracing/jaeger-operator.git"  # r955_part3
   "https://github.com/jooby-project/jooby.git"  # r955_part3
@@ -476,10 +466,8 @@ REPOS=(
   "https://github.com/MassTransit/MassTransit.git"  # r953
   "https://github.com/vercel/next.js.git"  # r955_part3
   "https://github.com/thanos-io/objstore.git"  # r955_part3
-  "https://github.com/open-telemetry/opentelemetry-collector.git"  # r953
   "https://github.com/open-telemetry/opentelemetry-java.git"  # r955_part3
   "https://github.com/open-telemetry/opentelemetry-js.git"  # r955_part3
-  "https://github.com/Permify/permify.git"  # r953
   "https://github.com/apple/swift.git"  # r954_part2
   "https://github.com/vitessio/vitess.git"  # r953
   # ── S22 (20) — proj 0h49m scan — ANCHOR: alertmanager ──
@@ -491,13 +479,11 @@ REPOS=(
   "https://github.com/GoogleCloudPlatform/cloud-foundation-fabric.git"  # r954_part2
   "https://github.com/elastic/elasticsearch.git"  # r953
   "https://github.com/external-secrets/external-secrets.git"  # r953
-  "https://github.com/grafana/faro-web-sdk.git"  # r953
   "https://github.com/deepset-ai/haystack.git"  # r954_part2
   "https://github.com/ory/keto.git"  # r955_part3
   "https://github.com/marqo-ai/marqo.git"  # r953
   "https://github.com/meteor/meteor.git"  # r955_part3
   "https://github.com/ray-project/ray.git"  # r953
-  "https://github.com/temporalio/sdk-java.git"  # r953
   "https://github.com/knative/serving.git"  # r955_part3
   "https://github.com/hashicorp/terraform-provider-aws.git"  # r955_part3
   "https://github.com/traefik/traefik.git"  # r953
@@ -507,14 +493,12 @@ REPOS=(
   "https://github.com/dotnet/aspnetcore.git"  # r953
   "https://github.com/Azure/azure-monitor-baseline-alerts.git"  # r954_part2
   "https://github.com/cortexproject/cortex.git"  # r953
-  "https://github.com/emissary-ingress/emissary.git"  # r953
   "https://github.com/etcd-io/etcd.git"  # r953
   "https://github.com/rancher/fleet.git"  # r953
   "https://github.com/hummingbird-project/hummingbird.git"  # r953
   "https://github.com/codenotary/immudb.git"  # r953
   "https://github.com/Netflix/mantis.git"  # r953
   "https://github.com/newrelic/newrelic-java-agent.git"  # r955_part3
-  "https://github.com/kubeflow/pipelines.git"  # r953
   "https://github.com/prestodb/presto.git"  # r955_part3
   "https://github.com/spring-projects/spring-boot.git"  # r953
   "https://github.com/tailscale/tailscale.git"  # r953
@@ -554,15 +538,12 @@ REPOS=(
   "https://github.com/moby/moby.git"  # r955_part3
   "https://github.com/openfga/openfga.git"  # r955_part3
   "https://github.com/openobserve/openobserve.git"  # r953
-  "https://github.com/open-telemetry/opentelemetry-dotnet.git"  # r953
-  "https://github.com/apache/ozone.git"  # r953
   "https://github.com/sofastack/sofa-rpc.git"  # r953
   "https://github.com/hashicorp/vault.git"  # r953
   # ── S26 (20) — proj 0h49m scan — ANCHOR: ApplicationInsights-dotnet ──
   "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
   "https://github.com/home-assistant/core.git"  # r955_part3
   "https://github.com/DataDog/datadog-agent.git"  # r953
-  "https://github.com/dropwizard/dropwizard.git"  # r953
   "https://github.com/Effect-TS/effect.git"  # r954_part2
   "https://github.com/google/go-cloud.git"  # r955_part3
   "https://github.com/elastic/go-elasticsearch.git"  # r955_part3
@@ -574,7 +555,6 @@ REPOS=(
   "https://github.com/rclone/rclone.git"  # r953
   "https://github.com/facebook/react-native.git"  # r954_part2
   "https://github.com/supabase/realtime.git"  # r953
-  "https://github.com/hashicorp/serf.git"  # r953
   "https://github.com/spring-projects/spring-amqp.git"  # r955_part3
   "https://github.com/prometheus/statsd_exporter.git"  # r953
   "https://github.com/weaviate/weaviate.git"  # r953
@@ -634,30 +614,29 @@ REPO_WEIGHTS_SEC=(
   13 58 211 7 462 814 72 122 83 256 55 220 22 14 128 165
   80 32 26 394 46 82 38 612 139 482 52 327 33 48 163 174
   141 71 22 9 73 5 211 26 119 841 131 6 15 39 47 133
-  82 9 157 29 25 20 208 194 185 176 429 61 78 72 163 65
-  64 95 17 47 151 898 32 7 332 81 24 31 329 238 140 16
-  197 52 253 53 441 9 253 76 30 157 58 24 92 236 95 38
-  856 41 335 40 153 125 94 1654 307 58 8 387 37 25 142 40
-  44 16 71 78 213 297 108 191 82 59 63 34 15 99 20 781
-  36 35 454 343 140 7 64 211 45 444 771 73 264 15 19 373
-  97 140 27 211 730 33 42 58 10 84 61 82 198 493 21 67
-  577 11 121 6 120 184 39 24 46 57 63 132 142 230 422 29
-  277 21 228 34 24 82 274 54 214 50 305 6 6 117 39 14
-  70 128 425 491 1746 163 121 214 21 114 37 16 59 26 605 487
-  209 31 151 58 46 73 127 546 507 67 287 89 224 22 130 48
-  158 181 63 532 8 483 32 22 27 216 14 72 100 46 22 236
-  116 68 10 31 133 71 57 103 2461 10 23 27 147 87 58 67
-  39 195 9 131 25 45 263 172 71 50 12 1743 21 42 96 84
-  223 12 22 24 38 52 76 126 113 327 234 1442 70 145 156 343
-  107 12 43 59 25 87 50 229 1040 23 130 72 56 38 422 295
-  35 31 160 323 302 40 925 201 23 10 114 34 159 94 50 54
-  984 79 20 31 334 152 117 36 101 45 10 80 59 200 144 380
+  82 9 157 29 25 20 208 194 185 176 429 61 78 72 163 64
+  95 17 47 151 898 32 7 332 81 24 31 329 238 140 16 197
+  52 253 53 441 9 253 76 30 157 58 24 92 236 95 38 856
+  41 335 40 153 125 94 1654 307 58 8 387 37 25 142 40 44
+  16 71 78 213 297 108 191 82 59 63 34 15 99 20 781 36
+  35 454 343 140 7 64 211 45 444 771 73 15 19 373 97 140
+  27 211 730 33 42 58 10 84 61 82 198 493 21 67 577 11
+  121 6 120 184 39 24 46 57 63 132 142 230 422 29 277 21
+  228 34 24 82 274 54 214 50 6 6 117 39 14 70 425 491
+  1746 163 121 214 21 37 16 59 26 487 209 31 151 58 46 73
+  127 546 507 67 287 89 224 22 130 48 158 181 63 532 8 483
+  32 27 216 14 72 100 46 22 236 116 68 10 31 133 71 103
+  2461 10 23 27 147 87 58 39 195 9 131 25 45 263 172 71
+  50 12 1743 21 42 96 84 223 12 22 24 38 52 76 126 113
+  327 234 1442 70 145 156 343 107 12 59 25 87 50 229 1040 23
+  72 56 422 295 35 31 160 323 302 40 925 201 10 114 34 159
+  94 54 984 79 20 31 334 152 117 101 45 10 80 59 200 380
   250 396 835 50 169 30 98 45 31 85 43 191 13 29 22 11
   245 153 438 341 72 53 807 65 563 25 138 78 50 346 258 3629
-  39 126 51 139 32 191 42 329 36 58 1846 61 82 41 953 138
-  188 412 420 97 79 207 20 13 27 10 630 47 34 414 44 11
-  216 109 1691 679 54 169 63 720 120 91 22 38 165 28 145 132
-  226 25 117 24 61 151 54 473 532 532 73 34 10 41 414
+  39 126 51 139 42 329 36 58 1846 82 41 953 138 188 412 420
+  97 79 207 20 27 10 630 47 34 414 44 11 216 109 1691 679
+  54 169 63 720 120 91 22 38 165 28 145 132 226 25 117 24
+  61 151 54 473 532 532 73 34 10 41 414
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
