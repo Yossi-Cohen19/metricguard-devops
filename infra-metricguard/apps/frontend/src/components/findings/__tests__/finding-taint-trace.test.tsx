@@ -46,6 +46,9 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
         "propagated via: labelVals",
         "sink: prometheus.CounterVec.With(labelVals)",
       ],
+      dfa_reasoning: [
+        "No boundedness proof found for user_id",
+      ],
     },
     ...overrides,
   };
@@ -117,6 +120,35 @@ describe("FindingTaintTrace", () => {
       "data-exploded",
       "false",
     );
+  });
+
+  it("states that the value reaches the sink and was caught before production", async () => {
+    const FindingTaintTrace = await importWithReducedMotion(true);
+    render(<FindingTaintTrace finding={makeFinding()} />);
+    expect(screen.getByTestId("ftt-verdict")).toHaveTextContent(
+      "Evidence shows this value reaches the metric sink",
+    );
+    expect(screen.queryByText(/never reaches the metric sink/i)).not.toBeInTheDocument();
+  });
+
+  it("renders nothing, including Replay, when no real finding evidence is available", async () => {
+    const FindingTaintTrace = await importWithReducedMotion(true);
+    render(
+      <FindingTaintTrace
+        finding={makeFinding({
+          dfa_trace: null,
+          evidence: undefined,
+          taint_path: undefined,
+          classification: undefined,
+          ssa_sink: undefined,
+          matched_gate: undefined,
+          cardinality_class: undefined,
+          engine_confidence: undefined,
+        })}
+      />,
+    );
+    expect(screen.queryByTestId("finding-taint-trace")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("ftt-replay")).not.toBeInTheDocument();
   });
 
   it("does not render an illustrative tag (this is a real reading)", async () => {

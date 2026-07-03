@@ -54,6 +54,7 @@ export function FindingTaintTrace({ finding }: { finding: FindingDetail }) {
   });
 
   const model = buildTaintTraceModel(finding);
+  if (!model) return null;
 
   return (
     <div
@@ -88,7 +89,7 @@ export function FindingTaintTrace({ finding }: { finding: FindingDetail }) {
           </span>
         </div>
 
-        {/* Rail + 5 gates */}
+        {/* Rail + real finding stages. */}
         <ol
           data-testid="ftt-rail"
           className="relative grid flex-1 grid-cols-1 gap-4 md:grid-cols-5 md:gap-2"
@@ -131,7 +132,7 @@ export function FindingTaintTrace({ finding }: { finding: FindingDetail }) {
                   className={`max-w-full break-words text-[11px] leading-tight transition-opacity duration-300 ${
                     lit ? "opacity-100" : "opacity-0"
                   } ${
-                    gate.n === 4
+                    gate.label === "Signal classifier"
                       ? "font-mono font-semibold text-rose-400"
                       : "text-primary/80"
                   }`}
@@ -143,7 +144,7 @@ export function FindingTaintTrace({ finding }: { finding: FindingDetail }) {
           })}
         </ol>
 
-        {/* Metric sink — drawn but NEVER explodes (flagged before merge). */}
+        {/* Metric sink — evidence shows reachability; the scanner catches it before production. */}
         <div
           data-testid="ftt-sink"
           data-exploded="false"
@@ -167,7 +168,7 @@ export function FindingTaintTrace({ finding }: { finding: FindingDetail }) {
             {model.verdict.level} · {model.verdict.costLabel}
           </span>
           <p className="mt-2 text-sm text-muted-foreground">
-            Flagged before merge — this label never reaches the metric sink.
+            Evidence shows this value reaches the metric sink; MetricGuard caught it before production.
           </p>
           {!reducedMotion && (
             <button
