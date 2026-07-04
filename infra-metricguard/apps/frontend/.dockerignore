@@ -1,0 +1,22 @@
+# Frontend Docker build context.
+.next/
+node_modules/
+coverage/
+test-results/
+playwright-report/
+tsconfig*.tsbuildinfo
+
+# Tests and local-only config are not needed in the runtime image.
+tests/
+src/**/*.test.*
+src/**/__tests__/
+eslint-rules/
+.eslintrc.cjs
+.size-limit.json
+playwright.config.ts
+vitest.config.ts
+
+# Local/editor metadata.
+.DS_Store
+.git/
+.gitignore
