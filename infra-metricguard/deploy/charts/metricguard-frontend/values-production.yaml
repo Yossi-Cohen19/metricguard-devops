@@ -23,6 +23,16 @@ image:
   # appVersion (or pass --set image.tag=<v…>) so `helm history` records
   # which release is live. The `tag: latest` placeholder previously here
   # was a known anti-pattern (no rollback story; H4 audit Issue 7).
+  #
+  # PRODUCTION FRONTEND TAGS MUST BE `-liveclerk` BUILDS. NEXT_PUBLIC_*
+  # values (Clerk publishable key, API URL) are baked into the client
+  # bundle at `npm run build` — a staging CI tag ships pk_test_* and
+  # breaks production Clerk handshakes with a 500 (recurred 2026-06-30
+  # and 2026-07-04). Build recipe:
+  # Reports/audits/pre_launch_final/phase2_execution/
+  # 20260630_codex_production_canary_continuation.md
+  # § Production Frontend Repair. After deploy verify the served bundle
+  # shows pk_live_ (curl / | grep -o 'pk_\(live\|test\)').
   tag: ""
   pullPolicy: Always
 
