@@ -95,6 +95,7 @@ type IntegrationConfigResponse struct {
 	TempoSpanAttrGuard bool   `json:"tempo_span_attr_guard,omitempty"`
 	SignozURL          string `json:"signoz_url,omitempty"`
 	SignozAPIKeyMask   string `json:"signoz_api_key_mask,omitempty"`
+	OTelBackend        string `json:"otel_backend,omitempty"`
 }
 
 // lcflProviders is the set of providers added by Wave-2/Wave-2.5 LCFL
@@ -114,6 +115,7 @@ var lcflProviders = map[string]struct{}{
 	"mimir":      {},
 	"tempo":      {},
 	"signoz":     {},
+	"otel":       {},
 }
 
 // IsLcflProvider returns true iff `provider` is one of the LCFL
@@ -312,6 +314,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		TempoSpanAttrGuard    *bool   `json:"tempo_span_attr_guard,omitempty"`
 		SignozURL             *string `json:"signoz_url,omitempty"`
 		SignozAPIKey          *string `json:"signoz_api_key,omitempty"`
+		OTelBackend           *string `json:"otel_backend,omitempty"`
 	}
 	if err := decodeJSON(r, &req); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
@@ -417,7 +420,10 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	// Wave-3 LCFL provider field merging (Sprint 2.2). One branch per
 	// provider; each merges only the fields the request actually sent
 	// (nil = leave existing, empty string = explicit clear).
-	if provider == "prometheus" {
+	if provider == "otel" && req.OTelBackend != nil {
+		cfg["otel_backend"] = normalizeOTelBackend(*req.OTelBackend)
+	}
+	if provider == "prometheus" || provider == "otel" {
 		if req.PromURL != nil {
 			cfg["prometheus_url"] = strings.TrimSpace(*req.PromURL)
 		}
@@ -484,7 +490,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 			cfg["azure_rate_per_series"] = strings.TrimSpace(*req.AzRate)
 		}
 	}
-	if provider == "mimir" {
+	if provider == "mimir" || provider == "otel" {
 		if req.MimirURL != nil {
 			cfg["mimir_url"] = strings.TrimSpace(*req.MimirURL)
 		}
@@ -495,7 +501,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 			cfg["mimir_token"] = strings.TrimSpace(*req.MimirToken)
 		}
 	}
-	if provider == "tempo" {
+	if provider == "tempo" || provider == "otel" {
 		if req.TempoURL != nil {
 			cfg["tempo_url"] = strings.TrimSpace(*req.TempoURL)
 		}
@@ -516,7 +522,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	if provider == "signoz" {
+	if provider == "signoz" || provider == "otel" {
 		if req.SignozURL != nil {
 			cfg["signoz_url"] = strings.TrimSpace(*req.SignozURL)
 		}
@@ -1112,8 +1118,24 @@ func lcflValidateRequired(provider string, cfg map[string]string) error {
 		if cfg["signoz_url"] == "" || cfg["signoz_api_key"] == "" {
 			return errInvalid("signoz_url and signoz_api_key are required to enable LCFL on SigNoz")
 		}
+	case "otel":
+		backend := normalizeOTelBackend(cfg["otel_backend"])
+		if backend == "" {
+			return errInvalid("otel_backend must be one of: prometheus, mimir, tempo, signoz")
+		}
+		return lcflValidateRequired(backend, cfg)
 	}
 	return nil
+}
+
+func normalizeOTelBackend(backend string) string {
+	normalized := strings.ToLower(strings.TrimSpace(backend))
+	switch normalized {
+	case "prometheus", "mimir", "tempo", "signoz":
+		return normalized
+	default:
+		return ""
+	}
 }
 
 // populateLcflResponse mirrors the masked `IntegrationConfigResponse`
@@ -1158,6 +1180,11 @@ func populateLcflResponse(c *IntegrationConfigResponse, provider string, cfg map
 	case "signoz":
 		c.SignozURL = cfg["signoz_url"]
 		c.SignozAPIKeyMask = maskSecret(cfg["signoz_api_key"])
+	case "otel":
+		c.OTelBackend = normalizeOTelBackend(cfg["otel_backend"])
+		if c.OTelBackend != "" {
+			populateLcflResponse(c, c.OTelBackend, cfg)
+		}
 	}
 }
 
@@ -1178,6 +1205,17 @@ func (e errInvalid) Error() string { return string(e) }
 func LcflProviderEnvVars(provider string, cfg map[string]string) map[string]string {
 	out := map[string]string{}
 	switch provider {
+	case "otel":
+		backend := normalizeOTelBackend(cfg["otel_backend"])
+		if backend == "" {
+			return out
+		}
+		for k, v := range LcflProviderEnvVars(backend, cfg) {
+			out[k] = v
+		}
+		if len(out) > 0 {
+			out["MG_OTEL_BACKEND"] = backend
+		}
 	case "prometheus":
 		if cfg["prometheus_url"] != "" {
 			out["MG_PROM_ENABLED"] = "1"

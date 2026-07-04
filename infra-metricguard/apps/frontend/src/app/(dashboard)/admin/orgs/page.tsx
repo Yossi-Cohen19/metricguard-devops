@@ -159,6 +159,7 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
                       <td className="px-4 py-3">
                         <Link
                           href={`/admin/orgs/${encodeURIComponent(o.org_id)}`}
+                          prefetch={false}
                           className="block min-w-0 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
                           <span className="block max-w-[24rem] truncate font-medium">

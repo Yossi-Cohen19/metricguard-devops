@@ -708,7 +708,7 @@ func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 	var rawLen int
 	var orgID, repo string
 	err := h.db.QueryRow(ctx,
-		`SELECT OCTET_LENGTH(raw_report), org_id, repository FROM sarif_reports WHERE id = $1`,
+		`SELECT pg_column_size(raw_report), org_id, repository FROM sarif_reports WHERE id = $1`,
 		reportID,
 	).Scan(&rawLen, &orgID, &repo)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -48,6 +48,7 @@ const PROVIDER_LABELS: Record<LcflProvider, string> = {
   mimir: "Grafana Mimir",
   tempo: "Grafana Tempo",
   signoz: "SigNoz",
+  otel: "OpenTelemetry router",
 };
 
 const PROVIDER_BLURBS: Record<LcflProvider, string> = {
@@ -59,10 +60,12 @@ const PROVIDER_BLURBS: Record<LcflProvider, string> = {
   mimir: "Queries Grafana Mimir cardinality APIs, with Prometheus-compatible fallback when cardinality analysis is disabled.",
   tempo: "Queries Grafana Tempo TraceQL-Metrics for span-attribute cardinality only when the explicit guard is enabled.",
   signoz: "Queries SigNoz v5 query_range with count_distinct label aggregation and the SIGNOZ-API-KEY header.",
+  otel: "Routes platform=otel findings to a selected downstream backend. The backend's own saved credentials and enable flags are still required.",
 };
 
 const PRIMARY_LCFL_PROVIDERS: LcflProvider[] = [
   "prometheus",
+  "otel",
   "datadog",
   "cloudwatch",
   "gcp",
@@ -72,18 +75,56 @@ const PRIMARY_LCFL_PROVIDERS: LcflProvider[] = [
 const OTEL_BACKEND_PROVIDERS: LcflProvider[] = ["mimir", "tempo", "signoz"];
 
 // Per-provider field definitions — drives the configure form rendering.
-type FieldKind = "url" | "text" | "password" | "textarea" | "switch";
+type FieldKind = "url" | "text" | "password" | "textarea" | "switch" | "select";
 interface FieldDef {
   key: keyof LcflProviderUpdate;
   label: string;
   kind: FieldKind;
   placeholder?: string;
   help?: string;
+  defaultValue?: string;
+  options?: Array<{ value: string; label: string }>;
   // Where to find the masked/echoed value on the config response.
   echoFrom?: keyof LcflProviderConfig;
 }
 
 const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
+  otel: [
+    {
+      key: "otel_backend",
+      label: "OTel backend",
+      kind: "select",
+      echoFrom: "otel_backend",
+      defaultValue: "prometheus",
+      options: [
+        { value: "prometheus", label: "Prometheus" },
+        { value: "mimir", label: "Grafana Mimir" },
+        { value: "tempo", label: "Grafana Tempo" },
+        { value: "signoz", label: "SigNoz" },
+      ],
+      help: "MG_OTEL_BACKEND is emitted only with the selected backend's own env vars.",
+    },
+    { key: "prometheus_url", label: "Prometheus URL", kind: "url", echoFrom: "prometheus_url", placeholder: "https://prometheus.example.com" },
+    { key: "prometheus_token", label: "Prometheus bearer token (optional)", kind: "password", echoFrom: "prometheus_token_mask" },
+    { key: "prometheus_basic_auth_user", label: "Prometheus basic auth user (optional)", kind: "text", echoFrom: "prometheus_basic_auth_user" },
+    { key: "prometheus_basic_auth_pass", label: "Prometheus basic auth password (optional)", kind: "password" },
+    { key: "mimir_url", label: "Grafana Mimir URL", kind: "url", echoFrom: "mimir_url", placeholder: "https://mimir.example.com" },
+    { key: "mimir_tenant_id", label: "Mimir tenant ID / X-Scope-OrgID (optional)", kind: "password", echoFrom: "mimir_tenant_id_mask" },
+    { key: "mimir_token", label: "Mimir bearer token (optional)", kind: "password", echoFrom: "mimir_token_mask" },
+    { key: "tempo_url", label: "Grafana Tempo URL", kind: "url", echoFrom: "tempo_url", placeholder: "https://tempo.example.com" },
+    { key: "tempo_tenant_id", label: "Tempo tenant ID / X-Scope-OrgID (optional)", kind: "password", echoFrom: "tempo_tenant_id_mask" },
+    { key: "tempo_token", label: "Tempo bearer token (optional)", kind: "password", echoFrom: "tempo_token_mask" },
+    { key: "tempo_basic_auth", label: "Tempo basic auth user:password (optional)", kind: "password", echoFrom: "tempo_basic_auth_mask" },
+    {
+      key: "tempo_span_attr_guard",
+      label: "Enable Tempo span-attribute cardinality queries",
+      kind: "switch",
+      echoFrom: "tempo_span_attr_guard",
+      help: "Opt in only after confirming the Tempo query frontend can handle span-attribute cardinality requests.",
+    },
+    { key: "signoz_url", label: "SigNoz URL", kind: "url", echoFrom: "signoz_url", placeholder: "https://signoz.example.com" },
+    { key: "signoz_api_key", label: "SigNoz API key", kind: "password", echoFrom: "signoz_api_key_mask" },
+  ],
   prometheus: [
     { key: "prometheus_url", label: "Prometheus URL", kind: "url", echoFrom: "prometheus_url", placeholder: "https://prometheus.example.com" },
     { key: "prometheus_token", label: "Bearer token (optional)", kind: "password", echoFrom: "prometheus_token_mask" },
@@ -202,11 +243,23 @@ export function LcflProvidersSection({ isAdmin }: Props) {
     setSaving(provider);
     try {
       const body: LcflProviderUpdate = { enabled: nextEnabled };
+      const cfg = configs.get(provider);
       // Copy any form fields the user populated into the body.
       const writable = body as unknown as Record<string, string | boolean>;
       for (const field of PROVIDER_FIELDS[provider]) {
         const fieldStateKey = `${provider}.${field.key}`;
         const v = formState[fieldStateKey];
+        if (field.kind === "select") {
+          const echoed = field.echoFrom ? cfg?.[field.echoFrom] : undefined;
+          const selected =
+            v ??
+            (typeof echoed === "string" ? echoed : undefined) ??
+            field.defaultValue;
+          if (selected) {
+            writable[field.key as string] = selected;
+          }
+          continue;
+        }
         if (field.kind === "switch") {
           if (v !== undefined) {
             writable[field.key as string] = v === "1";
@@ -334,6 +387,41 @@ export function LcflProvidersSection({ isAdmin }: Props) {
                     </label>
                     {field.help && (
                       <p className="pl-5 text-xs text-muted-foreground">
+                        {field.help}
+                      </p>
+                    )}
+                  </div>
+                );
+              }
+              if (field.kind === "select") {
+                return (
+                  <div key={field.key} className="flex flex-col gap-1">
+                    <label className="text-xs font-medium text-muted-foreground">
+                      {field.label}
+                    </label>
+                    <select
+                      className="rounded-md border border-border bg-background px-3 py-2 font-mono text-xs"
+                      value={
+                        formState[fieldStateKey] ??
+                        (field.echoFrom && typeof cfg?.[field.echoFrom] === "string"
+                          ? (cfg[field.echoFrom] as string)
+                          : field.defaultValue ?? "")
+                      }
+                      onChange={(e) =>
+                        setFormState((prev) => ({
+                          ...prev,
+                          [fieldStateKey]: e.target.value,
+                        }))
+                      }
+                    >
+                      {(field.options ?? []).map((option) => (
+                        <option key={option.value} value={option.value}>
+                          {option.label}
+                        </option>
+                      ))}
+                    </select>
+                    {field.help && (
+                      <p className="text-xs text-muted-foreground">
                         {field.help}
                       </p>
                     )}
