@@ -13,7 +13,7 @@ dependency "rds" {
   mock_outputs = {
     db_address = "metricguard-production-pg.mock.local"
   }
-  mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 inputs = {

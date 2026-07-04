@@ -14,7 +14,7 @@ dependency "vpc" {
     vpc_id             = "vpc-mock"
     private_subnet_ids = ["subnet-mock-1", "subnet-mock-2", "subnet-mock-3"]
   }
-  mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 dependency "iam" {
@@ -24,7 +24,7 @@ dependency "iam" {
     eks_cluster_role_arn    = "arn:aws:iam::000000000000:role/mock-cluster"
     eks_node_group_role_arn = "arn:aws:iam::000000000000:role/mock-node"
   }
-  mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 dependency "kms" {
@@ -33,7 +33,7 @@ dependency "kms" {
   mock_outputs = {
     key_arns = { "eks-secrets" = "arn:aws:kms:us-east-1:000000000000:key/mock" }
   }
-  mock_outputs_allowed_terraform_commands = ["init", "validate", "plan"]
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 inputs = {

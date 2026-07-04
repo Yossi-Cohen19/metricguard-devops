@@ -18,6 +18,7 @@ dependency "kms" {
       rds = "arn:aws:kms:us-east-1:000000000000:key/mock"
     }
   }
+  mock_outputs_allowed_terraform_commands = ["init", "validate"]
 }
 
 locals {
