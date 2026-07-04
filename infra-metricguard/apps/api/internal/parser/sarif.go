@@ -3,6 +3,7 @@ package parser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// ErrUnrecognizedReportFormat means the report is valid JSON but not SARIF or native MetricGuard JSON.
+var ErrUnrecognizedReportFormat = errors.New("unrecognized report format")
 
 // DB is the subset of the connection pool the parser needs. Both
 // *pgxpool.Pool (the master/BYPASSRLS pool) and handler.OrgScopedDB (the
@@ -356,7 +360,18 @@ func decodeReport(rawReport []byte) (*sarifReport, error) {
 		}
 		return nativeToSARIF(report), nil
 	}
-	return nil, fmt.Errorf("unrecognized report format: expected SARIF runs or native MetricGuard findings")
+	return nil, fmt.Errorf("%w: expected SARIF runs or native MetricGuard findings", ErrUnrecognizedReportFormat)
+}
+
+// ValidateReportFormat verifies that rawReport is either SARIF or native MetricGuard JSON.
+func ValidateReportFormat(rawReport []byte) error {
+	_, err := decodeReport(rawReport)
+	return err
+}
+
+// IsUnrecognizedReportFormat reports whether err means the top-level report shape is unknown.
+func IsUnrecognizedReportFormat(err error) bool {
+	return errors.Is(err, ErrUnrecognizedReportFormat)
 }
 
 func nativeToSARIF(report nativeReport) *sarifReport {

@@ -126,13 +126,19 @@ func uploadCtxWithReceipt(orgID, receiptID, tier string) context.Context {
 // recorder using ctx as r.Context(). Any goroutines spawned by Upload
 // (recordScanError, Slack/Jira fanout) are NOT awaited here — see
 // waitForScanError for that.
-func doUpload(h *SARIFHandler, ctx context.Context, body []byte) *httptest.ResponseRecorder {
+func doUploadWithContentType(h *SARIFHandler, ctx context.Context, body []byte, contentType string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/sarif/upload", bytes.NewReader(body))
 	req = req.WithContext(ctx)
-	req.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	rr := httptest.NewRecorder()
 	h.Upload(rr, req)
 	return rr
+}
+
+func doUpload(h *SARIFHandler, ctx context.Context, body []byte) *httptest.ResponseRecorder {
+	return doUploadWithContentType(h, ctx, body, "application/json")
 }
 
 // waitForScanError polls scan_errors for up to ~2s waiting for the async
@@ -179,6 +185,25 @@ func clearSarifReports(t *testing.T, pool *pgxpool.Pool, orgID string) {
 		_, _ = pool.Exec(ctx, `DELETE FROM findings WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id = $1`, orgID)
 	})
+}
+
+func sarifReportCount(t *testing.T, pool *pgxpool.Pool, orgID string) int {
+	t.Helper()
+	var n int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM sarif_reports WHERE org_id = $1`, orgID,
+	).Scan(&n); err != nil {
+		t.Fatalf("count sarif_reports: %v", err)
+	}
+	return n
+}
+
+func deeplyNestedReport(depth int) any {
+	var node any = map[string]any{"leaf": "x"}
+	for i := 0; i < depth; i++ {
+		node = map[string]any{"child": node}
+	}
+	return node
 }
 
 func newUploadReceiptRow(t *testing.T, pool *pgxpool.Pool, org, reservationID, status string) string {
@@ -387,6 +412,202 @@ func TestSarifUpload_MeteredPreStorageFailureReleases(t *testing.T) {
 	}
 	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
 		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
+	}
+}
+
+func TestSarifUpload_UnrecognizedFormatRejectedBeforeStoreAndReleases(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_unrecognized_format"
+	seedResvWallet(t, pool, org, 5, 1)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	resID := newResvRow(t, pool, org, "pending")
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/junk", map[string]any{
+		"a": "lol",
+		"b": []any{"ref_1", "ref_2"},
+	}, 0)
+	rr := doUpload(h, uploadCtx(org, resID, false, "credits"), body)
+
+	if rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status=%d body=%s, want 422", rr.Code, rr.Body.String())
+	}
+	if got := sarifReportCount(t, pool, org); got != 0 {
+		t.Fatalf("sarif_reports rows=%d, want 0", got)
+	}
+	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 5/0 (junk upload hold released)", c, r)
+	}
+	if s := resvStatusOf(t, pool, resID); s != "expired" {
+		t.Fatalf("reservation status=%q, want expired", s)
+	}
+	if n := waitForScanError(t, pool, org, "parse"); n != 1 {
+		t.Fatalf("scan_errors[parse] rows=%d, want 1", n)
+	}
+}
+
+func TestSarifUpload_WrongContentTypeRejectedBeforeStoreAndReleases(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_wrong_content_type"
+	seedResvWallet(t, pool, org, 5, 1)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	resID := newResvRow(t, pool, org, "pending")
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/foo", minimalValidSARIFReport(), 0)
+	rr := doUploadWithContentType(h, uploadCtx(org, resID, false, "credits"), body, "text/plain")
+
+	if rr.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("status=%d body=%s, want 415", rr.Code, rr.Body.String())
+	}
+	if got := sarifReportCount(t, pool, org); got != 0 {
+		t.Fatalf("sarif_reports rows=%d, want 0", got)
+	}
+	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 5/0 (unsupported media type hold released)", c, r)
+	}
+	if s := resvStatusOf(t, pool, resID); s != "expired" {
+		t.Fatalf("reservation status=%q, want expired", s)
+	}
+	if n := waitForScanError(t, pool, org, "other"); n != 1 {
+		t.Fatalf("scan_errors[other] rows=%d, want 1", n)
+	}
+}
+
+func TestSarifUpload_OverDepthRejectedBeforeStore(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_over_depth"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/deep", deeplyNestedReport(maxSARIFUploadJSONDepth+8), 0)
+	rr := doUpload(h, uploadCtx(org, "", false, "enterprise"), body)
+
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s, want 400", rr.Code, rr.Body.String())
+	}
+	if got := sarifReportCount(t, pool, org); got != 0 {
+		t.Fatalf("sarif_reports rows=%d, want 0", got)
+	}
+	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
+		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
+	}
+}
+
+func TestSarifUpload_EmptyNativeReportAccepted(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_empty_native"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/empty-native", map[string]any{
+		"engine_name": "metricguard",
+		"findings":    []any{},
+	}, 0)
+	rr := doUpload(h, uploadCtx(org, "", false, "enterprise"), body)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	}
+	if got := sarifReportCount(t, pool, org); got != 1 {
+		t.Fatalf("sarif_reports rows=%d, want 1", got)
+	}
+}
+
+func TestSarifUpload_SARIFMediaTypeAccepted(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_sarif_media_type"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/foo", minimalValidSARIFReport(), 0)
+	rr := doUploadWithContentType(
+		h,
+		uploadCtx(org, "", false, "enterprise"),
+		body,
+		"application/sarif+json; charset=utf-8",
+	)
+
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	}
+	if got := sarifReportCount(t, pool, org); got != 1 {
+		t.Fatalf("sarif_reports rows=%d, want 1", got)
+	}
+}
+
+func TestSarifUpload_P6LaneDAbuseMatrix(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	oversized := bytes.Repeat([]byte("x"), 11*1024*1024)
+	oversizedBody := []byte(`{"repository":"metricguard-smoke/p6-oversized","report":"` +
+		string(oversized) + `"}`)
+	malformedBody := []byte(`{"repository":"metricguard-smoke/p6-malformed","report":`)
+	laughsBody := uploadRequestBody(t, "metricguard-smoke/p6-billion-laughs-shaped", map[string]any{
+		"a": string(bytes.Repeat([]byte("lol"), 1024)),
+		"b": []any{"ref_0", "ref_1", "ref_2"},
+	}, 0)
+	realBody := uploadRequestBody(t, "metricguard-smoke/p6-real", minimalValidSARIFReport(), 0)
+
+	for _, tc := range []struct {
+		label       string
+		body        []byte
+		contentType string
+		tier        string
+		want        int
+		wantStored  int
+	}{
+		{"oversized_credits_11MiB", oversizedBody, "application/json", "credits", http.StatusBadRequest, 0},
+		{"malformed_truncated_json", malformedBody, "application/json", "enterprise", http.StatusBadRequest, 0},
+		{
+			"deeply_nested_json",
+			uploadRequestBody(t, "metricguard-smoke/p6-deep", deeplyNestedReport(maxSARIFUploadJSONDepth+8), 0),
+			"application/json",
+			"enterprise",
+			http.StatusBadRequest,
+			0,
+		},
+		{"billion_laughs_shaped_json", laughsBody, "application/json", "enterprise", http.StatusUnprocessableEntity, 0},
+		{
+			"slow_loris_shaped_truncated_json",
+			[]byte(`{"repository":"metricguard-smoke/p6-slow","report":`),
+			"application/json",
+			"enterprise",
+			http.StatusBadRequest,
+			0,
+		},
+		{"wrong_content_type_valid_json", realBody, "text/plain", "enterprise", http.StatusUnsupportedMediaType, 0},
+		{"real_upload_minimal_sarif", realBody, "application/json", "enterprise", http.StatusCreated, 1},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			org := "org_sarif_upload_p6_lane_d_" + tc.label
+			seedResvWallet(t, pool, org, 0, 0)
+			clearScanErrors(t, pool, org)
+			clearSarifReports(t, pool, org)
+			h := newUploadHandler(t, pool)
+
+			rr := doUploadWithContentType(h, uploadCtx(org, "", false, tc.tier), tc.body, tc.contentType)
+
+			if rr.Code != tc.want {
+				t.Fatalf("status=%d body=%s, want %d", rr.Code, rr.Body.String(), tc.want)
+			}
+			if got := sarifReportCount(t, pool, org); got != tc.wantStored {
+				t.Fatalf("sarif_reports rows=%d, want %d", got, tc.wantStored)
+			}
+		})
 	}
 }
 

@@ -2,6 +2,7 @@ package parser
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -78,6 +79,24 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	if f.ObservedCardinality == nil || *f.ObservedCardinality != 17 ||
 		f.ObservedWindow != "7d" || f.ObservedProvider != "datadog" || f.LCFLStatus != "OBSERVED_BOUNDED" {
 		t.Fatalf("native LCFL sidecars mismatch: %+v", f)
+	}
+}
+
+func TestValidateReportFormatRejectsUnrecognizedJSON(t *testing.T) {
+	err := ValidateReportFormat([]byte(`{"a":"lol","b":["ref_1","ref_2"]}`))
+	if !errors.Is(err, ErrUnrecognizedReportFormat) {
+		t.Fatalf("ValidateReportFormat error=%v, want ErrUnrecognizedReportFormat", err)
+	}
+}
+
+func TestValidateReportFormatAcceptsEmptyReports(t *testing.T) {
+	for _, raw := range [][]byte{
+		[]byte(`{"runs":[]}`),
+		[]byte(`{"findings":[]}`),
+	} {
+		if err := ValidateReportFormat(raw); err != nil {
+			t.Fatalf("ValidateReportFormat(%s): %v", raw, err)
+		}
 	}
 }
 

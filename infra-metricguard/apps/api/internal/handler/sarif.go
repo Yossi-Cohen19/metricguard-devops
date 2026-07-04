@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	chimw "github.com/go-chi/chi/v5/middleware"
@@ -18,6 +21,60 @@ import (
 	"github.com/metricguard/api/internal/model"
 	"github.com/metricguard/api/internal/parser"
 )
+
+const maxSARIFUploadJSONDepth = 128
+
+func isSupportedSARIFUploadMediaType(contentType string) bool {
+	if strings.TrimSpace(contentType) == "" {
+		return false
+	}
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	switch strings.ToLower(mediaType) {
+	case "application/json", "application/sarif+json", "application/vnd.sarif+json":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateJSONDepth(body []byte, maxDepth int) error {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, b := range body {
+		if inString {
+			if escaped {
+				escaped = false
+				continue
+			}
+			switch b {
+			case '\\':
+				escaped = true
+			case '"':
+				inString = false
+			}
+			continue
+		}
+
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			if depth > maxDepth {
+				return fmt.Errorf("JSON nesting depth exceeds limit %d", maxDepth)
+			}
+		case '}', ']':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	return nil
+}
 
 // scanErrorMaskPatterns mirror middleware/logmask.go sensitivePatterns
 // (they live in a different package; duplicated here to avoid pulling
@@ -202,8 +259,17 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		maxBytes = 50 << 20
 	}
 
-	var req model.SARIFUploadRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBytes)).Decode(&req); err != nil {
+	if !isSupportedSARIFUploadMediaType(r.Header.Get("Content-Type")) {
+		uploadOutcome = "unsupported_media_type"
+		h.recordScanError(orgID, "", "other", "unsupported content type")
+		writeJSON(w, http.StatusUnsupportedMediaType, model.SARIFUploadResponse{
+			Message: "unsupported media type",
+		})
+		return
+	}
+
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBytes))
+	if err != nil {
 		// Record + return. http.MaxBytesReader's "too large" error message
 		// contains "http: request body too large", so we infer the kind.
 		kind := "decode"
@@ -212,6 +278,25 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 		uploadOutcome = kind
 		h.recordScanError(orgID, "", kind, err.Error())
+		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
+			Message: "invalid request body or payload too large",
+		})
+		return
+	}
+
+	if err := validateJSONDepth(body, maxSARIFUploadJSONDepth); err != nil {
+		uploadOutcome = "json_depth"
+		h.recordScanError(orgID, "", "decode", err.Error())
+		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
+			Message: "invalid request body or payload too large",
+		})
+		return
+	}
+
+	var req model.SARIFUploadRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		uploadOutcome = "decode"
+		h.recordScanError(orgID, "", "decode", err.Error())
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "invalid request body or payload too large",
 		})
@@ -235,6 +320,19 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		uploadOutcome = "marshal_error"
 		writeJSON(w, http.StatusBadRequest, model.SARIFUploadResponse{
 			Message: "failed to serialize report",
+		})
+		return
+	}
+
+	if err := parser.ValidateReportFormat(rawReport); err != nil {
+		uploadOutcome = "invalid_report_format"
+		h.recordScanError(orgID, req.Repository, "parse", err.Error())
+		status := http.StatusBadRequest
+		if parser.IsUnrecognizedReportFormat(err) {
+			status = http.StatusUnprocessableEntity
+		}
+		writeJSON(w, status, model.SARIFUploadResponse{
+			Message: "invalid report format",
 		})
 		return
 	}
