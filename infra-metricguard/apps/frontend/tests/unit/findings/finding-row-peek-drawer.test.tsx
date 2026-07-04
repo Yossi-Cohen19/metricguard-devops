@@ -61,9 +61,26 @@ describe('FindingRowPeekDrawer', () => {
     expect(screen.getByTestId('peek-skeleton')).toBeInTheDocument();
   });
 
-  it('renders Open full fix link to /findings/[id]', () => {
+  it('renders Open remediation link to /findings/[id]', () => {
     render(<Wrapper openId="f-1" />);
-    const link = screen.getByRole('link', { name: /open full fix/i });
+    const link = screen.getByRole('link', { name: /open remediation/i });
     expect(link.getAttribute('href')).toBe('/findings/f-1');
+  });
+
+  it('renders a single current-code preview when no after snippet exists', async () => {
+    FETCH.mockResolvedValueOnce({
+      code_before: ['REQUESTS.labels(path=request.path).inc()', 'more()', 'tail()'],
+      code_after: [],
+      file_path: 'controllers/metrics.py',
+      start_line: 118,
+    });
+
+    render(<Wrapper openId="f-1" />);
+    await act(async () => { await Promise.resolve(); });
+
+    expect(screen.getByText('Current code')).toBeInTheDocument();
+    expect(screen.getByText('REQUESTS.labels(path=request.path).inc()')).toBeInTheDocument();
+    expect(screen.queryByText('After')).not.toBeInTheDocument();
+    expect(screen.queryByText('a2()')).not.toBeInTheDocument();
   });
 });

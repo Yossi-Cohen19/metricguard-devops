@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { type ComponentProps, useState } from "react";
 import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
 import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Check, Copy, FileCode } from "lucide-react";
@@ -26,6 +26,10 @@ function detectLanguage(filePath: string): string {
 
 const customStyle = {
   ...oneDark,
+  comment: { ...oneDark.comment, color: "#9ca3af" },
+  prolog: { ...oneDark.prolog, color: "#9ca3af" },
+  doctype: { ...oneDark.doctype, color: "#9ca3af" },
+  cdata: { ...oneDark.cdata, color: "#9ca3af" },
   'pre[class*="language-"]': {
     ...oneDark['pre[class*="language-"]'],
     background: "transparent",
@@ -42,6 +46,10 @@ const customStyle = {
     fontFamily: "'JetBrains Mono', Menlo, monospace",
   },
 };
+
+function FocusablePre({ tabIndex, ...props }: ComponentProps<"pre">) {
+  return <pre {...props} tabIndex={tabIndex ?? 0} />;
+}
 
 function CopyButton({ text }: { text: string }) {
   const [copied, setCopied] = useState(false);
@@ -70,7 +78,7 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
         <div className="flex items-center justify-between border-b border-red-500/20 bg-red-500/5 px-3 py-2">
           <div className="flex items-center gap-2">
             <Badge variant="critical" className="text-[10px] px-1.5 py-0">BEFORE</Badge>
-            <span className="flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+            <span className="flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
               <FileCode className="h-3 w-3" />
               {filePath}:{startLine}
             </span>
@@ -80,9 +88,7 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
           <SyntaxHighlighter
             language={lang}
             style={customStyle}
-            showLineNumbers
-            startingLineNumber={startLine}
-            lineNumberStyle={{ color: "#3b4252", fontSize: "11px", minWidth: "2.5em", paddingRight: "1em" }}
+            PreTag={FocusablePre}
             wrapLines
             lineProps={() => ({ style: { background: "rgba(239, 68, 68, 0.04)" } })}
           >
@@ -95,8 +101,15 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
       <div className="overflow-hidden rounded-lg border border-emerald-500/20">
         <div className="flex items-center justify-between border-b border-emerald-500/20 bg-emerald-500/5 px-3 py-2">
           <div className="flex items-center gap-2">
-            <Badge variant="success" className="text-[10px] px-1.5 py-0">AFTER</Badge>
-            <span className="text-[11px] text-muted-foreground">Remediation</span>
+            <Badge
+              variant="success"
+              className="text-[10px] px-1.5 py-0 text-emerald-900 dark:text-emerald-300"
+            >
+              AFTER
+            </Badge>
+            <span className="text-[11px] text-slate-700 dark:text-slate-300">
+              Remediation
+            </span>
           </div>
           <CopyButton text={codeAfter} />
         </div>
@@ -104,9 +117,7 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
           <SyntaxHighlighter
             language={lang}
             style={customStyle}
-            showLineNumbers
-            startingLineNumber={startLine}
-            lineNumberStyle={{ color: "#3b4252", fontSize: "11px", minWidth: "2.5em", paddingRight: "1em" }}
+            PreTag={FocusablePre}
             wrapLines
             lineProps={() => ({ style: { background: "rgba(34, 197, 94, 0.04)" } })}
           >

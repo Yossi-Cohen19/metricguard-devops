@@ -14,8 +14,8 @@ import { SPRING } from "@/lib/motion";
  * lazily fetches the FindingDetail on first open and shows:
  *   - file_path:start_line header
  *   - first 3 lines of code_before
- *   - first 3 lines of code_after
- *   - "Open full fix" link to /findings/[id]
+ *   - first 3 lines of code_after when a machine-safe patch exists
+ *   - "Open remediation" link to /findings/[id]
  *
  * One-at-a-time invariant: the parent table holds a single `peekId`
  * state; only one drawer can be open at any moment.
@@ -84,6 +84,8 @@ export function FindingRowPeekDrawer({
 
   const before = (detail?.code_before ?? []).slice(0, 3);
   const after = (detail?.code_after ?? []).slice(0, 3);
+  const hasBefore = before.length > 0;
+  const hasAfter = after.length > 0;
   // FindingSummary lacks start_line; prefer fetched detail when the prop
   // is missing or non-positive. Test passes 42 explicitly.
   const displayLine = startLine > 0 ? startLine : detail?.start_line ?? 0;
@@ -109,7 +111,7 @@ export function FindingRowPeekDrawer({
             href={`/findings/${findingId}`}
             className="text-xs text-primary hover:underline"
           >
-            Open full fix →
+            Open remediation →
           </Link>
         </div>
 
@@ -118,38 +120,52 @@ export function FindingRowPeekDrawer({
             data-testid="peek-skeleton"
             className="space-y-1.5"
             aria-busy="true"
-            aria-label="Loading diff preview"
+            aria-label="Loading remediation preview"
           >
             <div className="h-3 w-3/4 rounded bg-muted/60 animate-pulse" />
             <div className="h-3 w-2/3 rounded bg-muted/60 animate-pulse" />
             <div className="h-3 w-1/2 rounded bg-muted/60 animate-pulse" />
           </div>
+        ) : !hasBefore && !hasAfter ? (
+          <div className="rounded bg-muted/40 p-2 text-xs text-muted-foreground">
+            Open the finding for remediation guidance.
+          </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
-            <div>
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
-                Before
+          <div
+            className={
+              hasBefore && hasAfter
+                ? "grid grid-cols-1 gap-3 text-xs font-mono md:grid-cols-2"
+                : "grid grid-cols-1 gap-3 text-xs font-mono"
+            }
+          >
+            {hasBefore && (
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
+                  {hasAfter ? "Before" : "Current code"}
+                </div>
+                <pre className="rounded bg-severity-critical/5 p-2 overflow-x-auto whitespace-pre-wrap">
+                  {before.map((line, i) => (
+                    <div key={i} className="text-severity-critical/90">
+                      {line}
+                    </div>
+                  ))}
+                </pre>
               </div>
-              <pre className="rounded bg-severity-critical/5 p-2 overflow-x-auto whitespace-pre-wrap">
-                {before.map((line, i) => (
-                  <div key={i} className="text-severity-critical/90">
-                    {line}
-                  </div>
-                ))}
-              </pre>
-            </div>
-            <div>
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
-                After
+            )}
+            {hasAfter && (
+              <div>
+                <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
+                  After
+                </div>
+                <pre className="rounded bg-severity-resolved/5 p-2 overflow-x-auto whitespace-pre-wrap">
+                  {after.map((line, i) => (
+                    <div key={i} className="text-severity-resolved/90">
+                      {line}
+                    </div>
+                  ))}
+                </pre>
               </div>
-              <pre className="rounded bg-severity-resolved/5 p-2 overflow-x-auto whitespace-pre-wrap">
-                {after.map((line, i) => (
-                  <div key={i} className="text-severity-resolved/90">
-                    {line}
-                  </div>
-                ))}
-              </pre>
-            </div>
+            )}
           </div>
         )}
       </m.div>

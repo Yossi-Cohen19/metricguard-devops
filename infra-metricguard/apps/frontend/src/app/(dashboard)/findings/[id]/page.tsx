@@ -4,12 +4,6 @@ import Link from "next/link";
 import { ArrowLeft, Zap, DollarSign, GitBranch, User, Tag, Shield, AlertTriangle, Layers, Clock, Hash } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-// Audit batch rank=17 — was a direct import. The dynamic wrapper defers
-// the react-syntax-highlighter + Prism bundle (~85 KB gzip) until the
-// component actually mounts, instead of including it in the initial
-// /findings/[id] chunk. Findings with no code_before/code_after never
-// mount it (gated below around line 470), so they never fetch the chunk.
-import { CodeDiff } from "./code-diff-dynamic.client";
 import { ConfidenceGauge } from "@/components/dashboard/confidence-gauge";
 import { DFATerminal } from "@/components/dashboard/dfa-terminal";
 import { FindingTaintTrace } from "@/components/findings/finding-taint-trace.client";
@@ -20,6 +14,7 @@ import {
   FindingSourceSnippet,
 } from "@/components/findings/finding-detail-enrichment";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
+import { FindingRemediationCard } from "@/components/findings/finding-remediation-card";
 import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
@@ -222,10 +217,6 @@ async function renderFindingDetailPage({
   const severityVariant: Record<string, "critical" | "high" | "medium" | "low" | "info" | "default"> = {
     critical: "critical", high: "high", medium: "medium", low: "low", info: "info",
   };
-  const hasCodeBefore = Array.isArray(finding.code_before) && finding.code_before.length > 0;
-  const hasCodeAfter = Array.isArray(finding.code_after) && finding.code_after.length > 0;
-  const hasRemediation = Boolean(finding.remediation_hint || hasCodeBefore || hasCodeAfter);
-
   return (
     <div className="space-y-6">
       {/* Back nav */}
@@ -446,53 +437,13 @@ async function renderFindingDetailPage({
         );
       })()}
 
-      {/* Code Diff. rank=86: guard with Array.isArray so a Go null
-          (or a parser regression returning a non-array) doesn't crash
-          the page on `.length` of null. */}
-      {hasRemediation && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Remediation</CardTitle>
-            {finding.remediation_hint && (
-              <p className="text-sm text-muted-foreground">{finding.remediation_hint}</p>
-            )}
-          </CardHeader>
-          <CardContent>
-            {hasCodeBefore && hasCodeAfter ? (
-              <CodeDiff
-                codeBefore={finding.code_before.join("\n")}
-                codeAfter={finding.code_after.join("\n")}
-                filePath={finding.file_path}
-                startLine={finding.start_line}
-              />
-            ) : (
-              <div className="grid gap-3 md:grid-cols-2">
-                {hasCodeBefore && (
-                  <div>
-                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Before</p>
-                    <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 text-xs leading-5">
-                      <code>{finding.code_before.join("\n")}</code>
-                    </pre>
-                  </div>
-                )}
-                {hasCodeAfter && (
-                  <div>
-                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">After</p>
-                    <pre className="overflow-x-auto rounded-md border bg-muted/40 p-3 text-xs leading-5">
-                      <code>{finding.code_after.join("\n")}</code>
-                    </pre>
-                  </div>
-                )}
-                {!hasCodeAfter && (
-                  <div className="rounded-md border bg-muted/35 p-3 text-sm text-muted-foreground">
-                    Machine-safe replacement code is unavailable for this finding.
-                  </div>
-                )}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+      <FindingRemediationCard
+        remediationHint={finding.remediation_hint}
+        codeBefore={finding.code_before}
+        codeAfter={finding.code_after}
+        filePath={finding.file_path}
+        startLine={finding.start_line}
+      />
     </div>
   );
 }
