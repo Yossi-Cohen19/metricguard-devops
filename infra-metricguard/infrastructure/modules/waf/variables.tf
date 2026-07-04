@@ -36,8 +36,8 @@ variable "enable_logging" {
   default     = true
 }
 
-variable "allow_prelaunch_body_route_exceptions" {
-  description = "When true, scope AWS CRS body subrules away from authenticated prelaunch API routes that legitimately store loopback telemetry endpoints or accept larger scanner reports. Other WAF rule groups still evaluate the request."
+variable "allow_prelaunch_waf_exceptions" {
+  description = "When true, scope AWS CRS away from (1) authenticated prelaunch API routes that legitimately store loopback telemetry endpoints or accept larger scanner reports, and (2) GET requests whose entire query string is an inert-charset Clerk __clerk_handshake redirect (the handshake JWT exceeds CRS's 2 KiB query-string cap). Other WAF rule groups still evaluate the request."
   type        = bool
   default     = false
 }

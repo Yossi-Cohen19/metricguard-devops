@@ -93,6 +93,68 @@ resource "aws_wafv2_web_acl" "this" {
     }
   }
 
+  # --- Rule 2b: query-string size guard with Clerk handshake exemption ---
+  # Replaces CRS SizeRestrictions_QUERYSTRING (overridden to COUNT below)
+  # when prelaunch exceptions are enabled: same 2 KiB threshold and field,
+  # but exempts query strings whose ENTIRE content is limited to an inert
+  # charset (no quotes, spaces, percent-encoding, slashes, or angle
+  # brackets — nothing SQLi/XSS/traversal-capable) and that carry a
+  # >=100-char __clerk_handshake token, so the exemption cannot be used to
+  # smuggle hostile payloads past the size cap.
+  dynamic "rule" {
+    for_each = var.allow_prelaunch_waf_exceptions ? [1] : []
+
+    content {
+      name     = "query-size-guard"
+      priority = 5
+
+      action {
+        block {}
+      }
+
+      statement {
+        and_statement {
+          statement {
+            size_constraint_statement {
+              field_to_match {
+                query_string {}
+              }
+              comparison_operator = "GT"
+              size                = 2048
+              text_transformation {
+                priority = 0
+                type     = "NONE"
+              }
+            }
+          }
+
+          statement {
+            not_statement {
+              statement {
+                regex_match_statement {
+                  field_to_match {
+                    query_string {}
+                  }
+                  regex_string = "^[A-Za-z0-9_.&=-]*__clerk_handshake=[A-Za-z0-9_.-]{100,}[A-Za-z0-9_.&=-]*$"
+                  text_transformation {
+                    priority = 0
+                    type     = "NONE"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${local.acl_name}-query-size-guard"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
   # --- Rule 3: AWS Core Rule Set (SQLi, XSS, path traversal) ---
   rule {
     name     = "aws-core-rule-set"
@@ -108,7 +170,7 @@ resource "aws_wafv2_web_acl" "this" {
         name        = "AWSManagedRulesCommonRuleSet"
 
         dynamic "scope_down_statement" {
-          for_each = var.allow_prelaunch_body_route_exceptions ? [1] : []
+          for_each = var.allow_prelaunch_waf_exceptions ? [1] : []
 
           content {
             not_statement {
@@ -151,6 +213,25 @@ resource "aws_wafv2_web_acl" "this" {
                   # KnownBadInputs, IP reputation, and SQLi rules remain active.
                 }
               }
+            }
+          }
+        }
+
+        # Clerk session handshakes redirect back with a
+        # __clerk_handshake=<JWT> query parameter of ~2.8 KiB, which trips
+        # CRS SizeRestrictions_QUERYSTRING (2 KiB cap) and 403s the whole
+        # dashboard sign-in flow. Scope-down nesting depth cannot express
+        # this exception, so instead: override that single subrule to COUNT
+        # and re-implement the same block in the custom
+        # query-size-guard rule below, which exempts only inert-charset
+        # handshake query strings.
+        dynamic "rule_action_override" {
+          for_each = var.allow_prelaunch_waf_exceptions ? [1] : []
+
+          content {
+            name = "SizeRestrictions_QUERYSTRING"
+            action_to_use {
+              count {}
             }
           }
         }
