@@ -13,7 +13,7 @@
 -- it from the existing plaintext key (in-SQL via pgcrypto digest(), which equals
 -- Go license.HashKey byte-for-byte), and adds a UNIQUE index. The plaintext
 -- `key` column stays in place during the dual-read rollout window; it is removed
--- in a later migration (021) once every pod reads by hash. See
+-- by migration 036 once every pod reads by hash. See
 -- prompts/r2_fix/sprint_03_b1_design.md §1.4.
 --
 -- Idempotent: re-runs as a no-op on a DB that already has key_hash.

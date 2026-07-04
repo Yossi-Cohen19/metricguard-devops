@@ -220,8 +220,8 @@ func (h *IntegrationsHandler) List(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		var cfg map[string]string
-		// B-1: secrets are read from the encrypted column only (no plaintext at rest).
-		_ = json.Unmarshal(decodeConfig(h.cr, encCfg, nil), &cfg)
+		// B-1: secrets are read from the encrypted column only.
+		_ = json.Unmarshal(decodeConfig(h.cr, encCfg), &cfg)
 		c := IntegrationConfigResponse{
 			Provider:    provider,
 			Enabled:     enabled,
@@ -355,25 +355,26 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Load existing config so we can merge — caller only sends fields
-	// they want to change. B-1: read from the encrypted column when present;
-	// legacy plaintext config is used only for pre-encryption rows.
+	// they want to change. B-1: read from the encrypted column only.
 	var existingEnc []byte
-	var existingPlain string
+	existingRow := false
 	if err := tx.QueryRow(ctx,
-		`SELECT config_enc, COALESCE(config::text, '{}') FROM integration_configs WHERE org_id = $1 AND provider = $2
+		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2
 		 FOR UPDATE`,
 		orgID, provider,
-	).Scan(&existingEnc, &existingPlain); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	).Scan(&existingEnc); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		// Transient DB error reading the existing row — surface as 503 so the
 		// caller can retry instead of silently overwriting with a blank merge
 		// blob (which would wipe Slack webhook URL / Jira API token).
 		h.log.Error("integrations toggle: read existing", "error", err, "provider", provider, "org_id", orgID)
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
 		return
+	} else if err == nil {
+		existingRow = true
 	}
 	cfg := map[string]string{}
-	if len(existingEnc) > 0 || strings.TrimSpace(existingPlain) != "" {
-		decoded, decErr := decodeConfigStrict(h.cr, existingEnc, []byte(existingPlain))
+	if existingRow {
+		decoded, decErr := decodeConfigStrict(h.cr, existingEnc)
 		if decErr != nil {
 			h.log.Error("integrations toggle: existing config decrypt failed", "error", decErr, "provider", provider, "org_id", orgID)
 			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "toggle failed"})
@@ -553,9 +554,7 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	mergedCfg, _ := json.Marshal(cfg)
 
-	// B-1: store the secret-bearing config envelope-encrypted ONLY; the legacy
-	// plaintext config column is never written (defaults to '{}'), so no Slack
-	// webhook URL / Jira API token lands at rest.
+	// B-1: store the secret-bearing config envelope-encrypted only.
 	encCfg, encErr := encodeConfig(h.cr, mergedCfg)
 	if encErr != nil {
 		h.log.Error("failed to encrypt integration config", "error", encErr, "provider", provider)
@@ -730,7 +729,7 @@ func (h *IntegrationsHandler) LcflEnv(w http.ResponseWriter, r *http.Request) {
 		}
 		var cfg map[string]string
 		// B-1: secrets read from the encrypted column only.
-		if err := json.Unmarshal(decodeConfig(h.cr, encCfg, nil), &cfg); err != nil {
+		if err := json.Unmarshal(decodeConfig(h.cr, encCfg), &cfg); err != nil {
 			continue
 		}
 		for k, v := range LcflProviderEnvVars(provider, cfg) {
@@ -850,7 +849,7 @@ func GetSlackConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto)
 	}
 	cfg := map[string]string{}
 	// B-1: secrets read from the encrypted column only.
-	_ = json.Unmarshal(decodeConfig(cr, encCfg, nil), &cfg)
+	_ = json.Unmarshal(decodeConfig(cr, encCfg), &cfg)
 	return SlackConfig{
 		Enabled:     enabled,
 		WebhookURL:  cfg["webhook_url"],
@@ -1038,7 +1037,7 @@ func GetJiraConfig(db DB, ctx context.Context, orgID string, cr *crypto.Crypto) 
 	}
 	cfg := map[string]string{}
 	// B-1: secrets read from the encrypted column only.
-	_ = json.Unmarshal(decodeConfig(cr, encCfg, nil), &cfg)
+	_ = json.Unmarshal(decodeConfig(cr, encCfg), &cfg)
 	return JiraConfig{
 		Enabled:     enabled,
 		BaseURL:     cfg["base_url"],

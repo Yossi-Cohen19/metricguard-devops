@@ -46,11 +46,39 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 		} else if !strings.Contains(upText, "'"+table+"'") {
 			t.Fatalf("020d_rls.sql must include %s in the org-scoped RLS table list", table)
 		}
-		if !strings.Contains(downText, "'"+table+"'") {
+		if table == "orgs" {
+			if !strings.Contains(downText, "DROP POLICY IF EXISTS orgs_self_isolation ON orgs") ||
+				!strings.Contains(downText, "ALTER TABLE orgs NO FORCE ROW LEVEL SECURITY") ||
+				!strings.Contains(downText, "ALTER TABLE orgs DISABLE ROW LEVEL SECURITY") {
+				t.Fatal("020d_rls_down.sql must explicitly roll back orgs_self_isolation and orgs RLS flags")
+			}
+		} else if !strings.Contains(downText, "'"+table+"'") {
 			t.Fatalf("020d_rls_down.sql must include %s in the rollback table list", table)
 		}
 		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(table) + `\b`).MatchString(smokeText) {
 			t.Fatalf("rls_staging_smoke.sh must include %s in TENANT_TABLES", table)
+		}
+	}
+}
+
+func TestRLSDownReversesRoleGrantsAndDefaultPrivileges(t *testing.T) {
+	down, err := os.ReadFile("../../migrations/pending/020d_rls_down.sql")
+	if err != nil {
+		t.Fatalf("read 020d_rls_down.sql: %v", err)
+	}
+	downText := string(down)
+	for _, want := range []string{
+		"ALTER DEFAULT PRIVILEGES IN SCHEMA public",
+		"REVOKE SELECT, INSERT, UPDATE, DELETE ON TABLES FROM metricguard_app",
+		"REVOKE USAGE, SELECT ON SEQUENCES FROM metricguard_app",
+		"REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM metricguard_app",
+		"REVOKE USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public FROM metricguard_app",
+		"REVOKE USAGE ON SCHEMA public FROM metricguard_app",
+		"relowner = 'metricguard_app'::regrole",
+		"DROP ROLE IF EXISTS metricguard_app",
+	} {
+		if !strings.Contains(downText, want) {
+			t.Fatalf("020d_rls_down.sql must reverse role/default privilege fragment %q", want)
 		}
 	}
 }

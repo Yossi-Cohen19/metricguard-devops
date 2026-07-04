@@ -70,16 +70,12 @@ func TestDecodeConfigStrictFailsClosedOnBadEncryptedConfig(t *testing.T) {
 		t.Fatalf("encrypt config: %v", err)
 	}
 
-	if _, err := decodeConfigStrict(wrong, enc, []byte(`{"prometheus_token":"legacy"}`)); !errors.Is(err, errConfigDecryptFailed) {
+	if _, err := decodeConfigStrict(wrong, enc); !errors.Is(err, errConfigDecryptFailed) {
 		t.Fatalf("decodeConfigStrict must fail closed on bad ciphertext, got %v", err)
 	}
 
-	got, err := decodeConfigStrict(nil, nil, []byte(`{"prometheus_token":"legacy"}`))
-	if err != nil {
-		t.Fatalf("legacy plaintext decode should succeed: %v", err)
-	}
-	if string(got) != `{"prometheus_token":"legacy"}` {
-		t.Fatalf("legacy plaintext mismatch: got %s", string(got))
+	if _, err := decodeConfigStrict(nil, nil); !errors.Is(err, errConfigDecryptFailed) {
+		t.Fatalf("decodeConfigStrict must fail closed when config_enc is missing, got %v", err)
 	}
 }
 

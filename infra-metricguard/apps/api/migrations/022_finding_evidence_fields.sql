@@ -14,7 +14,7 @@
 -- This migration is additive and backward-compatible: every column is NOT NULL
 -- with a benign default, so old CLI builds that omit the fields still insert
 -- cleanly and pre-022 rows read as empty/`[]`/`{}`. It is independent of the
--- pending 020d_rls / 021 migrations and can be applied in any order relative to
+-- pending 020d_rls / 036 migrations and can be applied in any order relative to
 -- them.
 
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS matched_gate       TEXT  NOT NULL DEFAULT '';

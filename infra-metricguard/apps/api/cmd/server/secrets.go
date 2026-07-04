@@ -46,10 +46,10 @@ func buildCrypto(cfg *config.Config, log *slog.Logger) (*crypto.Crypto, error) {
 }
 
 // columnExists reports whether a column is still present in the public schema.
-// The plaintext secret columns are dropped by migration 021 once this image is
+// The plaintext secret columns are dropped by migration 036 once this image is
 // fully rolled out; after that the backfill must be a clean no-op rather than a
 // source of undefined-column (42703) errors on every boot. Probing
-// information_schema lets 021 and this backfill ship in either order.
+// information_schema lets 036 and this backfill ship in either order.
 func columnExists(ctx context.Context, pool *pgxpool.Pool, table, column string) (bool, error) {
 	var exists bool
 	err := pool.QueryRow(ctx,
@@ -70,9 +70,9 @@ func columnExists(ctx context.Context, pool *pgxpool.Pool, table, column string)
 // Returns a joined error if any pass failed; the caller fails closed outside dev
 // (serving with half-migrated secrets surfaces empty integration configs / can
 // miss JTI revocations). Each plaintext pass is guarded by a column-existence
-// check so the routine is a no-op once migration 021 drops the plaintext
+// check so the routine is a no-op once migration 036 drops the plaintext
 // `licenses.key`, `licenses.jwt_token`, and `integration_configs.config`
-// columns. This routine eliminates the plaintext *values*; 021 drops the empty
+// columns. This routine eliminates the plaintext *values*; 036 drops the empty
 // columns.
 func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypto.Crypto, log *slog.Logger) error {
 	if cr == nil {
@@ -97,8 +97,8 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 	// 0) key_hash catch-up + plaintext-key removal. 019 backfilled key_hash in
 	// SQL, but a row written by a pre-019 pod during a rolling deploy has a
 	// plaintext key and no key_hash — recompute it here (digest() == HashKey),
-	// then null every plaintext key so none remains at rest. Skipped once 021
-	// has dropped the column.
+		// then null every plaintext key so none remains at rest. Skipped once 036
+		// has dropped the column.
 	if keyCol {
 		if _, err := pool.Exec(ctx,
 			`UPDATE licenses SET key_hash = digest(key, 'sha256') WHERE key_hash IS NULL AND key IS NOT NULL`,

@@ -60,9 +60,9 @@ func TestB1_HashedKeyLookup(t *testing.T) {
 	defer pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active)
-		 VALUES ($1, $2, $3, 'enterprise', now() + interval '30 days', true)`,
-		key, license.HashKey(key), org,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true)`,
+		license.HashKey(key), org,
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
@@ -107,24 +107,24 @@ func TestB1_EncryptedColumnsRoundTrip(t *testing.T) {
 		t.Fatalf("encodeJWT: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active, jwt_token, jwt_token_enc)
-		 VALUES ($1, $2, $3, 'enterprise', now() + interval '30 days', true, '', $4)`,
-		"mg_ent_enc", license.HashKey("mg_ent_enc"), org, enc,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, jwt_token_enc)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true, $3)`,
+		license.HashKey("mg_ent_enc"), org, enc,
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
-	var plain string
 	var encBack []byte
 	if err := pool.QueryRow(ctx,
-		`SELECT COALESCE(jwt_token,''), jwt_token_enc FROM licenses WHERE org_id = $1`, org,
-	).Scan(&plain, &encBack); err != nil {
+		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`, org,
+	).Scan(&encBack); err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if plain != "" {
-		t.Fatalf("plaintext jwt_token should be empty at rest, got %q", plain)
+	got, err := decodeJWT(cr, encBack)
+	if err != nil {
+		t.Fatalf("decodeJWT: %v", err)
 	}
-	if got := decodeJWT(cr, encBack, plain); got != jwt {
+	if got != jwt {
 		t.Fatalf("round-trip jwt = %q want %q", got, jwt)
 	}
 }

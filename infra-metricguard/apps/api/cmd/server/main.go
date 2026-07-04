@@ -494,7 +494,7 @@ func main() {
 	// closed: serving with half-migrated secrets surfaces empty integration
 	// configs and can miss JTI revocations during rollout, so we refuse to
 	// start. Migrations 019/020/020b/020c are applied by the `--migrate` job
-	// before this image rolls out; 021 (plaintext-column drop) makes this a
+	// before this image rolls out; 036 (plaintext-column drop) makes this a
 	// clean no-op via the column-existence guards.
 	bfCtx, bfCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	bfErr := backfillEncryptedSecrets(bfCtx, pool, cryptoEngine, log)
