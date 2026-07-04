@@ -8,6 +8,9 @@ tsconfig*.tsbuildinfo
 
 # Tests and local-only config are not needed in the runtime image.
 tests/
+!tests/a11y/
+!tests/a11y/fixtures/
+!tests/a11y/fixtures/**
 src/**/*.test.*
 src/**/__tests__/
 eslint-rules/
