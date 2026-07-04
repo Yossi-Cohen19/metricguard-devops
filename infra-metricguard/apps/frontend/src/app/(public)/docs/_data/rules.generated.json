@@ -7811,7 +7811,7 @@
         {
           "id": "MG-JSON-AZR-001",
           "anchor": "mg-json-azr-001",
-          "title": "Remove or bound the dynamic value for the affected metric label.",
+          "title": "Replace or remove the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -9045,7 +9045,7 @@
         {
           "id": "MG-PY-004",
           "anchor": "mg-py-004",
-          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
+          "title": "Replace or remove the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -9057,7 +9057,7 @@
         {
           "id": "MG-PY-DFA-001",
           "anchor": "mg-py-dfa-001",
-          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
+          "title": "Replace or remove the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -9117,7 +9117,7 @@
         {
           "id": "MG-STAT-PY-001",
           "anchor": "mg-stat-py-001",
-          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
+          "title": "Replace or remove the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
