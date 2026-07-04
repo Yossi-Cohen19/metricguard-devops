@@ -21,12 +21,12 @@ import (
 )
 
 func TestIsLcflProvider(t *testing.T) {
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz", "otel"} {
 		if !IsLcflProvider(p) {
 			t.Errorf("IsLcflProvider(%q) = false; want true", p)
 		}
 	}
-	for _, p := range []string{"", "jira", "slack", "teams", "PROMETHEUS", "lcfl"} {
+	for _, p := range []string{"", "jira", "slack", "teams", "PROMETHEUS", "lcfl", "opentelemetry"} {
 		if IsLcflProvider(p) {
 			t.Errorf("IsLcflProvider(%q) = true; want false", p)
 		}
@@ -165,6 +165,23 @@ func TestLcflValidateRequired(t *testing.T) {
 			"signoz_url":     "https://signoz.example/",
 			"signoz_api_key": "key",
 		}, ""},
+		// OTel router row: backend choice is required, then validation delegates
+		// to that backend's normal credential contract.
+		{"otel_missing_backend", "otel", map[string]string{}, "otel_backend"},
+		{"otel_bad_backend", "otel", map[string]string{
+			"otel_backend": "jaeger",
+		}, "otel_backend"},
+		{"otel_prometheus_missing_url", "otel", map[string]string{
+			"otel_backend": "prometheus",
+		}, "prometheus_url is required"},
+		{"otel_prometheus_complete", "otel", map[string]string{
+			"otel_backend":   "prometheus",
+			"prometheus_url": "https://prom.example/",
+		}, ""},
+		{"otel_mimir_complete", "otel", map[string]string{
+			"otel_backend": "mimir",
+			"mimir_url":    "https://mimir.example/",
+		}, ""},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -215,9 +232,10 @@ func TestPopulateLcflResponseMaskingHonored(t *testing.T) {
 		"tempo_span_attr_guard":      "1",
 		"signoz_url":                 "https://signoz.example/",
 		"signoz_api_key":             "signoz_key_secret",
+		"otel_backend":               "mimir",
 	}
 
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz", "otel"} {
 		c := IntegrationConfigResponse{Provider: p}
 		populateLcflResponse(&c, p, cfg)
 		switch p {
@@ -285,6 +303,16 @@ func TestPopulateLcflResponseMaskingHonored(t *testing.T) {
 			}
 			if c.SignozAPIKeyMask == cfg["signoz_api_key"] {
 				t.Errorf("signoz: API key NOT masked")
+			}
+		case "otel":
+			if c.OTelBackend != "mimir" {
+				t.Errorf("otel: backend should echo as mimir, got %q", c.OTelBackend)
+			}
+			if c.MimirURL != "https://mimir.example/" {
+				t.Errorf("otel: selected backend URL should echo, got %q", c.MimirURL)
+			}
+			if c.MimirTenantMask == cfg["mimir_tenant_id"] || c.MimirTokenMask == cfg["mimir_token"] {
+				t.Errorf("otel: selected backend tenant/token NOT masked")
 			}
 		}
 	}
@@ -488,10 +516,46 @@ func TestLcflProviderEnvVarsSignoz(t *testing.T) {
 	}
 }
 
+func TestLcflProviderEnvVarsOTelMimir(t *testing.T) {
+	cfg := map[string]string{
+		"otel_backend":    "mimir",
+		"mimir_url":       "https://mimir.example/",
+		"mimir_tenant_id": "tenant-otel",
+		"mimir_token":     "mimir-token",
+	}
+	got := LcflProviderEnvVars("otel", cfg)
+	want := map[string]string{
+		"MG_OTEL_BACKEND":    "mimir",
+		"MG_MIMIR_ENABLED":   "1",
+		"MG_MIMIR_URL":       "https://mimir.example/",
+		"MG_MIMIR_TENANT_ID": "tenant-otel",
+		"MG_MIMIR_TOKEN":     "mimir-token",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("otel/mimir %s = %q; want %q", k, got[k], v)
+		}
+	}
+}
+
+func TestLcflProviderEnvVarsOTelRequiresBackendGateVars(t *testing.T) {
+	for _, cfg := range []map[string]string{
+		{"otel_backend": "mimir"},
+		{"otel_backend": "tempo"},
+		{"otel_backend": "signoz", "signoz_url": "https://signoz.example/"},
+		{"otel_backend": "prometheus"},
+	} {
+		got := LcflProviderEnvVars("otel", cfg)
+		if len(got) != 0 {
+			t.Errorf("otel row with incomplete backend config emitted env vars: cfg=%+v got=%+v", cfg, got)
+		}
+	}
+}
+
 func TestLcflProviderEnvVarsEmptyOnMissingCreds(t *testing.T) {
 	// Each provider should yield an empty map when credentials are
 	// missing — the scanner stamps NOT_QUERIED rather than crashing.
-	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz"} {
+	for _, p := range []string{"prometheus", "datadog", "cloudwatch", "gcp", "azure", "mimir", "tempo", "signoz", "otel"} {
 		got := LcflProviderEnvVars(p, map[string]string{})
 		if len(got) != 0 {
 			t.Errorf("LcflProviderEnvVars(%q, empty) = %+v; want empty", p, got)
@@ -655,6 +719,44 @@ func TestLcflEnvHandler(t *testing.T) {
 	for k := range resp.Env {
 		if strings.Contains(strings.ToLower(k), "slack") || strings.Contains(strings.ToLower(k), "webhook") {
 			t.Errorf("non-LCFL provider leaked into env: %q", k)
+		}
+	}
+}
+
+func TestLcflEnvHandlerIncludesOTelBackendRouter(t *testing.T) {
+	cr := newLcflTestCrypto(t)
+	db := &lcflEnvDB{rows: &lcflEnvRows{rows: []lcflEnvRow{
+		{provider: "otel", encCfg: encLcflCfg(t, cr, map[string]string{
+			"otel_backend":          "tempo",
+			"tempo_url":             "https://tempo.otel.acme.io",
+			"tempo_basic_auth":      "otel-user:otel-pass",
+			"tempo_span_attr_guard": "1",
+		})},
+	}}}
+	h := NewIntegrationsHandler(db, slog.Default(), cr)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/integrations/lcfl/env", nil)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_test"))
+	rec := httptest.NewRecorder()
+	h.LcflEnv(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp LcflEnvResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v (body: %s)", err, rec.Body.String())
+	}
+	want := map[string]string{
+		"MG_OTEL_BACKEND":          "tempo",
+		"MG_TEMPO_ENABLED":         "1",
+		"MG_TEMPO_URL":             "https://tempo.otel.acme.io",
+		"MG_TEMPO_BASIC_AUTH":      "otel-user:otel-pass",
+		"MG_TEMPO_SPAN_ATTR_GUARD": "1",
+	}
+	for k, v := range want {
+		if resp.Env[k] != v {
+			t.Errorf("env[%q]: got %q want %q", k, resp.Env[k], v)
 		}
 	}
 }

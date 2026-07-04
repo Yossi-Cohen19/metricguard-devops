@@ -47,7 +47,8 @@ export type LcflProvider =
   | "azure"
   | "mimir"
   | "tempo"
-  | "signoz";
+  | "signoz"
+  | "otel";
 
 export const LCFL_PROVIDERS: LcflProvider[] = [
   "prometheus",
@@ -58,6 +59,7 @@ export const LCFL_PROVIDERS: LcflProvider[] = [
   "mimir",
   "tempo",
   "signoz",
+  "otel",
 ];
 
 // Shape returned by GET /api/v1/integrations. Each LCFL provider row
@@ -101,6 +103,8 @@ export interface LcflProviderConfig {
   // SigNoz
   signoz_url?: string;
   signoz_api_key_mask?: string;
+  // OpenTelemetry backend router
+  otel_backend?: "prometheus" | "mimir" | "tempo" | "signoz";
 }
 
 // PUT body — only sends fields the UI actually changes. Empty string
@@ -137,4 +141,5 @@ export interface LcflProviderUpdate {
   tempo_span_attr_guard?: boolean;
   signoz_url?: string;
   signoz_api_key?: string;
+  otel_backend?: "prometheus" | "mimir" | "tempo" | "signoz";
 }

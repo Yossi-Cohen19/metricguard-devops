@@ -26,6 +26,7 @@ function lcflFetchMock() {
           { provider: "mimir", enabled: false },
           { provider: "tempo", enabled: false },
           { provider: "signoz", enabled: false },
+          { provider: "otel", enabled: false },
         ]),
         { status: 200 },
       );
@@ -37,6 +38,17 @@ function lcflFetchMock() {
           enabled: true,
           mimir_url: "https://mimir.example.com",
           mimir_token_mask: "mimi…oken",
+        }),
+        { status: 200 },
+      );
+    }
+    if (url === "/api/proxy/integrations/otel" && init?.method === "PUT") {
+      return new Response(
+        JSON.stringify({
+          provider: "otel",
+          enabled: true,
+          otel_backend: "mimir",
+          mimir_url: "https://mimir.example.com",
         }),
         { status: 200 },
       );
@@ -99,6 +111,32 @@ describe("<LcflProvidersSection /> OTel backend group", () => {
       enabled: true,
       mimir_url: "https://mimir.example.com",
       mimir_token: "mimir-token",
+    });
+  });
+
+  it("saves the OpenTelemetry router with a selected backend", async () => {
+    render(<LcflProvidersSection isAdmin />);
+
+    const routerTitle = await screen.findByText("OpenTelemetry router");
+    const routerRow = routerTitle.closest("div.rounded-lg") as HTMLElement;
+    fireEvent.click(within(routerRow).getByRole("button", { name: "Edit" }));
+
+    fireEvent.change(screen.getByDisplayValue("Prometheus"), {
+      target: { value: "mimir" },
+    });
+    fireEvent.change(screen.getByPlaceholderText("https://mimir.example.com"), {
+      target: { value: "https://mimir.example.com" },
+    });
+    fireEvent.click(within(routerRow).getByRole("button", { name: /Save & enable/i }));
+
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith("OpenTelemetry router enabled"));
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    const put = fetchMock.mock.calls.find(([url]) => url === "/api/proxy/integrations/otel");
+    expect(put).toBeDefined();
+    expect(JSON.parse(put![1].body as string)).toEqual({
+      enabled: true,
+      otel_backend: "mimir",
+      mimir_url: "https://mimir.example.com",
     });
   });
 
