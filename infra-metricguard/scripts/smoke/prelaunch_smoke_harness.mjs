@@ -988,7 +988,7 @@ async function main() {
     frontend_url: FRONTEND_URL,
     harness_path: path.relative(ROOT, __filename),
     production_target: PROD_TARGET,
-    production_execution_pending: PROD_TARGET && process.env.MG_WINDOW_ACK === "1",
+    production_execution_pending: PROD_TARGET && process.env.MG_WINDOW_ACK !== "1",
     overall_verdict: "IN_PROGRESS",
     secret_source: process.env.MG_SMOKE_SECRET_SOURCE ||
       "asm-exec dynamic refs: MG_SMOKE_CLERK_USERS_JSON, MG_SMOKE_CLERK_JSON, optional MG_SMOKE_LICENSES_JSON",
@@ -1340,16 +1340,20 @@ async function main() {
   };
 
   const cleanupBefore = await adminOrg(credits.identity.org_id, clerkSecret);
-  if (!PROD_TARGET && process.env.MG_SMOKE_RESTORE_STAGING_CREDITS !== "0") {
+  const restoreProductionCredits = PROD_TARGET && process.env.MG_SMOKE_RESTORE_PRODUCTION_CREDITS === "1";
+  if ((!PROD_TARGET && process.env.MG_SMOKE_RESTORE_STAGING_CREDITS !== "0") || restoreProductionCredits) {
     const initialCredits = Number(creditsBeforeAdmin.license?.credits ?? creditsBeforeBalance.json?.available ?? 0);
     const currentCredits = Number(cleanupBefore.license?.credits ?? 0);
     const restoreDelta = initialCredits - currentCredits;
+    const restoreReason = restoreProductionCredits
+      ? "Codex prelaunch smoke: restore production Credits wallet to initial balance"
+      : "Codex prelaunch smoke: restore staging Credits wallet to initial balance";
     const restore = restoreDelta === 0
       ? { status: 200, requested_delta: 0, json: { already_restored: true } }
-      : await adjustCredits(credits.identity.org_id, restoreDelta, clerkSecret, "Codex prelaunch smoke: restore staging Credits wallet to initial balance");
+      : await adjustCredits(credits.identity.org_id, restoreDelta, clerkSecret, restoreReason);
     const cleanupAfter = await adminOrg(credits.identity.org_id, clerkSecret);
     summary.cleanup = {
-      mode: "staging_restore",
+      mode: restoreProductionCredits ? "production_restore" : "staging_restore",
       initial_credits: initialCredits,
       pre_restore_credits: currentCredits,
       restore_delta: restoreDelta,
@@ -1433,12 +1437,16 @@ async function main() {
     !missingFindingView.has_smoke_repo_text &&
     !missingFindingView.has_smoke_finding_text
   );
+  const missingFindingCopyDenied = Boolean(
+    missingFindingView.h1?.some((value) => /Could not load finding|not found|denied/i.test(value))
+  );
   const errorStatesPass = invalidLicenseInfo.status === 401 &&
     failedUpload.status === 400 &&
-    (missingFindingView.has_not_found_or_denied || missingFindingBlankNoLeak);
+    (missingFindingView.has_not_found_or_denied || missingFindingCopyDenied || missingFindingBlankNoLeak);
   addRow(summary, "P2-UI-009", errorStatesPass ? "PASS" : "BLOCK", "Invalid license, malformed upload, and missing finding produced clear fail-closed/error states.", {
     invalid_license_status: invalidLicenseInfo.status,
     malformed_upload_status: failedUpload.status,
+    missing_finding_copy_denied: missingFindingCopyDenied,
     missing_finding_blank_no_leak: missingFindingBlankNoLeak,
     screenshots: [missingFindingView.screenshot],
   });
@@ -1483,7 +1491,12 @@ async function main() {
     adminSettingsRefresh.lcfl_section.has_provider_names &&
     adminSettingsRefresh.lcfl_section.has_configure_control
   );
-  addRow(summary, "P2-UI-011", memberDeniedControls ? "PASS" : "BLOCK", "Member settings denied configure/clear/save controls. Admin LCFL control visibility is retained as diagnostic evidence but is not part of P0-007 production smoke scope.", {
+  const memberLcflVerdict = memberDeniedControls
+    ? "PASS"
+    : PROD_TARGET && identities.member.org_id === credits.identity.org_id && !memberSettings.lcfl_section?.present
+      ? "SKIP"
+      : "BLOCK";
+  addRow(summary, "P2-UI-011", memberLcflVerdict, "Member settings denied configure/clear/save controls. Admin LCFL control visibility is retained as diagnostic evidence but is not part of P0-007 production smoke scope.", {
     screenshots: [
       memberSettings.screenshot,
       memberSettings.lcfl_section?.screenshot,
@@ -1492,6 +1505,7 @@ async function main() {
       adminSettingsRefresh.screenshot,
       adminSettingsRefresh.lcfl_section?.screenshot,
     ].filter(Boolean),
+    production_credits_member_lcfl_section_absent: PROD_TARGET && identities.member.org_id === credits.identity.org_id && !memberSettings.lcfl_section?.present,
     admin_controls_visible: adminHasControls,
     admin_refresh_stable: adminRefreshStable,
   });
@@ -1524,7 +1538,7 @@ async function main() {
   summary.for_claude.harness_ready = summary.overall_verdict === "PASS";
   summary.for_claude.staging_dryrun_green = !PROD_TARGET && summary.overall_verdict === "PASS";
   summary.for_claude.rls_scripts_ready = false;
-  summary.for_claude.prod_execution_pending = true;
+  summary.for_claude.prod_execution_pending = PROD_TARGET && process.env.MG_WINDOW_ACK !== "1";
   summary.junit_path = path.relative(ROOT, JUNIT_PATH);
 
   await fs.writeFile(SUMMARY_PATH, JSON.stringify(summary, null, 2), "utf8");

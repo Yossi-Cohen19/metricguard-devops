@@ -16,7 +16,9 @@ for arg in "$@"; do
 done
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
+if ! ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null)"; then
+  ROOT="${MG_REPO_ROOT:-$(pwd)}"
+fi
 RUN_TS="$(date -u +%Y%m%dT%H%M%SZ)"
 ENVIRONMENT="${MG_RLS_ENV:-${MG_SMOKE_ENV:-staging}}"
 OUT_DIR="${MG_RLS_EVIDENCE_DIR:-${ROOT}/infra-metricguard/scripts/smoke/evidence/rls_db_${ENVIRONMENT}_${RUN_TS}}"
@@ -91,6 +93,17 @@ require_clean_org_id() {
   fi
 }
 
+org_label() {
+  local value="$1"
+  if [[ "$value" == "$MG_RLS_ORG_A" ]]; then
+    printf 'org_a'
+  elif [[ "$value" == "$MG_RLS_ORG_B" ]]; then
+    printf 'org_b'
+  else
+    printf 'org_unknown'
+  fi
+}
+
 if [[ "$DRY_RUN" == "1" ]]; then
   command -v psql >/dev/null 2>&1 || { PROBES="$(append_probe "$PROBES" preflight FAIL "psql not found")"; write_summary "BLOCK" "$PROBES" >/dev/null; exit 1; }
   command -v jq >/dev/null 2>&1 || { echo "jq not found" >&2; exit 1; }
@@ -128,7 +141,9 @@ PROBES="$(append_probe "$PROBES" bypassrls PASS "app role has no BYPASSRLS")"
 
 probe_direction_table() {
   local viewer="$1" target="$2" table="$3"
-  local selected updated deleted
+  local selected updated deleted viewer_label target_label
+  viewer_label="$(org_label "$viewer")"
+  target_label="$(org_label "$target")"
   selected="$(psql_app <<SQL
 BEGIN;
 SELECT set_config('app.org_id', '${viewer}', true);
@@ -138,10 +153,10 @@ SQL
 )"
   selected="$(tail -n 1 <<<"$selected")"
   if [[ "$selected" != "0" ]]; then
-    PROBES="$(append_probe "$PROBES" "${table}.${viewer}.select_${target}" FAIL "selected ${selected} target rows")"
+    PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.select_${target_label}" FAIL "selected ${selected} target rows")"
     return
   fi
-  PROBES="$(append_probe "$PROBES" "${table}.${viewer}.select_${target}" PASS "selected zero target rows")"
+  PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.select_${target_label}" PASS "selected zero target rows")"
 
   updated="$(psql_app <<SQL
 BEGIN;
@@ -153,10 +168,10 @@ SQL
 )"
   updated="$(tail -n 1 <<<"$updated")"
   if [[ "$updated" != "0" ]]; then
-    PROBES="$(append_probe "$PROBES" "${table}.${viewer}.update_${target}" FAIL "updated ${updated} target rows")"
+    PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.update_${target_label}" FAIL "updated ${updated} target rows")"
     return
   fi
-  PROBES="$(append_probe "$PROBES" "${table}.${viewer}.update_${target}" PASS "updated zero target rows")"
+  PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.update_${target_label}" PASS "updated zero target rows")"
 
   deleted="$(psql_app <<SQL
 BEGIN;
@@ -168,10 +183,10 @@ SQL
 )"
   deleted="$(tail -n 1 <<<"$deleted")"
   if [[ "$deleted" != "0" ]]; then
-    PROBES="$(append_probe "$PROBES" "${table}.${viewer}.delete_${target}" FAIL "deleted ${deleted} target rows")"
+    PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.delete_${target_label}" FAIL "deleted ${deleted} target rows")"
     return
   fi
-  PROBES="$(append_probe "$PROBES" "${table}.${viewer}.delete_${target}" PASS "deleted zero target rows")"
+  PROBES="$(append_probe "$PROBES" "${table}.${viewer_label}.delete_${target_label}" PASS "deleted zero target rows")"
 }
 
 for table in licenses sarif_reports findings; do
