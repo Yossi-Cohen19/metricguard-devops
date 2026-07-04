@@ -863,6 +863,7 @@ echo ""
 # Launch shards
 # ──────────────────────────────────────────────────────────────────
 declare -a INSTANCE_IDS
+declare -a INSTANCE_SHARDS
 declare -a FAILED_SHARDS
 
 # MG_ONLY_SHARDS — restrict the launch to a subset of shards (space- or
@@ -1047,7 +1048,7 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
@@ -1107,6 +1108,7 @@ USERDATA_EOF
 
   if echo "$INSTANCE_ID" | grep -q "^i-"; then
     INSTANCE_IDS+=("$INSTANCE_ID")
+    INSTANCE_SHARDS+=("$SHARD")
     echo "  Launched: $INSTANCE_ID"
   else
     echo "  FAILED S${SHARD}: $INSTANCE_ID"
@@ -1119,7 +1121,10 @@ done
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 
 echo ""
-echo "All ${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
+LAUNCHED_SHARD_COUNT=${#INSTANCE_IDS[@]}
+LAUNCHED_SHARDS="${INSTANCE_SHARDS[*]:-}"
+
+echo "All ${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
 sleep 15
 
 mkdir -p "${HOME}/.metricguard"
@@ -1128,24 +1133,28 @@ ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
+LAUNCHED_SHARDS=${LAUNCHED_SHARDS}
 SIDECAR_EOF
 echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
 
-# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × NUM_SHARDS shards.
+# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × launched shards.
 # 5h estimated wall (vs r953-only 3.5h baseline).
-HOURLY=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60" | bc))
-TOTAL=$(printf '%.2f' $(echo "${NUM_SHARDS} * 0.60 * 5" | bc))
+HOURLY=$(printf '%.2f' $(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc))
+TOTAL=$(printf '%.2f' $(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc))
 echo ""
 echo "================================================================"
-echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${NUM_SHARDS} shards)"
+echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} shards)"
 echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (64 vCPU, 128GB ARM64)"
-echo "  Cost: ~\$0.60/hr × ${NUM_SHARDS} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
+if [ -n "${LAUNCHED_SHARDS}" ]; then
+  echo "  Launched shards: ${LAUNCHED_SHARDS}"
+fi
+echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
 echo "================================================================"
 
-ACTUAL_SHARDS=${#INSTANCE_IDS[@]}
 declare -a SHARD_IPS
-for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
-  SHARD=$((i + 1))
+if [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
+  SHARD="${INSTANCE_SHARDS[$i]}"
   IID="${INSTANCE_IDS[$i]}"
   PUBLIC_IP=$(aws ec2 describe-instances \
     --region "$REGION" \
@@ -1158,13 +1167,16 @@ for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
   echo "    SSH: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
   echo "    Log: sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log"
 done
+fi
 
 echo ""
 echo "Tail logs:"
-for i in $(seq 0 $((ACTUAL_SHARDS - 1))); do
-  SHARD=$((i + 1))
+if [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
+  SHARD="${INSTANCE_SHARDS[$i]}"
   echo "  S${SHARD}: ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -o ServerAliveCountMax=10 -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log\""
 done
+fi
 
 echo ""
 echo "Check done:  aws s3 ls ${S3_BUCKET}/${ROUND}/ --recursive | grep _DONE"
