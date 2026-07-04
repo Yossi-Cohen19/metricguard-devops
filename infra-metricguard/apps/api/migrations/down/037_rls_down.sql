@@ -1,6 +1,6 @@
--- pending/020d_rls_down.sql
+-- 037_rls_down.sql
 --
--- Reverse of 020d_rls.sql. Drops the policies, disables RLS on every tenant
+-- Reverse of 037_rls.sql. Drops the policies, disables RLS on every tenant
 -- table + orgs, revokes the explicit grants/default privileges, and drops the
 -- metricguard_app role created by the up migration.
 --

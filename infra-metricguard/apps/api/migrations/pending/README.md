@@ -12,27 +12,8 @@ The former `021_drop_plaintext_secrets.sql` was promoted into the normal applied
 sequence as `036_drop_plaintext_secrets.sql` after the encrypted-column-only API
 paths and fail-closed startup backfill were approved for rollout.
 
-## 020d_rls.sql (B-2)
+The former `020d_rls.sql` was promoted into the normal applied sequence as
+`037_rls.sql` during the coordinated production-window rollout after the app-role
+secret path, master-role `BYPASSRLS`, and two-pool deploy sequence were verified.
 
-Enables and forces row-level security on every tenant-scoped table, with
-`metricguard_app` as the non-`BYPASSRLS` request role. This stays pending because
-applying it before the API is deployed with request-role credentials and
-per-request `SET LOCAL app.org_id` would turn tenant reads into empty result
-sets.
-
-Apply only as a coordinated staging/prod step:
-
-1. Provision the `metricguard_app` password through the normal secret path.
-2. Deploy an image configured with `MG_DB_APP_USER` and `MG_REQUIRE_RLS=1`.
-3. Apply `020d_rls.sql` through the migration job or `psql`.
-4. Run the RLS smoke:
-
-   ```bash
-   MG_TEST_DB_DSN='postgres://<master-redacted>@...' \
-   MG_TEST_DB_APP_DSN='postgres://metricguard_app:<redacted>@...' \
-   infra-metricguard/scripts/smoke/rls_staging_smoke.sh
-   ```
-
-The smoke verifies that the request role is not `BYPASSRLS`, every tenant table
-has `FORCE ROW LEVEL SECURITY`, every org-isolation policy exists, and the Go
-`TestRLS_*` integration tests deny cross-org reads and writes.
+No pending migrations are queued at this time.

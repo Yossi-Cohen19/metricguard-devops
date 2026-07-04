@@ -50,6 +50,10 @@ runtimeEnv: production
 # (Sprint F / audit A37-004).
 requireSecrets: true
 
+rlsRequestRole:
+  enabled: true
+  requireRLS: true
+
 aws:
   region: us-east-1
 

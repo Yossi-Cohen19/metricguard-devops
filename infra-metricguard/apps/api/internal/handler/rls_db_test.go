@@ -21,13 +21,13 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 		t.Fatal("no org-scoped tables discovered from migrations")
 	}
 
-	up, err := os.ReadFile("../../migrations/pending/020d_rls.sql")
+	up, err := os.ReadFile("../../migrations/037_rls.sql")
 	if err != nil {
-		t.Fatalf("read 020d_rls.sql: %v", err)
+		t.Fatalf("read 037_rls.sql: %v", err)
 	}
-	down, err := os.ReadFile("../../migrations/pending/020d_rls_down.sql")
+	down, err := os.ReadFile("../../migrations/down/037_rls_down.sql")
 	if err != nil {
-		t.Fatalf("read 020d_rls_down.sql: %v", err)
+		t.Fatalf("read 037_rls_down.sql: %v", err)
 	}
 	smoke, err := os.ReadFile("../../../../scripts/smoke/rls_staging_smoke.sh")
 	if err != nil {
@@ -41,19 +41,19 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 		if table == "orgs" {
 			if !strings.Contains(upText, "ALTER TABLE orgs FORCE ROW LEVEL SECURITY") ||
 				!strings.Contains(upText, "CREATE POLICY orgs_self_isolation ON orgs") {
-				t.Fatal("020d_rls.sql must force RLS and create orgs_self_isolation on orgs")
+				t.Fatal("037_rls.sql must force RLS and create orgs_self_isolation on orgs")
 			}
 		} else if !strings.Contains(upText, "'"+table+"'") {
-			t.Fatalf("020d_rls.sql must include %s in the org-scoped RLS table list", table)
+			t.Fatalf("037_rls.sql must include %s in the org-scoped RLS table list", table)
 		}
 		if table == "orgs" {
 			if !strings.Contains(downText, "DROP POLICY IF EXISTS orgs_self_isolation ON orgs") ||
 				!strings.Contains(downText, "ALTER TABLE orgs NO FORCE ROW LEVEL SECURITY") ||
 				!strings.Contains(downText, "ALTER TABLE orgs DISABLE ROW LEVEL SECURITY") {
-				t.Fatal("020d_rls_down.sql must explicitly roll back orgs_self_isolation and orgs RLS flags")
+				t.Fatal("037_rls_down.sql must explicitly roll back orgs_self_isolation and orgs RLS flags")
 			}
 		} else if !strings.Contains(downText, "'"+table+"'") {
-			t.Fatalf("020d_rls_down.sql must include %s in the rollback table list", table)
+			t.Fatalf("037_rls_down.sql must include %s in the rollback table list", table)
 		}
 		if !regexp.MustCompile(`\b` + regexp.QuoteMeta(table) + `\b`).MatchString(smokeText) {
 			t.Fatalf("rls_staging_smoke.sh must include %s in TENANT_TABLES", table)
@@ -62,9 +62,9 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 }
 
 func TestRLSDownReversesRoleGrantsAndDefaultPrivileges(t *testing.T) {
-	down, err := os.ReadFile("../../migrations/pending/020d_rls_down.sql")
+	down, err := os.ReadFile("../../migrations/down/037_rls_down.sql")
 	if err != nil {
-		t.Fatalf("read 020d_rls_down.sql: %v", err)
+		t.Fatalf("read 037_rls_down.sql: %v", err)
 	}
 	downText := string(down)
 	for _, want := range []string{
@@ -78,7 +78,7 @@ func TestRLSDownReversesRoleGrantsAndDefaultPrivileges(t *testing.T) {
 		"DROP ROLE IF EXISTS metricguard_app",
 	} {
 		if !strings.Contains(downText, want) {
-			t.Fatalf("020d_rls_down.sql must reverse role/default privilege fragment %q", want)
+			t.Fatalf("037_rls_down.sql must reverse role/default privilege fragment %q", want)
 		}
 	}
 }
@@ -111,7 +111,7 @@ func orgScopedTablesFromMigrations() ([]string, error) {
 }
 
 // TestRLS_OrgScopedDB validates B-2 row-level security end-to-end through the Go
-// OrgScopedDB layer against a live Postgres with migration pending/020d applied.
+// OrgScopedDB layer against a live Postgres with migration 037 applied.
 //
 // Requires:
 //   - MG_TEST_DB_DSN     : master/superuser (BYPASSRLS) DSN, to seed + clean up.

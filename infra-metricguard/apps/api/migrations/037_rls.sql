@@ -1,11 +1,11 @@
--- 020d_rls.sql  (PENDING — applied as a COORDINATED step, NOT auto-run)
+-- 037_rls.sql
 --
 -- B-2 / G4 Issue 4: row-level security for defense-in-depth tenant isolation.
 -- A single missed `WHERE org_id = $1` in any handler is currently a mass
 -- cross-tenant breach with no tripwire; RLS makes the database itself enforce
 -- isolation.
 --
--- WHY PENDING (do NOT drop into migrations/):
+-- COORDINATED ROLLOUT NOTE:
 -- FORCE ROW LEVEL SECURITY applies to EVERY role except BYPASSRLS roles. If this
 -- runs while the API still connects only as the master role with no per-request
 -- `app.org_id` set, every tenant query returns zero rows -> total outage. It must
