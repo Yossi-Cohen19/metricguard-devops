@@ -43,6 +43,7 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
     created_at: "2026-07-03T00:00:00Z",
     resolved_at: null,
     classification: "TRUE_DANGER",
+    matched_gate: "ssa_validated",
     taint_path: ["request", "labels", "Counter.inc"],
     evidence: {
       ssa: { sink: "prometheus_client.Counter.labels" },
@@ -68,7 +69,7 @@ describe("finding detail enrichment panels", () => {
     expect(panel).toHaveTextContent("user_id");
     expect(panel).toHaveTextContent("Metric:");
     expect(panel).toHaveTextContent("phase2_requests");
-    expect(panel).toHaveTextContent("TRUE_DANGER");
+    expect(panel).toHaveTextContent("True danger · SSA validated gate");
     expect(panel).toHaveTextContent("abcdef123456");
   });
 

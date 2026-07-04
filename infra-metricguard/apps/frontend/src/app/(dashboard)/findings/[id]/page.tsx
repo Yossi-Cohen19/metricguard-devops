@@ -19,6 +19,7 @@ import {
   FindingProvenancePanel,
   FindingSourceSnippet,
 } from "@/components/findings/finding-detail-enrichment";
+import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
@@ -88,6 +89,9 @@ var httpRequestsByUserBucket = prometheus.NewHistogramVec(
   metric_name: "http_requests_total",
   scan_tier: "enterprise",
   category: "DYNAMIC_LABEL_VALUE",
+  classification: "TRUE_DANGER",
+  matched_gate: "ssa_validated",
+  ssa_sink: "prometheus.CounterVec.WithLabelValues",
   created_at: "2026-03-15T14:23:00Z",
   resolved_at: null,
   // R904 enrichment
@@ -234,10 +238,14 @@ async function renderFindingDetailPage({
       </Link>
 
       {/* Header */}
-      <div className="flex items-start justify-between">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-xl font-bold font-mono">{finding.rule_id}</h1>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="break-words text-xl font-bold font-mono">{finding.rule_id}</h1>
+            <FindingClassificationBadge
+              classification={finding.classification}
+              matchedGate={finding.matched_gate}
+            />
             <Badge variant={severityVariant[finding.severity] || "default"}>{finding.severity}</Badge>
             {finding.status === "suppressed" && <Badge variant="secondary">Suppressed</Badge>}
             {finding.status === "resolved" && <Badge variant="success">Resolved</Badge>}
@@ -386,9 +394,11 @@ async function renderFindingDetailPage({
         (finding.taint_path && finding.taint_path.length > 0)) && (
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {finding.classification && (
-            <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">
-              Classification: <span className="font-medium text-foreground">{finding.classification}</span>
-            </span>
+            <FindingClassificationBadge
+              classification={finding.classification}
+              matchedGate={finding.matched_gate}
+              showGate
+            />
           )}
           {finding.matched_gate && (
             <span className="px-1.5 py-0.5 rounded bg-muted text-muted-foreground">

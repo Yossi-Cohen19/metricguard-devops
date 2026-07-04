@@ -59,13 +59,19 @@ import { cn } from "@/lib/utils";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
+import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
 import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
 import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
 import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-drawer.client";
 import { FindingTraceFlow, type FindingTraceStage } from "@/components/findings/finding-trace-flow";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
-import { humanizeClassifierSignal, humanizeTraceToken } from "@/lib/findings/trace-labels";
+import {
+  classifierSignalKey,
+  classifierSignalSortRank,
+  humanizeClassifierSignal,
+  humanizeTraceToken,
+} from "@/lib/findings/trace-labels";
 import { LCFL_STATUS_META } from "@/lib/lcfl-types";
 
 const columnHelper = createColumnHelper<FindingSummary>();
@@ -140,7 +146,7 @@ function OptionalMetric({
 }) {
   const text = value?.trim();
   if (!text) {
-    return <p className="mt-1 truncate text-xs text-muted-foreground/55">{fallback}</p>;
+    return <p className="mt-1 truncate text-xs text-muted-foreground">{fallback}</p>;
   }
   return <p className={cn("mt-1 truncate font-mono text-xs tabular-nums", className)}>{text}</p>;
 }
@@ -177,7 +183,7 @@ function lcflToneClass(tone: "neutral" | "success" | "danger" | "warning"): stri
     case "danger":
       return "border-severity-critical/30 bg-severity-critical/10 text-red-700 dark:text-severity-critical";
     case "warning":
-      return "border-severity-medium/30 bg-severity-medium/10 text-severity-medium";
+      return "border-severity-medium/30 bg-severity-medium/10 text-amber-800 dark:text-severity-medium";
     default:
       return "border-border bg-muted/30 text-muted-foreground";
   }
@@ -391,12 +397,18 @@ function FindingInspector({
                 Finding {index + 1} / {total}
               </p>
               <InlineCopyValue value={finding.rule_id} label="Copy rule id" className="mt-2">
-                <h3 className="break-words font-mono text-sm font-semibold">{finding.rule_id}</h3>
+                <p className="break-words font-mono text-sm font-semibold">{finding.rule_id}</p>
               </InlineCopyValue>
             </div>
-            <Badge variant={severityVariant[finding.severity] ?? "default"}>
-              {finding.severity}
-            </Badge>
+            <div className="flex shrink-0 flex-col items-end gap-2">
+              <FindingClassificationBadge
+                classification={finding.classification}
+                matchedGate={finding.matched_gate}
+              />
+              <Badge variant={severityVariant[finding.severity] ?? "default"}>
+                {finding.severity}
+              </Badge>
+            </div>
           </div>
           <p className="mt-3 line-clamp-3 text-sm text-muted-foreground">{finding.message}</p>
         </div>
@@ -442,7 +454,7 @@ function FindingInspector({
                   <p className="truncate font-mono text-primary">{finding.owner}</p>
                 </InlineCopyValue>
               ) : (
-                <p className="mt-1 truncate text-xs text-muted-foreground/55">Not assigned</p>
+                <p className="mt-1 truncate text-xs text-muted-foreground">Not assigned</p>
               )}
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
@@ -509,7 +521,7 @@ function FindingInspector({
                     {finding.observed_provider?.trim() ? (
                       finding.observed_provider
                     ) : (
-                      <span className="text-muted-foreground/55">Not reported</span>
+                      <span className="text-muted-foreground">Not reported</span>
                     )}
                   </dd>
                 </div>
@@ -519,7 +531,7 @@ function FindingInspector({
                     {finding.observed_window?.trim() ? (
                       finding.observed_window
                     ) : (
-                      <span className="text-muted-foreground/55">Not reported</span>
+                      <span className="text-muted-foreground">Not reported</span>
                     )}
                   </dd>
                 </div>
@@ -529,7 +541,7 @@ function FindingInspector({
                     {typeof finding.observed_cardinality === "number" ? (
                       finding.observed_cardinality.toLocaleString()
                     ) : (
-                      <span className="text-muted-foreground/55">Not observed</span>
+                      <span className="text-muted-foreground">Not observed</span>
                     )}
                   </dd>
                 </div>
@@ -627,9 +639,11 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     if (axis !== 'has_ssa') toggleArrayAxis(axis, value);
   }, [toggleBooleanAxis, toggleArrayAxis]);
 
-  // Spec 2 §4.2(a): default sort = fix-ROI desc (was estimated_monthly_cost desc).
+  // Default triage order: severity band first, then classifier verdict, then impact.
   const [sorting, setSorting] = useState<SortingState>([
-    { id: 'fix_roi', desc: true },
+    { id: 'severity', desc: false },
+    { id: 'classification', desc: false },
+    { id: 'estimated_monthly_cost', desc: true },
   ]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
@@ -807,7 +821,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       header: "Rule",
       cell: (info) => {
         const row = info.row.original;
-        const hasSsaChip = row.classification === 'TRUE_DANGER' && !!row.ssa_sink;
+        const hasSsaChip = classifierSignalKey(row.classification) === 'TRUE_DANGER' && !!row.ssa_sink;
         return (
           <span
             className="inline-flex items-center"
@@ -827,12 +841,30 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         );
       },
     }),
+    columnHelper.accessor("classification", {
+      header: ({ column }) => (
+        <button
+          className="flex cursor-pointer items-center gap-1"
+          onClick={() => column.toggleSorting()}
+        >
+          Classification <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
+        </button>
+      ),
+      cell: (info) => (
+        <FindingClassificationBadge
+          classification={info.row.original.classification}
+          matchedGate={info.row.original.matched_gate}
+        />
+      ),
+      sortingFn: (a, b) =>
+        classifierSignalSortRank(a.original.classification) -
+        classifierSignalSortRank(b.original.classification),
+    }),
     columnHelper.accessor("severity", {
       header: ({ column }) => (
         <button
           className="flex items-center gap-1 cursor-pointer"
           onClick={() => column.toggleSorting()}
-          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
         >
           Severity <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
@@ -883,7 +915,6 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         <button
           className="flex items-center gap-1 cursor-pointer"
           onClick={() => column.toggleSorting()}
-          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
         >
           Est. Cost <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
@@ -901,7 +932,6 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         <button
           className="flex items-center gap-1 cursor-pointer"
           onClick={() => column.toggleSorting()}
-          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
         >
           Confidence <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
@@ -940,7 +970,6 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         <button
           className="flex items-center gap-1 cursor-pointer"
           onClick={() => column.toggleSorting()}
-          aria-sort={column.getIsSorted() === "asc" ? "ascending" : column.getIsSorted() === "desc" ? "descending" : "none"}
         >
           Priority <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
@@ -1068,16 +1097,18 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                   ) : (
                     <AnimatePresence initial={false}>
                     {table.getRowModel().rows.map((row, index) => {
+                      const classificationKey = classifierSignalKey(row.original.classification);
                       const isSsaDanger =
-                        row.original.classification === "TRUE_DANGER" &&
+                        classificationKey === "TRUE_DANGER" &&
                         !!row.original.ssa_sink;
-                      const isNoise = row.original.classification === "NOISE";
+                      const isTrueDanger = classificationKey === "TRUE_DANGER";
+                      const isNoise = classificationKey === "NOISE";
                       const isSuppressed = row.original.status === "suppressed";
                       const f = row.original;
                       const isActive = activeFindingId === f.id;
                       const rowClasses = cn(
                         "cursor-pointer transition-colors outline-none focus-visible:bg-accent/40 focus-visible:ring-1 focus-visible:ring-primary/40",
-                        isActive ? "bg-primary/5 shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-accent/25",
+                        isActive ? "bg-primary/[0.02] shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-accent/25",
                         isSuppressed ? "opacity-50" : "",
                         isNoise ? "opacity-60" : "",
                       );
@@ -1105,7 +1136,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                         }}
                         data-row-animated=""
                         className={rowClasses}
-                        style={isSsaDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
+                        style={isTrueDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
                         data-ssa-danger={isSsaDanger ? "true" : undefined}
                         // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
                         // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->

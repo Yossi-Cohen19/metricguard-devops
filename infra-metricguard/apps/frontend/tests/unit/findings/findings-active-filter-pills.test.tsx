@@ -8,17 +8,19 @@ describe('FindingsActiveFilterPills', () => {
     render(
       <FindingsActiveFilterPills
         filters={{
-          severity: ['critical', 'high'], repository: ['cortex'], owner: [],
-          fix_effort: [], status: [], has_ssa: true, archetype: [],
+          severity: ['critical', 'high'], classification: ['TRUE_DANGER'],
+          repository: ['cortex'], owner: [], fix_effort: [], status: [],
+          has_ssa: true, archetype: [], finding_ids: [],
         }}
         onRemove={() => {}}
       />,
     );
     const pills = screen.getAllByTestId('filter-pill');
-    // 2 severity + 1 repository + 1 has-ssa = 4
-    expect(pills).toHaveLength(4);
+    // 2 severity + 1 classification + 1 repository + 1 has-ssa = 5
+    expect(pills).toHaveLength(5);
     expect(screen.getByText('Severity: critical')).toBeInTheDocument();
     expect(screen.getByText('Severity: high')).toBeInTheDocument();
+    expect(screen.getByText('Classification: True danger')).toBeInTheDocument();
     expect(screen.getByText('Repository: cortex')).toBeInTheDocument();
     expect(screen.getByText('Has SSA trace')).toBeInTheDocument();
   });
@@ -28,8 +30,8 @@ describe('FindingsActiveFilterPills', () => {
     render(
       <FindingsActiveFilterPills
         filters={{
-          severity: ['critical'], repository: [], owner: [], fix_effort: [], status: [],
-          has_ssa: false, archetype: [],
+          severity: ['critical'], classification: [], repository: [], owner: [],
+          fix_effort: [], status: [], has_ssa: false, archetype: [], finding_ids: [],
         }}
         onRemove={onRemove}
       />,
@@ -43,8 +45,8 @@ describe('FindingsActiveFilterPills', () => {
     render(
       <FindingsActiveFilterPills
         filters={{
-          severity: [], repository: [], owner: [], fix_effort: [], status: [],
-          has_ssa: true, archetype: [],
+          severity: [], classification: [], repository: [], owner: [], fix_effort: [], status: [],
+          has_ssa: true, archetype: [], finding_ids: [],
         }}
         onRemove={onRemove}
       />,
@@ -57,8 +59,8 @@ describe('FindingsActiveFilterPills', () => {
     const { container } = render(
       <FindingsActiveFilterPills
         filters={{
-          severity: [], repository: [], owner: [], fix_effort: [], status: [],
-          has_ssa: false, archetype: [],
+          severity: [], classification: [], repository: [], owner: [], fix_effort: [], status: [],
+          has_ssa: false, archetype: [], finding_ids: [],
         }}
         onRemove={() => {}}
       />,

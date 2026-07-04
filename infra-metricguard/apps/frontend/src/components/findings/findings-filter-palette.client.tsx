@@ -6,6 +6,11 @@ import { Filter } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { FindingSummary } from "@/lib/api";
 import { FILTER_AXES, type ActiveFilters } from "@/lib/findings/filter-axes";
+import {
+  classifierSignalKey,
+  classifierSignalLabel,
+  classifierSignalSortRank,
+} from "@/lib/findings/trace-labels";
 
 /** Distinct non-empty values for an axis derived from the in-memory dataset. */
 function valuesFor(data: FindingSummary[], key: keyof ActiveFilters): string[] {
@@ -14,6 +19,7 @@ function valuesFor(data: FindingSummary[], key: keyof ActiveFilters): string[] {
     let v: string | undefined;
     switch (key) {
       case 'severity':   v = f.severity; break;
+      case 'classification': v = classifierSignalKey(f.classification); break;
       case 'repository': v = f.repository; break;
       case 'owner':      v = f.owner; break;
       case 'fix_effort': v = f.fix_effort; break;
@@ -22,7 +28,16 @@ function valuesFor(data: FindingSummary[], key: keyof ActiveFilters): string[] {
     }
     if (v) set.add(v);
   }
-  return [...set].sort();
+  const values = [...set];
+  if (key === 'classification') {
+    return values.sort((a, b) => classifierSignalSortRank(a) - classifierSignalSortRank(b));
+  }
+  return values.sort();
+}
+
+function displayValue(key: keyof ActiveFilters, value: string): string {
+  if (key === 'classification') return classifierSignalLabel(value);
+  return value;
 }
 
 export function FindingsFilterPalette({
@@ -120,7 +135,7 @@ export function FindingsFilterPalette({
                     onSelect={() => { onToggle(activeAxis, v); close(); }}
                     className="flex cursor-pointer items-center justify-between rounded-sm px-2 py-1.5 text-sm aria-selected:bg-accent"
                   >
-                    {v}
+                    {displayValue(activeAxis, v)}
                   </Command.Item>
                 ))}
               </Command.List>

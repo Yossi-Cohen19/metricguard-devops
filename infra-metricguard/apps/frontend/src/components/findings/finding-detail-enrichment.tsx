@@ -2,6 +2,7 @@ import { AlertTriangle, Code2, Cpu, DollarSign, Gauge, Hash, Tag } from "lucide-
 import type { FindingDetail } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -61,7 +62,6 @@ export function FindingProvenancePanel({ finding }: { finding: FindingDetail }) 
     label ? { key: "Label", value: label, icon: Tag } : null,
     finding.metric_name ? { key: "Metric", value: finding.metric_name, icon: Gauge } : null,
     finding.category ? { key: "Category", value: finding.category, icon: AlertTriangle } : null,
-    finding.classification ? { key: "Classification", value: finding.classification, icon: Cpu } : null,
     finding.engine_name ? {
       key: "Engine",
       value: [finding.engine_name, finding.engine_version].filter(Boolean).join(" "),
@@ -78,6 +78,11 @@ export function FindingProvenancePanel({ finding }: { finding: FindingDetail }) 
         <CardTitle className="text-base">Engine provenance</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
+        <FindingClassificationBadge
+          classification={finding.classification}
+          matchedGate={finding.matched_gate}
+          showGate
+        />
         {fields.map(({ key, value, icon: Icon }) => (
           <Badge key={key} variant="outline" className="gap-1.5 px-2 py-1">
             <Icon aria-hidden="true" className="h-3.5 w-3.5" />

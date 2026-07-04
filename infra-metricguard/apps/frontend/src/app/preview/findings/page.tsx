@@ -60,8 +60,8 @@ const findings: FindingSummary[] = [
     estimated_fix_minutes: 15,
     fix_effort: "SIMPLE",
   },
-  { id: "f-002", rule_id: "MG-GO-003", severity: "critical", message: "OpenTelemetry span attribute 'db.statement' contains raw SQL", repository: "data-pipeline", file_path: "internal/db/tracing.go", confidence: 0.89, estimated_monthly_cost: 890, status: "open", owner: "@data-eng", fingerprint: "def456gh", category: "UNBOUNDED_TAG", created_at: "2026-03-27T09:30:00Z", estimated_fix_minutes: 30, fix_effort: "MODERATE" },
-  { id: "f-003", rule_id: "MG-GO-002", severity: "high", message: "Metric registered but never observed", repository: "billing-service", file_path: "internal/metrics/payment.go", confidence: 0.91, estimated_monthly_cost: 340, status: "open", owner: "@platform-team", fingerprint: "ijk789lm", category: "UNUSED_METRIC", created_at: "2026-03-26T14:00:00Z", estimated_fix_minutes: 5, fix_effort: "TRIVIAL" },
+  { id: "f-002", rule_id: "MG-GO-003", severity: "critical", message: "OpenTelemetry span attribute 'db.statement' contains raw SQL", repository: "data-pipeline", file_path: "internal/db/tracing.go", confidence: 0.89, estimated_monthly_cost: 890, status: "open", owner: "@data-eng", fingerprint: "def456gh", category: "UNBOUNDED_TAG", classification: "NEEDS_REVIEW", matched_gate: "signal_classifier", created_at: "2026-03-27T09:30:00Z", estimated_fix_minutes: 30, fix_effort: "MODERATE" },
+  { id: "f-003", rule_id: "MG-GO-002", severity: "high", message: "Metric registered but never observed", repository: "billing-service", file_path: "internal/metrics/payment.go", confidence: 0.91, estimated_monthly_cost: 340, status: "open", owner: "@platform-team", fingerprint: "ijk789lm", category: "UNUSED_METRIC", classification: "NEEDS_REVIEW", matched_gate: "signal_classifier", created_at: "2026-03-26T14:00:00Z", estimated_fix_minutes: 5, fix_effort: "TRIVIAL" },
   { id: "f-004", rule_id: "MG-TS-005", severity: "high", message: "Dynamic label in prom-client counter", repository: "api-gateway", file_path: "src/metrics.ts", confidence: 0.88, estimated_monthly_cost: 720, status: "open", owner: "@backend", fingerprint: "nop012qr", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-26T11:00:00Z", estimated_fix_minutes: 60, fix_effort: "MODERATE" },
   { id: "f-005", rule_id: "MG-PY-001", severity: "medium", message: "CloudWatch EMF dimension uses request ID", repository: "user-service", file_path: "metrics/cw.py", confidence: 0.82, estimated_monthly_cost: 220, status: "open", owner: "@backend", fingerprint: "stu345vw", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T16:00:00Z", estimated_fix_minutes: 15, fix_effort: "SIMPLE" },
   { id: "f-006", rule_id: "MG-GO-001", severity: "medium", message: "gRPC metadata used as metric label", repository: "order-service", file_path: "internal/metrics.go", confidence: 0.76, estimated_monthly_cost: 190, status: "open", owner: "@backend", fingerprint: "xyz678ab", category: "DYNAMIC_LABEL_VALUE", created_at: "2026-03-25T10:00:00Z", estimated_fix_minutes: 45, fix_effort: "MODERATE" },
@@ -72,12 +72,12 @@ const findings: FindingSummary[] = [
 export default function PreviewFindingsPage() {
   return (
     <div className="min-h-screen bg-background">
-      <div className="sticky top-0 z-30 border-b border-warning/20 bg-warning/5 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-warning/20 bg-warning/5 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm">
-          <div className="flex items-center gap-2 text-warning">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-warning">
             <Shield aria-hidden="true" className="h-4 w-4" />
             <span className="font-medium">Preview Mode</span>
-            <span className="text-muted-foreground">· sample findings — sign up to scan your own repos.</span>
+            <span className="text-slate-700 dark:text-muted-foreground">· sample findings — sign up to scan your own repos.</span>
           </div>
           <Button asChild size="sm" className="gap-2">
             <Link href="/sign-up">
@@ -86,9 +86,9 @@ export default function PreviewFindingsPage() {
             </Link>
           </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6">
         {/*
           §4.2 surface mount order (Plan 4 Phase 2 Task 7.6):
             FindingsHeader → TopOfBacklogRail (a) →
@@ -120,11 +120,11 @@ export default function PreviewFindingsPage() {
           />
         </div>
 
-        <Card className="border-primary/20 bg-primary/5">
+        <Card className="border-primary/20 bg-primary/[0.02]">
           <CardContent className="flex flex-col items-center gap-4 py-10 text-center">
             <h2 className="text-2xl font-bold tracking-tight">Find your own cardinality bombs</h2>
-            <p className="max-w-xl text-sm text-muted-foreground">
-              Run <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">metricguard scan . --upload</code>{" "}
+            <p className="max-w-xl text-sm text-slate-700 dark:text-muted-foreground">
+              Run <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:text-muted-foreground">metricguard scan . --upload</code>{" "}
               and findings populate here in seconds. 22 languages, 5 SSA engines, 2,063 rules.
             </p>
             <Button asChild size="lg" className="gap-2">
@@ -135,7 +135,7 @@ export default function PreviewFindingsPage() {
             </Button>
           </CardContent>
         </Card>
-      </div>
+      </main>
     </div>
   );
 }

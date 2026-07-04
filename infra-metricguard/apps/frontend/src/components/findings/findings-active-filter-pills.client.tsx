@@ -3,6 +3,12 @@
 import { X } from "lucide-react";
 import type { ActiveFilters } from "@/lib/findings/filter-axes";
 import { FILTER_AXES } from "@/lib/findings/filter-axes";
+import { classifierSignalLabel } from "@/lib/findings/trace-labels";
+
+function pillValueLabel(axis: keyof ActiveFilters, value: string): string {
+  if (axis === "classification") return classifierSignalLabel(value);
+  return value;
+}
 
 export function FindingsActiveFilterPills({
   filters,
@@ -17,7 +23,9 @@ export function FindingsActiveFilterPills({
       if (filters[a.key] === true) pills.push({ axis: a.key, value: null, label: a.label });
     } else {
       const arr = filters[a.key] as string[];
-      for (const v of arr) pills.push({ axis: a.key, value: v, label: `${a.label}: ${v}` });
+      for (const v of arr) {
+        pills.push({ axis: a.key, value: v, label: `${a.label}: ${pillValueLabel(a.key, v)}` });
+      }
     }
   }
   if (pills.length === 0) return null;

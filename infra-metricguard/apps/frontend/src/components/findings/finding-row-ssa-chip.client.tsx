@@ -1,5 +1,7 @@
 "use client";
 
+import { classifierSignalKey } from "@/lib/findings/trace-labels";
+
 /**
  * SSA-validation chip — surfaced on TRUE_DANGER findings whose SSA stage
  * (Go SSA, TS SSA, C# Roslyn, Java JDT, Python in-process) produced a
@@ -19,7 +21,7 @@ export function FindingRowSSAChip({
   ssaSink?: string;
   engineName?: string;
 }) {
-  if (classification !== 'TRUE_DANGER') return null;
+  if (classifierSignalKey(classification) !== 'TRUE_DANGER') return null;
   if (!ssaSink) return null;
 
   const tooltip = `Validated by ${engineName ?? 'engine'} SSA — ${ssaSink}`;

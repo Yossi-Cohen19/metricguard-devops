@@ -1,4 +1,5 @@
 import type { FindingSummary } from '@/lib/api';
+import { classifierSignalKey } from '@/lib/findings/trace-labels';
 
 export interface FilterAxis {
   key: keyof ActiveFilters;
@@ -9,6 +10,7 @@ export interface FilterAxis {
 
 export const FILTER_AXES: FilterAxis[] = [
   { key: 'severity',   label: 'Severity' },
+  { key: 'classification', label: 'Classification' },
   { key: 'repository', label: 'Repository' },
   { key: 'owner',      label: 'Owner' },
   { key: 'fix_effort', label: 'Fix effort' },
@@ -19,6 +21,7 @@ export const FILTER_AXES: FilterAxis[] = [
 
 export interface ActiveFilters {
   severity: string[];
+  classification: string[];
   repository: string[];
   owner: string[];
   fix_effort: string[];
@@ -31,6 +34,7 @@ export interface ActiveFilters {
 export function emptyFilters(): ActiveFilters {
   return {
     severity: [],
+    classification: [],
     repository: [],
     owner: [],
     fix_effort: [],
@@ -44,6 +48,7 @@ export function emptyFilters(): ActiveFilters {
 export function parseFilters(sp: URLSearchParams): ActiveFilters {
   const af = emptyFilters();
   af.severity   = sp.getAll('severity');
+  af.classification = sp.getAll('classification');
   af.repository = sp.getAll('repository');
   af.owner      = sp.getAll('owner');
   af.fix_effort = sp.getAll('fix_effort');
@@ -64,6 +69,7 @@ export function parseFilters(sp: URLSearchParams): ActiveFilters {
 export function serializeFilters(af: ActiveFilters): string {
   const sp = new URLSearchParams();
   for (const v of af.severity)   sp.append('severity', v);
+  for (const v of af.classification) sp.append('classification', v);
   for (const v of af.repository) sp.append('repository', v);
   for (const v of af.owner)      sp.append('owner', v);
   for (const v of af.fix_effort) sp.append('fix_effort', v);
@@ -83,6 +89,7 @@ function inSet(set: string[], v: string | undefined): boolean {
 export function applyFilters(data: FindingSummary[], af: ActiveFilters): FindingSummary[] {
   return data.filter((f) => {
     if (!inSet(af.severity, f.severity)) return false;
+    if (!inSet(af.classification, classifierSignalKey(f.classification))) return false;
     if (!inSet(af.repository, f.repository)) return false;
     if (!inSet(af.owner, f.owner)) return false;
     if (!inSet(af.fix_effort, f.fix_effort)) return false;
@@ -90,7 +97,7 @@ export function applyFilters(data: FindingSummary[], af: ActiveFilters): Finding
     if (!inSet(af.archetype, f.cardinality_archetype)) return false;
     if (!inSet(af.finding_ids, f.id)) return false;
     if (af.has_ssa) {
-      if (f.classification !== 'TRUE_DANGER') return false;
+      if (classifierSignalKey(f.classification) !== 'TRUE_DANGER') return false;
       if (!f.ssa_sink) return false;
     }
     return true;

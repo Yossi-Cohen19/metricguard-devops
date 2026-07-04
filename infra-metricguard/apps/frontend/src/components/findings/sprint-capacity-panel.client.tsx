@@ -79,7 +79,7 @@ export function SprintCapacityPanel({
     >
       <header>
         <p className="text-xs uppercase tracking-wider text-muted-foreground">This sprint</p>
-        <h3 className="text-base font-semibold mt-0.5">Capacity</h3>
+        <h2 className="text-base font-semibold mt-0.5">Capacity</h2>
       </header>
 
       <div className="space-y-2">

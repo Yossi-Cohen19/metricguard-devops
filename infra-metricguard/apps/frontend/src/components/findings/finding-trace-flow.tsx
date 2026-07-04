@@ -26,7 +26,7 @@ interface FindingTraceFlowProps {
 
 const toneClasses: Record<FindingTraceTone, string> = {
   danger: "border-severity-critical/35 bg-severity-critical/10 text-red-700 dark:text-severity-critical",
-  warning: "border-severity-medium/35 bg-severity-medium/10 text-severity-medium",
+  warning: "border-severity-medium/35 bg-severity-medium/10 text-amber-800 dark:text-severity-medium",
   info: "border-primary/30 bg-primary/10 text-primary",
   success: "border-severity-resolved/35 bg-severity-resolved/10 text-severity-resolved",
   neutral: "border-border bg-muted/35 text-muted-foreground",
@@ -142,13 +142,13 @@ export function FindingTraceFlow({
                     className={cn(
                       "mt-1 break-words leading-5 transition-opacity",
                       compact ? "text-[11px]" : "text-xs",
-                      lit ? "text-muted-foreground opacity-100" : "text-muted-foreground/45 opacity-70",
+                      lit ? "text-muted-foreground opacity-100" : "text-slate-700 dark:text-slate-300",
                     )}
                   >
                     {stage.body}
                   </p>
                   {stage.meta && (
-                    <p className="mt-2 inline-flex max-w-full rounded-full border border-border bg-muted/35 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <p className="mt-2 inline-flex max-w-full rounded-full border border-border bg-muted/35 px-2 py-0.5 font-mono text-[10px] text-slate-700 dark:text-slate-300">
                       <span className="truncate">{stage.meta}</span>
                     </p>
                   )}

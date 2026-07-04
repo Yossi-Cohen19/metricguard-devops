@@ -77,6 +77,18 @@ const finding: FindingSummary = {
   },
 };
 
+const needsReviewFinding: FindingSummary = {
+  ...finding,
+  id: 'finding-review',
+  rule_id: 'MG-GO-SSA-005',
+  message: 'High-cardinality label needs source review.',
+  classification: 'NEEDS_REVIEW',
+  matched_gate: 'signal_classifier',
+  ssa_sink: undefined,
+  estimated_monthly_cost: 9800,
+  fingerprint: 'fp-review',
+};
+
 describe('<EnhancedFindingsTable /> inspector polish', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'matchMedia', {
@@ -105,6 +117,16 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
     expect(screen.getAllByLabelText('Copy rule id').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy file path').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy owner').length).toBeGreaterThan(0);
+  });
+
+  it('renders classification as a primary table badge and sorts true danger first', () => {
+    render(<EnhancedFindingsTable data={[needsReviewFinding, finding]} licenseKey="mg_test_key" />);
+
+    const rows = document.querySelectorAll('[data-row-animated]');
+    expect(rows[0]).toHaveTextContent('MG-GO-SSA-004');
+    expect(rows[0]).toHaveTextContent('True danger');
+    expect(rows[1]).toHaveTextContent('MG-GO-SSA-005');
+    expect(rows[1]).toHaveTextContent('Needs review');
   });
 
   it('brings enrichment into the selected-row inspector rail', () => {
@@ -137,8 +159,8 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
       />,
     );
 
-    expect(screen.getByText('Not assigned')).toHaveClass('text-muted-foreground/55');
-    expect(screen.getByText('No live series data')).toHaveClass('text-muted-foreground/55');
-    expect(screen.getByText('Requires series data')).toHaveClass('text-muted-foreground/55');
+    expect(screen.getByText('Not assigned')).toHaveClass('text-muted-foreground');
+    expect(screen.getByText('No live series data')).toHaveClass('text-muted-foreground');
+    expect(screen.getByText('Requires series data')).toHaveClass('text-muted-foreground');
   });
 });

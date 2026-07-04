@@ -1,8 +1,37 @@
 import type { FindingSummary } from '@/lib/api';
 import { PageH1 } from '@/components/dashboard/page-h1';
+import {
+  classifierSignalKey,
+  classifierSignalLabel,
+  classifierSignalSortRank,
+  type ClassifierSignalKey,
+} from '@/lib/findings/trace-labels';
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
+}
+
+function lowerFirst(value: string): string {
+  return value.charAt(0).toLowerCase() + value.slice(1);
+}
+
+function classificationSummary(
+  findings: FindingSummary[],
+): Array<{ key: ClassifierSignalKey; label: string; count: number }> {
+  const counts = new Map<ClassifierSignalKey, number>();
+  for (const finding of findings) {
+    const key = classifierSignalKey(finding.classification);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return [...counts.entries()]
+    .filter(([, count]) => count > 0)
+    .sort(([a], [b]) => classifierSignalSortRank(a) - classifierSignalSortRank(b))
+    .map(([key, count]) => ({
+      key,
+      count,
+      label: lowerFirst(classifierSignalLabel(key)),
+    }));
 }
 
 /**
@@ -22,9 +51,13 @@ export function FindingsHeader({
   findings?: FindingSummary[];
 } = {}) {
   const hasFindings = Array.isArray(findings);
+  const openFindings = hasFindings
+    ? findings!.filter((f) => f.status === 'open')
+    : [];
   const total = hasFindings
-    ? findings!.reduce((acc, f) => acc + (f.estimated_monthly_cost || 0), 0)
+    ? openFindings.reduce((acc, f) => acc + (f.estimated_monthly_cost || 0), 0)
     : 0;
+  const classificationCounts = classificationSummary(openFindings);
   const dollarColor = total > 0 ? 'var(--mg-danger)' : undefined;
 
   return (
@@ -40,7 +73,7 @@ export function FindingsHeader({
           className="mt-1 text-xs text-muted-foreground"
         >
           <span data-testid="findings-header-meta-open">
-            {findings!.length} open
+            {openFindings.length} open
           </span>
           <span aria-hidden="true"> · </span>
           <span
@@ -50,6 +83,14 @@ export function FindingsHeader({
           >
             {formatUsd(total)}/mo at risk
           </span>
+          {classificationCounts.map(({ key, label, count }) => (
+            <span key={key}>
+              <span aria-hidden="true"> · </span>
+              <span data-testid={`findings-header-meta-classification-${key.toLowerCase()}`}>
+                {count} {label}
+              </span>
+            </span>
+          ))}
         </p>
       ) : null}
     </div>

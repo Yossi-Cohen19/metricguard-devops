@@ -8,6 +8,7 @@
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, ChevronDown, Shield } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { FindingTaintTrace } from "@/components/findings/finding-taint-trace.client";
 import type { FindingDetail } from "@/lib/api";
 
@@ -55,6 +56,7 @@ const FIXTURE: FindingDetail = {
   created_at: "2026-03-15T14:23:00Z",
   resolved_at: null,
   classification: "TRUE_DANGER",
+  matched_gate: "ssa_validated",
   ssa_sink: "prometheus.CounterVec.With → user_id label",
   taint_path: [
     "gin.Context.Query",
@@ -81,12 +83,12 @@ const FIXTURE: FindingDetail = {
 export default function PreviewFindingDetailPage() {
   return (
     <div className="min-h-screen bg-background">
-      <div className="sticky top-0 z-30 border-b border-warning/20 bg-warning/5 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-warning/20 bg-warning/5 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 text-sm">
-          <div className="flex items-center gap-2 text-warning">
+          <div className="flex items-center gap-2 text-amber-800 dark:text-warning">
             <Shield aria-hidden="true" className="h-4 w-4" />
             <span className="font-medium">Preview Mode</span>
-            <span className="text-muted-foreground">
+            <span className="text-slate-700 dark:text-muted-foreground">
               · sample finding — sign up to scan your own repos.
             </span>
           </div>
@@ -97,9 +99,9 @@ export default function PreviewFindingDetailPage() {
             </Link>
           </Button>
         </div>
-      </div>
+      </header>
 
-      <div className="mx-auto max-w-5xl space-y-6 px-4 py-6">
+      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6">
         <Link
           href="/preview/findings"
           className="inline-flex items-center gap-1 text-sm text-muted-foreground transition-colors hover:text-foreground"
@@ -109,9 +111,13 @@ export default function PreviewFindingDetailPage() {
         </Link>
 
         <div>
-          <div className="flex items-center gap-3">
-            <h1 className="font-mono text-xl font-bold">{FIXTURE.rule_id}</h1>
-            <span className="inline-flex items-center rounded-full border border-severity-critical/40 bg-severity-critical/10 px-2 py-0.5 text-xs font-semibold text-severity-critical">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="break-words font-mono text-xl font-bold">{FIXTURE.rule_id}</h1>
+            <FindingClassificationBadge
+              classification={FIXTURE.classification}
+              matchedGate={FIXTURE.matched_gate}
+            />
+            <span className="inline-flex items-center rounded-full border border-severity-critical/40 bg-severity-critical/10 px-2 py-0.5 text-xs font-semibold text-red-700 dark:text-severity-critical">
               {FIXTURE.severity}
             </span>
           </div>
@@ -193,7 +199,7 @@ export default function PreviewFindingDetailPage() {
               </div>
             </details>
           )}
-      </div>
+      </main>
     </div>
   );
 }

@@ -112,12 +112,13 @@ describe('<EnhancedFindingsTable /> row motion', () => {
     }
   });
 
-  it('keeps all 13 header columns intact', () => {
+  it('keeps all 14 header columns intact', () => {
     render(<EnhancedFindingsTable data={fixtures} licenseKey="mg_test_key" />);
-    // 13 columns: select + rule + severity + repository + location + owner +
-    // fix-roi + est.cost + confidence + LCFL + priority + effort + status.
+    // 14 columns: select + rule + classification + severity + repository +
+    // location + owner + fix-roi + est.cost + confidence + LCFL + priority +
+    // effort + status.
     const headerCells = document.querySelectorAll('thead th');
-    expect(headerCells.length).toBe(13);
+    expect(headerCells.length).toBe(14);
   });
 
   it('under prefers-reduced-motion, animated rows render with no entrance offset', () => {
