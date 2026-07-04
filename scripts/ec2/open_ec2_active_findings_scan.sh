@@ -1133,7 +1133,7 @@ ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
-LAUNCHED_SHARDS=${LAUNCHED_SHARDS}
+LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
 SIDECAR_EOF
 echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
 
