@@ -181,7 +181,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--license-key",
         help:
-          "License key for SaaS upload, policy gating webhooks, and credit-based billing. Overrides MG_LICENSE_KEY and METRICGUARD_LICENSE_KEY environment variables.",
+          "License key for SaaS upload, policy gating webhooks, and credit-based billing. A signed license JWT must already be cached with `metricguard activate`; CI wrappers may run activation before the scan. Overrides MG_LICENSE_KEY and METRICGUARD_LICENSE_KEY environment variables.",
       },
       {
         flag: "--api-url",
@@ -245,6 +245,11 @@ export const ENV_VARS: EnvVarSpec[] = [
       "SaaS API endpoint for --upload and credit reservation. Default: https://api.metricguard.io.",
   },
   {
+    name: "MG_HTTP_TIMEOUT",
+    purpose:
+      "Positive integer seconds used to relax HTTPS call timeouts for license refresh, activation, credits, uploads, and live providers behind slow corporate proxies.",
+  },
+  {
     name: "MG_LICENSE_OFFLINE",
     purpose:
       "Air-gap mode (=1): suppress the periodic license refresh. The cached license keeps working through a 7-day grace window before deep-scan engines downgrade; no license network calls are made while set.",
@@ -260,9 +265,38 @@ export const ENV_VARS: EnvVarSpec[] = [
       "Redact the scan host name from uploaded reports and the scan_host field.",
   },
   {
+    name: "MG_SCAN_HOST",
+    purpose:
+      "Override the scan_host value recorded in reports and upload payloads.",
+  },
+  {
     name: "MG_FORCE_ENTERPRISE",
     purpose:
       "Force-enable Enterprise tier features even without a license. For testing only.",
+  },
+  {
+    name: "METRICGUARD_ALLOW_ABSOLUTE_OUTPUT",
+    purpose:
+      "Allow --output, --report-file, --evidence, and related artifact paths outside the current working tree.",
+  },
+  {
+    name: "MG_RAW_JSON",
+    purpose:
+      "Emit the advanced diagnostic JSON envelope for support and audit workflows. Equivalent to --raw for JSON output.",
+  },
+  {
+    name: "MG_SCAN_CACHE",
+    purpose:
+      "Set to 0 to disable the local ~/.metricguard/scans/ cache for eligible paid-tier scans without --output / --upload / --dry-run.",
+  },
+  {
+    name: "MG_SCHEMA_REGISTRY_NONENUM_BOUNDED",
+    purpose:
+      "Opt-in flag (=1) for non-enum ORM schema boundedness inference. Default OFF; enum proofs remain enabled.",
+  },
+  {
+    name: "MG_DD_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for Datadog Live API integration (Enterprise).",
   },
   {
     name: "MG_DD_API_KEY",
@@ -275,8 +309,36 @@ export const ENV_VARS: EnvVarSpec[] = [
     redactionRisk: "api-key",
   },
   {
+    name: "MG_DD_SITE",
+    purpose:
+      "Datadog site selector for Live API integration, such as datadoghq.com, datadoghq.eu, us3.datadoghq.com, us5.datadoghq.com, ap1.datadoghq.com, or ddog-gov.com.",
+  },
+  {
+    name: "MG_PROM_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for Prometheus Live API integration (Enterprise).",
+  },
+  {
+    name: "MG_PROM_URL",
+    purpose: "HTTPS base URL of the Prometheus-compatible endpoint for LCFL queries.",
+  },
+  {
     name: "MG_PROM_TOKEN",
     purpose: "Bearer token for Prometheus Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_PROM_BASIC_AUTH",
+    purpose:
+      "user:pass Basic auth credential for Prometheus Live API integration. Mutually exclusive with MG_PROM_TOKEN.",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "MG_AWS_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for AWS CloudWatch Live API integration (Enterprise).",
+  },
+  {
+    name: "AWS_ACCESS_KEY_ID",
+    purpose: "AWS access key ID for CloudWatch Live API integration when using env credentials.",
     redactionRisk: "api-key",
   },
   {
@@ -285,14 +347,62 @@ export const ENV_VARS: EnvVarSpec[] = [
     redactionRisk: "api-key",
   },
   {
-    name: "AZURE_CLIENT_SECRET",
-    purpose: "Azure client secret for Azure Monitor Live API integration (Enterprise).",
+    name: "AWS_SESSION_TOKEN",
+    purpose: "Optional AWS STS session token for CloudWatch Live API integration.",
     redactionRisk: "api-key",
+  },
+  {
+    name: "MG_AWS_REGION",
+    purpose: "AWS region override for CloudWatch Live API integration. Defaults to us-east-1.",
+  },
+  {
+    name: "MG_AWS_COST_EXPLORER_ENABLED",
+    purpose:
+      "Opt-in flag (=1) for AWS Cost Explorer chargeback. Each Cost Explorer query is metered on the customer's AWS bill.",
+  },
+  {
+    name: "MG_GCP_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for GCP Cloud Monitoring Live API integration (Enterprise).",
+  },
+  {
+    name: "MG_GCP_PROJECT_ID",
+    purpose:
+      "Optional GCP project ID override for Cloud Monitoring Live API integration.",
   },
   {
     name: "GOOGLE_APPLICATION_CREDENTIALS",
     purpose: "Path to GCP service account JSON for GCP Cloud Monitoring Live API integration (Enterprise).",
     redactionRisk: "path",
+  },
+  {
+    name: "MG_AZ_ENABLED",
+    purpose: "Per-vendor enable flag (=1) for Azure Monitor Live API integration (Enterprise).",
+  },
+  {
+    name: "AZURE_TENANT_ID",
+    purpose: "Azure tenant ID for Azure Monitor Live API integration.",
+  },
+  {
+    name: "AZURE_CLIENT_ID",
+    purpose: "Azure client ID for Azure Monitor Live API integration.",
+  },
+  {
+    name: "AZURE_CLIENT_SECRET",
+    purpose: "Azure client secret for Azure Monitor Live API integration (Enterprise).",
+    redactionRisk: "api-key",
+  },
+  {
+    name: "AZURE_SUBSCRIPTION_ID",
+    purpose: "Azure subscription ID for Azure Monitor Live API integration.",
+  },
+  {
+    name: "MG_AZ_RESOURCE_URI",
+    purpose: "Full ARM resource URI to read Azure Monitor metrics from.",
+  },
+  {
+    name: "MG_AZ_RATE",
+    purpose:
+      "Optional negotiated Azure Monitor cost rate used by the static pricing fallback.",
   },
   // ── Wave-2.5 OTel-routed backends ─────────────────────────────────
   {

@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Database,
   Sparkles,
+  KeyRound,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -58,18 +59,26 @@ const PLATFORM_GROUPS: { title: string; description: string; items: string[] }[]
     title: "Cloud-native monitoring",
     description: "Hyperscaler metric / logging APIs and serverless instrumentation.",
     items: [
-      "AWS CloudWatch",
+      "AWS CloudWatch + EMF + CW-Agent",
       "AWS X-Ray",
-      "AWS Lambda Powertools",
       "Azure Monitor / Application Insights",
       "GCP Cloud Monitoring",
-      "Cloudflare Analytics Engine",
     ],
   },
   {
     title: "Metric stores & TSDBs",
     description: "Backend stores where time-series end up.",
-    items: ["Prometheus", "InfluxDB", "Graphite", "QuestDB", "Wavefront (Tanzu)"],
+    items: [
+      "Prometheus",
+      "VictoriaMetrics",
+      "Thanos",
+      "Cortex",
+      "Mimir",
+      "M3",
+      "InfluxDB",
+      "QuestDB",
+      "Wavefront",
+    ],
   },
   {
     title: "APM & vendor observability",
@@ -92,23 +101,35 @@ const PLATFORM_GROUPS: { title: string; description: string; items: string[] }[]
     items: [
       "OpenTelemetry",
       "OpenCensus",
-      "OpenTracing",
       "Micrometer",
       "Dropwizard Metrics",
-      "MicroProfile Metrics",
       "Kamon",
+      "go-kit",
+      "prom-client (Node)",
+      "prometheus-client (Python)",
+      "prometheus-net",
+      "rcrowley",
+      "Tally",
     ],
   },
   {
     title: "Protocols & agents",
     description: "Wire-format protocols and metric forwarders.",
-    items: ["StatsD", "Telegraf"],
+    items: [
+      "StatsD",
+      "DogStatsD",
+      "Telegraf",
+      "OTel Collector",
+      "Grafana Agent",
+      "nginx-lua-prometheus",
+      "Kong plugins",
+    ],
   },
   {
     title: "Product analytics & event platforms",
     description:
       "Event-shaped sinks where high-cardinality user properties cause the same Denial-of-Wallet pattern.",
-    items: ["Mixpanel", "Amplitude", "PostHog", "LaunchDarkly", "k6", "Axiom"],
+    items: ["PostHog (non-metric paths suppressed)", "LaunchDarkly", "Axiom", "k6", "Statix"],
   },
 ];
 
@@ -146,16 +167,23 @@ export default function DocsPage() {
           <DocsCopyAnalytics />
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
-              Three commands take a repository from zero to a CI-enforced cardinality gate.
+              Install, activate, scan, and gate a repository with the same CLI used in CI.
             </SectionHeading>
-            <div className="grid gap-4 md:grid-cols-3">
+            <div className="grid gap-4 md:grid-cols-4">
               {[
                 {
                   icon: Terminal,
                   title: "Install",
-                  cmd: "pip install metricguard==1.0.0",
+                  cmd: "pip install metricguard==1.5.3",
                   body:
                     "Python package install with optional helper engines verified by metricguard health. Supports macOS, Linux, and Windows.",
+                },
+                {
+                  icon: KeyRound,
+                  title: "Activate",
+                  cmd: "metricguard activate $MG_LICENSE_KEY",
+                  body:
+                    "Caches the signed Credits or Enterprise license JWT locally so scans can run without passing secrets on every command.",
                 },
                 {
                   icon: FileText,
@@ -254,11 +282,12 @@ export default function DocsPage() {
             </div>
 
             <p className="mt-6 text-sm text-muted-foreground">
-              A platform not listed above? If it exposes any of the standard sink shapes &mdash;
-              Counter, Histogram, Gauge, Tag, Dimension, or event property &mdash; the SSA
-              engines most likely already cover it. Run{" "}
+              Platforms not listed above are not advertised as scanner-detected until source
+              coverage exists. OpenObserve, Lightstep, Vector SDKs, and Fluent Bit SDKs are
+              intentionally excluded from the supported list for now; Segment.io product analytics
+              was removed to avoid known false positives. Run{" "}
               <code className="font-mono text-xs">metricguard scan</code> with{" "}
-              <code className="font-mono text-xs">--verbose</code> to confirm. To register an
+              <code className="font-mono text-xs">--verbose</code> to inspect detected sinks. To register an
               internal wrapper library as a first-class metric sink, see{" "}
               <a href="#precision" className="text-primary underline-offset-2 hover:underline">
                 Precision controls
@@ -325,8 +354,11 @@ export default function DocsPage() {
             <div className="space-y-4">
               <div>
                 <h3 className="mb-2 text-base font-semibold">Standard install</h3>
-                <CodeBlock>{`# Requires Python 3.11+
-pip install metricguard==1.0.0
+<CodeBlock>{`# Requires Python 3.11+
+pip install metricguard==1.5.3
+
+# Cache your signed Credits or Enterprise license JWT
+metricguard activate $MG_LICENSE_KEY
 
 # Optional full Python dependency set: Semgrep, tree-sitter DFA grammars, Rich UI
 pip install "metricguard[pro]"
@@ -387,7 +419,7 @@ metricguard health`}</CodeBlock>
 
           <section>
             <SectionHeading id="cli-reference" kicker="Reference" title="CLI reference">
-              The CLI is structured as a single root command with four subcommands.
+              The CLI is structured as a single root command with six subcommands.
             </SectionHeading>
 
             <div className="grid gap-4 md:grid-cols-2">
@@ -444,6 +476,41 @@ metricguard health`}</CodeBlock>
                   <p className="text-sm text-muted-foreground">
                     Dependency self-check: Semgrep, tree-sitter parsers, Node.js, and the Go /
                     Java / .NET SSA binaries. Run this first when triaging a failed install.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="font-mono text-sm">metricguard upload</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm text-muted-foreground">
+                    Uploads a pre-built SARIF or native mg-json report, or the most recent cached
+                    scan via <code className="font-mono text-xs">--last</code>.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="font-mono text-sm">metricguard activate</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm text-muted-foreground">
+                    Exchanges a Credits or Enterprise license key for a signed local JWT at{" "}
+                    <code className="font-mono text-xs">~/.metricguard/license.jwt</code>.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="font-mono text-sm">metricguard license</CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm text-muted-foreground">
+                    Installs signed offline Enterprise license bundles for air-gapped deployments.
                   </p>
                 </CardContent>
               </Card>
