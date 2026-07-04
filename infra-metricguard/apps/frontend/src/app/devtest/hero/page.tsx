@@ -9,13 +9,28 @@ export const dynamic = "force-dynamic";
 export default async function TestHeroPage({
   searchParams,
 }: {
-  searchParams: Promise<{ variant?: string }>;
+  searchParams: Promise<{ variant?: string; scenario?: string }>;
 }) {
   if (!isDevtestAccessible()) notFound();
-  const { variant = "happy" } = await searchParams;
+  const { variant = "happy", scenario = "single" } = await searchParams;
   if (variant === "loading") return <HeroSkeleton />;
   if (variant === "no-scans") return <Hero variant="no-scans" />;
   if (variant === "all-clean")
     return <Hero variant="all-clean" savedThisQuarter={12_340} lastScanRelative="2h ago" />;
-  return <Hero variant="happy" finding={HERO_FIXTURE} totalFindings={47} demoMode={false} />;
+  const rankedFindings = scenario === "multi"
+    ? [
+        { ...HERO_FIXTURE, id: "f_fixture_1", monthlyCost: 32_500, ruleId: "MG-GO-SSA-004" },
+        { ...HERO_FIXTURE, id: "f_fixture_2", monthlyCost: 12_000, ruleId: "MG-PY-001", file: "acme-platform/api/handlers.py", language: "python" },
+        { ...HERO_FIXTURE, id: "f_fixture_3", monthlyCost: 4_800, ruleId: "MG-TS-SSA-007", file: "acme-platform/web/metrics.ts", language: "typescript" },
+      ]
+    : [HERO_FIXTURE];
+  return (
+    <Hero
+      variant="happy"
+      finding={rankedFindings[0]}
+      rankedFindings={rankedFindings}
+      totalFindings={rankedFindings.length}
+      demoMode={false}
+    />
+  );
 }

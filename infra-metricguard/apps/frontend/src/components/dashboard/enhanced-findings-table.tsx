@@ -37,7 +37,6 @@ import {
   Eye,
   EyeOff,
   Gauge,
-  Route,
   Tag,
   Target,
 } from "lucide-react";
@@ -64,7 +63,9 @@ import { FindingsFilterPalette } from "@/components/findings/findings-filter-pal
 import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
 import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
 import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-drawer.client";
+import { FindingTraceFlow, type FindingTraceStage } from "@/components/findings/finding-trace-flow";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
+import { humanizeClassifierSignal, humanizeTraceToken } from "@/lib/findings/trace-labels";
 import { LCFL_STATUS_META } from "@/lib/lcfl-types";
 
 const columnHelper = createColumnHelper<FindingSummary>();
@@ -104,10 +105,10 @@ function formatLocation(finding: Pick<FindingSummary, "file_path" | "start_line"
     : finding.file_path;
 }
 
-function formatSeries(value: number | null | undefined): string {
+function formatSeries(value: number | null | undefined): string | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value.toLocaleString()
-    : "—";
+    : null;
 }
 
 function seriesForFinding(finding: FindingSummary): number | null {
@@ -120,12 +121,28 @@ function seriesForFinding(finding: FindingSummary): number | null {
   return null;
 }
 
-function costPerThousand(finding: FindingSummary): string {
+function costPerThousand(finding: FindingSummary): string | null {
   const series = seriesForFinding(finding);
-  if (!series) return "—";
+  if (!series) return null;
   const value = finding.estimated_monthly_cost / (series / 1000);
-  if (!Number.isFinite(value)) return "—";
+  if (!Number.isFinite(value)) return null;
   return formatUsd(value);
+}
+
+function OptionalMetric({
+  value,
+  fallback,
+  className,
+}: {
+  value: string | null | undefined;
+  fallback: string;
+  className?: string;
+}) {
+  const text = value?.trim();
+  if (!text) {
+    return <p className="mt-1 truncate text-xs text-muted-foreground/55">{fallback}</p>;
+  }
+  return <p className={cn("mt-1 truncate font-mono text-xs tabular-nums", className)}>{text}</p>;
 }
 
 function evidenceSummary(finding: FindingSummary): string {
@@ -158,7 +175,7 @@ function lcflToneClass(tone: "neutral" | "success" | "danger" | "warning"): stri
     case "success":
       return "border-success/30 bg-success/10 text-success";
     case "danger":
-      return "border-severity-critical/30 bg-severity-critical/10 text-severity-critical";
+      return "border-severity-critical/30 bg-severity-critical/10 text-red-700 dark:text-severity-critical";
     case "warning":
       return "border-severity-medium/30 bg-severity-medium/10 text-severity-medium";
     default:
@@ -222,64 +239,39 @@ function InlineCopyValue({
 
 function FindingSignalTrace({ finding }: { finding: FindingSummary }) {
   const ssaBacked = Boolean(finding.ssa_sink);
-  const steps = [
+  const classifier = humanizeClassifierSignal(finding.classification, finding.matched_gate);
+  const stages: FindingTraceStage[] = [
     {
-      label: "Source",
-      value: nonEmpty(finding.repository, "Repository"),
-      detail: nonEmpty(finding.file_path, "No file path"),
+      title: "Detection",
+      eyebrow: "Source",
+      body: formatLocation(finding),
+      meta: finding.rule_id,
+      tone: "info",
     },
     {
-      label: "Taint signal",
-      value: nonEmpty(finding.cardinality_archetype ?? finding.category, "Cardinality signal"),
-      detail: nonEmpty(finding.rule_id, "Rule evidence"),
+      title: "Classification",
+      eyebrow: "Verdict",
+      body: classifier || "Rule evidence requires review",
+      meta: finding.cardinality_archetype ?? finding.category,
+      tone: ssaBacked ? "danger" : "warning",
     },
     {
-      label: "Verified sink",
-      value: nonEmpty(finding.ssa_sink, finding.rule_id),
-      detail: ssaBacked ? "Deterministic SSA sink evidence" : "DFA-backed rule evidence",
-    },
-    {
-      label: "Fix owner",
-      value: nonEmpty(finding.owner, "No CODEOWNER"),
-      detail: nonEmpty(finding.status, "Open"),
+      title: "Metric sink",
+      eyebrow: ssaBacked ? "SSA proof" : "DFA evidence",
+      body: nonEmpty(finding.ssa_sink ?? finding.metric_name, "Metric sink evidence pending"),
+      meta: finding.label_name ? `label ${finding.label_name}` : undefined,
+      tone: "warning",
     },
   ];
 
   return (
-    <div data-testid="finding-ssa-trace" className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <Route aria-hidden="true" className="h-4 w-4 text-primary" />
-          <h4 className="text-sm font-semibold">Deterministic SSA Taint Trace</h4>
-        </div>
-        <span
-          className={cn(
-            "rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",
-            ssaBacked
-              ? "border-severity-critical/25 bg-severity-critical/10 text-severity-critical"
-              : "border-primary/20 bg-primary/10 text-primary",
-          )}
-        >
-          {ssaBacked ? "SSA proof" : "DFA evidence"}
-        </span>
-      </div>
-      <div className="relative space-y-2 pl-4">
-        <div aria-hidden="true" className="absolute left-[7px] top-3 h-[calc(100%-24px)] w-px bg-border" />
-        {steps.map((step, i) => (
-          <div key={step.label} className="relative rounded-lg border border-border/80 bg-background/50 p-3">
-            <span
-              aria-hidden="true"
-              className="absolute -left-[22px] top-3 flex h-4 w-4 items-center justify-center rounded-full border border-primary/40 bg-background text-[9px] font-mono text-primary"
-            >
-              {i + 1}
-            </span>
-            <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">{step.label}</p>
-            <p className="mt-1 truncate text-sm font-medium">{step.value}</p>
-            <p className="mt-1 truncate text-xs text-muted-foreground">{step.detail}</p>
-          </div>
-        ))}
-      </div>
-    </div>
+    <FindingTraceFlow
+      title="Deterministic SSA Taint Trace"
+      stages={stages}
+      verdictLabel={classifier || (ssaBacked ? "SSA proof" : "DFA evidence")}
+      testId="finding-ssa-trace"
+      layout="stacked"
+    />
   );
 }
 
@@ -313,10 +305,10 @@ function FindingInspectorProvenance({ finding }: { finding: FindingSummary }) {
   const rows = [
     { label: "Rule", value: finding.rule_id },
     engine ? { label: "Engine", value: engine } : null,
-    finding.classification ? { label: "Verdict", value: finding.classification } : null,
-    finding.matched_gate ? { label: "Gate", value: finding.matched_gate } : null,
-    finding.cardinality_class ? { label: "Class", value: finding.cardinality_class } : null,
-    finding.engine_confidence ? { label: "Confidence", value: finding.engine_confidence } : null,
+    finding.classification ? { label: "Verdict", value: humanizeClassifierSignal(finding.classification) } : null,
+    finding.matched_gate ? { label: "Gate", value: humanizeTraceToken(finding.matched_gate) } : null,
+    finding.cardinality_class ? { label: "Class", value: humanizeTraceToken(finding.cardinality_class) } : null,
+    finding.engine_confidence ? { label: "Confidence", value: humanizeTraceToken(finding.engine_confidence) } : null,
     finding.ssa_sink ? { label: "Sink", value: finding.ssa_sink } : null,
   ].filter(Boolean) as Array<{ label: string; value: string }>;
 
@@ -445,9 +437,13 @@ function FindingInspector({
           <div className="grid grid-cols-2 gap-3 text-sm">
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Owner</p>
-              <InlineCopyValue value={finding.owner} label="Copy owner" className="mt-1">
-                <p className="truncate font-mono text-primary">{nonEmpty(finding.owner)}</p>
-              </InlineCopyValue>
+              {finding.owner?.trim() ? (
+                <InlineCopyValue value={finding.owner} label="Copy owner" className="mt-1">
+                  <p className="truncate font-mono text-primary">{finding.owner}</p>
+                </InlineCopyValue>
+              ) : (
+                <p className="mt-1 truncate text-xs text-muted-foreground/55">Not assigned</p>
+              )}
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Effort</p>
@@ -461,15 +457,15 @@ function FindingInspector({
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Series</p>
-              <p className="mt-1 truncate font-mono text-xs tabular-nums">
-                {formatSeries(series)}
-              </p>
+              <OptionalMetric value={formatSeries(series)} fallback="No live series data" />
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Cost/1k</p>
-              <p className="mt-1 truncate font-mono text-xs tabular-nums text-severity-critical">
-                {costPerThousand(finding)}
-              </p>
+              <OptionalMetric
+                value={costPerThousand(finding)}
+                fallback="Requires series data"
+                className="text-severity-critical"
+              />
             </div>
           </div>
 
@@ -509,18 +505,32 @@ function FindingInspector({
               <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
                 <div>
                   <dt className="text-muted-foreground">Provider</dt>
-                  <dd className="mt-1 truncate font-mono">{nonEmpty(finding.observed_provider)}</dd>
+                  <dd className="mt-1 truncate font-mono">
+                    {finding.observed_provider?.trim() ? (
+                      finding.observed_provider
+                    ) : (
+                      <span className="text-muted-foreground/55">Not reported</span>
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Window</dt>
-                  <dd className="mt-1 truncate font-mono">{nonEmpty(finding.observed_window)}</dd>
+                  <dd className="mt-1 truncate font-mono">
+                    {finding.observed_window?.trim() ? (
+                      finding.observed_window
+                    ) : (
+                      <span className="text-muted-foreground/55">Not reported</span>
+                    )}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-muted-foreground">Series</dt>
                   <dd className="mt-1 truncate font-mono tabular-nums">
-                    {typeof finding.observed_cardinality === "number"
-                      ? finding.observed_cardinality.toLocaleString()
-                      : "—"}
+                    {typeof finding.observed_cardinality === "number" ? (
+                      finding.observed_cardinality.toLocaleString()
+                    ) : (
+                      <span className="text-muted-foreground/55">Not observed</span>
+                    )}
                   </dd>
                 </div>
               </dl>

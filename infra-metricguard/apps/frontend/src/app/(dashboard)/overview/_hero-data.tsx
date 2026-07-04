@@ -211,11 +211,12 @@ export async function HeroData({ now }: HeroDataProps = {}) {
         {top10.map((f) => (
           <Hero
             key={f.id}
-            variant="happy"
-            finding={f}
-            totalFindings={findings.length}
-            demoMode={demoMode}
-          />
+	            variant="happy"
+	            finding={f}
+	            rankedFindings={top10}
+	            totalFindings={findings.length}
+	            demoMode={demoMode}
+	          />
         ))}
       </HeroRotate>
     );

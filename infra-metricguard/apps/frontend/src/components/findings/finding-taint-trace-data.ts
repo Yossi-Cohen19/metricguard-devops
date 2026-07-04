@@ -6,6 +6,8 @@
 // React) so the mapping can be unit-tested in isolation.
 
 import type { FindingDetail } from "@/lib/api";
+import type { FindingTraceStage } from "@/components/findings/finding-trace-flow";
+import { humanizeClassifierSignal } from "@/lib/findings/trace-labels";
 
 export interface TaintTraceGate {
   n: number;
@@ -22,6 +24,7 @@ export interface TaintTraceModel {
   sourceLine: string;
   token: string;
   gates: TaintTraceGate[];
+  stages: FindingTraceStage[];
   verdict: TaintTraceVerdict;
 }
 
@@ -53,11 +56,11 @@ function ssaEvidence(finding: FindingDetail, taintPath: string[]): string {
 }
 
 function classifierEvidence(finding: FindingDetail): string {
+  const verdict = humanizeClassifierSignal(finding.classification, finding.matched_gate);
   return [
-    finding.classification,
-    finding.matched_gate ? `gate ${finding.matched_gate}` : "",
-    finding.cardinality_class,
-    finding.engine_confidence,
+    verdict,
+    finding.cardinality_class ? `Class ${finding.cardinality_class}` : "",
+    finding.engine_confidence ? `Confidence ${finding.engine_confidence}` : "",
   ].filter(Boolean).join(" · ");
 }
 
@@ -98,7 +101,7 @@ export function buildTaintTraceModel(finding: FindingDetail): TaintTraceModel | 
       ? taintPath[taintPath.length - 1]
       : finding.metric_name || "taintedValue");
 
-  const level = finding.classification ?? DEFAULT_LEVEL;
+  const level = humanizeClassifierSignal(finding.classification ?? DEFAULT_LEVEL, finding.matched_gate);
 
   const rawGates = [
     { label: "Semgrep", annotation: finding.rule_id },
@@ -116,6 +119,30 @@ export function buildTaintTraceModel(finding: FindingDetail): TaintTraceModel | 
     },
   ]).flat();
 
+  const stages: FindingTraceStage[] = [
+    {
+      title: "Detection",
+      eyebrow: "Source",
+      body: sourceLine,
+      meta: finding.rule_id,
+      tone: "info",
+    },
+    {
+      title: "Classification",
+      eyebrow: "Verdict",
+      body: classifier || "Engine evidence requires review",
+      meta: dfa || ssa ? "DFA/SSA evidence attached" : undefined,
+      tone: "danger",
+    },
+    {
+      title: "Metric sink",
+      eyebrow: lcfl ? "Live cardinality" : "Sink",
+      body: lcfl || sink || finding.metric_name || "Metric sink evidence pending",
+      meta: finding.label_name || finding.label_or_tag_name ? `label ${finding.label_name || finding.label_or_tag_name}` : undefined,
+      tone: lcfl ? "success" : "warning",
+    },
+  ];
+
   const cost = finding.estimated_monthly_cost ?? 0;
   const costLabel = cost > 0
     ? `~$${cost.toLocaleString()}/mo`
@@ -125,6 +152,7 @@ export function buildTaintTraceModel(finding: FindingDetail): TaintTraceModel | 
     sourceLine,
     token,
     gates,
+    stages,
     verdict: {
       level,
       costLabel,

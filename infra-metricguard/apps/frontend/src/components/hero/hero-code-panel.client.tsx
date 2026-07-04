@@ -60,7 +60,14 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
       <SyntaxHighlighter
       language={language}
       style={oneDark}
-      customStyle={{ background: 'transparent', padding: 0, margin: 0, fontSize: '14px' }}
+	      customStyle={{
+	        background: '#09090b',
+	        color: '#e5e7eb',
+	        overflow: 'visible',
+	        padding: 0,
+	        margin: 0,
+	        fontSize: '14px',
+	      }}
       codeTagProps={{ className: `language-${language}` }}
       renderer={({ rows, stylesheet, useInlineStyles }) => {
         // Prism tokenizes `req.TenantID` into multiple children (`req`, `.`,

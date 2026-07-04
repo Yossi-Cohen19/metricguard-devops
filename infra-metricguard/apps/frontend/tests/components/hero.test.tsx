@@ -38,7 +38,7 @@ describe("Hero", () => {
   it("renders the file:line label, rule pill, dollar amount, and SSA trace (happy path)", () => {
     render(<Hero {...happy} />);
     expect(screen.getByText(/acme-platform\/billing\/handlers\.go:234/)).toBeInTheDocument();
-    expect(screen.getByText("MG-GO-SSA-PARAM")).toBeInTheDocument();
+    expect(screen.getAllByText("MG-GO-SSA-PARAM").length).toBeGreaterThan(0);
     expect(screen.getByText(/^8,400$/)).toBeInTheDocument();
     expect(screen.getByText(/user\.ID → labels\.user_id/)).toBeInTheDocument();
   });

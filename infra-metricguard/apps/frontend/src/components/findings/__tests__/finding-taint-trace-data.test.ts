@@ -59,16 +59,14 @@ function modelFor(overrides: Partial<FindingDetail> = {}): TaintTraceModel {
 }
 
 describe("buildTaintTraceModel", () => {
-  it("maps real finding stages in source-to-sink order", () => {
+  it("maps real finding stages into the shared three-step flow", () => {
     const model = modelFor();
-    expect(model.gates.map((g) => g.label)).toEqual([
-      "Semgrep",
-      "DFA",
-      "SSA",
-      "Signal classifier",
+    expect(model.stages.map((g) => g.title)).toEqual([
+      "Detection",
+      "Classification",
       "Metric sink",
     ]);
-    expect(model.gates.map((g) => g.n)).toEqual([1, 2, 3, 4, 5]);
+    expect(model.stages[1].body).toContain("True danger");
   });
 
   it("derives source line from the first taint_path hop and token from the last hop", () => {
@@ -115,7 +113,14 @@ describe("buildTaintTraceModel", () => {
   it("uses the classification for the Signal classifier gate annotation", () => {
     const model = modelFor({ classification: "NEEDS_REVIEW" });
     const sigGate = model.gates.find((g) => g.label === "Signal classifier")!;
-    expect(sigGate.annotation).toBe("NEEDS_REVIEW");
+    expect(sigGate.annotation).toBe("Needs review");
+    expect(model.stages[1].body).toContain("Needs review");
+  });
+
+  it("maps classifier-prefixed verdicts into human-readable copy", () => {
+    const model = modelFor({ classification: "heuristic:true_danger", matched_gate: undefined });
+    expect(model.stages[1].body).toContain("True danger · heuristic gate");
+    expect(model.verdict.level).toBe("True danger · heuristic gate");
   });
 
   it("uses actual Semgrep / DFA / sink annotations instead of canned captions", () => {
@@ -134,16 +139,16 @@ describe("buildTaintTraceModel", () => {
       classification: "TRUE_DANGER",
       estimated_monthly_cost: 8400,
     });
-    expect(model.verdict.level).toBe("TRUE_DANGER");
+    expect(model.verdict.level).toBe("True danger");
     expect(model.verdict.costLabel).toBe("~$8,400/mo");
   });
 
-  it("defaults verdict level to TRUE_DANGER and cost to 0 when missing", () => {
+  it("defaults verdict level to True danger and cost to 0 when missing", () => {
     const model = modelFor({
       classification: undefined,
       estimated_monthly_cost: 0,
     });
-    expect(model.verdict.level).toBe("TRUE_DANGER");
+    expect(model.verdict.level).toBe("True danger");
     expect(model.verdict.costLabel).toBe("No cost estimate");
   });
 

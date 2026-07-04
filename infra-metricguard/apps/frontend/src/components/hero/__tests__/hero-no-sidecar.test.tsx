@@ -71,9 +71,10 @@ describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP
         demoMode={false}
       />,
     );
-    expect(container.querySelector('[data-testid="hero-x-ray-panel"]')).toBeNull();
-    expect(container.querySelector('[data-testid="hero-x-ray-scanline"]')).toBeNull();
-    // Also guard against the test-id name proposed in the task body, in case
+	    expect(container.querySelector('[data-testid="hero-x-ray-panel"]')).toBeNull();
+	    expect(container.querySelector('[data-testid="hero-x-ray-scanline"]')).toBeNull();
+	    expect(container.querySelector('[data-testid="hero-beam"]')).toBeNull();
+	    // Also guard against the test-id name proposed in the task body, in case
     // some future PR reintroduces the sidecar under a different id.
     expect(container.querySelector('[data-testid="hero-x-ray-sidecar"]')).toBeNull();
   });

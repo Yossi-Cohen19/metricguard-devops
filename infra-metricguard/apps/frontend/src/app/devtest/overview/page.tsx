@@ -7,12 +7,30 @@ import { isDevtestAccessible } from "../_gate";
 
 export const dynamic = "force-dynamic";
 
-export default function TestOverviewPage() {
+export default async function TestOverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ scenario?: string }>;
+}) {
   if (!isDevtestAccessible()) notFound();
+  const { scenario = "single" } = await searchParams;
+  const rankedFindings = scenario === "multi"
+    ? [
+        { ...HERO_FIXTURE, id: "f_fixture_1", monthlyCost: 32_500, ruleId: "MG-GO-SSA-004" },
+        { ...HERO_FIXTURE, id: "f_fixture_2", monthlyCost: 12_000, ruleId: "MG-PY-001", file: "acme-platform/api/handlers.py", language: "python" },
+        { ...HERO_FIXTURE, id: "f_fixture_3", monthlyCost: 4_800, ruleId: "MG-TS-SSA-007", file: "acme-platform/web/metrics.ts", language: "typescript" },
+      ]
+    : [HERO_FIXTURE];
   return (
-    <main className="min-h-screen bg-neutral-950 p-6 space-y-6">
-      <h1 className="text-2xl font-bold tracking-tight text-neutral-100">FinOps Overview</h1>
-      <Hero variant="happy" finding={HERO_FIXTURE} totalFindings={47} demoMode={false} />
+    <main className="min-h-screen bg-background p-6 space-y-6 text-foreground">
+      <h1 className="text-2xl font-bold tracking-tight">FinOps Overview</h1>
+      <Hero
+        variant="happy"
+        finding={rankedFindings[0]}
+        rankedFindings={rankedFindings}
+        totalFindings={rankedFindings.length}
+        demoMode={false}
+      />
       <RiskStrip
         grade="B"
         gradeDelta={+1}

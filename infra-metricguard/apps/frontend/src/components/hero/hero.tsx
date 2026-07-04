@@ -1,12 +1,12 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Code2, ExternalLink, Radar } from "lucide-react";
+import { AlertTriangle, ArrowRight, Code2, ExternalLink, ListChecks, Radar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { FindingTraceFlow, type FindingTraceStage } from "@/components/findings/finding-trace-flow";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
-import { HeroBeam } from "./hero-beam.client";
 import { HeroCanvaShare } from "./hero-canva-share.client";
 
 export interface HeroFinding {
@@ -26,9 +26,10 @@ export interface HeroFinding {
 export type HeroProps =
   | {
       variant: "happy";
-      finding: HeroFinding;
-      totalFindings: number;
-      demoMode: boolean;
+	      finding: HeroFinding;
+	      rankedFindings?: HeroFinding[];
+	      totalFindings: number;
+	      demoMode: boolean;
       /**
        * Plan 4 Phase 3 Inc 13 Task 13.1 — when true, overlay a "DEMO DATA"
        * ribbon on the happy-variant X-Ray. Used by `_hero-data.tsx` when
@@ -47,7 +48,47 @@ export type HeroProps =
       totalScans?: number;
       resolvedFindings?: number;
       policyPassRate?: number;
-    };
+	    };
+
+function formatHeroUsd(amount: number): string {
+  return `$${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+function rankedHeroFindings(findings: HeroFinding[], activeId: string): HeroFinding[] {
+  const unique = new Map(findings.map((finding) => [finding.id, finding]));
+  return Array.from(unique.values()).sort((a, b) => {
+    if (b.monthlyCost !== a.monthlyCost) return b.monthlyCost - a.monthlyCost;
+    if (a.id === activeId) return -1;
+    if (b.id === activeId) return 1;
+    return a.file.localeCompare(b.file);
+  });
+}
+
+function heroTraceStages(finding: HeroFinding): FindingTraceStage[] {
+  return [
+    {
+      title: "Detection",
+      eyebrow: "Rule",
+      body: finding.ruleId,
+      meta: finding.language,
+      tone: "info",
+    },
+    {
+      title: "Classification",
+      eyebrow: "Signal",
+      body: "Deterministic engine proof",
+      meta: finding.dangerVar || "unbounded label",
+      tone: "danger",
+    },
+    {
+      title: "Metric sink",
+      eyebrow: "Reachability",
+      body: finding.ssaTrace,
+      meta: finding.vendor,
+      tone: "warning",
+    },
+  ];
+}
 
 export function Hero(props: HeroProps) {
   if (props.variant === "no-scans") return <HeroEmptyNoScans />;
@@ -66,19 +107,23 @@ export function Hero(props: HeroProps) {
   const showDemoRibbon = props.demoData === true;
   const hasCode = finding.code.trim().length > 0;
   const location = finding.line > 0 ? `${finding.file}:${finding.line}` : finding.file;
+  const ranked = rankedHeroFindings(props.rankedFindings ?? [finding], finding.id);
+  const activeRank = Math.max(0, ranked.findIndex((candidate) => candidate.id === finding.id));
+  const showRankedRail = ranked.length > 1;
   return (
     <article
       data-hero-variant="happy"
+      data-hero-count={showRankedRail ? "multiple" : "single"}
       data-testid="hero-region"
-      className="relative w-full min-h-[430px] overflow-hidden rounded-2xl border border-neutral-800 bg-[linear-gradient(135deg,#070707_0%,#111827_46%,#171717_100%)] shadow-[0_28px_100px_rgba(15,23,42,0.34)]"
+      className="relative w-full overflow-hidden rounded-xl border border-border bg-card shadow-[0_24px_80px_rgba(15,23,42,0.20)]"
     >
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-[linear-gradient(90deg,rgba(255,255,255,0.035)_1px,transparent_1px),linear-gradient(0deg,rgba(255,255,255,0.025)_1px,transparent_1px)] bg-[size:48px_48px] opacity-35"
+        className="absolute inset-0 bg-[linear-gradient(90deg,hsl(var(--border)/0.32)_1px,transparent_1px),linear-gradient(0deg,hsl(var(--border)/0.22)_1px,transparent_1px)] bg-[size:44px_44px] opacity-35"
       />
       <div
         aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-red-400/70 to-transparent"
+        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent"
       />
       {/* Plan 4 Phase 3 Inc 13 Task 13.1 — DEMO DATA ribbon, top-right.
           Renders only when the happy variant is showing the synthetic
@@ -96,27 +141,24 @@ export function Hero(props: HeroProps) {
       )}
       <div
         data-hero-grid
-        className="relative grid grid-cols-1 gap-6 p-5 sm:p-6 lg:grid-cols-[minmax(0,1.28fr)_minmax(310px,0.72fr)]"
+        className="relative grid grid-cols-1 items-start gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.52fr)]"
       >
-        {/* Plan 4 Phase 2 Task 6.8 (GAP 6) — connecting red SVG beam from
-            the danger-var token (HeroCodePanel) to the cost amount
-            (HeroDollarGlow wrapper below). Mounted as the first child of
-            the relative grid so its absolute-inset-0 SVG fills the grid
-            and getBoundingClientRect math is grid-relative. */}
-        <HeroBeam />
-        {/* LEFT — code panel */}
-        <section aria-label="Hero finding code" className="flex flex-col gap-3 min-w-0">
+        <section
+          aria-label="Finding spotlight"
+          className="min-w-0 self-start rounded-lg border border-border/80 bg-background/70 p-4 shadow-[inset_0_1px_0_hsl(var(--border)/0.7)]"
+        >
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-red-500 shadow-[0_0_18px_rgba(239,68,68,0.95)] animate-pulse" />
-            <span className="min-w-0 max-w-full truncate text-neutral-200">{location}</span>
-            <Badge variant="outline" className="border-red-400/30 bg-red-500/10 text-[10px] text-red-100">{finding.language}</Badge>
-            <Badge variant="outline" className="border-amber-400/30 bg-amber-500/10 text-[10px] text-amber-100">{finding.ruleId}</Badge>
+            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-severity-critical shadow-[0_0_18px_hsl(var(--severity-critical)/0.7)]" />
+            <span className="min-w-0 max-w-full truncate text-foreground">{location}</span>
+            <Badge variant="outline" className="border-primary/30 bg-primary/10 text-[10px] text-primary">{finding.language}</Badge>
+            <Badge variant="outline" className="border-severity-medium/30 bg-severity-medium/10 text-[10px] text-severity-medium">{finding.ruleId}</Badge>
           </div>
           {hasCode ? (
             <div
+              data-testid="hero-code-frame"
               tabIndex={0}
               aria-label="Hero finding code snippet"
-              className="relative min-h-[250px] flex-1 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/88 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_16px_60px_rgba(0,0,0,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
+              className="relative mt-3 max-h-56 overflow-auto rounded-lg border border-border bg-neutral-950 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             >
               <HeroCodePanel
                 code={finding.code}
@@ -128,16 +170,16 @@ export function Hero(props: HeroProps) {
             <div
               tabIndex={0}
               aria-label="Hero finding code snippet unavailable"
-              className="relative min-h-[250px] flex-1 overflow-hidden rounded-lg border border-amber-400/25 bg-neutral-950/88 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_16px_60px_rgba(0,0,0,0.28)] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300/70"
+              className="relative mt-3 overflow-hidden rounded-lg border border-severity-medium/25 bg-muted/30 p-4 shadow-[inset_0_1px_0_hsl(var(--border)/0.6)] focus:outline-none focus-visible:ring-2 focus-visible:ring-severity-medium/70"
             >
-              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-red-500 via-amber-400 to-emerald-400" aria-hidden="true" />
-              <div className="flex h-full flex-col justify-between gap-6">
+              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-severity-critical via-severity-medium to-severity-resolved" aria-hidden="true" />
+              <div className="flex flex-col justify-between gap-5">
                 <div className="space-y-3">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/25 bg-amber-400/10 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-amber-100">
+                  <div className="inline-flex items-center gap-2 rounded-full border border-severity-medium/25 bg-severity-medium/10 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-severity-medium">
                     <Code2 aria-hidden="true" className="h-3.5 w-3.5" />
                     Source snippet pending
                   </div>
-                  <p className="max-w-2xl text-sm leading-6 text-neutral-200">
+                  <p className="max-w-2xl text-sm leading-6 text-muted-foreground">
                     Finding source excerpt is not available for this upload. Location, cost, and engine proof are still attached.
                   </p>
                 </div>
@@ -158,57 +200,79 @@ export function Hero(props: HeroProps) {
               </div>
             </div>
           )}
-          <div className="flex max-w-full items-center gap-2 self-start rounded-full border border-amber-900/50 bg-amber-950/30 px-3 py-1.5 text-xs font-mono text-amber-200">
-            <span className="shrink-0 text-amber-400">[SSA]</span>
-            <span className="min-w-0 truncate">{finding.ssaTrace}</span>
-          </div>
+          <FindingTraceFlow
+            stages={heroTraceStages(finding)}
+            density="compact"
+            testId="hero-trace-flow"
+            className="mt-3"
+          />
         </section>
 
-        {/* RIGHT — cost panel */}
-        <aside aria-label="Hero finding cost" className="flex flex-col items-start gap-4 rounded-xl border border-neutral-800/80 bg-neutral-950/58 p-5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] lg:items-end lg:text-right">
-          <span className="inline-flex items-center gap-2 text-[10px] uppercase tracking-wider text-neutral-400">
-            <Radar aria-hidden="true" className="h-3.5 w-3.5 text-red-300" />
+        <aside aria-label="Finding impact" className="flex self-start flex-col items-start gap-4 rounded-lg border border-border/80 bg-background/80 p-4 text-left shadow-[inset_0_1px_0_hsl(var(--border)/0.7)]">
+          <span className="inline-flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+            <Radar aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />
             Projected Monthly Impact
           </span>
           <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
-            {/* Plan 4 Phase 2 Task 6.7 (GAP 7) — multi-layer neon-red glow
-                + GSAP sine-pulse on the danger-dollar. Replaces the prior
-                plain DollarSign+span pair; rendered only in the happy
-                (populated) variant.
-
-                Plan 4 Phase 2 Task 6.8 (GAP 6) — `data-cost-anchor` is the
-                terminal anchor for the connecting red beam drawn by
-                <HeroBeam/>. Beam starts at the highlighted danger-var token
-                in HeroCodePanel and ends at this wrapper's left edge. */}
-            <span data-cost-anchor>
-              <HeroDollarGlow amount={finding.monthlyCost} />
-            </span>
+            <HeroDollarGlow amount={finding.monthlyCost} />
           </p>
-          <p className="italic text-sm text-neutral-400">if shipped to production — {finding.vendor} tier</p>
-          {/* Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — cost-math at text-sm,
-              "users" wording (set in _hero-data.tsx), and hidden entirely
-              when the impact rounds to $0 so we never render the confusing
-              "0.0M users × $0.006 = $0" line. */}
+          <p className="text-sm text-muted-foreground">If shipped to production on the {finding.vendor} tier.</p>
           {finding.monthlyCost > 0 && (
             <p
               data-testid="hero-cost-math"
-              className="font-mono text-sm text-neutral-400"
+              className="font-mono text-sm text-muted-foreground"
             >
               {finding.costMath}
             </p>
           )}
-          <div className="mt-2 grid w-full gap-2 rounded-lg border border-neutral-800 bg-neutral-900/45 p-3 text-xs text-neutral-300">
+          <div className="grid w-full gap-2 rounded-lg border border-border bg-muted/25 p-3 text-xs">
             <div className="flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 text-neutral-400"><AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 text-red-300" />Exposure</span>
-              <span className="font-mono text-red-100">{finding.dangerVar || "unbounded value"}</span>
+              <span className="inline-flex items-center gap-1.5 text-muted-foreground"><AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />Exposure</span>
+              <span className="min-w-0 truncate font-mono text-severity-critical">{finding.dangerVar || "unbounded value"}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-neutral-400">Location</span>
-              <span className="min-w-0 truncate font-mono text-neutral-100">
+              <span className="text-muted-foreground">Location</span>
+              <span className="min-w-0 truncate font-mono text-foreground">
                 {finding.line > 0 ? `line ${finding.line}` : finding.file}
               </span>
             </div>
           </div>
+          {showRankedRail && (
+            <div data-testid="hero-ranked-findings" className="w-full rounded-lg border border-border bg-card/70 p-3">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                  <ListChecks aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
+                  Ranked findings
+                </span>
+                <span className="font-mono text-[10px] text-muted-foreground">
+                  {activeRank + 1}/{ranked.length}
+                </span>
+              </div>
+              <ol className="space-y-1.5">
+                {ranked.slice(0, 4).map((candidate, index) => {
+                  const active = candidate.id === finding.id;
+                  return (
+                    <li key={candidate.id}>
+                      <Link
+                        href={`/findings/${candidate.id}`}
+                        className={`grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors ${
+                          active
+                            ? "border-primary/30 bg-primary/10 text-foreground"
+                            : "border-transparent text-muted-foreground hover:border-border hover:bg-muted/40"
+                        }`}
+                      >
+                        <span className="font-mono text-[10px] text-muted-foreground">{index + 1}</span>
+                        <span className="min-w-0 truncate font-mono">{candidate.ruleId}</span>
+                        <span className={active ? "font-mono text-severity-critical" : "font-mono"}>
+                          {formatHeroUsd(candidate.monthlyCost)}
+                        </span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-2">
             <Button asChild className="bg-neutral-100 text-neutral-950 hover:bg-white">
               <Link href={`/findings/${finding.id}`}>
@@ -224,10 +288,10 @@ export function Hero(props: HeroProps) {
           {/* 2026-06-09 — hide "see all 0" when there are no real findings.
               On demo data (totalFindings === 0) the link pointed to an
               empty /findings page and the "0" read as a bug. */}
-          {totalFindings > 0 && (
+          {totalFindings > 1 && (
             <Link
               href="/findings"
-              className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
+              className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
             >
               see all {totalFindings} <ExternalLink className="h-3 w-3" />
             </Link>

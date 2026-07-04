@@ -98,7 +98,10 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
     render(<EnhancedFindingsTable data={[finding]} licenseKey="mg_test_key" />);
 
     expect(screen.getByTestId('finding-ssa-trace')).toHaveTextContent('Deterministic SSA Taint Trace');
-    expect(screen.getByText('SSA proof')).toBeInTheDocument();
+    expect(screen.getAllByText('True danger · SSA validated gate').length).toBeGreaterThan(0);
+    expect(screen.getByTestId('finding-ssa-trace')).toHaveTextContent('Detection');
+    expect(screen.getByTestId('finding-ssa-trace')).toHaveTextContent('Classification');
+    expect(screen.getByTestId('finding-ssa-trace')).toHaveTextContent('Metric sink');
     expect(screen.getAllByLabelText('Copy rule id').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy file path').length).toBeGreaterThan(0);
     expect(screen.getAllByLabelText('Copy owner').length).toBeGreaterThan(0);
@@ -112,12 +115,30 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
     expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('checkout_requests_total');
 
     expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('metricguard-ssa 1.5.3');
-    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('ssa_validated');
+    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('SSA validated gate');
     expect(screen.getByTestId('finding-inspector-snippet')).toHaveTextContent('checkoutRequests.WithLabelValues(userID).Inc()');
     expect(screen.getByTestId('finding-inspector-evidence')).toHaveTextContent('gin.Context.Query("user_id")');
 
     expect(screen.getByText('1,400,000')).toBeInTheDocument();
     expect(screen.getByText('$3')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /open finding/i })).toHaveAttribute('href', '/findings/finding-1');
+  });
+
+  it('mutes missing inspector fields instead of promoting placeholder dashes', () => {
+    render(
+      <EnhancedFindingsTable
+        data={[{
+          ...finding,
+          owner: '',
+          metric_cardinality: undefined,
+          observed_cardinality: undefined,
+        }]}
+        licenseKey="mg_test_key"
+      />,
+    );
+
+    expect(screen.getByText('Not assigned')).toHaveClass('text-muted-foreground/55');
+    expect(screen.getByText('No live series data')).toHaveClass('text-muted-foreground/55');
+    expect(screen.getByText('Requires series data')).toHaveClass('text-muted-foreground/55');
   });
 });

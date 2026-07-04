@@ -39,7 +39,7 @@ describe('<Hero variant="happy" demoData /> — DEMO DATA ribbon (Inc 13 Task 13
   });
 
   it('renders the synthetic finding rule-id badge', () => {
-    const { getByText } = render(
+    const { getAllByText } = render(
       <Hero
         variant="happy"
         finding={SYNTHETIC_HERO_FINDING}
@@ -48,6 +48,6 @@ describe('<Hero variant="happy" demoData /> — DEMO DATA ribbon (Inc 13 Task 13
         demoData
       />,
     );
-    expect(getByText('MG-GO-SSA-004')).toBeInTheDocument();
+    expect(getAllByText('MG-GO-SSA-004').length).toBeGreaterThan(0);
   });
 });

@@ -89,17 +89,17 @@ describe("FindingTaintTrace", () => {
     expect(screen.getByTestId("finding-taint-trace")).toBeInTheDocument();
   });
 
-  it("renders all 5 gates lit + verdict with the real cost under prefers-reduced-motion", async () => {
+  it("renders all 3 shared trace stages lit + verdict with the real cost under prefers-reduced-motion", async () => {
     const FindingTaintTrace = await importWithReducedMotion(true);
     render(<FindingTaintTrace finding={makeFinding()} />);
-    for (let n = 1; n <= 5; n++) {
+    for (let n = 1; n <= 3; n++) {
       expect(screen.getByTestId(`ftt-gate-${n}`)).toHaveAttribute(
         "data-lit",
         "true",
       );
     }
     const verdict = screen.getByTestId("ftt-verdict");
-    expect(verdict).toHaveTextContent("TRUE_DANGER");
+    expect(verdict).toHaveTextContent("True danger");
     expect(verdict).toHaveTextContent("$8,400");
   });
 
@@ -110,6 +110,9 @@ describe("FindingTaintTrace", () => {
       "data-lit",
       "false",
     );
+    expect(screen.getByTestId("ftt-label-1")).toHaveTextContent("Detection");
+    expect(screen.getByTestId("ftt-label-2")).toHaveTextContent("Classification");
+    expect(screen.getByTestId("ftt-label-3")).toHaveTextContent("Metric sink");
     expect(screen.queryByTestId("ftt-verdict")).not.toBeInTheDocument();
   });
 
