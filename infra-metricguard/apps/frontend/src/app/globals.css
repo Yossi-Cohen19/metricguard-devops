@@ -161,18 +161,61 @@
 
 }
 
-:is(.cl-formFieldInput, .cl-formFieldInput input, .cl-formFieldInput textarea) {
-  color: hsl(var(--foreground));
-  caret-color: hsl(var(--foreground));
+:is(
+    .mg-clerk-input-light,
+    .mg-clerk-input-light *,
+    .mg-clerk-theme-light .cl-formFieldInput,
+    .mg-clerk-theme-light .cl-formFieldInput *,
+    .cl-formFieldInput,
+    .cl-formFieldInput input,
+    .cl-formFieldInput textarea,
+    .cl-formFieldInput [contenteditable="true"],
+    .cl-formFieldInput [role="textbox"]
+  ) {
+  color: #0f172a !important;
+  -webkit-text-fill-color: #0f172a !important;
+  caret-color: #0f172a !important;
 }
 
-:is(.cl-formFieldInput input, .cl-formFieldInput textarea)::placeholder {
-  color: hsl(var(--muted-foreground));
+:is(
+    .mg-clerk-input-dark,
+    .mg-clerk-input-dark *,
+    .mg-clerk-theme-dark .cl-formFieldInput,
+    .mg-clerk-theme-dark .cl-formFieldInput *,
+    .dark .cl-formFieldInput,
+    .dark .cl-formFieldInput *,
+    [data-theme="dark"] .cl-formFieldInput,
+    [data-theme="dark"] .cl-formFieldInput *
+  ) {
+  color: #e5e7eb !important;
+  -webkit-text-fill-color: #e5e7eb !important;
+  caret-color: #e5e7eb !important;
 }
 
-:is(.cl-formFieldInput input, .cl-formFieldInput textarea)::selection {
-  color: hsl(var(--primary-foreground));
-  background: hsl(var(--primary));
+:is(.mg-clerk-input-light, .mg-clerk-theme-light .cl-formFieldInput)::placeholder,
+:is(.mg-clerk-input-light, .mg-clerk-theme-light .cl-formFieldInput) *::placeholder {
+  color: #64748b !important;
+  -webkit-text-fill-color: #64748b !important;
+}
+
+:is(.mg-clerk-input-dark, .mg-clerk-theme-dark .cl-formFieldInput)::placeholder,
+:is(.mg-clerk-input-dark, .mg-clerk-theme-dark .cl-formFieldInput) *::placeholder {
+  color: #94a3b8 !important;
+  -webkit-text-fill-color: #94a3b8 !important;
+}
+
+:is(.mg-clerk-input-light, .mg-clerk-theme-light .cl-formFieldInput)::selection,
+:is(.mg-clerk-input-light, .mg-clerk-theme-light .cl-formFieldInput) *::selection {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  background: #2563eb !important;
+}
+
+:is(.mg-clerk-input-dark, .mg-clerk-theme-dark .cl-formFieldInput)::selection,
+:is(.mg-clerk-input-dark, .mg-clerk-theme-dark .cl-formFieldInput) *::selection {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
+  background: #3b82f6 !important;
 }
 
 /* === Spec §8.2 — reduced-motion gate ===

@@ -82,14 +82,24 @@ export function createClerkAppearance(
   mode: ClerkThemeMode,
   overrides: ClerkAppearanceOverrides = {},
 ) {
+  const themeClass = `mg-clerk-theme-${mode}`;
+  const inputClass = `mg-clerk-input-${mode}`;
+  const elements = {
+    ...SHARED_ELEMENTS,
+    ...overrides.elements,
+  };
+
   return {
     variables: {
       ...(mode === "light" ? LIGHT_VARIABLES : DARK_VARIABLES),
       ...overrides.variables,
     },
     elements: {
-      ...SHARED_ELEMENTS,
-      ...overrides.elements,
+      ...elements,
+      rootBox: `${elements.rootBox ?? ""} ${themeClass}`.trim(),
+      formFieldInput: `${elements.formFieldInput ?? ""} ${inputClass}`.trim(),
+      formFieldInput__emailAddress:
+        `${elements.formFieldInput__emailAddress ?? elements.formFieldInput ?? ""} ${inputClass}`.trim(),
     },
   };
 }
