@@ -330,8 +330,7 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// B-1: store the JWT envelope-encrypted; blank the legacy plaintext column
-	// so no new plaintext JWT lands at rest.
+	// B-1: store the JWT envelope-encrypted.
 	jwtEnc, encErr := encodeJWT(h.cr, jwt)
 	if encErr != nil {
 		h.log.Error("license refresh: encrypt jwt", "error", encErr, "org_id", orgID)
@@ -400,7 +399,12 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
 		return
 	}
-	oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
+	oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
+	if decErr != nil {
+		h.log.Error("failed to decrypt existing license JWT", "error", decErr, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "license rotation failed"})
+		return
+	}
 
 	// G1-11: enforce the 24h cool-down. An attacker who briefly read
 	// the current key cannot weaponise the rotation endpoint to lock
@@ -464,7 +468,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// B-1: seal the new JWT; blank the legacy plaintext jwt_token.
+	// B-1: seal the new JWT.
 	jwtEnc, encErr := encodeJWT(h.cr, jwt)
 	if encErr != nil {
 		h.log.Error("regenerate: encrypt jwt", "error", encErr, "org_id", orgID)
@@ -474,7 +478,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 
 	// Atomic swap: in a single UPDATE the old credential disappears (LicenseAuth
 	// will return 401 for it) and the new one takes effect.
-	// B-1: write ONLY key_hash + the encrypted JWT — no plaintext key/jwt_token.
+	// B-1: write ONLY key_hash + the encrypted JWT.
 	// G1-11: `last_rotated_at` advances on every rotation; the
 	// cool-down gate above reads it for the next attempt.
 	if _, err := tx.Exec(ctx, `

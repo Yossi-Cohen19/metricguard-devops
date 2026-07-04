@@ -256,8 +256,7 @@ func (h *OnboardingHandler) provision(
 	// 2099-12-31 sentinel so the CLI's expiry check is a no-op.
 	// G4-12: scan_limit column dropped in migration 017 — middleware
 	// CheckScanLimit was retired in Sprint 29 (G1-06).
-	// B-1: seal the JWT before persisting; the plaintext jwt_token column is
-	// written empty so no plaintext credential lands at rest.
+	// B-1: seal the JWT before persisting; only jwt_token_enc is written.
 	jwtEnc, encErr := encodeJWT(h.cr, jwt)
 	if encErr != nil {
 		h.log.Error("failed to encrypt provisioning JWT", "error", encErr, "org_id", orgID)
@@ -289,8 +288,7 @@ func (h *OnboardingHandler) provision(
 		return
 	}
 
-	// B-1: store ONLY key_hash (the lookup credential) + the encrypted JWT. The
-	// plaintext key/jwt_token columns are never written — no plaintext at rest.
+	// B-1: store ONLY key_hash (the lookup credential) + the encrypted JWT.
 	insertSQL := `
 		INSERT INTO licenses (key_hash, org_id, org_name, tier, expires_at, active,
 		                      scan_count, credits, jwt_token_enc, jwt_expires_at)
@@ -408,7 +406,6 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 
 	var (
 		oldJWTEnc        []byte
-		oldJWTPlain      string
 		keyHash          []byte
 		storedTier       string
 		stripeCustomerID string
@@ -416,13 +413,13 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		credits          int
 	)
 	if err := tx.QueryRow(ctx, `
-		SELECT jwt_token_enc, COALESCE(jwt_token, ''), key_hash, tier,
+		SELECT jwt_token_enc, key_hash, tier,
 		       COALESCE(stripe_customer_id, ''), active, credits
 		FROM licenses
 		WHERE org_id = $1
 		FOR UPDATE
 	`, orgID).Scan(
-		&oldJWTEnc, &oldJWTPlain, &keyHash, &storedTier, &stripeCustomerID, &active, &credits,
+		&oldJWTEnc, &keyHash, &storedTier, &stripeCustomerID, &active, &credits,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, "", 0, nil
@@ -467,7 +464,10 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		return false, "", 0, fmt.Errorf("encrypt recovery JWT: %w", err)
 	}
 
-	oldJWT := decodeJWT(h.cr, oldJWTEnc, oldJWTPlain)
+	oldJWT, err := decodeJWT(h.cr, oldJWTEnc)
+	if err != nil {
+		return false, "", 0, fmt.Errorf("decrypt old recovery jwt: %w", err)
+	}
 	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO revoked_jwts (jti, org_id, reason)
@@ -483,7 +483,6 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		UPDATE licenses
 		SET tier = $1,
 		    key_hash = $2,
-		    jwt_token = '',
 		    jwt_token_enc = $3,
 		    jwt_expires_at = $4,
 		    legacy_key = false

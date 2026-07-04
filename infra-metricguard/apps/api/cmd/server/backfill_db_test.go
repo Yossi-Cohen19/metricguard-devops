@@ -22,10 +22,22 @@ func quietLogger() *slog.Logger {
 
 // ephemeralMigratedDB creates a throwaway database off MG_TEST_DB_DSN, applies
 // all migrations/*.sql into it, and returns a pool + the master DSN to the new
-// DB. It is fully isolated so a destructive test (dropping the plaintext secret
-// columns to simulate migration 021) cannot disturb the shared test DB or race
-// the other packages' DB-gated tests (go test runs packages concurrently).
+// DB. It is fully isolated so destructive migration tests cannot disturb the
+// shared test DB or race the other packages' DB-gated tests (go test runs
+// packages concurrently).
 func ephemeralMigratedDB(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return ephemeralMigratedDBWithSkippedMigrations(t, nil)
+}
+
+func ephemeralMigratedDBBeforePlaintextDrop(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	return ephemeralMigratedDBWithSkippedMigrations(t, map[string]bool{
+		"036_drop_plaintext_secrets.sql": true,
+	})
+}
+
+func ephemeralMigratedDBWithSkippedMigrations(t *testing.T, skip map[string]bool) *pgxpool.Pool {
 	t.Helper()
 	dsn := os.Getenv("MG_TEST_DB_DSN")
 	if dsn == "" {
@@ -56,6 +68,27 @@ func ephemeralMigratedDB(t *testing.T) *pgxpool.Pool {
 	migDir, err := filepath.Abs("../../migrations")
 	if err != nil {
 		t.Fatalf("abs migrations dir: %v", err)
+	}
+	if len(skip) > 0 {
+		filtered := t.TempDir()
+		paths, err := filepath.Glob(filepath.Join(migDir, "*.sql"))
+		if err != nil {
+			t.Fatalf("glob migrations: %v", err)
+		}
+		for _, path := range paths {
+			base := filepath.Base(path)
+			if skip[base] {
+				continue
+			}
+			b, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatalf("read migration %s: %v", base, err)
+			}
+			if err := os.WriteFile(filepath.Join(filtered, base), b, 0o600); err != nil {
+				t.Fatalf("copy migration %s: %v", base, err)
+			}
+		}
+		migDir = filtered
 	}
 	t.Setenv("MG_MIGRATIONS_DIR", migDir)
 
@@ -96,7 +129,7 @@ func testCrypto(t *testing.T) *crypto.Crypto {
 // Item 1: a normal backfill migrates a legacy plaintext JWT into the encrypted
 // column, blanks the plaintext, and returns nil.
 func TestBackfill_MigratesAndNullsPlaintextJWT(t *testing.T) {
-	pool := ephemeralMigratedDB(t)
+	pool := ephemeralMigratedDBBeforePlaintextDrop(t)
 	ctx := context.Background()
 	cr := testCrypto(t)
 
@@ -129,26 +162,15 @@ func TestBackfill_MigratesAndNullsPlaintextJWT(t *testing.T) {
 	}
 }
 
-// Item 2: after migration 021 drops the plaintext columns, the backfill is a
+// Item 2: after migration 036 drops the plaintext columns, the backfill is a
 // clean no-op (returns nil) rather than erroring on every boot.
 func TestBackfill_NoOpAfterColumnsDropped(t *testing.T) {
 	pool := ephemeralMigratedDB(t)
 	ctx := context.Background()
 	cr := testCrypto(t)
 
-	// Simulate migration 021_drop_plaintext_secrets.sql.
-	for _, stmt := range []string{
-		`ALTER TABLE licenses DROP COLUMN IF EXISTS key`,
-		`ALTER TABLE licenses DROP COLUMN IF EXISTS jwt_token`,
-		`ALTER TABLE integration_configs DROP COLUMN IF EXISTS config`,
-	} {
-		if _, err := pool.Exec(ctx, stmt); err != nil {
-			t.Fatalf("simulate 021 (%s): %v", stmt, err)
-		}
-	}
-
 	if err := backfillEncryptedSecrets(ctx, pool, cr, quietLogger()); err != nil {
-		t.Fatalf("backfill must be a no-op after 021 drops the plaintext columns; got error: %v", err)
+		t.Fatalf("backfill must be a no-op after 036 drops the plaintext columns; got error: %v", err)
 	}
 
 	// Probe helper agrees the columns are gone.

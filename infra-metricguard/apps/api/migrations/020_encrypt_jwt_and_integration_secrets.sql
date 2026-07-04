@@ -10,9 +10,9 @@
 -- This migration is the additive, dual-read half: it adds the ciphertext
 -- columns. There is intentionally NO in-SQL backfill — the envelope uses an
 -- application-held AES-256 data key (MG_CRYPTO_DEK), so existing plaintext rows
--- are migrated by the Go startup backfill (and read via dual-read in the
--- meantime). The plaintext jwt_token / config columns are removed in a later
--- migration (021) once the backfill is confirmed and all pods write ciphertext.
+-- are migrated by the Go startup backfill. The plaintext jwt_token / config
+-- columns are removed by migration 036 once the backfill is confirmed and all
+-- pods write/read ciphertext only.
 -- See prompts/r2_fix/sprint_03_b1_design.md §2.
 --
 -- Idempotent: ADD COLUMN IF NOT EXISTS.

@@ -9,7 +9,14 @@
 
 package main
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
 
 func TestIsNoTransactionMigration(t *testing.T) {
 	cases := []struct {
@@ -74,5 +81,85 @@ func TestIsNoTransactionMigration(t *testing.T) {
 				t.Fatalf("isNoTransactionMigration(%q, …)=%v, want %v", tc.file, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestAppliedMigrationsDropPlaintextSecretColumns(t *testing.T) {
+	paths, err := filepath.Glob("../../migrations/[0-9]*.sql")
+	if err != nil {
+		t.Fatalf("glob migrations: %v", err)
+	}
+	sort.Strings(paths)
+
+	type columnState struct {
+		present bool
+		lastOp  string
+	}
+	state := map[string]columnState{}
+	touch := func(column string, present bool, file string) {
+		state[column] = columnState{present: present, lastOp: file}
+	}
+
+	licenseKeyRe := regexp.MustCompile(`(?im)^\s*key\s+TEXT\b`)
+	integrationConfigRe := regexp.MustCompile(`(?im)^\s*config\s+JSONB\b`)
+
+	for _, path := range paths {
+		base := filepath.Base(path)
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", base, err)
+		}
+		sql := string(b)
+		flat := strings.Join(strings.Fields(sql), " ")
+
+		if strings.Contains(sql, "CREATE TABLE IF NOT EXISTS licenses") && licenseKeyRe.MatchString(sql) {
+			touch("licenses.key", true, base)
+		}
+		if strings.Contains(flat, "ADD COLUMN IF NOT EXISTS jwt_token TEXT") {
+			touch("licenses.jwt_token", true, base)
+		}
+		if strings.Contains(sql, "CREATE TABLE IF NOT EXISTS integration_configs") && integrationConfigRe.MatchString(sql) {
+			touch("integration_configs.config", true, base)
+		}
+		if strings.Contains(flat, "ALTER TABLE licenses DROP COLUMN IF EXISTS key") {
+			touch("licenses.key", false, base)
+		}
+		if strings.Contains(flat, "ALTER TABLE licenses DROP COLUMN IF EXISTS jwt_token") {
+			touch("licenses.jwt_token", false, base)
+		}
+		if strings.Contains(flat, "ALTER TABLE integration_configs DROP COLUMN IF EXISTS config") {
+			touch("integration_configs.config", false, base)
+		}
+	}
+
+	for _, column := range []string{"licenses.key", "licenses.jwt_token", "integration_configs.config"} {
+		got, ok := state[column]
+		if !ok {
+			t.Fatalf("static migration tracker never saw %s", column)
+		}
+		if got.present || got.lastOp != "036_drop_plaintext_secrets.sql" {
+			t.Fatalf("%s final state = present:%v lastOp:%s; want dropped by 036_drop_plaintext_secrets.sql",
+				column, got.present, got.lastOp)
+		}
+	}
+}
+
+func TestDropPlaintextSecretsMigrationHasFailClosedPreconditions(t *testing.T) {
+	b, err := os.ReadFile("../../migrations/036_drop_plaintext_secrets.sql")
+	if err != nil {
+		t.Fatalf("read 036_drop_plaintext_secrets.sql: %v", err)
+	}
+	sql := string(b)
+	for _, want := range []string{
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.key still has",
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.key_hash missing",
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.jwt_token still has",
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.jwt_token_enc missing",
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: integration_configs.config still has",
+		"RAISE EXCEPTION '036_drop_plaintext_secrets: integration_configs.config_enc missing",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("036_drop_plaintext_secrets.sql missing precondition fragment %q", want)
+		}
 	}
 }

@@ -579,7 +579,10 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
 		orgID,
 	).Scan(&oldJWTEnc); err == nil {
-		oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
+		oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
+		if decErr != nil {
+			return nil, fmt.Errorf("decrypt old enterprise jwt on upgrade: %w", decErr)
+		}
 		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO revoked_jwts (jti, org_id, reason)
@@ -592,7 +595,7 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		}
 	}
 
-	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
+	// B-1: write key_hash + sealed JWT.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt enterprise JWT: %w", err)
@@ -976,7 +979,10 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
 		orgID,
 	).Scan(&oldJWTEnc); err == nil {
-		oldJWT := decodeJWT(h.cr, oldJWTEnc, "")
+		oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
+		if decErr != nil {
+			return nil, fmt.Errorf("decrypt old subscription jwt: %w", decErr)
+		}
 		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
 			if _, err := tx.Exec(ctx,
 				`INSERT INTO revoked_jwts (jti, org_id, reason)
@@ -989,7 +995,7 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		}
 	}
 
-	// B-1: write key_hash + sealed JWT; blank the plaintext jwt_token.
+	// B-1: write key_hash + sealed JWT.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt credits JWT on downgrade: %w", err)

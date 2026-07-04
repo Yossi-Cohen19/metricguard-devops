@@ -4,7 +4,7 @@
 -- (never the plaintext key) and looks up by key_hash. Relax the legacy plaintext
 -- `key` column so writes can omit it: drop NOT NULL and the UNIQUE
 -- constraint/index (key_hash carries uniqueness now). The column is emptied by
--- the startup backfill and dropped by the follow-up 021 (now safe, since no
+-- the startup backfill and dropped by migration 036 (now safe, since no
 -- read or write statement references `key` anymore).
 --
 -- Idempotent.
