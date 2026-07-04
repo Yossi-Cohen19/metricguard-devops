@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/metricguard/api/internal/license"
 )
 
 // Phase 5 Batch D (P5-ADMIN-010/011/012): founder super-admin MUTATIONS.
@@ -284,6 +285,27 @@ func validateLicenseTier(tier string) error {
 	return nil
 }
 
+func adminGrantAccessTier(tier string) license.Tier {
+	return license.AccessTierForActiveLicense(license.Tier(tier))
+}
+
+func clerkLicenseKeyMatchesTier(rawKey, tier string) bool {
+	return strings.HasPrefix(
+		strings.TrimSpace(rawKey),
+		license.PrefixForTier(adminGrantAccessTier(tier)),
+	)
+}
+
+func shouldRotateAdminLicenseKey(currentTier, targetTier, clerkKey string, canRotate bool) bool {
+	if !canRotate {
+		return false
+	}
+	if currentTier != targetTier {
+		return true
+	}
+	return !clerkLicenseKeyMatchesTier(clerkKey, targetTier)
+}
+
 type grantLicenseRequest struct {
 	ActionID string `json:"action_id"`
 	Reason   string `json:"reason"`
@@ -310,6 +332,7 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	req.Tier = strings.ToLower(strings.TrimSpace(req.Tier))
 	if err := validateLicenseTier(req.Tier); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -318,6 +341,8 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+
+	var previousClerkTier, previousClerkStripeCustomerID, previousClerkKey string
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
@@ -328,7 +353,15 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 
 	var curTier string
 	var curActive bool
-	err = tx.QueryRow(ctx, `SELECT tier, active FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&curTier, &curActive)
+	var oldJWTEnc []byte
+	var stripeCustomerID string
+	err = tx.QueryRow(ctx, `
+		SELECT tier, active, jwt_token_enc, COALESCE(stripe_customer_id, '')
+		FROM licenses
+		WHERE org_id = $1
+		FOR UPDATE`,
+		orgID,
+	).Scan(&curTier, &curActive, &oldJWTEnc, &stripeCustomerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -337,9 +370,28 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
+	if h.clerk != nil {
+		meta, err := h.clerk.GetOrgMetadata(orgID)
+		if err != nil {
+			h.log.Error("admin grant-license: clerk metadata read failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "clerk metadata unavailable"})
+			return
+		}
+		previousClerkTier, _ = meta.PublicMetadata["tier"].(string)
+		previousClerkStripeCustomerID, _ = meta.PublicMetadata["stripe_customer_id"].(string)
+		previousClerkKey, _ = meta.PrivateMetadata["metricguard_license_key"].(string)
+	}
+
+	canRotateKey := h.signer != nil && h.cr != nil && h.clerk != nil
+	rotateKey := shouldRotateAdminLicenseKey(curTier, req.Tier, previousClerkKey, canRotateKey)
+	targetTier := adminGrantAccessTier(req.Tier)
+	keyPrefix := license.PrefixForTier(targetTier)
 
 	before := jsonState(map[string]any{"tier": curTier, "active": curActive})
-	after := jsonState(map[string]any{"tier": req.Tier, "active": true})
+	after := jsonState(map[string]any{
+		"tier": req.Tier, "active": true,
+		"license_key_rotated": rotateKey, "license_key_prefix": keyPrefix,
+	})
 	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, orgID, "org.grant_license", req.Reason, before, after)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
@@ -350,16 +402,111 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE licenses SET tier = $1, active = true WHERE org_id = $2`, req.Tier, orgID); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-		return
+	newKey := previousClerkKey
+	var jwtExp time.Time
+	if rotateKey {
+		newKey, err = generateLicenseKey(keyPrefix)
+		if err != nil {
+			h.log.Error("admin grant-license: key generation failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
+			return
+		}
+		jwt, exp, err := h.signer.SignLicenseJWT(orgID, targetTier, 30*24*time.Hour)
+		if err != nil {
+			h.log.Error("admin grant-license: signing failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
+			return
+		}
+		jwtExp = exp
+		if len(oldJWTEnc) > 0 {
+			oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
+			if decErr != nil {
+				h.log.Error("admin grant-license: decrypt old jwt failed", "error", decErr, "org_id", orgID)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+				return
+			}
+			if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+				if _, err := tx.Exec(ctx,
+					`INSERT INTO revoked_jwts (jti, org_id, reason)
+					 VALUES ($1, $2, 'admin_tier_grant')
+					 ON CONFLICT (jti) DO NOTHING`,
+					oldJTI, orgID,
+				); err != nil {
+					h.log.Error("admin grant-license: revoke old jti failed", "error", err, "org_id", orgID)
+					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+					return
+				}
+			}
+		} else {
+			h.log.Warn("admin grant-license: old jwt missing; skipped jti revoke", "org_id", orgID)
+		}
+		jwtEnc, err := encodeJWT(h.cr, jwt)
+		if err != nil {
+			h.log.Error("admin grant-license: encrypt jwt failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE licenses
+			SET tier = $1,
+			    active = true,
+			    key_hash = $2,
+			    jwt_token_enc = $3,
+			    jwt_expires_at = $4,
+			    legacy_key = false,
+			    last_rotated_at = NOW()
+			WHERE org_id = $5`,
+			req.Tier, license.HashKey(newKey), jwtEnc, jwtExp, orgID,
+		); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE licenses SET tier = $1, active = true WHERE org_id = $2`, req.Tier, orgID); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+	}
+
+	clerkSynced := false
+	if h.clerk != nil {
+		clerkStripeCustomerID := stripeCustomerID
+		if req.Tier == "credits" {
+			clerkStripeCustomerID = ""
+		}
+		if err := h.clerk.UpdateOrgOnUpgrade(orgID, req.Tier, clerkStripeCustomerID, newKey); err != nil {
+			h.log.Error("admin grant-license: clerk metadata update failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "clerk metadata update failed"})
+			return
+		}
+		clerkSynced = true
 	}
 	if err := tx.Commit(ctx); err != nil {
+		if clerkSynced {
+			if previousClerkKey != "" || previousClerkTier != "" || previousClerkStripeCustomerID != "" {
+				if restoreErr := h.clerk.UpdateOrgOnUpgrade(
+					orgID,
+					previousClerkTier,
+					previousClerkStripeCustomerID,
+					previousClerkKey,
+				); restoreErr != nil {
+					h.log.Error("admin grant-license: failed to restore Clerk metadata after commit failure", "error", restoreErr, "org_id", orgID)
+				}
+			} else if rotateKey {
+				if restoreErr := h.clerk.UpdateOrgLicenseKey(orgID, ""); restoreErr != nil {
+					h.log.Error("admin grant-license: failed to clear Clerk key after commit failure", "error", restoreErr, "org_id", orgID)
+				}
+			}
+		}
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
 		return
 	}
-	h.log.Info("admin mutation applied", "action", "org.grant_license", "org_id", orgID, "tier", req.Tier)
-	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "tier": req.Tier})
+	h.log.Info("admin mutation applied", "action", "org.grant_license", "org_id", orgID,
+		"tier", req.Tier, "license_key_rotated", rotateKey, "clerk_synced", clerkSynced)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied": true, "tier": req.Tier,
+		"license_key_rotated": rotateKey, "clerk_synced": clerkSynced,
+	})
 }
 
 // --- Create coupon (global; P5-ADMIN-010) ---

@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
 )
 
@@ -30,6 +33,38 @@ func adminMutationRouter(h *AdminHandler) *chi.Mux {
 	r.Post("/api/v1/admin/coupons", h.CreateCoupon)
 	r.Get("/api/v1/admin/audit-log", h.AuditLog)
 	return r
+}
+
+type fakeAdminClerk struct {
+	public  map[string]any
+	private map[string]any
+}
+
+func (f *fakeAdminClerk) GetOrgMetadata(string) (integration.OrgMetadata, error) {
+	return integration.OrgMetadata{PublicMetadata: f.public, PrivateMetadata: f.private}, nil
+}
+
+func (f *fakeAdminClerk) UpdateOrgOnUpgrade(_, tier, stripeCustomerID, licenseKey string) error {
+	if f.public == nil {
+		f.public = map[string]any{}
+	}
+	if f.private == nil {
+		f.private = map[string]any{}
+	}
+	f.public["tier"] = tier
+	f.public["stripe_customer_id"] = stripeCustomerID
+	f.public["metricguard_license_key"] = nil
+	f.public["metricguard_license_provisioned"] = licenseKey != ""
+	f.private["metricguard_license_key"] = licenseKey
+	return nil
+}
+
+func (f *fakeAdminClerk) UpdateOrgLicenseKey(_ string, licenseKey string) error {
+	if f.private == nil {
+		f.private = map[string]any{}
+	}
+	f.private["metricguard_license_key"] = licenseKey
+	return nil
 }
 
 // adminPost posts a JSON body to an admin mutation route with the founder header.
@@ -179,6 +214,7 @@ func seedOrgLicense(t *testing.T, pool *pgxpool.Pool, org, key string) {
 	t.Helper()
 	ctx := context.Background()
 	_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+	_, _ = pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
@@ -190,6 +226,7 @@ func seedOrgLicense(t *testing.T, pool *pgxpool.Pool, org, key string) {
 	}
 	t.Cleanup(func() {
 		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	})
 }
@@ -243,10 +280,35 @@ func TestAdminGrantLicense_DB(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	ctx := context.Background()
+	signer, cr, log := graceTestDeps(t)
 
 	const org = "org_d_grant_test"
-	seedOrgLicense(t, pool, org, "mg_ent_d_grant_00000000000000000000000000000")
-	router := adminMutationRouter(NewAdminHandler(pool, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	const oldKey = "mg_credits_d_grant_000000000000000000000000"
+	seedOrgLicense(t, pool, org, oldKey)
+	oldJWT, oldJWTExp, err := signer.SignLicenseJWT(org, license.TierCredits, time.Hour)
+	if err != nil {
+		t.Fatalf("sign old jwt: %v", err)
+	}
+	oldJTI, _ := license.ExtractJTI(oldJWT)
+	oldJWTEnc, err := encodeJWT(cr, oldJWT)
+	if err != nil {
+		t.Fatalf("encode old jwt: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
+		oldJWTEnc, oldJWTExp, org,
+	); err != nil {
+		t.Fatalf("seed old jwt: %v", err)
+	}
+	clerk := &fakeAdminClerk{
+		public:  map[string]any{"tier": "credits", "stripe_customer_id": ""},
+		private: map[string]any{"metricguard_license_key": oldKey},
+	}
+	h := NewAdminHandler(pool, log)
+	h.clerk = clerk
+	h.signer = signer
+	h.cr = cr
+	router := adminMutationRouter(h)
 	path := "/api/v1/admin/orgs/" + org + "/grant-license"
 
 	rec := adminPost(t, router, path, map[string]any{"action_id": "d-grant-1", "reason": "manual enterprise onboarding", "tier": "enterprise"})
@@ -258,6 +320,30 @@ func TestAdminGrantLicense_DB(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT tier, active FROM licenses WHERE org_id = $1`, org).Scan(&tier, &active)
 	if tier != "enterprise" || !active {
 		t.Fatalf("after grant tier=%q active=%v, want enterprise/true", tier, active)
+	}
+	newKey, _ := clerk.private["metricguard_license_key"].(string)
+	if !strings.HasPrefix(newKey, "mg_ent_") {
+		t.Fatalf("Clerk private license key prefix = %q, want mg_ent_", newKey)
+	}
+	if clerk.public["tier"] != "enterprise" {
+		t.Fatalf("Clerk public tier = %v, want enterprise", clerk.public["tier"])
+	}
+	var keyHash []byte
+	if err := pool.QueryRow(ctx, `SELECT key_hash FROM licenses WHERE org_id = $1`, org).Scan(&keyHash); err != nil {
+		t.Fatalf("read key_hash: %v", err)
+	}
+	if !bytes.Equal(keyHash, license.HashKey(newKey)) {
+		t.Fatal("DB key_hash does not match Clerk private license key")
+	}
+	var revoked int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM revoked_jwts WHERE org_id = $1 AND jti = $2`,
+		org, oldJTI,
+	).Scan(&revoked); err != nil {
+		t.Fatalf("read revoked_jwts: %v", err)
+	}
+	if revoked != 1 {
+		t.Fatalf("revoked_jwts for old jti = %d, want 1", revoked)
 	}
 
 	// Invalid tier rejected.

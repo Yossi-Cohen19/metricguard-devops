@@ -158,6 +158,20 @@
     border: 2px solid transparent;
     background-clip: content-box;
   }
+
+  :is(.cl-formFieldInput, .cl-formFieldInput input, .cl-formFieldInput textarea) {
+    color: hsl(var(--foreground));
+    caret-color: hsl(var(--foreground));
+  }
+
+  :is(.cl-formFieldInput input, .cl-formFieldInput textarea)::placeholder {
+    color: hsl(var(--muted-foreground));
+  }
+
+  :is(.cl-formFieldInput input, .cl-formFieldInput textarea)::selection {
+    color: hsl(var(--primary-foreground));
+    background: hsl(var(--primary));
+  }
 }
 
 /* === Spec §8.2 — reduced-motion gate ===

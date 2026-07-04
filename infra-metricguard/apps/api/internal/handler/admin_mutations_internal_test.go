@@ -66,6 +66,32 @@ func TestValidateLicenseTier(t *testing.T) {
 	}
 }
 
+func TestShouldRotateAdminLicenseKey(t *testing.T) {
+	cases := []struct {
+		name        string
+		currentTier string
+		targetTier  string
+		clerkKey    string
+		canRotate   bool
+		want        bool
+	}{
+		{"sync disabled", "credits", "enterprise", "mg_credits_old", false, false},
+		{"tier change rotates", "credits", "enterprise", "mg_credits_old", true, true},
+		{"enterprise with credits key rotates", "enterprise", "enterprise", "mg_credits_old", true, true},
+		{"enterprise with missing key rotates", "enterprise", "enterprise", "", true, true},
+		{"enterprise with enterprise key stays", "enterprise", "enterprise", "mg_ent_current", true, false},
+		{"credits with credits key stays", "credits", "credits", "mg_credits_current", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := shouldRotateAdminLicenseKey(tc.currentTier, tc.targetTier, tc.clerkKey, tc.canRotate)
+			if got != tc.want {
+				t.Fatalf("shouldRotateAdminLicenseKey() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func intptr(n int) *int { return &n }
 
 func TestValidateCouponInput(t *testing.T) {

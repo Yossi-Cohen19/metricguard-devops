@@ -34,6 +34,8 @@ const SHARED_ELEMENTS = {
   formFieldLabel: "text-foreground",
   formFieldInput:
     "border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-primary",
+  formFieldInput__emailAddress:
+    "border-border bg-background text-foreground placeholder:text-muted-foreground focus:border-primary",
   formButtonPrimary: "bg-primary text-primary-foreground hover:bg-primary/90",
   footer: "bg-transparent",
   footerActionText: "text-muted-foreground",

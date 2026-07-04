@@ -13,17 +13,45 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/crypto"
+	"github.com/metricguard/api/internal/integration"
+	"github.com/metricguard/api/internal/license"
 )
+
+type adminClerkClient interface {
+	GetOrgMetadata(orgID string) (integration.OrgMetadata, error)
+	UpdateOrgOnUpgrade(orgID, tier, stripeCustomerID, licenseKey string) error
+	UpdateOrgLicenseKey(orgID, licenseKey string) error
+}
 
 // AdminHandler serves internal metrics for the super admin dashboard.
 type AdminHandler struct {
-	db  *pgxpool.Pool
-	log *slog.Logger
+	db     *pgxpool.Pool
+	log    *slog.Logger
+	clerk  adminClerkClient
+	signer *license.Signer
+	cr     *crypto.Crypto
 }
 
 // NewAdminHandler creates a new AdminHandler.
 func NewAdminHandler(db *pgxpool.Pool, log *slog.Logger) *AdminHandler {
 	return &AdminHandler{db: db, log: log}
+}
+
+// NewAdminHandlerWithLicenseSync creates an AdminHandler that can keep manual
+// tier grants aligned across DB credentials and Clerk private metadata.
+func NewAdminHandlerWithLicenseSync(
+	db *pgxpool.Pool,
+	log *slog.Logger,
+	clerk *integration.ClerkClient,
+	signer *license.Signer,
+	cr *crypto.Crypto,
+) *AdminHandler {
+	h := NewAdminHandler(db, log)
+	h.clerk = clerk
+	h.signer = signer
+	h.cr = cr
+	return h
 }
 
 // adminMetrics is the response shape for GET /api/v1/admin/metrics.

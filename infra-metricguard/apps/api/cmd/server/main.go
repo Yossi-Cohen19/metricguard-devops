@@ -199,7 +199,7 @@ func main() {
 	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine, cfg.InternalProvisionToken)
 	baselineH := handler.NewBaselineHandler(scopedDB, log)
 	policyH := handler.NewPolicyHandler(scopedDB, log)
-	adminH := handler.NewAdminHandler(pool, log)
+	adminH := handler.NewAdminHandlerWithLicenseSync(pool, log, clerkClient, signer, cryptoEngine)
 
 	// Log integration status
 	log.Info("integrations configured",
