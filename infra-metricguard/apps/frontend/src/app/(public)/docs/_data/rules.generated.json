@@ -972,7 +972,7 @@
         {
           "id": "MG-CS-APPINSIGHTS-DFA",
           "anchor": "mg-cs-appinsights-dfa",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -1008,19 +1008,19 @@
         {
           "id": "MG-CS-SSA-AUTH",
           "anchor": "mg-cs-ssa-auth",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-CS-SSA-ENTROPY",
           "anchor": "mg-cs-ssa-entropy",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-CS-SSA-PARAM",
           "anchor": "mg-cs-ssa-param",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -1051,13 +1051,13 @@
         {
           "id": "MG-AWS-PY-001",
           "anchor": "mg-aws-py-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-AWS-PY-006",
           "anchor": "mg-aws-py-006",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
@@ -1070,7 +1070,7 @@
         {
           "id": "MG-AZR-PY-001",
           "anchor": "mg-azr-py-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         }
       ],
@@ -1083,7 +1083,7 @@
         {
           "id": "MG-GCP-PY-001",
           "anchor": "mg-gcp-py-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         }
       ],
@@ -1096,7 +1096,7 @@
         {
           "id": "MG-WRAPPER-CALL",
           "anchor": "mg-wrapper-call",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
@@ -4783,91 +4783,91 @@
         {
           "id": "MG-GO-SSA-004",
           "anchor": "mg-go-ssa-004",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-012",
           "anchor": "mg-go-ssa-012",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-016",
           "anchor": "mg-go-ssa-016",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-018",
           "anchor": "mg-go-ssa-018",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-019",
           "anchor": "mg-go-ssa-019",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-021",
           "anchor": "mg-go-ssa-021",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-023",
           "anchor": "mg-go-ssa-023",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-025",
           "anchor": "mg-go-ssa-025",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-DB",
           "anchor": "mg-go-ssa-db",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-ENTROPY",
           "anchor": "mg-go-ssa-entropy",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-ERR",
           "anchor": "mg-go-ssa-err",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-FIELD",
           "anchor": "mg-go-ssa-field",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-HTTP-RESP",
           "anchor": "mg-go-ssa-http-resp",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-OS",
           "anchor": "mg-go-ssa-os",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-GO-SSA-PARAM",
           "anchor": "mg-go-ssa-param",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
@@ -6994,37 +6994,37 @@
         {
           "id": "MG-JAVA-SSA-AOP",
           "anchor": "mg-java-ssa-aop",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JAVA-SSA-ENTROPY",
           "anchor": "mg-java-ssa-entropy",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JAVA-SSA-ERR",
           "anchor": "mg-java-ssa-err",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JAVA-SSA-HTTP",
           "anchor": "mg-java-ssa-http",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JAVA-SSA-KAFKA",
           "anchor": "mg-java-ssa-kafka",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JAVA-SSA-PARAM",
           "anchor": "mg-java-ssa-param",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -7811,67 +7811,67 @@
         {
           "id": "MG-JSON-AZR-001",
           "anchor": "mg-json-azr-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-AZR-003",
           "anchor": "mg-json-azr-003",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-CW-002",
           "anchor": "mg-json-cw-002",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-CWA-001",
           "anchor": "mg-json-cwa-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-CWA-003",
           "anchor": "mg-json-cwa-003",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-DD-002",
           "anchor": "mg-json-dd-002",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-GCP-005",
           "anchor": "mg-json-gcp-005",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-GENERIC-001",
           "anchor": "mg-json-generic-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-GENERIC-002",
           "anchor": "mg-json-generic-002",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-GRAFANA-002",
           "anchor": "mg-json-grafana-002",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-JSON-GRAFANA-003",
           "anchor": "mg-json-grafana-003",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
@@ -9003,121 +9003,121 @@
         {
           "id": "MG-BEAM-PY-001",
           "anchor": "mg-beam-py-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-HONEY-PY-001",
           "anchor": "mg-honey-py-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-NR-PY-001",
           "anchor": "mg-nr-py-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-OC-PY-001",
           "anchor": "mg-oc-py-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-001",
           "anchor": "mg-py-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-002",
           "anchor": "mg-py-002",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-003",
           "anchor": "mg-py-003",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-004",
           "anchor": "mg-py-004",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DD-001",
           "anchor": "mg-py-dd-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-001",
           "anchor": "mg-py-dfa-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-003",
           "anchor": "mg-py-dfa-003",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-004",
           "anchor": "mg-py-dfa-004",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-006",
           "anchor": "mg-py-dfa-006",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-009",
           "anchor": "mg-py-dfa-009",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-010",
           "anchor": "mg-py-dfa-010",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-011",
           "anchor": "mg-py-dfa-011",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-012",
           "anchor": "mg-py-dfa-012",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-014",
           "anchor": "mg-py-dfa-014",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-PY-DFA-015",
           "anchor": "mg-py-dfa-015",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-STAT-PY-001",
           "anchor": "mg-stat-py-001",
-          "title": "Replace the unbounded value for 'this label' with a bounded one — a finite enum, a fixed status, or a hashed bucket — or move the high-cardinality identifier t…",
+          "title": "Replace the unbounded value for the affected metric label with a bounded one.",
           "severity": "high"
         }
       ],
@@ -11482,19 +11482,19 @@
         {
           "id": "MG-TEL-INF-001",
           "anchor": "mg-tel-inf-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TEL-REGEX-FALLBACK",
           "anchor": "mg-tel-regex-fallback",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TGF-EXEC-001",
           "anchor": "mg-tgf-exec-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
@@ -12917,19 +12917,19 @@
         {
           "id": "MG-TS-SSA-AUTH",
           "anchor": "mg-ts-ssa-auth",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-AWS",
           "anchor": "mg-ts-ssa-aws",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-DB",
           "anchor": "mg-ts-ssa-db",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -12941,67 +12941,67 @@
         {
           "id": "MG-TS-SSA-ENTROPY",
           "anchor": "mg-ts-ssa-entropy",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-ERR",
           "anchor": "mg-ts-ssa-err",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-GCP",
           "anchor": "mg-ts-ssa-gcp",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-HTTP",
           "anchor": "mg-ts-ssa-http",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-KAFKA",
           "anchor": "mg-ts-ssa-kafka",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-NESTJS",
           "anchor": "mg-ts-ssa-nestjs",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-NEXTJS",
           "anchor": "mg-ts-ssa-nextjs",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-PARAM",
           "anchor": "mg-ts-ssa-param",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-QUEUE",
           "anchor": "mg-ts-ssa-queue",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-SERIAL",
           "anchor": "mg-ts-ssa-serial",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-TS-SSA-TRPC",
           "anchor": "mg-ts-ssa-trpc",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
@@ -13032,193 +13032,193 @@
         {
           "id": "MG-YAML-001",
           "anchor": "mg-yaml-001",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-002",
           "anchor": "mg-yaml-002",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-003",
           "anchor": "mg-yaml-003",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-004",
           "anchor": "mg-yaml-004",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-006",
           "anchor": "mg-yaml-006",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-008",
           "anchor": "mg-yaml-008",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-009",
           "anchor": "mg-yaml-009",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-010",
           "anchor": "mg-yaml-010",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-012",
           "anchor": "mg-yaml-012",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-013",
           "anchor": "mg-yaml-013",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-015",
           "anchor": "mg-yaml-015",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-016",
           "anchor": "mg-yaml-016",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-018",
           "anchor": "mg-yaml-018",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-019",
           "anchor": "mg-yaml-019",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-022",
           "anchor": "mg-yaml-022",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-024",
           "anchor": "mg-yaml-024",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-026",
           "anchor": "mg-yaml-026",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-028",
           "anchor": "mg-yaml-028",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-037",
           "anchor": "mg-yaml-037",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-039",
           "anchor": "mg-yaml-039",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-040",
           "anchor": "mg-yaml-040",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-041",
           "anchor": "mg-yaml-041",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-070",
           "anchor": "mg-yaml-070",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-071",
           "anchor": "mg-yaml-071",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-073",
           "anchor": "mg-yaml-073",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-074",
           "anchor": "mg-yaml-074",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-079",
           "anchor": "mg-yaml-079",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-083",
           "anchor": "mg-yaml-083",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-088",
           "anchor": "mg-yaml-088",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-095",
           "anchor": "mg-yaml-095",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-098",
           "anchor": "mg-yaml-098",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         },
         {
           "id": "MG-YAML-REGEX-FALLBACK",
           "anchor": "mg-yaml-regex-fallback",
-          "title": "Remove or bound the dynamic value for 'this label'.",
+          "title": "Remove or bound the dynamic value for the affected metric label.",
           "severity": "high"
         }
       ],
