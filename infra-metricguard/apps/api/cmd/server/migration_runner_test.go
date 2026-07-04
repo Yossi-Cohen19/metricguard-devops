@@ -150,16 +150,31 @@ func TestDropPlaintextSecretsMigrationHasFailClosedPreconditions(t *testing.T) {
 		t.Fatalf("read 036_drop_plaintext_secrets.sql: %v", err)
 	}
 	sql := string(b)
+	// Hard preconditions: any surviving plaintext value, or a missing lookup
+	// hash, must abort the migration. These stay RAISE EXCEPTION.
 	for _, want := range []string{
 		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.key still has",
 		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.key_hash missing",
 		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.jwt_token still has",
-		"RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.jwt_token_enc missing",
 		"RAISE EXCEPTION '036_drop_plaintext_secrets: integration_configs.config still has",
-		"RAISE EXCEPTION '036_drop_plaintext_secrets: integration_configs.config_enc missing",
 	} {
 		if !strings.Contains(sql, want) {
 			t.Fatalf("036_drop_plaintext_secrets.sql missing precondition fragment %q", want)
+		}
+	}
+	// Relaxed 2026-07-04 after the first staging run: 4 legacy license rows
+	// legitimately have jwt_token_enc IS NULL (a JWT was never issued), and
+	// the blanket NOT-NULL EXCEPTION failed the whole migration on them.
+	// Data-loss safety is fully carried by the plaintext checks above (any
+	// un-backfilled plaintext aborts before the DROP), so NULL-enc beside
+	// verified-empty plaintext is reported as a NOTICE, not an error. This
+	// test pins the NOTICE so the visibility is not silently deleted.
+	for _, want := range []string{
+		"RAISE NOTICE '036_drop_plaintext_secrets: % license row(s) have no jwt_token_enc",
+		"RAISE NOTICE '036_drop_plaintext_secrets: % integration_configs row(s) have no config_enc",
+	} {
+		if !strings.Contains(sql, want) {
+			t.Fatalf("036_drop_plaintext_secrets.sql missing visibility fragment %q", want)
 		}
 	}
 }

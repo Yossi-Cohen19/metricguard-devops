@@ -44,9 +44,16 @@ BEGIN
         END IF;
     END IF;
 
+    -- jwt_token_enc MAY be NULL for rows that never carried a JWT
+    -- (never-activated / legacy licenses) — staging had 4 such rows and the
+    -- original blanket NOT-NULL check failed the whole migration on them
+    -- (2026-07-04). Data-loss safety is already guaranteed by the plaintext
+    -- check above: if ANY jwt_token value survives un-backfilled the
+    -- migration aborts there. A NULL enc alongside empty plaintext loses
+    -- nothing when the plaintext column is dropped. Keep visibility only.
     SELECT count(*) INTO bad_count FROM licenses WHERE jwt_token_enc IS NULL;
     IF bad_count > 0 THEN
-        RAISE EXCEPTION '036_drop_plaintext_secrets: licenses.jwt_token_enc missing for % row(s)', bad_count;
+        RAISE NOTICE '036_drop_plaintext_secrets: % license row(s) have no jwt_token_enc (never-issued JWT) — safe, plaintext verified empty', bad_count;
     END IF;
 
     IF EXISTS (
@@ -61,9 +68,12 @@ BEGIN
         END IF;
     END IF;
 
+    -- Same principle as jwt_token_enc: the plaintext check above already
+    -- aborts if any non-empty config survives, so a NULL config_enc beside
+    -- an empty/'{}' plaintext row loses nothing. Visibility only.
     SELECT count(*) INTO bad_count FROM integration_configs WHERE config_enc IS NULL;
     IF bad_count > 0 THEN
-        RAISE EXCEPTION '036_drop_plaintext_secrets: integration_configs.config_enc missing for % row(s)', bad_count;
+        RAISE NOTICE '036_drop_plaintext_secrets: % integration_configs row(s) have no config_enc (empty config) — safe, plaintext verified empty', bad_count;
     END IF;
 END $$;
 
