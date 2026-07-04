@@ -2,43 +2,13 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 import { ShieldCheck, Terminal, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { clerkAuthAppearance } from "@/lib/clerk-appearance";
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 export const isClerkConfiguredForAuth =
   Boolean(clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20);
 
-export const clerkDarkAppearance = {
-  variables: {
-    colorBackground: "#0b1120",
-    colorInputBackground: "#0f172a",
-    colorText: "#e5e7eb",
-    colorTextSecondary: "#94a3b8",
-    colorPrimary: "#3b82f6",
-    colorDanger: "#f87171",
-    borderRadius: "0.5rem",
-  },
-  elements: {
-    rootBox: "w-full",
-    cardBox: "w-full shadow-none",
-    card: "w-full border border-white/10 bg-slate-950/85 shadow-2xl backdrop-blur-xl",
-    headerTitle: "text-slate-50",
-    headerSubtitle: "text-slate-400",
-    socialButtonsBlockButton:
-      "border-white/10 bg-slate-900/70 text-slate-100 transition hover:-translate-y-px hover:border-emerald-400/30 hover:bg-slate-900 hover:shadow-[0_10px_30px_rgba(16,185,129,0.12)]",
-    dividerLine: "bg-white/10",
-    dividerText: "text-slate-500",
-    formFieldLabel: "text-slate-300",
-    formFieldInput:
-      "border-white/10 bg-slate-900/70 text-slate-50 placeholder:text-slate-500 focus:border-emerald-400/50 focus:shadow-[0_0_0_3px_rgba(16,185,129,0.12)]",
-    formButtonPrimary:
-      "bg-blue-500 text-white transition hover:-translate-y-px hover:bg-blue-400 hover:shadow-[0_14px_34px_rgba(59,130,246,0.26)]",
-    footer: "bg-transparent",
-    footerActionText: "text-slate-400",
-    footerActionLink: "text-emerald-300 hover:text-emerald-200",
-    identityPreviewText: "text-slate-300",
-    identityPreviewEditButton: "text-emerald-300",
-  },
-} as const;
+export const clerkDarkAppearance = clerkAuthAppearance;
 
 const PROOFS = [
   { icon: Terminal, label: "Local CLI", value: "No source leaves CI" },

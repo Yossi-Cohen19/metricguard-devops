@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import { headers } from "next/headers";
-import { ClerkProvider } from "@clerk/nextjs";
 import { LazyMotion, domAnimation } from "motion/react";
 import { LazyMotionProvider } from "@/components/providers/lazy-motion-provider";
+import { ThemedClerkProvider } from "@/components/providers/themed-clerk-provider.client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/components/theme-provider";
 import { ThemeToaster } from "@/components/ui/theme-toaster";
@@ -41,25 +41,17 @@ export default async function RootLayout({
   // those routes via the response-level header set.
   const nonce = (await headers()).get("x-nonce") ?? undefined;
 
-  const body = isClerkConfigured ? (
-    <ClerkProvider publishableKey={clerkKey} dynamic nonce={nonce}>
-      <ThemeProvider
-        attribute="class"
-        defaultTheme="dark"
-        enableSystem
-        disableTransitionOnChange
-        nonce={nonce}
-      >
-        <TooltipProvider delayDuration={0}>
-          <LazyMotion features={domAnimation}>
-            {children}
-          </LazyMotion>
-          <ThemeToaster />
-          <WebVitalsReporter />
-        </TooltipProvider>
-      </ThemeProvider>
-    </ClerkProvider>
-  ) : (
+  const appShell = (
+    <TooltipProvider delayDuration={0}>
+      <LazyMotion features={domAnimation}>
+        {children}
+      </LazyMotion>
+      <ThemeToaster />
+      <WebVitalsReporter />
+    </TooltipProvider>
+  );
+
+  const body = (
     <ThemeProvider
       attribute="class"
       defaultTheme="dark"
@@ -67,13 +59,13 @@ export default async function RootLayout({
       disableTransitionOnChange
       nonce={nonce}
     >
-      <TooltipProvider delayDuration={0}>
-        <LazyMotion features={domAnimation}>
-          {children}
-        </LazyMotion>
-        <ThemeToaster />
-        <WebVitalsReporter />
-      </TooltipProvider>
+      {isClerkConfigured ? (
+        <ThemedClerkProvider publishableKey={clerkKey} nonce={nonce}>
+          {appShell}
+        </ThemedClerkProvider>
+      ) : (
+        appShell
+      )}
     </ThemeProvider>
   );
 

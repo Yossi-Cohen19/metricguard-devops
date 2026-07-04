@@ -6,6 +6,7 @@ import { ChevronRight, Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { HeroDemoModeToggle } from "@/components/hero/hero-demo-mode-toggle.client";
+import { useThemedClerkAppearance } from "@/components/providers/themed-clerk-provider.client";
 
 // Plan 4 Phase 3 Inc 13 Task 13.7 — Clerk UserButton relocated from the
 // sidebar footer to the header right cluster (Yossi's V-or-E escalation
@@ -22,6 +23,10 @@ const UserButton = dynamic(
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured =
   typeof clerkKey === "string" && clerkKey.startsWith("pk_") && clerkKey.length > 20;
+
+const USER_BUTTON_APPEARANCE = {
+  elements: { avatarBox: "h-8 w-8" },
+};
 
 const breadcrumbMap: Record<string, string> = {
   "/overview": "Overview",
@@ -44,6 +49,7 @@ interface HeaderProps {
 
 export function Header({ onMobileMenuOpen, initialDemoMode = false }: HeaderProps) {
   const pathname = usePathname();
+  const userButtonAppearance = useThemedClerkAppearance(USER_BUTTON_APPEARANCE);
 
   const segments = pathname.split("/").filter(Boolean);
   const breadcrumbs = segments.map((segment, i) => {
@@ -102,9 +108,7 @@ export function Header({ onMobileMenuOpen, initialDemoMode = false }: HeaderProp
             toggle live in the same cluster (Yossi V-or-E Reading B). */}
         <HeroDemoModeToggle initialEnabled={initialDemoMode} />
         <ThemeToggle />
-        {isClerkConfigured && (
-          <UserButton appearance={{ elements: { avatarBox: "h-8 w-8" } }} />
-        )}
+        {isClerkConfigured && <UserButton appearance={userButtonAppearance} />}
       </div>
     </header>
   );

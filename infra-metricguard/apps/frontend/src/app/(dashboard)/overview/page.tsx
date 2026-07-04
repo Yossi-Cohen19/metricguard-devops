@@ -9,7 +9,7 @@ import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.cli
 import { layoutTreemap } from "@/lib/treemap/layout";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
 import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
-import { EmptyState } from "@/components/dashboard/empty-state";
+import { LicenseProvisioningPending } from "@/components/dashboard/license-provisioning-pending.client";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { RiskStrip } from "@/components/strips/risk-strip";
 import { KpiStrip } from "@/components/strips/kpi-strip";
@@ -22,7 +22,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
-import type { FinOpsOverview, TimelinePoint, RepositoryCost, FindingSummary } from "@/lib/api";
+import { ApiResponseError, type FinOpsOverview, type TimelinePoint, type RepositoryCost, type FindingSummary } from "@/lib/api";
 
 // Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4).
 // dynamic({ ssr: false }) is disallowed in Server Components on Next 15,
@@ -50,6 +50,15 @@ function getRiskGrade(cost: number, openFindings: number): { grade: "A" | "B" | 
   if (cost < 5000 && openFindings < 30) return { grade: "C", score: 62 };
   if (cost < 10000) return { grade: "D", score: 45 };
   return { grade: "F", score: 20 };
+}
+
+function isProvisioningRaceError(err: unknown): boolean {
+  return (
+    err instanceof ApiResponseError &&
+    err.status === 401 &&
+    err.path.startsWith("/api/v1/findings/") &&
+    /invalid license key/i.test(err.message)
+  );
 }
 
 async function getLicenseKey(): Promise<string | null> {
@@ -91,7 +100,7 @@ export default async function OverviewPage() {
     return (
       <div className="space-y-6">
         {headerBlock}
-        <EmptyState variant="no-license" pending />
+        <LicenseProvisioningPending />
       </div>
     );
   }
@@ -107,8 +116,18 @@ export default async function OverviewPage() {
         route: "/overview",
         loader: "loadOverviewData",
         message: err instanceof Error ? err.message : String(err),
+        status: err instanceof ApiResponseError ? err.status : undefined,
+        path: err instanceof ApiResponseError ? err.path : undefined,
       }),
     );
+    if (isProvisioningRaceError(err)) {
+      return (
+        <div className="space-y-6">
+          {headerBlock}
+          <LicenseProvisioningPending />
+        </div>
+      );
+    }
     return (
       <div className="space-y-6">
         {headerBlock}

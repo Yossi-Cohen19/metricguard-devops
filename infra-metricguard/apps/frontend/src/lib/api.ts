@@ -43,6 +43,18 @@ interface ApiOptions {
   licenseKey: string;
 }
 
+export class ApiResponseError extends Error {
+  readonly status: number;
+  readonly path: string;
+
+  constructor(path: string, status: number, message: string) {
+    super(message);
+    this.name = "ApiResponseError";
+    this.status = status;
+    this.path = path;
+  }
+}
+
 async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
   const res = await fetch(`${API_URL}${path}`, {
     method: opts.method || "GET",
@@ -56,7 +68,7 @@ async function apiCall<T>(path: string, opts: ApiOptions): Promise<T> {
 
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error || `API error: ${res.status}`);
+    throw new ApiResponseError(path, res.status, err.error || `API error: ${res.status}`);
   }
 
   return res.json();

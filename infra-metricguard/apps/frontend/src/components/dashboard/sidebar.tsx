@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useThemedClerkAppearance } from "@/components/providers/themed-clerk-provider.client";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { isCreditsTier, isEnterpriseTier } from "@/lib/license/tier";
@@ -34,6 +35,28 @@ const OrganizationSwitcher = dynamic(
 
 const clerkKey = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const isClerkConfigured = clerkKey && clerkKey.startsWith("pk_") && clerkKey.length > 20;
+
+const DESKTOP_ORG_SWITCHER_APPEARANCE = {
+  elements: {
+    // Plan 4 Phase 3 Inc 13 Task 13.14 — `min-w-0` on the
+    // rootBox + `truncate` on the trigger label so long
+    // org names ellipsis-truncate instead of overflowing
+    // the sidebar gutter.
+    rootBox: "w-full min-w-0",
+    organizationSwitcherTrigger:
+      "w-full min-w-0 justify-start rounded-md border bg-background px-3 py-2 text-sm",
+    organizationSwitcherTriggerIcon: "shrink-0",
+    organizationPreviewMainIdentifier: "truncate min-w-0",
+  },
+};
+
+const MOBILE_ORG_SWITCHER_APPEARANCE = {
+  elements: {
+    rootBox: "w-full",
+    organizationSwitcherTrigger:
+      "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
+  },
+};
 
 const navSections = [
   {
@@ -224,6 +247,8 @@ export function Sidebar({
   const [tierInfo, setTierInfo] = useState<{ tier: string; available?: number } | null>(() =>
     normalizeTierInfo(initialTier)
   );
+  const desktopOrgSwitcherAppearance = useThemedClerkAppearance(DESKTOP_ORG_SWITCHER_APPEARANCE);
+  const mobileOrgSwitcherAppearance = useThemedClerkAppearance(MOBILE_ORG_SWITCHER_APPEARANCE);
 
   useEffect(() => {
     const normalized = normalizeTierInfo(initialTier);
@@ -325,21 +350,7 @@ export function Sidebar({
             className="min-w-0 px-3 pb-3"
           >
             {isClerkConfigured ? (
-              <OrganizationSwitcher
-                appearance={{
-                  elements: {
-                    // Plan 4 Phase 3 Inc 13 Task 13.14 — `min-w-0` on the
-                    // rootBox + `truncate` on the trigger label so long
-                    // org names ellipsis-truncate instead of overflowing
-                    // the sidebar gutter.
-                    rootBox: "w-full min-w-0",
-                    organizationSwitcherTrigger:
-                      "w-full min-w-0 justify-start rounded-md border bg-background px-3 py-2 text-sm",
-                    organizationSwitcherTriggerIcon: "shrink-0",
-                    organizationPreviewMainIdentifier: "truncate min-w-0",
-                  },
-                }}
-              />
+              <OrganizationSwitcher appearance={desktopOrgSwitcherAppearance} />
             ) : (
               orgFallback
             )}
@@ -401,14 +412,7 @@ export function Sidebar({
             {/* Org Switcher */}
             <div className="px-3 pb-3">
               {isClerkConfigured ? (
-                <OrganizationSwitcher
-                  appearance={{
-                    elements: {
-                      rootBox: "w-full",
-                      organizationSwitcherTrigger: "w-full justify-start rounded-md border bg-background px-3 py-2 text-sm",
-                    },
-                  }}
-                />
+                <OrganizationSwitcher appearance={mobileOrgSwitcherAppearance} />
               ) : (
                 orgFallback
               )}
