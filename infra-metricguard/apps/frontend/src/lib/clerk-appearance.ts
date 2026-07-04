@@ -7,21 +7,35 @@ type ClerkAppearanceOverrides = {
 
 const DARK_VARIABLES = {
   colorBackground: "#0b1120",
-  colorInputBackground: "#0f172a",
+  colorForeground: "#e5e7eb",
+  colorInput: "#0f172a",
+  colorInputForeground: "#e5e7eb",
+  colorMutedForeground: "#94a3b8",
+  colorPrimary: "#3b82f6",
+  colorPrimaryForeground: "#ffffff",
+  colorDanger: "#f87171",
+  colorBorder: "#1e293b",
+  colorRing: "#3b82f6",
   colorText: "#e5e7eb",
   colorTextSecondary: "#94a3b8",
-  colorPrimary: "#3b82f6",
-  colorDanger: "#f87171",
+  colorInputBackground: "#0f172a",
   borderRadius: "0.5rem",
 };
 
 const LIGHT_VARIABLES = {
   colorBackground: "#ffffff",
-  colorInputBackground: "#f8fafc",
+  colorForeground: "#0f172a",
+  colorInput: "#f8fafc",
+  colorInputForeground: "#0f172a",
+  colorMutedForeground: "#475569",
+  colorPrimary: "#2563eb",
+  colorPrimaryForeground: "#ffffff",
+  colorDanger: "#dc2626",
+  colorBorder: "#cbd5e1",
+  colorRing: "#2563eb",
   colorText: "#0f172a",
   colorTextSecondary: "#475569",
-  colorPrimary: "#2563eb",
-  colorDanger: "#dc2626",
+  colorInputBackground: "#f8fafc",
   borderRadius: "0.5rem",
 };
 
