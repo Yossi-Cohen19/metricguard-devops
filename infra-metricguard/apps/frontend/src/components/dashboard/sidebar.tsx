@@ -350,7 +350,10 @@ export function Sidebar({
             className="min-w-0 px-3 pb-3"
           >
             {isClerkConfigured ? (
-              <OrganizationSwitcher appearance={desktopOrgSwitcherAppearance} />
+              <OrganizationSwitcher
+                appearance={desktopOrgSwitcherAppearance}
+                organizationProfileProps={{ appearance: desktopOrgSwitcherAppearance }}
+              />
             ) : (
               orgFallback
             )}
@@ -412,7 +415,10 @@ export function Sidebar({
             {/* Org Switcher */}
             <div className="px-3 pb-3">
               {isClerkConfigured ? (
-                <OrganizationSwitcher appearance={mobileOrgSwitcherAppearance} />
+                <OrganizationSwitcher
+                  appearance={mobileOrgSwitcherAppearance}
+                  organizationProfileProps={{ appearance: mobileOrgSwitcherAppearance }}
+                />
               ) : (
                 orgFallback
               )}
