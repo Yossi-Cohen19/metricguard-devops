@@ -20,7 +20,7 @@ vi.mock("@/components/dashboard/code-diff-dynamic.client", () => ({
 }));
 
 describe("<FindingRemediationCard />", () => {
-  it("keeps the premium before-to-after diff when machine-safe replacement code exists", () => {
+  it("keeps the premium before-to-after diff when suggested replacement code exists", () => {
     render(
       <FindingRemediationCard
         remediationHint="Remove the raw user_id label."
@@ -37,7 +37,7 @@ describe("<FindingRemediationCard />", () => {
     expect(screen.getByTestId("mock-code-diff")).toHaveTextContent(
       "metric.labels(user_bucket=user_bucket).inc()",
     );
-    expect(screen.getByText("Verified patch")).toBeInTheDocument();
+    expect(screen.getByText("Suggested fix")).toBeInTheDocument();
     expect(screen.queryByText(/Current code \/ context/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
   });

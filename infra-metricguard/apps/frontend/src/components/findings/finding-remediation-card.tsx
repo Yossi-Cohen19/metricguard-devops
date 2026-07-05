@@ -81,7 +81,7 @@ export function FindingRemediationCard({
             variant={hasCodeAfter ? "success" : "secondary"}
             className={hasCodeAfter ? "text-emerald-900 dark:text-emerald-300" : undefined}
           >
-            {hasCodeAfter ? "Verified patch" : "Guidance"}
+            {hasCodeAfter ? "Suggested fix" : "Guidance"}
           </Badge>
         </div>
         {remediationHint && (

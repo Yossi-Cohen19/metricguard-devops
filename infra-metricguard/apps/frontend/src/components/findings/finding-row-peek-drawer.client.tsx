@@ -14,7 +14,7 @@ import { SPRING } from "@/lib/motion";
  * lazily fetches the FindingDetail on first open and shows:
  *   - file_path:start_line header
  *   - first 3 lines of code_before
- *   - first 3 lines of code_after when a machine-safe patch exists
+ *   - first 3 lines of code_after when a suggested replacement snippet exists
  *   - "Open remediation" link to /findings/[id]
  *
  * One-at-a-time invariant: the parent table holds a single `peekId`

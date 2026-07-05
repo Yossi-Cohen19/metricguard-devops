@@ -63,7 +63,7 @@ function CopyButton({ text }: { text: string }) {
   return (
     <Button variant="ghost" size="sm" onClick={handleCopy} className="h-7 gap-1.5 text-xs">
       {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-      {copied ? "Copied" : "Copy Patch"}
+      {copied ? "Copied" : "Copy snippet"}
     </Button>
   );
 }
