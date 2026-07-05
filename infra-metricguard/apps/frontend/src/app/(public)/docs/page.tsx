@@ -174,7 +174,7 @@ export default function DocsPage() {
                 {
                   icon: Terminal,
                   title: "Install",
-                  cmd: "pip install metricguard==1.5.3",
+                  cmd: "pip install metricguard==1.9.1",
                   body:
                     "Python package install with optional helper engines verified by metricguard health. Supports macOS, Linux, and Windows.",
                 },
@@ -355,7 +355,7 @@ export default function DocsPage() {
               <div>
                 <h3 className="mb-2 text-base font-semibold">Standard install</h3>
 <CodeBlock>{`# Requires Python 3.11+
-pip install metricguard==1.5.3
+pip install metricguard==1.9.1
 
 # Cache your signed Credits or Enterprise license JWT
 metricguard activate $MG_LICENSE_KEY

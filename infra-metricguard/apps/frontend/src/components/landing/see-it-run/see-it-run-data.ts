@@ -19,13 +19,13 @@ export interface LangRow { lang: string; icon: string; count: number }
 export interface EngineLayer { name: string; engines: { name: string; desc: string }[] }
 
 export const ENGINE_LAYERS: EngineLayer[] = [
-  { name: 'Layer 1 · Pattern Scan', engines: [{ name: 'Semgrep AST', desc: '2,063 rules, 22 langs' }] },
-  { name: 'Layer 2 · Config Scan', engines: [
-    { name: 'YAML / JSON / TOML', desc: '20+ platforms (Prom, OTel, Datadog, Grafana…)' },
+  { name: 'Layer 1 · Pattern Scan', engines: [{ name: 'Semgrep AST', desc: '2000+ Rules, 22 Languages' }] },
+  { name: 'Layer 2 · Data Flow Analysis', engines: [
+    { name: 'YAML / JSON / TOML', desc: 'Non Boundedness Proof' },
     { name: 'Cloud SDK', desc: 'AWS, GCP, Azure scanners' },
   ] },
-  { name: 'Layer 3 · Deep Analysis', engines: [{ name: 'SSA Taint (2)', desc: 'Go, TS/JS' }] },
-  { name: 'Layer 4 · Precision', engines: [{ name: 'DFA Engines (22)', desc: 'Tree-sitter bounded proof' }] },
+  { name: 'Layer 3 · Deep Analysis', engines: [{ name: 'Inter-Procedural (2)', desc: 'Go, TS/JS' }] },
+  { name: 'Layer 4 · Precision', engines: [{ name: 'Signal Classifier', desc: 'True_Danger, Need_Review, Noise' }] },
   { name: 'Layer 5 · Live Cardinality', engines: [
     { name: 'LCFL (8 providers)', desc: 'Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir/Tempo, SigNoz' },
   ] },

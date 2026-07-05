@@ -51,7 +51,7 @@ const findings: FindingSummary[] = [
     cardinality_class: "HIGH_CARDINALITY",
     engine_confidence: "high",
     engine_name: "metricguard-dfa",
-    engine_version: "1.5.3",
+    engine_version: "1.9.1",
     taint_path: ["gin.Context.Query(\"user_id\")", "userID", "WithLabelValues(userID)"],
     evidence: {
       ssa_trace: ["gin.Context.Query(\"user_id\") reaches prometheus.CounterVec.WithLabelValues"],

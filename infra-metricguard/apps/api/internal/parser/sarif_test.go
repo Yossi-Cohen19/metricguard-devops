@@ -234,7 +234,7 @@ func TestSARIFRegionSnippetParsed(t *testing.T) {
 			}},
 			Properties: sarifProperties{MetricGuard: &metricGuardProps{}},
 		},
-		"rep", "org", "repo", "MetricGuard", "1.5.3", "", "", nil,
+		"rep", "org", "repo", "MetricGuard", "1.9.1", "", "", nil,
 	)
 	if err != nil {
 		t.Fatalf("resultToFinding: %v", err)

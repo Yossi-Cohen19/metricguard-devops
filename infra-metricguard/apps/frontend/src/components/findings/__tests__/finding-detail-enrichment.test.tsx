@@ -23,7 +23,7 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
     confidence: 0.94,
     is_true_positive: null,
     engine_name: "MetricGuard",
-    engine_version: "1.5.3",
+    engine_version: "1.9.1",
     engine_commit: "abcdef1234567890",
     dfa_trace: null,
     code_snippet: "REQUESTS.labels(user_id=user_id).inc()",

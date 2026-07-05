@@ -65,7 +65,7 @@ const finding: FindingSummary = {
   cardinality_class: 'HIGH_CARDINALITY',
   engine_confidence: 'high',
   engine_name: 'metricguard-ssa',
-  engine_version: '1.5.3',
+  engine_version: '1.9.1',
   label_name: 'user_id',
   metric_name: 'checkout_requests_total',
   metric_cardinality: 1_400_000,
@@ -136,7 +136,7 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
     expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('user_id');
     expect(screen.getByTestId('finding-inspector-signal-chips')).toHaveTextContent('checkout_requests_total');
 
-    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('metricguard-ssa 1.5.3');
+    expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('metricguard-ssa 1.9.1');
     expect(screen.getByTestId('finding-inspector-provenance')).toHaveTextContent('SSA validated gate');
     expect(screen.getByTestId('finding-inspector-snippet')).toHaveTextContent('checkoutRequests.WithLabelValues(userID).Inc()');
     expect(screen.getByTestId('finding-inspector-evidence')).toHaveTextContent('gin.Context.Query("user_id")');

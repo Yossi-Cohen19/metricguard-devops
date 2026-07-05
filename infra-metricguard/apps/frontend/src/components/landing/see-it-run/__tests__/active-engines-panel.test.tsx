@@ -7,7 +7,7 @@ describe('ActiveEnginesPanel', () => {
     render(<ActiveEnginesPanel revealed />);
     expect(screen.getByText('Active Engines')).toBeTruthy();
     expect(screen.getByText('Semgrep AST')).toBeTruthy();
-    expect(screen.getByText('SSA Taint (2)')).toBeTruthy();
-    expect(screen.getByText('DFA Engines (22)')).toBeTruthy();
+    expect(screen.getByText('Inter-Procedural (2)')).toBeTruthy();
+    expect(screen.getByText('Signal Classifier')).toBeTruthy();
   });
 });
