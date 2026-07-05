@@ -44,11 +44,11 @@ const LANG_ORDER: XraySampleLang[] = [
 const LANG_SET: ReadonlySet<XraySampleLang> = new Set(LANG_ORDER);
 
 const SEVERITY_STRIP = [
-  { key: 'CRITICAL', count: 0, color: 'var(--mg-muted-fg)' }, // dimmed — "caught before prod"
-  { key: 'HIGH', count: 5, color: 'var(--mg-danger)' },
-  { key: 'MEDIUM', count: 15, color: 'var(--mg-warn)' },
-  { key: 'LOW', count: 18, color: 'var(--mg-info)' },
-  { key: 'INFO', count: 178, color: 'var(--mg-muted-fg)' },
+  { key: 'CRITICAL', count: 22, color: '#fca5a5' },
+  { key: 'HIGH', count: 0, color: '#94a3b8' },
+  { key: 'MEDIUM', count: 0, color: '#94a3b8' },
+  { key: 'LOW', count: 0, color: '#94a3b8' },
+  { key: 'INFO', count: 0, color: '#94a3b8' },
 ];
 
 function parseLang(raw: string | null): XraySampleLang {
@@ -125,7 +125,7 @@ export function HeroXray() {
   return (
     <XrayReducedMotionContext.Provider value={reducedMotion}>
     <XrayPhaseContext.Provider value={phase}>
-    <div className="relative" ref={panelRef}>
+    <div className="dark relative" ref={panelRef} data-testid="hero-xray">
       {/* Eyebrow — glassmorphism pill with MousePointerClick icon. Sits
           above the IDE card so the eye finds an interaction cue before
           parsing the demo. */}
@@ -160,7 +160,7 @@ export function HeroXray() {
               onClick={() => selectLang(lang)}
               className={`px-3 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
                 active === lang
-                  ? 'border-b-2 border-[var(--mg-danger)] text-foreground'
+                  ? 'border-b-2 border-red-300 text-foreground'
                   : 'text-muted-foreground hover:text-foreground'
               }`}
             >
@@ -190,7 +190,11 @@ export function HeroXray() {
                     'repeating-linear-gradient(to bottom, rgba(255,255,255,0.012) 0px, rgba(255,255,255,0.012) 1px, transparent 1px, transparent 3px)',
                 }}
               />
-              <pre className="h-full overflow-x-auto overflow-y-auto font-mono text-[10px] leading-5 md:text-[11.5px] md:leading-[1.45]">
+              <pre
+                className="h-full overflow-x-auto overflow-y-auto rounded-sm font-mono text-[10px] leading-5 outline-none focus-visible:ring-2 focus-visible:ring-sky-400 md:text-[11.5px] md:leading-[1.45]"
+                tabIndex={0}
+                aria-label={`${sample.displayName} finding code`}
+              >
                 {lines.map((line, i) => {
                   const lineNo = i + 1;
                   const isHighlight = lineNo === sample.highlightLine;
@@ -202,7 +206,7 @@ export function HeroXray() {
                       data-trace-state={isHighlight ? phase : undefined}
                       className={`relative flex ${
                         isHighlight
-                          ? 'bg-[var(--mg-danger)]/20 ring-1 ring-inset ring-[var(--mg-danger)]/50'
+                          ? 'bg-red-400/20 ring-1 ring-inset ring-red-300/50'
                           : ''
                       }`}
                       data-testid={isHighlight ? 'xray-highlight-line' : undefined}
@@ -210,7 +214,7 @@ export function HeroXray() {
                       {isHighlight && (
                         <span
                           aria-hidden
-                          className={`absolute left-0 top-0 h-full w-[3px] bg-[var(--mg-danger)] ${visible ? 'hero-xray-pulse' : ''}`}
+                          className={`absolute left-0 top-0 h-full w-[3px] bg-red-300 ${visible ? 'hero-xray-pulse' : ''}`}
                         />
                       )}
                       <span
@@ -284,7 +288,7 @@ export function HeroXray() {
 
           <Link
             href="/sign-up?utm_source=hero_xray"
-            className="flex items-center gap-1 rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-[var(--mg-danger)]/50 hover:text-foreground"
+            className="flex items-center gap-1 rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-red-300/50 hover:text-foreground"
           >
             Try with your code <ArrowRight aria-hidden="true" className="h-3 w-3" />
           </Link>
@@ -328,7 +332,7 @@ function XrayExpansionOverlay({
       <div className="flex items-center justify-between border-b border-border/40 pb-2.5">
         <h3 className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-foreground">
           {section === 'why' ? (
-            <span className="text-[var(--mg-info)]">Why is this risky?</span>
+            <span className="text-sky-300">Why is this risky?</span>
           ) : (
             <span className="text-emerald-300">Remediation — bound the label</span>
           )}
@@ -356,29 +360,38 @@ function XrayExpansionOverlay({
           </p>
         ) : (
           <div data-testid="xray-remediation-body" className="space-y-3">
+            <p className="text-[12px] leading-relaxed text-emerald-200">
+              {sample.remediation.subtitle}
+            </p>
             <div className="space-y-1 rounded-md border border-emerald-500/20 bg-emerald-500/[0.03] p-3 font-mono text-[11.5px]">
-              <div className="overflow-x-auto whitespace-pre">
-                <span
-                  aria-label="Replace this line"
-                  className="mr-1 select-none text-[var(--mg-danger)]"
+              {sample.remediation.codeBefore.map((line, index) => (
+                <div
+                  key={`before-${index}-${line}`}
+                  className="flex min-w-0 overflow-x-auto whitespace-pre"
                 >
-                  -
-                </span>
-                <code className="text-red-300">
-                  {sample.remediation.codeBefore}
-                </code>
-              </div>
-              <div className="overflow-x-auto whitespace-pre">
-                <span
-                  aria-label="With this line"
-                  className="mr-1 select-none text-emerald-400"
+                  <span
+                    aria-label="Replace this line"
+                    className="mr-1 select-none text-red-300"
+                  >
+                    -
+                  </span>
+                  <code className="text-red-300">{line}</code>
+                </div>
+              ))}
+              {sample.remediation.codeAfter.map((line, index) => (
+                <div
+                  key={`after-${index}-${line}`}
+                  className="flex min-w-0 overflow-x-auto whitespace-pre"
                 >
-                  +
-                </span>
-                <code className="text-emerald-300">
-                  {sample.remediation.codeAfter}
-                </code>
-              </div>
+                  <span
+                    aria-label="With this line"
+                    className="mr-1 select-none text-emerald-400"
+                  >
+                    +
+                  </span>
+                  <code className="text-emerald-300">{line}</code>
+                </div>
+              ))}
             </div>
             <p className="text-[12px] leading-relaxed text-muted-foreground">
               {sample.remediation.explanation}
@@ -389,11 +402,10 @@ function XrayExpansionOverlay({
 
       <div className="mt-3 flex items-center justify-between border-t border-border/40 pt-2.5 text-[10px] text-muted-foreground">
         <span className="font-mono uppercase tracking-wider">
-          Estimated cost ·{' '}
-          <span className="text-foreground tabular-nums">
-            ${sample.dollarEstimate.toLocaleString('en-US')}/mo
-          </span>{' '}
-          at {sample.vendor}
+          Cost basis ·{' '}
+          <span className="text-foreground">{sample.vendor}</span>
+          {' · '}
+          <span className="text-foreground">{sample.labelKind}</span>
         </span>
         <button
           type="button"

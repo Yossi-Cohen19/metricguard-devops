@@ -22,25 +22,39 @@ function renderAnnotation(sample = XRAY_SAMPLES.go, overlay: 'why' | 'fix' | nul
 }
 
 describe('HeroXrayAnnotation', () => {
-  it('renders the 3 taint hops with role labels', () => {
+  it('renders variable taint hops with role labels', () => {
     renderAnnotation();
-    expect(screen.getByText(/source/i)).toBeInTheDocument();
-    expect(screen.getByText(/param/i)).toBeInTheDocument();
-    expect(screen.getByText(/sink/i)).toBeInTheDocument();
+    expect(screen.getByTestId('hero-xray-hop-source')).toHaveTextContent(/source/i);
+    expect(screen.getByTestId('hero-xray-hop-sink')).toHaveTextContent(/sink/i);
+    expect(screen.queryByTestId('hero-xray-hop-param')).toBeNull();
+
+    renderAnnotation(XRAY_SAMPLES.ts);
+    expect(screen.getByTestId('hero-xray-hop-param')).toBeInTheDocument();
   });
 
-  it('renders the dollar estimate with tabular-nums', () => {
+  it('renders the conservative cost basis instead of a synthetic monthly estimate', () => {
     renderAnnotation();
-    const amount = screen.getByText(/\$47,200/);
-    expect(amount).toHaveClass('tabular-nums');
+    const basis = screen.getByTestId('hero-xray-cost');
+    expect(basis).toHaveTextContent('Datadog APM');
+    expect(basis).not.toHaveTextContent(/\$[0-9][0-9,]*\/mo/);
+  });
+
+  it('wraps taint-hop symbols between words instead of splitting short words', () => {
+    renderAnnotation(XRAY_SAMPLES.json);
+    const source = screen.getByTestId('hero-xray-hop-source').querySelector('code');
+    const sink = screen.getByTestId('hero-xray-hop-sink').querySelector('code');
+    expect(source?.className).toMatch(/break-words/);
+    expect(source?.className).not.toMatch(/break-all/);
+    expect(sink?.className).toMatch(/break-words/);
+    expect(sink?.className).not.toMatch(/break-all/);
   });
 
   it('renders the rule_id prefixed with "Rule:"', () => {
     renderAnnotation();
-    expect(screen.getByText('MG-GO-SSA-HTTP-001')).toBeInTheDocument();
+    expect(screen.getByText('MG-GO-372')).toBeInTheDocument();
     // Sibling label reads "Rule:" (with the colon — per 2026-06-09 v3 spec)
     expect(
-      screen.getByText('MG-GO-SSA-HTTP-001').parentElement?.textContent,
+      screen.getByText('MG-GO-372').parentElement?.textContent,
     ).toMatch(/^Rule:\s+MG-/);
   });
 
@@ -62,43 +76,31 @@ describe('HeroXrayAnnotation', () => {
     expect(onOpenOverlay).toHaveBeenCalledWith(null);
   });
 
-  // 2026-06-09 — optional costBasis field added to XraySample. Renders a
-  // muted one-liner under the "$X/mo at <vendor> list price" so the
-  // back-of-envelope math is visible (e.g. the Go sample explains the $47k
-  // estimate as ~944k unique user_id values × $0.05/series/mo).
-  it('renders the costBasis one-liner when the sample has one (Go sample)', () => {
+  it('renders the approved costLine one-liner for the Go sample', () => {
     renderAnnotation(XRAY_SAMPLES.go);
     const basis = screen.getByTestId('xray-cost-basis');
     expect(basis).toBeInTheDocument();
-    expect(basis.textContent).toMatch(/1M monthly users/);
-    expect(basis.textContent).toMatch(/944k unique user_id values/);
-    expect(basis.textContent).toMatch(/Datadog list price/);
+    expect(basis.textContent).toMatch(/unique raw URI/);
+    expect(basis.textContent).toMatch(/Datadog custom-metric pricing/);
   });
 
-  it('every shipped sample now carries a costBasis (2026-06-09 — all 22 rules)', () => {
+  it('every shipped sample carries approved costLine copy without fixed monthly-dollar claims', () => {
     const samples = Object.values(XRAY_SAMPLES);
-    const missing = samples.filter((s) => !s.costBasis);
+    const missing = samples.filter((s) => !s.costLine);
     expect(missing).toEqual([]);
-    // Every line should both start with "Modeled" and mention the per-series
-    // pricing unit so the structure stays consistent across vendors.
     for (const s of samples) {
-      expect(s.costBasis).toMatch(/^Modeled/);
+      expect(s.costLine).not.toMatch(/\$[0-9][0-9,]*(?:\.\d+)?\/mo/i);
+      expect(s.costLine).not.toMatch(/\b(auto-?fix|automatic fix|automated fix)\b/i);
     }
   });
 
-  it('omits the costBasis DOM line when the prop is undefined (defence-in-depth for future samples)', () => {
-    const stub = { ...XRAY_SAMPLES.go, costBasis: undefined };
-    renderAnnotation(stub);
-    expect(screen.queryByTestId('xray-cost-basis')).toBeNull();
-  });
-
-  it('renders a linear SSA pill "[SSA] source → param → sink" (Gap 9)', () => {
+  it('renders a linear TRACE pill for the approved taint hops', () => {
     const sample = getXraySample('go');
     renderAnnotation(sample);
     const pill = screen.getByTestId('xray-ssa-pill');
-    expect(pill).toHaveTextContent(/\[SSA\]/);
-    expect(pill).toHaveTextContent(/X-User-ID/);
+    expect(pill).toHaveTextContent(/\[TRACE\]/);
+    expect(pill).toHaveTextContent(/HTTP request URI read/);
     expect(pill).toHaveTextContent(/→/);
-    expect(pill).toHaveTextContent(/Histogram/);
+    expect(pill).toHaveTextContent(/Datadog resource name/);
   });
 });

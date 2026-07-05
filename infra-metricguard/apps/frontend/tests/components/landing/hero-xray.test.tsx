@@ -26,14 +26,15 @@ describe('HeroXray', () => {
   it('Go is the default active tab', () => {
     render(<HeroXray />);
     expect(screen.getByRole('tab', { name: /^Go$/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText(/RecordHTTPRequest/)).toBeInTheDocument();
+    expect(screen.getByText(/startCheckoutSpan/)).toBeInTheDocument();
+    expect(screen.getByText(/ResourceName\(rawPath\)/)).toBeInTheDocument();
   });
 
   it('clicking Python swaps the visible code surface', () => {
     render(<HeroXray />);
     fireEvent.click(screen.getByRole('tab', { name: /^Python$/ }));
     expect(screen.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText(/prometheus_client/)).toBeInTheDocument();
+    expect(screen.getByText(/applicationinsights/)).toBeInTheDocument();
   });
 
   it('ArrowRight from Go selects Python (keyboard navigation)', () => {
@@ -80,10 +81,13 @@ describe('HeroXray', () => {
     }
   });
 
-  it('INFO count renders as full 178, not 17% truncation', () => {
+  it('severity strip represents the 22 approved critical examples', () => {
     render(<HeroXray />);
-    const info = screen.getByText('INFO').closest('li');
-    expect(info?.textContent).toMatch(/178/);
+    const strip = screen.getByLabelText(/Severity distribution/i);
+    const critical = strip.querySelector('[data-severity="CRITICAL"]');
+    expect(critical?.textContent).toMatch(/22/);
+    const info = strip.querySelector('[data-severity="INFO"]');
+    expect(info?.textContent).toMatch(/0/);
     expect(info?.textContent).not.toMatch(/17%/);
   });
 
@@ -129,7 +133,8 @@ describe('HeroXray', () => {
     // Body text matches the enterprise whyRisky for `go` (default tab)
     const body = container.querySelector('[data-testid="xray-why-risky-body"]');
     expect(body).not.toBeNull();
-    expect(body!.textContent).toMatch(/X-User-ID/);
+    expect(body!.textContent).toMatch(/Datadog resource name/);
+    expect(body!.textContent).toMatch(/raw request URI/);
     // Close button works
     fireEvent.click(screen.getByRole('button', { name: /^Close$/i }));
     expect(container.querySelector('[data-testid="xray-overlay-why"]')).toBeNull();
@@ -139,11 +144,14 @@ describe('HeroXray', () => {
     const { container } = render(<HeroXray />);
     expect(container.querySelector('[data-testid="xray-overlay-fix"]')).toBeNull();
     fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
+    const overlay = container.querySelector('[data-testid="xray-overlay-fix"]');
+    expect(overlay).not.toBeNull();
     const body = container.querySelector('[data-testid="xray-remediation-body"]');
     expect(body).not.toBeNull();
-    // -/+ diff for `go` swaps user_id for user_tier
-    expect(body!.textContent).toMatch(/user_id/);
-    expect(body!.textContent).toMatch(/user_tier/);
+    // -/+ diff for `go` swaps the raw path resource name for a bounded route.
+    expect(body!.textContent).toMatch(/ResourceName\(rawPath\)/);
+    expect(body!.textContent).toMatch(/POST \/checkout/);
+    expect(overlay!.textContent).toMatch(/Cost basis · Datadog APM · full URL path/);
   });
 
   it('switching tabs closes any open overlay', () => {

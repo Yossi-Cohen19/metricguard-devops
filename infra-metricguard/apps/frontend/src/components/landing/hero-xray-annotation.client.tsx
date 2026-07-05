@@ -1,11 +1,10 @@
 'use client';
 
-import type { RefObject } from 'react';
+import { Fragment, type RefObject } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight, ShieldCheck } from 'lucide-react';
 import { DURATION, EASE } from '@/lib/motion';
-import { useCountUp } from '@/lib/motion/use-count-up';
-import { useXrayPhase, useXrayReducedMotion } from '@/components/landing/hero-xray/xray-trace-context';
+import { useXrayPhase } from '@/components/landing/hero-xray/xray-trace-context';
 import type { XraySample } from '@/lib/marketing/xray-samples';
 import type { XrayOverlaySection } from '@/components/landing/hero-xray.client';
 
@@ -15,31 +14,30 @@ const HOP_LABEL: Record<XraySample['taintHops'][number]['role'], string> = {
   sink: 'SINK',
 };
 
-// The deterministic engine that proved each finding — surfaced as a trust
-// badge ("no LLMs in the analysis path"). Names match the Engine Surface Map:
-// Go/TS/Java carry "-SSA-" rule ids (SSA-validated); the rest are proven by
-// their language DFA engine. Mirrors the real scan-JSON `validated_by` field.
+// The deterministic analyzer family behind each language example. The landing
+// page keeps this copy conservative: the approved Stage 1.6 matrix is a
+// marketing example set, not a scan artifact with per-row validated_by fields.
 const PROOF_ENGINE: Record<XraySample['language'], string> = {
-  go: 'Go SSA',
-  ts: 'TypeScript SSA',
-  js: 'JavaScript DFA',
-  java: 'JDT SSA',
-  cs: 'C# DFA',
-  py: 'Python DFA',
-  rs: 'Rust DFA',
-  rb: 'Ruby DFA',
-  php: 'PHP DFA',
-  cpp: 'C++ DFA',
-  scala: 'Scala DFA',
-  swift: 'Swift DFA',
-  dart: 'Dart DFA',
-  ex: 'Elixir DFA',
-  lua: 'Lua DFA',
-  kt: 'Kotlin DFA',
-  groovy: 'Groovy DFA',
-  hcl: 'HCL DFA',
-  sh: 'Shell DFA',
-  sql: 'SQL DFA',
+  go: 'Go analyzer',
+  ts: 'TypeScript analyzer',
+  js: 'JavaScript analyzer',
+  java: 'Java analyzer',
+  cs: 'C# analyzer',
+  py: 'Python analyzer',
+  rs: 'Rust analyzer',
+  rb: 'Ruby analyzer',
+  php: 'PHP analyzer',
+  cpp: 'C++ analyzer',
+  scala: 'Scala analyzer',
+  swift: 'Swift analyzer',
+  dart: 'Dart analyzer',
+  ex: 'Elixir analyzer',
+  lua: 'Lua analyzer',
+  kt: 'Kotlin analyzer',
+  groovy: 'Groovy analyzer',
+  hcl: 'HCL analyzer',
+  sh: 'Shell analyzer',
+  sql: 'SQL analyzer',
   json: 'JSON scanner',
   yaml: 'YAML scanner',
 };
@@ -58,20 +56,7 @@ interface Props {
 
 export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkRef }: Props) {
   const phase = useXrayPhase();
-  const reducedMotion = useXrayReducedMotion();
-  // useCountUp is called unconditionally for Rules of Hooks; result is ignored
-  // under reduced-motion or before the phase reaches cost_counted.
-  const animatedCost = useCountUp(sample.dollarEstimate, { durationMs: 800 });
-  const displayedCost = reducedMotion
-    ? sample.dollarEstimate
-    : phase === 'cost_counted'
-      ? animatedCost
-      : 0;
   const critical = phase === 'critical_lit';
-  // Deterministic-proof badge: SSA-validated (Go/TS/Java) vs DFA-proven (rest),
-  // derived from the sample's own rule id so it stays per-language accurate.
-  const isSsaProven = sample.ruleId.includes('-SSA-');
-  const proofVerb = isSsaProven ? 'SSA-validated' : 'DFA-proven';
   const proofEngine = PROOF_ENGINE[sample.language];
   return (
     <motion.aside
@@ -85,12 +70,12 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
       <div className="flex items-center justify-between">
         <span className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
           Rule:{' '}
-          <span className="text-[var(--mg-info)]">{sample.ruleId}</span>
+          <span className="text-sky-300">{sample.ruleId}</span>
         </span>
         <motion.span
           data-testid="hero-xray-critical-badge"
           data-trace-state={phase}
-          className="rounded-sm bg-[var(--mg-danger)]/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-[var(--mg-danger)]"
+          className="rounded-sm bg-red-400/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-red-300"
           animate={critical ? { scale: [1, 1.06, 1] } : { scale: 1 }}
           transition={{ duration: 0.18, ease: EASE.outQuart }}
         >
@@ -106,7 +91,7 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
           onClick={() => onOpenOverlay(activeOverlay === 'why' ? null : 'why')}
           className={`flex w-full items-center justify-between rounded-md border px-2 py-1.5 text-[11px] transition-colors ${
             activeOverlay === 'why'
-              ? 'border-[var(--mg-info)]/60 bg-[var(--mg-info)]/10 text-foreground'
+              ? 'border-sky-400/60 bg-sky-400/10 text-foreground'
               : 'border-border/40 text-muted-foreground hover:text-foreground'
           }`}
           aria-expanded={activeOverlay === 'why'}
@@ -147,7 +132,7 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
       >
         <ShieldCheck aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
         <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-emerald-300">
-          {proofVerb}
+          Static trace
         </span>
         <span className="font-mono text-[10px] text-muted-foreground">· {proofEngine}</span>
       </div>
@@ -159,7 +144,7 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
         </span>
         <span
           data-testid="xray-cardinality-class"
-          className="rounded-sm border border-[var(--mg-danger)]/30 bg-[var(--mg-danger)]/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-[var(--mg-danger)]"
+          className="rounded-sm border border-red-300/30 bg-red-400/10 px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase tracking-wider text-red-300"
         >
           Unbounded
         </span>
@@ -184,13 +169,16 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
                 {HOP_LABEL[hop.role]}
               </span>
               {/* Symbol + file:line stacked in a column so the location line
-                  never competes with the symbol for row width (a long filename
-                  was collapsing break-all symbols to one char per line). */}
+                  never competes with the symbol for row width. */}
               <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <code className={hop.role === 'sink' ? 'break-all text-red-300' : 'break-all text-foreground'}>
+                <code
+                  className={`whitespace-normal break-words leading-relaxed ${
+                    hop.role === 'sink' ? 'text-red-300' : 'text-foreground'
+                  }`}
+                >
                   {hop.symbol}
                 </code>
-                <span className="truncate text-[9px] tabular-nums text-muted-foreground/55">
+                <span className="truncate text-[9px] tabular-nums text-slate-400">
                   {hop.file}:{hop.line}
                 </span>
               </span>
@@ -201,40 +189,43 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
 
       <div className="border-t border-border/40 pt-3">
         <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
-          Estimated cost
+          Cost basis
         </p>
         <p
           data-testid="hero-xray-cost"
           aria-live="polite"
-          className="mt-0.5 font-mono text-base text-foreground tabular-nums"
+          className="mt-0.5 font-mono text-sm leading-snug text-foreground"
         >
-          ${displayedCost.toLocaleString('en-US')}/mo
+          {sample.platform}
         </p>
-        <p className="text-[10px] text-muted-foreground">
-          at {sample.vendor} list price
+        <p className="text-[10px] text-muted-foreground">Conservative pricing context</p>
+        <p
+          data-testid="xray-cost-basis"
+          className="mt-1 text-[10px] leading-relaxed text-slate-300"
+        >
+          {sample.costLine}
         </p>
-        {sample.costBasis && (
-          <p
-            data-testid="xray-cost-basis"
-            className="mt-1 text-[10px] leading-relaxed text-muted-foreground/80"
-          >
-            {sample.costBasis}
-          </p>
-        )}
       </div>
 
       <div
         data-testid="xray-ssa-pill"
-        className="mt-auto flex max-w-full items-center gap-2 overflow-x-auto rounded-full border border-border/60 bg-card/60 px-3 py-1 font-mono text-[10px] text-muted-foreground"
+        className="mt-auto flex max-w-full items-center gap-2 overflow-x-auto rounded-full border border-border/60 bg-card/60 px-3 py-1 font-mono text-[10px] text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+        tabIndex={0}
+        aria-label="Trace summary"
       >
-        <span className="shrink-0 text-[var(--mg-info)]">[SSA]</span>
-        <span className="shrink-0 whitespace-nowrap">{sample.taintHops[0].symbol}</span>
-        <span aria-hidden className="shrink-0">→</span>
-        <span className="shrink-0 whitespace-nowrap">{sample.taintHops[1].symbol}</span>
-        <span aria-hidden className="shrink-0">→</span>
-        <span className="shrink-0 whitespace-nowrap text-red-300">
-          {sample.taintHops[2].symbol}
-        </span>
+        <span className="shrink-0 text-sky-300">[TRACE]</span>
+        {sample.taintHops.map((hop, index) => (
+          <Fragment key={`${hop.role}-${hop.line}-${hop.symbol}`}>
+            {index > 0 && <span aria-hidden className="shrink-0">→</span>}
+            <span
+              className={`shrink-0 whitespace-nowrap ${
+                hop.role === 'sink' ? 'text-red-300' : ''
+              }`}
+            >
+              {hop.symbol}
+            </span>
+          </Fragment>
+        ))}
       </div>
     </motion.aside>
   );

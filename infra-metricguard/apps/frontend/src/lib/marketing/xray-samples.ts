@@ -22,8 +22,10 @@ export type XraySampleLang =
   | 'json'
   | 'yaml';
 
+export type TaintRole = 'source' | 'param' | 'sink';
+
 export interface TaintHop {
-  role: 'source' | 'param' | 'sink';
+  role: TaintRole;
   symbol: string;
   file: string;
   line: number;
@@ -35,828 +37,879 @@ export interface XraySample {
   filename: string;
   code: string;
   highlightLine: number; // 1-based
-  taintHops: [TaintHop, TaintHop, TaintHop];
-  dollarEstimate: number; // monthly USD
-  vendor:
-    | 'Datadog'
-    | 'Prometheus'
-    | 'CloudWatch'
-    | 'OTel'
-    | 'Azure Application Insights'
-    | 'OpenTelemetry'
-    | 'New Relic'
-    | 'Honeycomb'
-    | 'AWS X-Ray'
-    | 'InfluxDB'
-    | 'Wavefront'
-    | 'GCP Cloud Monitoring'
-    | 'Sentry'
-    | 'Telegraf'
-    | 'VictoriaMetrics'
-    | 'Dynatrace'
-    | 'AppDynamics'
-    | 'Splunk SignalFx'
-    | 'AWS CloudWatch'
-    | 'QuestDB'
-    | 'CloudWatch EMF'
-    | 'Grafana Mimir';
+  taintHops: TaintHop[];
+  vendor: string;
+  platform: string;
+  labelKind: string;
   ruleId: string;
   whyRisky: string;
-  /**
-   * Optional one-line breakdown of how `dollarEstimate` is computed —
-   * rendered under the "$X/mo at <vendor> list price" line in the
-   * annotation card. Use when the back-of-envelope math is itself a
-   * teaching moment (MAU × unique tag values × per-series price).
-   * Omit when the estimate is opaque or vendor-pricing-public-list.
-   */
-  costBasis?: string;
+  costLine: string;
   remediation: {
-    /** One-line code excerpt from `code` being replaced — must match a line of `code` verbatim. */
-    codeBefore: string;
-    /** Bounded replacement line — same indent, idiomatic to the language. */
-    codeAfter: string;
-    /** 60–160 char one-liner explaining why the swap collapses cardinality. */
+    /** Exact vulnerable line(s) from `code` being replaced. */
+    codeBefore: string[];
+    /** Bounded replacement line(s), approved in Stage 1.6. */
+    codeAfter: string[];
+    /** One-line UI subtitle for the recommended fix. */
+    subtitle: string;
+    /** Explanation of why the change bounds cardinality. */
     explanation: string;
   };
 }
 
 export const XRAY_SAMPLES: Record<XraySampleLang, XraySample> = {
   go: {
-    language: 'go',
-    displayName: 'Go',
-    filename: 'pkg/httpmetrics/handler.go',
-    code: [
-      'func RecordHTTPRequest(req *http.Request, dur time.Duration) {',
-      '    userID := req.Header.Get("X-User-ID")',
-      '    tags := []string{',
-      '        "method:" + req.Method,',
-      '        "user_id:" + userID,',
-      '    }',
-      '    statsd.Histogram("api.request.duration", dur.Seconds(), tags, 1)',
-      '}',
-    ].join('\n'),
-    highlightLine: 5,
+    language: "go",
+    displayName: "Go",
+    filename: "pkg/checkout/span.go",
+    code: "package checkout\nimport \"net/http\"\nimport \"gopkg.in/DataDog/dd-trace-go.v1/ddtrace/tracer\"\nfunc startCheckoutSpan(r *http.Request) {\n  rawPath := r.URL.RequestURI()\n  span := tracer.StartSpan(\n    \"http.request\",\n    tracer.ResourceName(rawPath),\n  )\n  defer span.Finish()\n}",
+    highlightLine: 8,
     taintHops: [
-      { role: 'source', symbol: 'req.Header.Get("X-User-ID")', file: 'handler.go', line: 2 },
-      { role: 'param', symbol: 'userID', file: 'handler.go', line: 5 },
-      { role: 'sink', symbol: 'statsd.Histogram(tags)', file: 'handler.go', line: 7 },
+        {
+            "role": "source",
+            "symbol": "HTTP request URI read",
+            "file": "pkg/checkout/span.go",
+            "line": 5
+        },
+        {
+            "role": "sink",
+            "symbol": "URI assigned to Datadog resource name",
+            "file": "pkg/checkout/span.go",
+            "line": 8
+        }
     ],
-    dollarEstimate: 47200,
-    vendor: 'Datadog',
-    ruleId: 'MG-GO-SSA-HTTP-001',
-    whyRisky:
-      'X-User-ID is an attacker-controllable, per-user header with effectively unbounded cardinality; Datadog bills every unique (method, user_id) tag tuple as a distinct custom metric series at $0.05/series/mo, so 1M MAU on a single histogram projects to ~$47k/mo before any rollups apply.',
-    costBasis:
-      'Modeled at ~1M monthly users / ~944k unique user_id values at Datadog list price.',
+    vendor: "Datadog APM",
+    platform: "Datadog APM",
+    labelKind: "full URL path",
+    ruleId: "MG-GO-372",
+    whyRisky: "Datadog resource name is the raw request URI. Each unique raw URI can become a separate Datadog APM resource/tag tuple; Datadog custom-metric pricing depends on ingested and indexed metric volume.",
+    costLine: "Each unique raw URI can become a separate Datadog APM resource/tag tuple; Datadog custom-metric pricing depends on ingested and indexed metric volume.",
     remediation: {
-      codeBefore: '        "user_id:" + userID,',
-      codeAfter: '        "user_tier:" + classifyTier(userID), // free|pro|enterprise',
-      explanation: 'Map the unbounded user id to a 3-value plan-tier enum before tagging; cardinality collapses from N users to 3 series per endpoint.',
+        "codeBefore": [
+            "    tracer.ResourceName(rawPath),"
+        ],
+        "codeAfter": [
+            "    tracer.ResourceName(\"POST /checkout\"),"
+        ],
+        "subtitle": "Map the request to a route template such as /cart/:id before setting the resource name.",
+        "explanation": "The raw URI collapses to the registered checkout route template. Series growth follows the bounded route catalog instead of concrete request paths."
     },
   },
   py: {
-    language: 'py',
-    displayName: 'Python',
-    filename: 'app/metrics.py',
-    code: [
-      'from prometheus_client import Counter',
-      '',
-      'requests = Counter("http_requests", "requests", ["user_id", "endpoint"])',
-      '',
-      'def track(request):',
-      '    requests.labels(',
-      '        user_id=request.user.id,',
-      '        endpoint=request.path,',
-      '    ).inc()',
-    ].join('\n'),
-    highlightLine: 7,
+    language: "py",
+    displayName: "Python",
+    filename: "app/telemetry.py",
+    code: "from applicationinsights import TelemetryClient\nclient = TelemetryClient(\"ikey\")\ndef record_probe(request):\n    address = request.headers.get(\"X-Forwarded-For\", request.remote_addr)\n    props = {\n        \"client_ip\": address,\n        \"handler\": \"checkout\",\n    }\n    client.track_metric(\"checkout.probe\", 1, properties=props)\n    client.flush()",
+    highlightLine: 9,
     taintHops: [
-      { role: 'source', symbol: 'request.user.id', file: 'metrics.py', line: 7 },
-      { role: 'param', symbol: 'user_id', file: 'metrics.py', line: 7 },
-      { role: 'sink', symbol: 'Counter.labels()', file: 'metrics.py', line: 6 },
+        {
+            "role": "source",
+            "symbol": "request-derived network address",
+            "file": "app/telemetry.py",
+            "line": 4
+        },
+        {
+            "role": "param",
+            "symbol": "stored as custom dimension value",
+            "file": "app/telemetry.py",
+            "line": 6
+        },
+        {
+            "role": "sink",
+            "symbol": "submitted through track_metric",
+            "file": "app/telemetry.py",
+            "line": 9
+        }
     ],
-    dollarEstimate: 38400,
-    vendor: 'Prometheus',
-    ruleId: 'MG-PY-DFA-004',
-    whyRisky:
-      'request.user.id is per-user unbounded and lands directly in a prom-client label slot; Prometheus stores one in-memory time series per label tuple, and a 16 GB head OOMs around ~2M active series — well below a mid-sized B2C app\'s user base on a single counter.',
-    costBasis:
-      'Modeled at ~800k MAU / ~800k unique user_id active series at Grafana Cloud Pro $0.048/active-series/mo.',
+    vendor: "Azure Monitor / Application Insights",
+    platform: "Azure Monitor / Application Insights",
+    labelKind: "client IP",
+    ruleId: "MG-AZR-PY-001",
+    whyRisky: "Application Insights custom dimension receives a client network address. Azure Monitor and Application Insights costs are primarily ingestion and retention driven; do not claim a per-label list price.",
+    costLine: "Azure Monitor and Application Insights costs are primarily ingestion and retention driven; do not claim a per-label list price.",
     remediation: {
-      codeBefore: '        user_id=request.user.id,',
-      codeAfter: '        user_cohort=classify_cohort(request.user), # new|active|churned|trial|vip',
-      explanation: 'Replace the raw user id with a 5-bucket lifecycle cohort; series count per endpoint becomes constant instead of growing with MAU.',
+        "codeBefore": [
+            "        \"client_ip\": address,"
+        ],
+        "codeAfter": [
+            "        \"client_network\": \"private\" if address.startswith((\"10.\", \"192.168.\", \"172.\")) else \"public\","
+        ],
+        "subtitle": "Bucket the address to a coarse network class or move the raw value to logs/traces.",
+        "explanation": "The raw network address collapses to a small network class. Cardinality is bounded by the class list, not by unique clients."
     },
   },
   ts: {
-    language: 'ts',
-    displayName: 'TypeScript',
-    filename: 'src/middleware/metrics.ts',
-    code: [
-      'import { Histogram } from "prom-client";',
-      '',
-      'const latency = new Histogram({',
-      '  name: "http_latency",',
-      '  labelNames: ["route", "session"],',
-      '});',
-      '',
-      'export function record(req, ms) {',
-      '  latency.labels(req.route, req.session.id).observe(ms);',
-      '}',
-    ].join('\n'),
-    highlightLine: 9,
+    language: "ts",
+    displayName: "TypeScript",
+    filename: "src/middleware/metrics.ts",
+    code: "import { metrics } from \"@opentelemetry/api\";\nconst meter = metrics.getMeter(\"checkout\");\nconst counter = meter.createCounter(\"api.requests\");\nexport function record(req: Request) {\n  const forwarded = req.headers.get(\"x-forwarded-for\") ?? \"unknown\";\n  counter.add(1, {\n    \"client.address\": forwarded,\n    route: new URL(req.url).pathname,\n    method: req.method\n  });\n}",
+    highlightLine: 7,
     taintHops: [
-      { role: 'source', symbol: 'req.session.id', file: 'metrics.ts', line: 9 },
-      { role: 'param', symbol: 'session', file: 'metrics.ts', line: 5 },
-      { role: 'sink', symbol: 'Histogram.labels()', file: 'metrics.ts', line: 9 },
+        {
+            "role": "source",
+            "symbol": "header value read from request",
+            "file": "src/middleware/metrics.ts",
+            "line": 5
+        },
+        {
+            "role": "param",
+            "symbol": "assigned to OTel client.address attribute",
+            "file": "src/middleware/metrics.ts",
+            "line": 7
+        },
+        {
+            "role": "sink",
+            "symbol": "attached to counter.add metric point",
+            "file": "src/middleware/metrics.ts",
+            "line": 6
+        }
     ],
-    dollarEstimate: 52800,
-    vendor: 'Datadog',
-    ruleId: 'MG-TS-SSA-HTTP-014',
-    whyRisky:
-      'req.session.id is rotated on every login and per-device, so even a bounded user base multiplies the histogram label tuple across sessions; Datadog bills each distinct (route, session) pair as a custom metric series at $0.05/series/mo, which compounds with bucket count on histograms.',
-    costBasis:
-      'Modeled at ~1M MAU rotating ~1.06M unique session ids across routes at Datadog $0.05/series/mo.',
+    vendor: "OpenTelemetry Metrics",
+    platform: "OpenTelemetry Metrics",
+    labelKind: "client address",
+    ruleId: "MG-TS-OTEL-COUNTER-UUID-ATTRS",
+    whyRisky: "OTel counter attributes include a request-scoped client address. For managed backends, high-cardinality OTel attributes usually multiply active time series or ingested metric points; pricing is backend-specific.",
+    costLine: "For managed backends, high-cardinality OTel attributes usually multiply active time series or ingested metric points; pricing is backend-specific.",
     remediation: {
-      codeBefore: '  latency.labels(req.route, req.session.id).observe(ms);',
-      codeAfter: '  latency.labels(req.route, req.session.type).observe(ms); // anon|authed|service',
-      explanation: 'Swap the per-login session id for a 3-value session-type enum; histogram fan-out becomes 3 x routes instead of unbounded.',
+        "codeBefore": [
+            "    \"client.address\": forwarded,",
+            "    route: new URL(req.url).pathname,"
+        ],
+        "codeAfter": [
+            "    \"network.class\": forwarded.startsWith(\"10.\") || forwarded.startsWith(\"192.168.\") ? \"private\" : \"public\",",
+            "    route: \"checkout\","
+        ],
+        "subtitle": "Keep route and method, but drop or bucket the raw client address before metric export.",
+        "explanation": "The request address and raw path collapse to bounded classes. Metric series no longer grow with client population or URL entropy."
     },
   },
   java: {
-    language: 'java',
-    displayName: 'Java',
-    filename: 'CheckoutMetrics.java',
-    code: [
-      'import io.micrometer.core.instrument.Tags;',
-      '',
-      'public void recordCheckout(Checkout checkout) {',
-      '  registry.counter(',
-      '    "checkout.completed",',
-      '    Tags.of("email", checkout.getEmail())',
-      '  ).increment();',
-      '}',
-    ].join('\n'),
+    language: "java",
+    displayName: "Java",
+    filename: "CheckoutMetrics.java",
+    code: "import io.micrometer.core.instrument.Tag;\nimport java.util.List;\nList<Tag> tagsFor(Item item) {\n  String sku = item.sku();\n  return List.of(\n    Tag.of(\"sku\", sku),\n    Tag.of(\"region\", \"us\")\n  );\n}",
     highlightLine: 6,
     taintHops: [
-      { role: 'source', symbol: 'checkout.getEmail()', file: 'CheckoutMetrics.java', line: 6 },
-      { role: 'param', symbol: 'Tags.of("email")', file: 'CheckoutMetrics.java', line: 6 },
-      { role: 'sink', symbol: 'registry.counter(tags)', file: 'CheckoutMetrics.java', line: 4 },
+        {
+            "role": "source",
+            "symbol": "per-item SKU read",
+            "file": "CheckoutMetrics.java",
+            "line": 4
+        },
+        {
+            "role": "sink",
+            "symbol": "assigned to Micrometer tag value",
+            "file": "CheckoutMetrics.java",
+            "line": 6
+        }
     ],
-    dollarEstimate: 41600,
-    vendor: 'Datadog',
-    ruleId: 'MG-JAVA-SSA-HTTP-007',
-    whyRisky:
-      'checkout.getEmail() is unbounded across the customer base and is bridged to Datadog via Micrometer; each unique (email) tag value spawns a distinct custom metric series billed at $0.05/series/mo, so the counter scales linearly with total signups and survives forever in the registry.',
-    costBasis:
-      'Modeled at ~800k customers / ~832k unique email tag tuples at Datadog $0.05/series/mo.',
+    vendor: "Micrometer",
+    platform: "Micrometer",
+    labelKind: "SKU",
+    ruleId: "MG-JAVA-025",
+    whyRisky: "Micrometer Tag.of stores product SKU as a label. Micrometer itself is instrumentation; the cost impact lands in the export backend, commonly Prometheus/Grafana active-series volume.",
+    costLine: "Micrometer itself is instrumentation; the cost impact lands in the export backend, commonly Prometheus/Grafana active-series volume.",
     remediation: {
-      codeBefore: '    Tags.of("email", checkout.getEmail())',
-      codeAfter: '    Tags.of("customer_segment", checkout.getCustomer().getSegment()) // smb|mid|ent',
-      explanation: 'Replace the raw email with a 3-value customer segment derived upstream; series count is bounded by segment, not customer count.',
+        "codeBefore": [
+            "    Tag.of(\"sku\", sku),"
+        ],
+        "codeAfter": [
+            "    Tag.of(\"catalog\", \"checkout\"),"
+        ],
+        "subtitle": "Convert SKU to a bounded product family before tagging.",
+        "explanation": "Per-SKU labels collapse to a stable catalog label. Series growth follows the bounded catalog taxonomy instead of the product catalog size."
     },
   },
   cs: {
-    language: 'cs',
-    displayName: 'C#',
-    filename: 'src/Telemetry/CheckoutTelemetry.cs',
-    code: [
-      'public class CheckoutTelemetry',
-      '{',
-      '    private readonly TelemetryClient _telemetry;',
-      '',
-      '    public void TrackCheckout(HttpContext ctx, decimal amount)',
-      '    {',
-      '        var orderId = ctx.Request.Headers["X-Order-Id"].ToString();',
-      '        var props = new Dictionary<string, string>',
-      '        {',
-      '            ["order_id"] = orderId,',
-      '            ["tenant"] = ctx.User.FindFirst("tid")?.Value',
-      '        };',
-      '        _telemetry.TrackEvent("checkout.completed", props);',
-      '    }',
-      '}',
-    ].join('\n'),
-    highlightLine: 13,
+    language: "cs",
+    displayName: "C#",
+    filename: "src/Telemetry/CheckoutTelemetry.cs",
+    code: "using Microsoft.ApplicationInsights;\nusing Microsoft.ApplicationInsights.DataContracts;\nvoid TrackDevice(TelemetryClient client, string serial) {\n  var metric = new MetricTelemetry(\"device.boot\", 1);\n  metric.Properties[\"device_serial\"] = serial;\n  metric.Properties[\"firmware\"] = \"stable\";\n  client.TrackMetric(metric);\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'ctx.Request.Headers["X-Order-Id"]', file: 'CheckoutTelemetry.cs', line: 7 },
-      { role: 'param', symbol: 'props["order_id"]', file: 'CheckoutTelemetry.cs', line: 10 },
-      { role: 'sink', symbol: 'TelemetryClient.TrackEvent(props)', file: 'CheckoutTelemetry.cs', line: 13 },
+        {
+            "role": "source",
+            "symbol": "method receives per-device serial",
+            "file": "src/Telemetry/CheckoutTelemetry.cs",
+            "line": 3
+        },
+        {
+            "role": "param",
+            "symbol": "serial assigned to telemetry property",
+            "file": "src/Telemetry/CheckoutTelemetry.cs",
+            "line": 5
+        },
+        {
+            "role": "sink",
+            "symbol": "metric submitted to Application Insights",
+            "file": "src/Telemetry/CheckoutTelemetry.cs",
+            "line": 7
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'Azure Application Insights',
-    ruleId: 'MG-CS-APPINSIGHTS-DFA-007',
-    whyRisky:
-      'X-Order-Id is an unbounded per-checkout header propagated into a customEvents dimension; Application Insights stops pre-aggregating once a dimension\'s cardinality exceeds the sampling threshold, forcing raw events into Log Analytics where ingest is billed per GB and queries scale linearly with retained event volume.',
-    costBasis:
-      'Modeled at ~7M checkout events / ~19.5 TB Log Analytics ingest at Application Insights $2.30/GB.',
+    vendor: "Azure Application Insights",
+    platform: "Azure Application Insights",
+    labelKind: "device serial",
+    ruleId: "MG-CS-003",
+    whyRisky: "A device serial is stored in MetricTelemetry.Properties. Azure Application Insights is priced through Azure Monitor ingestion and retention dimensions; avoid a per-serial dollar claim.",
+    costLine: "Azure Application Insights is priced through Azure Monitor ingestion and retention dimensions; avoid a per-serial dollar claim.",
     remediation: {
-      codeBefore: '            ["order_id"] = orderId,',
-      codeAfter: '            ["order_channel"] = ClassifyChannel(ctx), // web|mobile|api|partner',
-      explanation: 'Use a 4-value channel enum instead of the raw order id; pre-aggregation is restored and Log Analytics ingest stops scaling with order volume.',
+        "codeBefore": [
+            "  metric.Properties[\"device_serial\"] = serial;"
+        ],
+        "codeAfter": [
+            "  metric.Properties[\"firmware_channel\"] = \"stable\";"
+        ],
+        "subtitle": "Use model family, firmware channel, or deployment ring rather than raw serial.",
+        "explanation": "The per-device serial collapses to a firmware channel already represented in the metric context. Application Insights dimensions scale with release channels instead of device count."
     },
   },
   rs: {
-    language: 'rs',
-    displayName: 'Rust',
-    filename: 'src/telemetry/http_metrics.rs',
-    code: [
-      'use opentelemetry::{global, KeyValue};',
-      'use axum::{extract::Request, response::Response};',
-      '',
-      'pub async fn record_request(req: &Request, status: u16) {',
-      '    let meter = global::meter("http.server");',
-      '    let user_id = req.headers().get("x-user-id").and_then(|v| v.to_str().ok()).unwrap_or("anon");',
-      '    let histogram = meter.f64_histogram("http.server.duration").build();',
-      '    let attrs = [',
-      '        KeyValue::new("http.route", req.uri().path().to_string()),',
-      '        KeyValue::new("user.id", user_id.to_string()),',
-      '        KeyValue::new("http.status_code", status as i64),',
-      '    ];',
-      '    histogram.record(0.0, &attrs);',
-      '}',
-    ].join('\n'),
-    highlightLine: 10,
+    language: "rs",
+    displayName: "Rust",
+    filename: "src/cloudwatch.rs",
+    code: "use aws_sdk_cloudwatch::types::Dimension;\nfn session_dimension(session_token: String) -> Dimension {\n  let dimension = Dimension::builder()\n    .name(\"session_token\")\n    .value(session_token)\n    .build();\n  dimension\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'req.headers().get("x-user-id")', file: 'http_metrics.rs', line: 6 },
-      { role: 'param', symbol: 'user_id', file: 'http_metrics.rs', line: 6 },
-      { role: 'sink', symbol: 'KeyValue::new("user.id", user_id.to_string())', file: 'http_metrics.rs', line: 10 },
+        {
+            "role": "source",
+            "symbol": "runtime token enters helper",
+            "file": "src/cloudwatch.rs",
+            "line": 2
+        },
+        {
+            "role": "sink",
+            "symbol": "token becomes CloudWatch dimension value",
+            "file": "src/cloudwatch.rs",
+            "line": 5
+        }
     ],
-    dollarEstimate: 46800,
-    vendor: 'OpenTelemetry',
-    ruleId: 'MG-RS-OTEL-018',
-    whyRisky:
-      'The x-user-id header is attacker-controllable and unbounded per end-user; each distinct value spawns a new OTel attribute set, and downstream backends (Prometheus, Datadog, Honeycomb) materialise it as an independent time series — Prometheus heads OOM near ~2M series and Datadog bills $0.05/series/mo.',
-    costBasis:
-      'Modeled at ~1M MAU / ~936k unique user.id attribute sets routed downstream to Datadog at $0.05/series/mo.',
+    vendor: "AWS CloudWatch",
+    platform: "AWS CloudWatch",
+    labelKind: "session token",
+    ruleId: "MG-RS-037",
+    whyRisky: "CloudWatch Dimension.value receives a token-shaped runtime value. At AWS public pricing, 260k unique dimension combinations would map to roughly 260k custom metrics before tiering and prorating; CloudWatch documents $0.30/metric for the first 10,000 metrics.",
+    costLine: "At AWS public pricing, 260k unique dimension combinations would map to roughly 260k custom metrics before tiering and prorating; CloudWatch documents $0.30/metric for the first 10,000 metrics.",
     remediation: {
-      codeBefore: '        KeyValue::new("user.id", user_id.to_string()),',
-      codeAfter: '        KeyValue::new("user.tier", classify_tier(user_id)), // free|pro|enterprise',
-      explanation: 'Hash-classify the user id into a 3-value tier enum at the edge; OTel attribute set cardinality becomes constant per route.',
+        "codeBefore": [
+            "    .name(\"session_token\")",
+            "    .value(session_token)"
+        ],
+        "codeAfter": [
+            "    .name(\"session_state\")",
+            "    .value(if session_token.is_empty() { \"missing\" } else { \"present\" })"
+        ],
+        "subtitle": "Replace token with an authenticated/anonymous enum or drop it from metrics.",
+        "explanation": "The token dimension collapses to a bounded session state. CloudWatch metric identity no longer contains one value per token."
     },
   },
   js: {
-    language: 'js',
-    displayName: 'JavaScript',
-    filename: 'src/routes/checkout.js',
-    code: [
-      "const newrelic = require('newrelic');",
-      '',
-      'function trackCheckout(req, res, order) {',
-      "  newrelic.addCustomAttribute('orderId', order.id);",
-      "  newrelic.addCustomAttribute('customerEmail', req.user.email);",
-      "  newrelic.recordMetric('Custom/Checkout/Completed', order.totalCents);",
-      '  res.json({ ok: true, orderId: order.id });',
-      '}',
-      '',
-      'module.exports = { trackCheckout };',
-    ].join('\n'),
-    highlightLine: 5,
+    language: "js",
+    displayName: "JavaScript",
+    filename: "tests/load/checkout.js",
+    code: "import http from \"k6/http\";\nimport { Counter } from \"k6/metrics\";\nconst checkouts = new Counter(\"checkout_attempts\");\nexport default function () {\n  const checkoutId = `${__ENV.CHECKOUT_PREFIX}-${__ITER}`;\n  const res = http.get(`https://shop.example.test/cart/${checkoutId}`, {\n    tags: { checkout_id: checkoutId, flow: \"cart\" }\n  });\n  checkouts.add(res.status === 200 ? 1 : 0, { flow: \"cart\" });\n}",
+    highlightLine: 7,
     taintHops: [
-      { role: 'source', symbol: 'req.user.email', file: 'checkout.js', line: 5 },
-      { role: 'param', symbol: 'customerEmail', file: 'checkout.js', line: 5 },
-      { role: 'sink', symbol: 'newrelic.addCustomAttribute()', file: 'checkout.js', line: 5 },
+        {
+            "role": "source",
+            "symbol": "load-test iteration value builds checkout identifier",
+            "file": "tests/load/checkout.js",
+            "line": 5
+        },
+        {
+            "role": "sink",
+            "symbol": "identifier attached to k6 HTTP metric tags",
+            "file": "tests/load/checkout.js",
+            "line": 7
+        }
     ],
-    dollarEstimate: 46800,
-    vendor: 'New Relic',
-    ruleId: 'MG-JS-NEWRELIC-009',
-    whyRisky:
-      'req.user.email is unbounded per customer; New Relic indexes every custom attribute as a facetable dimension on the Transaction event, inflating NRDB ingest billed per GB and silently truncating FACET queries past the 1k unique-value cap, which breaks downstream dashboards and alerts.',
-    costBasis:
-      'Modeled at ~150M Transaction events / ~130 TB NRDB ingest at New Relic Standard $0.35/GB.',
+    vendor: "k6",
+    platform: "k6",
+    labelKind: "checkout ID",
+    ruleId: "MG-JS-K6-003",
+    whyRisky: "k6 per-request tags include a dynamic checkout identifier. Grafana Cloud k6 and metrics backends are usage-based; this should be framed as cardinality amplification, not a fixed per-checkout fee.",
+    costLine: "Grafana Cloud k6 and metrics backends are usage-based; this should be framed as cardinality amplification, not a fixed per-checkout fee.",
     remediation: {
-      codeBefore: '  newrelic.addCustomAttribute(\'customerEmail\', req.user.email);',
-      codeAfter: '  newrelic.addCustomAttribute(\'customerSegment\', req.user.segment); // smb|mid|enterprise',
-      explanation: 'Tag the pre-computed customer segment instead of the raw email; FACET queries stay under the 1k cap and NRDB ingest is bounded.',
+        "codeBefore": [
+            "    tags: { checkout_id: checkoutId, flow: \"cart\" }"
+        ],
+        "codeAfter": [
+            "    tags: { checkout_flow: \"cart\" }"
+        ],
+        "subtitle": "Tag the scenario or flow, not the generated checkout identifier.",
+        "explanation": "Generated checkout IDs collapse to the stable flow label. k6 HTTP metric tags stay bounded across iterations."
     },
   },
   rb: {
-    language: 'rb',
-    displayName: 'Ruby',
-    filename: 'app/observability/honeycomb_tracker.rb',
-    code: [
-      'def track_request_completed(span, request, user)',
-      '  Honeycomb.add_field("http.method", request.method)',
-      '  Honeycomb.add_field("http.route", request.route)',
-      '  Honeycomb.add_field("user.id", user.id)',
-      '  Honeycomb.add_field("session.id", request.session.id)',
-      '  Honeycomb.add_field("status_code", request.status)',
-      'end',
-    ].join('\n'),
+    language: "rb",
+    displayName: "Ruby",
+    filename: "app/observability/honeycomb.rb",
+    code: "require \"honeycomb-beeline\"\ndef report_failure(span, err)\n  error_text = err.message\n  span.add_field(\"error.message\", error_text)\n  span.add_field(\"component\", \"billing\")\n  span.add_field(\"retryable\", err.respond_to?(:retryable?))\n  span.send\nend",
     highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: 'user.id', file: 'honeycomb_tracker.rb', line: 4 },
-      { role: 'param', symbol: 'user.id', file: 'honeycomb_tracker.rb', line: 4 },
-      { role: 'sink', symbol: 'Honeycomb.add_field', file: 'honeycomb_tracker.rb', line: 4 },
+        {
+            "role": "source",
+            "symbol": "raw exception message captured",
+            "file": "app/observability/honeycomb.rb",
+            "line": 3
+        },
+        {
+            "role": "sink",
+            "symbol": "message attached as Honeycomb field",
+            "file": "app/observability/honeycomb.rb",
+            "line": 4
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'Honeycomb',
-    ruleId: 'MG-RB-HONEYCOMB-009',
-    whyRisky:
-      'user.id is unbounded per authenticated user and beeline-ruby indexes every add_field key as a queryable column; Honeycomb bills per event ingested and retention storage scales with unique high-cardinality dimensions, so user.id permanently inflates both ingest cost and retained-trace footprint.',
-    costBasis:
-      'Modeled at ~1B retained events tagged with unique user.id at Honeycomb Pro overage $0.000045/event-stored.',
+    vendor: "Honeycomb",
+    platform: "Honeycomb",
+    labelKind: "error message",
+    ruleId: "MG-RB-052",
+    whyRisky: "Honeycomb span field stores raw exception text. Honeycomb usage is event and metrics data point based; high-cardinality fields also make queries and breakdowns noisier.",
+    costLine: "Honeycomb usage is event and metrics data point based; high-cardinality fields also make queries and breakdowns noisier.",
     remediation: {
-      codeBefore: '  Honeycomb.add_field("user.id", user.id)',
-      codeAfter: '  Honeycomb.add_field("user.cohort", UserCohort.classify(user)) # trial|active|paying|churned|vip',
-      explanation: 'Use a 5-bucket lifecycle cohort instead of the raw user id; per-event ingest cost flattens and retained traces stay aggregatable.',
+        "codeBefore": [
+            "  span.add_field(\"error.message\", error_text)"
+        ],
+        "codeAfter": [
+            "  span.add_field(\"error.class\", err.class.name)"
+        ],
+        "subtitle": "Use exception class and a bounded error family instead of raw message text.",
+        "explanation": "Free-form exception text collapses to code-defined exception classes. Breakdown values stop growing with runtime message content."
     },
   },
   php: {
-    language: 'php',
-    displayName: 'PHP',
-    filename: 'app/Http/Middleware/XrayTrace.php',
-    code: [
-      '<?php',
-      'use Aws\\XRay\\XRayClient;',
-      'use Pkerrigan\\Xray\\Segment;',
-      '',
-      'public function handle(Request $request, Closure $next)',
-      '{',
-      '    $segment = Segment::getCurrent();',
-      "    $segment->addAnnotation('user_id', $request->user()->getAuthIdentifier());",
-      "    $segment->addAnnotation('request_path', $request->path());",
-      '    return $next($request);',
-      '}',
-    ].join('\n'),
-    highlightLine: 8,
+    language: "php",
+    displayName: "PHP",
+    filename: "public/invoice.php",
+    code: "<?php\nfunction record_invoice($invoice) {\n    $invoiceNumber = $_GET[\"invoice_number\"] ?? $invoice->number();\n    newrelic_add_custom_parameter(\"invoice_number\", $invoiceNumber);\n    newrelic_add_custom_parameter(\"region\", \"us-east-1\");\n    newrelic_name_transaction(\"Billing/Invoice\");\n    return $invoiceNumber;\n}\n?>",
+    highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: '$request->user()->getAuthIdentifier()', file: 'XrayTrace.php', line: 8 },
-      { role: 'param', symbol: 'user_id', file: 'XrayTrace.php', line: 8 },
-      { role: 'sink', symbol: 'Segment::addAnnotation()', file: 'XrayTrace.php', line: 8 },
+        {
+            "role": "source",
+            "symbol": "invoice number read from request fallback",
+            "file": "public/invoice.php",
+            "line": 3
+        },
+        {
+            "role": "sink",
+            "symbol": "invoice number becomes New Relic custom parameter",
+            "file": "public/invoice.php",
+            "line": 4
+        }
     ],
-    dollarEstimate: 43200,
-    vendor: 'AWS X-Ray',
-    ruleId: 'MG-PHP-XRAY-007',
-    whyRisky:
-      'The authenticated user id lands in an X-Ray indexed annotation; X-Ray bills $5 per million indexed traces and indexed annotations multiply the searchable trace fan-out for every GetTraceSummaries filter query, so each new user permanently widens query cost and indexed-storage retention.',
-    costBasis:
-      'Modeled at ~3.3k traces/sec sustained / ~8.6B indexed-annotation traces at AWS X-Ray $5/M traces.',
+    vendor: "New Relic",
+    platform: "New Relic",
+    labelKind: "invoice number",
+    ruleId: "MG-PHP-032",
+    whyRisky: "New Relic custom parameter receives an invoice number from the request. New Relic pricing is data-ingest based; frame this as indexed attribute growth and query cardinality, not a per-attribute list price.",
+    costLine: "New Relic pricing is data-ingest based; frame this as indexed attribute growth and query cardinality, not a per-attribute list price.",
     remediation: {
-      codeBefore: '    $segment->addAnnotation(\'user_id\', $request->user()->getAuthIdentifier());',
-      codeAfter: '    $segment->addMetadata(\'user_id\', $request->user()->getAuthIdentifier()); $segment->addAnnotation(\'user_tier\', $request->user()->tier()); // free|pro|enterprise',
-      explanation: 'Move the raw id into unindexed metadata and annotate a 3-value tier; searchable cardinality collapses while keeping the id available for drill-down.',
+        "codeBefore": [
+            "    newrelic_add_custom_parameter(\"invoice_number\", $invoiceNumber);"
+        ],
+        "codeAfter": [
+            "    newrelic_add_custom_parameter(\"invoice_status\", $invoice->status());"
+        ],
+        "subtitle": "Record invoice state or amount bucket; keep the exact invoice in logs with retention controls.",
+        "explanation": "Invoice numbers collapse to a bounded status enum. New Relic facets remain tied to workflow state instead of individual invoices."
     },
   },
   cpp: {
-    language: 'cpp',
-    displayName: 'C++',
-    filename: 'src/telemetry/InfluxWriter.cpp',
-    code: [
-      'std::string user_id = req.header("X-User-ID");',
-      'std::string line = "http_requests,endpoint=" + req.path()',
-      '                 + ",user_id=" + user_id',
-      '                 + " duration=" + std::to_string(dur_ms) + "i";',
-      'httplib::Client influx("http://influxdb:8086");',
-      'influx.set_basic_auth(user, token);',
-      'auto res = influx.Post("/write?db=telemetry&precision=ms",',
-      '                       line, "text/plain");',
-    ].join('\n'),
-    highlightLine: 8,
+    language: "cpp",
+    displayName: "C++",
+    filename: "src/metrics/influx_writer.cc",
+    code: "#include <influxdb.hpp>\nvoid writeDevice(influxdb::Point point, const Reading& reading) {\n  auto serial = reading.device_serial;\n  point.addTag(\"device_serial\", serial);\n  point.addTag(\"region\", \"us\");\n  point.addField(\"temperature\", reading.temperature);\n  influx.write(std::move(point));\n}",
+    highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: 'req.header("X-User-ID")', file: 'InfluxWriter.cpp', line: 1 },
-      { role: 'param', symbol: 'user_id tag value in line protocol', file: 'InfluxWriter.cpp', line: 3 },
-      { role: 'sink', symbol: 'influx.Post("/write", line)', file: 'InfluxWriter.cpp', line: 8 },
+        {
+            "role": "source",
+            "symbol": "device serial read from telemetry payload",
+            "file": "src/metrics/influx_writer.cc",
+            "line": 3
+        },
+        {
+            "role": "sink",
+            "symbol": "serial assigned to InfluxDB tag",
+            "file": "src/metrics/influx_writer.cc",
+            "line": 4
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'InfluxDB',
-    ruleId: 'MG-CPP-INFLUX-007',
-    whyRisky:
-      'X-User-ID is unbounded per caller and written as an InfluxDB line-protocol tag; InfluxDB treats each unique tag value as a new series, exploding the TSI index in RAM, driving up TSM storage, and degrading query planning since every series fan-out is loaded before predicate evaluation.',
-    costBasis:
-      'Modeled at ~900k MAU / ~900k unique user_id tag series in the TSI index at InfluxDB Cloud Usage-Based $0.05/active-series/mo.',
+    vendor: "InfluxDB",
+    platform: "InfluxDB",
+    labelKind: "device serial",
+    ruleId: "MG-CPP-051",
+    whyRisky: "InfluxDB point tags include a raw device serial. InfluxDB Cloud pricing is usage-based across data in, storage, queries, and data out; high-cardinality tags increase series and storage pressure.",
+    costLine: "InfluxDB Cloud pricing is usage-based across data in, storage, queries, and data out; high-cardinality tags increase series and storage pressure.",
     remediation: {
-      codeBefore: '                 + ",user_id=" + user_id',
-      codeAfter: '                 + ",user_tier=" + classify_tier(user_id) // free|pro|enterprise',
-      explanation: 'Classify the user id into a 3-value tier before joining the line; the TSI index stays bounded and queries stop scanning a per-user series fan-out.',
+        "codeBefore": [
+            "  point.addTag(\"device_serial\", serial);"
+        ],
+        "codeAfter": [
+            "  point.addTag(\"device_model\", reading.model);"
+        ],
+        "subtitle": "Tag by model or fleet, and store serial as a field only when query patterns require it.",
+        "explanation": "Per-device serials collapse to model names. InfluxDB series growth follows the bounded fleet catalog instead of individual devices."
     },
   },
   scala: {
-    language: 'scala',
-    displayName: 'Scala',
-    filename: 'app/services/CheckoutService.scala',
-    code: [
-      'import kamon.Kamon',
-      'import kamon.tag.TagSet',
-      '',
-      'class CheckoutService {',
-      '  def recordPurchase(req: PurchaseRequest, amount: Double): Unit = {',
-      '    val customerId = req.session.customerId',
-      '    val tags = TagSet.of("region", req.region).withTag("customer_id", customerId)',
-      '    Kamon.counter("checkout.purchases").withTags(tags).increment()',
-      '    Kamon.histogram("checkout.amount").withTags(tags).record(amount.toLong)',
-      '  }',
-      '}',
-    ].join('\n'),
-    highlightLine: 8,
+    language: "scala",
+    displayName: "Scala",
+    filename: "src/main/scala/PaymentMetrics.scala",
+    code: "import kamon.Kamon\ndef recordPayment(payment: Payment): Unit = {\n  val paymentMethod = payment.methodId\n  Kamon.counter(\"payment.authorization\")\n    .withTag(\"payment_method_id\", paymentMethod)\n    .withTag(\"region\", \"us\")\n    .increment()\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'req.session.customerId', file: 'CheckoutService.scala', line: 6 },
-      { role: 'param', symbol: 'customer_id', file: 'CheckoutService.scala', line: 7 },
-      { role: 'sink', symbol: 'Kamon.counter().withTags()', file: 'CheckoutService.scala', line: 8 },
+        {
+            "role": "source",
+            "symbol": "per-method identifier read from payment object",
+            "file": "src/main/scala/PaymentMetrics.scala",
+            "line": 3
+        },
+        {
+            "role": "sink",
+            "symbol": "identifier becomes Kamon tag value",
+            "file": "src/main/scala/PaymentMetrics.scala",
+            "line": 5
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'Wavefront',
-    ruleId: 'MG-SC-WAVEFRONT-021',
-    whyRisky:
-      'customerId from the session is unbounded per shopper; Kamon\'s Wavefront reporter forwards each TagSet as a distinct point-tag combination, multiplying billable PPS across both the counter and histogram series simultaneously, and Wavefront enforces a hard per-source PPS quota that drops points once exceeded.',
-    costBasis:
-      'Modeled at ~40k sustained PPS across counter + histogram series at Wavefront $1.10/k-PPS/mo.',
+    vendor: "Kamon",
+    platform: "Kamon",
+    labelKind: "payment method ID",
+    ruleId: "MG-SC-001",
+    whyRisky: "Kamon counter is refined by payment method identifier. Kamon exports to downstream metric stores; cost depends on the backend, but this shape multiplies active series.",
+    costLine: "Kamon exports to downstream metric stores; cost depends on the backend, but this shape multiplies active series.",
     remediation: {
-      codeBefore: '    val tags = TagSet.of("region", req.region).withTag("customer_id", customerId)',
-      codeAfter: '    val tags = TagSet.of("region", req.region).withTag("customer_tier", req.session.customerTier) // smb|mid|ent',
-      explanation: 'Substitute a 3-value customer-tier resolved at session-load; PPS is bounded by region x tier and the per-source quota stops dropping points.',
+        "codeBefore": [
+            "    .withTag(\"payment_method_id\", paymentMethod)"
+        ],
+        "codeAfter": [
+            "    .withTag(\"payment_method_type\", payment.methodType.toString)"
+        ],
+        "subtitle": "Normalize to card, wallet, bank_transfer, or unknown before tagging.",
+        "explanation": "Payment method identifiers collapse to bounded method types. Kamon time-series count follows product-supported payment classes."
     },
   },
   swift: {
-    language: 'swift',
-    displayName: 'Swift',
-    filename: 'Sources/Checkout/CheckoutMetrics.swift',
-    code: [
-      'func recordCheckoutLatency(order: Order, latencyMs: Double) async throws {',
-      '    let url = URL(string: "https://monitoring.googleapis.com/v3/projects/metricguard-prod/timeSeries")!',
-      '    var request = URLRequest(url: url)',
-      '    request.httpMethod = "POST"',
-      '    request.setValue("Bearer \\(try await TokenProvider.accessToken())", forHTTPHeaderField: "Authorization")',
-      '    let body: [String: Any] = ["timeSeries": [[',
-      '        "metric": ["type": "custom.googleapis.com/checkout/latency",',
-      '                   "labels": ["region": order.region, "customer_id": order.customerID]],',
-      '        "points": [["value": ["doubleValue": latencyMs]]]]]]',
-      '    request.httpBody = try JSONSerialization.data(withJSONObject: body)',
-      '    _ = try await URLSession.shared.data(for: request)',
-      '}',
-    ].join('\n'),
-    highlightLine: 8,
+    language: "swift",
+    displayName: "Swift",
+    filename: "Sources/Metrics/CloudMonitoring.swift",
+    code: "import GoogleCloudMonitoring\nfunc writeMetric(series: TimeSeries, installId: String) {\n  var metric = series.metric\n  metric?.labels[\"install_id\"] = installId\n  metric?.labels[\"screen\"] = \"checkout\"\n  series.metric = metric\n  monitoring.createTimeSeries([series])\n}",
+    highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: 'order.customerID', file: 'CheckoutMetrics.swift', line: 8 },
-      { role: 'param', symbol: 'labels.customer_id', file: 'CheckoutMetrics.swift', line: 8 },
-      { role: 'sink', symbol: 'POST monitoring.googleapis.com/v3/.../timeSeries', file: 'CheckoutMetrics.swift', line: 12 },
+        {
+            "role": "source",
+            "symbol": "install identifier enters metric writer",
+            "file": "Sources/Metrics/CloudMonitoring.swift",
+            "line": 2
+        },
+        {
+            "role": "sink",
+            "symbol": "identifier assigned to Cloud Monitoring label",
+            "file": "Sources/Metrics/CloudMonitoring.swift",
+            "line": 4
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'GCP Cloud Monitoring',
-    ruleId: 'MG-SW-GCP-009',
-    whyRisky:
-      'order.customerID is unbounded per shopper; GCP Cloud Monitoring bills each unique label combination as a separate time series at $0.2580/MiB ingested, and custom metrics are hard-capped at 10k active streams per project — writes beyond that are rejected, silently losing checkout latency data.',
-    costBasis:
-      'Modeled at ~170 GB monthly custom-metric ingest across per-customer label combinations at GCP Cloud Monitoring $0.2580/MiB.',
+    vendor: "Google Cloud Monitoring",
+    platform: "Google Cloud Monitoring",
+    labelKind: "mobile install ID",
+    ruleId: "MG-SWIFT-045",
+    whyRisky: "Google Cloud Monitoring labels include a mobile installation identifier. Google Cloud charges for custom metrics and user-defined log-based metrics; exact impact depends on ingestion and time-series volume.",
+    costLine: "Google Cloud charges for custom metrics and user-defined log-based metrics; exact impact depends on ingestion and time-series volume.",
     remediation: {
-      codeBefore: '                   "labels": ["region": order.region, "customer_id": order.customerID]],',
-      codeAfter: '                   "labels": ["region": order.region, "customer_segment": order.customer.segment]], // smb|mid|ent',
-      explanation: 'Send a 3-value customer segment instead of the raw id; active streams per project stay well below the 10k cap and ingest billing flattens.',
+        "codeBefore": [
+            "  metric?.labels[\"install_id\"] = installId"
+        ],
+        "codeAfter": [
+            "  metric?.labels[\"platform\"] = \"ios\""
+        ],
+        "subtitle": "Keep screen or app version; move install ID to traces or logs.",
+        "explanation": "The mobile installation ID collapses to a bounded platform dimension. Cloud Monitoring labels keep useful product segmentation without tracking individual installs."
     },
   },
   dart: {
-    language: 'dart',
-    displayName: 'Dart',
-    filename: 'lib/checkout/error_reporter.dart',
-    code: [
-      'Future<void> reportCheckoutFailure(Order order, Object error) async {',
-      '  await Sentry.configureScope((scope) {',
-      "    scope.setTag('order_id', order.id);",
-      "    scope.setTag('customer_email', order.customer.email);",
-      '    scope.setUser(SentryUser(id: order.customer.id));',
-      '  });',
-      '  await Sentry.captureException(error);',
-      '}',
-    ].join('\n'),
-    highlightLine: 3,
+    language: "dart",
+    displayName: "Dart",
+    filename: "lib/telemetry/sentry_tags.dart",
+    code: "import 'package:sentry_flutter/sentry_flutter.dart';\nFuture<void> tagPushToken(String token) async {\n  final transaction = Sentry.startTransaction('push.delivery', 'task');\n  final channel = 'promotions';\n  transaction.setTag('fcm_token', token);\n  transaction.setTag('channel', channel);\n  await transaction.finish(status: const SpanStatus.ok());\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'order.id', file: 'error_reporter.dart', line: 3 },
-      { role: 'param', symbol: 'order_id', file: 'error_reporter.dart', line: 3 },
-      { role: 'sink', symbol: 'scope.setTag()', file: 'error_reporter.dart', line: 3 },
+        {
+            "role": "source",
+            "symbol": "push token enters helper",
+            "file": "lib/telemetry/sentry_tags.dart",
+            "line": 2
+        },
+        {
+            "role": "sink",
+            "symbol": "token assigned to Sentry transaction tag",
+            "file": "lib/telemetry/sentry_tags.dart",
+            "line": 5
+        }
     ],
-    dollarEstimate: 36800,
-    vendor: 'Sentry',
-    ruleId: 'MG-DT-SENTRY-009',
-    whyRisky:
-      'order.id is unbounded per checkout; Sentry indexes every setTag value as a searchable dimension, so each unique order id inflates tag-key cardinality on the project and triggers per-event quota overage on the Flutter SDK once the indexed-tag budget is exhausted.',
-    costBasis:
-      'Modeled at ~1.4B mobile performance transactions tagged with unique order_id at Sentry $0.0258/k-transactions.',
+    vendor: "Sentry",
+    platform: "Sentry",
+    labelKind: "FCM token",
+    ruleId: "MG-DART-043",
+    whyRisky: "Sentry transaction tag stores a push token. Sentry bills by processed data categories; this row should emphasize index/tag noise and event volume rather than a per-token fee.",
+    costLine: "Sentry bills by processed data categories; this row should emphasize index/tag noise and event volume rather than a per-token fee.",
     remediation: {
-      codeBefore: '    scope.setTag(\'order_id\', order.id);',
-      codeAfter: '    scope.setExtra(\'order_id\', order.id); scope.setTag(\'order_channel\', order.channel); // web|mobile|api',
-      explanation: 'Move the raw id to unindexed setExtra and tag a 3-value channel; tag cardinality stays bounded while order id is still attached for triage.',
+        "codeBefore": [
+            "  transaction.setTag('fcm_token', token);"
+        ],
+        "codeAfter": [
+            "  transaction.setTag('notification_channel', channel);"
+        ],
+        "subtitle": "Tag channel or notification type; never tag the raw push token.",
+        "explanation": "The push token collapses to the bounded notification channel already present in the sample. Sentry tag cardinality follows campaign/channel taxonomy instead of registered devices."
     },
   },
   ex: {
-    language: 'ex',
-    displayName: 'Elixir',
-    filename: 'lib/checkout_web/telemetry.ex',
-    code: [
-      'defmodule CheckoutWeb.Telemetry do',
-      '  import Telemetry.Metrics',
-      '',
-      '  def metrics, do: [',
-      '    counter("checkout.order.placed.count",',
-      '      reporter_options: [statsd_type: :counter],',
-      '      tags: [:tenant_id, :order_id]',
-      '    )',
-      '  ]',
-      'end',
-    ].join('\n'),
-    highlightLine: 7,
+    language: "ex",
+    displayName: "Elixir",
+    filename: "lib/metrics.ex",
+    code: "defmodule Metrics do\n  def publish(order) do\n    routing_key = order.routing_key\n    tags = [\"routing_key:#{routing_key}\", \"queue:checkout\"]\n    Statix.increment(\"queue.delivery\", 1, tags: tags)\n    :ok\n  end\nend",
+    highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: ':order_id', file: 'lib/checkout_web/telemetry.ex', line: 7 },
-      { role: 'param', symbol: 'tags: [:tenant_id, :order_id]', file: 'lib/checkout_web/telemetry.ex', line: 7 },
-      { role: 'sink', symbol: 'TelemetryMetricsStatsd -> Telegraf statsd input', file: 'lib/checkout_web/telemetry.ex', line: 6 },
+        {
+            "role": "source",
+            "symbol": "message routing key read",
+            "file": "lib/metrics.ex",
+            "line": 3
+        },
+        {
+            "role": "param",
+            "symbol": "routing key interpolated into StatsD tag",
+            "file": "lib/metrics.ex",
+            "line": 4
+        },
+        {
+            "role": "sink",
+            "symbol": "tag sent with metric",
+            "file": "lib/metrics.ex",
+            "line": 5
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'Telegraf',
-    ruleId: 'MG-EX-TELEGRAF-008',
-    whyRisky:
-      'order_id is unbounded per checkout; TelemetryMetricsStatsd ships one DogStatsD line per (tenant_id, order_id) to Telegraf 8125, the statsd input materialises each tag set as a distinct InfluxDB series, and the inputs.statsd buffer drops points once UDP packet rate exceeds the parser budget.',
-    costBasis:
-      'Modeled at ~900k unique (tenant_id, order_id) statsd series shipped via Telegraf to InfluxDB Cloud at $0.05/active-series/mo.',
+    vendor: "Statix / StatsD",
+    platform: "Statix / StatsD",
+    labelKind: "routing key",
+    ruleId: "MG-EX-004",
+    whyRisky: "Statix tag interpolates a message routing key. StatsD cost depends on the receiving backend; this example should be framed as metric series multiplication.",
+    costLine: "StatsD cost depends on the receiving backend; this example should be framed as metric series multiplication.",
     remediation: {
-      codeBefore: '      tags: [:tenant_id, :order_id]',
-      codeAfter: '      tags: [:tenant_id, :order_status] # placed|paid|fulfilled|refunded|failed',
-      explanation: 'Tag a 5-value order-status enum instead of the raw id; statsd parser stays inside its packet budget and InfluxDB series count is finite.',
+        "codeBefore": [
+            "    tags = [\"routing_key:#{routing_key}\", \"queue:checkout\"]"
+        ],
+        "codeAfter": [
+            "    tags = [\"routing_class:checkout\", \"queue:checkout\"]"
+        ],
+        "subtitle": "Tag by queue family or exchange, not the raw routing key.",
+        "explanation": "Arbitrary routing keys collapse to a stable routing class. StatsD series count follows queue topology rather than message subjects."
     },
   },
   lua: {
-    language: 'lua',
-    displayName: 'Lua',
-    filename: 'lualib/metrics/http_tracker.lua',
-    code: [
-      'local prometheus = require("prometheus")',
-      'local _M = {}',
-      'local http_requests = prometheus:counter("http_requests_total", "HTTP requests", {"method", "endpoint", "user_id"})',
-      '',
-      'function _M.track()',
-      '  local user_id = ngx.var.http_x_user_id or ngx.var.cookie_session',
-      '  http_requests:inc(1, {ngx.req.get_method(), ngx.var.uri, user_id})',
-      'end',
-      'return _M',
-    ].join('\n'),
-    highlightLine: 7,
+    language: "lua",
+    displayName: "Lua",
+    filename: "nginx/metrics.lua",
+    code: "local prometheus = require(\"prometheus\").init(\"prometheus_metrics\")\nlocal latency = prometheus:histogram(\n  \"upstream_latency_seconds\",\n  \"Upstream latency by upstream host\",\n  {\"upstream_host\"}\n)\nlocal upstream = ngx.var.upstream_addr\nlatency:observe(ngx.now() - ngx.req.start_time(), {upstream})",
+    highlightLine: 8,
     taintHops: [
-      { role: 'source', symbol: 'ngx.var.http_x_user_id', file: 'http_tracker.lua', line: 6 },
-      { role: 'param', symbol: 'user_id', file: 'http_tracker.lua', line: 7 },
-      { role: 'sink', symbol: 'prometheus:counter:inc()', file: 'http_tracker.lua', line: 7 },
+        {
+            "role": "source",
+            "symbol": "NGINX runtime upstream address read",
+            "file": "nginx/metrics.lua",
+            "line": 7
+        },
+        {
+            "role": "sink",
+            "symbol": "address emitted as Prometheus label value",
+            "file": "nginx/metrics.lua",
+            "line": 8
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'VictoriaMetrics',
-    ruleId: 'MG-LUA-VM-009',
-    whyRisky:
-      'http_x_user_id is unbounded per visitor; nginx-lua-prometheus exports each label tuple to vmagent, creating one new VictoriaMetrics active time series per user_id with ongoing ingest, storage, and query-time merge cost — and VM applies hard per-tenant active-series limits that reject excess writes.',
-    costBasis:
-      'Modeled at ~900k MAU / ~900k unique user_id active series at VictoriaMetrics Cloud $0.05/active-series/mo.',
+    vendor: "nginx-lua-prometheus",
+    platform: "nginx-lua-prometheus",
+    labelKind: "upstream host",
+    ruleId: "MG-LUA-001",
+    whyRisky: "OpenResty exports upstream host as a Prometheus label value. Self-hosted Prometheus has no vendor bill by default, but upstream-host cardinality increases active series, memory, and remote-write volume.",
+    costLine: "Self-hosted Prometheus has no vendor bill by default, but upstream-host cardinality increases active series, memory, and remote-write volume.",
     remediation: {
-      codeBefore: '  local user_id = ngx.var.http_x_user_id or ngx.var.cookie_session',
-      codeAfter: '  local user_type = ngx.var.http_x_user_type or "anon" -- anon|authed|service|bot',
-      explanation: 'Resolve a 4-value user_type upstream in OpenResty and label that instead; VM active-series count stays bounded and writes stop being rejected.',
+        "codeBefore": [
+            "  {\"upstream_host\"}",
+            "latency:observe(ngx.now() - ngx.req.start_time(), {upstream})"
+        ],
+        "codeAfter": [
+            "  {\"upstream_pool\"}",
+            "latency:observe(ngx.now() - ngx.req.start_time(), {\"checkout\"})"
+        ],
+        "subtitle": "Tag by upstream pool or service name instead of host:port.",
+        "explanation": "Ephemeral upstream host values collapse to a stable pool label. Prometheus series no longer grow with individual host:port targets."
     },
   },
   kt: {
-    language: 'kt',
-    displayName: 'Kotlin',
-    filename: 'src/main/kotlin/com/acme/billing/InvoiceMetrics.kt',
-    code: [
-      'import io.dynatrace.metric.util.Metric',
-      'import io.dynatrace.metric.util.DimensionList',
-      '',
-      'fun recordInvoice(invoice: Invoice, amountCents: Long) {',
-      '    val tenantId = invoice.customer.id.toString()',
-      '    val dims = DimensionList.fromCollection(listOf(',
-      '        Dimension.create("tenant_id", tenantId),',
-      '        Dimension.create("region", invoice.region),',
-      '    ))',
-      '    val metric = Metric.builder("billing.invoice.amount")',
-      '        .setLongCounterValue(amountCents)',
-      '        .setDimensions(dims)',
-      '        .build()',
-      '    dynatraceExporter.export(metric.serialize())',
-      '}',
-    ].join('\n'),
-    highlightLine: 12,
+    language: "kt",
+    displayName: "Kotlin",
+    filename: "app/src/main/java/CheckoutTrace.kt",
+    code: "import com.google.firebase.perf.metrics.Trace\nfun recordCheckout(trace: Trace, request: CheckoutRequest) {\n    val endpoint = request.path\n    trace.putAttribute(\"path\", endpoint)\n    trace.putAttribute(\"screen\", \"checkout\")\n    trace.incrementMetric(\"attempts\", 1)\n    trace.stop()\n}",
+    highlightLine: 4,
     taintHops: [
-      { role: 'source', symbol: 'invoice.customer.id', file: 'InvoiceMetrics.kt', line: 5 },
-      { role: 'param', symbol: 'tenant_id', file: 'InvoiceMetrics.kt', line: 7 },
-      { role: 'sink', symbol: 'Metric.builder().setDimensions()', file: 'InvoiceMetrics.kt', line: 12 },
+        {
+            "role": "source",
+            "symbol": "raw route path read from request",
+            "file": "app/src/main/java/CheckoutTrace.kt",
+            "line": 3
+        },
+        {
+            "role": "sink",
+            "symbol": "path assigned to Firebase Performance trace attribute",
+            "file": "app/src/main/java/CheckoutTrace.kt",
+            "line": 4
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'Dynatrace',
-    ruleId: 'MG-KT-DYNATRACE-011',
-    whyRisky:
-      'invoice.customer.id is unbounded per tenant; each unique value attached via Dynatrace DimensionList spawns a new metric series counted against DDU custom-metric ingest quotas, and exceeding the per-environment DDU budget causes Dynatrace to silently drop subsequent data points until the quota resets.',
-    costBasis:
-      'Modeled at ~32M DDUs/mo across the per-tenant invoice metric series at Dynatrace custom-metric $0.0014/DDU.',
+    vendor: "Firebase Performance",
+    platform: "Firebase Performance",
+    labelKind: "route path",
+    ruleId: "MG-KT-061",
+    whyRisky: "Firebase Performance trace attribute stores a raw route path. Firebase/Google observability pricing should be stated as usage and cardinality impact, not a fixed per-route fee.",
+    costLine: "Firebase/Google observability pricing should be stated as usage and cardinality impact, not a fixed per-route fee.",
     remediation: {
-      codeBefore: '        Dimension.create("tenant_id", tenantId),',
-      codeAfter: '        Dimension.create("tenant_tier", invoice.customer.tier.name), // STARTER|GROWTH|ENTERPRISE',
-      explanation: 'Tag a 3-value tenant tier resolved from the customer record; DDU custom-metric ingest stays inside quota and no data points are dropped.',
+        "codeBefore": [
+            "    trace.putAttribute(\"path\", endpoint)"
+        ],
+        "codeAfter": [
+            "    trace.putAttribute(\"route\", \"checkout\")"
+        ],
+        "subtitle": "Use a route template or screen enum.",
+        "explanation": "Raw route paths collapse to a route class. Firebase Performance attributes remain bounded by the application route map."
     },
   },
   groovy: {
-    language: 'groovy',
-    displayName: 'Groovy',
-    filename: 'src/main/groovy/com/acme/checkout/CheckoutMetricsReporter.groovy',
-    code: [
-      'import com.singularity.ee.agent.systemagent.api.MetricWriter',
-      '',
-      'def reportCheckoutLatency(request, long latencyMs) {',
-      "    def customerId = request.headers['X-Customer-Id']",
-      '    def metricPath = "Custom Metrics|Checkout|Customer|${customerId}|LatencyMs"',
-      '    def writer = getMetricWriter(metricPath, MetricWriter.METRIC_AGGREGATION_TYPE_AVERAGE,',
-      '            MetricWriter.METRIC_TIME_ROLLUP_TYPE_AVERAGE,',
-      '            MetricWriter.METRIC_CLUSTER_ROLLUP_TYPE_INDIVIDUAL)',
-      '    writer.printMetric(String.valueOf(latencyMs))',
-      '}',
-    ].join('\n'),
-    highlightLine: 6,
+    language: "groovy",
+    displayName: "Groovy",
+    filename: "Jenkinsfile",
+    code: "def submitDeployMetric(api, build) {\n  def sha = sh(script: 'git rev-parse HEAD', returnStdout: true).trim()\n  api.incrementCounter(\n    'deploy.completed',\n    ['commit_sha:' + sha, 'service:billing']\n  )\n  return build.number\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: "request.headers['X-Customer-Id']", file: 'CheckoutMetricsReporter.groovy', line: 4 },
-      { role: 'param', symbol: 'metricPath', file: 'CheckoutMetricsReporter.groovy', line: 5 },
-      { role: 'sink', symbol: 'getMetricWriter(metricPath, ...)', file: 'CheckoutMetricsReporter.groovy', line: 6 },
+        {
+            "role": "source",
+            "symbol": "commit SHA read from git",
+            "file": "Jenkinsfile",
+            "line": 2
+        },
+        {
+            "role": "sink",
+            "symbol": "SHA concatenated into Datadog tag",
+            "file": "Jenkinsfile",
+            "line": 5
+        }
     ],
-    dollarEstimate: 61500,
-    vendor: 'AppDynamics',
-    ruleId: 'MG-GR-APPDYNAMICS-007',
-    whyRisky:
-      'X-Customer-Id is unbounded per shopper and is interpolated into the AppDynamics custom-metric path passed to getMetricWriter; each distinct customer registers a new metric node permanently, blowing the per-agent custom-metric quota (default 200/agent) and triggering metric registration throttling.',
-    costBasis:
-      'Modeled at ~1.23k unique customer metric nodes past the 200/agent quota at AppDynamics Pro overage $50/custom-metric/mo.',
+    vendor: "Datadog Jenkins",
+    platform: "Datadog Jenkins",
+    labelKind: "commit SHA",
+    ruleId: "MG-GROOVY-014",
+    whyRisky: "Jenkins Datadog metric tag includes the full commit SHA. Datadog custom metrics are sensitive to unique tag combinations; commit SHA tags can create one series per deploy.",
+    costLine: "Datadog custom metrics are sensitive to unique tag combinations; commit SHA tags can create one series per deploy.",
     remediation: {
-      codeBefore: '    def metricPath = "Custom Metrics|Checkout|Customer|${customerId}|LatencyMs"',
-      codeAfter: '    def metricPath = "Custom Metrics|Checkout|Tier|${request.customerTier}|LatencyMs" // smb|mid|ent',
-      explanation: 'Bucket customers into a 3-value tier resolved at request time; metric nodes per agent stay within the 200-metric quota.',
+        "codeBefore": [
+            "    ['commit_sha:' + sha, 'service:billing']"
+        ],
+        "codeAfter": [
+            "    ['release_channel:prod', 'service:billing']"
+        ],
+        "subtitle": "Tag deploy ring or release channel; keep SHA in deployment metadata.",
+        "explanation": "Commit SHAs collapse to a stable release channel. Datadog tag combinations no longer add a new value for every deploy."
     },
   },
   hcl: {
-    language: 'hcl',
-    displayName: 'HCL',
-    filename: 'terraform/modules/observability/detectors.tf',
-    code: [
-      'resource "signalfx_detector" "api_latency_per_customer" {',
-      '  name        = "API latency p99 - ${var.customer_id}"',
-      '  description = "Per-customer latency SLO breach detector"',
-      '',
-      '  program_text = <<-EOF',
-      "    A = data('api.request.duration', filter=filter('customer_id', '${var.customer_id}'))",
-      "        .publish(label='per_customer_latency')",
-      '  EOF',
-      '',
-      '  authorized_writer_teams = [signalfx_team.platform.id]',
-      '}',
-    ].join('\n'),
-    highlightLine: 6,
+    language: "hcl",
+    displayName: "HCL",
+    filename: "alerts/newrelic.tf",
+    code: "resource \"newrelic_nrql_alert_condition\" \"slow_account\" {\n  policy_id = newrelic_alert_policy.core.id\n  name      = \"slow checkout by account\"\n  nrql {\n    query = \"SELECT average(duration) FROM Transaction FACET account_id\"\n  }\n  critical { threshold = 1.5 }\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'var.customer_id', file: 'detectors.tf', line: 2 },
-      { role: 'param', symbol: 'customer_id filter', file: 'detectors.tf', line: 6 },
-      { role: 'sink', symbol: "signalfx_detector.program_text filter('customer_id', ...)", file: 'detectors.tf', line: 6 },
+        {
+            "role": "sink",
+            "symbol": "NRQL groups transaction stream by account identifier",
+            "file": "alerts/newrelic.tf",
+            "line": 5
+        }
     ],
-    dollarEstimate: 54600,
-    vendor: 'Splunk SignalFx',
-    ruleId: 'MG-TF-SIGNALFX-021',
-    whyRisky:
-      'var.customer_id is an unbounded tenant identifier interpolated into a SignalFx detector filter() dimension; each customer spawns a separate MTS (Metric Time Series) billed per active MTS, and Terraform fans this out across every detector resource — cost scales as tenants x detectors rather than additively.',
-    costBasis:
-      'Modeled at ~780k active MTS = 100 detectors × ~7.8k customer ids at Splunk SignalFx $0.07/MTS/mo.',
+    vendor: "New Relic NRQL",
+    platform: "New Relic NRQL",
+    labelKind: "account ID",
+    ruleId: "MG-HCL-067",
+    whyRisky: "Terraform alert condition facets on account_id. New Relic bills by data ingest; this row should avoid claiming a per-facet fee and focus on query/index cardinality.",
+    costLine: "New Relic bills by data ingest; this row should avoid claiming a per-facet fee and focus on query/index cardinality.",
     remediation: {
-      codeBefore: "    A = data('api.request.duration', filter=filter('customer_id', '${var.customer_id}'))",
-      codeAfter: "    A = data('api.request.duration', filter=filter('customer_tier', '${var.customer_tier}'))",
-      explanation: 'Filter on a finite customer_tier variable (smb|mid|ent) instead of per-customer id; one detector covers each tier, MTS count is bounded.',
+        "codeBefore": [
+            "    query = \"SELECT average(duration) FROM Transaction FACET account_id\""
+        ],
+        "codeAfter": [
+            "    query = \"SELECT average(duration) FROM Transaction FACET plan\""
+        ],
+        "subtitle": "Facet by plan, region, or bounded account segment.",
+        "explanation": "Per-account facets collapse to the bounded plan catalog. New Relic query groups stop scaling with customer count."
     },
   },
   sh: {
-    language: 'sh',
-    displayName: 'Shell',
-    filename: 'scripts/ops/emit_checkout_metric.sh',
-    code: [
-      '#!/usr/bin/env bash',
-      '# Emit per-order checkout latency to CloudWatch',
-      'ORDER_ID="$(jq -r \'.order_id\' < "$EVENT_PAYLOAD")"',
-      'LATENCY_MS="$(jq -r \'.latency_ms\' < "$EVENT_PAYLOAD")"',
-      'aws cloudwatch put-metric-data \\',
-      '  --namespace "Checkout/Prod" \\',
-      '  --metric-name "OrderLatency" \\',
-      '  --unit Milliseconds \\',
-      '  --value "$LATENCY_MS" \\',
-      '  --dimensions "Service=checkout,OrderId=${ORDER_ID}"',
-    ].join('\n'),
-    highlightLine: 10,
+    language: "sh",
+    displayName: "Shell",
+    filename: "scripts/push_graphite.sh",
+    code: "#!/usr/bin/env bash\nset -euo pipefail\nAPP=\"checkout\"\nTHREAD_ID=\"$(cat /proc/self/stat | awk '{print $1}')\"\nVALUE=\"${1:-1}\"\nMETRIC=\"${APP}.${THREAD_ID}.latency\"\nprintf \"%s %s %s\\n\" \"$METRIC\" \"$VALUE\" \"$(date +%s)\" \\\n  | nc -w 1 graphite.internal 2003",
+    highlightLine: 6,
     taintHops: [
-      { role: 'source', symbol: "jq -r '.order_id'", file: 'emit_checkout_metric.sh', line: 3 },
-      { role: 'param', symbol: 'ORDER_ID', file: 'emit_checkout_metric.sh', line: 3 },
-      { role: 'sink', symbol: 'aws cloudwatch put-metric-data --dimensions OrderId=', file: 'emit_checkout_metric.sh', line: 10 },
+        {
+            "role": "source",
+            "symbol": "runtime process identifier read",
+            "file": "scripts/push_graphite.sh",
+            "line": 4
+        },
+        {
+            "role": "param",
+            "symbol": "identifier embedded in Graphite metric path",
+            "file": "scripts/push_graphite.sh",
+            "line": 6
+        },
+        {
+            "role": "sink",
+            "symbol": "path sent to Graphite",
+            "file": "scripts/push_graphite.sh",
+            "line": 8
+        }
     ],
-    dollarEstimate: 61200,
-    vendor: 'AWS CloudWatch',
-    ruleId: 'MG-SH-CW-007',
-    whyRisky:
-      'ORDER_ID is unbounded per checkout and passed straight to CloudWatch PutMetricData as a Dimension Value; CloudWatch treats each unique (Service, OrderId) tuple as a distinct custom metric billed at $0.30/metric/mo, and these series are billed forever (custom metrics have no automatic expiry).',
-    costBasis:
-      'Modeled at ~204k unique (Service, OrderId) CloudWatch custom metrics at $0.30/metric/mo (no automatic expiry).',
+    vendor: "Graphite",
+    platform: "Graphite",
+    labelKind: "thread ID path segment",
+    ruleId: "MG-SHELL-053",
+    whyRisky: "Graphite metric path embeds a process/thread identifier. Graphite creates storage paths per metric name; this can explode file count and retention footprint even without a SaaS meter.",
+    costLine: "Graphite creates storage paths per metric name; this can explode file count and retention footprint even without a SaaS meter.",
     remediation: {
-      codeBefore: '  --dimensions "Service=checkout,OrderId=${ORDER_ID}"',
-      codeAfter: '  --dimensions "Service=checkout,Tenant=$(classify_tenant_tier "$EVENT_PAYLOAD")" # smb|mid|enterprise',
-      explanation: 'Bucket per-order events into a 3-tier tenant dimension via a helper; custom metric count stays at 3 instead of growing with order volume.',
+        "codeBefore": [
+            "METRIC=\"${APP}.${THREAD_ID}.latency\""
+        ],
+        "codeAfter": [
+            "METRIC=\"${APP}.worker.latency\""
+        ],
+        "subtitle": "Keep process identity in logs; emit metrics under a stable worker class path.",
+        "explanation": "Runtime thread IDs collapse to a stable worker path. Graphite storage paths stop growing with process identifiers."
     },
   },
   sql: {
-    language: 'sql',
-    displayName: 'SQL',
-    filename: 'sql/migrations/003_request_metrics.sql',
-    code: [
-      'CREATE TABLE IF NOT EXISTS request_metrics (',
-      '  ts TIMESTAMP,',
-      '  endpoint SYMBOL CAPACITY 256 CACHE,',
-      '  order_id SYMBOL CAPACITY 256 CACHE,',
-      '  latency_ms DOUBLE',
-      ') TIMESTAMP(ts) PARTITION BY DAY WAL;',
-      '',
-      'INSERT INTO request_metrics(ts, endpoint, order_id, latency_ms)',
-      'VALUES (now(), :endpoint, :order_id, :latency_ms);',
-    ].join('\n'),
-    highlightLine: 9,
+    language: "sql",
+    displayName: "SQL",
+    filename: "queries/device_errors.sql",
+    code: "CREATE CONTINUOUS QUERY cq_device_errors ON ops\nBEGIN\n  SELECT count(error_code)\n  INTO ops.autogen.device_errors\n  FROM ops.autogen.raw_events\n  WHERE service = 'checkout'\n  GROUP BY time(1m), order_number\nEND;",
+    highlightLine: 7,
     taintHops: [
-      { role: 'source', symbol: ':order_id', file: '003_request_metrics.sql', line: 9 },
-      { role: 'param', symbol: 'order_id SYMBOL', file: '003_request_metrics.sql', line: 4 },
-      { role: 'sink', symbol: 'INSERT INTO request_metrics', file: '003_request_metrics.sql', line: 8 },
+        {
+            "role": "sink",
+            "symbol": "continuous query groups by per-device tag",
+            "file": "queries/device_errors.sql",
+            "line": 7
+        }
     ],
-    dollarEstimate: 44800,
-    vendor: 'QuestDB',
-    ruleId: 'MG-SQL-QUESTDB-007',
-    whyRisky:
-      'order_id is an unbounded per-order identifier bound to a QuestDB SYMBOL column with CAPACITY 256; QuestDB rehashes the symbol table once distinct values exceed capacity, then writes a fresh on-disk partition index per day partition, exploding storage and degrading WAL ingest throughput.',
-    costBasis:
-      'Modeled at ~900k distinct order_id SYMBOL values forcing per-day partition index rebuild at QuestDB Cloud production-tier ~$50/k-symbol overage.',
+    vendor: "InfluxDB Continuous Query",
+    platform: "InfluxDB Continuous Query",
+    labelKind: "order number group",
+    ruleId: "MG-SQL-066",
+    whyRisky: "Continuous query groups downsampled series by order number. InfluxDB Cloud pricing includes data in, storage, and query dimensions; downsampling by order number can create durable derived series.",
+    costLine: "InfluxDB Cloud pricing includes data in, storage, and query dimensions; downsampling by order number can create durable derived series.",
     remediation: {
-      codeBefore: '  order_id SYMBOL CAPACITY 256 CACHE,',
-      codeAfter: '  service_tier SYMBOL CAPACITY 8 CACHE, -- free|pro|enterprise|internal',
-      explanation: 'Replace per-order id with a small service_tier symbol; symbol table stays inside CAPACITY and WAL ingest stops paying the rehash penalty.',
+        "codeBefore": [
+            "  GROUP BY time(1m), order_number"
+        ],
+        "codeAfter": [
+            "  GROUP BY time(1m), order_status"
+        ],
+        "subtitle": "Group by order status, fulfillment channel, or another bounded operations tag in continuous queries.",
+        "explanation": "Order numbers collapse to a bounded order-status tag. Continuous-query output stops producing one derived series per order."
     },
   },
   json: {
-    language: 'json',
-    displayName: 'JSON',
-    filename: 'src/telemetry/emf/order_latency.json',
-    code: [
-      '{',
-      '  "_aws": {',
-      '    "Timestamp": 1717502400000,',
-      '    "CloudWatchMetrics": [{',
-      '      "Namespace": "Checkout/API",',
-      '      "Dimensions": [["Service", "OrderId"]],',
-      '      "Metrics": [{"Name": "OrderLatency", "Unit": "Milliseconds"}]',
-      '    }]',
-      '  },',
-      '  "Service": "checkout-api",',
-      '  "OrderId": "ord_8f3a91c2e7b04d6f",',
-      '  "OrderLatency": 142.7',
-      '}',
-    ].join('\n'),
-    highlightLine: 6,
+    language: "json",
+    displayName: "JSON",
+    filename: "emf/checkout.json",
+    code: "{\n  \"_aws\": {\n    \"CloudWatchMetrics\": [{\n      \"Namespace\": \"Checkout\",\n      \"Dimensions\": [[\"container_id\", \"service\"]],\n      \"Metrics\": [{ \"Name\": \"LatencyMs\", \"Unit\": \"Milliseconds\" }]\n    }]\n  },\n  \"container_id\": \"${ECS_CONTAINER_ID}\",\n  \"service\": \"checkout\",\n  \"LatencyMs\": 42\n}",
+    highlightLine: 5,
     taintHops: [
-      { role: 'source', symbol: 'OrderId value (ord_8f3a91c2e7b04d6f)', file: 'order_latency.json', line: 11 },
-      { role: 'param', symbol: '"OrderId" dimension key', file: 'order_latency.json', line: 6 },
-      { role: 'sink', symbol: '_aws.CloudWatchMetrics[].Dimensions', file: 'order_latency.json', line: 6 },
+        {
+            "role": "source",
+            "symbol": "container_id declared as CloudWatch dimension",
+            "file": "emf/checkout.json",
+            "line": 5
+        },
+        {
+            "role": "sink",
+            "symbol": "runtime container identifier emitted as value",
+            "file": "emf/checkout.json",
+            "line": 9
+        }
     ],
-    dollarEstimate: 58500,
-    vendor: 'CloudWatch EMF',
-    ruleId: 'MG-JSON-EMF-009',
-    whyRisky:
-      'OrderId is unbounded per checkout; EMF promotes each unique dimension tuple into a distinct CloudWatch custom metric billed at $0.30/metric/mo with no automatic expiry, so every order permanently adds a new billable series and ListMetrics paging at query time grows linearly with order volume.',
-    costBasis:
-      'Modeled at ~195k unique (Service, OrderId) EMF-promoted CloudWatch custom metrics at $0.30/metric/mo.',
+    vendor: "CloudWatch EMF",
+    platform: "CloudWatch EMF",
+    labelKind: "container ID",
+    ruleId: "MG-JSON-EMF-001",
+    whyRisky: "EMF dimension set includes container_id. CloudWatch treats each unique dimension combination as a custom metric; public pricing documents $0.30/metric for the first 10,000 metrics with tiering after that.",
+    costLine: "CloudWatch treats each unique dimension combination as a custom metric; public pricing documents $0.30/metric for the first 10,000 metrics with tiering after that.",
     remediation: {
-      codeBefore: '      "Dimensions": [["Service", "OrderId"]],',
-      codeAfter: '      "Dimensions": [["Service", "TenantTier"]],',
-      explanation: 'Promote a finite TenantTier dimension (smb|mid|ent) instead of OrderId; EMF emits at most 3 custom metrics per service regardless of order volume.',
+        "codeBefore": [
+            "      \"Dimensions\": [[\"container_id\", \"service\"]],",
+            "  \"container_id\": \"${ECS_CONTAINER_ID}\","
+        ],
+        "codeAfter": [
+            "      \"Dimensions\": [[\"task_family\", \"service\"]],",
+            "  \"task_family\": \"checkout-worker\","
+        ],
+        "subtitle": "Use service, cluster, task family, or deployment stage; avoid ephemeral container identity.",
+        "explanation": "Ephemeral container IDs collapse to a stable task family. CloudWatch metric identity follows deploy topology instead of container churn."
     },
   },
   yaml: {
-    language: 'yaml',
-    displayName: 'YAML',
-    filename: 'deploy/mimir/agent_config.yaml',
-    code: [
-      'remote_write:',
-      '  - url: https://mimir-distributor.observability.svc/api/v1/push',
-      '    headers:',
-      '      X-Scope-OrgID: ${TENANT_USER_ID}',
-      '    external_labels:',
-      '      tenant_id: ${TENANT_USER_ID}',
-      '      cluster: prod-us-east-1',
-      '      __replica__: replica-${HOSTNAME}',
-      'limits:',
-      '  max_global_series_per_user: 1500000',
-    ].join('\n'),
-    highlightLine: 6,
+    language: "yaml",
+    displayName: "YAML",
+    filename: "prometheus/remote-write.yaml",
+    code: "global:\n  external_labels:\n    cluster: prod\nscrape_configs:\n  - job_name: checkout\n    static_configs:\n      - targets: [\"checkout:9100\"]\nremote_write:\n  - url: https://mimir.example/api/v1/push\n    queue_config:\n      max_shards: 64",
+    highlightLine: 8,
     taintHops: [
-      { role: 'source', symbol: '${TENANT_USER_ID}', file: 'agent_config.yaml', line: 4 },
-      { role: 'param', symbol: 'tenant_id', file: 'agent_config.yaml', line: 6 },
-      { role: 'sink', symbol: 'external_labels', file: 'agent_config.yaml', line: 5 },
+        {
+            "role": "source",
+            "symbol": "scrape labels collected from target",
+            "file": "prometheus/remote-write.yaml",
+            "line": 4
+        },
+        {
+            "role": "param",
+            "symbol": "remote_write forwards label set",
+            "file": "prometheus/remote-write.yaml",
+            "line": 8
+        },
+        {
+            "role": "sink",
+            "symbol": "labels sent to Mimir endpoint without write relabeling",
+            "file": "prometheus/remote-write.yaml",
+            "line": 9
+        }
     ],
-    dollarEstimate: 61500,
-    vendor: 'Grafana Mimir',
-    ruleId: 'MG-YAML-MIMIR-007',
-    whyRisky:
-      '${TENANT_USER_ID} is unbounded per user and is injected into Mimir\'s X-Scope-OrgID and external_labels.tenant_id; Mimir spawns a new tenant index per value, multiplying active series across the ingester ring, blowing the 1.5M per-user series limit, and forcing the compactor into per-tenant block proliferation.',
-    costBasis:
-      'Modeled at ~384M active series across the ingester ring (one tenant index per X-Scope-OrgID value) at Grafana Cloud Mimir Pro $0.16/k-active-series/mo.',
+    vendor: "Grafana Mimir remote_write",
+    platform: "Grafana Mimir remote_write",
+    labelKind: "all scraped labels",
+    ruleId: "MG-YAML-041",
+    whyRisky: "Prometheus remote_write forwards labels without a relabel filter. Grafana Cloud metrics usage is based on active series and data points per minute; for self-hosted Mimir, the impact is storage, index, and query load.",
+    costLine: "Grafana Cloud metrics usage is based on active series and data points per minute; for self-hosted Mimir, the impact is storage, index, and query load.",
     remediation: {
-      codeBefore: '      tenant_id: ${TENANT_USER_ID}',
-      codeAfter: '      tenant_tier: ${TENANT_PLAN_TIER} # free|pro|enterprise',
-      explanation: 'Use a 3-value plan tier for tenant_id (and X-Scope-OrgID); ingester ring sees 3 tenants instead of N, staying well inside the per-user series limit.',
+        "codeBefore": [
+            "remote_write:",
+            "  - url: https://mimir.example/api/v1/push",
+            "    queue_config:",
+            "      max_shards: 64"
+        ],
+        "codeAfter": [
+            "remote_write:",
+            "  - url: https://mimir.example/api/v1/push",
+            "    write_relabel_configs:",
+            "      - regex: \"request_id|trace_id|session_id|pod_uid|container_id\"",
+            "        action: labeldrop",
+            "    queue_config:",
+            "      max_shards: 64"
+        ],
+        "subtitle": "Add write_relabel_configs to drop request, trace, session, and pod-instance labels before remote_write.",
+        "explanation": "Write relabeling drops unbounded label names before remote storage. Mimir active series track service topology instead of request and pod-instance entropy."
     },
   },
 };

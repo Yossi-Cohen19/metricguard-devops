@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, act } from '@testing-library/react';
+import { render, screen, act, fireEvent } from '@testing-library/react';
 
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
@@ -52,20 +52,16 @@ describe('HeroXray — trace sequence wiring', () => {
     expect(sourceLine.getAttribute('data-trace-state')).toBe('pulse_source');
   });
 
-  it('cost figure shows $0/mo during pulse phases (proves phase reaches annotation)', () => {
+  it('cost-basis field stays stable during pulse phases', () => {
     render(<HeroXray />);
     act(() => { vi.advanceTimersByTime(100); });
     const cost = screen.getByTestId('hero-xray-cost');
-    expect(cost.textContent).toBe('$0/mo');
+    expect(cost.textContent).toBe('Datadog APM');
   });
 
   it('phase reaches cost_counted after the full trace sequence settles', () => {
     // We pin "phase reached cost_counted" via the source-line's data-trace-state
-    // attribute — NOT the cost text. Reason: vitest's default fake timers do
-    // NOT fake requestAnimationFrame, so useCountUp's rAF loop cannot complete
-    // its curve in a unit test. The cost-count-up reaching $47,200 is verified
-    // by the Playwright e2e spec (Task 9) which runs in a real browser; here we
-    // only verify the trace state machine settles.
+    // attribute — NOT the cost-basis text, which is intentionally stable.
     render(<HeroXray />);
     act(() => { vi.advanceTimersByTime(3200); });
     const sourceLine = document.querySelector('[data-trace-line="source"]') as HTMLElement;
@@ -81,6 +77,7 @@ describe('HeroXray — trace sequence wiring', () => {
 
   it('source hop has data-trace-active="true" during pulse_source', () => {
     render(<HeroXray />);
+    fireEvent.click(screen.getByRole('tab', { name: /^TypeScript$/ }));
     act(() => { vi.advanceTimersByTime(200); });
     const sourceHop = screen.getByTestId('hero-xray-hop-source');
     expect(sourceHop.getAttribute('data-trace-active')).toBe('true');
@@ -90,6 +87,7 @@ describe('HeroXray — trace sequence wiring', () => {
 
   it('param hop has data-trace-active="true" during pulse_param', () => {
     render(<HeroXray />);
+    fireEvent.click(screen.getByRole('tab', { name: /^TypeScript$/ }));
     act(() => { vi.advanceTimersByTime(180 + 800 + 10); });
     const paramHop = screen.getByTestId('hero-xray-hop-param');
     expect(paramHop.getAttribute('data-trace-active')).toBe('true');

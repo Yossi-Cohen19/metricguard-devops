@@ -65,11 +65,14 @@ test.describe('M5 hero ambient', () => {
     await expect(ambient).toHaveCSS('z-index', '0');
 
     // HeroXray (above the ambient via the relative z-10 wrapper) is interactive:
-    // clicking a language tab replays the trace to the python cost. If the
+    // clicking a language tab replays the trace to the Python finding. If the
     // ambient were on top / capturing events, this click would not land.
     await expect(page.getByTestId('hero-xray-cost')).toBeVisible();
     await page.getByRole('tab', { name: /python|py/i }).click();
-    await expect(page.getByTestId('hero-xray-cost')).toHaveText('$38,400/mo', { timeout: 3000 });
+    await expect(page.getByTestId('hero-xray-cost')).toHaveText(
+      'Azure Monitor / Application Insights',
+      { timeout: 3000 },
+    );
   });
 
   test('mobile parity — default + ambient-off screenshots at 390x844', async ({ page }) => {
