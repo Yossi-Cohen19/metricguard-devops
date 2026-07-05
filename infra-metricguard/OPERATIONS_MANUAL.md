@@ -512,12 +512,11 @@ retained 7 days, plus PITR within the window).
 psql "$DB_CONNECTION_STRING" -c \
     "SELECT filename, applied_at FROM schema_migrations ORDER BY applied_at DESC LIMIT 5"
 
-# 2. Roll back the API binary to a build that predates that migration
-#    (Helm rollback or ArgoCD app sync to a prior commit). DOWN scripts
+# 2. Roll back the API binary to a build that predates that migration.
+#    Use the environment-specific release rollback below. DOWN scripts
 #    assume the handler / parser / middleware does NOT reference the
 #    column/table being dropped — running the DOWN against the new
 #    binary will surface live runtime errors.
-kubectl rollout undo deployment/metricguard-api -n metricguard
 
 # 3. Apply the matching DOWN script.
 psql "$DB_CONNECTION_STRING" -v ON_ERROR_STOP=1 \
@@ -550,59 +549,147 @@ For migrations 001–010 (no DOWN scripts), the runbook is:
    safe — every migration uses `IF NOT EXISTS` / `IF EXISTS` guards).
 
 
-### Roll Back a Bad Release (GitOps)
+### Roll Back a Bad Release
 
-Deploys are GitOps: ArgoCD (`deploy/argocd/apps/metricguard-{api,frontend}.yaml`)
-syncs the chart at the image tag pinned in `values-<env>.yaml`. A rollback is
-therefore either a `git revert` of the values bump (preferred — keeps Git as the
-source of truth and auto-syncs) or, for an emergency, `argocd app rollback` to a
-prior synced revision (re-pin Git afterward so ArgoCD does not re-sync forward).
+Rollback mechanics differ by environment.
 
-**1. Identify the last-good revision/tag**
+- **Staging is Argo-managed.** Do not use `helm rollback` there. The 2026-07-05
+  drill proved Helm rollback fights ArgoCD server-side-apply ownership and may
+  target stale images because CI/Argo drive tags outside Helm revision history.
+- **Production is manual Helm.** Production does not run ArgoCD for these apps,
+  so Helm rollback is the production path after ECR tag-retention preflights.
+
+#### Staging: Argo-Native Rollback
+
+Use this for `metricguard-staging`. Preferred steady-state rollback is a Git
+revert of the CI values bump on `main`. For an emergency drill or a no-push
+operator action, temporarily pin the child Application to the prior synced Git
+revision, then pin it back to `main`.
+
+**Preconditions**
 
 ```bash
-argocd app history metricguard-api            # prior synced revisions + image tags
-git log --oneline -- deploy/charts/metricguard-api/values-production.yaml
+kubectl --context metricguard-staging -n argocd get applications \
+  metricguard-apps metricguard-api metricguard-frontend
+
+aws ecr describe-images --repository-name metricguard-api \
+  --image-ids imageTag=<prior-api-tag>
+aws ecr describe-images --repository-name metricguard-frontend \
+  --image-ids imageTag=<prior-frontend-tag>
 ```
 
-**2a. API-only rollback (no schema change involved)**
+Because the app-of-apps parent owns the child Application specs, pause the
+parent while changing a child Application target revision. Unpause it after the
+forward sync.
 
 ```bash
-# Preferred — revert the values commit that bumped image.tag:
-git revert <bad-commit> -- deploy/charts/metricguard-api/values-production.yaml
-git push           # ArgoCD auto-syncs to the prior tag
-# Emergency override (re-pin Git right after):
-argocd app rollback metricguard-api <good-revision> && argocd app sync metricguard-api
-kubectl rollout status deployment/metricguard-api-metricguard-api -n metricguard
+# API rollback to a prior synced revision, then forward to main.
+kubectl --context metricguard-staging -n argocd annotate application \
+  metricguard-apps argocd.argoproj.io/skip-reconcile=true --overwrite
+
+kubectl --context metricguard-staging -n argocd patch application metricguard-api \
+  --type merge -p '{"spec":{"source":{"targetRevision":"<prior-api-values-commit>"}}}'
+kubectl --context metricguard-staging -n argocd annotate application metricguard-api \
+  argocd.argoproj.io/refresh=hard --overwrite
+kubectl --context metricguard-staging -n metricguard rollout status \
+  deployment/metricguard-api-metricguard-api --timeout=10m
+curl -fsS https://staging-api.metricguard.io/readyz
+curl -fsS https://staging-api.metricguard.io/version
+
+kubectl --context metricguard-staging -n argocd patch application metricguard-api \
+  --type merge -p '{"spec":{"source":{"targetRevision":"main"}}}'
+kubectl --context metricguard-staging -n argocd annotate application metricguard-api \
+  argocd.argoproj.io/refresh=hard --overwrite
+kubectl --context metricguard-staging -n metricguard rollout status \
+  deployment/metricguard-api-metricguard-api --timeout=10m
+
+kubectl --context metricguard-staging -n argocd annotate application \
+  metricguard-apps argocd.argoproj.io/skip-reconcile-
+kubectl --context metricguard-staging -n argocd annotate application \
+  metricguard-apps argocd.argoproj.io/refresh=hard --overwrite
 ```
 
-**2b. Frontend-only rollback** — identical, swapping `metricguard-frontend` and
-its `values-production.yaml`. Frontend has no DB coupling, so it is always safe
-to roll back independently.
+Frontend is the same pattern with `metricguard-frontend` and
+`deployment/metricguard-frontend-metricguard-frontend`. The frontend has no
+public `/version` endpoint; verify the Deployment image tag plus
+`https://staging.metricguard.io/api/health`.
 
-**2c. Migration-coupled rollback (release shipped a schema change)** — order
-matters; roll back the binary FIRST, then the schema (DOWN scripts assume the
-old binary):
+2026-07-05 drill evidence:
+`Reports/audits/pre_launch_final/phase4_execution/evidence_20260705_codex_p4_gap_closures/`.
+API rollback `v0.2.0-a8d93721 -> v0.2.0-1bfbe12e` reached `/readyz` and
+`/version` in 35s; forward to `v0.2.0-a8d93721` took 42s. Frontend rollback
+`v0.2.0-a5fcfa94 -> v0.2.0-8d4700c0` reached healthy Deployment plus
+`/api/health` in 27s; forward to `v0.2.0-a5fcfa94` took 28s. Final staging
+state was `metricguard-apps`, `metricguard-api`, and `metricguard-frontend`
+unpaused, `Synced`, and `Healthy`.
+
+#### Production: Helm Rollback
+
+Production is not Argo-managed for app releases. Before rollback, prove the
+target Helm revision's image tag still exists in ECR. The 2026-07-05 preflight
+checked the last five production Helm revisions for API and frontend; every
+referenced tag existed in ECR.
 
 ```bash
-# 1. Roll the API image back (2a) and confirm zero new-image pods remain.
+# API example.
+helm --kube-context metricguard-production -n metricguard history metricguard-api
+helm --kube-context metricguard-production -n metricguard get manifest \
+  metricguard-api --revision <good-revision> | \
+  rg '123456789012\.dkr\.ecr\.us-east-1\.amazonaws\.com/metricguard-api:'
+aws ecr describe-images --repository-name metricguard-api \
+  --image-ids imageTag=<tag-from-manifest>
+
+helm --kube-context metricguard-production -n metricguard rollback \
+  metricguard-api <good-revision> --wait --timeout 10m --cleanup-on-fail
+kubectl --context metricguard-production -n metricguard rollout status \
+  deployment/metricguard-api-metricguard-api --timeout=10m
+curl -fsS https://api.metricguard.io/readyz
+curl -fsS https://api.metricguard.io/version
+```
+
+Frontend uses the same command sequence with `metricguard-frontend`,
+`deployment/metricguard-frontend-metricguard-frontend`, and
+`https://metricguard.io/api/health`. Production frontend rollback targets must
+remain `-liveclerk` image builds.
+
+ECR lifecycle policy currently expires untagged images after 7 days and keeps
+the latest 30 `v*` release tags. That covers the last-five-revision preflight
+today, but it can eventually expire older rollback tags as releases accumulate.
+Set the release-tag retention floor to at least 50 tags per production
+repository, or at minimum the larger of 50 and every tag referenced by the last
+10 production Helm revisions.
+
+#### Migration-Coupled Rollback
+
+If a release shipped a schema change, order matters: roll back the API binary
+first using the environment-specific path above, then apply the matching DOWN
+script and delete its `schema_migrations` row. DOWN scripts assume the old
+binary is running.
+
+```bash
+# 1. Roll the API image back and confirm zero new-image pods remain.
 # 2. Apply the matching DOWN script (see "Roll Back a Migration" above) and
 #    delete its schema_migrations row.
 # 3. Re-run the staging smoke (scripts/staging_smoke.sh) against the env.
 ```
 
 Special case: a release that depends on a **pending** migration (`020d`/`021`)
-should never have shipped without that migration applied first — if it did, roll
+should never have shipped without that migration applied first. If it did, roll
 the binary back; do not "fix forward" by rushing a pending migration.
 
-**2d. Secret-rotation incident** — if a rotated secret broke auth/integrations:
-restore the prior secret value in AWS Secrets Manager; ESO re-syncs within its
-refresh window; Reloader restarts API + frontend pods automatically (manual
-fallback: `kubectl rollout restart deployment -n metricguard`).
+#### Secret-Rotation Incident
 
-**3. After any rollback** — verify (`§Quick Health Check`), post status to the
-customer status channel, and capture a short postmortem (trigger, blast radius,
-rollback steps, follow-up).
+If a rotated secret broke auth/integrations, restore the prior secret value in
+AWS Secrets Manager. ESO re-syncs within its refresh window; Reloader restarts
+API and frontend pods automatically. Manual fallback:
+
+```bash
+kubectl --context <context> -n metricguard rollout restart deployment
+```
+
+After any rollback, verify (`§Quick Health Check`), post status to the customer
+status channel, and capture a short postmortem: trigger, blast radius, rollback
+steps, RTO, and follow-up.
 
 
 ### Useful Queries
