@@ -161,7 +161,7 @@ LABEL org.opencontainers.image.title="MetricGuard"
 LABEL org.opencontainers.image.description="Shift-Left FinOps static analysis for cardinality explosion prevention"
 LABEL org.opencontainers.image.version="${MG_VERSION}"
 LABEL org.opencontainers.image.source="https://github.com/Yossi-Cohen19/MetricGuard"
-LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.licenses="LicenseRef-Proprietary"
 
 # Runtime system packages:
 #   git, jq               — diff scan + action-output JSON parsing
