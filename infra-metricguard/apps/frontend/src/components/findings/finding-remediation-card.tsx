@@ -98,6 +98,9 @@ export function FindingRemediationCard({
             codeAfter={after}
             filePath={filePath}
             startLine={displayLine}
+            beforeBadgeLabel="CURRENT"
+            afterBadgeLabel="EXAMPLE"
+            afterTitle="Guidance"
           />
         </CardContent>
       )}
@@ -107,9 +110,9 @@ export function FindingRemediationCard({
           <div className="flex items-start gap-3 rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-sm">
             <ShieldCheck aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
             <div>
-              <p className="font-medium">Recommended fix</p>
+              <p className="font-medium">Suggested guidance</p>
               <p className="text-slate-700 dark:text-muted-foreground">
-                Apply the guidance above in your codebase; the snippet below shows the risky context.
+                Use the guidance above while reviewing the risky context below.
               </p>
             </div>
           </div>
@@ -126,7 +129,7 @@ export function FindingRemediationCard({
       {!hasCodeBefore && hasCodeAfter && (
         <CardContent>
           <CodeContextPanel
-            title="Recommended code"
+            title="Example bounded code"
             code={after}
             filePath={filePath}
             startLine={displayLine}

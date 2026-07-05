@@ -13,6 +13,9 @@ interface Props {
   filePath: string;
   startLine: number;
   language?: string;
+  beforeBadgeLabel?: string;
+  afterBadgeLabel?: string;
+  afterTitle?: string;
 }
 
 function detectLanguage(filePath: string): string {
@@ -68,7 +71,16 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language }: Props) {
+export function CodeDiff({
+  codeBefore,
+  codeAfter,
+  filePath,
+  startLine,
+  language,
+  beforeBadgeLabel = "BEFORE",
+  afterBadgeLabel = "AFTER",
+  afterTitle = "Remediation",
+}: Props) {
   const lang = language || detectLanguage(filePath);
 
   return (
@@ -77,7 +89,7 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
       <div className="overflow-hidden rounded-lg border border-red-500/20">
         <div className="flex items-center justify-between border-b border-red-500/20 bg-red-500/5 px-3 py-2">
           <div className="flex items-center gap-2">
-            <Badge variant="critical" className="text-[10px] px-1.5 py-0">BEFORE</Badge>
+            <Badge variant="critical" className="text-[10px] px-1.5 py-0">{beforeBadgeLabel}</Badge>
             <span className="flex items-center gap-1 font-mono text-[11px] text-slate-700 dark:text-slate-300">
               <FileCode className="h-3 w-3" />
               {filePath}:{startLine}
@@ -105,10 +117,10 @@ export function CodeDiff({ codeBefore, codeAfter, filePath, startLine, language 
               variant="success"
               className="text-[10px] px-1.5 py-0 text-emerald-900 dark:text-emerald-300"
             >
-              AFTER
+              {afterBadgeLabel}
             </Badge>
             <span className="text-[11px] text-slate-700 dark:text-slate-300">
-              Remediation
+              {afterTitle}
             </span>
           </div>
           <CopyButton text={codeAfter} />

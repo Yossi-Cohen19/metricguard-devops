@@ -47,9 +47,9 @@ export interface XraySample {
   remediation: {
     /** Exact vulnerable line(s) from `code` being replaced. */
     codeBefore: string[];
-    /** Bounded replacement line(s), approved in Stage 1.6. */
+    /** Example bounded alternative line(s). */
     codeAfter: string[];
-    /** One-line UI subtitle for the recommended fix. */
+    /** One-line UI subtitle for advisory guidance. */
     subtitle: string;
     /** Explanation of why the change bounds cardinality. */
     explanation: string;

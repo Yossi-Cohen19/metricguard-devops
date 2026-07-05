@@ -458,7 +458,7 @@ metricguard health`}</CodeBlock>
                 </CardHeader>
                 <CardContent>
                   <p className="text-sm text-muted-foreground">
-                    Explains a single rule with severity, archetype, and a before/after fix
+                    Explains a single rule with severity, archetype, and an advisory guidance
                     example.
                   </p>
                   <CopyCodeBlock

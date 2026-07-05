@@ -370,10 +370,10 @@ function XrayExpansionOverlay({
                   className="flex min-w-0 overflow-x-auto whitespace-pre"
                 >
                   <span
-                    aria-label="Replace this line"
+                    aria-label="Risky code context"
                     className="mr-1 select-none text-red-300"
                   >
-                    -
+                    !
                   </span>
                   <code className="text-red-300">{line}</code>
                 </div>
@@ -384,10 +384,10 @@ function XrayExpansionOverlay({
                   className="flex min-w-0 overflow-x-auto whitespace-pre"
                 >
                   <span
-                    aria-label="With this line"
+                    aria-label="Example bounded alternative"
                     className="mr-1 select-none text-emerald-400"
                   >
-                    +
+                    &gt;
                   </span>
                   <code className="text-emerald-300">{line}</code>
                 </div>

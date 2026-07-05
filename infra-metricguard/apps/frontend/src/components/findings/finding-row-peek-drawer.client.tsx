@@ -14,7 +14,7 @@ import { SPRING } from "@/lib/motion";
  * lazily fetches the FindingDetail on first open and shows:
  *   - file_path:start_line header
  *   - first 3 lines of code_before
- *   - first 3 lines of code_after when a suggested replacement snippet exists
+ *   - first 3 lines of code_after when an example guidance snippet exists
  *   - "Open remediation" link to /findings/[id]
  *
  * One-at-a-time invariant: the parent table holds a single `peekId`
@@ -141,7 +141,7 @@ export function FindingRowPeekDrawer({
             {hasBefore && (
               <div>
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
-                  {hasAfter ? "Before" : "Current code"}
+                  Current code
                 </div>
                 <pre className="rounded bg-severity-critical/5 p-2 overflow-x-auto whitespace-pre-wrap">
                   {before.map((line, i) => (
@@ -155,7 +155,7 @@ export function FindingRowPeekDrawer({
             {hasAfter && (
               <div>
                 <div className="text-[10px] uppercase tracking-wide text-muted-foreground mb-1">
-                  After
+                  Example guidance
                 </div>
                 <pre className="rounded bg-severity-resolved/5 p-2 overflow-x-auto whitespace-pre-wrap">
                   {after.map((line, i) => (

@@ -20,7 +20,7 @@ vi.mock("@/components/dashboard/code-diff-dynamic.client", () => ({
 }));
 
 describe("<FindingRemediationCard />", () => {
-  it("keeps the premium before-to-after diff when suggested replacement code exists", () => {
+  it("keeps the premium code comparison when suggested example code exists", () => {
     render(
       <FindingRemediationCard
         remediationHint="Remove the raw user_id label."
@@ -54,7 +54,7 @@ describe("<FindingRemediationCard />", () => {
     );
 
     expect(screen.getByText("Guidance")).toBeInTheDocument();
-    expect(screen.getByText("Recommended fix")).toBeInTheDocument();
+    expect(screen.getByText("Suggested guidance")).toBeInTheDocument();
     expect(screen.getByText("Current code / context")).toBeInTheDocument();
     expect(screen.getByTestId("remediation-current-code")).toHaveTextContent(
       "REQUESTS.labels(path=request.path).inc()",
@@ -78,7 +78,7 @@ describe("<FindingRemediationCard />", () => {
       "Review the metric label set and keep only bounded values.",
     );
     expect(screen.getByText("Guidance")).toBeInTheDocument();
-    expect(screen.queryByText("Recommended fix")).not.toBeInTheDocument();
+    expect(screen.queryByText("Suggested guidance")).not.toBeInTheDocument();
     expect(screen.queryByTestId("mock-code-diff")).not.toBeInTheDocument();
     expect(screen.queryByText(/Current code \/ context/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();

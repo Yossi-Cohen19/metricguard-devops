@@ -95,7 +95,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--pr-comment-file",
         enterpriseOnly: true,
         help:
-          "Generate a Markdown PR comment with executive summary, findings table, and copy/paste remediation snippets. Use with: gh pr comment $PR --body-file <FILE>",
+          "Generate a Markdown PR comment with executive summary, findings table, and advisory remediation guidance. Use with: gh pr comment $PR --body-file <FILE>",
       },
       {
         flag: "--report executive",
@@ -110,7 +110,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--export-patch",
         help:
-          "Export remediation suggestions as a human-readable review file (copy/paste only; not a unified diff and not valid for git apply / patch).",
+          "Export remediation guidance as a human-readable review file (copy/paste only; not a unified diff and not valid for git apply).",
       },
       {
         flag: "--evidence",

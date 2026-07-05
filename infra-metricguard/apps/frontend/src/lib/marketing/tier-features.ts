@@ -44,7 +44,7 @@ export const TIER_FEATURES: readonly TierFeatureRow[] = [
   { id: 'ci-baseline', group: 'cicd', label: 'Baseline + delta scans (local)', values: { payg: true, enterprise: true } },
   { id: 'ci-action', group: 'cicd', label: 'GitHub Action', values: { payg: false, enterprise: true } },
   { id: 'ci-staged', group: 'cicd', label: '--staged pre-commit + --pr-comment-file', values: { payg: false, enterprise: true } },
-  { id: 'ci-pr', group: 'cicd', label: 'PR comments + suggestion blocks', values: { payg: false, enterprise: true } },
+  { id: 'ci-pr', group: 'cicd', label: 'PR comments with guidance snippets', values: { payg: false, enterprise: true } },
   { id: 'ci-unlimited', group: 'cicd', label: 'Unlimited scans', values: { payg: 'Per credit', enterprise: true } },
   // --- Reporting (6 rows) ---
   { id: 'rep-sarif', group: 'reporting', label: 'SARIF export', values: { payg: true, enterprise: true } },
