@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { EnhancedFindingsTable } from '@/components/dashboard/enhanced-findings-table';
 import type { FindingSummary } from '@/lib/api';
+import { bulkUpdateFindingsAction } from '@/lib/actions';
 
 const nav = vi.hoisted(() => ({
   push: vi.fn(),
@@ -118,6 +119,7 @@ describe('<EnhancedFindingsTable /> interactions', () => {
     nav.push.mockClear();
     nav.replace.mockClear();
     nav.refresh.mockClear();
+    vi.mocked(bulkUpdateFindingsAction).mockReset();
     stubMatchMedia();
   });
 
@@ -135,6 +137,30 @@ describe('<EnhancedFindingsTable /> interactions', () => {
     fireEvent.click(screen.getByLabelText('Select finding MG-GO-SSA-004'));
     expect(screen.getByLabelText('Select finding MG-GO-SSA-004')).toHaveAttribute('aria-checked', 'false');
     expect(screen.getAllByText('2 selected').length).toBeGreaterThan(0);
+  });
+
+  it('chunks select-all bulk actions before invoking the browser-facing server action', async () => {
+    vi.mocked(bulkUpdateFindingsAction).mockResolvedValue({ success: true, updated: 100 });
+    const manyRows = Array.from({ length: 229 }, (_, i) =>
+      finding({
+        id: `bulk-${i}`,
+        rule_id: `MG-GO-BULK-${i}`,
+        fingerprint: `bulk-fp-${i}`,
+      }),
+    );
+
+    render(<EnhancedFindingsTable data={manyRows} licenseKey="mg_test_key" />);
+
+    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getAllByRole('button', { name: /^Suppress$/ })[0]);
+
+    await waitFor(() => expect(bulkUpdateFindingsAction).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(bulkUpdateFindingsAction).mock.calls.map(([ids]) => ids.length))
+      .toEqual([100, 100, 29]);
+    for (const [ids, status] of vi.mocked(bulkUpdateFindingsAction).mock.calls) {
+      expect(ids.length).toBeLessThanOrEqual(100);
+      expect(status).toBe('suppressed');
+    }
   });
 
   it('expands an issue row into all TRUE_DANGER and NEEDS_REVIEW observation lines for the fingerprint', () => {
