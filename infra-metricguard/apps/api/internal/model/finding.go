@@ -38,8 +38,17 @@ type Finding struct {
 	FixEffort string `json:"fix_effort,omitempty"`
 
 	// FinOps
-	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
-	MetricCardinality    int     `json:"metric_cardinality"`
+	EstimatedMonthlyCost       float64 `json:"estimated_monthly_cost"`
+	MetricCardinality          int     `json:"metric_cardinality"`
+	AssumedCardinality         int     `json:"assumed_cardinality"`
+	ImpactCardinalityArchetype string  `json:"impact_cardinality_archetype,omitempty"`
+	ImpactAssumptionSource     string  `json:"impact_assumption_source,omitempty"`
+	ImpactCardinalitySource    string  `json:"impact_cardinality_source,omitempty"`
+	ImpactPlatform             string  `json:"impact_platform,omitempty"`
+	ImpactUnitPriceUSD         float64 `json:"impact_unit_price_usd,omitempty"`
+	ImpactPricingSource        string  `json:"impact_pricing_source,omitempty"`
+	ImpactPricingModel         string  `json:"impact_pricing_model,omitempty"`
+	ImpactRiskDescription      string  `json:"impact_risk_description,omitempty"`
 
 	// Status
 	Status       string `json:"status"`
@@ -93,31 +102,40 @@ func SplitLines(s string) []string {
 
 // FindingSummary is a lightweight projection for list views.
 type FindingSummary struct {
-	ID                   string    `json:"id"`
-	RuleID               string    `json:"rule_id"`
-	Severity             string    `json:"severity"`
-	Message              string    `json:"message"`
-	Repository           string    `json:"repository"`
-	FilePath             string    `json:"file_path"`
-	StartLine            int       `json:"start_line"`
-	EndLine              int       `json:"end_line"`
-	CodeSnippet          string    `json:"code_snippet,omitempty"`
-	Confidence           float64   `json:"confidence"`
-	EstimatedMonthlyCost float64   `json:"estimated_monthly_cost"`
-	Status               string    `json:"status"`
-	Owner                string    `json:"owner,omitempty"`
-	Fingerprint          string    `json:"fingerprint,omitempty"`
-	LabelName            string    `json:"label_name,omitempty"`
-	MetricName           string    `json:"metric_name,omitempty"`
-	Category             string    `json:"category,omitempty"`
-	Classification       string    `json:"classification,omitempty"` // R934 SSA evidence denorm
-	SSASink              string    `json:"ssa_sink,omitempty"`       // R934 SSA evidence denorm
-	FixEffort            string    `json:"fix_effort,omitempty"`     // rank=49 Quick Wins ROI bucket
-	ObservedCardinality  *int64    `json:"observed_cardinality,omitempty"`
-	ObservedWindow       string    `json:"observed_window,omitempty"`
-	ObservedProvider     string    `json:"observed_provider,omitempty"`
-	LCFLStatus           string    `json:"lcfl_status,omitempty"`
-	CreatedAt            time.Time `json:"created_at"`
+	ID                         string    `json:"id"`
+	RuleID                     string    `json:"rule_id"`
+	Severity                   string    `json:"severity"`
+	Message                    string    `json:"message"`
+	Repository                 string    `json:"repository"`
+	FilePath                   string    `json:"file_path"`
+	StartLine                  int       `json:"start_line"`
+	EndLine                    int       `json:"end_line"`
+	CodeSnippet                string    `json:"code_snippet,omitempty"`
+	Confidence                 float64   `json:"confidence"`
+	EstimatedMonthlyCost       float64   `json:"estimated_monthly_cost"`
+	MetricCardinality          int       `json:"metric_cardinality"`
+	AssumedCardinality         int       `json:"assumed_cardinality"`
+	ImpactCardinalityArchetype string    `json:"impact_cardinality_archetype,omitempty"`
+	ImpactAssumptionSource     string    `json:"impact_assumption_source,omitempty"`
+	ImpactCardinalitySource    string    `json:"impact_cardinality_source,omitempty"`
+	ImpactPlatform             string    `json:"impact_platform,omitempty"`
+	ImpactUnitPriceUSD         float64   `json:"impact_unit_price_usd,omitempty"`
+	ImpactPricingSource        string    `json:"impact_pricing_source,omitempty"`
+	ImpactPricingModel         string    `json:"impact_pricing_model,omitempty"`
+	Status                     string    `json:"status"`
+	Owner                      string    `json:"owner,omitempty"`
+	Fingerprint                string    `json:"fingerprint,omitempty"`
+	LabelName                  string    `json:"label_name,omitempty"`
+	MetricName                 string    `json:"metric_name,omitempty"`
+	Category                   string    `json:"category,omitempty"`
+	Classification             string    `json:"classification,omitempty"` // R934 SSA evidence denorm
+	SSASink                    string    `json:"ssa_sink,omitempty"`       // R934 SSA evidence denorm
+	FixEffort                  string    `json:"fix_effort,omitempty"`     // rank=49 Quick Wins ROI bucket
+	ObservedCardinality        *int64    `json:"observed_cardinality,omitempty"`
+	ObservedWindow             string    `json:"observed_window,omitempty"`
+	ObservedProvider           string    `json:"observed_provider,omitempty"`
+	LCFLStatus                 string    `json:"lcfl_status,omitempty"`
+	CreatedAt                  time.Time `json:"created_at"`
 }
 
 // TimelinePoint represents a data point for the FinOps debt timeline chart.

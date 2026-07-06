@@ -13,6 +13,7 @@ export const DOCS_SECTION_MANIFEST: DocsSection[] = [
   { id: 'install',         label: 'Install & requirements',           group: 'Getting Started', blurb: 'Supported platforms, Python version, optional native binaries.' },
   { id: 'how-it-works',    label: 'How it works',                     group: 'Getting Started', blurb: 'Five-layer pipeline: Semgrep, DFA, SSA, infra scanners, reporters.' },
   { id: 'platforms',       label: 'Supported platforms',              group: 'Reference',       blurb: `${SHARED_TRUST_NUMBERS.languages} languages and ${SHARED_TRUST_NUMBERS.platforms} observability platforms.` },
+  { id: 'roi-methodology', label: 'ROI methodology',                  group: 'Reference',       blurb: 'Impact archetype defaults, pricing estimates, formula, and live telemetry override.' },
   { id: 'cli-reference',   label: 'CLI reference',                    group: 'Reference',       blurb: 'scan, rules, health, version subcommands.' },
   { id: 'rules',           label: 'Rules by language',                group: 'Reference',       blurb: 'Per-language rule prefixes with severity distribution.' },
   { id: 'scan-flags',      label: 'scan flag reference',              group: 'Reference',       blurb: 'Every flag accepted by metricguard scan.' },

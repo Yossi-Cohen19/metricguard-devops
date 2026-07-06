@@ -23,10 +23,10 @@ test.describe("Source → 5-layer → Sink section", () => {
     await expect(page.getByTestId("s2s-label-4")).toHaveText("Signal classifier");
     await expect(page.getByTestId("s2s-label-5")).toHaveText("LCFL");
 
-    // The animation resolves to the TRUE_DANGER / $47K verdict.
+    // The animation resolves to the TRUE_DANGER / modeled $5,000 verdict.
     await expect(page.getByTestId("s2s-verdict-level")).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("s2s-verdict-level")).toContainText("TRUE_DANGER");
-    await expect(page.getByTestId("s2s-verdict-level")).toContainText("$47K");
+    await expect(page.getByTestId("s2s-verdict-level")).toContainText("$5,000");
   });
 
   test("the metric sink is drawn but never explodes", async ({ page }) => {

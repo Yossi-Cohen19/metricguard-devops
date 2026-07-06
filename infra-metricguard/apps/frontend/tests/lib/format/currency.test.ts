@@ -7,8 +7,8 @@ import { formatCurrency } from '@/lib/format/currency';
 
 describe('formatCurrency', () => {
   it.each([
-    [47000, '$47,000'],
-    [47283, '$47,283'],
+    [5000, '$5,000'],
+    [5283, '$5,283'],
     [800, '$800'],
     [999, '$999'],
     [1_400_000, '$1,400,000'],
@@ -19,7 +19,7 @@ describe('formatCurrency', () => {
 
   it('withCents preserves two decimals (rounds half-to-even per Intl spec)', () => {
     expect(formatCurrency(0.006, { withCents: true })).toBe('$0.01');
-    expect(formatCurrency(47000.5, { withCents: true })).toBe('$47,000.50');
+    expect(formatCurrency(5000.5, { withCents: true })).toBe('$5,000.50');
   });
 
   it('handles negative values with leading minus', () => {

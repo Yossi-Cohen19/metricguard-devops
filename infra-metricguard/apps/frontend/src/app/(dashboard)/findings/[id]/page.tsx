@@ -40,8 +40,16 @@ const DEMO_FINDING: FindingDetail = {
   engine_name: "metricguard-dfa",
   engine_version: "1.0.0",
   engine_commit: "demo",
-  estimated_monthly_cost: 1420,
-  metric_cardinality: 2_400_000,
+  estimated_monthly_cost: 650,
+  metric_cardinality: 100_000,
+  assumed_cardinality: 100_000,
+  impact_cardinality_archetype: "user_id",
+  impact_assumption_source: "archetype_default",
+  impact_cardinality_source: "static",
+  impact_platform: "prometheus",
+  impact_unit_price_usd: 0.0065,
+  impact_pricing_source: "static",
+  impact_pricing_model: "per_series",
   status: "open",
   jira_issue_key: "",
   remediation_hint:
@@ -97,8 +105,9 @@ var httpRequestsByUserBucket = prometheus.NewHistogramVec(
   estimated_fix_minutes: 15,
   false_positive_risk: "low",
   cluster_size: 1,
-  cardinality_archetype: "user_id_like",
-  why_risky: "The label 'user_id' binds every unique user identifier directly into a Prometheus time series, causing the cardinality of 'http_requests_total' to grow linearly with your user base. At 2.4 M combinations this metric will exhaust Prometheus/Thanos memory and generate significant overages in cloud-hosted observability platforms.",
+  cardinality_archetype: "user_id",
+  why_risky: "The label 'user_id' binds every unique user identifier directly into a Prometheus time series. MetricGuard models this at the 100,000-value user_id archetype default until live telemetry supplies observed cardinality.",
+  impact_risk_description: "Modeled at 100,000 distinct user_id values (user_id archetype default) x $0.0065/series/mo (Prometheus self-hosted estimate) = $650/mo.",
   evidence: {
     ssa_trace: [
       "source: gin.Context.Query(\"user_id\") — untrusted HTTP query param",
@@ -110,7 +119,7 @@ var httpRequestsByUserBucket = prometheus.NewHistogramVec(
       "No enum/switch/const guard detected in scope",
       "Cardinality estimate > 100 k threshold (DFA state: S3:ALERT)",
     ],
-    archetype_rationale: "Matches 'user_id_like' archetype: suffix _id + HTTP context source",
+    archetype_rationale: "Matches user_id archetype: mid-market registered-user base.",
   },
   label_or_tag_name: "user_id",
   code_snippet: 'httpRequestsTotal.WithLabelValues(method, status, path, userID).Inc()',
@@ -281,7 +290,7 @@ async function renderFindingDetailPage({
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 text-muted-foreground">
               <DollarSign aria-hidden="true" className="h-4 w-4" />
-              <span className="text-xs">Estimated Monthly Cost</span>
+              <span className="text-xs">Estimated monthly impact</span>
             </div>
             <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">
               ${finding.estimated_monthly_cost.toLocaleString()}
@@ -293,7 +302,7 @@ async function renderFindingDetailPage({
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 text-muted-foreground">
               <Zap aria-hidden="true" className="h-4 w-4" />
-              <span className="text-xs">Metric Cardinality</span>
+              <span className="text-xs">Modeled cardinality</span>
             </div>
             <p className="mt-1 text-2xl font-bold text-severity-high tabular-nums">
               {finding.metric_cardinality.toLocaleString()}

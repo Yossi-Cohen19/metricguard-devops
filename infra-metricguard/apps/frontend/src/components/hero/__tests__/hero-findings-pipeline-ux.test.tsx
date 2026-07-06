@@ -35,9 +35,9 @@ function makeFinding(overrides: Partial<HeroFinding> = {}): HeroFinding {
     code: "checkoutRequests.WithLabelValues(userID).Inc()",
     dangerVar: "userID",
     ssaTrace: "userID -> checkout_requests_total -> cardinality risk",
-    monthlyCost: 32_500,
-    costMath: "~5.4M users x $0.006/series/mo = $32,500",
-    vendor: "Datadog",
+    monthlyCost: 650,
+    costMath: "100,000 values x $0.0065/series/mo = $650/mo",
+    vendor: "Prometheus",
     ...overrides,
   };
 }
@@ -61,7 +61,7 @@ describe("<Hero /> findings-pipeline UX", () => {
   it("shows a ranked findings rail when multiple spotlight findings are present", () => {
     const active = makeFinding({ id: "finding-2", monthlyCost: 12_000, ruleId: "MG-PY-001" });
     const rankedFindings = [
-      makeFinding({ id: "finding-1", monthlyCost: 32_500, ruleId: "MG-GO-SSA-004" }),
+      makeFinding({ id: "finding-1", monthlyCost: 5_000, ruleId: "MG-GO-SSA-004", vendor: "Datadog", costMath: "100,000 values x $0.05/series/mo = $5,000/mo" }),
       active,
       makeFinding({ id: "finding-3", monthlyCost: 4_800, ruleId: "MG-TS-SSA-007" }),
     ];
@@ -78,8 +78,8 @@ describe("<Hero /> findings-pipeline UX", () => {
     const rail = screen.getByTestId("hero-ranked-findings");
     expect(screen.getByTestId("hero-region")).toHaveAttribute("data-hero-count", "multiple");
     expect(rail).toHaveTextContent("Ranked findings");
-    expect(rail).toHaveTextContent("2/3");
-    expect(rail.textContent).toMatch(/MG-GO-SSA-004[\s\S]*\$32,500/);
+    expect(rail).toHaveTextContent("1/3");
+    expect(rail.textContent).toMatch(/MG-GO-SSA-004[\s\S]*\$5,000/);
     expect(rail.textContent).toMatch(/MG-PY-001[\s\S]*\$12,000/);
   });
 });

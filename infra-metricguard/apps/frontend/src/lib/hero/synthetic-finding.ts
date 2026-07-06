@@ -10,9 +10,9 @@
 // Fixture details:
 //   - Source repo: cortex (Grafana's open-source CNCF metrics backend)
 //   - Rule: MG-GO-SSA-004 (Go SSA HTTP-response-path-as-label)
-//   - Monthly impact: $4,820 (CFO-visible 4-digit dollar number)
+//   - Monthly impact: $325 (50K url_path values at Prometheus $0.0065/series/mo)
 //   - Path: pkg/api/handlers.go:142
-//   - Cardinality: 47K series (realistic, matches Grafana Cloud SLA budgets)
+//   - Cardinality: 50K modeled series (url_path archetype default)
 //   - validatedBy: go_ssa (the SSA trace string carries this so downstream
 //     classifier-aware UI components can detect it; HeroFinding shape itself
 //     doesn't carry `validatedBy`).
@@ -33,12 +33,10 @@ export const SYNTHETIC_HERO_FINDING: HeroFinding = Object.freeze({
   h.next.ServeHTTP(w, r)
 }`,
   dangerVar: 'r.URL.Path',
-  ssaTrace: 'r.URL.Path → label → ~47K series · validated_by: go_ssa',
-  monthlyCost: 4820,
+  ssaTrace: 'r.URL.Path → label → ~50K modeled series · validated_by: go_ssa',
+  monthlyCost: 325,
   // costMath mirrors the live HeroFinding format produced in _hero-data.tsx
-  // (~M users × $0.006/series/mo); ~47K series ≈ 0.05M "users" in CFO
-  // shorthand, so the math reads 0.8M × $0.006 = $4,820. (The visible "users"
-  // wording is Spec §5.1's CFO credibility hook per Plan 4 Phase 3 Task 6.12.)
-  costMath: '~0.8M users × $0.006/series/mo = $4,820',
-  vendor: 'Datadog',
+  // Formula mirrors the live HeroFinding format produced in _hero-data.tsx.
+  costMath: '50,000 values x $0.0065/series/mo = $325/mo',
+  vendor: 'Prometheus',
 }) satisfies HeroFinding;

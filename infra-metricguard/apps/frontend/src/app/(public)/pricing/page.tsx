@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { PricingCards } from '@/components/pricing/pricing-cards';
 import { FeatureMatrix } from '@/components/pricing/feature-matrix';
 import { FeatureMatrixSticky } from '@/components/pricing/feature-matrix-sticky.client';
@@ -12,6 +13,7 @@ import { RoiCalculator } from '@/components/pricing/roi-calculator.client';
 import { PricingFaq } from '@/components/pricing/pricing-faq.client';
 import { EnterpriseContactCta } from '@/components/pricing/enterprise-contact-cta';
 import { PRICING_FAQ } from '@/app/(public)/pricing/_data/pricing-faq';
+import { IMPACT_EXAMPLE, formatUsd } from '@/lib/impact-methodology';
 
 export const metadata: Metadata = buildMarketingMetadata('pricing');
 
@@ -43,7 +45,11 @@ export default function PricingPage() {
         </p>
         <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
           <span aria-hidden>·</span>
-          One $50 scan can flag a $47,000/month label before it ships.
+          One $50 scan can flag {IMPACT_EXAMPLE.cardinality.toLocaleString()} `{IMPACT_EXAMPLE.label}` values x $
+          {IMPACT_EXAMPLE.unitPriceUsd.toFixed(2)}/series/mo = {formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/mo.
+          <Link href={IMPACT_EXAMPLE.methodologyHref} className="underline-offset-4 hover:underline">
+            Methodology
+          </Link>
         </p>
         {/* Plan 4 Phase 3 C-3: the canonical BillingToggle lives inside
             PricingCards and is wired to its Monthly/Annual state. The prior

@@ -3,6 +3,7 @@ import type { FindingDetail } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
+import { buildImpactFormula } from "@/lib/impact-methodology";
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -96,7 +97,8 @@ export function FindingProvenancePanel({ finding }: { finding: FindingDetail }) 
 }
 
 export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }) {
-  const series = finding.metric_cardinality || 0;
+  const formula = buildImpactFormula(finding);
+  const series = formula.cardinality || finding.metric_cardinality || 0;
   const monthly = finding.estimated_monthly_cost || 0;
   const costPerThousand = series > 0 ? monthly / (series / 1000) : 0;
   return (
@@ -109,11 +111,13 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-3">
         <div>
-          <p className="text-xs text-muted-foreground">Monthly waste</p>
+          <p className="text-xs text-muted-foreground">Estimated monthly impact</p>
           <p className="text-lg font-semibold tabular-nums">${monthly.toLocaleString()}</p>
         </div>
         <div>
-          <p className="text-xs text-muted-foreground">Estimated series</p>
+          <p className="text-xs text-muted-foreground">
+            {formula.isObserved ? "Observed cardinality" : "Modeled cardinality"}
+          </p>
           <p className="text-lg font-semibold tabular-nums">{series.toLocaleString()}</p>
         </div>
         <div>
@@ -121,6 +125,9 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
           <p className="text-lg font-semibold tabular-nums">
             ${costPerThousand.toLocaleString(undefined, { maximumFractionDigits: 2 })}
           </p>
+        </div>
+        <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+          {formula.text}
         </div>
         {(finding.observed_cardinality || finding.observed_provider || finding.observed_window) && (
           <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">

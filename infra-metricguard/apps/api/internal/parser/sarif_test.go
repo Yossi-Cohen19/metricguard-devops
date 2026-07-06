@@ -37,7 +37,16 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	    "engine_confidence": "HIGH",
 	    "economic_impact": {
 	      "estimated_monthly_cost_usd": 123.45,
-	      "estimated_series_increase": 456
+	      "estimated_series_increase": 456,
+	      "assumed_cardinality": 789,
+	      "cardinality_archetype": "url_path",
+	      "assumption_source": "archetype_default",
+	      "cardinality_source": "static",
+	      "platform": "prometheus",
+	      "unit_price_usd": 0.0065,
+	      "pricing_source": "static",
+	      "pricing_model": "per_series",
+	      "risk_description": "Modeled at 789 paths"
 	    },
 	    "classification": "NOISE",
 	    "false_positive_reason": "Go DFA: bounded enum",
@@ -73,6 +82,17 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	}
 	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality != 456 {
 		t.Fatalf("native economic impact mismatch: cost=%v card=%v", f.EstimatedMonthlyCost, f.MetricCardinality)
+	}
+	if f.AssumedCardinality != 789 ||
+		f.ImpactCardinalityArchetype != "url_path" ||
+		f.ImpactAssumptionSource != "archetype_default" ||
+		f.ImpactCardinalitySource != "static" ||
+		f.ImpactPlatform != "prometheus" ||
+		f.ImpactUnitPriceUSD != 0.0065 ||
+		f.ImpactPricingSource != "static" ||
+		f.ImpactPricingModel != "per_series" ||
+		f.ImpactRiskDescription != "Modeled at 789 paths" {
+		t.Fatalf("native impact provenance mismatch: %+v", f)
 	}
 	if f.Confidence != 0.92 || f.EngineConfidence != "HIGH" {
 		t.Fatalf("native confidence fields mismatch: confidence=%v engine_confidence=%q", f.Confidence, f.EngineConfidence)

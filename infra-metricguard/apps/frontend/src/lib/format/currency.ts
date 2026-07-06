@@ -29,7 +29,7 @@ export interface FormatCurrencyOptions {
 /**
  * Canonical currency renderer for the marketing surface.
  *
- *   formatCurrency(47000)                     → "$47,000"
+ *   formatCurrency(5000)                      → "$5,000"
  *   formatCurrency(0.006, { withCents: true }) → "$0.01"
  *   formatCurrency(-1234)                     → "-$1,234"
  */

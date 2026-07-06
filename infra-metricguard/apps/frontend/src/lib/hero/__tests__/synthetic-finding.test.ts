@@ -12,14 +12,12 @@ describe('SYNTHETIC_HERO_FINDING demo fixture', () => {
     expect(SYNTHETIC_HERO_FINDING.file).toContain('pkg/api/handlers.go');
     expect(SYNTHETIC_HERO_FINDING.line).toBe(142);
     expect(SYNTHETIC_HERO_FINDING.language).toBe('go');
-    expect(SYNTHETIC_HERO_FINDING.monthlyCost).toBe(4820);
+    expect(SYNTHETIC_HERO_FINDING.monthlyCost).toBe(325);
     expect(SYNTHETIC_HERO_FINDING.dangerVar).toBeTruthy();
     expect(SYNTHETIC_HERO_FINDING.ssaTrace).toContain('go_ssa');
-    expect(SYNTHETIC_HERO_FINDING.vendor).toBe('Datadog');
-    // 47K cardinality per spec — surfaced via the SSA trace string. Don't
-    // pin the exact phrasing, just that 47K shows up so a future copy
-    // tweak doesn't ripple here.
-    expect(SYNTHETIC_HERO_FINDING.ssaTrace).toMatch(/47[\s,]?[Kk]/);
+    expect(SYNTHETIC_HERO_FINDING.vendor).toBe('Prometheus');
+    expect(SYNTHETIC_HERO_FINDING.costMath).toBe('50,000 values x $0.0065/series/mo = $325/mo');
+    expect(SYNTHETIC_HERO_FINDING.ssaTrace).toMatch(/50[\s,]?[Kk]/);
   });
 
   it('is a deep-frozen object (immutable at runtime)', () => {

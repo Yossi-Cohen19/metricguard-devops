@@ -118,6 +118,15 @@ type nativeEconomic struct {
 	EstimatedMonthlyCost    float64 `json:"estimated_monthly_cost"`
 	MetricCardinality       int     `json:"metric_cardinality"`
 	EstimatedSeriesIncrease int     `json:"estimated_series_increase"`
+	AssumedCardinality      int     `json:"assumed_cardinality"`
+	CardinalityArchetype    string  `json:"cardinality_archetype"`
+	AssumptionSource        string  `json:"assumption_source"`
+	CardinalitySource       string  `json:"cardinality_source"`
+	Platform                string  `json:"platform"`
+	UnitPriceUSD            float64 `json:"unit_price_usd"`
+	PricingSource           string  `json:"pricing_source"`
+	PricingModel            string  `json:"pricing_model"`
+	RiskDescription         string  `json:"risk_description"`
 }
 
 type sarifRun struct {
@@ -245,6 +254,15 @@ type lcflProps struct {
 type economicImpact struct {
 	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
 	MetricCardinality    int     `json:"metric_cardinality"`
+	AssumedCardinality   int     `json:"assumed_cardinality"`
+	CardinalityArchetype string  `json:"cardinality_archetype"`
+	AssumptionSource     string  `json:"assumption_source"`
+	CardinalitySource    string  `json:"cardinality_source"`
+	Platform             string  `json:"platform"`
+	UnitPriceUSD         float64 `json:"unit_price_usd"`
+	PricingSource        string  `json:"pricing_source"`
+	PricingModel         string  `json:"pricing_model"`
+	RiskDescription      string  `json:"risk_description"`
 }
 
 // flexString accepts either a JSON string or an array of strings, joining
@@ -479,9 +497,22 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		if cardinality == 0 {
 			cardinality = f.EconomicImpact.EstimatedSeriesIncrease
 		}
+		assumedCardinality := f.EconomicImpact.AssumedCardinality
+		if assumedCardinality == 0 {
+			assumedCardinality = cardinality
+		}
 		mg.EconomicImpact = &economicImpact{
 			EstimatedMonthlyCost: cost,
 			MetricCardinality:    cardinality,
+			AssumedCardinality:   assumedCardinality,
+			CardinalityArchetype: f.EconomicImpact.CardinalityArchetype,
+			AssumptionSource:     f.EconomicImpact.AssumptionSource,
+			CardinalitySource:    f.EconomicImpact.CardinalitySource,
+			Platform:             f.EconomicImpact.Platform,
+			UnitPriceUSD:         f.EconomicImpact.UnitPriceUSD,
+			PricingSource:        f.EconomicImpact.PricingSource,
+			PricingModel:         f.EconomicImpact.PricingModel,
+			RiskDescription:      f.EconomicImpact.RiskDescription,
 		}
 	}
 	if f.LCFLStatus != "" || f.ObservedCardinality != nil || f.ObservedWindow != "" || f.ObservedProvider != "" {
@@ -676,6 +707,18 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		if mg.EconomicImpact != nil {
 			f.EstimatedMonthlyCost = mg.EconomicImpact.EstimatedMonthlyCost
 			f.MetricCardinality = mg.EconomicImpact.MetricCardinality
+			f.AssumedCardinality = mg.EconomicImpact.AssumedCardinality
+			if f.AssumedCardinality == 0 {
+				f.AssumedCardinality = f.MetricCardinality
+			}
+			f.ImpactCardinalityArchetype = mg.EconomicImpact.CardinalityArchetype
+			f.ImpactAssumptionSource = mg.EconomicImpact.AssumptionSource
+			f.ImpactCardinalitySource = mg.EconomicImpact.CardinalitySource
+			f.ImpactPlatform = mg.EconomicImpact.Platform
+			f.ImpactUnitPriceUSD = mg.EconomicImpact.UnitPriceUSD
+			f.ImpactPricingSource = mg.EconomicImpact.PricingSource
+			f.ImpactPricingModel = mg.EconomicImpact.PricingModel
+			f.ImpactRiskDescription = mg.EconomicImpact.RiskDescription
 		}
 		f.DFATrace = mg.DFATrace
 		if mg.Remediation != nil {
@@ -811,18 +854,27 @@ type findingRow struct {
 	// RemediationSuggestion.report_status. Persisted by a follow-up
 	// migration; the current INSERT below does not yet write the
 	// column.
-	ReportStatus         string
-	RemediationHint      string
-	EstimatedMonthlyCost float64
-	MetricCardinality    int
-	Status               string
-	Fingerprint          string
-	Owner                string
-	SuppressionReason    string
-	LabelName            string
-	MetricName           string
-	ScanTier             string
-	Category             string
+	ReportStatus               string
+	RemediationHint            string
+	EstimatedMonthlyCost       float64
+	MetricCardinality          int
+	AssumedCardinality         int
+	ImpactCardinalityArchetype string
+	ImpactAssumptionSource     string
+	ImpactCardinalitySource    string
+	ImpactPlatform             string
+	ImpactUnitPriceUSD         float64
+	ImpactPricingSource        string
+	ImpactPricingModel         string
+	ImpactRiskDescription      string
+	Status                     string
+	Fingerprint                string
+	Owner                      string
+	SuppressionReason          string
+	LabelName                  string
+	MetricName                 string
+	ScanTier                   string
+	Category                   string
 	// D2.3/D2.4: classification + Sprint-12 structured evidence.
 	Classification   string
 	SSASink          string
@@ -861,6 +913,33 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 	if f.ObservedProvider != "" {
 		observedProvider = f.ObservedProvider
 	}
+	var impactArchetype, impactAssumptionSource, impactCardinalitySource any
+	var impactPlatform, impactPricingSource, impactPricingModel, impactRiskDescription any
+	var impactUnitPrice any
+	if f.ImpactCardinalityArchetype != "" {
+		impactArchetype = f.ImpactCardinalityArchetype
+	}
+	if f.ImpactAssumptionSource != "" {
+		impactAssumptionSource = f.ImpactAssumptionSource
+	}
+	if f.ImpactCardinalitySource != "" {
+		impactCardinalitySource = f.ImpactCardinalitySource
+	}
+	if f.ImpactPlatform != "" {
+		impactPlatform = f.ImpactPlatform
+	}
+	if f.ImpactPricingSource != "" {
+		impactPricingSource = f.ImpactPricingSource
+	}
+	if f.ImpactPricingModel != "" {
+		impactPricingModel = f.ImpactPricingModel
+	}
+	if f.ImpactRiskDescription != "" {
+		impactRiskDescription = f.ImpactRiskDescription
+	}
+	if f.ImpactUnitPriceUSD > 0 {
+		impactUnitPrice = f.ImpactUnitPriceUSD
+	}
 
 	_, err := tx.Exec(ctx, `
 		INSERT INTO findings (
@@ -872,6 +951,9 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			engine_commit,
 			classification, ssa_sink, matched_gate, api_hint, cardinality_class,
 			engine_confidence, why_risky, taint_path, evidence,
+			assumed_cardinality, impact_cardinality_archetype, impact_assumption_source,
+			impact_cardinality_source, impact_platform, impact_unit_price_usd,
+			impact_pricing_source, impact_pricing_model, impact_risk_description,
 			observed_cardinality, observed_window, observed_provider, lcfl_status,
 			fix_effort,
 			created_at
@@ -884,9 +966,12 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$29,
 			$30, $31, $32, $33, $34,
 			$35, $36, $37, $38,
-			$39, $40, $41, $42,
-			$43,
-			$44
+			$39, $40, $41,
+			$42, $43, $44,
+			$45, $46, $47,
+			$48, $49, $50, $51,
+			$52,
+			$53
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -896,6 +981,9 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		f.EngineCommit,
 		f.Classification, f.SSASink, f.MatchedGate, f.APIHint, f.CardinalityClass,
 		f.EngineConfidence, f.WhyRisky, f.TaintPath, f.Evidence,
+		f.AssumedCardinality, impactArchetype, impactAssumptionSource,
+		impactCardinalitySource, impactPlatform, impactUnitPrice,
+		impactPricingSource, impactPricingModel, impactRiskDescription,
 		f.ObservedCardinality, observedWindow, observedProvider, lcflStatus,
 		f.FixEffort,
 		f.CreatedAt,

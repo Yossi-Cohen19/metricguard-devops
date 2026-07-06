@@ -31,6 +31,11 @@ import { BenchmarkChart } from "@/components/docs/benchmark-chart.client";
 import { StickyGroupHeader } from "@/components/docs/sticky-group-header";
 import { ConfigYamlExplainer } from "@/components/docs/config-yaml-explainer";
 import { LayerDiagram } from "@/components/docs/layer-diagram";
+import {
+  IMPACT_ARCHETYPE_DEFAULTS,
+  IMPACT_METHOD_VERIFIED_DATE,
+  IMPACT_PRICING_ESTIMATES,
+} from "@/lib/impact-methodology";
 import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
@@ -40,6 +45,7 @@ const TOC: TocEntry[] = [
   { id: "how-it-works", label: "How it works" },
   { id: "platforms", label: "Supported platforms" },
   { id: "live-api", label: "Live API integration (Enterprise)" },
+  { id: "roi-methodology", label: "ROI methodology" },
   { id: "install", label: "Install & requirements" },
   { id: "cli-reference", label: "CLI reference" },
   { id: "rules", label: "Rules by language" },
@@ -343,6 +349,89 @@ export default function DocsPage() {
               <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">cardinality_source: &quot;live_provider_no_data&quot;</code>{" "}
               in the JSON output. The scan never crashes on a provider error.
             </p>
+          </section>
+
+          <section>
+            <SectionHeading id="roi-methodology" kicker="FinOps" title="ROI methodology">
+              MetricGuard estimates impact as a documented model until live telemetry is connected.
+              Each finding carries its assumed cardinality, archetype, platform, unit price, and pricing model
+              so the dashboard can show the formula instead of an unexplained dollar figure.
+            </SectionHeading>
+
+            <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Archetype defaults</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Mid-market modeling defaults. Enterprise live providers replace these with observed cardinality when available.
+                  </p>
+                </CardHeader>
+                <CardContent>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-muted-foreground">
+                        <tr className="border-b">
+                          <th className="py-2 pr-3 font-medium">Archetype</th>
+                          <th className="py-2 pr-3 font-medium">Default</th>
+                          <th className="py-2 font-medium">Rationale</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {IMPACT_ARCHETYPE_DEFAULTS.map((row) => (
+                          <tr key={row.archetype} className="border-b last:border-0">
+                            <td className="py-2 pr-3 font-medium text-foreground">{row.label}</td>
+                            <td className="py-2 pr-3 font-mono tabular-nums">{row.assumedCardinality.toLocaleString()}</td>
+                            <td className="py-2 text-muted-foreground">{row.rationale}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <div className="space-y-4">
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Formula</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">
+                        cardinality x unit price = estimated monthly impact
+                      </code>
+                    </p>
+                    <p>
+                      Static estimates use the archetype default. When LCFL or a live provider returns observed cardinality,
+                      the finding switches to the observed count and states the provider/window used.
+                    </p>
+                    <p>
+                      These are conservative estimates for triage and budgeting; actual bills depend on retention, queryability,
+                      ingestion policies, contracts, and backend-specific billing models.
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Pricing estimates</CardTitle>
+                    <p className="text-xs text-muted-foreground">
+                      Prices are estimates, verified {IMPACT_METHOD_VERIFIED_DATE}.
+                    </p>
+                  </CardHeader>
+                  <CardContent>
+                    <ul className="space-y-2 text-xs">
+                      {IMPACT_PRICING_ESTIMATES.map((row) => (
+                        <li key={row.platform} className="rounded-md border bg-muted/30 px-3 py-2">
+                          <div className="font-medium text-foreground">{row.label}</div>
+                          <div className="mt-1 text-muted-foreground">{row.price}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              </div>
+            </div>
           </section>
 
           <section>

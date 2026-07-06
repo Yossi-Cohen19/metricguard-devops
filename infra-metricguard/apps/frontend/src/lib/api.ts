@@ -102,6 +102,14 @@ export interface FindingSummary {
   label_name?: string;
   metric_name?: string;
   metric_cardinality?: number;
+  assumed_cardinality?: number;
+  impact_cardinality_archetype?: string;
+  impact_assumption_source?: string;
+  impact_cardinality_source?: string;
+  impact_platform?: string;
+  impact_unit_price_usd?: number;
+  impact_pricing_source?: string;
+  impact_pricing_model?: string;
   category: string;
   created_at: string;
   // R904 enrichment fields
@@ -181,6 +189,15 @@ export interface FindingDetail {
   remediation_hint: string;
   estimated_monthly_cost: number;
   metric_cardinality: number;
+  assumed_cardinality?: number;
+  impact_cardinality_archetype?: string;
+  impact_assumption_source?: string;
+  impact_cardinality_source?: string;
+  impact_platform?: string;
+  impact_unit_price_usd?: number;
+  impact_pricing_source?: string;
+  impact_pricing_model?: string;
+  impact_risk_description?: string;
   status: string;
   jira_issue_key: string;
   fingerprint: string;

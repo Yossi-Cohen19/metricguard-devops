@@ -75,7 +75,7 @@ describe("SourceToSinkPipeline", () => {
       expect(screen.getByTestId(`s2s-gate-${n}`)).toHaveAttribute("data-lit", "true");
     }
     expect(screen.getByTestId("s2s-verdict-level")).toHaveTextContent("TRUE_DANGER");
-    expect(screen.getByTestId("s2s-verdict-level")).toHaveTextContent("$47K");
+    expect(screen.getByTestId("s2s-verdict-level")).toHaveTextContent("$5,000");
     expect(screen.getByTestId("s2s-illustrative")).toHaveTextContent(/illustrative/i);
     // No replay control in poster/reduced-motion mode.
     expect(screen.queryByTestId("s2s-replay")).not.toBeInTheDocument();

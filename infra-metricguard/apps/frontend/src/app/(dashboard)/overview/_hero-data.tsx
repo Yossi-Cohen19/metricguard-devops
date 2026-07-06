@@ -11,6 +11,7 @@ import {
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
+import { buildImpactFormula } from "@/lib/impact-methodology";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -71,6 +72,11 @@ function languageFromRule(ruleId: string): string {
 function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): HeroFinding {
   const dangerVar = f.variable_name ?? f.label_name ?? detail?.label_name ?? detail?.label_or_tag_name ?? "";
   const monthlyCost = Math.round(f.monthly_cost ?? f.estimated_monthly_cost ?? 0);
+  const formula = buildImpactFormula({
+    ...f,
+    ...(detail ?? {}),
+    estimated_monthly_cost: monthlyCost,
+  });
   const line = f.start_line ?? f.line_number ?? detail?.start_line ?? 0;
   const code = f.code_snippet?.trim() || codeFromDetail(detail);
   const metric = f.metric_name ?? detail?.metric_name ?? "metric label";
@@ -89,11 +95,8 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     dangerVar,
     ssaTrace,
     monthlyCost,
-    // Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — visible wording is "users"
-    // (CFO credibility hook from Spec §5.1) while the underlying math still
-    // multiplies series at the $0.006/series/mo Datadog list rate.
-    costMath: `~${(monthlyCost / 0.006 / 1e6).toFixed(1)}M users × $0.006/series/mo = $${monthlyCost.toLocaleString()}`,
-    vendor: "Datadog",
+    costMath: formula.shortText,
+    vendor: formula.vendor,
   };
 }
 
