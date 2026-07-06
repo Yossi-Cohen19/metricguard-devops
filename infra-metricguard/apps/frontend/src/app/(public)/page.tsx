@@ -67,7 +67,7 @@ const STEPS = [
     prompt: null as string | null,
     command: "# Add to CI → block bad merges",
     copyable: false,
-    description: "GitHub Action, GitLab CI, or any pipeline. SARIF output for Code Scanning alerts.",
+    description: "GitHub Action, GitLab CI, or any pipeline. SARIF for Code Scanning; JUnit XML for Jenkins and GitLab CI.",
     outcome: "Hard gate before merge.",
   },
 ];
