@@ -59,6 +59,14 @@ describe('Settings page composition (Spec 2 §8)', () => {
     expect(src).toMatch(/<RoleMatrixAccordion\b/);
   });
 
+  it('mounts the org scale profile section in Settings', () => {
+    expect(src).toMatch(
+      /import\s*\{[^}]*ScaleProfileSection[^}]*\}\s*from\s*['"]@\/components\/dashboard\/scale-profile-section\.client['"]/,
+    );
+    expect(src).toMatch(/id="scale-profile"/);
+    expect(src).toMatch(/<ScaleProfileSection\s+[^>]*isAdmin=\{isAdmin\}/);
+  });
+
   it('does NOT call cookies()/auth() above any Suspense boundary (no PPR downgrade)', () => {
     const suspIdx = src.indexOf('<Suspense');
     if (suspIdx === -1) return;

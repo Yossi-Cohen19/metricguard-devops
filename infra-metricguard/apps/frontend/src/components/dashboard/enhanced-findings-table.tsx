@@ -55,6 +55,7 @@ import {
 import { toast } from "sonner";
 import type { FindingSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
+import { estimateSourceLabel, estimateSourceTone } from "@/lib/impact-methodology";
 import { cn } from "@/lib/utils";
 import { bulkUpdateFindingsAction } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
@@ -146,6 +147,9 @@ function formatSeries(value: number | null | undefined): string | null {
 }
 
 function seriesForFinding(finding: FindingSummary): number | null {
+  if (typeof finding.display_cardinality === "number" && finding.display_cardinality > 0) {
+    return finding.display_cardinality;
+  }
   if (typeof finding.metric_cardinality === "number" && finding.metric_cardinality > 0) {
     return finding.metric_cardinality;
   }
@@ -215,6 +219,20 @@ function lcflToneClass(tone: "neutral" | "success" | "danger" | "warning"): stri
     default:
       return "border-border bg-muted/30 text-muted-foreground";
   }
+}
+
+function EstimateSourceBadge({ finding }: { finding: FindingSummary }) {
+  return (
+    <Badge
+      variant="outline"
+      className={cn(
+        "font-mono text-[10px] uppercase tracking-wider",
+        estimateSourceTone(finding.display_estimate_source),
+      )}
+    >
+      {estimateSourceLabel(finding.display_estimate_source)}
+    </Badge>
+  );
 }
 
 function InlineCopyValue({
@@ -513,6 +531,9 @@ function FindingInspector({
             <p className="mt-2 font-mono text-lg font-semibold tabular-nums text-severity-critical">
               {formatUsd(finding.estimated_monthly_cost)}
             </p>
+            <div className="mt-2">
+              <EstimateSourceBadge finding={finding} />
+            </div>
           </div>
           <div className="border-r border-border p-4">
             <div className="flex items-center gap-1.5 text-muted-foreground">
@@ -560,7 +581,15 @@ function FindingInspector({
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Series</p>
-              <OptionalMetric value={formatSeries(series)} fallback="No live series data" />
+              <OptionalMetric
+                value={formatSeries(series)}
+                fallback="No series data"
+              />
+              {finding.display_cardinality_source && (
+                <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                  {finding.display_cardinality_source}
+                </p>
+              )}
             </div>
             <div className="rounded-lg border border-border/80 bg-background/50 p-3">
               <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Cost/1k</p>
@@ -1046,11 +1075,14 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         </button>
       ),
       cell: (info) => (
-        <span className="font-mono text-sm text-severity-critical font-medium tabular-nums">
-          {/* Audit batch rank=16 — locale-locked en-US formatter avoids SSR
-              vs client-hydration thousands-separator divergence. */}
-          {formatUsd(info.getValue())}
-        </span>
+        <div className="flex flex-col items-start gap-1">
+          <span className="font-mono text-sm text-severity-critical font-medium tabular-nums">
+            {/* Audit batch rank=16 — locale-locked en-US formatter avoids SSR
+                vs client-hydration thousands-separator divergence. */}
+            {formatUsd(info.getValue())}
+          </span>
+          <EstimateSourceBadge finding={info.row.original} />
+        </div>
       ),
     }),
     columnHelper.accessor("confidence", {

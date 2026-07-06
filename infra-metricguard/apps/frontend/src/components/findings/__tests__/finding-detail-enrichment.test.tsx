@@ -90,13 +90,39 @@ describe("finding detail enrichment panels", () => {
           observed_cardinality: 17,
           observed_provider: "datadog",
           observed_window: "7d",
+          display_estimate_source: "observed",
+          display_cardinality: 17,
+          display_cardinality_source: "live telemetry via datadog over 7d",
         })}
       />,
     );
     const panel = screen.getByTestId("finding-economic-breakdown");
     expect(panel).toHaveTextContent("$2,400");
+    expect(panel).toHaveTextContent("Observed");
     expect(panel).toHaveTextContent("Observed cardinality");
     expect(panel).toHaveTextContent("17 distinct user_id values");
     expect(panel).toHaveTextContent("17 via datadog over 7d");
+  });
+
+  it("renders customized estimate badges and disclosure copy", () => {
+    render(
+      <FindingEconomicBreakdown
+        finding={makeFinding({
+          estimated_monthly_cost: 1625,
+          assumed_cardinality: 250000,
+          impact_unit_price_usd: 0.0065,
+          impact_cardinality_archetype: "user_id",
+          display_estimate_source: "customized",
+          display_cardinality: 250000,
+          display_cardinality_source: "registered_users",
+          display_cost_basis: "Derived from the organisation scale profile.",
+        })}
+      />,
+    );
+    const panel = screen.getByTestId("finding-economic-breakdown");
+    expect(panel).toHaveTextContent("Customized");
+    expect(panel).toHaveTextContent("Customized at 250,000 distinct user_id values");
+    expect(panel).toHaveTextContent("Cardinality source:");
+    expect(panel).toHaveTextContent("registered_users");
   });
 });

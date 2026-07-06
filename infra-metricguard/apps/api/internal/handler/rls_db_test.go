@@ -38,6 +38,31 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 	downText := string(down)
 	smokeText := string(smoke)
 	for _, table := range orgTables {
+		if table == "org_settings" {
+			up39, err := os.ReadFile("../../migrations/039_org_settings.sql")
+			if err != nil {
+				t.Fatalf("read 039_org_settings.sql: %v", err)
+			}
+			down39, err := os.ReadFile("../../migrations/down/039_org_settings_down.sql")
+			if err != nil {
+				t.Fatalf("read 039_org_settings_down.sql: %v", err)
+			}
+			up39Text := string(up39)
+			down39Text := string(down39)
+			if !strings.Contains(up39Text, "ALTER TABLE org_settings FORCE ROW LEVEL SECURITY") ||
+				!strings.Contains(up39Text, "CREATE POLICY org_settings_org_isolation ON org_settings") {
+				t.Fatal("039_org_settings.sql must force RLS and create org_settings_org_isolation")
+			}
+			if !strings.Contains(down39Text, "DROP POLICY IF EXISTS org_settings_org_isolation ON org_settings") ||
+				!strings.Contains(down39Text, "ALTER TABLE IF EXISTS org_settings NO FORCE ROW LEVEL SECURITY") ||
+				!strings.Contains(down39Text, "ALTER TABLE IF EXISTS org_settings DISABLE ROW LEVEL SECURITY") {
+				t.Fatal("039_org_settings_down.sql must explicitly roll back org_settings RLS flags")
+			}
+			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(table) + `\b`).MatchString(smokeText) {
+				t.Fatalf("rls_staging_smoke.sh must include %s in TENANT_TABLES", table)
+			}
+			continue
+		}
 		if table == "orgs" {
 			if !strings.Contains(upText, "ALTER TABLE orgs FORCE ROW LEVEL SECURITY") ||
 				!strings.Contains(upText, "CREATE POLICY orgs_self_isolation ON orgs") {

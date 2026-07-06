@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CreditCard, KeyRound, PlugZap, Users } from "lucide-react";
+import { CreditCard, Gauge, KeyRound, PlugZap, Users } from "lucide-react";
 
 const ITEMS = [
   {
@@ -21,6 +21,12 @@ const ITEMS = [
     icon: PlugZap,
   },
   {
+    href: "#scale-profile",
+    label: "Scale profile",
+    helper: "Estimate assumptions",
+    icon: Gauge,
+  },
+  {
     href: "#roles",
     label: "Roles",
     helper: "Admins and permissions",
@@ -32,7 +38,7 @@ export function SettingsSectionNav() {
   return (
     <nav
       aria-label="Settings sections"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5"
     >
       {ITEMS.map((item) => {
         const Icon = item.icon;

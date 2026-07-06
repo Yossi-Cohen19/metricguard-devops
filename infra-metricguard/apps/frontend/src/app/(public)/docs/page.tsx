@@ -406,8 +406,34 @@ export default function DocsPage() {
                       the finding switches to the observed count and states the provider/window used.
                     </p>
                     <p>
+                      Dashboard scale profiles sit between those two states: per-archetype overrides win first, friendly
+                      quantities such as registered users or tenants derive the matching archetypes next, and only then
+                      does the dashboard fall back to the scanner&apos;s embedded default.
+                    </p>
+                    <p>
                       These are conservative estimates for triage and budgeting; actual bills depend on retention, queryability,
                       ingestion policies, contracts, and backend-specific billing models.
+                    </p>
+                  </CardContent>
+                </Card>
+
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Customize to your scale</CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-3 text-sm text-muted-foreground">
+                    <p>
+                      Settings → Scale profile accepts five friendly inputs: registered users, tenants, daily requests,
+                      fleet size, and distinct routes. These drive the common user_id, email, session_id, tenant_id,
+                      request-id, hostname, and url_path archetype groups.
+                    </p>
+                    <p>
+                      Advanced per-archetype overrides cover every archetype in the table, including dynamic_template
+                      and unknown_dynamic. A direct archetype override beats a friendly-input derivation.
+                    </p>
+                    <p>
+                      Every dashboard finding is labeled as Default estimate, Customized, or Observed. Observed live
+                      telemetry always wins over both profile values and defaults.
                     </p>
                   </CardContent>
                 </Card>

@@ -154,13 +154,21 @@ describe('<EnhancedFindingsTable /> inspector polish', () => {
           owner: '',
           metric_cardinality: undefined,
           observed_cardinality: undefined,
+          display_estimate_source: 'default',
+          display_cardinality: 100_000,
+          display_cardinality_source: 'user_id archetype default',
         }]}
         licenseKey="mg_test_key"
       />,
     );
 
     expect(screen.getByText('Not assigned')).toHaveClass('text-muted-foreground');
-    expect(screen.getByText('No live series data')).toHaveClass('text-muted-foreground');
-    expect(screen.getByText('Requires series data')).toHaveClass('text-muted-foreground');
+    // Lane 37 supersedes the old "No live series data" placeholder: the
+    // inspector receives the display-time resolved estimate even without live
+    // LCFL telemetry or raw scanner cardinality.
+    expect(screen.getAllByText('Default estimate').length).toBeGreaterThan(0);
+    expect(screen.getByText('100,000')).toBeInTheDocument();
+    expect(screen.getByText('user_id archetype default')).toHaveClass('text-muted-foreground');
+    expect(screen.getByText('$42')).toBeInTheDocument();
   });
 });
