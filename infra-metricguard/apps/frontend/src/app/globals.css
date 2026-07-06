@@ -629,21 +629,17 @@
 .severity-density-4 { background-color: hsl(var(--mg-severity-density-4)); }
 .severity-density-5 { background-color: hsl(var(--mg-severity-density-5)); }
 
-/* Plan 4 Phase 2 Task 6.7 (GAP 7) — multi-layer neon-red text-shadow glow
-   for the /overview hero "danger-dollar" amount. Consumed by
+/* Lane 44 — restrained populated-overview impact shadow for the /overview
+   hero amount. Consumed by
    <HeroDollarGlow /> in src/components/hero/hero-dollar-glow.client.tsx;
-   paired with a GSAP sine-pulse drop-shadow on the wrapper span (the GSAP
-   animation respects prefers-reduced-motion at the component level). The
-   text-shadow itself is static and a11y-safe. Hard-coded rgba(239,68,68)
-   (Tailwind red-500) — NOT --mg-danger-glow, which is rationed elsewhere. */
+   paired with a very soft GSAP drop-shadow on the wrapper span. Hard-coded
+   rgba(239,68,68) (Tailwind red-500) — NOT --mg-danger-glow, which is rationed
+   elsewhere. */
 @layer utilities {
   .mg-dollar-glow {
-    /* 2026-06-09 — toned down from a hot neon-red alarm (20/40px @ 0.8/0.5)
-       to a gentler ember (10/22px @ 0.45/0.22). Still reads as cinematic
-       danger but stops competing with the rest of the dashboard chrome. */
     text-shadow:
-      0 0 10px rgba(239, 68, 68, 0.45),
-      0 0 22px rgba(239, 68, 68, 0.22);
+      0 0 6px rgba(239, 68, 68, 0.22),
+      0 0 14px rgba(239, 68, 68, 0.12);
   }
 }
 

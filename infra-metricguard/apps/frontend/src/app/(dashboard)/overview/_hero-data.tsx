@@ -11,7 +11,7 @@ import {
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
-import { buildImpactFormula } from "@/lib/impact-methodology";
+import { buildImpactFormula, estimateSourceLabel } from "@/lib/impact-methodology";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -77,6 +77,7 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     ...(detail ?? {}),
     estimated_monthly_cost: monthlyCost,
   });
+  const estimateSource = f.display_estimate_source ?? detail?.display_estimate_source;
   const line = f.start_line ?? f.line_number ?? detail?.start_line ?? 0;
   const code = f.code_snippet?.trim() || codeFromDetail(detail);
   const metric = f.metric_name ?? detail?.metric_name ?? "metric label";
@@ -97,6 +98,10 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     monthlyCost,
     costMath: formula.shortText,
     vendor: formula.vendor,
+    estimateSource,
+    estimateSourceLabel:
+      f.display_source_label ?? detail?.display_source_label ?? estimateSourceLabel(estimateSource),
+    costBasis: f.display_cost_basis ?? detail?.display_cost_basis,
   };
 }
 
@@ -185,7 +190,7 @@ export async function HeroData({ now }: HeroDataProps = {}) {
         {top10.map((f) => (
           <Hero
             key={f.id}
-	            variant="happy"
+            variant="happy"
             finding={f}
             rankedFindings={top10}
             totalFindings={findings.length}

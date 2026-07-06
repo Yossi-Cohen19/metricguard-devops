@@ -26,11 +26,11 @@ function CleanMetric({
 }) {
   return (
     <div className="rounded-lg border border-white/10 bg-white/[0.035] px-3 py-2">
-      <p className="font-mono text-[10px] uppercase tracking-widest text-neutral-500">
+      <p className="font-mono text-[10px] uppercase tracking-widest text-neutral-400">
         {label}
       </p>
       <p className={`mt-1 text-lg font-semibold tabular-nums ${tone}`}>{value}</p>
-      <p className="mt-0.5 text-xs text-neutral-500">{helper}</p>
+      <p className="mt-0.5 text-xs text-neutral-400">{helper}</p>
     </div>
   );
 }

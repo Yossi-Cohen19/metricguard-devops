@@ -1,8 +1,9 @@
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, Code2, ExternalLink, ListChecks, Radar } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Code2, ExternalLink, ListChecks, Radar } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { FindingTraceFlow, type FindingTraceStage } from "@/components/findings/finding-trace-flow";
+import { estimateSourceLabel, type EstimateSource } from "@/lib/impact-methodology";
 import { HeroEmptyNoScans } from "./hero-empty-no-scans";
 import { HeroAllClean } from "./hero-all-clean";
 import { HeroCodePanel } from "./hero-code-panel.client";
@@ -21,14 +22,17 @@ export interface HeroFinding {
   monthlyCost: number;
   costMath: string;
   vendor: string;
+  estimateSource?: EstimateSource;
+  estimateSourceLabel?: string;
+  costBasis?: string;
 }
 
 export type HeroProps =
   | {
-	      variant: "happy";
-		      finding: HeroFinding;
-		      rankedFindings?: HeroFinding[];
-		      totalFindings: number;
+      variant: "happy";
+      finding: HeroFinding;
+      rankedFindings?: HeroFinding[];
+      totalFindings: number;
       /**
        * Plan 4 Phase 3 Inc 13 Task 13.1 — when true, overlay a "DEMO DATA"
        * ribbon on the happy-variant X-Ray. Used by `_hero-data.tsx` when
@@ -47,7 +51,7 @@ export type HeroProps =
       totalScans?: number;
       resolvedFindings?: number;
       policyPassRate?: number;
-	    };
+    };
 
 function formatHeroUsd(amount: number): string {
   return `$${Math.round(amount).toLocaleString("en-US")}`;
@@ -61,6 +65,16 @@ function rankedHeroFindings(findings: HeroFinding[], activeId: string): HeroFind
     if (b.id === activeId) return 1;
     return a.file.localeCompare(b.file);
   });
+}
+
+function estimateSourceBadgeClass(source?: EstimateSource): string {
+  if (source === "observed") {
+    return "border-emerald-400/30 bg-emerald-400/10 text-emerald-200";
+  }
+  if (source === "customized") {
+    return "border-primary/30 bg-primary/10 text-primary";
+  }
+  return "border-white/10 bg-white/[0.045] text-neutral-400";
 }
 
 function heroTraceStages(finding: HeroFinding): FindingTraceStage[] {
@@ -109,20 +123,26 @@ export function Hero(props: HeroProps) {
   const ranked = rankedHeroFindings(props.rankedFindings ?? [finding], finding.id);
   const activeRank = Math.max(0, ranked.findIndex((candidate) => candidate.id === finding.id));
   const showRankedRail = ranked.length > 1;
+  const sourceLabel = finding.estimateSourceLabel ?? estimateSourceLabel(finding.estimateSource);
+  const sourceBadgeClass = estimateSourceBadgeClass(finding.estimateSource);
   return (
     <article
       data-hero-variant="happy"
       data-hero-count={showRankedRail ? "multiple" : "single"}
       data-testid="hero-region"
-      className="relative w-full overflow-hidden rounded-xl border border-border bg-card shadow-[0_24px_80px_rgba(15,23,42,0.20)]"
+      className="relative isolate w-full overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 p-5 shadow-2xl shadow-slate-950/30 md:p-6"
     >
       <div
         aria-hidden="true"
-        className="absolute inset-0 bg-[linear-gradient(90deg,hsl(var(--border)/0.32)_1px,transparent_1px),linear-gradient(0deg,hsl(var(--border)/0.22)_1px,transparent_1px)] bg-[size:44px_44px] opacity-35"
+        className="absolute inset-0 -z-10 bg-[linear-gradient(135deg,rgba(6,78,59,0.18),rgba(15,23,42,0.82)_42%,rgba(17,24,39,0.96))]"
       />
       <div
         aria-hidden="true"
-        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent"
+        className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,rgba(148,163,184,0.08)_1px,transparent_1px),linear-gradient(0deg,rgba(148,163,184,0.06)_1px,transparent_1px)] bg-[size:44px_44px] opacity-60"
+      />
+      <div
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-emerald-300/50 to-transparent"
       />
       {/* Plan 4 Phase 3 Inc 13 Task 13.1 — DEMO DATA ribbon, top-right.
           Renders only when the happy variant is showing the synthetic
@@ -140,15 +160,24 @@ export function Hero(props: HeroProps) {
       )}
       <div
         data-hero-grid
-        className="relative grid grid-cols-1 items-start gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(300px,0.52fr)]"
+        className="relative grid grid-cols-1 items-stretch gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(320px,0.56fr)]"
       >
         <section
           aria-label="Finding spotlight"
-          className="min-w-0 self-start rounded-lg border border-border/80 bg-background/70 p-4 shadow-[inset_0_1px_0_hsl(var(--border)/0.7)]"
+          className="flex min-w-0 flex-col self-stretch rounded-xl border border-white/10 bg-black/25 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
-          <div className="flex flex-wrap items-center gap-2 text-xs font-mono">
-            <span aria-hidden="true" className="h-2 w-2 rounded-full bg-severity-critical shadow-[0_0_18px_hsl(var(--severity-critical)/0.7)]" />
-            <span className="min-w-0 max-w-full truncate text-foreground">{location}</span>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-emerald-200">
+              <Radar aria-hidden="true" className="h-3.5 w-3.5" />
+              Finding x-ray
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-400">
+              {activeRank + 1}/{ranked.length}
+            </span>
+          </div>
+          <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-neutral-950/70 px-3 py-2 text-xs font-mono">
+            <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-severity-critical" />
+            <span className="min-w-0 max-w-full truncate text-neutral-200">{location}</span>
             <Badge variant="outline" className="border-primary/30 bg-primary/10 text-[10px] text-primary">{finding.language}</Badge>
             <Badge variant="outline" className="border-severity-medium/30 bg-severity-medium/10 text-[10px] text-severity-medium">{finding.ruleId}</Badge>
           </div>
@@ -157,7 +186,7 @@ export function Hero(props: HeroProps) {
               data-testid="hero-code-frame"
               tabIndex={0}
               aria-label="Hero finding code snippet"
-              className="relative mt-3 max-h-56 overflow-auto rounded-lg border border-border bg-neutral-950 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="relative mt-3 max-h-56 overflow-auto rounded-lg border border-white/10 bg-neutral-950 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
             >
               <HeroCodePanel
                 code={finding.code}
@@ -169,9 +198,9 @@ export function Hero(props: HeroProps) {
             <div
               tabIndex={0}
               aria-label="Hero finding code snippet unavailable"
-              className="relative mt-3 overflow-hidden rounded-lg border border-severity-medium/25 bg-muted/30 p-4 shadow-[inset_0_1px_0_hsl(var(--border)/0.6)] focus:outline-none focus-visible:ring-2 focus-visible:ring-severity-medium/70"
+              className="relative mt-3 overflow-hidden rounded-lg border border-white/10 bg-neutral-950/70 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] focus:outline-none focus-visible:ring-2 focus-visible:ring-severity-medium/70"
             >
-              <div className="absolute inset-x-0 top-0 h-1 bg-gradient-to-r from-severity-critical via-severity-medium to-severity-resolved" aria-hidden="true" />
+              <div className="absolute inset-x-0 top-0 h-px bg-gradient-to-r from-severity-critical/50 via-severity-medium/40 to-emerald-300/40" aria-hidden="true" />
               <div className="flex flex-col justify-between gap-5">
                 <div className="space-y-3">
                   <div className="inline-flex items-center gap-2 rounded-full border border-severity-medium/25 bg-severity-medium/10 px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-severity-medium">
@@ -183,15 +212,15 @@ export function Hero(props: HeroProps) {
                   </p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <div className="rounded-md border border-neutral-800 bg-neutral-900/80 p-3">
+                  <div className="rounded-md border border-white/10 bg-black/25 p-3">
                     <p className="text-[10px] uppercase tracking-wider text-neutral-500">Rule</p>
                     <p className="mt-1 truncate font-mono text-xs text-neutral-100">{finding.ruleId}</p>
                   </div>
-                  <div className="rounded-md border border-neutral-800 bg-neutral-900/80 p-3">
+                  <div className="rounded-md border border-white/10 bg-black/25 p-3">
                     <p className="text-[10px] uppercase tracking-wider text-neutral-500">Signal</p>
                     <p className="mt-1 truncate font-mono text-xs text-amber-100">{finding.dangerVar || "unbounded label"}</p>
                   </div>
-                  <div className="rounded-md border border-neutral-800 bg-neutral-900/80 p-3">
+                  <div className="rounded-md border border-white/10 bg-black/25 p-3">
                     <p className="text-[10px] uppercase tracking-wider text-neutral-500">Impact</p>
                     <p className="mt-1 font-mono text-xs text-red-100">${finding.monthlyCost.toLocaleString()}/mo</p>
                   </div>
@@ -203,47 +232,66 @@ export function Hero(props: HeroProps) {
             stages={heroTraceStages(finding)}
             density="compact"
             testId="hero-trace-flow"
-            className="mt-3"
+            className="mt-4 bg-neutral-950/35"
           />
+          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-full border border-white/10 bg-black/20 px-3 py-2">
+            <span className="inline-flex items-center gap-2 text-xs text-neutral-300">
+              <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-300" />
+              Source-to-sink proof attached
+            </span>
+            <span className="font-mono text-[10px] uppercase tracking-widest text-emerald-300">
+              Evidence ready
+            </span>
+          </div>
         </section>
 
-        <aside aria-label="Finding impact" className="flex self-start flex-col items-start gap-4 rounded-lg border border-border/80 bg-background/80 p-4 text-left shadow-[inset_0_1px_0_hsl(var(--border)/0.7)]">
-          <span className="inline-flex items-center gap-2 text-[10px] uppercase tracking-wider text-muted-foreground">
-            <Radar aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />
-            Projected Monthly Impact
-          </span>
+        <aside aria-label="Finding impact" className="flex self-stretch flex-col items-start gap-4 rounded-xl border border-white/10 bg-neutral-950/55 p-4 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+          <div className="flex w-full flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-mono text-[10px] uppercase tracking-widest text-neutral-400">
+              <Radar aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />
+              Projected Monthly Impact
+            </span>
+            <span className={`rounded-full border px-2.5 py-1 font-mono text-[10px] uppercase tracking-widest ${sourceBadgeClass}`}>
+              {sourceLabel}
+            </span>
+          </div>
           <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
             <HeroDollarGlow amount={finding.monthlyCost} />
           </p>
-          <p className="text-sm text-muted-foreground">If shipped to production on the {finding.vendor} tier.</p>
+          <p className="text-sm leading-6 text-neutral-400">If shipped to production on the {finding.vendor} tier.</p>
           {finding.monthlyCost > 0 && (
-            <p
-              data-testid="hero-cost-math"
-              className="font-mono text-sm text-muted-foreground"
-            >
-              {finding.costMath}
-            </p>
+            <div className="w-full rounded-lg border border-white/10 bg-black/20 p-3">
+              <p
+                data-testid="hero-cost-math"
+                className="font-mono text-sm leading-6 text-neutral-400"
+              >
+                {finding.costMath}
+              </p>
+              {finding.costBasis && (
+                <p className="mt-1 text-xs text-neutral-500">{finding.costBasis}</p>
+              )}
+            </div>
           )}
-          <div className="grid w-full gap-2 rounded-lg border border-border bg-muted/25 p-3 text-xs">
+          <div className="grid w-full gap-2 rounded-lg border border-white/10 bg-black/20 p-3 text-xs">
             <div className="flex items-center justify-between gap-3">
-              <span className="inline-flex items-center gap-1.5 text-muted-foreground"><AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />Exposure</span>
+              <span className="inline-flex items-center gap-1.5 text-neutral-400"><AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 text-severity-critical" />Exposure</span>
               <span className="min-w-0 truncate font-mono text-severity-critical">{finding.dangerVar || "unbounded value"}</span>
             </div>
             <div className="flex items-center justify-between gap-3">
-              <span className="text-muted-foreground">Location</span>
-              <span className="min-w-0 truncate font-mono text-foreground">
+              <span className="text-neutral-400">Location</span>
+              <span className="min-w-0 truncate font-mono text-neutral-200">
                 {finding.line > 0 ? `line ${finding.line}` : finding.file}
               </span>
             </div>
           </div>
           {showRankedRail && (
-            <div data-testid="hero-ranked-findings" className="w-full rounded-lg border border-border bg-card/70 p-3">
+            <div data-testid="hero-ranked-findings" className="w-full rounded-lg border border-white/10 bg-black/20 p-3">
               <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-neutral-200">
                   <ListChecks aria-hidden="true" className="h-3.5 w-3.5 text-primary" />
                   Ranked findings
                 </span>
-                <span className="font-mono text-[10px] text-muted-foreground">
+                <span className="font-mono text-[10px] text-neutral-400">
                   {activeRank + 1}/{ranked.length}
                 </span>
               </div>
@@ -256,13 +304,13 @@ export function Hero(props: HeroProps) {
                         href={`/findings/${candidate.id}`}
                         className={`grid grid-cols-[1.25rem_minmax(0,1fr)_auto] items-center gap-2 rounded-md border px-2 py-1.5 text-xs transition-colors ${
                           active
-                            ? "border-primary/30 bg-primary/10 text-foreground"
-                            : "border-transparent text-muted-foreground hover:border-border hover:bg-muted/40"
+                            ? "border-primary/30 bg-primary/10 text-neutral-100"
+                            : "border-transparent text-neutral-400 hover:border-white/10 hover:bg-white/[0.04] hover:text-neutral-200"
                         }`}
                       >
-                        <span className="font-mono text-[10px] text-muted-foreground">{index + 1}</span>
+                        <span className="font-mono text-[10px] text-neutral-400">{index + 1}</span>
                         <span className="min-w-0 truncate font-mono">{candidate.ruleId}</span>
-                        <span className={active ? "font-mono text-severity-critical" : "font-mono"}>
+                        <span className={active ? "font-mono text-severity-critical" : "font-mono text-neutral-400"}>
                           {formatHeroUsd(candidate.monthlyCost)}
                         </span>
                       </Link>
@@ -289,7 +337,7 @@ export function Hero(props: HeroProps) {
           {totalFindings > 1 && (
             <Link
               href="/findings"
-              className="mt-2 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+              className="mt-2 inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
             >
               see all {totalFindings} <ExternalLink className="h-3 w-3" />
             </Link>
