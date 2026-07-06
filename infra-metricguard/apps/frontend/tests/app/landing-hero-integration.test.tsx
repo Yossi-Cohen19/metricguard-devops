@@ -41,7 +41,7 @@ describe('LandingPage hero integration', () => {
     render(<LandingPage />);
     const normalized = (document.body.textContent ?? '').replace(/\s+/g, ' ');
     expect(normalized).toContain(
-      'MetricGuard traces unbounded metric labels from source to sink across 22 languages and 40+ observability platforms. Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. 5 Layers static analysis and impact gate. No LLMs in the analysis path. No source code leaves your environment.',
+      'MetricGuard traces unbounded metric labels from source to sink across 22 languages and 40+ observability platforms. Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. Deterministic 5 Layers static analysis and impact gate. No LLMs in the analysis path. No source code leaves your environment.',
     );
 
     const strong = Array.from(document.querySelectorAll('strong')).find(
