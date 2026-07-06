@@ -1042,9 +1042,43 @@ echo "}" >> "\$SHAS_FILE"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
+# ── Enterprise license activation (Round1001+: parallel real-key test) ──
+# Yossi 2026-07-06: shards activate with the REAL smoke Enterprise key so a
+# full round exercises one key across all shards in parallel. The key is
+# fetched from Secrets Manager on-instance (role: SecretsManagerReadWrite),
+# piped to `metricguard activate` via stdin (never argv, never echoed —
+# set +x guard). On ANY failure the shard falls back to MG_FORCE_ENTERPRISE=1
+# so the round still produces scan data; the outcome is recorded per shard
+# in mg_activation_status.json (synced to S3 for the round scorecard).
+set +x
+ACT_STATUS=secret_fetch_failed
+aws secretsmanager get-secret-value --region ${REGION} \
+  --secret-id metricguard/prelaunch-smoke-prod \
+  --query SecretString --output text 2>/dev/null \
+  | python3 -c 'import sys,json;print(json.load(sys.stdin).get("enterprise_license_key",""))' \
+  > /home/ec2-user/.mg_ent_key 2>/dev/null || true
+chown ec2-user:ec2-user /home/ec2-user/.mg_ent_key 2>/dev/null || true
+chmod 600 /home/ec2-user/.mg_ent_key 2>/dev/null || true
+if [ -s /home/ec2-user/.mg_ent_key ]; then
+  if su - ec2-user -c 'cd /opt/MetricGuard && source .venv/bin/activate && metricguard activate < ~/.mg_ent_key' > /tmp/mg_activate.log 2>&1; then
+    ACT_STATUS=activated
+  else
+    ACT_STATUS=activate_failed
+  fi
+fi
+rm -f /home/ec2-user/.mg_ent_key
+MG_LIC_ENV="MG_FORCE_ENTERPRISE=1"
+if [ "\$ACT_STATUS" = "activated" ]; then MG_LIC_ENV=""; fi
+printf '{"shard":"S${SHARD}","round":"${ROUND}","activation_status":"%s","licensed_run":%s}\n' \
+  "\$ACT_STATUS" "\$([ "\$ACT_STATUS" = "activated" ] && echo true || echo false)" \
+  > /tmp/mg_activation_status.json
+echo "=== Enterprise activation: \$ACT_STATUS (fallback env: '\$MG_LIC_ENV') ==="
+tail -3 /tmp/mg_activate.log 2>/dev/null | grep -vi 'key' || true
+set -x
+
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}MG_FORCE_ENTERPRISE=1 MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
@@ -1077,6 +1111,9 @@ fi
 aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
 if [ -f /tmp/repo_shas.json ]; then
   aws s3 cp /tmp/repo_shas.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/repo_shas.json --region ${REGION}
+fi
+if [ -f /tmp/mg_activation_status.json ]; then
+  aws s3 cp /tmp/mg_activation_status.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/mg_activation_status.json --region ${REGION}
 fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
