@@ -16,7 +16,7 @@ export default async function TestHeroPage({
   if (variant === "loading") return <HeroSkeleton />;
   if (variant === "no-scans") return <Hero variant="no-scans" />;
   if (variant === "all-clean")
-    return <Hero variant="all-clean" savedThisQuarter={12_340} lastScanRelative="2h ago" />;
+    return <Hero variant="all-clean" lastScanRelative="2h ago" />;
   const rankedFindings = scenario === "multi"
     ? [
         { ...HERO_FIXTURE, id: "f_fixture_1", monthlyCost: 5_000, costMath: "100,000 values x $0.05/series/mo = $5,000/mo", vendor: "Datadog", ruleId: "MG-GO-SSA-004" },

@@ -148,8 +148,8 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     if (!licenseKey) return <Hero variant="no-scans" />;
 
     // Plan 4 Phase 3 Inc 6 Task 6.2 (GAP 11) + Task 6.4 (GAP 15) — fetch in
-    // parallel so the no-scans + all-clean branches both have real
-    // resolved_savings + last-scan timestamps to render.
+    // parallel so the no-scans + all-clean branches both have real scan
+    // status + last-scan timestamps to render.
     const [findingsRaw, overview, timeline] = await Promise.all([
       fetchFindingsList(licenseKey, { status: "open", sort: "cost", limit: 10 }) as Promise<HeroSourceFinding[]>,
       fetchOverview(licenseKey),
@@ -172,10 +172,8 @@ export async function HeroData({ now }: HeroDataProps = {}) {
       return (
         <Hero
           variant="all-clean"
-          savedThisQuarter={overview?.resolved_savings ?? 0}
           lastScanRelative={latestScanRelative(timeline, now ?? new Date())}
           totalScans={overview?.total_scans ?? 0}
-          resolvedFindings={overview?.resolved_findings_count ?? 0}
           policyPassRate={overview?.policy_pass_rate ?? 1}
         />
       );

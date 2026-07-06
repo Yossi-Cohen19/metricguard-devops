@@ -10,7 +10,7 @@ import { HeroAllClean } from '@/components/hero/hero-all-clean';
 describe('<HeroAllClean /> mobile-compressed min-height (Task 6.5)', () => {
   it('outer article exposes both min-h-[240px] (mobile) and sm:min-h-[400px] (desktop)', () => {
     const { container } = render(
-      <HeroAllClean savedThisQuarter={12400} lastScanRelative="2h ago" />,
+      <HeroAllClean lastScanRelative="2h ago" />,
     );
     const article = container.querySelector('[data-hero-variant="all-clean"]');
     expect(article).not.toBeNull();

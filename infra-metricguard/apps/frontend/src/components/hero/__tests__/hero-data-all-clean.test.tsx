@@ -73,7 +73,10 @@ describe('<HeroData /> empty-findings branch', () => {
     const ui = await HeroData({ now: new Date('2026-06-03T12:00:00Z') });
     render(ui as React.ReactElement);
     expect(screen.getByText(/No active cardinality debt/i)).toBeInTheDocument();
-    expect(screen.getByText(/\$8,400/)).toBeInTheDocument();
+    // Lane 44 addendum, Yossi ruling 2026-07-06: HeroData must not pipe
+    // resolved_savings into an all-clean achieved-savings tile.
+    expect(screen.queryByText(/\$8,400/)).toBeNull();
+    expect(screen.queryByText(/saved quarter/i)).toBeNull();
     expect(screen.getByText(/Last scan:\s*2h ago/i)).toBeInTheDocument();
     expect(screen.getByTestId('hero-clean-telemetry-scene')).toBeInTheDocument();
     expect(screen.queryByTestId('hero-demo-data-ribbon')).toBeNull();

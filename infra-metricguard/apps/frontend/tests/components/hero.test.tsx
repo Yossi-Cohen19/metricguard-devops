@@ -53,11 +53,15 @@ describe("Hero", () => {
     expect(screen.getByText("metricguard scan .")).toBeInTheDocument();
   });
 
-  it("renders the all-clean celebratory state with savings (Spec §5.6)", () => {
-    render(<Hero variant="all-clean" savedThisQuarter={12_340} lastScanRelative="2h ago" />);
+  it("renders the all-clean state without achieved-savings claims (Spec §5.6)", () => {
+    render(<Hero variant="all-clean" lastScanRelative="2h ago" />);
     expect(screen.getByText(/no active cardinality debt/i)).toBeInTheDocument();
-    expect(screen.getByText(/saved quarter/i)).toBeInTheDocument();
-    expect(screen.getByText(/\$12,340/i)).toBeInTheDocument();
+    // Lane 44 addendum, Yossi ruling 2026-07-06: remove the all-clean
+    // "Saved quarter" achieved-savings claim family.
+    expect(screen.queryByText(/saved quarter/i)).toBeNull();
+    expect(screen.queryByText(/\$12,340/i)).toBeNull();
+    expect(screen.getByText(/active waste/i)).toBeInTheDocument();
+    expect(screen.getByText(/\$0/i)).toBeInTheDocument();
   });
 
   it("applies the mobile single-column layout class (Spec §5.6)", () => {

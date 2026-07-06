@@ -150,16 +150,12 @@ function CleanTelemetryScene({
 }
 
 export function HeroAllClean({
-  savedThisQuarter,
   lastScanRelative,
   totalScans = 0,
-  resolvedFindings = 0,
   policyPassRate = 1,
 }: {
-  savedThisQuarter: number;
   lastScanRelative: string;
   totalScans?: number;
-  resolvedFindings?: number;
   policyPassRate?: number;
 }) {
   const normalizedPassRate = Number.isFinite(policyPassRate) ? policyPassRate : 1;
@@ -189,17 +185,11 @@ export function HeroAllClean({
           </p>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           <CleanMetric
             label="Active waste"
             value="$0"
             helper="0 open findings"
-            tone="text-emerald-300"
-          />
-          <CleanMetric
-            label="Saved quarter"
-            value={`$${savedThisQuarter.toLocaleString()}`}
-            helper={`${resolvedFindings.toLocaleString()} resolved`}
             tone="text-emerald-300"
           />
           <CleanMetric

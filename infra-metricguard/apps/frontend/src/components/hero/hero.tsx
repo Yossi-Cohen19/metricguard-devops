@@ -46,10 +46,8 @@ export type HeroProps =
   | { variant: "no-scans" }
   | {
       variant: "all-clean";
-      savedThisQuarter: number;
       lastScanRelative: string;
       totalScans?: number;
-      resolvedFindings?: number;
       policyPassRate?: number;
     };
 
@@ -108,10 +106,8 @@ export function Hero(props: HeroProps) {
   if (props.variant === "all-clean")
     return (
       <HeroAllClean
-        savedThisQuarter={props.savedThisQuarter}
         lastScanRelative={props.lastScanRelative}
         totalScans={props.totalScans}
-        resolvedFindings={props.resolvedFindings}
         policyPassRate={props.policyPassRate}
       />
     );
