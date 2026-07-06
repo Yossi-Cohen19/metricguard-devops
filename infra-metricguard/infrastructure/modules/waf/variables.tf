@@ -37,7 +37,7 @@ variable "enable_logging" {
 }
 
 variable "allow_prelaunch_waf_exceptions" {
-  description = "When true, scope AWS CRS away from (1) authenticated prelaunch API routes that legitimately store loopback telemetry endpoints or accept larger scanner reports, and (2) GET requests whose entire query string is an inert-charset Clerk __clerk_handshake redirect (the handshake JWT exceeds CRS's 2 KiB query-string cap). Other WAF rule groups still evaluate the request."
+  description = "When true, scope AWS CRS away from (1) authenticated prelaunch API routes that legitimately store loopback telemetry endpoints or accept larger scanner reports, and (2) GET requests whose entire query string is an inert-charset Clerk __clerk_handshake redirect (the handshake JWT exceeds CRS's 2 KiB query-string cap). Also scopes AWS SQLi away from POST /api/v1/sarif/upload only; rate-limit, query-size-guard, KnownBadInputs, and IP reputation still evaluate that request and every other path keeps SQLi."
   type        = bool
   default     = false
 }

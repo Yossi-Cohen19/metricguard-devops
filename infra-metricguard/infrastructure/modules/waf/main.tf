@@ -210,7 +210,9 @@ resource "aws_wafv2_web_acl" "this" {
                   # the scanner to use later in the customer's execution
                   # environment. Uploads are still app-authenticated,
                   # size-limited, and parsed by the Go API; rate limiting,
-                  # KnownBadInputs, IP reputation, and SQLi rules remain active.
+                  # KnownBadInputs, and IP reputation remain active. The SARIF
+                  # upload path has a separate SQLi scope-down below because
+                  # SQL-looking scanned snippets are expected report data.
                 }
               }
             }
@@ -304,6 +306,56 @@ resource "aws_wafv2_web_acl" "this" {
       managed_rule_group_statement {
         vendor_name = "AWS"
         name        = "AWSManagedRulesSQLiRuleSet"
+
+        dynamic "scope_down_statement" {
+          for_each = var.allow_prelaunch_waf_exceptions ? [1] : []
+
+          content {
+            not_statement {
+              statement {
+                and_statement {
+                  statement {
+                    byte_match_statement {
+                      field_to_match {
+                        method {}
+                      }
+                      positional_constraint = "EXACTLY"
+                      search_string         = "POST"
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
+                  }
+
+                  statement {
+                    byte_match_statement {
+                      field_to_match {
+                        uri_path {}
+                      }
+                      positional_constraint = "EXACTLY"
+                      search_string         = "/api/v1/sarif/upload"
+                      text_transformation {
+                        priority = 0
+                        type     = "NONE"
+                      }
+                    }
+                  }
+
+                  # Yossi-approved SARIF upload SQLi scope-down (2026-07-07):
+                  # this route is license-authenticated, body-size capped, and
+                  # parsed as SARIF JSON before persistence through pgx
+                  # parameter placeholders in apps/api/internal/handler/sarif.go
+                  # and parser/sarif.go. SQL-looking code snippets in real
+                  # scanner reports are data, not executable SQL. Rate limiting,
+                  # query-size-guard, KnownBadInputs, and IP reputation remain
+                  # active on this path; the pre-existing CRS upload scope-down
+                  # is unchanged, and all other paths keep SQLi.
+                }
+              }
+            }
+          }
+        }
       }
     }
 
