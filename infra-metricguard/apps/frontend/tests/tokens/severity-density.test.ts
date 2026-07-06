@@ -1,9 +1,8 @@
 // Plan 4 Phase 2 Task 5.9 — GAP 7 closure.
 // Verifies the severity-density-1..5 design tokens (defined in globals.css) are
 // (a) reachable as .severity-density-N utility classes and (b) actually applied
-// by the Pricing tier matrix so the 5-stop scale is visible to users, not just
-// inert CSS vars. The former Detection Coverage band was removed from landing
-// on 2026-07-06.
+// by the Pricing tier matrix and restored Platform Coverage band so the 5-stop
+// scale is visible to users, not just inert CSS vars.
 
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -15,6 +14,10 @@ const GLOBALS_CSS = readFileSync(
 );
 const FEATURE_MATRIX_TSX = readFileSync(
   resolve(__dirname, '../../src/components/pricing/feature-matrix.tsx'),
+  'utf8',
+);
+const PLATFORM_COVERAGE_BAND_TSX = readFileSync(
+  resolve(__dirname, '../../src/components/landing/platform-coverage-band.tsx'),
   'utf8',
 );
 
@@ -35,5 +38,9 @@ describe('Plan 4 Phase 2 Task 5.9 — severity-density-1..5 tokens', () => {
 
   it('Pricing feature-matrix uses density classes for tier unlock markers', () => {
     expect(FEATURE_MATRIX_TSX).toMatch(/severity-density-/);
+  });
+
+  it('Platform Coverage band uses density classes for platform pills', () => {
+    expect(PLATFORM_COVERAGE_BAND_TSX).toMatch(/severity-density-/);
   });
 });

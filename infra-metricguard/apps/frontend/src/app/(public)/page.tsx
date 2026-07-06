@@ -33,6 +33,7 @@ import { ReceiptsTooltip } from "@/components/landing/receipts-tooltip.client";
 import { EngineStrip } from "@/components/landing/engine-strip";
 import { BenchmarkStrip } from "@/components/landing/benchmark-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
+import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 import { PricingPreview } from "@/components/landing/pricing-preview";
 import { FinalCtaBand } from "@/components/shared/final-cta-band";
@@ -356,6 +357,10 @@ export default function LandingPage() {
       </section>
 
       <RoiSnapshotSection />
+
+      <ScrollReveal>
+        <PlatformCoverageBand />
+      </ScrollReveal>
 
       <ScrollReveal>
         <LcflTeaser />

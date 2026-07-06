@@ -12,7 +12,6 @@ import { DURATION, EASE } from '@/lib/motion';
 import { useXrayTraceSequence } from './hero-xray/use-xray-trace-sequence';
 import { useXraySnapshotMode } from './hero-xray/use-xray-snapshot-mode';
 import { XrayPhaseContext, XrayReducedMotionContext } from './hero-xray/xray-trace-context';
-import { XrayTraceConnector } from './hero-xray/xray-trace-connector';
 
 export type XrayOverlaySection = 'why' | 'fix' | null;
 
@@ -82,8 +81,6 @@ export function HeroXray() {
   const snapshot = useXraySnapshotMode();
   const reducedMotion = reducedMotionRaw || snapshot;
   const { phase } = useXrayTraceSequence({ reducedMotion, visible, key: active });
-  const sourceLineRef = useRef<HTMLDivElement | null>(null);
-  const sinkRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const node = panelRef.current;
@@ -201,7 +198,6 @@ export function HeroXray() {
                   return (
                     <div
                       key={lineNo}
-                      ref={isHighlight ? sourceLineRef : undefined}
                       data-trace-line={isHighlight ? 'source' : undefined}
                       data-trace-state={isHighlight ? phase : undefined}
                       className={`relative flex ${
@@ -244,11 +240,8 @@ export function HeroXray() {
               sample={sample}
               activeOverlay={overlay}
               onOpenOverlay={(section) => setOverlay(section)}
-              sinkRef={sinkRef}
             />
           </div>
-
-          <XrayTraceConnector sourceRef={sourceLineRef} sinkRef={sinkRef} />
 
           {/* Why / Remediation overlay — covers the full IDE area when
               triggered so the content has room to breathe. Click the close

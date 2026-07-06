@@ -52,6 +52,12 @@ describe('HeroXray — trace sequence wiring', () => {
     expect(sourceLine.getAttribute('data-trace-state')).toBe('pulse_source');
   });
 
+  it('does not render the removed red trace connector during pulse phases', () => {
+    render(<HeroXray />);
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(screen.queryByTestId('xray-trace-connector')).toBeNull();
+  });
+
   it('cost-basis field stays stable during pulse phases', () => {
     render(<HeroXray />);
     act(() => { vi.advanceTimersByTime(100); });

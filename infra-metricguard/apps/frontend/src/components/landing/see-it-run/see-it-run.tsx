@@ -1,6 +1,6 @@
 'use client';
 import { useId, useState } from 'react';
-import { PlayCircle } from 'lucide-react';
+import { ChevronUp, PlayCircle } from 'lucide-react';
 import { SeeItRunPhaseContext } from './see-it-run-phase-context';
 import { useSeeItRunPhase } from './see-it-run-phase-context';
 import { CliBanner } from './cli-banner';
@@ -19,6 +19,7 @@ export function SeeItRun() {
   const [expanded, setExpanded] = useState(false);
   const panelId = useId();
   const phase = useSeeItRunPhase();
+  const toggleLabel = expanded ? 'Hide' : 'Click here to see the scanner in action';
   return (
     <div data-testid="see-it-run-reveal" className="relative">
       <button
@@ -26,11 +27,15 @@ export function SeeItRun() {
         data-testid="see-it-run-toggle"
         aria-expanded={expanded}
         aria-controls={panelId}
-        onClick={() => setExpanded(true)}
+        onClick={() => setExpanded((value) => !value)}
         className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-5 py-4 text-sm font-semibold text-emerald-100 shadow-[0_14px_50px_rgba(16,185,129,0.12)] transition-colors hover:border-emerald-300/50 hover:bg-emerald-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300/70"
       >
-        <PlayCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
-        <span>Click here to see the scanner in action</span>
+        {expanded ? (
+          <ChevronUp aria-hidden="true" className="h-4 w-4 shrink-0" />
+        ) : (
+          <PlayCircle aria-hidden="true" className="h-4 w-4 shrink-0" />
+        )}
+        <span>{toggleLabel}</span>
       </button>
 
       <div
