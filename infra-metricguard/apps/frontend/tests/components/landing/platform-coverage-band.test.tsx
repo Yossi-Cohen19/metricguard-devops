@@ -50,4 +50,17 @@ describe('<PlatformCoverageBand />', () => {
       expect(pill?.querySelector('[data-live-api-badge]')).not.toBeNull();
     }
   });
+
+  it('keeps live provider pill bodies neutral while only the badge stays green', () => {
+    render(<PlatformCoverageBand />);
+    const livePill = screen.getByText('Prometheus').closest('[data-platform-pill]');
+    const neutralPill = screen.getByText('AWS X-Ray').closest('[data-platform-pill]');
+    const badge = livePill?.querySelector('[data-live-api-badge]');
+
+    expect(livePill).not.toBeNull();
+    expect(neutralPill).not.toBeNull();
+    expect(livePill?.className).toBe(neutralPill?.className);
+    expect(livePill?.className).not.toMatch(/emerald/);
+    expect(badge?.className).toMatch(/emerald/);
+  });
 });

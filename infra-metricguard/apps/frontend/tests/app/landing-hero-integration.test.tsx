@@ -37,6 +37,21 @@ beforeAll(() => {
 });
 
 describe('LandingPage hero integration', () => {
+  it('renders Yossi hero paragraph verbatim with the no-LLM/no-source sentences in strong emphasis', () => {
+    render(<LandingPage />);
+    const normalized = (document.body.textContent ?? '').replace(/\s+/g, ' ');
+    expect(normalized).toContain(
+      'MetricGuard traces unbounded metric labels from source to sink across 22 languages and 40+ observability platforms. Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. 5 Layers static analysis and impact gate. No LLMs in the analysis path. No source code leaves your environment.',
+    );
+
+    const strong = Array.from(document.querySelectorAll('strong')).find(
+      (node) =>
+        node.textContent?.replace(/\s+/g, ' ').trim() ===
+        'No LLMs in the analysis path. No source code leaves your environment.',
+    );
+    expect(strong).toBeTruthy();
+  });
+
   it('renders the new H1 — no $47,000 token, no HeroDollarGlow', () => {
     render(<LandingPage />);
     expect(

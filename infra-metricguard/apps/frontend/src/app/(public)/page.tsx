@@ -32,7 +32,6 @@ import { SpotlightCard } from "@/components/landing/spotlight-card.client";
 import { ReceiptsTooltip } from "@/components/landing/receipts-tooltip.client";
 import { EngineStrip } from "@/components/landing/engine-strip";
 import { BenchmarkStrip } from "@/components/landing/benchmark-strip";
-import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 import { PricingPreview } from "@/components/landing/pricing-preview";
@@ -111,24 +110,6 @@ const FEATURES = [
   },
 ];
 
-function RoiSnapshotSection() {
-  return (
-    <section id="roi">
-      <div className="mx-auto max-w-6xl px-4 pb-12 pt-20 md:px-6 md:pb-16 md:pt-28">
-        <div className="mb-10 text-center">
-          <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            Estimate your monthly cardinality risk.
-          </h2>
-          <p className="mt-3 text-muted-foreground">
-            Adjust spend and service count to model preventable observability waste. No sign-up required.
-          </p>
-        </div>
-        <RoiSnapshot />
-      </div>
-    </section>
-  );
-}
-
 export default function LandingPage() {
   return (
     <>
@@ -175,9 +156,12 @@ export default function LandingPage() {
             <p className="mt-6 max-w-[60ch] text-[18px] leading-relaxed text-muted-foreground">
               MetricGuard traces unbounded metric labels from source to sink across 22 languages and{' '}
               <ReceiptsTooltip content="Static SDK, wire-format, collector, and opt-in live API coverage.">
-                40+ verified observability platforms
+                40+ observability platforms
               </ReceiptsTooltip>
-              . A deterministic, 5-layer static analysis and impact gate for your local CLI and CI. No LLMs in the analysis path. No source code leaves your environment.
+              . Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. 5 Layers static analysis and impact gate.{' '}
+              <strong className="mt-2 block font-semibold text-slate-200">
+                No LLMs in the analysis path. No source code leaves your environment.
+              </strong>
             </p>
 
             <div className="mt-7 flex flex-col items-start gap-4 sm:flex-row sm:items-center">
@@ -355,8 +339,6 @@ export default function LandingPage() {
           </div>
         </div>
       </section>
-
-      <RoiSnapshotSection />
 
       <ScrollReveal>
         <PlatformCoverageBand />
