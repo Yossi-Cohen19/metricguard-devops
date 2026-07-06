@@ -44,7 +44,7 @@ function makeFinding(overrides: Partial<HeroFinding> = {}): HeroFinding {
 
 describe("<Hero /> findings-pipeline UX", () => {
   it("renders the one-finding spotlight without the old connector beam", () => {
-    const finding = makeFinding();
+    const finding = makeFinding({ estimateSource: "customized", estimateSourceLabel: "Customized" });
     const { container } = render(
       <Hero variant="happy" finding={finding} totalFindings={1} />,
     );
@@ -56,6 +56,7 @@ describe("<Hero /> findings-pipeline UX", () => {
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Detection");
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Classification");
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Metric sink");
+    expect(screen.getByText("Customized")).toBeInTheDocument();
   });
 
   it("shows a ranked findings rail when multiple spotlight findings are present", () => {

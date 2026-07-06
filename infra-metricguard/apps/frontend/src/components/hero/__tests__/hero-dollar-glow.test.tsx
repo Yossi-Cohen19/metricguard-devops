@@ -3,12 +3,11 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { HeroDollarGlow } from '@/components/hero/hero-dollar-glow.client';
 
-describe('<HeroDollarGlow /> (Task 6.7 — neon-red glow + GSAP pulse)', () => {
-  it('inner digits span carries multi-layer text-shadow rgba(239,68,68,...)', () => {
+describe('<HeroDollarGlow /> populated hero impact numeral', () => {
+  it('wrapper keeps the restrained impact shadow utility', () => {
     render(<HeroDollarGlow amount={8400} />);
-    const wrapper = screen.getByTestId('hero-dollar-digits').closest('span');
+    const wrapper = screen.getByTestId('hero-dollar-digits').parentElement;
     expect(wrapper).not.toBeNull();
-    // mg-dollar-glow class applied OR inline style has text-shadow
     const cls = wrapper!.className;
     const style = wrapper!.getAttribute('style') ?? '';
     const hasGlow = cls.includes('mg-dollar-glow') || /text-shadow.*239.*68.*68/i.test(style);

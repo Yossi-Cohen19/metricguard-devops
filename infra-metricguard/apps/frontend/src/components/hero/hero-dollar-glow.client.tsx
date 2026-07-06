@@ -10,9 +10,9 @@ export interface HeroDollarGlowProps {
 /**
  * HeroDollarGlow — Plan 4 Phase 2 Task 6.7 (GAP 7).
  *
- * Cinematic moment on the danger-dollar: multi-layer neon-red text-shadow glow
- * (.mg-dollar-glow utility in globals.css) plus a GSAP-driven sine-pulse
- * filter:drop-shadow that respects (prefers-reduced-motion: reduce).
+ * Calm impact numeral for the populated overview hero: a small severity accent
+ * plus a restrained text-shadow utility in globals.css. The GSAP pulse remains
+ * very soft and respects (prefers-reduced-motion: reduce).
  *
  * Used only by the /overview hero in the "happy" (populated) variant — see
  * hero.tsx. Empty / all-clean variants render a different dollar (no glow).
@@ -27,11 +27,10 @@ export function HeroDollarGlow({ amount }: HeroDollarGlowProps) {
     ) {
       return;
     }
-    // 2026-06-09 — pulse softened. drop-shadow 14px@1.0 → 6px@0.55, duration
-    // 2s → 3.5s. The dollar still breathes but no longer reads as a fire alarm.
+    // Lane 44 — keep motion visible but below the dashboard's data hierarchy.
     const anim = gsap.to(ref.current, {
-      filter: 'drop-shadow(0 0 6px rgba(239,68,68,0.55))',
-      duration: 3.5,
+      filter: 'drop-shadow(0 0 5px rgba(239,68,68,0.22))',
+      duration: 4.2,
       yoyo: true,
       repeat: -1,
       ease: 'sine.inOut',
@@ -47,10 +46,10 @@ export function HeroDollarGlow({ amount }: HeroDollarGlowProps) {
   }, []);
   return (
     <span ref={ref} className="inline-flex items-baseline gap-2 mg-dollar-glow">
-      <DollarSign aria-hidden="true" className="h-12 w-12 text-red-500" />
+      <DollarSign aria-hidden="true" className="h-8 w-8 text-severity-critical md:h-9 md:w-9" />
       <span
         data-testid="hero-dollar-digits"
-        className="font-black text-neutral-100 tabular-nums text-[84px] leading-none mg-dollar-glow"
+        className="text-5xl font-semibold leading-none text-neutral-50 tabular-nums md:text-6xl"
       >
         {amount.toLocaleString()}
       </span>
