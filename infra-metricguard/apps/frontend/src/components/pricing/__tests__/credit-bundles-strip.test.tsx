@@ -12,11 +12,11 @@ describe('<CreditBundlesStrip />', () => {
     expect(pills).toHaveLength(5);
   });
 
-  it('top tier shows $30.00 per-scan — 2026-06-09 re-price from $32 (50-credit bundle now $1,500, Save 40%)', () => {
+  it('renders the 2026-07-06 per-scan ladder down to $15.00', () => {
     render(<CreditBundlesStrip />);
-    expect(screen.getAllByText('$30.00').length).toBeGreaterThan(0);
-    // 25-credit row keeps the $32.00 mid-tier, so $32.00 still appears on the page.
-    expect(screen.getAllByText('$32.00').length).toBeGreaterThan(0);
+    for (const expected of ['$25.00', '$20.00', '$17.50', '$16.00', '$15.00']) {
+      expect(screen.getAllByText(expected).length).toBeGreaterThan(0);
+    }
   });
 
   it('eyebrow reads "Credits never expire" — prominent', () => {

@@ -42,13 +42,13 @@ func stripeStubServer(t *testing.T, status int, body string, lastURL *string) {
 // slice, so without a status check it would report $0 MRR as real Stripe data
 // instead of falling back to the estimate.
 func TestStripeActiveMRR_HTTPBoundary(t *testing.T) {
-	const okBody = `{"has_more":false,"data":[{"id":"sub_1","items":{"data":[{"quantity":1,"price":{"unit_amount":99900,"recurring":{"interval":"month","interval_count":1}}}]}}]}`
+	const okBody = `{"has_more":false,"data":[{"id":"sub_1","items":{"data":[{"quantity":1,"price":{"unit_amount":75000,"recurring":{"interval":"month","interval_count":1}}}]}}]}`
 
 	t.Run("200 sums real MRR", func(t *testing.T) {
 		stripeStubServer(t, 200, okBody, nil)
 		mrr, ok := stripeActiveMRR(context.Background(), silentRevenueLogger())
-		if !ok || math.Abs(mrr-999.00) > 0.005 {
-			t.Fatalf("got (%.2f, %v), want (999.00, true)", mrr, ok)
+		if !ok || math.Abs(mrr-750.00) > 0.005 {
+			t.Fatalf("got (%.2f, %v), want (750.00, true)", mrr, ok)
 		}
 	})
 
@@ -64,7 +64,7 @@ func TestStripeActiveMRR_HTTPBoundary(t *testing.T) {
 }
 
 func TestStripeSubscriptionForCustomer_HTTPBoundary(t *testing.T) {
-	const okBody = `{"data":[{"id":"sub_1","status":"active","current_period_end":123,"items":{"data":[{"quantity":1,"price":{"unit_amount":99900,"recurring":{"interval":"month"}}}]}}]}`
+	const okBody = `{"data":[{"id":"sub_1","status":"active","current_period_end":123,"items":{"data":[{"quantity":1,"price":{"unit_amount":75000,"recurring":{"interval":"month"}}}]}}]}`
 
 	t.Run("200 returns subscription + builds customer query", func(t *testing.T) {
 		var lastURL string
@@ -139,15 +139,15 @@ func TestSumMonthlyMRRUSD(t *testing.T) {
 		want float64
 	}{
 		{"empty", nil, 0},
-		{"single monthly 999", []stripeSubscription{sub(mItem(99900, "month", 1, 1))}, 999.00},
+		{"single monthly 750", []stripeSubscription{sub(mItem(75000, "month", 1, 1))}, 750.00},
 		{"annual 12000 normalizes to 1000/mo", []stripeSubscription{sub(mItem(1200000, "year", 1, 1))}, 1000.00},
-		{"quantity 3 monthly", []stripeSubscription{sub(mItem(99900, "month", 1, 3))}, 2997.00},
+		{"quantity 3 monthly", []stripeSubscription{sub(mItem(75000, "month", 1, 3))}, 2250.00},
 		{"quarterly (interval_count 3) 300 -> 100/mo", []stripeSubscription{sub(mItem(30000, "month", 3, 1))}, 100.00},
-		{"interval_count 0 treated as 1", []stripeSubscription{sub(mItem(99900, "month", 0, 1))}, 999.00},
-		{"quantity 0 treated as 1", []stripeSubscription{sub(mItem(99900, "month", 1, 0))}, 999.00},
+		{"interval_count 0 treated as 1", []stripeSubscription{sub(mItem(75000, "month", 0, 1))}, 750.00},
+		{"quantity 0 treated as 1", []stripeSubscription{sub(mItem(75000, "month", 1, 0))}, 750.00},
 		{"unknown interval / one-time contributes 0", []stripeSubscription{sub(mItem(50000, "", 1, 1))}, 0},
-		{"multiple items in one sub sum", []stripeSubscription{sub(mItem(99900, "month", 1, 1), mItem(1200000, "year", 1, 1))}, 1999.00},
-		{"multiple subs sum", []stripeSubscription{sub(mItem(99900, "month", 1, 1)), sub(mItem(99900, "month", 1, 2))}, 2997.00},
+		{"multiple items in one sub sum", []stripeSubscription{sub(mItem(75000, "month", 1, 1), mItem(1200000, "year", 1, 1))}, 1750.00},
+		{"multiple subs sum", []stripeSubscription{sub(mItem(75000, "month", 1, 1)), sub(mItem(75000, "month", 1, 2))}, 2250.00},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -165,7 +165,7 @@ func TestSumMonthlyMRRUSD(t *testing.T) {
 // amount / renewal / cancel flag) reusing the same monthly-normalization.
 func TestOrgSubscriptionFromStripe(t *testing.T) {
 	s := stripeSubscription{ID: "sub_1", Status: "active", CurrentPeriodEnd: 1893456000, CancelAtPeriodEnd: true}
-	s.Items.Data = []stripeSubItem{mItem(99900, "month", 1, 1)}
+	s.Items.Data = []stripeSubItem{mItem(75000, "month", 1, 1)}
 
 	got := orgSubscriptionFromStripe(s)
 	if got.ID != "sub_1" {
@@ -180,7 +180,7 @@ func TestOrgSubscriptionFromStripe(t *testing.T) {
 	if !got.CancelAtPeriodEnd {
 		t.Fatalf("CancelAtPeriodEnd = false, want true")
 	}
-	if math.Abs(got.MonthlyAmountUSD-999.00) > 0.005 {
-		t.Fatalf("MonthlyAmountUSD = %.4f, want 999.00", got.MonthlyAmountUSD)
+	if math.Abs(got.MonthlyAmountUSD-750.00) > 0.005 {
+		t.Fatalf("MonthlyAmountUSD = %.4f, want 750.00", got.MonthlyAmountUSD)
 	}
 }

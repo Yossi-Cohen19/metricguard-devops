@@ -81,7 +81,7 @@ type adminMetrics struct {
 	ARRUSD float64 `json:"arr_usd"`
 	// MRRSource is "stripe" when mrr_usd/arr_usd reflect real summed Stripe
 	// subscription revenue, or "estimated" when Stripe was unset/unreachable
-	// and the figures fall back to enterprise_count × $999.
+	// and the figures fall back to enterprise_count × list price.
 	MRRSource             string  `json:"mrr_source"`
 	CreditRevenueAllTime  float64 `json:"credit_revenue_all_time_usd"`
 	CreditRevenue30dUSD   float64 `json:"credit_revenue_30d_usd"`
@@ -124,7 +124,7 @@ type couponSummary struct {
 
 // MRRPerEnterpriseSeat is the headline MRR contribution of a single
 // Enterprise subscription. Adjust if pricing changes.
-const MRRPerEnterpriseSeat = 999.0
+const MRRPerEnterpriseSeat = 750.0
 
 // Metrics returns aggregated platform metrics. Each query is independent and
 // graceful: if one fails, we log and return zero/empty for that field rather
@@ -197,7 +197,7 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 	// --- Revenue ---
 	// Real MRR is the sum of active Stripe subscription amounts (the same
 	// read-only list the StripeDrift card already calls). Fall back to the
-	// enterprise_count × $999 estimate when Stripe is unset/unreachable so the
+	// enterprise_count × $750 estimate when Stripe is unset/unreachable so the
 	// dashboard always renders a number; mrr_source tells the UI which it is.
 	m.MRRUSD = float64(m.TierEnterprise) * MRRPerEnterpriseSeat
 	m.MRRSource = "estimated"

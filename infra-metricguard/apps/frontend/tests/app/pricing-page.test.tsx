@@ -21,11 +21,11 @@ describe('/pricing page (Increment 5 wiring)', () => {
     expect(faq.compareDocumentPosition(ent) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('keeps the hero anchor numbers visible ($50 + $999) post-redesign', () => {
+  it('keeps the live price anchor numbers visible ($25 + $750) post-redesign', () => {
     render(<PricingPage />);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/pricing/i);
-    expect(screen.getAllByText('$50', { exact: false }).length).toBeGreaterThan(0);
-    expect(screen.getAllByText('$999', { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('$25', { exact: false }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText('$750', { exact: false }).length).toBeGreaterThan(0);
   });
 
   it('exposes metadata.openGraph.images pointing at /api/og?route=pricing', () => {

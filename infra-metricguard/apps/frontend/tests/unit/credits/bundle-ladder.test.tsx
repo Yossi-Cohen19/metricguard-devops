@@ -20,7 +20,7 @@ describe('BundleLadder', () => {
     render(<BundleLadder />);
     const leadPrice = screen.getByTestId('bundle-card-25-lead-price');
     expect(leadPrice.className).toContain('text-2xl');
-    expect(leadPrice.textContent).toBe('$32/credit');
+    expect(leadPrice.textContent).toBe('$16/credit');
   });
 
   it('shows a savings/baseline ghost line on every bundle card', () => {

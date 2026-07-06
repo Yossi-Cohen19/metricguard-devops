@@ -3,10 +3,10 @@ import { render, screen, within } from '@testing-library/react';
 import { PricingCards } from '../pricing-cards';
 
 describe('<PricingCards />', () => {
-  it('renders both prices on the card ($50 and $999)', () => {
+  it('renders both live prices on the card ($25 and $750)', () => {
     render(<PricingCards />);
-    expect(screen.getByText('$50')).toBeInTheDocument();
-    expect(screen.getByText('$999')).toBeInTheDocument();
+    expect(screen.getByText('$25')).toBeInTheDocument();
+    expect(screen.getByText('$750')).toBeInTheDocument();
   });
 
   it('Enterprise card carries the "For CI/CD at scale" restraint badge', () => {
@@ -47,23 +47,23 @@ describe('<PricingCards />', () => {
     expect(fallback.className).not.toMatch(/bg-emerald-500/);
   });
 
-  it('Enterprise card leads with a value headline, NOT the $999 number', () => {
+  it('Enterprise card leads with a value headline, NOT the price number', () => {
     render(<PricingCards />);
     const ent = screen.getByTestId('pricing-card-enterprise');
     // Headline: "Unlimited CI/CD scans. Every PR, every repo." rendered as h3
     const headline = within(ent).getByRole('heading', { level: 3 });
     expect(headline.textContent).toMatch(/unlimited ci\/cd scans/i);
     expect(headline.textContent).toMatch(/every pr, every repo/i);
-    // The $999 is demoted to font-mono text-base supporting text (not the
+    // The price is demoted to font-mono text-base supporting text (not the
     // giant clamp(56-96px) hero-price block it was before 2026-06-09).
     const price = within(ent).getByTestId('tier-enterprise-price');
     expect(price.className).not.toMatch(/text-\[clamp\(/);
     expect(price.className).toMatch(/text-base/);
   });
 
-  it('Credits-card $50 price keeps tabular-nums so digits do not jitter', () => {
+  it('Credits-card $25 price keeps tabular-nums so digits do not jitter', () => {
     render(<PricingCards />);
-    const payg = screen.getByText('$50');
+    const payg = screen.getByText('$25');
     expect(payg.className).toMatch(/tabular-nums/);
   });
 

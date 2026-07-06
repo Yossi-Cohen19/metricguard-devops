@@ -23,7 +23,7 @@ A FinOps & Observability scanner that detects cardinality explosions, unused met
 | **GitOps** | ArgoCD App-of-Apps | `deploy/argocd/` |
 | **Secrets** | ESO (External Secrets Operator) | LocalStack SecretStore (local), AWS Secrets Manager (prod) |
 | **Helm** | 2 charts: metricguard-api, metricguard-frontend | `deploy/charts/` |
-| **Billing** | Stripe (Checkout + Customer Portal + Webhooks) | Free tier (10 scans/mo) + PRO ($999/mo) |
+| **Billing** | Stripe (Checkout + Customer Portal + Webhooks) | Credits ($25→$15/scan) + Enterprise ($750/mo) |
 | **Integrations** | Jira REST API v3, Slack Incoming Webhooks | Manual + auto-create via DB toggle |
 | **CI/CD** | GitHub Actions (OIDC to AWS) | `.github/workflows/` |
 | **WAF** | AWS WAFv2 (CRS, SQLi, rate limiting, IP reputation) | `infrastructure/modules/waf/` |

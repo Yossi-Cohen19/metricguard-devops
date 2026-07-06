@@ -6,7 +6,7 @@ import { Building2, TrendingUp } from 'lucide-react';
 describe('AdminKPI — editorial scale (Bold-Editorial Spec 1 §3)', () => {
   it('uses admin-kpi-numeral utility (48-56px Inter 700)', () => {
     render(
-      <AdminKPI title="MRR" value="$999" icon={TrendingUp} subtext="1 Enterprise" />,
+      <AdminKPI title="MRR" value="$750" icon={TrendingUp} subtext="1 Enterprise" />,
     );
     const numeral = screen.getByTestId('admin-kpi-value');
     expect(numeral.className).toMatch(/admin-kpi-numeral/);
@@ -14,7 +14,7 @@ describe('AdminKPI — editorial scale (Bold-Editorial Spec 1 §3)', () => {
 
   it('caption uses lighter weight differential (font-normal or font-medium, not bold)', () => {
     render(
-      <AdminKPI title="MRR" value="$999" icon={TrendingUp} subtext="1 Enterprise" />,
+      <AdminKPI title="MRR" value="$750" icon={TrendingUp} subtext="1 Enterprise" />,
     );
     const caption = screen.getByText('1 Enterprise');
     expect(caption.className).not.toMatch(/font-bold/);
@@ -22,7 +22,7 @@ describe('AdminKPI — editorial scale (Bold-Editorial Spec 1 §3)', () => {
   });
 
   it('outer card has p-6 (50% more padding than legacy KPI p-4)', () => {
-    const { container } = render(<AdminKPI title="MRR" value="$999" icon={TrendingUp} />);
+    const { container } = render(<AdminKPI title="MRR" value="$750" icon={TrendingUp} />);
     expect((container.firstChild as HTMLElement).className).toMatch(/\bp-6\b/);
   });
 });

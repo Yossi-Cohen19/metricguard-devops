@@ -14,6 +14,7 @@ import { PricingFaq } from '@/components/pricing/pricing-faq.client';
 import { EnterpriseContactCta } from '@/components/pricing/enterprise-contact-cta';
 import { PRICING_FAQ } from '@/app/(public)/pricing/_data/pricing-faq';
 import { IMPACT_EXAMPLE, formatUsd } from '@/lib/impact-methodology';
+import { CREDIT_BASE_PRICE } from '@/lib/pricing';
 
 export const metadata: Metadata = buildMarketingMetadata('pricing');
 
@@ -45,8 +46,7 @@ export default function PricingPage() {
         </p>
         <p className="mt-4 inline-flex items-center gap-2 rounded-full border border-emerald-400/30 bg-emerald-400/10 px-3 py-1 text-xs font-medium text-emerald-200">
           <span aria-hidden>·</span>
-          One $50 scan can flag {IMPACT_EXAMPLE.cardinality.toLocaleString()} `{IMPACT_EXAMPLE.label}` values x $
-          {IMPACT_EXAMPLE.unitPriceUsd.toFixed(2)}/series/mo = {formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/mo.
+          {`One $${CREDIT_BASE_PRICE} scan can flag ${IMPACT_EXAMPLE.cardinality.toLocaleString()} \`${IMPACT_EXAMPLE.label}\` values x $${IMPACT_EXAMPLE.unitPriceUsd.toFixed(2)}/series/mo = ${formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/mo.`}
           <Link href={IMPACT_EXAMPLE.methodologyHref} className="underline-offset-4 hover:underline">
             Methodology
           </Link>
@@ -97,7 +97,7 @@ export default function PricingPage() {
       <BuildVsBuy />
 
       {/* Section 6 — cardinality-risk calculator (2026-06-09: replaced the
-          break-even repos × scans-per-PR × engineers surface; the $999
+          break-even repos × scans-per-PR × engineers surface; the Enterprise
           anchor no longer drives the section). */}
       <RoiCalculator />
       <PricingFaq items={PRICING_FAQ} />

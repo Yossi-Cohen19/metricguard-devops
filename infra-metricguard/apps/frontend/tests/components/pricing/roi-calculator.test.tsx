@@ -4,7 +4,7 @@ import { RoiCalculator } from '@/components/pricing/roi-calculator.client';
 import { ROI_SNAPSHOT_DEFAULTS } from '@/lib/marketing/roi';
 
 // 2026-06-09 — the break-even calculator (repos × scans-per-PR × engineers
-// vs $999) was retired in favour of the cardinality-risk variant from the
+// vs Enterprise monthly) was retired in favour of the cardinality-risk variant from the
 // landing page. Tests pinned the prior "rationed glow on first paint" +
 // "switch to enterprise CTA on crossing" behaviours; both are gone with
 // the surface change.

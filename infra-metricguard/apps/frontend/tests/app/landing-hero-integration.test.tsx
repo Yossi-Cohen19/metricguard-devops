@@ -69,16 +69,16 @@ describe('LandingPage hero integration', () => {
     expect(screen.getAllByTestId('benchmark-strip-token')).toHaveLength(5);
   });
 
-  it('primary CTA is "Get Started" and links to /sign-up — no $50/scan, no Talk to Sales', () => {
+  it('primary CTA is "Get Started" and links to /sign-up — no price CTA, no Talk to Sales', () => {
     render(<LandingPage />);
     // Top-nav also renders a "Get Started" link, so scope to all matches and
-    // assert at least one points at /sign-up and none retain "$50/scan".
+    // assert at least one points at /sign-up and none retain old price-CTA copy.
     const getStartedLinks = screen.getAllByRole('link', { name: /^Get Started/i });
     expect(getStartedLinks.length).toBeGreaterThanOrEqual(1);
     const signUpCta = getStartedLinks.find((l) => l.getAttribute('href') === '/sign-up');
     expect(signUpCta).toBeDefined();
     for (const link of getStartedLinks) {
-      expect(link.textContent).not.toMatch(/\$50\/scan/);
+      expect(link.textContent).not.toMatch(/\$\d+\/scan/);
     }
     // Hero Talk-to-Sales CTA removed; sales mailto still lives in the
     // final-cta-band lower on the page so a different test owns that.

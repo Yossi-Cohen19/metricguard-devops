@@ -36,7 +36,7 @@ describe('/admin Inc 12 composite smoke', () => {
         />
         <AdminKPI
           title="MRR"
-          value="$999"
+          value="$750"
           animatedNumeric={{ value: 999, prefix: '$' }}
         />
         <CouponTable

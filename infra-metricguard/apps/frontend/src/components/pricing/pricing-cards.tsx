@@ -14,10 +14,10 @@ interface CardBullet { text: string; }
 //   STRIPE_PRICE_ENTERPRISE_ANNUAL SKU wired into checkout), so surfacing it
 //   leaked an honesty failure analogous to the Team-size slider on the ROI
 //   calculator. Restore it the day the annual SKU ships.
-// - Enterprise card de-emphasises the $999 — the giant clamp(56–96px) price
+// - Enterprise card de-emphasises the price — the giant clamp(56–96px) price
 //   block is replaced by a value-first headline ("Unlimited CI/CD scans /
-//   Every PR, every repo") with "$999 / month list price" as supporting text.
-// - Credits card keeps its $50 anchor — that is the canonical per-scan
+//   Every PR, every repo") with the monthly list price as supporting text.
+// - Credits card keeps its base-price anchor — that is the canonical per-scan
 //   number the rest of the site indexes on.
 
 const PAYG_BULLETS: CardBullet[] = [
@@ -84,7 +84,7 @@ export function PricingCards() {
       </article>
       </SpotlightCard>
 
-      {/* Enterprise — value-first headline, $999 demoted to supporting text */}
+      {/* Enterprise — value-first headline, price demoted to supporting text */}
       <SpotlightCard className="rounded-2xl">
       <article
         data-testid="pricing-card-enterprise"
