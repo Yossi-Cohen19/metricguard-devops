@@ -47,8 +47,8 @@ function f(id: string, partial: Partial<FindingSummary>): FindingSummary {
 }
 
 const FINDINGS: FindingSummary[] = [
-  f('a', { estimated_monthly_cost: 400, estimated_fix_minutes: 5, fix_effort: 'TRIVIAL' }),
-  f('b', { estimated_monthly_cost: 800, estimated_fix_minutes: 30, fix_effort: 'SIMPLE' }),
+  f('a', { rule_id: 'MG-TEST-001', file_path: 'src/a.go', estimated_monthly_cost: 400, estimated_fix_minutes: 5, fix_effort: 'TRIVIAL' }),
+  f('b', { rule_id: 'MG-TEST-002', file_path: 'src/b.go', estimated_monthly_cost: 800, estimated_fix_minutes: 30, fix_effort: 'SIMPLE' }),
 ];
 
 describe('<SprintPlan /> — Create Jira epic wiring (Task 5)', () => {
@@ -129,18 +129,49 @@ describe('<SprintPlan /> — Create Jira epic wiring (Task 5)', () => {
     );
   });
 
-  it('prevents >100 selected IDs from sending a WAF-sized Jira epic request body', () => {
+  it('prevents >100 selected line IDs from sending a WAF-sized Jira epic request body', () => {
     const manyFindings = Array.from({ length: 101 }, (_, i) =>
-      f(`f-${i}`, { estimated_monthly_cost: 10, estimated_fix_minutes: 1 }),
+      f(`f-${i}`, {
+        rule_id: 'MG-TEST-OVERFLOW',
+        file_path: 'src/overflow.go',
+        start_line: i + 1,
+        estimated_monthly_cost: 10,
+        estimated_fix_minutes: 1,
+      }),
     );
     render(<SprintPlan findings={manyFindings} />);
 
-    for (const checkbox of screen.getAllByRole('checkbox', { name: /add to sprint/i })) {
-      fireEvent.click(checkbox);
-    }
-    fireEvent.click(screen.getByRole('button', { name: /create jira epic with 101 items/i }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /add to sprint/i }));
+    fireEvent.click(screen.getByRole('button', { name: /create jira epic with 1 item/i }));
 
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/up to 100 findings/i));
+    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/up to 100 line rows/i));
+  });
+
+  it('sends every line ID behind one grouped issue row', async () => {
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ epic_key: 'MG-100', issues_created: 1 }), {
+        status: 201,
+        headers: { 'content-type': 'application/json' },
+      }),
+    );
+    const user = userEvent.setup();
+    render(
+      <SprintPlan
+        findings={[
+          f('dd-629', { rule_id: 'MG-STAT-PY-001', repository: 'DataDog/integrations-extras.git', file_path: 'check.py', start_line: 629 }),
+          f('dd-637', { rule_id: 'MG-STAT-PY-001', repository: 'DataDog/integrations-extras.git', file_path: 'check.py', start_line: 637 }),
+          f('dd-645', { rule_id: 'MG-STAT-PY-001', repository: 'DataDog/integrations-extras.git', file_path: 'check.py', start_line: 645 }),
+        ]}
+      />,
+    );
+
+    expect(screen.getAllByRole('checkbox', { name: /add to sprint/i })).toHaveLength(1);
+    await user.click(screen.getByRole('checkbox', { name: /add to sprint/i }));
+    await user.click(screen.getByRole('button', { name: /create jira epic with 1 item/i }));
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const body = JSON.parse(init.body as string);
+    expect((body.finding_ids as string[]).slice().sort()).toEqual(['dd-629', 'dd-637', 'dd-645']);
   });
 });

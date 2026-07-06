@@ -6,6 +6,7 @@ import {
   classifierSignalSortRank,
   type ClassifierSignalKey,
 } from '@/lib/findings/trace-labels';
+import { buildFindingIssues, countIssueLines } from '@/lib/findings/issue-groups';
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
@@ -40,7 +41,7 @@ function classificationSummary(
  * Pure RSC header for /findings. Renders the H1 + subtitle on every branch
  * (no-license / null / empty / populated / catch) so the page never shifts
  * (zero CLS), and conditionally appends the meta line
- * `N open · $X/mo at risk` when the populated branch passes a `findings` prop.
+   * `N open issues · M lines · $X/mo at risk` when the populated branch passes a `findings` prop.
  *
  * The dollar amount uses `var(--mg-danger)` when the total monthly cost is
  * greater than 0; otherwise it stays muted so an empty state doesn't shout.
@@ -51,13 +52,15 @@ export function FindingsHeader({
   findings?: FindingSummary[];
 } = {}) {
   const hasFindings = Array.isArray(findings);
-  const openFindings = hasFindings
+  const openLines = hasFindings
     ? findings!.filter((f) => f.status === 'open')
     : [];
+  const openIssues = buildFindingIssues(openLines);
+  const openLineCount = countIssueLines(openIssues);
   const total = hasFindings
-    ? openFindings.reduce((acc, f) => acc + (f.estimated_monthly_cost || 0), 0)
+    ? openIssues.reduce((acc, f) => acc + (f.estimated_monthly_cost || 0), 0)
     : 0;
-  const classificationCounts = classificationSummary(openFindings);
+  const classificationCounts = classificationSummary(openIssues);
   const dollarColor = total > 0 ? 'var(--mg-danger)' : undefined;
 
   return (
@@ -73,7 +76,11 @@ export function FindingsHeader({
           className="mt-1 text-xs text-muted-foreground"
         >
           <span data-testid="findings-header-meta-open">
-            {openFindings.length} open
+            {openIssues.length} open issue{openIssues.length === 1 ? '' : 's'}
+          </span>
+          <span aria-hidden="true"> · </span>
+          <span data-testid="findings-header-meta-lines">
+            {openLineCount} line{openLineCount === 1 ? '' : 's'}
           </span>
           <span aria-hidden="true"> · </span>
           <span

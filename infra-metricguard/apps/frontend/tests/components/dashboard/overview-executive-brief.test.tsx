@@ -61,7 +61,7 @@ describe('<OverviewExecutiveBrief /> CTA routing', () => {
     ];
 
     render(<OverviewExecutiveBrief overview={overview} findings={findings} />);
-    expect(screen.getByRole('link', { name: /open highest roi finding/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /open highest roi issue/i })).toHaveAttribute(
       'href',
       '/findings/expensive',
     );

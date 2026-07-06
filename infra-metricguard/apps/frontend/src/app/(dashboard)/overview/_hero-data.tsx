@@ -12,6 +12,7 @@ import {
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { buildImpactFormula, estimateSourceLabel } from "@/lib/impact-methodology";
+import { buildFindingIssues } from "@/lib/findings/issue-groups";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
 // date-fns is not in our bundle, so we ship a tiny pure helper that matches
@@ -151,11 +152,11 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     // parallel so the no-scans + all-clean branches both have real scan
     // status + last-scan timestamps to render.
     const [findingsRaw, overview, timeline] = await Promise.all([
-      fetchFindingsList(licenseKey, { status: "open", sort: "cost", limit: 10 }) as Promise<HeroSourceFinding[]>,
+      fetchFindingsList(licenseKey, { status: "open", sort: "cost", allPages: true }) as Promise<HeroSourceFinding[]>,
       fetchOverview(licenseKey),
       fetchTimeline(licenseKey, 30),
     ]);
-    const findings = findingsRaw ?? [];
+    const findings = buildFindingIssues(findingsRaw ?? []) as HeroSourceFinding[];
 
     // No scans yet — render the no-scans hero through the full shell
     // (Plan 4 Phase 3 Inc 6 Task 6.2 / GAP 11). Replaces the legacy

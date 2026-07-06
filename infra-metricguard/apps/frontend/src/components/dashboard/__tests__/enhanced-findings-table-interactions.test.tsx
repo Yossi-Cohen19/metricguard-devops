@@ -123,20 +123,20 @@ describe('<EnhancedFindingsTable /> interactions', () => {
     stubMatchMedia();
   });
 
-  it('single row checkbox toggles selection and composes with select all', () => {
+  it('single issue checkbox toggles all line IDs and composes with select all', () => {
     render(<EnhancedFindingsTable data={rows} licenseKey="mg_test_key" />);
 
-    const firstCheckbox = screen.getByLabelText('Select finding MG-GO-SSA-004');
+    const firstCheckbox = screen.getByLabelText('Select issue MG-GO-SSA-004');
     fireEvent.click(firstCheckbox);
-    expect(screen.getByLabelText('Select finding MG-GO-SSA-004')).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getAllByText('1 selected').length).toBeGreaterThan(0);
+    expect(screen.getByLabelText('Select issue MG-GO-SSA-004')).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getAllByText(/1 issue · 1 line selected/).length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
-    expect(screen.getAllByText('3 selected').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByLabelText('Select all visible issue lines'));
+    expect(screen.getAllByText(/3 issue[s]? · 3 lines selected/).length).toBeGreaterThan(0);
 
-    fireEvent.click(screen.getByLabelText('Select finding MG-GO-SSA-004'));
-    expect(screen.getByLabelText('Select finding MG-GO-SSA-004')).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getAllByText('2 selected').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByLabelText('Select issue MG-GO-SSA-004'));
+    expect(screen.getByLabelText('Select issue MG-GO-SSA-004')).toHaveAttribute('aria-checked', 'false');
+    expect(screen.getAllByText(/2 issue[s]? · 2 lines selected/).length).toBeGreaterThan(0);
   });
 
   it('chunks select-all bulk actions before invoking the browser-facing server action', async () => {
@@ -151,7 +151,7 @@ describe('<EnhancedFindingsTable /> interactions', () => {
 
     render(<EnhancedFindingsTable data={manyRows} licenseKey="mg_test_key" />);
 
-    fireEvent.click(screen.getByLabelText('Select all rows'));
+    fireEvent.click(screen.getByLabelText('Select all visible issue lines'));
     fireEvent.click(screen.getAllByRole('button', { name: /^Suppress$/ })[0]);
 
     await waitFor(() => expect(bulkUpdateFindingsAction).toHaveBeenCalledTimes(3));
@@ -163,19 +163,80 @@ describe('<EnhancedFindingsTable /> interactions', () => {
     }
   });
 
-  it('expands an issue row into all TRUE_DANGER and NEEDS_REVIEW observation lines for the fingerprint', () => {
-    render(<EnhancedFindingsTable data={rows} licenseKey="mg_test_key" />);
+  it('renders one issue row for the check.py 629/637/645 line cluster and expands all lines', () => {
+    const datadogRows = [
+      finding({
+        id: 'dd-629',
+        rule_id: 'MG-STAT-PY-001',
+        repository: 'DataDog/integrations-extras.git',
+        file_path: 'check.py',
+        start_line: 629,
+        fingerprint: 'fp-line-629',
+        classification: 'NEEDS_REVIEW',
+        code_snippet: 'self.gauge(metric, value, tags=[tag_629])',
+      }),
+      finding({
+        id: 'dd-637',
+        rule_id: 'MG-STAT-PY-001',
+        repository: 'DataDog/integrations-extras.git',
+        file_path: 'check.py',
+        start_line: 637,
+        fingerprint: 'fp-line-637',
+        classification: 'NEEDS_REVIEW',
+        code_snippet: 'self.gauge(metric, value, tags=[tag_637])',
+      }),
+      finding({
+        id: 'dd-645',
+        rule_id: 'MG-STAT-PY-001',
+        repository: 'DataDog/integrations-extras.git',
+        file_path: 'check.py',
+        start_line: 645,
+        fingerprint: 'fp-line-645',
+        classification: 'TRUE_DANGER',
+        code_snippet: 'self.gauge(metric, value, tags=[tag_645])',
+      }),
+    ];
+    render(<EnhancedFindingsTable data={datadogRows} licenseKey="mg_test_key" />);
+
+    expect(screen.getAllByTestId('finding-row-peek-trigger')).toHaveLength(1);
 
     const firstAnimatedRow = document.querySelector('[data-row-animated]');
     expect(firstAnimatedRow).not.toBeNull();
     fireEvent.click(firstAnimatedRow!);
 
     const expansion = screen.getByTestId('finding-issue-observations');
-    expect(within(expansion).getByText('2 TD/NR')).toBeInTheDocument();
-    expect(within(expansion).getByText('internal/a.go:12')).toBeInTheDocument();
-    expect(within(expansion).getByText('internal/b.go:24')).toBeInTheDocument();
-    expect(within(expansion).getByText('counter.WithLabelValues(userID).Inc()')).toBeInTheDocument();
-    expect(within(expansion).getByText('histogram.WithLabelValues(accountID).Observe(v)')).toBeInTheDocument();
-    expect(within(expansion).queryByText('internal/c.go:30')).not.toBeInTheDocument();
+    expect(within(expansion).getByText('3 lines')).toBeInTheDocument();
+    expect(within(expansion).getByText('check.py:629')).toBeInTheDocument();
+    expect(within(expansion).getByText('check.py:637')).toBeInTheDocument();
+    expect(within(expansion).getByText('check.py:645')).toBeInTheDocument();
+    expect(within(expansion).getByText('self.gauge(metric, value, tags=[tag_629])')).toBeInTheDocument();
+    expect(within(expansion).getByText('self.gauge(metric, value, tags=[tag_637])')).toBeInTheDocument();
+    expect(within(expansion).getByText('self.gauge(metric, value, tags=[tag_645])')).toBeInTheDocument();
+  });
+
+  it('bulk suppress on one issue row submits every underlying line ID', async () => {
+    vi.mocked(bulkUpdateFindingsAction).mockResolvedValue({ success: true, updated: 3 });
+    const datadogRows = [629, 637, 645].map((line) =>
+      finding({
+        id: `dd-${line}`,
+        rule_id: 'MG-STAT-PY-001',
+        repository: 'DataDog/integrations-extras.git',
+        file_path: 'check.py',
+        start_line: line,
+        fingerprint: `fp-line-${line}`,
+        classification: line === 645 ? 'TRUE_DANGER' : 'NEEDS_REVIEW',
+      }),
+    );
+
+    render(<EnhancedFindingsTable data={datadogRows} licenseKey="mg_test_key" />);
+
+    fireEvent.click(screen.getByLabelText('Select issue MG-STAT-PY-001'));
+    expect(screen.getAllByText(/1 issue · 3 lines selected/).length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Suppress$/ })[0]);
+
+    await waitFor(() => expect(bulkUpdateFindingsAction).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(bulkUpdateFindingsAction).mock.calls[0]?.[0].slice().sort())
+      .toEqual(['dd-629', 'dd-637', 'dd-645']);
+    expect(vi.mocked(bulkUpdateFindingsAction).mock.calls[0]?.[1]).toBe('suppressed');
   });
 });

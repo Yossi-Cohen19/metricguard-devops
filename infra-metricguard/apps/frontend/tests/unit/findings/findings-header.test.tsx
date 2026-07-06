@@ -35,22 +35,24 @@ describe('FindingsHeader', () => {
     expect(screen.queryByTestId('findings-header-meta')).toBeNull();
   });
 
-  it('renders the meta line with N open and $X/mo at risk when findings prop is provided', () => {
+  it('renders the meta line with issue and line counts plus $X/mo at risk', () => {
     const findings: FindingSummary[] = [
-      f({ id: 'a', estimated_monthly_cost: 400 }),
-      f({ id: 'b', estimated_monthly_cost: 2000 }),
-      f({ id: 'c', estimated_monthly_cost: 1500 }),
+      f({ id: 'a', rule_id: 'MG-GO-001', file_path: 'a.go', estimated_monthly_cost: 400 }),
+      f({ id: 'b', rule_id: 'MG-PY-001', file_path: 'b.py', estimated_monthly_cost: 2000 }),
+      f({ id: 'c', rule_id: 'MG-PY-001', file_path: 'b.py', start_line: 44, estimated_monthly_cost: 1500 }),
     ];
     render(<FindingsHeader findings={findings} />);
     const meta = screen.getByTestId('findings-header-meta');
-    expect(meta).toHaveTextContent('3 open');
+    expect(meta).toHaveTextContent('2 open issues');
+    expect(meta).toHaveTextContent('3 lines');
     expect(meta).toHaveTextContent('$3,900/mo at risk');
   });
 
   it('renders "0 open · $0/mo at risk" when findings array is empty', () => {
     render(<FindingsHeader findings={[]} />);
     const meta = screen.getByTestId('findings-header-meta');
-    expect(meta).toHaveTextContent('0 open');
+    expect(meta).toHaveTextContent('0 open issues');
+    expect(meta).toHaveTextContent('0 lines');
     expect(meta).toHaveTextContent('$0/mo at risk');
   });
 

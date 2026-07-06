@@ -62,14 +62,14 @@ export function OverviewExecutiveBrief({
   const hasWaste = overview.total_estimated_cost > 0;
   const estimateSummary = sourceSummary(findings);
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
-  const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
+  const nextLabel = findings.length > 0 ? "Open highest ROI issue" : "Wire the next CI scan";
   const cells = [
     {
       label: hasWaste ? "At-risk portfolio" : "Clean Scan Posture",
       value: formatUsd(overview.total_estimated_cost),
       helper:
         overview.open_findings_count > 0
-          ? `${overview.open_findings_count} active findings from uploaded scans`
+          ? `${overview.open_findings_count} active issues from uploaded scans`
           : "No active waste in the current uploaded scan set",
       icon: Gauge,
       tone: hasWaste ? "text-[hsl(var(--mg-danger))]" : "text-neutral-100",

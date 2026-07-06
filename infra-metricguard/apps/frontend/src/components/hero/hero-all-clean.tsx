@@ -189,7 +189,7 @@ export function HeroAllClean({
           <CleanMetric
             label="Active waste"
             value="$0"
-            helper="0 open findings"
+            helper="0 open issues"
             tone="text-emerald-300"
           />
           <CleanMetric

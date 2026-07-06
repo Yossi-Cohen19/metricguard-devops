@@ -61,7 +61,7 @@ describe('FindingsBulkActionBar', () => {
         onClear={vi.fn()}
       />,
     );
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('2 lines selected')).toBeInTheDocument();
     expect(screen.getByText('$2,000 savings if resolved')).toBeInTheDocument();
     expect(screen.getByText('~30 minutes if fixed')).toBeInTheDocument();
   });
@@ -99,7 +99,7 @@ describe('FindingsBulkActionBar', () => {
     await act(async () => { vi.advanceTimersByTime(4000); });
 
     expect(onClear).not.toHaveBeenCalled();
-    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByText('2 lines selected')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('API rejected the bulk operation');
   });
 });
