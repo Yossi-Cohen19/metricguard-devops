@@ -197,6 +197,7 @@ func main() {
 		cfg.ClerkWebhookSecret, cfg.InternalProvisionToken, cfg.ClerkTestModeAllow,
 	)
 	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine, cfg.InternalProvisionToken)
+	orgSettingsH := handler.NewOrgSettingsHandler(scopedDB, log, cfg.InternalProvisionToken)
 	baselineH := handler.NewBaselineHandler(scopedDB, log)
 	policyH := handler.NewPolicyHandler(scopedDB, log)
 	adminH := handler.NewAdminHandlerWithLicenseSync(pool, log, clerkClient, signer, cryptoEngine)
@@ -352,6 +353,8 @@ func main() {
 			// License summary for dashboard Settings (DB is source of truth;
 			// Clerk metadata may lag for older orgs).
 			r.Get("/license/info", licenseH.Info)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/org/settings", orgSettingsH.Get)
+			r.With(middleware.RateLimitByOrg(bulkUpdateLimiter)).Patch("/org/settings", orgSettingsH.Patch)
 
 			// Promotional coupon redemption — requires the user to be
 			// signed in (have an active license) before they can redeem.

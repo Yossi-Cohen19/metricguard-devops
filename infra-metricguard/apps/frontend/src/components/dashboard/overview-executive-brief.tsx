@@ -2,6 +2,8 @@ import Link from "next/link";
 import { Activity, ArrowRight, Gauge, Route, ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import type { FinOpsOverview, FindingSummary } from "@/lib/api";
+import { estimateSourceTone, type EstimateSource } from "@/lib/impact-methodology";
+import { cn } from "@/lib/utils";
 
 function formatUsd(value: number): string {
   return `$${Math.round(value).toLocaleString("en-US")}`;
@@ -24,6 +26,27 @@ function CleanPosturePulse() {
   );
 }
 
+function sourceSummary(findings: FindingSummary[]): { source: EstimateSource; label: string } {
+  const counts = findings.reduce(
+    (acc, finding) => {
+      const source = finding.display_estimate_source ?? "default";
+      acc[source] += 1;
+      return acc;
+    },
+    { default: 0, customized: 0, observed: 0 } as Record<EstimateSource, number>,
+  );
+  const sources = (Object.keys(counts) as EstimateSource[]).filter((source) => counts[source] > 0);
+  if (sources.length > 1) {
+    const dominant = [...sources].sort((a, b) => counts[b] - counts[a])[0] ?? "default";
+    return { source: dominant, label: "Mixed estimate sources" };
+  }
+  if (counts.observed > 0) return { source: "observed", label: "Live telemetry observed" };
+  if (counts.customized > 0) {
+    return { source: "customized", label: "Estimates customized to your scale profile" };
+  }
+  return { source: "default", label: "Default estimates" };
+}
+
 export function OverviewExecutiveBrief({
   overview,
   findings,
@@ -37,6 +60,7 @@ export function OverviewExecutiveBrief({
   const topCost = topFinding?.estimated_monthly_cost ?? 0;
   const policyReady = overview.policy_pass_rate > 0;
   const hasWaste = overview.total_estimated_cost > 0;
+  const estimateSummary = sourceSummary(findings);
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
   const cells = [
@@ -86,6 +110,16 @@ export function OverviewExecutiveBrief({
                   <p className={`mt-2 text-2xl font-bold tabular-nums ${cell.tone}`}>
                     {cell.value}
                   </p>
+                  {cell.label === (hasWaste ? "At-risk portfolio" : "Clean Scan Posture") && (
+                    <span
+                      className={cn(
+                        "mt-2 inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",
+                        estimateSourceTone(estimateSummary.source),
+                      )}
+                    >
+                      {estimateSummary.label}
+                    </span>
+                  )}
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                     {cell.helper}
                   </p>

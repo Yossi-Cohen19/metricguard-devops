@@ -7,6 +7,17 @@ export type ImpactArchetypeDefault = {
   rationale: string;
 };
 
+export type EstimateSource = "default" | "customized" | "observed";
+
+export type OrgScaleProfile = {
+  registered_users?: number;
+  tenants?: number;
+  daily_requests?: number;
+  fleet_size?: number;
+  distinct_routes?: number;
+  archetype_overrides?: Record<string, number>;
+};
+
 export const IMPACT_ARCHETYPE_DEFAULTS: ImpactArchetypeDefault[] = [
   {
     archetype: "uuid_request_id",
@@ -120,6 +131,22 @@ type ImpactLike = {
   observed_window?: string;
   label_name?: string;
   label_or_tag_name?: string;
+  display_estimate_source?: EstimateSource;
+  display_cardinality?: number;
+  display_cardinality_source?: string;
+  display_source_label?: string;
+  display_cost_basis?: string;
+};
+
+export type ResolvedImpact = {
+  monthlyCostUsd: number;
+  cardinality: number;
+  unitPriceUsd: number;
+  source: EstimateSource;
+  sourceLabel: string;
+  cardinalitySource: string;
+  costBasis: string;
+  archetype: string;
 };
 
 export function formatUsd(value: number, maximumFractionDigits = 0): string {
@@ -154,10 +181,183 @@ export function unitPriceFromImpact(impact: ImpactLike): number {
 }
 
 export function impactCardinality(impact: ImpactLike): number {
+  if (impact.display_cardinality && impact.display_cardinality > 0) {
+    return impact.display_cardinality;
+  }
   if (impact.observed_cardinality && impact.observed_cardinality > 0) {
     return impact.observed_cardinality;
   }
   return impact.assumed_cardinality || impact.metric_cardinality || 0;
+}
+
+function defaultForArchetype(archetype: string): ImpactArchetypeDefault | undefined {
+  return IMPACT_ARCHETYPE_DEFAULTS.find((row) => row.archetype === archetype);
+}
+
+function positiveNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? value
+    : undefined;
+}
+
+function derivedCardinality(archetype: string, profile: OrgScaleProfile): {
+  value: number;
+  source: string;
+} | null {
+  const users = positiveNumber(profile.registered_users);
+  if ((archetype === "user_id" || archetype === "email") && users) {
+    return { value: Math.round(users), source: "registered_users" };
+  }
+  if (archetype === "session_id" && users) {
+    return { value: Math.round(users * 2.5), source: "registered_users x 2.5" };
+  }
+  const tenants = positiveNumber(profile.tenants);
+  if (archetype === "tenant_id" && tenants) {
+    return { value: Math.round(tenants), source: "tenants" };
+  }
+  const requests = positiveNumber(profile.daily_requests);
+  if (archetype === "uuid_request_id" && requests) {
+    return { value: Math.round(requests), source: "daily_requests" };
+  }
+  const fleet = positiveNumber(profile.fleet_size);
+  if (archetype === "hostname" && fleet) {
+    return { value: Math.round(fleet), source: "fleet_size" };
+  }
+  const routes = positiveNumber(profile.distinct_routes);
+  if (archetype === "url_path" && routes) {
+    return { value: Math.round(routes), source: "distinct_routes" };
+  }
+  return null;
+}
+
+export function effectiveArchetypeCardinality(
+  archetype: string,
+  profile: OrgScaleProfile = {},
+): { value: number; source: "default" | "derived" | "override"; label: string } {
+  const override = positiveNumber(profile.archetype_overrides?.[archetype]);
+  if (override) {
+    return { value: Math.round(override), source: "override", label: "overridden" };
+  }
+  const derived = derivedCardinality(archetype, profile);
+  if (derived) {
+    return {
+      value: derived.value,
+      source: "derived",
+      label: `derived from ${derived.source}`,
+    };
+  }
+  return {
+    value: defaultForArchetype(archetype)?.assumedCardinality ?? 0,
+    source: "default",
+    label: "default",
+  };
+}
+
+export function resolveFindingImpact(
+  impact: ImpactLike,
+  profile: OrgScaleProfile = {},
+): ResolvedImpact {
+  const archetype =
+    impact.impact_cardinality_archetype ||
+    impact.cardinality_archetype ||
+    "unknown_dynamic";
+  const unitPrice = unitPriceFromImpact(impact);
+
+  if (impact.observed_cardinality && impact.observed_cardinality > 0) {
+    const cardinality = Math.round(impact.observed_cardinality);
+    const monthly = unitPrice > 0 ? cardinality * unitPrice : impact.estimated_monthly_cost || 0;
+    const provider = impact.observed_provider ? ` via ${impact.observed_provider}` : "";
+    const window = impact.observed_window ? ` over ${impact.observed_window}` : "";
+    return {
+      monthlyCostUsd: monthly,
+      cardinality,
+      unitPriceUsd: unitPrice,
+      source: "observed",
+      sourceLabel: "Observed",
+      cardinalitySource: `live telemetry${provider}${window}`,
+      costBasis: "Live telemetry overrides profile and defaults.",
+      archetype,
+    };
+  }
+
+  const override = positiveNumber(profile.archetype_overrides?.[archetype]);
+  if (override) {
+    const cardinality = Math.round(override);
+    return {
+      monthlyCostUsd: unitPrice > 0 ? cardinality * unitPrice : impact.estimated_monthly_cost || 0,
+      cardinality,
+      unitPriceUsd: unitPrice,
+      source: "customized",
+      sourceLabel: "Customized",
+      cardinalitySource: `${archetype} override`,
+      costBasis: "Per-archetype override from the organisation scale profile.",
+      archetype,
+    };
+  }
+
+  const derived = derivedCardinality(archetype, profile);
+  if (derived) {
+    return {
+      monthlyCostUsd: unitPrice > 0 ? derived.value * unitPrice : impact.estimated_monthly_cost || 0,
+      cardinality: derived.value,
+      unitPriceUsd: unitPrice,
+      source: "customized",
+      sourceLabel: "Customized",
+      cardinalitySource: derived.source,
+      costBasis: "Derived from the organisation scale profile.",
+      archetype,
+    };
+  }
+
+  const fallbackDefault =
+    impact.assumed_cardinality ||
+    defaultForArchetype(archetype)?.assumedCardinality ||
+    impact.metric_cardinality ||
+    0;
+  const monthly = unitPrice > 0
+    ? fallbackDefault * unitPrice
+    : impact.estimated_monthly_cost || 0;
+  return {
+    monthlyCostUsd: monthly,
+    cardinality: fallbackDefault,
+    unitPriceUsd: unitPrice,
+    source: "default",
+    sourceLabel: "Default estimate",
+    cardinalitySource: `${archetype} archetype default`,
+    costBasis: "MetricGuard mid-market default from the scan payload.",
+    archetype,
+  };
+}
+
+export function withResolvedImpact<T extends ImpactLike>(
+  finding: T,
+  profile: OrgScaleProfile = {},
+): T {
+  const resolved = resolveFindingImpact(finding, profile);
+  return {
+    ...finding,
+    estimated_monthly_cost: resolved.monthlyCostUsd,
+    metric_cardinality: finding.metric_cardinality,
+    assumed_cardinality:
+      resolved.source === "observed" ? finding.assumed_cardinality : resolved.cardinality,
+    display_estimate_source: resolved.source,
+    display_cardinality: resolved.cardinality,
+    display_cardinality_source: resolved.cardinalitySource,
+    display_source_label: resolved.sourceLabel,
+    display_cost_basis: resolved.costBasis,
+  };
+}
+
+export function estimateSourceLabel(source: EstimateSource | undefined): string {
+  if (source === "observed") return "Observed";
+  if (source === "customized") return "Customized";
+  return "Default estimate";
+}
+
+export function estimateSourceTone(source: EstimateSource | undefined): string {
+  if (source === "observed") return "border-success/30 bg-success/10 text-success";
+  if (source === "customized") return "border-primary/30 bg-primary/10 text-primary";
+  return "border-border bg-muted/35 text-muted-foreground";
 }
 
 export function buildImpactFormula(impact: ImpactLike): {
@@ -175,17 +375,25 @@ export function buildImpactFormula(impact: ImpactLike): {
   const archetype = impact.impact_cardinality_archetype || impact.cardinality_archetype || "unknown_dynamic";
   const label = impact.label_name || impact.label_or_tag_name || "label";
   const vendor = formatPlatform(impact.impact_platform);
-  const isObserved = impact.impact_assumption_source === "observed_live" || Boolean(impact.observed_cardinality);
-  const source = isObserved ? "Observed at" : "Modeled at";
-  const sourceDetail = isObserved
-    ? [impact.observed_provider, impact.observed_window].filter(Boolean).join(", ")
-    : `${archetype} archetype default`;
+  const isObserved =
+    impact.display_estimate_source === "observed" ||
+    impact.impact_assumption_source === "observed_live" ||
+    Boolean(impact.observed_cardinality);
+  const isCustomized = impact.display_estimate_source === "customized";
+  const source = isObserved ? "Observed at" : isCustomized ? "Customized at" : "Modeled at";
+  const sourceDetail =
+    impact.display_cardinality_source ||
+    (isObserved
+      ? [impact.observed_provider, impact.observed_window].filter(Boolean).join(", ")
+      : `${archetype} archetype default`);
   const price = unitPrice > 0 ? `$${unitPrice.toFixed(4)}/series/mo` : "usage-dependent pricing";
   const monthlyText = monthly > 0 ? `${formatUsd(monthly)}/mo` : "unpriced estimate";
   const text = `${source} ${cardinality.toLocaleString()} distinct ${label} values (${sourceDetail}) x ${price} (${vendor}) = ${monthlyText}. ${
     isObserved
       ? "Observed live telemetry replaces the static archetype assumption."
-      : "Estimate - connect live telemetry to replace this with observed cardinality."
+      : isCustomized
+        ? "Customized org scale profile replaces the scanner's mid-market default."
+        : "Default estimate - customize your org scale profile or connect live telemetry to replace it."
   }`;
   return {
     text,

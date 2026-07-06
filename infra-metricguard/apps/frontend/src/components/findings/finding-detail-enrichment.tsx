@@ -3,7 +3,8 @@ import type { FindingDetail } from "@/lib/api";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
-import { buildImpactFormula } from "@/lib/impact-methodology";
+import { buildImpactFormula, estimateSourceLabel, estimateSourceTone } from "@/lib/impact-methodology";
+import { cn } from "@/lib/utils";
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -107,6 +108,12 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
         <CardTitle className="flex items-center gap-2 text-base">
           <DollarSign aria-hidden="true" className="h-4 w-4" />
           Economic impact
+          <Badge
+            variant="outline"
+            className={cn("font-mono text-[10px] uppercase tracking-wider", estimateSourceTone(finding.display_estimate_source))}
+          >
+            {estimateSourceLabel(finding.display_estimate_source)}
+          </Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="grid gap-3 sm:grid-cols-3">
@@ -129,6 +136,15 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
         <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
           {formula.text}
         </div>
+        {finding.display_cost_basis && (
+          <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+            Cardinality source:{" "}
+            <span className="font-medium text-foreground">
+              {finding.display_cardinality?.toLocaleString() ?? "default"}
+            </span>
+            {finding.display_cardinality_source ? ` from ${finding.display_cardinality_source}` : ""}
+          </div>
+        )}
         {(finding.observed_cardinality || finding.observed_provider || finding.observed_window) && (
           <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
             Live cardinality:{" "}

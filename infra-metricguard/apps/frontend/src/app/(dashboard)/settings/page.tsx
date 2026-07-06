@@ -13,6 +13,7 @@ import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.cl
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
 import { SettingsSectionNav } from "@/components/dashboard/settings-section-nav";
+import { ScaleProfileSection } from "@/components/dashboard/scale-profile-section.client";
 import { maskKeyToken } from "@/lib/settings/mask-key";
 import { displayTierForLicense, tierLabel } from "@/lib/license/tier";
 import { getAdminUserId } from "@/lib/admin-auth";
@@ -287,6 +288,10 @@ async function renderSettingsPage() {
       {/* Integrations Section */}
       <section id="integrations" className="scroll-mt-24">
         <IntegrationsSection isAdmin={isAdmin} />
+      </section>
+
+      <section id="scale-profile" className="scroll-mt-24">
+        <ScaleProfileSection isAdmin={isAdmin} />
       </section>
 
       {/* Wave-3 LCFL Providers Section (Sprint 2.1). Enterprise-only:

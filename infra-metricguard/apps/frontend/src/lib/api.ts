@@ -27,6 +27,7 @@
 // `@/lib/lcfl-types` module; a type-only import keeps this file free of
 // runtime deps, matching the client-safe split documented above.
 import type { LcflStatus } from "@/lib/lcfl-types";
+import type { EstimateSource, OrgScaleProfile } from "@/lib/impact-methodology";
 
 // Client-safe: a pure function reading the server-only ADMIN_API_SECRET env
 // var (no Clerk / next/cache deps). The admin fetchers below are only invoked
@@ -146,6 +147,11 @@ export interface FindingSummary {
   observed_window?: string;
   observed_provider?: string;
   lcfl_status?: LcflStatus;
+  display_estimate_source?: EstimateSource;
+  display_cardinality?: number;
+  display_cardinality_source?: string;
+  display_source_label?: string;
+  display_cost_basis?: string;
 }
 
 // Wave-2 LCFL classifier hint + Wave-3 provider types are defined in the
@@ -249,6 +255,19 @@ export interface FindingDetail {
   observed_window?: string;
   observed_provider?: string;
   lcfl_status?: LcflStatus;
+  display_estimate_source?: EstimateSource;
+  display_cardinality?: number;
+  display_cardinality_source?: string;
+  display_source_label?: string;
+  display_cost_basis?: string;
+}
+
+export type { EstimateSource, OrgScaleProfile };
+
+export interface OrgSettings {
+  scale_profile: OrgScaleProfile;
+  updated_at?: string;
+  updated_by?: string;
 }
 
 export interface FinOpsOverview {
@@ -387,6 +406,10 @@ export async function fetchFindingDetail(licenseKey: string, id: string): Promis
 
 export async function fetchOverview(licenseKey: string): Promise<FinOpsOverview> {
   return apiCall("/api/v1/findings/overview", { licenseKey });
+}
+
+export async function fetchOrgSettings(licenseKey: string): Promise<OrgSettings> {
+  return apiCall("/api/v1/org/settings", { licenseKey });
 }
 
 export async function fetchTimeline(licenseKey: string, days: number = 30): Promise<TimelinePoint[]> {

@@ -17,7 +17,9 @@ import { FindingClassificationBadge } from "@/components/findings/finding-classi
 import { FindingRemediationCard } from "@/components/findings/finding-remediation-card";
 import { JiraButton } from "@/components/dashboard/jira-button";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchFindingDetail, type FindingDetail } from "@/lib/api";
+import { fetchFindingDetail, fetchOrgSettings, type FindingDetail, type OrgScaleProfile } from "@/lib/api";
+import { estimateSourceLabel, estimateSourceTone, withResolvedImpact } from "@/lib/impact-methodology";
+import { cn } from "@/lib/utils";
 
 // Static example payload used ONLY when neither auth nor a license key is
 // available (development mode without Clerk + no DB row). Authenticated
@@ -134,6 +136,15 @@ async function getLicenseKey(): Promise<string | null> {
   }
 }
 
+async function loadScaleProfile(licenseKey: string): Promise<OrgScaleProfile> {
+  try {
+    const settings = await fetchOrgSettings(licenseKey);
+    return settings.scale_profile ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export default async function FindingDetailPage(props: {
   params: Promise<{ id: string }>;
 }) {
@@ -193,7 +204,11 @@ async function renderFindingDetailPage({
     loadError = "Your organisation does not have a license key yet. Visit Settings to provision one, or contact support@metricguard.io.";
   } else {
     try {
-      finding = await fetchFindingDetail(licenseKey, id);
+      const [rawFinding, scaleProfile] = await Promise.all([
+        fetchFindingDetail(licenseKey, id),
+        loadScaleProfile(licenseKey),
+      ]);
+      finding = withResolvedImpact(rawFinding, scaleProfile);
     } catch (err) {
       finding = DEMO_FINDING;
       loadError = err instanceof Error
@@ -295,6 +310,12 @@ async function renderFindingDetailPage({
             <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">
               ${finding.estimated_monthly_cost.toLocaleString()}
             </p>
+            <Badge
+              variant="outline"
+              className={cn("mt-2 font-mono text-[10px] uppercase tracking-wider", estimateSourceTone(finding.display_estimate_source))}
+            >
+              {estimateSourceLabel(finding.display_estimate_source)}
+            </Badge>
           </CardContent>
         </Card>
 
@@ -305,9 +326,11 @@ async function renderFindingDetailPage({
               <span className="text-xs">Modeled cardinality</span>
             </div>
             <p className="mt-1 text-2xl font-bold text-severity-high tabular-nums">
-              {finding.metric_cardinality.toLocaleString()}
+              {(finding.display_cardinality ?? finding.metric_cardinality).toLocaleString()}
             </p>
-            <p className="text-xs text-muted-foreground">unique label combinations</p>
+            <p className="text-xs text-muted-foreground">
+              {finding.display_cardinality_source ?? "unique label combinations"}
+            </p>
           </CardContent>
         </Card>
 

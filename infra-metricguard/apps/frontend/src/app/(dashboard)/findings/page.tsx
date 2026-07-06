@@ -1,7 +1,8 @@
 export const dynamic = "force-dynamic";
 
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchFindingsList, type FindingSummary } from "@/lib/api";
+import { fetchFindingsList, fetchOrgSettings, type FindingSummary, type OrgScaleProfile } from "@/lib/api";
+import { withResolvedImpact } from "@/lib/impact-methodology";
 import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
@@ -66,6 +67,15 @@ async function loadFindings(
   }
 }
 
+async function loadScaleProfile(licenseKey: string): Promise<OrgScaleProfile> {
+  try {
+    const settings = await fetchOrgSettings(licenseKey);
+    return settings.scale_profile ?? {};
+  } catch {
+    return {};
+  }
+}
+
 export default async function FindingsPage({
   searchParams,
 }: {
@@ -78,7 +88,10 @@ export default async function FindingsPage({
     await safeAuth();
     const params = (await searchParams) ?? {};
     const licenseKey = await getLicenseKey();
-    const findings = licenseKey ? await loadFindings(licenseKey, params) : null;
+    const [rawFindings, scaleProfile] = licenseKey
+      ? await Promise.all([loadFindings(licenseKey, params), loadScaleProfile(licenseKey)])
+      : [null, {} as OrgScaleProfile];
+    const findings = rawFindings?.map((finding) => withResolvedImpact(finding, scaleProfile)) ?? rawFindings;
 
     if (!licenseKey) {
       return (

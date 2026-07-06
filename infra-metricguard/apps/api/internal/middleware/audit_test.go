@@ -99,6 +99,7 @@ func TestAuditLog_EveryAuditedPathEmitsRecord(t *testing.T) {
 		{http.MethodPost, "/api/v1/baselines", "baselines.upload"},
 		{http.MethodPost, "/api/v1/policies/results", "policies.upload"},
 		{http.MethodPatch, "/api/v1/findings/bulk", "findings.bulk_update"},
+		{http.MethodPatch, "/api/v1/org/settings", "org.settings_update"},
 		// Prefix entries — exercise a representative sub-route.
 		{http.MethodPost, "/api/v1/findings/abc-123/jira", "findings.jira"},
 		{http.MethodPut, "/api/v1/integrations/slack", "integrations.toggle"},
@@ -198,6 +199,7 @@ func TestAuditLog_MatchAuditPath(t *testing.T) {
 		{"GET /api/v1/admin/metrics", "admin.read", true},
 		// Exact match.
 		{"POST /api/v1/license/validate", "license.validate", true},
+		{"PATCH /api/v1/org/settings", "org.settings_update", true},
 		// Non-match cases — wrong method, sibling path.
 		{"GET /api/v1/findings", "", false},
 		{"DELETE /api/v1/admin/metrics", "", false},
