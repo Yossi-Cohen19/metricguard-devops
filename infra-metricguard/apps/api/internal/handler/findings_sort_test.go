@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -181,5 +182,63 @@ func TestFindingsList_DefaultSortUnchanged(t *testing.T) {
 	}
 	if resp.Findings[0].ID != newer {
 		t.Fatalf("default sort: want newest first (%s), got %s", newer, resp.Findings[0].ID)
+	}
+}
+
+func TestFindingsList_FindingIDsFilterAccepts229IDs(t *testing.T) {
+	pool := sortTestPool(t)
+	defer pool.Close()
+
+	orgID := "org_filter_ids_" + uuid.NewString()[:8]
+	repo := "acme/bulk-filter"
+	rows := make([]sortSeedRow, 229)
+	ids := make([]string, 229)
+	now := time.Now().UTC()
+	for i := range rows {
+		ids[i] = uuid.NewString()
+		rows[i] = sortSeedRow{
+			ID:        ids[i],
+			Owner:     "team-filter",
+			Cost:      float64(i + 1),
+			CreatedAt: now.Add(time.Duration(i) * time.Second),
+		}
+	}
+	seedFindingsForSort(t, pool, orgID, repo, rows)
+
+	h := &FindingsHandler{db: pool, log: quietLogger()}
+	req := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v1/findings?limit=300&finding_ids="+strings.Join(ids, ","),
+		nil,
+	)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, orgID))
+	rec := httptest.NewRecorder()
+	h.List(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("229 finding_ids: want 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Findings []model.FindingSummary `json:"findings"`
+		Total    int                    `json:"total"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v body=%s", err, rec.Body.String())
+	}
+	if resp.Total != 229 || len(resp.Findings) != 229 {
+		t.Fatalf("229 finding_ids response total=%d len=%d", resp.Total, len(resp.Findings))
+	}
+}
+
+func TestNormalizeFindingIDsRejectsAboveBulkCap(t *testing.T) {
+	ids := make([]string, maxFindingIDsFilter+1)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	if _, ok := normalizeFindingIDs(strings.Join(ids[:maxFindingIDsFilter], ",")); !ok {
+		t.Fatalf("%d finding_ids should be accepted", maxFindingIDsFilter)
+	}
+	if _, ok := normalizeFindingIDs(strings.Join(ids, ",")); ok {
+		t.Fatalf("%d finding_ids should be rejected", maxFindingIDsFilter+1)
 	}
 }

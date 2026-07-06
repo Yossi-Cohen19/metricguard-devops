@@ -32,6 +32,19 @@ describe('bulkUpdateFindingsAction', () => {
     expect(res.updated).toBe(3);
   });
 
+  it('sends the full 229-id selection to the bulk API without truncating it', async () => {
+    const ids = Array.from({ length: 229 }, (_, i) => `id-${i}`);
+    mocks.getOrgLicenseKey.mockResolvedValueOnce('mg_credits_fake');
+    mocks.bulkUpdateFindings.mockResolvedValueOnce({ updated: 229 });
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+
+    const res = await bulkUpdateFindingsAction(ids, 'resolved');
+
+    expect(res.success).toBe(true);
+    expect(res.updated).toBe(229);
+    expect(mocks.bulkUpdateFindings).toHaveBeenCalledWith('mg_credits_fake', ids, 'resolved');
+  });
+
   it('returns no-license error when getOrgLicenseKey returns null', async () => {
     mocks.getOrgLicenseKey.mockResolvedValueOnce(null);
     const { bulkUpdateFindingsAction } = await import('@/lib/actions');

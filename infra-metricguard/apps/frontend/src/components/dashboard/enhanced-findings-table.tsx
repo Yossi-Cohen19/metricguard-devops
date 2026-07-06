@@ -62,7 +62,11 @@ import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.cl
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
 import { FindingsActiveFilterPills } from "@/components/findings/findings-active-filter-pills.client";
-import { FindingsBulkActionBar, type BulkStatus } from "@/components/findings/findings-bulk-action-bar.client";
+import {
+  FindingsBulkActionBar,
+  type BulkCommitResult,
+  type BulkStatus,
+} from "@/components/findings/findings-bulk-action-bar.client";
 import { FindingRowPeekDrawer } from "@/components/findings/finding-row-peek-drawer.client";
 import { FindingTraceFlow, type FindingTraceStage } from "@/components/findings/finding-trace-flow";
 import { applyFilters, parseFilters, serializeFilters, type ActiveFilters } from "@/lib/findings/filter-axes";
@@ -741,14 +745,20 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
 
     const label = status === "suppressed" ? "Suppress" : "Resolve";
     startTransition(async () => {
-      const result = await bulkUpdateFindingsAction(ids, status);
-      if (result.success) {
-        toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
-        setSelectedIds(new Set());
-        router.refresh();
-      } else {
+      try {
+        const result = await bulkUpdateFindingsAction(ids, status);
+        if (result.success) {
+          toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
+          setSelectedIds(new Set());
+          router.refresh();
+        } else {
+          toast.error(`Failed to ${label.toLowerCase()} findings`, {
+            description: result.error,
+          });
+        }
+      } catch (err) {
         toast.error(`Failed to ${label.toLowerCase()} findings`, {
-          description: result.error,
+          description: err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.",
         });
       }
     });
@@ -758,14 +768,21 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   // shape to the existing bulkUpdateFindingsAction (already returns the
   // {success, updated, error} envelope). 4 s undo lives inside the bar.
   const handleBulkCommit = useCallback(
-    async (ids: string[], status: BulkStatus) => {
-      const result = await bulkUpdateFindingsAction(ids, status);
-      if (result.success) {
-        toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
-        setSelectedIds(new Set());
-        router.refresh();
-      } else {
-        toast.error(`Failed to ${status} findings`, { description: result.error });
+    async (ids: string[], status: BulkStatus): Promise<BulkCommitResult> => {
+      try {
+        const result = await bulkUpdateFindingsAction(ids, status);
+        if (result.success) {
+          toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
+          router.refresh();
+          return { success: true };
+        }
+        const error = result.error || "Bulk action failed. Selection was preserved so you can retry.";
+        toast.error(`Failed to ${status} findings`, { description: error });
+        return { success: false, error };
+      } catch (err) {
+        const error = err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.";
+        toast.error(`Failed to ${status} findings`, { description: error });
+        return { success: false, error };
       }
     },
     [router],

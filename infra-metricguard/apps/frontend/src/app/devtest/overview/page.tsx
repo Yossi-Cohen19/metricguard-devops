@@ -35,8 +35,6 @@ export default async function TestOverviewPage({
         gradeDelta={+1}
         policyPassRate={0.87}
         policyPassDelta={+0.02}
-        savedThisQuarter={48_320}
-        shippedFixes={31}
         activeFindings={47}
         activeFindingsDelta={-8}
       />

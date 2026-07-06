@@ -58,6 +58,38 @@ func seedFindingForBulk(t *testing.T, pool *pgxpool.Pool, org, repo, reason stri
 	return findingID
 }
 
+func seedFindingsForBulk(t *testing.T, pool *pgxpool.Pool, org, repo string, count int) []string {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org); err != nil {
+		t.Fatalf("seed org %s: %v", org, err)
+	}
+	reportID := uuid.NewString()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_reports (id, org_id, repository, raw_report) VALUES ($1,$2,$3,'{}'::jsonb)`,
+		reportID, org, repo,
+	); err != nil {
+		t.Fatalf("seed sarif_report: %v", err)
+	}
+	ids := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		findingID := uuid.NewString()
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO findings (id, report_id, org_id, rule_id, severity, message, repository,
+			                       file_path, estimated_monthly_cost, status, suppression_reason)
+			 VALUES ($1, $2, $3, 'MG-GO-SSA-PARAM', 'high', 'seeded', $4, 'svc/h.go', 100, 'open', '')`,
+			findingID, reportID, org, repo,
+		); err != nil {
+			t.Fatalf("seed finding %d: %v", i, err)
+		}
+		ids = append(ids, findingID)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1`, reportID)
+	})
+	return ids
+}
+
 func patchBulk(t *testing.T, h *FindingsHandler, org string, body model.BulkUpdateRequest) *httptest.ResponseRecorder {
 	t.Helper()
 	raw, err := json.Marshal(body)
@@ -116,6 +148,63 @@ func TestFindingsBulk_CrossTenantOnlyFlipsCallerRow(t *testing.T) {
 		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgA)
 		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgB)
 	})
+}
+
+func TestFindingsBulk_Updates229IDs(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := NewFindingsHandler(pool, quietLogger(), nil)
+	org := "org_bulk_229_" + uuid.NewString()[:8]
+	ids := seedFindingsForBulk(t, pool, org, "acme/payments", 229)
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id=$1`, org) })
+
+	rec := patchBulk(t, h, org, model.BulkUpdateRequest{
+		FindingIDs: ids,
+		Status:     "resolved",
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("229 ids: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Updated int64  `json:"updated"`
+		Status  string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if got.Updated != 229 || got.Status != "resolved" {
+		t.Fatalf("response = %+v, want updated=229 status=resolved", got)
+	}
+	var resolved int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM findings WHERE org_id=$1 AND id = ANY($2) AND status='resolved'`,
+		org, ids,
+	).Scan(&resolved); err != nil {
+		t.Fatalf("count resolved: %v", err)
+	}
+	if resolved != 229 {
+		t.Fatalf("resolved rows = %d, want 229", resolved)
+	}
+}
+
+func TestFindingsBulk_ExactMaxIDsAccepted(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := NewFindingsHandler(pool, quietLogger(), nil)
+	const org = "org_bulk_exact_max_ids"
+	if _, err := pool.Exec(context.Background(), `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id=$1`, org) })
+
+	ids := make([]string, 1000)
+	for i := range ids {
+		ids[i] = uuid.NewString()
+	}
+	rec := patchBulk(t, h, org, model.BulkUpdateRequest{FindingIDs: ids, Status: "open"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("1000 ids: got %d want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
 }
 
 func TestFindingsBulk_TooManyIDsReturns400(t *testing.T) {
@@ -195,7 +284,7 @@ func TestFindingsBulk_ResolvedSetsResolvedAt_OpenClearsIt(t *testing.T) {
 }
 
 // Pin for audit batch rank=8 (commit b020daf43). Status-only bulk action
-// (Reason='') must preserve the prior suppression_reason rather than
+// (Reason=”) must preserve the prior suppression_reason rather than
 // blanking it. A subsequent non-empty Reason overrides.
 func TestFindingsBulk_EmptyReasonPreservesPriorReason(t *testing.T) {
 	pool := b1TestPool(t)
