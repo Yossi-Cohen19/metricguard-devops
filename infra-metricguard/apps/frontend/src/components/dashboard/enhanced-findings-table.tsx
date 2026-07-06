@@ -111,6 +111,30 @@ function formatLocation(finding: Pick<FindingSummary, "file_path" | "start_line"
     : finding.file_path;
 }
 
+function issueGroupKey(finding: Pick<FindingSummary, "fingerprint" | "id">): string {
+  return finding.fingerprint?.trim() || finding.id;
+}
+
+function isActiveIssueObservation(finding: FindingSummary): boolean {
+  const key = classifierSignalKey(finding.classification);
+  return key === "TRUE_DANGER" || key === "NEEDS_REVIEW";
+}
+
+function sortIssueObservations(a: FindingSummary, b: FindingSummary): number {
+  const classRank = (finding: FindingSummary) =>
+    classifierSignalKey(finding.classification) === "TRUE_DANGER" ? 0 : 1;
+  const byClass = classRank(a) - classRank(b);
+  if (byClass !== 0) return byClass;
+
+  const bySeverity = (severityOrder[a.severity] ?? 99) - (severityOrder[b.severity] ?? 99);
+  if (bySeverity !== 0) return bySeverity;
+
+  const byFile = a.file_path.localeCompare(b.file_path);
+  if (byFile !== 0) return byFile;
+
+  return (a.start_line ?? 0) - (b.start_line ?? 0);
+}
+
 function formatSeries(value: number | null | undefined): string | null {
   return typeof value === "number" && Number.isFinite(value) && value > 0
     ? value.toLocaleString()
@@ -357,6 +381,69 @@ function FindingInspectorSnippet({ finding }: { finding: FindingSummary }) {
       <pre className="max-h-28 overflow-hidden whitespace-pre-wrap rounded-md bg-muted/35 p-2 text-xs leading-5">
         <code>{snippet}</code>
       </pre>
+    </div>
+  );
+}
+
+function IssueObservationLines({
+  anchorId,
+  observations,
+}: {
+  anchorId: string;
+  observations: FindingSummary[];
+}) {
+  return (
+    <div
+      id={`issue-observations-${anchorId}`}
+      data-testid="finding-issue-observations"
+      className="rounded-lg border border-border/80 bg-background/80 p-3 shadow-[inset_0_1px_0_hsl(var(--border)/0.55)]"
+    >
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <p className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+          Active issue lines
+        </p>
+        <span className="font-mono text-[10px] text-muted-foreground">
+          {observations.length} TD/NR
+        </span>
+      </div>
+      {observations.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          No TRUE_DANGER or NEEDS_REVIEW observation lines were returned for this issue.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {observations.map((observation) => {
+            const snippet = observation.code_snippet?.trim();
+            return (
+              <div
+                key={observation.id}
+                data-testid="finding-issue-observation-row"
+                className="rounded-md border border-border/70 bg-muted/20 p-3"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <code className="min-w-0 max-w-full truncate font-mono text-xs text-foreground">
+                    {formatLocation(observation)}
+                  </code>
+                  <FindingClassificationBadge
+                    classification={observation.classification}
+                    matchedGate={observation.matched_gate}
+                  />
+                  <Badge variant={severityVariant[observation.severity] ?? "default"}>
+                    {observation.severity}
+                  </Badge>
+                </div>
+                {snippet ? (
+                  <pre className="mt-2 max-h-24 overflow-auto whitespace-pre-wrap rounded bg-neutral-950 p-2 text-xs leading-5 text-neutral-200">
+                    <code>{snippet}</code>
+                  </pre>
+                ) : (
+                  <p className="mt-2 text-xs text-muted-foreground">Snippet unavailable in findings payload.</p>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -646,6 +733,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     { id: 'estimated_monthly_cost', desc: true },
   ]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
   async function handleBulkAction(status: "suppressed" | "resolved") {
     const ids = Array.from(selectedIds);
@@ -725,6 +813,25 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     return result;
   }, [data, filters, showSuppressed]);
 
+  const observationsByIssueKey = useMemo(() => {
+    const groups = new Map<string, FindingSummary[]>();
+    for (const finding of filteredData) {
+      if (!isActiveIssueObservation(finding)) continue;
+      const key = issueGroupKey(finding);
+      groups.set(key, [...(groups.get(key) ?? []), finding]);
+    }
+    for (const [key, observations] of groups) {
+      groups.set(key, [...observations].sort(sortIssueObservations));
+    }
+    return groups;
+  }, [filteredData]);
+
+  useEffect(() => {
+    if (expandedRowId && !filteredData.some((finding) => finding.id === expandedRowId)) {
+      setExpandedRowId(null);
+    }
+  }, [expandedRowId, filteredData]);
+
   const [activeFindingId, setActiveFindingId] = useState<string | null>(filteredData[0]?.id ?? null);
   useEffect(() => {
     if (filteredData.length === 0) {
@@ -794,7 +901,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
           checked={selectedIds.size > 0 && selectedIds.size === filteredData.length}
           onCheckedChange={(checked) => {
             if (checked) {
-              setSelectedIds(new Set(filteredData.map(f => f.id)));
+              setSelectedIds(new Set(filteredData.map((finding) => finding.id)));
             } else {
               setSelectedIds(new Set());
             }
@@ -806,10 +913,12 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         <Checkbox
           checked={selectedIds.has(row.original.id)}
           onCheckedChange={(checked) => {
-            const next = new Set(selectedIds);
-            if (checked) next.add(row.original.id);
-            else next.delete(row.original.id);
-            setSelectedIds(next);
+            setSelectedIds((current) => {
+              const next = new Set(current);
+              if (checked) next.add(row.original.id);
+              else next.delete(row.original.id);
+              return next;
+            });
           }}
           aria-label={`Select finding ${row.original.rule_id}`}
           onClick={(e) => e.stopPropagation()}
@@ -1106,6 +1215,8 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                       const isSuppressed = row.original.status === "suppressed";
                       const f = row.original;
                       const isActive = activeFindingId === f.id;
+                      const isExpanded = expandedRowId === f.id;
+                      const issueObservations = observationsByIssueKey.get(issueGroupKey(f)) ?? [];
                       const rowClasses = cn(
                         "cursor-pointer transition-colors outline-none focus-visible:bg-accent/40 focus-visible:ring-1 focus-visible:ring-primary/40",
                         isActive ? "bg-primary/[0.02] shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-accent/25",
@@ -1123,70 +1234,82 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                           ? Math.min(index, 5) * 0.04
                           : 0;
                       return (
-                      <Fragment key={row.id}>
-                      <MotionTableRow
-                        layout={!prefersReducedMotion}
-                        initial={animateEntrance ? { opacity: 0, y: 6 } : false}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0 }}
-                        transition={{
-                          duration: prefersReducedMotion ? 0 : DURATION.base,
-                          ease: EASE.outQuart,
-                          delay: staggerDelay,
-                        }}
-                        data-row-animated=""
-                        className={rowClasses}
-                        style={isTrueDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
-                        data-ssa-danger={isSsaDanger ? "true" : undefined}
-                        // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
-                        // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->
-                        // setPeekId). Stamped here so /preview/findings can assert
-                        // the surface is mounted without exercising hover timing.
-                        data-testid="finding-row-peek-trigger"
-                        tabIndex={0}
-                        aria-selected={isActive}
-                        onClick={() => setActiveFindingId(f.id)}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") router.push(`/findings/${f.id}`);
-                          if (event.key === " ") {
-                            event.preventDefault();
-                            setActiveFindingId(f.id);
-                          }
-                        }}
-                        onMouseEnter={() => onRowEnter(f.id)}
-                        onMouseLeave={onRowLeave}
-                      >
-                        {row.getVisibleCells().map((cell) => {
-                          const isCheckbox = cell.column.id === "select";
-                          if (isCheckbox) {
-                            return (
-                              <TableCell key={cell.id}>
-                                {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                        <Fragment key={row.id}>
+                          <MotionTableRow
+                            layout={!prefersReducedMotion}
+                            initial={animateEntrance ? { opacity: 0, y: 6 } : false}
+                            animate={{ opacity: 1, y: 0 }}
+                            exit={{ opacity: 0 }}
+                            transition={{
+                              duration: prefersReducedMotion ? 0 : DURATION.base,
+                              ease: EASE.outQuart,
+                              delay: staggerDelay,
+                            }}
+                            data-row-animated=""
+                            className={rowClasses}
+                            style={isTrueDanger ? { borderLeft: "2px solid var(--mg-danger)" } : undefined}
+                            data-ssa-danger={isSsaDanger ? "true" : undefined}
+                            // Plan 4 Phase 2 Task 7.6 — populated-state audit harness.
+                            // Each row is a peek-drawer trigger (mouseenter -> 300 ms ->
+                            // setPeekId). Stamped here so /preview/findings can assert
+                            // the surface is mounted without exercising hover timing.
+                            data-testid="finding-row-peek-trigger"
+                            tabIndex={0}
+                            aria-selected={isActive}
+                            data-expanded={isExpanded ? "true" : undefined}
+                            onClick={() => {
+                              setActiveFindingId(f.id);
+                              setExpandedRowId((current) => current === f.id ? null : f.id);
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter") router.push(`/findings/${f.id}`);
+                              if (event.key === " ") {
+                                event.preventDefault();
+                                setActiveFindingId(f.id);
+                                setExpandedRowId((current) => current === f.id ? null : f.id);
+                              }
+                            }}
+                            onMouseEnter={() => onRowEnter(f.id)}
+                            onMouseLeave={onRowLeave}
+                          >
+                            {row.getVisibleCells().map((cell) => {
+                              const isCheckbox = cell.column.id === "select";
+                              if (isCheckbox) {
+                                return (
+                                  <TableCell key={cell.id}>
+                                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                  </TableCell>
+                                );
+                              }
+                              return (
+                                <TableCell key={cell.id} className="px-4 py-3">
+                                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                </TableCell>
+                              );
+                            })}
+                          </MotionTableRow>
+                          {isExpanded && (
+                            <TableRow data-testid="finding-issue-observations-row">
+                              <TableCell colSpan={columns.length} className="bg-muted/10 p-3">
+                                <IssueObservationLines anchorId={f.id} observations={issueObservations} />
                               </TableCell>
-                            );
-                          }
-                          return (
-                            <TableCell key={cell.id} className="px-4 py-3">
-                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                            </TableCell>
-                          );
-                        })}
-                      </MotionTableRow>
-                      {showPeek && licenseKey && (
-                        <TableRow>
-                          <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
-                            <FindingRowPeekDrawer
-                              openId={peekId}
-                              licenseKey={licenseKey}
-                              filePath={f.file_path}
-                              startLine={f.start_line ?? 0}
-                              findingId={f.id}
-                              onClose={closePeek}
-                            />
-                          </TableCell>
-                        </TableRow>
-                      )}
-                      </Fragment>
+                            </TableRow>
+                          )}
+                          {showPeek && licenseKey && (
+                            <TableRow>
+                              <TableCell colSpan={columns.length} className="p-2 bg-muted/10">
+                                <FindingRowPeekDrawer
+                                  openId={peekId}
+                                  licenseKey={licenseKey}
+                                  filePath={f.file_path}
+                                  startLine={f.start_line ?? 0}
+                                  findingId={f.id}
+                                  onClose={closePeek}
+                                />
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </Fragment>
                       );
                     })}
                     </AnimatePresence>

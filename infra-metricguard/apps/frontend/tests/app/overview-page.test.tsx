@@ -58,12 +58,14 @@ import OverviewPage from "@/app/(dashboard)/overview/page";
 describe("OverviewPage (Increment 4)", () => {
   it("renders hero skeleton via Suspense fallback, then RiskStrip + KpiStrip", async () => {
     const ui = await OverviewPage();
-    render(ui);
+    const { container } = render(ui);
     // "Risk Grade" appears in both the new RiskStrip header and the legacy
     // SecurityScore caption — both intentional; assert at least one exists.
     expect(screen.getAllByText(/risk grade/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/uploaded scans/i).length).toBeGreaterThan(0);
     expect(screen.getByRole("status", { name: /loading hero finding/i })).toBeInTheDocument();
+    expect(container.querySelector('[data-testid="overview-section-cost-hotspot-treemap"]')).toBeNull();
+    expect(screen.queryByText("Cost Hotspot")).not.toBeInTheDocument();
   });
 
   it("exports experimental_ppr = true for PPR opt-in", async () => {

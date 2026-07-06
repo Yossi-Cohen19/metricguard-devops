@@ -95,6 +95,8 @@ describe('Findings page populated branch — Phase 2 integration pin', () => {
     expect(container.textContent).toMatch(/\$2,400\/mo at risk/);
     // Pre-existing TopOfBacklogRail (mounted on populated branch)
     expect(container.querySelectorAll('[data-testid="top-of-backlog-card"]').length).toBeGreaterThan(0);
+    expect(container.textContent).toContain('Active Issues');
+    expect(container.textContent).not.toContain('All Findings');
   });
 });
 
