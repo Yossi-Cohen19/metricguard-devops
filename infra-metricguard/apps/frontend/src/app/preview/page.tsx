@@ -53,10 +53,10 @@ const timeline = [
 ];
 
 const hotspots = [
-  { repository: "billing-service", critical_count: 5, high_count: 8, estimated_cost: 1420 },
-  { repository: "data-pipeline", critical_count: 3, high_count: 6, estimated_cost: 980 },
-  { repository: "user-service", critical_count: 2, high_count: 5, estimated_cost: 720 },
-  { repository: "api-gateway", critical_count: 1, high_count: 4, estimated_cost: 540 },
+  { repository: "payments-ledger", critical_count: 5, high_count: 8, estimated_cost: 1420 },
+  { repository: "telemetry-ingest", critical_count: 3, high_count: 6, estimated_cost: 980 },
+  { repository: "identity-api", critical_count: 2, high_count: 5, estimated_cost: 720 },
+  { repository: "edge-router", critical_count: 1, high_count: 4, estimated_cost: 540 },
   { repository: "order-service", critical_count: 2, high_count: 2, estimated_cost: 380 },
 ];
 

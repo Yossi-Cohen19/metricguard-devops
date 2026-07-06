@@ -1,9 +1,7 @@
 export const experimental_ppr = true;
 
 import { Suspense } from "react";
-import { Download } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
 import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
 import { LicenseProvisioningPending } from "@/components/dashboard/license-provisioning-pending.client";
@@ -74,7 +72,7 @@ export default async function OverviewPage() {
   const licenseKey = await getLicenseKey();
 
   const headerBlock = (
-    <div className="flex items-center justify-between">
+    <div>
       <div>
         {/* Plan 4 Phase 3 Inc 13 Task 13.9 — cross-page H1 icon-prefix rule. */}
         <div className="flex items-center gap-3">
@@ -86,10 +84,6 @@ export default async function OverviewPage() {
           Financial debt, risk posture, and cardinality intelligence.
         </p>
       </div>
-      <Button variant="outline" size="sm" className="gap-2" disabled={!licenseKey}>
-        <Download className="h-3.5 w-3.5" />
-        Export PDF Report
-      </Button>
     </div>
   );
 

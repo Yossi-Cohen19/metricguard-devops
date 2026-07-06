@@ -12,7 +12,7 @@ export const dynamic = "force-dynamic";
 
 const baseFinding = {
   severity: "critical",
-  repository: "billing-service",
+  repository: "payments-ledger",
   file_path: "internal/metrics/prometheus.go",
   start_line: 42,
   end_line: 48,

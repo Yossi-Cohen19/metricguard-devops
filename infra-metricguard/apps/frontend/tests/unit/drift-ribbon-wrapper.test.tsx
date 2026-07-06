@@ -13,7 +13,7 @@ import { DriftRibbonWrapper } from '@/components/dashboard/policies/drift-ribbon
 import type { DriftEvent } from '@/components/dashboard/policies/policy-drift-ribbon.client';
 
 const EVT: DriftEvent = {
-  repository: 'api-gateway',
+  repository: 'edge-router',
   previous_hash: 'a3f1b9c2',
   current_hash: '7c0d44ab',
   previous_body: 'fail_on:\n  critical: 0\n',
@@ -35,7 +35,7 @@ describe('<DriftRibbonWrapper />', () => {
     // 2026-06-01 abc04f2d3 moved this drawer to Radix Sheet. SheetTitle now
     // supplies the accessible name; aria-label is present but lower priority.
     const dlg = await screen.findByRole('dialog', {
-      name: /policy diff.*api-gateway/i,
+      name: /policy diff.*edge-router/i,
     });
     expect(dlg).toBeInTheDocument();
   });

@@ -40,8 +40,8 @@ describe('renderPoliciesPage — dev-only fixture fallback (Plan 4 Phase 2 Task 
 
     // Evaluation History card header.
     expect(html).toContain('Evaluation History');
-    // Fixture row repository (Task 9.2 row 1+2 are `acme/billing-service`).
-    expect(html).toContain('billing-service');
+    // Fixture row repository (Task 9.2 row 1+2 are `acme/payments-ledger`).
+    expect(html).toContain('payments-ledger');
     // PolicySourcePanel renders "Active policy" trigger.
     expect(html).toContain('Active policy');
     // ViolationToFindingsBridge for row 2 (3 finding_ids).

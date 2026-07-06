@@ -91,7 +91,7 @@ const WITH_AFTER_FIXTURE: FindingDetail = {
   rule_id: "MG-GO-001",
   message:
     "Prometheus metric 'http_requests_total' uses unbounded label 'user_id' creating infinite cardinality.",
-  repository: "billing-service",
+  repository: "payments-ledger",
   file_path: "internal/metrics/prometheus.go",
   start_line: 42,
   end_line: 48,

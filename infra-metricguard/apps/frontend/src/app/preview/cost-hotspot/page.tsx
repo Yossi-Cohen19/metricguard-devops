@@ -22,10 +22,10 @@ export const metadata = {
 // Varied total_cost / finding_count / critical_count / high_count so the
 // treemap shows a spread of cell sizes and density buckets (clean → critical).
 const repos: RepositoryCost[] = [
-  { repository: "acme/billing-service", total_cost: 8200, finding_count: 42, critical_count: 12, high_count: 18 },
-  { repository: "acme/data-pipeline", total_cost: 4600, finding_count: 24, critical_count: 4, high_count: 9 },
-  { repository: "acme/api-gateway", total_cost: 3100, finding_count: 17, critical_count: 1, high_count: 6 },
-  { repository: "acme/user-service", total_cost: 1850, finding_count: 11, critical_count: 0, high_count: 3 },
+  { repository: "acme/payments-ledger", total_cost: 8200, finding_count: 42, critical_count: 12, high_count: 18 },
+  { repository: "acme/telemetry-ingest", total_cost: 4600, finding_count: 24, critical_count: 4, high_count: 9 },
+  { repository: "acme/edge-router", total_cost: 3100, finding_count: 17, critical_count: 1, high_count: 6 },
+  { repository: "acme/identity-api", total_cost: 1850, finding_count: 11, critical_count: 0, high_count: 3 },
   { repository: "acme/order-service", total_cost: 1240, finding_count: 8, critical_count: 0, high_count: 1 },
   { repository: "acme/notifications", total_cost: 620, finding_count: 4, critical_count: 0, high_count: 0 },
   { repository: "acme/infra-configs", total_cost: 280, finding_count: 2, critical_count: 0, high_count: 0 },

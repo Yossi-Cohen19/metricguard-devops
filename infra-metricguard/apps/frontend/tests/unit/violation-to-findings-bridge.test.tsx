@@ -10,12 +10,12 @@ describe('<ViolationToFindingsBridge />', () => {
   it('renders "View N findings →" with the ID-precise href when finding_ids are present', () => {
     render(
       <ViolationToFindingsBridge
-        repository="api-gateway"
+        repository="edge-router"
         violation={{ rule: 'fail_on.critical', message: 'x', finding_ids: ['f-1', 'f-2', 'f-3'] }}
       />,
     );
     const a = screen.getByRole('link', { name: /view 3 findings/i });
-    expect(a).toHaveAttribute('href', '/findings?repository=api-gateway&finding_ids=f-1%2Cf-2%2Cf-3');
+    expect(a).toHaveAttribute('href', '/findings?repository=edge-router&finding_ids=f-1%2Cf-2%2Cf-3');
   });
 
   it('renders "View related findings →" with the repo-only href when finding_ids are missing', () => {

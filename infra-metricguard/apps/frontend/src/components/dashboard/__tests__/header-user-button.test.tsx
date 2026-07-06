@@ -50,11 +50,14 @@ import { Header } from '@/components/dashboard/header';
 
 describe('<Header /> hosts the Clerk UserButton in the right cluster (Inc 13 Task 13.7)', () => {
   it('renders the Clerk UserButton as a descendant of the <header> element', () => {
-    const { container, getByTestId } = render(<Header />);
+    const { container, getByRole, getByTestId } = render(<Header />);
     const userBtn = getByTestId('clerk-user-button');
     expect(userBtn).toBeInTheDocument();
     const header = container.querySelector('header');
     expect(header).not.toBeNull();
     expect(header!.contains(userBtn)).toBe(true);
+    expect(getByRole('button', { name: 'Open dashboard page search' })).toHaveTextContent(
+      'Search pages',
+    );
   });
 });

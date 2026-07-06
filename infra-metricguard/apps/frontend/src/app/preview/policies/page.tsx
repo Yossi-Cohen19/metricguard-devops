@@ -14,11 +14,11 @@ export const metadata = {
 
 const results = [
   {
-    id: "1", repository: "billing-service", policy_hash: "abc123",
+    id: "1", repository: "payments-ledger", policy_hash: "abc123",
     passed: true, violations: [], evaluated_at: "2026-03-27T10:00:00Z",
   },
   {
-    id: "2", repository: "data-pipeline", policy_hash: "abc123",
+    id: "2", repository: "telemetry-ingest", policy_hash: "abc123",
     passed: false,
     violations: [
       { rule: "max_cost_per_pr_usd", message: "PR exceeds $500/mo cost budget", threshold: "500", actual: "1420" },
@@ -27,11 +27,11 @@ const results = [
     evaluated_at: "2026-03-26T14:30:00Z",
   },
   {
-    id: "3", repository: "user-service", policy_hash: "abc123",
+    id: "3", repository: "identity-api", policy_hash: "abc123",
     passed: true, violations: [], evaluated_at: "2026-03-25T09:15:00Z",
   },
   {
-    id: "4", repository: "api-gateway", policy_hash: "def456",
+    id: "4", repository: "edge-router", policy_hash: "def456",
     passed: false,
     violations: [{ rule: "max_new_findings", message: "PR introduces 8 new findings (limit: 5)", threshold: "5", actual: "8" }],
     evaluated_at: "2026-03-24T16:45:00Z",
