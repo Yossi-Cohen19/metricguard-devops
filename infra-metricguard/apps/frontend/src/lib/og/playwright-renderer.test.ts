@@ -34,5 +34,5 @@ describe('renderHeroScreenshot', () => {
 
   afterAll(async () => {
     await _disposeBrowser();
-  });
+  }, 30_000);
 });

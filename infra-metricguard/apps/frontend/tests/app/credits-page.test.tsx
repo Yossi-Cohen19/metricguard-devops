@@ -15,16 +15,21 @@ describe('credits/page.tsx — RSC shell shape', () => {
     expect(src).toMatch(/export\s+default\s+async\s+function/);
   });
 
-  it('renders the CreditsHero, BundleLadder, LedgerTable, AutoRefillToggle, CouponRedeemForm, ReservationsDrawer', () => {
-    for (const name of ['CreditsHero', 'BundleLadder', 'LedgerTable', 'AutoRefillToggle', 'CouponRedeemForm', 'ReservationsDrawer']) {
+  it('renders the CreditsHero, BundleLadder, LedgerTable, CouponRedeemForm, ReservationsDrawer', () => {
+    for (const name of ['CreditsHero', 'BundleLadder', 'LedgerTable', 'CouponRedeemForm', 'ReservationsDrawer']) {
       expect(src.includes(`<${name}`), `missing <${name}`).toBe(true);
     }
   });
 
-  it('wraps each below-the-fold island in <Suspense fallback=...>', () => {
-    // 3 below-the-fold suspense islands minimum (ledger, auto-refill, reservations-drawer client wrapper)
+  it('renders without the Auto-refill launch-deferred section', () => {
+    // Lane 42 directive, 2026-07-06: remove the post-launch card whose API
+    // endpoint does not exist; the launch page must not render the section.
+    expect(src).not.toMatch(/AutoRefill|auto-refill|autoRefill|auto_refill/);
+  });
+
+  it('wraps each async island in <Suspense fallback=...>', () => {
     const count = (src.match(/<Suspense\b/g) || []).length;
-    expect(count).toBeGreaterThanOrEqual(3);
+    expect(count).toBeGreaterThanOrEqual(2);
   });
 
   it('does NOT call auth() or cookies() above the first <Suspense> (silent PPR downgrade guard)', () => {

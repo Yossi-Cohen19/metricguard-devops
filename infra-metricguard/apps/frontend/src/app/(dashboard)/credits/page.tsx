@@ -3,19 +3,17 @@ import {
   loadAboveFold,
   loadLedger,
   loadReservations,
-  loadAutoRefill,
 } from './_data';
 import { BundleLadder } from '@/components/credits/bundle-ladder';
 import { LedgerTable } from '@/components/credits/ledger-table.client';
-import { AutoRefillToggle } from '@/components/credits/auto-refill-toggle.client';
 import { CreditsBalanceShell } from '@/components/credits/credits-balance-shell.client';
 import { ServiceUnavailable } from '@/components/dashboard/service-unavailable';
 import { PageH1 } from '@/components/dashboard/page-h1';
 
 // Plan 2 Inc 5 Task 5.12 — Credits RSC shell with Suspense islands.
 //
-// Spec 2 §7.2(f): three below-the-fold Suspense islands (HeroIsland,
-// AutoRefillIsland, LedgerIsland) each with a section-shaped skeleton
+// Spec 2 §7.2(f): async Suspense islands (HeroIsland and LedgerIsland)
+// each have a section-shaped skeleton
 // sized to the final island so CLS stays at 0. No Clerk-session or
 // next/headers reads live above the first Suspense boundary (silent PPR
 // downgrade guard pinned by tests/app/credits-page.test.tsx).
@@ -27,7 +25,6 @@ import { PageH1 } from '@/components/dashboard/page-h1';
 // Top-level islands rendered directly here:
 //   <BundleLadder /> — RSC pricing grid (Task 5.6).
 //   <LedgerTable /> — client island for sort + CSV export (Task 5.10).
-//   <AutoRefillToggle /> — client island for the auto-refill switch.
 
 // Section-shaped skeletons — same heights as the final islands so CLS = 0.
 function HeroSkeleton() {
@@ -38,11 +35,6 @@ function HeroSkeleton() {
 function LedgerSkeleton() {
   return (
     <div className="rounded-lg border border-border bg-card h-[320px] animate-pulse" />
-  );
-}
-function AutoRefillSkeleton() {
-  return (
-    <div className="rounded-xl border border-border bg-card h-[124px] animate-pulse" />
   );
 }
 
@@ -68,24 +60,6 @@ async function HeroIsland() {
 async function LedgerIsland() {
   const ledger = await loadLedger();
   return <LedgerTable input={ledger} />;
-}
-
-async function AutoRefillIsland() {
-  const [auto, above] = await Promise.all([
-    loadAutoRefill(),
-    loadAboveFold(),
-  ]);
-  // Audit batch rank=30 — when loadAboveFold is unavailable we cannot
-  // truthfully claim "no prior purchase" (would suppress the upsell);
-  // default to true so the toggle stays accessible. The HeroIsland's
-  // ServiceUnavailable banner above already communicates the outage.
-  const hasPriorPurchase = above.kind === 'ok' ? above.hasPriorPurchase : true;
-  return (
-    <AutoRefillToggle
-      initial={auto}
-      hasPriorPurchase={hasPriorPurchase}
-    />
-  );
 }
 
 export default async function CreditsPage() {
@@ -120,10 +94,6 @@ export default async function CreditsPage() {
       </Suspense>
 
       <BundleLadder />
-
-      <Suspense fallback={<AutoRefillSkeleton />}>
-        <AutoRefillIsland />
-      </Suspense>
 
       <Suspense fallback={<LedgerSkeleton />}>
         <LedgerIsland />

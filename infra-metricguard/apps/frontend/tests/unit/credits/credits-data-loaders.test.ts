@@ -2,9 +2,9 @@
 // data loaders at src/app/(dashboard)/credits/_data.ts.
 //
 // Regression pin for commit 1c3f73706:
-//   "fix(frontend/credits): wrap loadLedger/loadReservations/loadAutoRefill
+//   "fix(frontend/credits): wrap loadLedger/loadReservations
 //    in defensive try/catch"
-// Before that commit, an uncaught fetch reject from any of the three
+// Before that commit, an uncaught fetch reject from either
 // below-the-fold loaders bubbled past its <Suspense> island and replaced
 // the entire /credits route with "Page failed to load". loadAboveFold has
 // a NESTED structure: an INNER `.catch` on fetchLedger inside the
@@ -13,8 +13,8 @@
 // outer catch is the last-resort safe default for balance failures.
 //
 // We mock the transport seams (@/lib/api-server, @/lib/credits/api) and stub
-// global.fetch for the inline `call()` helper. Each loader gets three rows:
-// happy path, no-license, fetch-throws.
+// global.fetch for the inline `call()` helper. Each remaining below-fold
+// loader gets three rows: happy path, no-license, fetch-throws.
 
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 
@@ -24,7 +24,6 @@ const mocks = vi.hoisted(() => ({
   getOrgLicenseKey: vi.fn<() => Promise<string | null>>(),
   fetchLedger: vi.fn(),
   fetchReservations: vi.fn(),
-  fetchAutoRefill: vi.fn(),
 }));
 
 vi.mock('@/lib/api-server', () => ({
@@ -34,14 +33,12 @@ vi.mock('@/lib/api-server', () => ({
 vi.mock('@/lib/credits/api', () => ({
   fetchLedger: mocks.fetchLedger,
   fetchReservations: mocks.fetchReservations,
-  fetchAutoRefill: mocks.fetchAutoRefill,
 }));
 
 beforeEach(() => {
   mocks.getOrgLicenseKey.mockReset();
   mocks.fetchLedger.mockReset();
   mocks.fetchReservations.mockReset();
-  mocks.fetchAutoRefill.mockReset();
   // Default: license present so the inline call() doesn't short-circuit.
   mocks.getOrgLicenseKey.mockResolvedValue('mg_credits_fake_key');
   vi.unstubAllGlobals();
@@ -196,28 +193,5 @@ describe('loadReservations', () => {
     mocks.fetchReservations.mockRejectedValue(new Error('econn_reset'));
     const { loadReservations } = await freshLoaders();
     await expect(loadReservations()).resolves.toEqual([]);
-  });
-});
-
-describe('loadAutoRefill', () => {
-  const DEFAULT_AR = { enabled: false, threshold_credits: 5, payment_method_last4: null };
-
-  it('happy path — returns wired AutoRefillState', async () => {
-    const wired = { enabled: true, threshold_credits: 10, payment_method_last4: '4242' };
-    mocks.fetchAutoRefill.mockResolvedValue(wired);
-    const { loadAutoRefill } = await freshLoaders();
-    await expect(loadAutoRefill()).resolves.toEqual(wired);
-  });
-
-  it('getOrgLicenseKey returns null (via fetchAutoRefill throw) → safe default', async () => {
-    mocks.fetchAutoRefill.mockRejectedValue(new Error('no_license'));
-    const { loadAutoRefill } = await freshLoaders();
-    await expect(loadAutoRefill()).resolves.toEqual(DEFAULT_AR);
-  });
-
-  it('underlying fetch throws → safe default', async () => {
-    mocks.fetchAutoRefill.mockRejectedValue(new Error('econn_reset'));
-    const { loadAutoRefill } = await freshLoaders();
-    await expect(loadAutoRefill()).resolves.toEqual(DEFAULT_AR);
   });
 });

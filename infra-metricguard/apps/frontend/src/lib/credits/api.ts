@@ -1,8 +1,8 @@
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { metricguardApiUrl } from "@/lib/api-url";
 import {
-  fixtureReservations, fixtureLedger, fixtureAutoRefill, validateCouponFixture,
-  type AutoRefillState, type CouponValidation,
+  fixtureReservations, fixtureLedger, validateCouponFixture,
+  type CouponValidation,
 } from './fixtures';
 import type { LedgerInput, LedgerReservation } from './ledger';
 
@@ -34,11 +34,6 @@ export async function fetchLedger(): Promise<LedgerInput> {
   return call<LedgerInput>('/api/v1/credits/ledger');
 }
 
-export async function fetchAutoRefill(): Promise<AutoRefillState> {
-  if (useFixtures()) return fixtureAutoRefill();
-  return call<AutoRefillState>('/api/v1/credits/auto-refill');
-}
-
 export async function validateCoupon(code: string): Promise<CouponValidation> {
   if (useFixtures()) return validateCouponFixture(code);
   return call<CouponValidation>('/api/v1/coupons/validate', {
@@ -62,9 +57,4 @@ export async function releaseReservation(id: string): Promise<{ released: boolea
     },
   );
   return { released: out.released ?? out.ok ?? false };
-}
-
-export async function updateAutoRefill(patch: Partial<AutoRefillState>): Promise<AutoRefillState> {
-  if (useFixtures()) return { ...fixtureAutoRefill(), ...patch };
-  return call<AutoRefillState>('/api/v1/credits/auto-refill', { method: 'PATCH', body: JSON.stringify(patch) });
 }

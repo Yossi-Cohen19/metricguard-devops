@@ -37,6 +37,9 @@ import { adminApiHeaders } from "@/lib/admin-headers";
 import { metricguardApiUrl } from "@/lib/api-url";
 
 const API_URL = metricguardApiUrl();
+const FINDING_IDS_GET_CHUNK_SIZE = 100;
+const DEFAULT_FINDINGS_LIMIT = 200;
+const MAX_FINDINGS_LIMIT = 1000;
 
 interface ApiOptions {
   method?: string;
@@ -326,7 +329,7 @@ export type { ResolvedTeam };
 
 // --- Findings ---
 
-export async function fetchFindingsList(licenseKey: string, params?: {
+interface FetchFindingsListParams {
   severity?: string;
   status?: string;
   owner?: string;
@@ -341,19 +344,75 @@ export async function fetchFindingsList(licenseKey: string, params?: {
   limit?: number;
   offset?: number;
   allPages?: boolean;
-}): Promise<FindingSummary[]> {
-  const buildQuery = (offset?: number) => {
+}
+
+function chunkArray<T>(items: readonly T[], size: number): T[][] {
+  const chunks: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+}
+
+function createdAtMs(finding: FindingSummary): number {
+  const parsed = Date.parse(finding.created_at);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function sortFindingsLikeListHandler(
+  findings: FindingSummary[],
+  params?: FetchFindingsListParams,
+): FindingSummary[] {
+  return [...findings].sort((a, b) => {
+    if (params?.sort === "cost") {
+      const aCost = typeof a.estimated_monthly_cost === "number"
+        ? a.estimated_monthly_cost
+        : Number.NEGATIVE_INFINITY;
+      const bCost = typeof b.estimated_monthly_cost === "number"
+        ? b.estimated_monthly_cost
+        : Number.NEGATIVE_INFINITY;
+      if (aCost !== bCost) return bCost - aCost;
+    }
+    return createdAtMs(b) - createdAtMs(a);
+  });
+}
+
+function sliceFindingsLikeListHandler(
+  findings: FindingSummary[],
+  params?: FetchFindingsListParams,
+): FindingSummary[] {
+  if (params?.allPages) return findings;
+  const offset = params?.offset ?? 0;
+  const requestedLimit = typeof params?.limit === "number" && params.limit > 0
+    ? params.limit
+    : DEFAULT_FINDINGS_LIMIT;
+  const limit = Math.min(requestedLimit, MAX_FINDINGS_LIMIT);
+  return findings.slice(offset, offset + limit);
+}
+
+export async function fetchFindingsList(
+  licenseKey: string,
+  params?: FetchFindingsListParams,
+): Promise<FindingSummary[]> {
+  const buildQuery = (opts: {
+    offset?: number;
+    findingIds?: string[];
+    forceAllPagesLimit?: boolean;
+  } = {}) => {
     const query = new URLSearchParams();
     if (params?.severity) query.set("severity", params.severity);
     if (params?.status) query.set("status", params.status);
     if (params?.owner) query.set("owner", params.owner);
     if (params?.repository) query.set("repository", params.repository);
-    if (params?.finding_ids?.length) query.set("finding_ids", params.finding_ids.join(","));
+    const findingIds = opts.findingIds ?? params?.finding_ids;
+    if (findingIds?.length) query.set("finding_ids", findingIds.join(","));
     if (params?.suppressed) query.set("suppressed", "true");
     if (params?.sort) query.set("sort", params.sort);
-    const limit = params?.allPages ? (params.limit ?? 1000) : params?.limit;
+    const limit = (params?.allPages || opts.forceAllPagesLimit)
+      ? (params?.limit ?? MAX_FINDINGS_LIMIT)
+      : params?.limit;
     if (limit) query.set("limit", String(limit));
-    const requestedOffset = offset ?? params?.offset;
+    const requestedOffset = opts.offset ?? params?.offset;
     if (requestedOffset) query.set("offset", String(requestedOffset));
     return query.toString();
   };
@@ -371,13 +430,52 @@ export async function fetchFindingsList(licenseKey: string, params?: {
     limit?: number;
     offset?: number;
   };
-  const fetchPage = async (offset?: number): Promise<FindingsEnvelope | FindingSummary[]> => {
-    const qs = buildQuery(offset);
+  const fetchPage = async (opts: {
+    offset?: number;
+    findingIds?: string[];
+    forceAllPagesLimit?: boolean;
+  } = {}): Promise<FindingsEnvelope | FindingSummary[]> => {
+    const qs = buildQuery(opts);
     return apiCall<FindingsEnvelope | FindingSummary[]>(
       `/api/v1/findings${qs ? `?${qs}` : ""}`,
       { licenseKey },
     );
   };
+
+  const fetchAllPages = async (
+    findingIds?: string[],
+    startOffset = params?.offset ?? 0,
+  ): Promise<FindingSummary[]> => {
+    const out: FindingSummary[] = [];
+    let offset = startOffset;
+    for (let guard = 0; guard < 100; guard += 1) {
+      const res = await fetchPage({
+        offset,
+        findingIds,
+        forceAllPagesLimit: true,
+      });
+      if (Array.isArray(res)) return offset === startOffset ? res : out;
+      const page = Array.isArray(res?.findings) ? res.findings : [];
+      out.push(...page);
+      const total = typeof res?.total === "number" ? res.total : out.length;
+      const limit = typeof res?.limit === "number" && res.limit > 0 ? res.limit : page.length;
+      if (page.length === 0 || out.length >= total || limit === 0) break;
+      offset = (typeof res?.offset === "number" ? res.offset : offset) + limit;
+    }
+    return out;
+  };
+
+  const requestedFindingIds = params?.finding_ids ?? [];
+  if (requestedFindingIds.length > FINDING_IDS_GET_CHUNK_SIZE) {
+    const byId = new Map<string, FindingSummary>();
+    for (const chunk of chunkArray(requestedFindingIds, FINDING_IDS_GET_CHUNK_SIZE)) {
+      for (const finding of await fetchAllPages(chunk, 0)) {
+        byId.set(finding.id, finding);
+      }
+    }
+    const merged = sortFindingsLikeListHandler([...byId.values()], params);
+    return sliceFindingsLikeListHandler(merged, params);
+  }
 
   if (!params?.allPages) {
     const res = await fetchPage();
@@ -385,19 +483,7 @@ export async function fetchFindingsList(licenseKey: string, params?: {
     return Array.isArray(res?.findings) ? res.findings : [];
   }
 
-  const out: FindingSummary[] = [];
-  let offset = params.offset ?? 0;
-  for (let guard = 0; guard < 100; guard += 1) {
-    const res = await fetchPage(offset);
-    if (Array.isArray(res)) return offset === 0 ? res : out;
-    const page = Array.isArray(res?.findings) ? res.findings : [];
-    out.push(...page);
-    const total = typeof res?.total === "number" ? res.total : out.length;
-    const limit = typeof res?.limit === "number" && res.limit > 0 ? res.limit : page.length;
-    if (page.length === 0 || out.length >= total || limit === 0) break;
-    offset = (typeof res?.offset === "number" ? res.offset : offset) + limit;
-  }
-  return out;
+  return fetchAllPages();
 }
 
 export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {

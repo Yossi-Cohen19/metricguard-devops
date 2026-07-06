@@ -21,16 +21,6 @@ export function fixtureLedger(): LedgerInput {
   };
 }
 
-export interface AutoRefillState {
-  enabled: boolean;
-  threshold_credits: number;
-  payment_method_last4: string | null;
-}
-
-export function fixtureAutoRefill(): AutoRefillState {
-  return { enabled: false, threshold_credits: 5, payment_method_last4: null };
-}
-
 export interface CouponValidationOk {
   valid: true;
   credits: number;

@@ -1,7 +1,7 @@
 // Plan 2 Inc 5 Task 5.12 — Credits page server-side data loaders.
 //
 // Splits the page's data fetch into one above-the-fold loader (balance +
-// first reservations row) and three below-the-fold loaders
+// first reservations row) and two below-the-fold loaders
 // each consumed by an independent <Suspense> island. This is the only
 // place the Credits route reaches Clerk / the API / the cookie jar — so
 // the page itself stays a pure RSC shell (no auth() / cookies() above any
@@ -12,10 +12,8 @@ import { metricguardApiUrl } from '@/lib/api-url';
 import {
   fetchReservations,
   fetchLedger,
-  fetchAutoRefill,
 } from '@/lib/credits/api';
 import type { LedgerReservation, LedgerInput } from '@/lib/credits/ledger';
-import type { AutoRefillState } from '@/lib/credits/fixtures';
 
 const API_URL = metricguardApiUrl();
 
@@ -85,7 +83,7 @@ export async function loadAboveFold(): Promise<PageInitialResult> {
   }
 }
 
-// All three below-the-fold loaders MUST catch their own throws — they are
+// Below-the-fold loaders MUST catch their own throws — they are
 // awaited inside <Suspense> islands and any uncaught reject bubbles past
 // the boundary to (dashboard)/error.tsx, replacing the entire /credits
 // page with "Page failed to load". The asymmetry with loadAboveFold's
@@ -103,13 +101,5 @@ export async function loadReservations(): Promise<LedgerReservation[]> {
     return await fetchReservations();
   } catch {
     return [];
-  }
-}
-
-export async function loadAutoRefill(): Promise<AutoRefillState> {
-  try {
-    return await fetchAutoRefill();
-  } catch {
-    return { enabled: false, threshold_credits: 5, payment_method_last4: null };
   }
 }

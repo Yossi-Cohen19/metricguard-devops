@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { fixtureReservations, fixtureLedger, fixtureAutoRefill, validateCouponFixture } from '@/lib/credits/fixtures';
+import { fixtureReservations, fixtureLedger, validateCouponFixture } from '@/lib/credits/fixtures';
 
 describe('credit fixtures (deterministic — same call, same output)', () => {
   it('fixtureReservations returns >= 2 rows with one expired (drives the Release-if-stuck CTA)', () => {
@@ -14,12 +14,6 @@ describe('credit fixtures (deterministic — same call, same output)', () => {
     if (l.coupons.length) types.add('coupon');
     if (l.reservations.length) types.add('reservation');
     expect(types.size).toBeGreaterThanOrEqual(3);
-  });
-
-  it('fixtureAutoRefill returns the default-off state with a 5-credit threshold', () => {
-    const a = fixtureAutoRefill();
-    expect(a.enabled).toBe(false);
-    expect(a.threshold_credits).toBe(5);
   });
 
   it('validateCouponFixture("LAUNCH50") returns +5 credits metadata WITHOUT redeeming', () => {
