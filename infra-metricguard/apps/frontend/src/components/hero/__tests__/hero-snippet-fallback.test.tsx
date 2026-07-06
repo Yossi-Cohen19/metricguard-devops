@@ -16,9 +16,9 @@ const finding: HeroFinding = {
   code: "",
   dangerVar: "user_id",
   ssaTrace: "user_id → phase2_requests → cardinality risk",
-  monthlyCost: 2400,
-  costMath: "~0.4M users × $0.006/series/mo = $2,400",
-  vendor: "Datadog",
+  monthlyCost: 650,
+  costMath: "100,000 values x $0.0065/series/mo = $650/mo",
+  vendor: "Prometheus",
 };
 
 describe("<Hero/> snippet fallback", () => {

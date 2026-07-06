@@ -26,9 +26,9 @@ const happy = {
     code: "func handleCharge(user User) {\n  metrics.WithLabel(\"user_id\", user.ID).Inc()\n}",
     dangerVar: "user.ID",
     ssaTrace: "user.ID → labels.user_id → [∞ cardinality]",
-    monthlyCost: 8400,
-    costMath: "~1.4M users × $0.006/series/mo = $8,400",
-    vendor: "Datadog",
+    monthlyCost: 650,
+    costMath: "100,000 values x $0.0065/series/mo = $650/mo",
+    vendor: "Prometheus",
   },
   totalFindings: 47,
   demoMode: false,
@@ -39,7 +39,7 @@ describe("Hero", () => {
     render(<Hero {...happy} />);
     expect(screen.getByText(/acme-platform\/billing\/handlers\.go:234/)).toBeInTheDocument();
     expect(screen.getAllByText("MG-GO-SSA-PARAM").length).toBeGreaterThan(0);
-    expect(screen.getByText(/^8,400$/)).toBeInTheDocument();
+    expect(screen.getByText(/^650$/)).toBeInTheDocument();
     expect(screen.getByText(/user\.ID → labels\.user_id/)).toBeInTheDocument();
   });
 

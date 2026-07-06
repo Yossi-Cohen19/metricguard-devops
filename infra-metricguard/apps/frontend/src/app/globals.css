@@ -571,7 +571,7 @@
   .benchmark-chart-glow { box-shadow: inset 0 0 0 1px hsl(var(--mg-danger-glow) / 0.35); }
 }
 
-/* Hero $47,000 dollar glow — fires on every mount, ~2.4s finite radial flare.
+/* Hero dollar glow — fires on every mount, ~2.4s finite radial flare.
    Lives in globals.css per hard rule #1 (--mg-danger-glow stays out of components). */
 @keyframes mg-hero-dollar-glow-fire-kf {
   0%   { text-shadow: 0 0 0 transparent; }

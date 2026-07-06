@@ -2,6 +2,7 @@ import { ImageResponse } from '@vercel/og';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 import { OG_ROUTE_PARAMS, type OgRoute } from '@/lib/og/route-params';
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { IMPACT_EXAMPLE } from '@/lib/impact-methodology';
 
 export const runtime = 'edge';
 
@@ -21,7 +22,7 @@ function LandingCard() {
       <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>SHIFT-LEFT FINOPS FOR OBSERVABILITY</div>
       <div style={{ display: 'flex', flexDirection: 'column', fontSize: 72, color: FG, fontWeight: 800, letterSpacing: -1.5 }}>
         <div style={{ display: 'flex' }}>Find the line of code</div>
-        <div style={{ display: 'flex' }}>that ships a&nbsp;<span style={{ color: DANGER }}>$47,000</span></div>
+        <div style={{ display: 'flex' }}>that ships a&nbsp;<span style={{ color: DANGER }}>${IMPACT_EXAMPLE.monthlyCostUsd.toLocaleString()}</span></div>
         <div style={{ display: 'flex' }}>monitoring bill.</div>
       </div>
       <div style={{ display: 'flex', fontSize: 30, color: MUTED }}>
@@ -46,7 +47,9 @@ function PricingCard() {
         <div style={{ display: 'flex', fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3 }}>${ENTERPRISE_MONTHLY_USD}</div>
         <div style={{ display: 'flex', fontSize: 32, color: MUTED, paddingBottom: 18 }}>per month, Enterprise unlimited</div>
       </div>
-      <div style={{ display: 'flex', fontSize: 30, color: MUTED, marginTop: 16 }}>${CREDIT_BASE_PRICE} catches what $47,000 misses.</div>
+      <div style={{ display: 'flex', fontSize: 30, color: MUTED, marginTop: 16 }}>
+        ${CREDIT_BASE_PRICE} checks a modeled ${IMPACT_EXAMPLE.monthlyCostUsd.toLocaleString()}/mo Datadog label.
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Check } from "lucide-react";
 import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
+import { IMPACT_EXAMPLE, formatUsd } from "@/lib/impact-methodology";
 import { SpotlightCard } from "@/components/landing/spotlight-card.client";
 import { ScrollReveal } from "@/components/landing/scroll-reveal";
 
@@ -32,11 +33,15 @@ export function PricingPreview() {
       <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
         <ScrollReveal className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            One $50 scan can flag a $47,000/month label before it ships.
+            One $50 scan can flag a modeled {formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/month label before it ships.
           </h2>
           <p className="mt-3 text-muted-foreground">
-            Two paid paths. Full feature matrix, cardinality-risk calculator,
-            and pricing FAQ on the pricing page.
+            Example: {IMPACT_EXAMPLE.cardinality.toLocaleString()} distinct `{IMPACT_EXAMPLE.label}` values at{" "}
+            ${IMPACT_EXAMPLE.unitPriceUsd.toFixed(2)}/series/mo on {IMPACT_EXAMPLE.platformLabel}.{" "}
+            <Link href={IMPACT_EXAMPLE.methodologyHref} className="text-emerald-300 underline-offset-4 hover:underline">
+              See methodology
+            </Link>
+            .
           </p>
         </ScrollReveal>
 

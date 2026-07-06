@@ -40,8 +40,10 @@ describe("source-to-sink-data", () => {
     }
   });
 
-  it("reuses the $47K illustrative figure and marks the example illustrative", () => {
-    expect(VERDICT.costLabel).toContain("$47K");
+  it("uses a calculator-derived illustrative figure and marks the example illustrative", () => {
+    expect(VERDICT.costLabel).toContain("$5,000");
+    expect(VERDICT.resolveLine).toContain("100,000 user_id values");
+    expect(VERDICT.resolveLine).toContain("$0.05/series/mo");
     expect(VERDICT.illustrativeTag.toLowerCase()).toContain("illustrative");
     expect(VERDICT.illustrativeTag.toLowerCase()).toContain("not a live");
   });

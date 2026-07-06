@@ -1,7 +1,8 @@
 // Single source of truth for the "Source → 5-layer → Sink" landing section.
 // All copy + numbers live here so honesty can be audited in one place.
-// $47K is the SAME illustrative archetype figure the pricing card and hero
-// X-ray already use — it is not a real/new scan reading.
+// The cost claim is a calculator-derived illustrative example. Inputs live in
+// IMPACT_EXAMPLE so pricing, docs, OG, and this section do not drift.
+import { IMPACT_EXAMPLE, formatUsd } from "@/lib/impact-methodology";
 
 // `icon` is a Lucide icon name resolved in the client component's ICONS map.
 // `caption` is a one-word role badge above each layer label. `tone` selects
@@ -87,9 +88,9 @@ export const PIPELINE_LAYERS: PipelineLayer[] = [
 
 export const VERDICT = {
   level: "TRUE_DANGER" as const,
-  costLabel: "~$47K/mo projected",
-  resolveLine: "Flagged before merge — the ~$47K/mo label never reaches the sink.",
-  illustrativeTag: "Illustrative example — not a live telemetry reading.",
+  costLabel: `${formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/mo modeled`,
+  resolveLine: `Flagged before merge - modeled as ${IMPACT_EXAMPLE.cardinality.toLocaleString()} ${IMPACT_EXAMPLE.label} values at $${IMPACT_EXAMPLE.unitPriceUsd.toFixed(2)}/series/mo.`,
+  illustrativeTag: "Illustrative calculator example - not a live telemetry reading.",
 };
 
 export const SECTION_COPY = {

@@ -37,9 +37,9 @@ const SAMPLE_FINDING: HeroFinding = {
   code: 'metrics.With(user.ID)',
   dangerVar: 'user.ID',
   ssaTrace: 'user.ID → labels.user_id → [∞ cardinality]',
-  monthlyCost: 8400,
-  costMath: '~1.4M users × $0.006/series/mo',
-  vendor: 'Datadog',
+  monthlyCost: 650,
+  costMath: '100,000 values x $0.0065/series/mo = $650/mo',
+  vendor: 'Prometheus',
 };
 
 describe('<HeroCanvaShare /> with feature flag (Inc 13 Task 13.12)', () => {

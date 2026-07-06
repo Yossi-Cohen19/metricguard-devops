@@ -19,9 +19,9 @@ export default async function TestHeroPage({
     return <Hero variant="all-clean" savedThisQuarter={12_340} lastScanRelative="2h ago" />;
   const rankedFindings = scenario === "multi"
     ? [
-        { ...HERO_FIXTURE, id: "f_fixture_1", monthlyCost: 32_500, ruleId: "MG-GO-SSA-004" },
-        { ...HERO_FIXTURE, id: "f_fixture_2", monthlyCost: 12_000, ruleId: "MG-PY-001", file: "acme-platform/api/handlers.py", language: "python" },
-        { ...HERO_FIXTURE, id: "f_fixture_3", monthlyCost: 4_800, ruleId: "MG-TS-SSA-007", file: "acme-platform/web/metrics.ts", language: "typescript" },
+        { ...HERO_FIXTURE, id: "f_fixture_1", monthlyCost: 5_000, costMath: "100,000 values x $0.05/series/mo = $5,000/mo", vendor: "Datadog", ruleId: "MG-GO-SSA-004" },
+        { ...HERO_FIXTURE, id: "f_fixture_2", monthlyCost: 650, ruleId: "MG-PY-001", file: "acme-platform/api/handlers.py", language: "python" },
+        { ...HERO_FIXTURE, id: "f_fixture_3", monthlyCost: 325, costMath: "50,000 values x $0.0065/series/mo = $325/mo", ruleId: "MG-TS-SSA-007", file: "acme-platform/web/metrics.ts", language: "typescript" },
       ]
     : [HERO_FIXTURE];
   return (

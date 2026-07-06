@@ -25,11 +25,10 @@ beforeAll(() => {
   }
 });
 
-// Plan 4 Phase 3 Inc 6 Task 6.12 (GAP 13) — cost-math line:
+// Cost-math line:
 //  - text-sm (was text-xs)
-//  - "users" wording (was "series") — CFO credibility, while the math
-//    underneath still uses series at $0.006/series/mo.
-//  - hidden entirely when monthlyCost === 0 (no "0.0M users × $0.006 = $0").
+//  - formula wording comes from impact provenance
+//  - hidden entirely when monthlyCost === 0.
 function makeFinding(monthlyCost: number, costMath: string): HeroFinding {
   return {
     id: 'f_42',
@@ -42,15 +41,15 @@ function makeFinding(monthlyCost: number, costMath: string): HeroFinding {
     ssaTrace: 'user.ID → labels.user_id → [∞ cardinality]',
     monthlyCost,
     costMath,
-    vendor: 'Datadog',
+    vendor: 'Prometheus',
   };
 }
 
 describe('<Hero/> cost-math line (Task 6.12 — GAP 13)', () => {
-  it('renders the cost math at text-sm and uses "users" wording', () => {
+  it('renders the cost math at text-sm and uses formula wording', () => {
     const finding = makeFinding(
-      8400,
-      '~1.4M users × $0.006/series/mo = $8,400',
+      650,
+      '100,000 values x $0.0065/series/mo = $650/mo',
     );
     render(
       <Hero
@@ -63,13 +62,13 @@ describe('<Hero/> cost-math line (Task 6.12 — GAP 13)', () => {
     const node = screen.getByTestId('hero-cost-math');
     expect(node).toBeInTheDocument();
     expect(node.className).toMatch(/text-sm/);
-    expect(node.textContent).toMatch(/~1\.4M users × \$0\.006\/series\/mo = \$8,400/);
+    expect(node.textContent).toMatch(/100,000 values x \$0\.0065\/series\/mo = \$650\/mo/);
   });
 
   it('hides the cost-math line entirely when monthlyCost is 0', () => {
     const finding = makeFinding(
       0,
-      '~0.0M users × $0.006/series/mo = $0',
+      '0 values x $0.0065/series/mo = $0/mo',
     );
     render(
       <Hero

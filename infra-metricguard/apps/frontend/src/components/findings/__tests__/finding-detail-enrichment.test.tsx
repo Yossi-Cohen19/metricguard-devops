@@ -95,7 +95,8 @@ describe("finding detail enrichment panels", () => {
     );
     const panel = screen.getByTestId("finding-economic-breakdown");
     expect(panel).toHaveTextContent("$2,400");
-    expect(panel).toHaveTextContent("400,000");
+    expect(panel).toHaveTextContent("Observed cardinality");
+    expect(panel).toHaveTextContent("17 distinct user_id values");
     expect(panel).toHaveTextContent("17 via datadog over 7d");
   });
 });
