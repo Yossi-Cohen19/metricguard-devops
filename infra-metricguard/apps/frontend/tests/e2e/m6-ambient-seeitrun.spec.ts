@@ -6,7 +6,14 @@ import { test, expect } from '@playwright/test';
 // the real-DOM terminal foreground (M1 invariants must survive).
 
 async function scrollToSeeItRun(page) {
-  await page.locator('[data-testid="see-it-run"]').scrollIntoViewIfNeeded();
+  await page.waitForLoadState('load');
+  await page.waitForTimeout(400);
+  await page.evaluate(() => {
+    const heading = Array.from(document.querySelectorAll('h2')).find(
+      (node) => node.textContent?.trim() === 'See it run',
+    );
+    heading?.scrollIntoView({ block: 'center', behavior: 'instant' });
+  });
   await page.waitForTimeout(600);
 }
 
@@ -35,6 +42,7 @@ test.describe('M6 see-it-run ambient', () => {
     await expect(page.getByTestId('see-it-run-ambient')).toHaveCount(0);
     await expect(page.getByTestId('see-it-run-ambient-video')).toHaveCount(0);
     // Terminal foreground (M1) intact.
+    await page.getByRole('button', { name: 'Click here to see the scanner in action' }).click();
     await expect(page.getByTestId('see-it-run')).toBeVisible();
   });
 
@@ -66,6 +74,7 @@ test.describe('M6 see-it-run ambient', () => {
 
     // Terminal foreground is real DOM and binds the eye over the ambient:
     // engine list, BLOCKED CI gate, and the at-risk blast-radius figure.
+    await page.getByRole('button', { name: 'Click here to see the scanner in action' }).click();
     const scene = page.getByTestId('see-it-run');
     await expect(scene).toContainText('Active Engines');
     await expect(scene).toContainText('BLOCKED');

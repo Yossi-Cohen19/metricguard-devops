@@ -46,11 +46,8 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(idx("Estimated MetricGuard ROI")).toBeGreaterThan(-1);
     expect(idx("Connect live telemetry, only when you opt in.")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
     expect(idx("Compare full pricing")).toBeGreaterThan(idx("Connect live telemetry, only when you opt in."));
-    // Detection Coverage was demoted to row 10 (post-pricing); it is now
-    // promoted to row 3 directly after the hero X-Ray card so the platform
-    // breadth shows immediately after the live rule demo. The mid-page chain
-    // (ROI → LCFL → Pricing) is unchanged.
-    expect(idx("From source code to metric sink")).toBeLessThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("Five layers. One verdict.")).toBeGreaterThan(idx("OSS Repos"));
+    expect(idx("From install to protected merges.")).toBeGreaterThan(idx("Five layers. One verdict."));
   });
 
   it("does NOT render the deleted inline 14-row pricing volume bundles ladder", () => {
@@ -59,16 +56,17 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.queryByText(/start enterprise trial/i)).toBeNull();
   });
 
-  it("renders the demoted 36-pill platform coverage section", () => {
+  it("does NOT render the removed language/platform coverage section", () => {
     render(<Page />);
-    expect(screen.getByRole("heading", { name: /from source code to metric sink/i, level: 2 })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: /from source code to metric sink/i, level: 2 })).toBeNull();
+    expect(screen.queryByText(/2,063 deterministic rules/i)).toBeNull();
   });
 
-  it("renders <FinalCtaBand /> immediately after the Detection Coverage band as the page closer (Gap 1)", () => {
+  it("renders <FinalCtaBand /> as the page closer (Gap 1)", () => {
     render(<Page />);
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Run the scan before the bill exists."))
-      .toBeGreaterThan(text.indexOf("From source code to metric sink"));
+      .toBeGreaterThan(text.indexOf("Compare full pricing"));
     // 2026-06-09 — "Talk to Sales" CTA copy retired; FinalCtaBand now uses
     // "Email sales" as the secondary CTA per the email-only contact model.
     expect(screen.getAllByRole("link", { name: /email sales/i }).length)
@@ -125,7 +123,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
       'OSS Repos',                               // row 2 — ProofStrip premium metrics row label (post-2026-06-09 v3 rewrite; plan's 'precision' collides with JSON-LD <script> textContent so we use this block's label as the row-2 anchor)
-      'From source code to metric sink',         // row 3 — PlatformCoverageBand (Detection Coverage band, renamed 2026-06-09; sits directly below the hero X-Ray card)
+      'Five layers. One verdict.',               // row 3 — Source-to-sink pipeline
       'From install to protected merges.',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page
       'Enterprise-Grade Detection',              // row 6 — Capabilities Grid

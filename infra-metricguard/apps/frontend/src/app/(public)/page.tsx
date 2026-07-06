@@ -35,7 +35,6 @@ import { BenchmarkStrip } from "@/components/landing/benchmark-strip";
 import { RoiSnapshot } from "@/components/landing/roi-snapshot.client";
 import { LcflTeaser } from "@/components/landing/lcfl-teaser";
 import { PricingPreview } from "@/components/landing/pricing-preview";
-import { PlatformCoverageBand } from "@/components/landing/platform-coverage-band";
 import { FinalCtaBand } from "@/components/shared/final-cta-band";
 import { JsonLd, softwareApplicationLd, breadcrumbListLd } from "@/components/shared/json-ld";
 
@@ -222,8 +221,6 @@ export default function LandingPage() {
 
       <SourceToSinkSection />
 
-      <PlatformCoverageBand />
-
       <section className="border-b border-border">
         <div className="mx-auto max-w-6xl px-4 py-20 md:px-6 md:py-28">
           <ScrollReveal>
@@ -268,7 +265,7 @@ export default function LandingPage() {
           section the positioning context for the absolute-inset-0 ambient
           (added in the component wire-up commit); the inner content gets
           `relative z-10` so the SeeItRun terminal foreground stays above it. */}
-      <section className="relative overflow-hidden border-b border-border">
+      <section data-testid="see-it-run-section" className="relative overflow-hidden border-b border-border">
         <SectionAurora />
         <SeeItRunAmbient />
         <div className="relative z-10 mx-auto max-w-6xl px-4 py-16 md:px-6 md:py-20">
@@ -288,7 +285,7 @@ export default function LandingPage() {
                 <SeeItRun />
               </div>
 
-              <aside className="space-y-4 rounded-xl border border-white/10 bg-card/50 p-5 shadow-[0_18px_80px_rgba(0,0,0,0.18)] backdrop-blur-xl">
+              <div className="space-y-4 rounded-xl border border-white/10 bg-card/50 p-5 shadow-[0_18px_80px_rgba(0,0,0,0.18)] backdrop-blur-xl">
                 <div>
                   <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                     Output turns into workflow
@@ -314,7 +311,7 @@ export default function LandingPage() {
                     evidence and findings, not your source tree.
                   </p>
                 </div>
-              </aside>
+              </div>
             </div>
           </SeeItRunSection>
         </div>
