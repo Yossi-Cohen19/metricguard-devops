@@ -33,7 +33,7 @@ const DEMO_FINDING: FindingDetail = {
   severity: "critical",
   message:
     "Prometheus metric 'http_requests_total' uses unbounded label 'user_id' creating infinite cardinality. This label will cause memory exhaustion in Prometheus/Thanos and excessive costs in Grafana Cloud or Datadog.",
-  repository: "billing-service",
+  repository: "payments-ledger",
   file_path: "internal/metrics/prometheus.go",
   start_line: 42,
   end_line: 48,

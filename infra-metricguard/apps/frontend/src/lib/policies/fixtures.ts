@@ -21,7 +21,7 @@ import type { PolicyResult } from './types';
 // full source view instead of falling back to its hash-only degraded mode.
 // ---------------------------------------------------------------------------
 
-const POLICY_BODY_V1 = `# metricguard-policy.yml — v1 (billing-service)
+const POLICY_BODY_V1 = `# metricguard-policy.yml — v1 (payments-ledger)
 version: 1
 fail_on:
   critical: 0
@@ -41,7 +41,7 @@ scopes:
       critical: 10
 `;
 
-const POLICY_BODY_V2 = `# metricguard-policy.yml — v2 (billing-service, post-tightening)
+const POLICY_BODY_V2 = `# metricguard-policy.yml — v2 (payments-ledger, post-tightening)
 version: 1
 fail_on:
   critical: 0
@@ -66,8 +66,8 @@ scopes:
 // Canonical "all four §6.2 surfaces lit" fixture — 8 rows.
 //
 // Row layout (oldest → newest):
-//   1. billing-service @ hash_v1 (PASS)                      ⟵ drift baseline
-//   2. billing-service @ hash_v2 (FAIL, 3 violations w/ ids) ⟵ drift target +
+//   1. payments-ledger @ hash_v1 (PASS)                      ⟵ drift baseline
+//   2. payments-ledger @ hash_v2 (FAIL, 3 violations w/ ids) ⟵ drift target +
 //                                                              bridge source +
 //                                                              source panel
 //   3. payments-api    @ hash_v1 (PASS, scope:prod row)      ⟵ scope: prod
@@ -78,7 +78,7 @@ scopes:
 //   8. fraud-detector  @ hash_v1 (PASS)
 //
 // Notes:
-//   - Two billing-service rows with distinct policy_hash values within the
+//   - Two payments-ledger rows with distinct policy_hash values within the
 //     default 30-day lookback → deriveDrift surfaces 1 entry.
 //   - payments-api rows distribute violation.scope across prod / staging /
 //     dev → deriveScopeMatrix surfaces ≥3 distinct scope rows.
@@ -109,7 +109,7 @@ const HASH_LEDGER_V1 = 'e2f3a4b5c6d70819203040506070809a';
 const HASH_FRAUD_V1 = 'f3a4b5c6d7e80910111213141516171b';
 
 export const fixturePolicyResultsWithDrift: PolicyResult[] = [
-  // Row 1 — billing-service baseline (PASS, hash_v1)
+  // Row 1 — payments-ledger baseline (PASS, hash_v1)
   {
     id: 'pol-evt-001',
     report_id: 'rep-1001',
@@ -117,12 +117,12 @@ export const fixturePolicyResultsWithDrift: PolicyResult[] = [
     policy_hash: HASH_BILLING_V1,
     passed: true,
     evaluated_at: T.row1,
-    repository: 'acme/billing-service',
+    repository: 'acme/payments-ledger',
     policy_body: POLICY_BODY_V1,
     policy_body_format: 'yaml',
     violations: [],
   },
-  // Row 2 — billing-service post-tightening (FAIL, hash_v2, 3 violations)
+  // Row 2 — payments-ledger post-tightening (FAIL, hash_v2, 3 violations)
   {
     id: 'pol-evt-002',
     report_id: 'rep-1002',
@@ -130,7 +130,7 @@ export const fixturePolicyResultsWithDrift: PolicyResult[] = [
     policy_hash: HASH_BILLING_V2,
     passed: false,
     evaluated_at: T.row2,
-    repository: 'acme/billing-service',
+    repository: 'acme/payments-ledger',
     policy_body: POLICY_BODY_V2,
     policy_body_format: 'yaml',
     violations: [

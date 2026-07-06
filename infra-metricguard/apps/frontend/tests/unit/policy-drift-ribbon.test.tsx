@@ -16,7 +16,7 @@ import {
 } from '@/components/dashboard/policies/policy-drift-ribbon.client';
 
 const EVT: DriftEvent = {
-  repository: 'api-gateway',
+  repository: 'edge-router',
   previous_hash: 'a3f1b9c2',
   current_hash: '7c0d44ab',
   previous_evaluated_at: '2026-05-27T10:00:00Z',
@@ -35,7 +35,7 @@ describe('<PolicyDriftRibbon />', () => {
 
   it('renders the repo, short-form hashes, and evaluations-ago label', () => {
     render(<PolicyDriftRibbon events={[EVT]} onOpen={() => {}} />);
-    expect(screen.getByText(/api-gateway/)).toBeInTheDocument();
+    expect(screen.getByText(/edge-router/)).toBeInTheDocument();
     expect(screen.getByText(/a3f1b9/)).toBeInTheDocument();
     expect(screen.getByText(/7c0d44/)).toBeInTheDocument();
     expect(screen.getByText(/1 evaluation ago/i)).toBeInTheDocument();

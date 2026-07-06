@@ -26,7 +26,7 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 3,
     high_count: 5,
     estimated_cost: 2840,
-    top_repository: "billing-service",
+    top_repository: "payments-ledger",
   },
   {
     name: "@data-eng",
@@ -35,7 +35,7 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 2,
     high_count: 4,
     estimated_cost: 1960,
-    top_repository: "data-pipeline",
+    top_repository: "telemetry-ingest",
   },
   {
     name: "@backend",
@@ -44,7 +44,7 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 1,
     high_count: 3,
     estimated_cost: 1120,
-    top_repository: "api-gateway",
+    top_repository: "edge-router",
   },
   {
     name: "@frontend",
@@ -85,9 +85,9 @@ export const demoTeams: TeamSummary[] = [
 //   - DevOps stayed clean
 //   - ML stayed clean (no prior row needed but parity-safe)
 export const demoPreviousTeams: TeamSummary[] = [
-  { name: "@platform-team", display_name: "Platform Team", total_findings: 11, critical_count: 3, high_count: 4, estimated_cost: 2580, top_repository: "billing-service" },
-  { name: "@data-eng",      display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, top_repository: "data-pipeline" },
-  { name: "@backend",       display_name: "Backend",        total_findings: 7, critical_count: 1, high_count: 4, estimated_cost: 1240, top_repository: "api-gateway" },
+  { name: "@platform-team", display_name: "Platform Team", total_findings: 11, critical_count: 3, high_count: 4, estimated_cost: 2580, top_repository: "payments-ledger" },
+  { name: "@data-eng",      display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, top_repository: "telemetry-ingest" },
+  { name: "@backend",       display_name: "Backend",        total_findings: 7, critical_count: 1, high_count: 4, estimated_cost: 1240, top_repository: "edge-router" },
   { name: "@frontend",      display_name: "Frontend",       total_findings: 6, critical_count: 1, high_count: 3, estimated_cost: 960, top_repository: "dashboard-app" },
   { name: "@devops",        display_name: "DevOps",         total_findings: 1, critical_count: 0, high_count: 0, estimated_cost: 120, top_repository: "infra-configs" },
   { name: "@ml-team",       display_name: "ML Team",        total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, top_repository: "" },

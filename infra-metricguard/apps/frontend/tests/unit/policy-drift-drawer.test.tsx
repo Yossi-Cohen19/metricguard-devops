@@ -24,7 +24,7 @@ const containsText = (needle: string) => (_content: string, node: Element | null
 };
 
 const BASE: DriftEvent = {
-  repository: 'api-gateway',
+  repository: 'edge-router',
   previous_hash: 'a3f1b9c2',
   current_hash: '7c0d44ab',
   previous_evaluated_at: '2026-05-27T10:00:00Z',

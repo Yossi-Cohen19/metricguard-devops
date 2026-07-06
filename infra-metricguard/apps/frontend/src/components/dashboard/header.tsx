@@ -86,10 +86,10 @@ export function Header({ onMobileMenuOpen }: HeaderProps) {
       <div className="flex items-center gap-3">
         <button
           onClick={() => document.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
-          aria-label="Open command search"
+          aria-label="Open dashboard page search"
           className="hidden items-center gap-2 rounded-md border bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted sm:flex"
         >
-          <span>Search...</span>
+          <span>Search pages</span>
           <kbd className="rounded border bg-background px-1.5 py-0.5 text-[10px] font-mono">⌘K</kbd>
         </button>
         <ThemeToggle />

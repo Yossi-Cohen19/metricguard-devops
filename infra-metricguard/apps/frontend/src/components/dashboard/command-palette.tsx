@@ -9,8 +9,6 @@ import {
   LayoutDashboard,
   ListChecks,
   Settings,
-  Download,
-  GitBranch,
   Search,
   ShieldCheck,
   Users,
@@ -38,22 +36,6 @@ const groups = [
       { label: "Roles and permissions", icon: Users, href: "/settings#roles" },
     ],
   },
-  {
-    heading: "Repositories",
-    items: [
-      { label: "billing-service", icon: GitBranch, href: "/findings?repo=billing-service" },
-      { label: "data-pipeline", icon: GitBranch, href: "/findings?repo=data-pipeline" },
-      { label: "user-service", icon: GitBranch, href: "/findings?repo=user-service" },
-      { label: "api-gateway", icon: GitBranch, href: "/findings?repo=api-gateway" },
-    ],
-  },
-  {
-    heading: "Actions",
-    items: [
-      { label: "Export PDF Report", icon: Download, href: "#export" },
-      { label: "Run Deep Scan", icon: Zap, href: "#scan" },
-    ],
-  },
 ];
 
 export function CommandPalette() {
@@ -73,7 +55,6 @@ export function CommandPalette() {
 
   function handleSelect(href: string) {
     setOpen(false);
-    if (href.startsWith("#")) return; // Stub actions
     router.push(href);
   }
 
@@ -94,7 +75,7 @@ export function CommandPalette() {
           <div className="flex items-center gap-3 border-b px-4 py-3">
             <Search className="h-4 w-4 text-muted-foreground shrink-0" />
             <Command.Input
-              placeholder="Search findings, repos, or navigate..."
+              placeholder="Search dashboard pages and settings..."
               className="flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <kbd className="pointer-events-none rounded border bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
@@ -105,7 +86,7 @@ export function CommandPalette() {
           {/* Results */}
           <Command.List className="max-h-72 overflow-y-auto p-2">
             <Command.Empty className="px-4 py-8 text-center text-sm text-muted-foreground">
-              No results found.
+              No matching page or setting.
             </Command.Empty>
 
             {groups.map((group) => (
@@ -126,8 +107,7 @@ export function CommandPalette() {
           </Command.List>
 
           {/* Footer */}
-          <div className="flex items-center justify-between border-t px-4 py-2">
-            <span className="text-[10px] text-muted-foreground">MetricGuard v3</span>
+          <div className="flex items-center justify-end border-t px-4 py-2">
             <div className="flex items-center gap-2 text-[10px] text-muted-foreground">
               <span>Navigate</span>
               <kbd className="rounded border bg-muted px-1 py-0.5 font-mono">↑↓</kbd>

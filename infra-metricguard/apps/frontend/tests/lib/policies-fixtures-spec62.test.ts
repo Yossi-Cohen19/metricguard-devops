@@ -51,8 +51,8 @@ describe('getPoliciesFixture — Plan 4 Phase 2 Task 9.2', () => {
     );
     const drift = deriveDrift(fixture, { now });
     expect(drift.length).toBeGreaterThanOrEqual(1);
-    // billing-service is the repo seeded for drift per the Task 9.2 brief.
-    expect(drift.some((e) => e.repository.includes('billing'))).toBe(true);
+    // payments-ledger is the repo seeded for drift per the Task 9.2 brief.
+    expect(drift.some((e) => e.repository.includes('payments-ledger'))).toBe(true);
   });
 
   it('(b) scope matrix — deriveScopeMatrix exposes ≥3 distinct violation scopes', () => {

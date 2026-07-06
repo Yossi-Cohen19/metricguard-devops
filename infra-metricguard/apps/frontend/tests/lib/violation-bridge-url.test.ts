@@ -4,10 +4,10 @@ import { buildViolationBridgeUrl } from '@/lib/policies/violation-bridge-url';
 describe('buildViolationBridgeUrl', () => {
   it('builds an ID-precise deep link when finding_ids are present', () => {
     const url = buildViolationBridgeUrl({
-      repository: 'api-gateway',
+      repository: 'edge-router',
       violation: { rule: 'fail_on.critical', message: 'x', finding_ids: ['f-1', 'f-2'] },
     });
-    expect(url).toBe('/findings?repository=api-gateway&finding_ids=f-1%2Cf-2');
+    expect(url).toBe('/findings?repository=edge-router&finding_ids=f-1%2Cf-2');
   });
 
   it('degrades to repository-only filter when finding_ids are missing (spec §6.2(c) graceful degradation)', () => {
