@@ -219,8 +219,6 @@ export default async function OverviewPage() {
             gradeDelta={0}
             policyPassRate={overview.policy_pass_rate}
             policyPassDelta={0}
-            savedThisQuarter={overview.resolved_savings}
-            shippedFixes={overview.resolved_findings_count}
             activeFindings={overview.open_findings_count}
             activeFindingsDelta={0}
           />

@@ -10,10 +10,9 @@
 // safe to host the render body. `page.tsx` re-imports `renderPoliciesPage`
 // and calls it from its default export. Tests import directly from here.
 
-import { ShieldCheck, ShieldAlert, CheckCircle2, XCircle, Hash, Clock } from "lucide-react";
+import { ShieldCheck, CheckCircle2, XCircle, Hash } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { KPI } from "@/components/ui/kpi";
-import { Badge } from "@/components/ui/badge";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchPolicyResults, type PolicyResult } from "@/lib/api";
 import { EmptyState } from "@/components/dashboard/empty-state";
@@ -23,7 +22,7 @@ import { ScopeMatrixCard } from "@/components/dashboard/policies/scope-matrix-ca
 import { PolicySourcePanel } from "@/components/dashboard/policies/policy-source-panel.client";
 import { PolicyEmptyState } from "@/components/dashboard/policies/policy-empty-state.client";
 import { PolicyTemplateGallery } from "@/components/dashboard/policies/policy-template-gallery";
-import { ViolationToFindingsBridge } from "@/components/dashboard/policies/violation-to-findings-bridge";
+import { PolicyEvaluationHistory } from "@/components/dashboard/policies/policy-evaluation-history.client";
 import type { DriftEvent } from "@/components/dashboard/policies/policy-drift-ribbon.client";
 import { getPoliciesFixture } from "@/lib/policies/fixtures";
 
@@ -174,102 +173,7 @@ export async function renderPoliciesPage() {
           <CardDescription>Recent policy checks from CI/CD scans</CardDescription>
         </CardHeader>
         <CardContent>
-          <div className="space-y-3">
-            {workingResults.map((result) => {
-              const violations = result.violations || [];
-              return (
-                <div
-                  key={result.id}
-                  className={`rounded-lg border p-4 ${
-                    result.passed
-                      ? "border-[var(--mg-ok)]/20 bg-[var(--mg-ok)]/5"
-                      : "border-[var(--mg-danger)]/20 bg-[var(--mg-danger)]/5"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      {result.passed ? (
-                        <CheckCircle2
-                          aria-hidden="true"
-                          className="h-5 w-5 text-[var(--mg-ok)]"
-                        />
-                      ) : (
-                        <ShieldAlert
-                          aria-hidden="true"
-                          className="h-5 w-5 text-[var(--mg-danger)]"
-                        />
-                      )}
-                      <div>
-                        <p className="font-medium font-mono text-sm">{result.repository}</p>
-                        <div className="flex items-center gap-2 mt-0.5">
-                          <Clock
-                            aria-hidden="true"
-                            className="h-3 w-3 text-muted-foreground"
-                          />
-                          <span className="text-xs text-muted-foreground">
-                            {new Date(result.evaluated_at).toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      {result.policy_hash && (
-                        <span className="text-[10px] font-mono text-muted-foreground">
-                          policy: {result.policy_hash.slice(0, 8)}
-                        </span>
-                      )}
-                      <Badge variant={result.passed ? "success" : "destructive"}>
-                        {result.passed ? "PASSED" : "FAILED"}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  {/* Violations + per-violation deep link into /findings. */}
-                  {violations.length > 0 && (
-                    <div className="mt-3 space-y-2 ml-8">
-                      {violations.map((v, i) => (
-                        <div
-                          key={i}
-                          className="rounded border border-[var(--mg-danger)]/10 bg-[var(--mg-danger)]/5 p-2.5 text-sm"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <XCircle
-                                aria-hidden="true"
-                                className="h-3.5 w-3.5 text-[var(--mg-danger)] shrink-0"
-                              />
-                              <span className="text-[var(--mg-danger)]">{v.message}</span>
-                            </div>
-                            <ViolationToFindingsBridge
-                              repository={result.repository}
-                              violation={v}
-                            />
-                          </div>
-                          <div className="mt-1 ml-6 flex gap-3 text-xs text-muted-foreground">
-                            <span>
-                              Rule: <code className="text-foreground">{v.rule}</code>
-                            </span>
-                            {v.threshold && (
-                              <span>
-                                Limit:{" "}
-                                <code className="text-foreground">{v.threshold}</code>
-                              </span>
-                            )}
-                            {v.actual && (
-                              <span>
-                                Actual:{" "}
-                                <code className="text-[var(--mg-danger)]">{v.actual}</code>
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <PolicyEvaluationHistory results={workingResults} />
         </CardContent>
       </Card>
     </div>

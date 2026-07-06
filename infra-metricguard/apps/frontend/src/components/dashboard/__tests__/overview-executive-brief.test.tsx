@@ -35,8 +35,6 @@ describe('<RiskStrip /> calm state gradient', () => {
       gradeDelta: 0,
       policyPassRate: 1,
       policyPassDelta: 0,
-      savedThisQuarter: 0,
-      shippedFixes: 0,
       activeFindingsDelta: 0,
     };
 

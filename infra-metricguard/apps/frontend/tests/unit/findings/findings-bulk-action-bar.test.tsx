@@ -44,20 +44,30 @@ describe('FindingsBulkActionBar', () => {
 
   it('renders nothing when selection is empty', () => {
     const { container } = render(
-      <FindingsBulkActionBar selected={[]} onCommit={vi.fn()} onClear={vi.fn()} />,
+      <FindingsBulkActionBar
+        selected={[]}
+        onCommit={vi.fn().mockResolvedValue({ success: true })}
+        onClear={vi.fn()}
+      />,
     );
     expect(container.firstChild).toBeNull();
   });
 
   it('renders intent preview: count, total $ savings, total minutes', () => {
-    render(<FindingsBulkActionBar selected={SELECTED} onCommit={vi.fn()} onClear={vi.fn()} />);
+    render(
+      <FindingsBulkActionBar
+        selected={SELECTED}
+        onCommit={vi.fn().mockResolvedValue({ success: true })}
+        onClear={vi.fn()}
+      />,
+    );
     expect(screen.getByText('2 selected')).toBeInTheDocument();
     expect(screen.getByText('$2,000 savings if resolved')).toBeInTheDocument();
     expect(screen.getByText('~30 minutes if fixed')).toBeInTheDocument();
   });
 
   it('clicking Suppress defers commit by 4s; undo cancels before fire', () => {
-    const onCommit = vi.fn();
+    const onCommit = vi.fn().mockResolvedValue({ success: true });
     render(<FindingsBulkActionBar selected={SELECTED} onCommit={onCommit} onClear={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /suppress/i }));
     expect(onCommit).not.toHaveBeenCalled();
@@ -66,12 +76,30 @@ describe('FindingsBulkActionBar', () => {
     expect(onCommit).not.toHaveBeenCalled();
   });
 
-  it('clicking Resolve commits with status=resolved after 4s elapse if not undone', () => {
-    const onCommit = vi.fn();
-    render(<FindingsBulkActionBar selected={SELECTED} onCommit={onCommit} onClear={vi.fn()} />);
+  it('clicking Resolve commits with status=resolved after 4s elapse if not undone', async () => {
+    const onCommit = vi.fn().mockResolvedValue({ success: true });
+    const onClear = vi.fn();
+    render(<FindingsBulkActionBar selected={SELECTED} onCommit={onCommit} onClear={onClear} />);
     fireEvent.click(screen.getByRole('button', { name: /resolve/i }));
-    act(() => { vi.advanceTimersByTime(4000); });
+    await act(async () => { vi.advanceTimersByTime(4000); });
     expect(onCommit).toHaveBeenCalledTimes(1);
     expect(onCommit).toHaveBeenCalledWith(['a', 'b'], 'resolved');
+    expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps selection mounted and shows inline error when delayed commit fails', async () => {
+    const onCommit = vi.fn().mockResolvedValue({
+      success: false,
+      error: 'API rejected the bulk operation',
+    });
+    const onClear = vi.fn();
+    render(<FindingsBulkActionBar selected={SELECTED} onCommit={onCommit} onClear={onClear} />);
+    fireEvent.click(screen.getByRole('button', { name: /resolve/i }));
+
+    await act(async () => { vi.advanceTimersByTime(4000); });
+
+    expect(onClear).not.toHaveBeenCalled();
+    expect(screen.getByText('2 selected')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('API rejected the bulk operation');
   });
 });

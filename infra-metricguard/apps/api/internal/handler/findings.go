@@ -41,6 +41,7 @@ func NewFindingsHandler(db DB, log *slog.Logger, jira *integration.JiraClient) *
 const (
 	defaultFindingsLimit = 200
 	maxFindingsLimit     = 1000
+	maxFindingIDsFilter  = 1000
 )
 
 func int64Ptr(v pgtype.Int8) *int64 {
@@ -59,7 +60,7 @@ func normalizeFindingIDs(raw string) (string, bool) {
 		if id == "" {
 			continue
 		}
-		if len(ids) >= 200 || !isUUIDLike(id) {
+		if len(ids) >= maxFindingIDsFilter || !isUUIDLike(id) {
 			return "", false
 		}
 		ids = append(ids, id)
@@ -1229,6 +1230,8 @@ func (h *FindingsHandler) BulkUpdate(w http.ResponseWriter, r *http.Request) {
 	query := `UPDATE findings SET status = $1, suppression_reason = COALESCE(NULLIF($2, ''), suppression_reason)`
 	if req.Status == "resolved" {
 		query += `, resolved_at = NOW()`
+	} else if req.Status == "open" {
+		query += `, resolved_at = NULL`
 	}
 	query += ` WHERE org_id = $3 AND id = ANY($4)`
 

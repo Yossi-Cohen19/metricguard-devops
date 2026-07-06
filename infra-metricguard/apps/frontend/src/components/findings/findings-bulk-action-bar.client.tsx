@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, m } from "motion/react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ function formatUsd(n: number): string {
 }
 
 export type BulkStatus = "suppressed" | "resolved";
+export type BulkCommitResult = { success: true } | { success: false; error: string };
 
 export function FindingsBulkActionBar({
   selected,
@@ -19,10 +20,12 @@ export function FindingsBulkActionBar({
   onClear,
 }: {
   selected: FindingSummary[];
-  onCommit: (ids: string[], status: BulkStatus) => void;
+  onCommit: (ids: string[], status: BulkStatus) => Promise<BulkCommitResult> | BulkCommitResult;
   onClear: () => void;
 }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isCommitting, setIsCommitting] = useState(false);
 
   useEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -35,6 +38,7 @@ export function FindingsBulkActionBar({
     const ids = selected.map((f) => f.id);
     if (timerRef.current) clearTimeout(timerRef.current);
     let cancelled = false;
+    setError(null);
     toast.message(`${ids.length} findings will be ${status}`, {
       action: {
         label: "Undo",
@@ -45,10 +49,21 @@ export function FindingsBulkActionBar({
       },
       duration: 4000,
     });
-    timerRef.current = setTimeout(() => {
+    timerRef.current = setTimeout(async () => {
       if (!cancelled) {
-        onCommit(ids, status);
-        onClear();
+        setIsCommitting(true);
+        try {
+          const result = await onCommit(ids, status);
+          if (result.success) {
+            onClear();
+          } else {
+            setError(result.error || "Bulk action failed. Selection was preserved so you can retry.");
+          }
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.");
+        } finally {
+          setIsCommitting(false);
+        }
       }
     }, 4000);
   }, [selected, onCommit, onClear]);
@@ -67,15 +82,22 @@ export function FindingsBulkActionBar({
           role="region"
           aria-label="Bulk actions"
         >
-          <div className="flex items-baseline gap-4 text-sm">
-            <span className="font-semibold tabular-nums">{selected.length} selected</span>
-            <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(totalSavings)} savings if resolved</span>
-            <span className="text-xs text-muted-foreground tabular-nums">~{totalMinutes} minutes if fixed</span>
+          <div className="min-w-0 space-y-1 text-sm">
+            <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+              <span className="font-semibold tabular-nums">{selected.length} selected</span>
+              <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(totalSavings)} savings if resolved</span>
+              <span className="text-xs text-muted-foreground tabular-nums">~{totalMinutes} minutes if fixed</span>
+            </div>
+            {error && (
+              <p className="max-w-xl text-xs font-medium text-destructive" role="alert">
+                {error}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => fire("suppressed")}>Suppress</Button>
-            <Button type="button" variant="outline" size="sm" onClick={() => fire("resolved")}>Resolve</Button>
-            <Button type="button" variant="ghost" size="sm" onClick={onClear}>Clear</Button>
+            <Button type="button" variant="outline" size="sm" disabled={isCommitting} onClick={() => fire("suppressed")}>Suppress</Button>
+            <Button type="button" variant="outline" size="sm" disabled={isCommitting} onClick={() => fire("resolved")}>Resolve</Button>
+            <Button type="button" variant="ghost" size="sm" disabled={isCommitting} onClick={onClear}>Clear</Button>
           </div>
         </m.div>
       )}

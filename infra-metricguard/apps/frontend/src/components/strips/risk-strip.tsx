@@ -5,8 +5,6 @@ export interface RiskStripProps {
   gradeDelta: number;
   policyPassRate: number;
   policyPassDelta: number;
-  savedThisQuarter: number;
-  shippedFixes: number;
   activeFindings: number;
   activeFindingsDelta: number;
 }
@@ -37,7 +35,7 @@ export function RiskStrip(p: RiskStripProps) {
   return (
     <div
       data-testid="risk-strip"
-      className="relative grid h-auto grid-cols-2 overflow-hidden rounded-xl border border-border/80 bg-card/70 shadow-[0_18px_70px_rgba(15,23,42,0.18)] backdrop-blur md:h-[80px] md:grid-cols-4 md:divide-x md:divide-y-0 md:divide-border/70"
+      className="relative grid h-auto grid-cols-1 overflow-hidden rounded-xl border border-border/80 bg-card/70 shadow-[0_18px_70px_rgba(15,23,42,0.18)] backdrop-blur sm:grid-cols-3 md:h-[80px] md:divide-x md:divide-y-0 md:divide-border/70"
     >
       {hasOpenWaste && (
         <div
@@ -46,25 +44,18 @@ export function RiskStrip(p: RiskStripProps) {
           className="pointer-events-none absolute inset-0 bg-[linear-gradient(135deg,hsl(164_75%_44%/0.12),transparent_36%,hsl(217_91%_60%/0.08)_70%,transparent)]"
         />
       )}
-      <div className="relative flex items-center gap-3 border-b border-border/70 px-4 py-3 md:border-b-0">
+      <div className="relative flex items-center gap-3 border-b border-border/70 px-4 py-3 sm:border-b-0">
         <span className={`text-3xl font-black ${GRADE_COLOR[p.grade]}`}>{p.grade}</span>
         <div className="flex flex-col">
           <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Portfolio Risk Grade</span>
           <Delta value={p.gradeDelta} />
         </div>
       </div>
-      <div className="relative flex flex-col justify-center border-b border-border/70 px-4 py-3 md:border-b-0">
+      <div className="relative flex flex-col justify-center border-b border-border/70 px-4 py-3 sm:border-b-0">
         <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Policy Gate</span>
         <div className="flex items-baseline gap-2 mt-0.5">
           <span className="text-xl font-bold text-neutral-100 tabular-nums">{Math.round(p.policyPassRate * 100)}%</span>
           <Delta value={Math.round(p.policyPassDelta * 100)} suffix="%" />
-        </div>
-      </div>
-      <div className="relative flex flex-col justify-center px-4 py-3">
-        <span className="text-[10px] uppercase tracking-wider text-muted-foreground">Waste Avoided</span>
-        <div className="flex items-baseline gap-2 mt-0.5">
-          <span className="text-xl font-bold text-emerald-400 tabular-nums">${p.savedThisQuarter.toLocaleString()}</span>
-          <span data-mg-delta className="font-mono text-xs text-neutral-400">{p.shippedFixes} fixes</span>
         </div>
       </div>
       <div className="relative flex flex-col justify-center px-4 py-3">
