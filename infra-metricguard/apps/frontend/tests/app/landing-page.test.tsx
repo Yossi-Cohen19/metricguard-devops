@@ -89,6 +89,8 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.getAllByText("pip install metricguard").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText("metricguard scan .").length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/Add to CI/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/SARIF for Code Scanning; JUnit XML for Jenkins and GitLab CI/i))
+      .toBeInTheDocument();
     // Order: hero (ProofStrip 'OSS Repos' block) -> Three-Steps heading.
     const text = document.body.textContent ?? "";
     expect(text.indexOf("From install to protected merges."))

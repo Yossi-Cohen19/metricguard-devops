@@ -34,7 +34,7 @@ export const OUTPUT_FORMATS: OutputFormat[] = [
     id: "junit",
     label: "JUnit XML",
     description:
-      "Test-style XML for Jenkins, GitLab, and Azure DevOps trend dashboards. Each finding becomes a failing testcase.",
+      "Test-style XML for Jenkins, GitLab, and Azure DevOps trend dashboards. Critical and high findings become failing testcases; lower severities stay visible in testcase output.",
     command: "metricguard scan . --format junit --output results.xml",
     filename: "results.xml",
   },
