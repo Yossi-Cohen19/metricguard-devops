@@ -63,6 +63,11 @@ import {
 } from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
 import { FINDING_IDS_MUTATE_CHUNK_SIZE, chunkArray } from "@/lib/waf-envelope";
+import {
+  buildFindingIssues,
+  countIssueLines,
+  type FindingIssueSummary,
+} from "@/lib/findings/issue-groups";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
@@ -83,7 +88,7 @@ import {
 } from "@/lib/findings/trace-labels";
 import { LCFL_STATUS_META } from "@/lib/lcfl-types";
 
-const columnHelper = createColumnHelper<FindingSummary>();
+const columnHelper = createColumnHelper<FindingIssueSummary>();
 
 // D1 — stagger-on-load + FLIP glide. `motion(TableRow)` keeps a valid <tr>
 // inside <tbody> while letting the row animate (layout / opacity).
@@ -118,15 +123,6 @@ function formatLocation(finding: Pick<FindingSummary, "file_path" | "start_line"
   return finding.start_line && finding.start_line > 0
     ? `${finding.file_path}:${finding.start_line}`
     : finding.file_path;
-}
-
-function issueGroupKey(finding: Pick<FindingSummary, "fingerprint" | "id">): string {
-  return finding.fingerprint?.trim() || finding.id;
-}
-
-function isActiveIssueObservation(finding: FindingSummary): boolean {
-  const key = classifierSignalKey(finding.classification);
-  return key === "TRUE_DANGER" || key === "NEEDS_REVIEW";
 }
 
 function sortIssueObservations(a: FindingSummary, b: FindingSummary): number {
@@ -466,12 +462,12 @@ function IssueObservationLines({
           Active issue lines
         </p>
         <span className="font-mono text-[10px] text-muted-foreground">
-          {observations.length} TD/NR
+          {observations.length} line{observations.length === 1 ? "" : "s"}
         </span>
       </div>
       {observations.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No TRUE_DANGER or NEEDS_REVIEW observation lines were returned for this issue.
+          No line rows were returned for this issue.
         </p>
       ) : (
         <div className="space-y-2">
@@ -524,7 +520,7 @@ function FindingInspector({
     return (
       <Card className="h-full border-dashed bg-card/50">
         <CardContent className="flex min-h-[360px] items-center justify-center p-6 text-center text-sm text-muted-foreground">
-          No finding selected.
+          No issue selected.
         </CardContent>
       </Card>
     );
@@ -829,17 +825,17 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       try {
         const result = await bulkUpdateFindingsActionChunked(ids, status);
         if (result.success) {
-          toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
+          toast.success(`${result.updated} line${result.updated !== 1 ? "s" : ""} ${status}`);
           setSelectedIds(new Set());
           router.refresh();
         } else {
           preserveFailedBulkSubset(result);
-          toast.error(`Failed to ${label.toLowerCase()} findings`, {
+          toast.error(`Failed to ${label.toLowerCase()} lines`, {
             description: result.error,
           });
         }
       } catch (err) {
-        toast.error(`Failed to ${label.toLowerCase()} findings`, {
+        toast.error(`Failed to ${label.toLowerCase()} lines`, {
           description: err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.",
         });
       }
@@ -854,13 +850,13 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       try {
         const result = await bulkUpdateFindingsActionChunked(ids, status);
         if (result.success) {
-          toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
+          toast.success(`${result.updated} line${result.updated !== 1 ? "s" : ""} ${status}`);
           router.refresh();
           return { success: true };
         }
         preserveFailedBulkSubset(result);
         const error = result.error || "Bulk action failed. Selection was preserved so you can retry.";
-        toast.error(`Failed to ${status} findings`, { description: error });
+        toast.error(`Failed to ${status} lines`, { description: error });
         return {
           success: false,
           error,
@@ -869,7 +865,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         };
       } catch (err) {
         const error = err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.";
-        toast.error(`Failed to ${status} findings`, { description: error });
+        toast.error(`Failed to ${status} lines`, { description: error });
         return { success: false, error };
       }
     },
@@ -918,38 +914,35 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     return result;
   }, [data, filters, showSuppressed]);
 
-  const observationsByIssueKey = useMemo(() => {
-    const groups = new Map<string, FindingSummary[]>();
-    for (const finding of filteredData) {
-      if (!isActiveIssueObservation(finding)) continue;
-      const key = issueGroupKey(finding);
-      groups.set(key, [...(groups.get(key) ?? []), finding]);
-    }
-    for (const [key, observations] of groups) {
-      groups.set(key, [...observations].sort(sortIssueObservations));
-    }
-    return groups;
-  }, [filteredData]);
+  const issueRows = useMemo(() => buildFindingIssues(filteredData), [filteredData]);
+  const visibleLineIds = useMemo(
+    () => issueRows.flatMap((issue) => issue.issue_finding_ids),
+    [issueRows],
+  );
+  const selectedIssueCount = useMemo(
+    () => issueRows.filter((issue) => issue.issue_finding_ids.some((id) => selectedIds.has(id))).length,
+    [issueRows, selectedIds],
+  );
 
   useEffect(() => {
-    if (expandedRowId && !filteredData.some((finding) => finding.id === expandedRowId)) {
+    if (expandedRowId && !issueRows.some((issue) => issue.id === expandedRowId)) {
       setExpandedRowId(null);
     }
-  }, [expandedRowId, filteredData]);
+  }, [expandedRowId, issueRows]);
 
-  const [activeFindingId, setActiveFindingId] = useState<string | null>(filteredData[0]?.id ?? null);
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(issueRows[0]?.id ?? null);
   useEffect(() => {
-    if (filteredData.length === 0) {
+    if (issueRows.length === 0) {
       setActiveFindingId(null);
       return;
     }
-    if (!activeFindingId || !filteredData.some((finding) => finding.id === activeFindingId)) {
-      setActiveFindingId(filteredData[0].id);
+    if (!activeFindingId || !issueRows.some((finding) => finding.id === activeFindingId)) {
+      setActiveFindingId(issueRows[0].id);
     }
-  }, [activeFindingId, filteredData]);
+  }, [activeFindingId, issueRows]);
 
   useEffect(() => {
-    if (filteredData.length === 0) return;
+    if (issueRows.length === 0) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.key !== "j" && event.key !== "k") return;
@@ -970,25 +963,25 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       event.preventDefault();
       const currentIndex = Math.max(
         0,
-        filteredData.findIndex((finding) => finding.id === activeFindingId),
+        issueRows.findIndex((finding) => finding.id === activeFindingId),
       );
       const nextIndex =
         event.key === "j"
-          ? Math.min(filteredData.length - 1, currentIndex + 1)
+          ? Math.min(issueRows.length - 1, currentIndex + 1)
           : Math.max(0, currentIndex - 1);
-      setActiveFindingId(filteredData[nextIndex]?.id ?? null);
+      setActiveFindingId(issueRows[nextIndex]?.id ?? null);
     }
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeFindingId, filteredData]);
+  }, [activeFindingId, issueRows]);
 
   const activeFinding = useMemo(
-    () => filteredData.find((finding) => finding.id === activeFindingId) ?? null,
-    [activeFindingId, filteredData],
+    () => issueRows.find((finding) => finding.id === activeFindingId) ?? null,
+    [activeFindingId, issueRows],
   );
   const activeIndex = activeFinding
-    ? Math.max(0, filteredData.findIndex((finding) => finding.id === activeFinding.id))
+    ? Math.max(0, issueRows.findIndex((finding) => finding.id === activeFinding.id))
     : 0;
 
   // Spec 2 §4.2(d): the bulk bar reads the intent-preview totals (savings + minutes)
@@ -1003,29 +996,31 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
       id: "select",
       header: () => (
         <Checkbox
-          checked={selectedIds.size > 0 && selectedIds.size === filteredData.length}
+          checked={visibleLineIds.length > 0 && visibleLineIds.every((id) => selectedIds.has(id))}
           onCheckedChange={(checked) => {
             if (checked) {
-              setSelectedIds(new Set(filteredData.map((finding) => finding.id)));
+              setSelectedIds(new Set(visibleLineIds));
             } else {
               setSelectedIds(new Set());
             }
           }}
-          aria-label="Select all rows"
+          aria-label="Select all visible issue lines"
         />
       ),
       cell: ({ row }) => (
         <Checkbox
-          checked={selectedIds.has(row.original.id)}
+          checked={row.original.issue_finding_ids.every((id) => selectedIds.has(id))}
           onCheckedChange={(checked) => {
             setSelectedIds((current) => {
               const next = new Set(current);
-              if (checked) next.add(row.original.id);
-              else next.delete(row.original.id);
+              for (const id of row.original.issue_finding_ids) {
+                if (checked) next.add(id);
+                else next.delete(id);
+              }
               return next;
             });
           }}
-          aria-label={`Select finding ${row.original.rule_id}`}
+          aria-label={`Select issue ${row.original.rule_id}`}
           onClick={(e) => e.stopPropagation()}
         />
       ),
@@ -1096,9 +1091,14 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     columnHelper.accessor("file_path", {
       header: "Location",
       cell: (info) => (
-        <InlineCopyValue value={formatLocation(info.row.original)} label="Copy location" className="max-w-[18rem]">
-          <code className="text-xs font-mono text-muted-foreground">{formatLocation(info.row.original)}</code>
-        </InlineCopyValue>
+        <div className="flex max-w-[18rem] flex-col items-start gap-1">
+          <InlineCopyValue value={formatLocation(info.row.original)} label="Copy location" className="max-w-full">
+            <code className="text-xs font-mono text-muted-foreground">{formatLocation(info.row.original)}</code>
+          </InlineCopyValue>
+          <Badge variant="outline" className="font-mono text-[10px]">
+            {info.row.original.issue_line_count} line{info.row.original.issue_line_count === 1 ? "" : "s"}
+          </Badge>
+        </div>
       ),
     }),
     columnHelper.accessor("owner", {
@@ -1221,10 +1221,10 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
         return <Badge variant="outline">Open</Badge>;
       },
     }),
-  ], [filteredData, selectedIds]);
+  ], [selectedIds, visibleLineIds]);
 
   const table = useReactTable({
-    data: filteredData,
+    data: issueRows,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
@@ -1236,6 +1236,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   });
 
   const hiddenCount = data.filter(f => f.status !== "open").length;
+  const visibleLineCount = countIssueLines(issueRows);
 
   return (
     <div className="space-y-4">
@@ -1261,9 +1262,11 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
             </Button>
           )}
 
-          {selectedIds.size > 0 && (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-muted-foreground">{selectedIds.size} selected</span>
+              {selectedIds.size > 0 && (
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-muted-foreground">
+                    {selectedIssueCount} issue{selectedIssueCount === 1 ? "" : "s"} · {selectedIds.size} line{selectedIds.size === 1 ? "" : "s"} selected
+                  </span>
               <Button
                 variant="outline"
                 size="sm"
@@ -1308,7 +1311,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                   {table.getRowModel().rows.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
-                        No findings found.
+                        No issues found.
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -1324,7 +1327,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
                       const f = row.original;
                       const isActive = activeFindingId === f.id;
                       const isExpanded = expandedRowId === f.id;
-                      const issueObservations = observationsByIssueKey.get(issueGroupKey(f)) ?? [];
+                      const issueObservations = [...f.issue_lines].sort(sortIssueObservations);
                       const rowClasses = cn(
                         "cursor-pointer transition-colors outline-none focus-visible:bg-accent/40 focus-visible:ring-1 focus-visible:ring-primary/40",
                         isActive ? "bg-primary/[0.02] shadow-[inset_3px_0_0_hsl(var(--primary))]" : "hover:bg-accent/25",
@@ -1429,7 +1432,10 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
 
           {/* Pagination */}
           <div className="flex items-center justify-between text-sm text-muted-foreground">
-            <span>{filteredData.length} findings</span>
+            <span>
+              {issueRows.length} issue{issueRows.length === 1 ? "" : "s"} ·{" "}
+              {visibleLineCount} line{visibleLineCount === 1 ? "" : "s"}
+            </span>
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
@@ -1456,7 +1462,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
           </div>
         </div>
 
-        <FindingInspector finding={activeFinding} index={activeIndex} total={filteredData.length} />
+        <FindingInspector finding={activeFinding} index={activeIndex} total={issueRows.length} />
       </div>
 
       {/*

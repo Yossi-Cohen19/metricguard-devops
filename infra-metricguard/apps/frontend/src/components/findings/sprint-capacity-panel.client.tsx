@@ -167,7 +167,7 @@ export function SprintCapacityPanel({
           </span>
         </div>
         <p className="text-[10px] text-muted-foreground tabular-nums">
-          {selectedCount} finding{selectedCount === 1 ? "" : "s"} selected
+          {selectedCount} issue{selectedCount === 1 ? "" : "s"} selected
         </p>
       </div>
 

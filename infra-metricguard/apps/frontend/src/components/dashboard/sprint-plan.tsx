@@ -7,8 +7,8 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SprintCapacityPanel } from "@/components/findings/sprint-capacity-panel.client";
-import { summariseSelection, type SprintCapacityFinding } from "@/lib/sprint-plan/capacity";
 import type { FindingSummary } from "@/lib/api";
+import { buildFindingIssues, type FindingIssueSummary } from "@/lib/findings/issue-groups";
 import {
   JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST,
   WAF_REQUEST_BODY_SAFE_MAX_BYTES,
@@ -31,65 +31,64 @@ const effortMeta: Record<
   COMPLEX: { label: "Complex", color: "text-severity-critical", badgeVariant: "high" },
 };
 
-function toCapacityFinding(f: FindingSummary): SprintCapacityFinding {
-  return {
-    id: f.id,
-    estimated_monthly_cost: f.estimated_monthly_cost,
-    estimated_fix_minutes: f.estimated_fix_minutes,
-    severity: f.severity,
-  };
-}
-
 export function SprintPlan({ findings }: Props) {
   const open = useMemo(() => findings.filter((f) => f.status === "open"), [findings]);
+  const openIssues = useMemo(() => buildFindingIssues(open), [open]);
 
   const bucketed = useMemo(
     () =>
-      EFFORT_ORDER.reduce<Record<string, FindingSummary[]>>((acc, effort) => {
-        acc[effort] = open.filter((f) => f.fix_effort === effort);
+      EFFORT_ORDER.reduce<Record<string, FindingIssueSummary[]>>((acc, effort) => {
+        acc[effort] = openIssues.filter((f) => f.fix_effort === effort);
         return acc;
       }, {}),
-    [open],
+    [openIssues],
   );
-  const unknown = useMemo(() => open.filter((f) => !f.fix_effort), [open]);
+  const unknown = useMemo(() => openIssues.filter((f) => !f.fix_effort), [openIssues]);
 
   const totalSavings = useMemo(
-    () => open.reduce((s, f) => s + f.estimated_monthly_cost, 0),
-    [open],
+    () => openIssues.reduce((s, f) => s + f.estimated_monthly_cost, 0),
+    [openIssues],
   );
   const totalMinutes = useMemo(
-    () => open.reduce((s, f) => s + (f.estimated_fix_minutes ?? 0), 0),
-    [open],
+    () => openIssues.reduce((s, f) => s + (f.estimated_fix_minutes ?? 0), 0),
+    [openIssues],
   );
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [submitting, setSubmitting] = useState(false);
-  const toggle = useCallback((id: string) => {
+  const toggle = useCallback((ids: string[]) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const allSelected = ids.every((id) => next.has(id));
+      for (const id of ids) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
       return next;
     });
   }, []);
 
-  const capacityFindings = useMemo(() => open.map(toCapacityFinding), [open]);
-  const summary = useMemo(
-    () => summariseSelection(capacityFindings, selectedIds),
-    [capacityFindings, selectedIds],
+  const selectedIssues = useMemo(
+    () => openIssues.filter((issue) => issue.issue_finding_ids.some((id) => selectedIds.has(id))),
+    [openIssues, selectedIds],
   );
+  const summary = useMemo(() => ({
+    count: selectedIssues.length,
+    monthlyCost: selectedIssues.reduce((sum, issue) => sum + issue.estimated_monthly_cost, 0),
+    minutes: selectedIssues.reduce((sum, issue) => sum + (issue.estimated_fix_minutes ?? 0), 0),
+  }), [selectedIssues]);
 
   const handleCreateJiraEpic = useCallback(
     async (ids: Set<string>) => {
       if (submitting || ids.size === 0) return;
       const findingIds = Array.from(ids);
       if (findingIds.length > JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST) {
-        toast.error(`Jira epic creation supports up to ${JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST} findings at a time`);
+        toast.error(`Jira epic creation supports up to ${JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST} line rows at a time`);
         return;
       }
       const body = { finding_ids: findingIds };
       if (jsonBodyByteLength(body) > WAF_REQUEST_BODY_SAFE_MAX_BYTES) {
-        toast.error("Selected findings exceed the safe request envelope for Jira epic creation");
+        toast.error("Selected line rows exceed the safe request envelope for Jira epic creation");
         return;
       }
       setSubmitting(true);
@@ -100,7 +99,7 @@ export function SprintPlan({ findings }: Props) {
           body: JSON.stringify(body),
         });
         if (res.ok) {
-          toast.success(`Created Jira epic with ${ids.size} finding${ids.size !== 1 ? "s" : ""}`);
+          toast.success(`Created Jira epic with ${ids.size} line row${ids.size !== 1 ? "s" : ""}`);
         } else {
           toast.error(`Failed to create Jira epic (HTTP ${res.status})`);
         }
@@ -113,10 +112,10 @@ export function SprintPlan({ findings }: Props) {
     [submitting],
   );
 
-  if (open.length === 0) {
+  if (openIssues.length === 0) {
     return (
       <p className="text-center text-sm text-muted-foreground py-12">
-        No open findings to plan.
+        No open issues to plan.
       </p>
     );
   }
@@ -127,8 +126,8 @@ export function SprintPlan({ findings }: Props) {
         {/* Summary strip (unchanged from v0) */}
         <div className="flex flex-wrap gap-4 rounded-xl border border-border bg-card/50 px-5 py-4 text-sm">
           <div>
-            <p className="text-xs text-muted-foreground uppercase tracking-wider">Open findings</p>
-            <p className="text-2xl font-bold tabular-nums mt-0.5">{open.length}</p>
+            <p className="text-xs text-muted-foreground uppercase tracking-wider">Open issues</p>
+            <p className="text-2xl font-bold tabular-nums mt-0.5">{openIssues.length}</p>
           </div>
           <div className="border-l border-border pl-4">
             <p className="text-xs text-muted-foreground uppercase tracking-wider">Total savings</p>
@@ -163,7 +162,7 @@ export function SprintPlan({ findings }: Props) {
               <div className="flex items-center gap-3 mb-3">
                 <h3 className={`text-sm font-semibold ${meta.color}`}>{meta.label}</h3>
                 <span className="text-xs text-muted-foreground">
-                  {bucket.length} finding{bucket.length !== 1 ? "s" : ""}
+                  {bucket.length} issue{bucket.length !== 1 ? "s" : ""}
                 </span>
                 {bucketSavings > 0 && (
                   <span className="text-xs text-severity-critical font-medium ml-auto">
@@ -179,7 +178,7 @@ export function SprintPlan({ findings }: Props) {
               </div>
               <div className="space-y-2">
                 {bucket.map((f) => {
-                  const checked = selectedIds.has(f.id);
+                  const checked = f.issue_finding_ids.every((id) => selectedIds.has(id));
                   return (
                     <div
                       key={f.id}
@@ -189,7 +188,7 @@ export function SprintPlan({ findings }: Props) {
                       <Checkbox
                         aria-label={`Add to sprint: ${f.rule_id} in ${f.repository}`}
                         checked={checked}
-                        onCheckedChange={() => toggle(f.id)}
+                        onCheckedChange={() => toggle(f.issue_finding_ids)}
                       />
                       <Link
                         href={`/findings/${f.id}`}
@@ -212,6 +211,9 @@ export function SprintPlan({ findings }: Props) {
                           </div>
                           <p className="text-xs text-muted-foreground truncate mt-0.5">
                             {f.repository} · {f.file_path}
+                          </p>
+                          <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                            {f.issue_line_count} line{f.issue_line_count === 1 ? "" : "s"}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">

@@ -41,7 +41,8 @@ describe("FindingsHeader", () => {
       />,
     );
 
-    expect(screen.getByTestId("findings-header-meta-open")).toHaveTextContent("3 open");
+    expect(screen.getByTestId("findings-header-meta-open")).toHaveTextContent("3 open issues");
+    expect(screen.getByTestId("findings-header-meta-lines")).toHaveTextContent("3 lines");
     expect(screen.getByTestId("findings-header-meta-dollars")).toHaveTextContent(
       "$1,600/mo at risk",
     );

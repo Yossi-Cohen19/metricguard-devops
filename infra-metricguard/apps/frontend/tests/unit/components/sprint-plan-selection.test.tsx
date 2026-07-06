@@ -26,13 +26,13 @@ function f(id: string, partial: Partial<FindingSummary>): FindingSummary {
 }
 
 const FINDINGS: FindingSummary[] = [
-  f('a', { estimated_monthly_cost: 400, estimated_fix_minutes: 5,  fix_effort: 'TRIVIAL', severity: 'critical' }),
-  f('b', { estimated_monthly_cost: 800, estimated_fix_minutes: 30, fix_effort: 'SIMPLE',  severity: 'high' }),
-  f('c', { estimated_monthly_cost: 100, estimated_fix_minutes: 240, fix_effort: 'COMPLEX', severity: 'low' }),
+  f('a', { rule_id: 'MG-TEST-001', file_path: 'src/a.go', estimated_monthly_cost: 400, estimated_fix_minutes: 5,  fix_effort: 'TRIVIAL', severity: 'critical' }),
+  f('b', { rule_id: 'MG-TEST-002', file_path: 'src/b.go', estimated_monthly_cost: 800, estimated_fix_minutes: 30, fix_effort: 'SIMPLE',  severity: 'high' }),
+  f('c', { rule_id: 'MG-TEST-003', file_path: 'src/c.go', estimated_monthly_cost: 100, estimated_fix_minutes: 240, fix_effort: 'COMPLEX', severity: 'low' }),
 ];
 
 describe('<SprintPlan /> — sprint selection wiring', () => {
-  it('renders one Add-to-sprint checkbox per open finding, all unchecked by default', () => {
+  it('renders one Add-to-sprint checkbox per open issue, all unchecked by default', () => {
     render(<SprintPlan findings={FINDINGS} />);
     const boxes = screen.getAllByRole('checkbox', { name: /add to sprint/i });
     expect(boxes).toHaveLength(3);
@@ -47,7 +47,7 @@ describe('<SprintPlan /> — sprint selection wiring', () => {
     expect(screen.getByTestId('sprint-capacity-selected-savings')).toHaveTextContent('$0/mo');
   });
 
-  it('checking a row adds its cost + minutes to the panel roll-up', async () => {
+  it('checking an issue row adds its cost + minutes to the panel roll-up', async () => {
     const user = userEvent.setup();
     render(<SprintPlan findings={FINDINGS} />);
 

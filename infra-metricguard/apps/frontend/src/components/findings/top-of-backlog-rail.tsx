@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { compareByFixRoiDesc, fixRoi } from '@/lib/findings/fix-roi';
+import { buildFindingIssues } from '@/lib/findings/issue-groups';
 import type { FindingSummary } from '@/lib/api';
 
 function formatUsd(n: number): string {
@@ -20,11 +21,11 @@ function formatMin(f: Pick<FindingSummary, 'estimated_fix_minutes' | 'fix_effort
 
 export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
   if (!findings || findings.length === 0) return null;
-  const top = [...findings].sort(compareByFixRoiDesc).slice(0, 3);
+  const top = buildFindingIssues(findings).sort(compareByFixRoiDesc).slice(0, 3);
 
   return (
     <section
-      aria-label="Top of backlog — highest fix-ROI findings"
+      aria-label="Top of backlog — highest fix-ROI issues"
       className="grid grid-cols-1 gap-3 md:grid-cols-3"
     >
       {top.map((f) => (
@@ -42,6 +43,9 @@ export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
           </div>
           <p className="mt-2 truncate text-sm font-medium">{f.repository}</p>
           <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{f.message || f.file_path}</p>
+          <p className="mt-1 font-mono text-[10px] text-muted-foreground">
+            {f.issue_line_count} line{f.issue_line_count === 1 ? '' : 's'}
+          </p>
           <div className="mt-3 flex items-baseline justify-between gap-2">
             <span className="font-mono text-xl font-semibold tabular-nums">{formatUsd(f.estimated_monthly_cost)}/mo</span>
             <span className="font-mono text-xs tabular-nums text-muted-foreground">{formatMin(f)}</span>

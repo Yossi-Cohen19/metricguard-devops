@@ -3,6 +3,7 @@ import {
   type FinOpsOverview, type TimelinePoint, type FindingSummary,
 } from "@/lib/api";
 import { withResolvedImpact } from "@/lib/impact-methodology";
+import { buildFindingIssues } from "@/lib/findings/issue-groups";
 
 export interface OverviewData {
   overview: FinOpsOverview;
@@ -17,13 +18,15 @@ export async function loadOverviewData(licenseKey: string): Promise<OverviewData
     fetchFindingsList(licenseKey, { status: "open", sort: "cost", allPages: true }),
     fetchOrgSettings(licenseKey).catch(() => ({ scale_profile: {} })),
   ]);
-  const findings = rawFindings.map((finding) => withResolvedImpact(finding, settings.scale_profile ?? {}));
+  const lineFindings = rawFindings.map((finding) => withResolvedImpact(finding, settings.scale_profile ?? {}));
+  const findings = buildFindingIssues(lineFindings);
   const total = findings.reduce((sum, finding) => sum + (finding.estimated_monthly_cost ?? 0), 0);
   return {
     overview: {
       ...overview,
       total_estimated_cost: total,
       potential_savings: total,
+      open_findings_count: findings.length,
     },
     timeline,
     findings,

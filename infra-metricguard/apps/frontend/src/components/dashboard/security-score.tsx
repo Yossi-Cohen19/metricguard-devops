@@ -125,7 +125,7 @@ export function SecurityScore({ score, trend, label = "Global Security Score" }:
           <h3 className="text-lg font-semibold">{label}</h3>
         </div>
         <p className="text-sm text-muted-foreground max-w-[220px]">
-          Calculated from open findings, severity distribution, and resolution velocity.
+          Calculated from open issues, severity distribution, and resolution velocity.
         </p>
         {trend !== 0 && (
           <motion.div

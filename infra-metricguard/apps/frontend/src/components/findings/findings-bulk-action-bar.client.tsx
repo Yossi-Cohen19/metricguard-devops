@@ -41,7 +41,7 @@ export function FindingsBulkActionBar({
     if (timerRef.current) clearTimeout(timerRef.current);
     let cancelled = false;
     setError(null);
-    toast.message(`${ids.length} findings will be ${status}`, {
+    toast.message(`${ids.length} line${ids.length === 1 ? "" : "s"} will be ${status}`, {
       action: {
         label: "Undo",
         onClick: () => {
@@ -86,7 +86,9 @@ export function FindingsBulkActionBar({
         >
           <div className="min-w-0 space-y-1 text-sm">
             <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-              <span className="font-semibold tabular-nums">{selected.length} selected</span>
+              <span className="font-semibold tabular-nums">
+                {selected.length} line{selected.length === 1 ? "" : "s"} selected
+              </span>
               <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(totalSavings)} savings if resolved</span>
               <span className="text-xs text-muted-foreground tabular-nums">~{totalMinutes} minutes if fixed</span>
             </div>

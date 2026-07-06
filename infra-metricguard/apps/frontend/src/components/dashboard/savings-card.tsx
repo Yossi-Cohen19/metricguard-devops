@@ -32,7 +32,7 @@ export function SavingsCard({ totalCost, potentialSavings, resolvedSavings }: Pr
           <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">{formatCurrency(totalCost)}</p>
           <div className="mt-1 flex items-center gap-1 text-xs text-severity-critical">
             <TrendingUp aria-hidden="true" className="h-3 w-3" />
-            <span>from open findings</span>
+            <span>from open issues</span>
           </div>
         </div>
 
