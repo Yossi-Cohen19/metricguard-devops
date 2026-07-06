@@ -9,26 +9,40 @@ describe('<SettingsHealthStrip />', () => {
         licenseProvisioned={true}
         expiresAt={null}
         lastWebhookAt={null}
-        demoMode={false}
+        showWebhookHealth={false}
         tier="free"
       />,
     );
     expect(container.firstChild).toBeNull();
   });
 
-  it('renders 4 pills as anchor links for enterprise org', () => {
+  it('renders 3 pills as anchor links for enterprise platform admins', () => {
     render(
       <SettingsHealthStrip
         licenseProvisioned={true}
         expiresAt="2026-12-31T00:00:00Z"
         lastWebhookAt="2026-05-31T11:00:00Z"
-        demoMode={false}
+        showWebhookHealth={true}
         tier="enterprise"
       />,
     );
-    expect(screen.getAllByRole('link')).toHaveLength(4);
+    expect(screen.getAllByRole('link')).toHaveLength(3);
     expect(screen.getByText(/License provisioned/i)).toBeInTheDocument();
-    expect(screen.getByText(/Demo Mode OFF/i)).toBeInTheDocument();
+    expect(screen.getByText(/Stripe webhook/i)).toBeInTheDocument();
+  });
+
+  it('hides webhook health for enterprise non-platform-admin views', () => {
+    render(
+      <SettingsHealthStrip
+        licenseProvisioned={true}
+        expiresAt="2026-12-31T00:00:00Z"
+        lastWebhookAt={null}
+        showWebhookHealth={false}
+        tier="enterprise"
+      />,
+    );
+    expect(screen.queryByText(/Stripe webhook/i)).toBeNull();
+    expect(screen.getAllByRole('link')).toHaveLength(2);
   });
 
   it('applies sticky positioning class', () => {
@@ -37,7 +51,7 @@ describe('<SettingsHealthStrip />', () => {
         licenseProvisioned={true}
         expiresAt="2026-12-31T00:00:00Z"
         lastWebhookAt="2026-05-31T11:00:00Z"
-        demoMode={false}
+        showWebhookHealth={true}
         tier="enterprise"
       />,
     );

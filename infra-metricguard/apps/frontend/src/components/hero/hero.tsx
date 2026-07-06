@@ -25,11 +25,10 @@ export interface HeroFinding {
 
 export type HeroProps =
   | {
-      variant: "happy";
-	      finding: HeroFinding;
-	      rankedFindings?: HeroFinding[];
-	      totalFindings: number;
-	      demoMode: boolean;
+	      variant: "happy";
+		      finding: HeroFinding;
+		      rankedFindings?: HeroFinding[];
+		      totalFindings: number;
       /**
        * Plan 4 Phase 3 Inc 13 Task 13.1 — when true, overlay a "DEMO DATA"
        * ribbon on the happy-variant X-Ray. Used by `_hero-data.tsx` when
@@ -103,7 +102,7 @@ export function Hero(props: HeroProps) {
       />
     );
 
-  const { finding, totalFindings, demoMode } = props;
+  const { finding, totalFindings } = props;
   const showDemoRibbon = props.demoData === true;
   const hasCode = finding.code.trim().length > 0;
   const location = finding.line > 0 ? `${finding.file}:${finding.line}` : finding.file;
@@ -281,9 +280,8 @@ export function Hero(props: HeroProps) {
             </Button>
             {/* Plan 4 Phase 2 Task 6.13 (GAP 9) — Share-to-Canva button is
                 now live. Opens <CanvaShareDialog> with the currently rotated
-                finding; Demo Mode is forwarded so anonymized output is
-                preserved on the shareable surface. */}
-            <HeroCanvaShare finding={finding} totalFindings={totalFindings} demoMode={demoMode} />
+                finding. */}
+            <HeroCanvaShare finding={finding} totalFindings={totalFindings} />
           </div>
           {/* 2026-06-09 — hide "see all 0" when there are no real findings.
               On demo data (totalFindings === 0) the link pointed to an
@@ -300,8 +298,8 @@ export function Hero(props: HeroProps) {
       </div>
       {/* Plan 4 Phase 2 Task 6.10 (GAP 8) — removed the standalone HeroXRay
           sidecar. It rendered a hardcoded `loki/distributor.go` snippet that
-          bypassed Demo Mode anonymization. The rotated finding flows through
-          HeroData → HeroCodePanel (Demo-Mode-aware) in the main panel above
+          bypassed the rotated finding path. The current finding flows through
+          HeroData → HeroCodePanel in the main panel above
           and is the single source of code-shape truth for the hero. */}
     </article>
   );

@@ -55,7 +55,7 @@ describe('<HeroCanvaShare /> with feature flag (Inc 13 Task 13.12)', () => {
   it('renders nothing when NEXT_PUBLIC_FEATURE_CANVA is unset (Inc 13 Task 13.12)', () => {
     delete process.env.NEXT_PUBLIC_FEATURE_CANVA;
     const { container } = render(
-      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
+      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} />,
     );
     expect(container.firstChild).toBeNull();
     expect(screen.queryByRole('button', { name: /share to canva/i })).toBeNull();
@@ -63,7 +63,7 @@ describe('<HeroCanvaShare /> with feature flag (Inc 13 Task 13.12)', () => {
 
   it('renders a button with aria-label "Share to Canva" and disabled=false when flag is on (Task 6.13 wire-up preserved)', () => {
     render(
-      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
+      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} />,
     );
     const btn = screen.getByRole('button', { name: /share to canva/i });
     expect(btn).toBeInTheDocument();
@@ -73,7 +73,7 @@ describe('<HeroCanvaShare /> with feature flag (Inc 13 Task 13.12)', () => {
 
   it('clicking opens CanvaShareDialog with the current finding (flag on)', () => {
     render(
-      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} demoMode={false} />,
+      <HeroCanvaShare finding={SAMPLE_FINDING} totalFindings={47} />,
     );
     fireEvent.click(screen.getByRole('button', { name: /share to canva/i }));
     const dialog = screen.getByTestId('canva-share-dialog');

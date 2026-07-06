@@ -13,16 +13,11 @@ const CommandPalette = dynamic(
   { ssr: false },
 );
 
-// Plan 4 Phase 3 Inc 6 Task 6.14 — the layout becomes a Server Component so
-// it can read the Demo Mode cookie; the interactive sidebar / mobile-open /
-// command-palette wiring lives here in the client shell.
 export function DashboardLayoutShell({
   children,
-  demoMode,
   initialTier,
 }: {
   children: React.ReactNode;
-  demoMode: boolean;
   initialTier?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState(false);
@@ -38,10 +33,7 @@ export function DashboardLayoutShell({
         initialTier={initialTier}
       />
       <div className="flex flex-1 flex-col overflow-hidden">
-        <Header
-          onMobileMenuOpen={() => setMobileOpen(true)}
-          initialDemoMode={demoMode}
-        />
+        <Header onMobileMenuOpen={() => setMobileOpen(true)} />
         <main className="dashboard-mesh-page flex-1 overflow-y-auto p-6">
           <div className="dashboard-content-layer relative z-10">{children}</div>
         </main>

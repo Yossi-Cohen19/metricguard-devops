@@ -9,7 +9,7 @@ beforeEach(() => { writeText.mockClear(); });
 
 const finding = {
   ruleId: 'MG-PY-001', title: 'Cardinality', monthlySavings: 4283, rank: 1, totalCount: 47,
-  snippet: 's', dangerousVar: 'x', demoMode: false,
+  snippet: 's', dangerousVar: 'x',
 };
 
 describe('<ShareButtons>', () => {

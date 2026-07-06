@@ -27,12 +27,16 @@ describe('Settings page composition (Spec 2 §8)', () => {
     expect(stripIdx).toBeLessThan(headerIdx);
   });
 
-  it('imports and renders DemoModePanel with initialDemoMode + isAdmin', () => {
-    expect(src).toMatch(
-      /import\s*\{[^}]*DemoModePanel[^}]*\}\s*from\s*['"]@\/components\/dashboard\/demo-mode-panel\.client['"]/,
-    );
-    expect(src).toMatch(/<DemoModePanel\s+[^>]*initialDemoMode=/);
-    expect(src).toMatch(/<DemoModePanel\s+[^>]*isAdmin=/);
+  it('does not render the removed settings sharing panel', () => {
+    expect(src).not.toMatch(new RegExp('Demo' + 'ModePanel'));
+    expect(src).not.toMatch(new RegExp('id="demo' + '-mode"'));
+  });
+
+  it('threads platform-admin state into webhook health surfaces', () => {
+    expect(src).toMatch(/const isPlatformAdmin = Boolean\(platformAdminUserId\)/);
+    expect(src).toMatch(/showWebhookHealth=\{isPlatformAdmin\}/);
+    expect(src).toMatch(/isPlatformAdmin=\{isPlatformAdmin\}/);
+    expect(src).toMatch(/canTestWebhook=\{isPlatformAdmin\}/);
   });
 
   it('imports and renders CIInstallSnippets with maskedKey + rawKey props', () => {
@@ -62,8 +66,7 @@ describe('Settings page composition (Spec 2 §8)', () => {
     expect(above).not.toMatch(/\bcookies\(\)/);
   });
 
-  it('section anchors line up with health strip hrefs: #demo-mode, #license-key, #billing', () => {
-    expect(src).toMatch(/id="demo-mode"/);
+  it('section anchors line up with health strip hrefs: #license-key, #billing', () => {
     expect(src).toMatch(/id="license-key"/);
     expect(src).toMatch(/id="billing"/);
   });

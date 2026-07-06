@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CreditCard, KeyRound, PlugZap, Shield, Users } from "lucide-react";
+import { CreditCard, KeyRound, PlugZap, Users } from "lucide-react";
 
 const ITEMS = [
   {
@@ -26,19 +26,13 @@ const ITEMS = [
     helper: "Admins and permissions",
     icon: Users,
   },
-  {
-    href: "#demo-mode",
-    label: "Demo",
-    helper: "Sanitized executive sharing",
-    icon: Shield,
-  },
 ] as const;
 
 export function SettingsSectionNav() {
   return (
     <nav
       aria-label="Settings sections"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4"
     >
       {ITEMS.map((item) => {
         const Icon = item.icon;

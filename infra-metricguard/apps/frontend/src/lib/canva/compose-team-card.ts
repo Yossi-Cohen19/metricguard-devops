@@ -9,7 +9,7 @@
 // route is unavailable the function throws a recognizable error the UI catches.
 
 export interface ComposeTeamCardInput {
-  displayName: string;        // anonymized BEFORE entering this function — see action
+  displayName: string;
   monthlyCost: number;        // dollars
   weekOverWeekDelta: number;  // positive = worse, negative = better
 }

@@ -32,11 +32,6 @@ vi.mock('@/lib/api', () => ({
     },
   ]),
 }));
-vi.mock('@/lib/demo-mode/actions', () => ({
-  readDemoModeCookie: vi.fn(async () => false),
-  setDemoMode: vi.fn(async () => ({ enabled: true })),
-}));
-
 import { HeroData } from '@/app/(dashboard)/overview/_hero-data';
 
 describe('<HeroData /> empty-findings branch', () => {

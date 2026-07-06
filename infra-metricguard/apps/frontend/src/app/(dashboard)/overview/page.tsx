@@ -168,8 +168,7 @@ export default async function OverviewPage() {
   }));
 
   // Task 6.10 — Canva footer CTA deck payload.
-  // Real SSR bindings (anonymizer + top wasters from findings) land in a later
-  // task; this task only proves the footer renders + wires the click → share API.
+  // This task proves the footer renders + wires the click → share API.
   const canvaDeck = {
     orgName: "your-organization",
     dateLabel: new Date().toLocaleDateString("en-US", {
@@ -186,7 +185,6 @@ export default async function OverviewPage() {
       title: f.message,
       monthlySavings: f.estimated_monthly_cost ?? 0,
     })),
-    demoMode: false,
   };
 
   return (

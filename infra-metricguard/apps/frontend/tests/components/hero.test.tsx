@@ -31,7 +31,6 @@ const happy = {
     vendor: "Datadog",
   },
   totalFindings: 47,
-  demoMode: false,
 };
 
 describe("Hero", () => {

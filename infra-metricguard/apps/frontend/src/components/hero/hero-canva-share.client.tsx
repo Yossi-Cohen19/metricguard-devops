@@ -11,7 +11,6 @@ import type { HeroFinding } from '@/components/hero/hero';
 export interface HeroCanvaShareProps {
   finding: HeroFinding;
   totalFindings: number;
-  demoMode: boolean;
 }
 
 /**
@@ -19,19 +18,11 @@ export interface HeroCanvaShareProps {
  * cost-panel. Replaces the previously-disabled placeholder
  * (aria-label "Share to Canva (coming in Increment 6)").
  *
- * Demo-Mode contract: the `demoMode` flag is forwarded to the dialog via the
- * `FindingCardInput.demoMode` field. The downstream `buildShareCardPayload`
- * in `@/lib/canva/design-builder` adds a "Demo Data" watermark element to
- * any exported card when this flag is true, preserving the Plan 4 Phase 2
- * hard rule #4 (Demo-Mode anonymization on every shareable surface). The
- * upstream hero finding has already been scrubbed through `anonymizeHero`
- * in `_hero-data.tsx` when Demo Mode is on, so `finding.code` /
- * `finding.dangerVar` / `finding.file` are themselves Demo-Mode-safe.
+ * The dialog receives the currently rendered authenticated finding data.
  */
 function toFindingCardInput(
   finding: HeroFinding,
   totalFindings: number,
-  demoMode: boolean,
 ): FindingCardInput {
   return {
     ruleId: finding.ruleId,
@@ -41,11 +32,10 @@ function toFindingCardInput(
     totalCount: totalFindings,
     snippet: finding.code,
     dangerousVar: finding.dangerVar,
-    demoMode,
   };
 }
 
-export function HeroCanvaShare({ finding, totalFindings, demoMode }: HeroCanvaShareProps) {
+export function HeroCanvaShare({ finding, totalFindings }: HeroCanvaShareProps) {
   const [open, setOpen] = useState(false);
   // Plan 4 Phase 3 Inc 13 Task 13.12 — hide the disabled Canva Share2 button
   // until Canva ships. Gated by NEXT_PUBLIC_FEATURE_CANVA via isCanvaEnabled().
@@ -53,7 +43,7 @@ export function HeroCanvaShare({ finding, totalFindings, demoMode }: HeroCanvaSh
   // CanvaShareDialog when the upstream wasn't ready, so the toggle is a hard
   // render gate, not a disabled state.
   if (!isCanvaEnabled()) return null;
-  const cardInput = toFindingCardInput(finding, totalFindings, demoMode);
+  const cardInput = toFindingCardInput(finding, totalFindings);
   return (
     <>
       <Button

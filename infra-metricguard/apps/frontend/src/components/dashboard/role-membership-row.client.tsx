@@ -8,29 +8,20 @@ interface Props {
   membership: Membership;
   callerUserId: string;
   isAdmin: boolean;
-  demoMode?: boolean;
-  displayIndex?: number;
-}
-
-function memberLetter(index: number): string {
-  return String.fromCharCode(65 + (index % 26));
 }
 
 export function RoleMembershipRow({
   membership,
   callerUserId,
   isAdmin,
-  demoMode = false,
-  displayIndex = 0,
 }: Props) {
   const [role, setRole] = useState(membership.role);
   const [isPending, startTransition] = useTransition();
   const isSelf = membership.userId === callerUserId;
   const isOwnAdmin = isSelf && membership.role === 'org:admin';
   const isAdminPill = role === 'org:admin';
-  const alias = memberLetter(displayIndex);
-  const displayName = demoMode ? (isSelf ? 'You (masked)' : `Member ${alias}`) : membership.fullName;
-  const displayEmail = demoMode ? `member-${alias.toLowerCase()}@example.invalid` : membership.email;
+  const displayName = membership.fullName;
+  const displayEmail = membership.email;
 
   function handleChange(next: string) {
     const prev = role;

@@ -14,7 +14,6 @@ export interface FindingCardInput {
   totalCount: number;
   snippet: string;
   dangerousVar: string;
-  demoMode: boolean;
 }
 
 export interface CanvaTextElement { type: 'text'; text: string; x: number; y: number; width: number; font_size: number; color?: string }
@@ -41,9 +40,6 @@ export function buildShareCardPayload(args: { finding: FindingCardInput; assetId
     { type: 'text', text: `#${finding.rank} of ${finding.totalCount}`, x: 720, y: 96, width: 300, font_size: 20 },
     { type: 'text', text: 'metricguard.io', x: 64, y: 1020, width: 400, font_size: 18 },
   ];
-  if (finding.demoMode) {
-    elements.push({ type: 'text', text: 'Demo Data', x: 880, y: 1020, width: 200, font_size: 18, color: '#888888' });
-  }
   return {
     design_type: CANVA_PRESETS[size],
     title: `MetricGuard · ${finding.ruleId} · ${fmtUsd(finding.monthlySavings)}/mo`,
@@ -61,7 +57,6 @@ export interface DeckInput {
   monthOverMonthDelta: number; // percent, signed
   topWasters: WasterRow[];
   seedAssetIds: { cover: string; headline: string; wasters: string };
-  demoMode: boolean;
 }
 
 export interface DeckPayload {
@@ -93,9 +88,6 @@ export function buildDeckPayload(d: DeckInput): DeckPayload {
       x: 96, y: 220 + i * 110, width: 1700, font_size: 36,
     });
   });
-  if (d.demoMode) {
-    cover.push({ type: 'text', text: 'Demo Data', x: 1700, y: 1020, width: 200, font_size: 24, color: '#888888' });
-  }
   return {
     design_type: { type: 'preset', name: 'presentation' },
     title: `MetricGuard FinOps Posture · ${d.orgName} · ${d.dateLabel}`,

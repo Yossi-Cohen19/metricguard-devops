@@ -23,7 +23,7 @@ const finding: HeroFinding = {
 
 describe("<Hero/> snippet fallback", () => {
   it("renders a graceful fallback instead of an empty code panel", () => {
-    render(<Hero variant="happy" finding={finding} totalFindings={1} demoMode={false} />);
+    render(<Hero variant="happy" finding={finding} totalFindings={1} />);
     expect(screen.getByLabelText("Hero finding code snippet unavailable")).toBeInTheDocument();
     expect(screen.getByText("Source snippet pending")).toBeInTheDocument();
     expect(screen.queryByLabelText("Hero finding code snippet")).not.toBeInTheDocument();
@@ -31,7 +31,7 @@ describe("<Hero/> snippet fallback", () => {
 
   it("does not render a misleading :0 line number", () => {
     const { container } = render(
-      <Hero variant="happy" finding={finding} totalFindings={1} demoMode={false} />,
+      <Hero variant="happy" finding={finding} totalFindings={1} />,
     );
     expect(container.textContent).toContain("smoke/smoke/app/metrics.py");
     expect(container.textContent).not.toContain("metrics.py:0");

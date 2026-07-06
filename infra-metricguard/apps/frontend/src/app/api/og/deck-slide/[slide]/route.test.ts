@@ -50,12 +50,14 @@ describe('GET /api/og/deck-slide/[slide]', () => {
   // PNG slide render legitimately exceeds the 5s default under full-suite
   // parallel load (flaked in baseline-cleanup verification; passes in
   // isolation). Long-running by nature — raise the per-test timeout.
-  it('demo=1 anonymizes org name in cover slide bytes', { timeout: 30_000 }, async () => {
-    const res = await GET(urlFor('cover', { org: 'ZZZ_SENTINEL_ORG', demo: '1' }), {
+  it('ignores the removed demo query flag in the cache key', { timeout: 30_000 }, async () => {
+    const normal = await GET(urlFor('cover', { org: 'ZZZ_SENTINEL_ORG' }), {
       params: Promise.resolve({ slide: 'cover' }),
     });
-    expect(res.status).toBe(200);
-    const buf = Buffer.from(await res.arrayBuffer());
-    expect(buf.includes(Buffer.from('ZZZ_SENTINEL_ORG'))).toBe(false);
+    const withDemo = await GET(urlFor('cover', { org: 'ZZZ_SENTINEL_ORG', demo: '1' }), {
+      params: Promise.resolve({ slide: 'cover' }),
+    });
+    expect(withDemo.status).toBe(200);
+    expect(withDemo.headers.get('etag')).toBe(normal.headers.get('etag'));
   });
 });

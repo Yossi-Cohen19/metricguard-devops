@@ -33,7 +33,7 @@ describe('POST /api/canva/share', () => {
       body: JSON.stringify({
         kind: 'card',
         size: 'square',
-        finding: { ruleId: 'MG-PY-001', title: 't', monthlySavings: 4283, rank: 1, totalCount: 47, snippet: 's', dangerousVar: 'x', demoMode: false },
+        finding: { ruleId: 'MG-PY-001', title: 't', monthlySavings: 4283, rank: 1, totalCount: 47, snippet: 's', dangerousVar: 'x' },
       }),
     }));
     expect(res.status).toBe(200);
@@ -50,7 +50,7 @@ describe('POST /api/canva/share', () => {
     const res = await POST(new Request('https://x/api/canva/share', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'card', size: 'square', finding: { ruleId: 'r', title: 't', monthlySavings: 1, rank: 1, totalCount: 1, snippet: '', dangerousVar: '', demoMode: false } }),
+      body: JSON.stringify({ kind: 'card', size: 'square', finding: { ruleId: 'r', title: 't', monthlySavings: 1, rank: 1, totalCount: 1, snippet: '', dangerousVar: '' } }),
     }));
     expect(res.status).toBe(402);
     expect((await res.json()).error).toMatch(/canva not connected/i);
@@ -62,7 +62,7 @@ describe('POST /api/canva/share', () => {
     const res = await POST(new Request('https://x/api/canva/share', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'card', size: 'square', finding: { ruleId: 'r', title: 't', monthlySavings: 1, rank: 1, totalCount: 1, snippet: '', dangerousVar: '', demoMode: false } }),
+      body: JSON.stringify({ kind: 'card', size: 'square', finding: { ruleId: 'r', title: 't', monthlySavings: 1, rank: 1, totalCount: 1, snippet: '', dangerousVar: '' } }),
     }));
     expect(res.status).toBe(429);
   });

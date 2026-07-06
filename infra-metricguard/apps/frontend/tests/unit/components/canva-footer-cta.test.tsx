@@ -9,7 +9,6 @@ const deck = {
   riskGrade: 'B' as const,
   monthOverMonthDelta: -2.4,
   topWasters: [{ rank: 1, ruleId: 'MG-PY-001', title: 'Cardinality', monthlySavings: 4283 }],
-  demoMode: false,
 };
 
 // Plan 4 Phase 3 Inc 13 Task 13.13 — CanvaFooterCta is gated by the

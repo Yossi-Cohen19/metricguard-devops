@@ -7,9 +7,7 @@
  * `textShadow`. The inline brand mark is a plain `<div>` with text — no
  * `<img src>` (Satori would require remote fetch + buffer).
  *
- * DemoMode flag drives the WatermarkBadge. The actual anonymization of input
- * data happens UPSTREAM in the route handlers (Tasks 3.5/3.6) per Spec §5.7
- * + §9.4 hard rule 6 — this file does NOT call createAnonymizer.
+ * This template renders the provided share-card data directly.
  */
 
 import * as React from 'react';
@@ -31,7 +29,6 @@ export interface ShareCardData {
   repo: string;
   file: string;
   line: number;
-  demoMode: boolean;
 }
 
 export interface DeckWasterRow {
@@ -83,36 +80,6 @@ function fmtUsd(n: number): string {
 function fmtDelta(n: number): string {
   const sign = n >= 0 ? '+' : '';
   return sign + n.toLocaleString('en-US');
-}
-
-// --------------------------------------------------------------------------
-// Watermark badge — shown when demoMode === true
-// --------------------------------------------------------------------------
-
-function WatermarkBadge({ size = 'normal' }: { size?: 'normal' | 'large' }) {
-  const fontSize = size === 'large' ? 28 : 20;
-  const padX = size === 'large' ? 24 : 16;
-  const padY = size === 'large' ? 10 : 8;
-  return (
-    <div
-      style={{
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: `${padY}px ${padX}px`,
-        background: 'rgba(255,255,255,0.10)',
-        border: '1px solid rgba(255,255,255,0.30)',
-        borderRadius: 999,
-        color: FG_WHITE,
-        fontFamily: 'Inter',
-        fontWeight: 700,
-        fontSize,
-        letterSpacing: 2,
-      }}
-    >
-      Demo Data
-    </div>
-  );
 }
 
 // --------------------------------------------------------------------------
@@ -328,7 +295,7 @@ export function ShareCardTemplate({ data, variant }: ShareCardTemplateProps) {
       {/* Spacer */}
       <div style={{ display: 'flex', flex: 1 }} />
 
-      {/* Footer: brand + optional watermark */}
+      {/* Footer: brand */}
       <div
         style={{
           display: 'flex',
@@ -339,7 +306,6 @@ export function ShareCardTemplate({ data, variant }: ShareCardTemplateProps) {
         }}
       >
         <BrandMark size={isStory ? 'large' : 'normal'} />
-        {data.demoMode ? <WatermarkBadge size={isStory ? 'large' : 'normal'} /> : <div style={{ display: 'flex' }} />}
       </div>
     </div>
   );

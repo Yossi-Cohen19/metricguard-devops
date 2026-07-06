@@ -15,7 +15,6 @@ const finding: FindingCardInput = {
   totalCount: 47,
   snippet: 'metric.labels(user_id=uid)',
   dangerousVar: 'user_id',
-  demoMode: false,
 };
 
 describe('design-builder', () => {
@@ -37,9 +36,9 @@ describe('design-builder', () => {
     expect(p.elements.some((e) => e.type === 'text' && /#3 of 47/.test(e.text))).toBe(true);
   });
 
-  it('buildShareCardPayload adds Demo Data watermark element when demoMode is on', () => {
-    const p = buildShareCardPayload({ finding: { ...finding, demoMode: true }, assetId: 'Msd_seed', size: 'square' });
-    expect(p.elements.some((e) => e.type === 'text' && e.text === 'Demo Data')).toBe(true);
+  it('buildShareCardPayload omits the removed Demo Data watermark', () => {
+    const p = buildShareCardPayload({ finding, assetId: 'Msd_seed', size: 'square' });
+    expect(p.elements.some((e) => e.type === 'text' && e.text === 'Demo Data')).toBe(false);
   });
 
   it('buildDeckPayload returns exactly 3 slides (cover, headline, wasters)', () => {
@@ -54,7 +53,6 @@ describe('design-builder', () => {
         { rank: 2, ruleId: 'MG-GO-067', title: 'TenantID label', monthlySavings: 3120 },
       ],
       seedAssetIds: { cover: 'A1', headline: 'A2', wasters: 'A3' },
-      demoMode: false,
     };
     const p = buildDeckPayload(deck);
     expect(p.design_type).toEqual({ type: 'preset', name: 'presentation' });

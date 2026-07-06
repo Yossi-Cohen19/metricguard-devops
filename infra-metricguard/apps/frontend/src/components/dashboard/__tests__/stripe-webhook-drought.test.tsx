@@ -31,7 +31,7 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     const lastWebhookAt = '2026-05-15T00:00:00Z'; // 19 days before NOW
     render(
       <StripeWebhookDrought
-        isAdmin
+        isPlatformAdmin
         lastWebhookAt={lastWebhookAt}
         nowOverride={NOW}
       />,
@@ -48,7 +48,7 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
 
   it('renders "never seen" alert when lastWebhookAt is null', () => {
     render(
-      <StripeWebhookDrought isAdmin lastWebhookAt={null} nowOverride={NOW} />,
+      <StripeWebhookDrought isPlatformAdmin lastWebhookAt={null} nowOverride={NOW} />,
     );
     expect(screen.getByTestId('stripe-alert-stale')).toBeInTheDocument();
     expect(
@@ -60,7 +60,7 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     const lastWebhookAt = '2026-06-01T12:00:00Z'; // 2 days before NOW
     render(
       <StripeWebhookDrought
-        isAdmin
+        isPlatformAdmin
         canTestWebhook
         lastWebhookAt={lastWebhookAt}
         nowOverride={NOW}
@@ -70,25 +70,12 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     expect(screen.getByTestId('stripe-test-webhook-btn')).toBeInTheDocument();
   });
 
-  it('hides the Test button for org admins who are not platform admins', () => {
+  it('renders nothing for org admins who are not platform admins, even when stale', () => {
     const lastWebhookAt = '2026-05-15T00:00:00Z'; // 19d before NOW
-    render(
-      <StripeWebhookDrought
-        isAdmin
-        canTestWebhook={false}
-        lastWebhookAt={lastWebhookAt}
-        nowOverride={NOW}
-      />,
-    );
-    expect(screen.getByTestId('stripe-alert-stale')).toBeInTheDocument();
-    expect(screen.queryByTestId('stripe-test-webhook-btn')).toBeNull();
-  });
-
-  it('renders nothing for non-admin viewers on a healthy webhook (no alert)', () => {
-    const lastWebhookAt = '2026-06-02T12:00:00Z'; // 1 day before NOW
     const { container } = render(
       <StripeWebhookDrought
-        isAdmin={false}
+        isPlatformAdmin={false}
+        canTestWebhook={false}
         lastWebhookAt={lastWebhookAt}
         nowOverride={NOW}
       />,
@@ -96,27 +83,40 @@ describe('<StripeWebhookDrought /> (Inc 13 Task 13.8)', () => {
     expect(container.firstChild).toBeNull();
   });
 
-  it('still renders the alert for non-admin viewers when drought > 7d (but hides the test button)', () => {
-    const lastWebhookAt = '2026-05-15T00:00:00Z'; // 19d before NOW
-    render(
+  it('renders nothing for non-admin viewers on a healthy webhook (no alert)', () => {
+    const lastWebhookAt = '2026-06-02T12:00:00Z'; // 1 day before NOW
+    const { container } = render(
       <StripeWebhookDrought
-        isAdmin={false}
+        isPlatformAdmin={false}
         lastWebhookAt={lastWebhookAt}
         nowOverride={NOW}
       />,
     );
-    expect(screen.getByTestId('stripe-alert-stale')).toBeInTheDocument();
-    expect(screen.queryByTestId('stripe-test-webhook-btn')).toBeNull();
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('renders nothing for non-platform-admin viewers when drought > 7d', () => {
+    const lastWebhookAt = '2026-05-15T00:00:00Z'; // 19d before NOW
+    const { container } = render(
+      <StripeWebhookDrought
+        isPlatformAdmin={false}
+        lastWebhookAt={lastWebhookAt}
+        nowOverride={NOW}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
   });
 
   it('clicking Test webhook POSTs to the proxy route', async () => {
     // waitFor + fake timers don't compose; switch to real timers for this
     // assertion (the fetch is awaited inside the click handler).
     vi.useRealTimers();
-    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }));
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response('{}', { status: 200 }),
+    );
     vi.stubGlobal('fetch', fetchMock);
     render(
-      <StripeWebhookDrought isAdmin canTestWebhook lastWebhookAt={null} nowOverride={NOW} />,
+      <StripeWebhookDrought isPlatformAdmin canTestWebhook lastWebhookAt={null} nowOverride={NOW} />,
     );
     fireEvent.click(screen.getByTestId('stripe-test-webhook-btn'));
     await waitFor(() => {

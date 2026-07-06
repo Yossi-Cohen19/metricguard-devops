@@ -32,7 +32,6 @@ test('share-card square — Satori PNG matches snapshot', async () => {
         snippet: 'metric.WithLabelValues(customerEmail)',
         dangerousIdentifier: 'customerEmail',
         repo: 'acme-platform', file: 'pkg/billing/handler.go', line: 142,
-        demoMode: false,
       }}
     />,
     { width: 1080, height: 1080, fonts: await fonts() },

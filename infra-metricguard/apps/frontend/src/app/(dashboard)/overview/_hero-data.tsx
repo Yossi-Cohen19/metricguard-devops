@@ -1,6 +1,5 @@
 import { Hero, type HeroFinding } from "@/components/hero/hero";
 import { HeroRotate } from "@/components/hero/hero-rotate.client";
-import { createAnonymizer, type Anonymizer } from "@/lib/demo-mode/anonymize";
 import {
   fetchFindingsList,
   fetchFindingDetail,
@@ -11,7 +10,6 @@ import {
   type TimelinePoint,
 } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
-import { readDemoModeCookie } from "@/lib/demo-mode/actions";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 
 // Plan 4 Phase 3 Inc 6 Task 6.4 (GAP 15) — render-relative formatter.
@@ -114,28 +112,6 @@ async function enrichHeroFinding(
   }
 }
 
-function anonymizeHero(f: HeroFinding, anon: Anonymizer): HeroFinding {
-  const parts = f.file.split('/');
-  const repo = parts[0] ?? '';
-  const rest = parts.slice(1).join('/');
-  const scrubbed = anon.scrub({
-    repo,
-    file: rest,
-    line: f.line,
-    identifier: f.dangerVar,
-    costPerMonth: f.monthlyCost,
-    ruleId: f.ruleId,
-  });
-  const newFile = `${scrubbed.repo}/${scrubbed.file}`;
-  return {
-    ...f,
-    file: newFile,
-    dangerVar: scrubbed.identifier,
-    code: f.dangerVar ? f.code.replaceAll(f.dangerVar, scrubbed.identifier) : f.code,
-    ssaTrace: f.dangerVar ? f.ssaTrace.replaceAll(f.dangerVar, scrubbed.identifier) : f.ssaTrace,
-  };
-}
-
 function latestScanRelative(timeline: TimelinePoint[], now: Date): string {
   const latest = timeline
     .map((point) => new Date(point.date))
@@ -197,26 +173,20 @@ export async function HeroData({ now }: HeroDataProps = {}) {
       );
     }
 
-    const demoMode = await readDemoModeCookie();
-    const anon = demoMode ? createAnonymizer() : null;
     const enriched = await Promise.all(
       findings.slice(0, 10).map((finding) => enrichHeroFinding(licenseKey, finding)),
     );
-    const top10 = enriched.map(({ summary, detail }) => {
-      const h = toHero(summary, detail);
-      return anon ? anonymizeHero(h, anon) : h;
-    });
+    const top10 = enriched.map(({ summary, detail }) => toHero(summary, detail));
     return (
       <HeroRotate intervalMs={10_000}>
         {top10.map((f) => (
           <Hero
             key={f.id}
 	            variant="happy"
-	            finding={f}
-	            rankedFindings={top10}
-	            totalFindings={findings.length}
-	            demoMode={demoMode}
-	          />
+            finding={f}
+            rankedFindings={top10}
+            totalFindings={findings.length}
+          />
         ))}
       </HeroRotate>
     );

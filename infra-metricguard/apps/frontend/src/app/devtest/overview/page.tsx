@@ -29,7 +29,6 @@ export default async function TestOverviewPage({
         finding={rankedFindings[0]}
         rankedFindings={rankedFindings}
         totalFindings={rankedFindings.length}
-        demoMode={false}
       />
       <RiskStrip
         grade="B"

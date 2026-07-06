@@ -1,7 +1,6 @@
 import { createElement } from 'react';
 import { ImageResponse } from '@vercel/og';
 import { createHash } from 'node:crypto';
-import { createAnonymizer } from '@/lib/demo-mode/anonymize';
 import { loadOgFonts, defaultProductionFaces, PRODUCTION_FONT_DIR } from '@/lib/og/fonts';
 import { DeckSlideTemplate, type DeckSlide } from '@/lib/og/share-card-template';
 
@@ -41,8 +40,6 @@ function etagFor(slide: string, url: URL): string {
   h.update(url.searchParams.get('scan') ?? '');
   h.update('|');
   h.update(url.searchParams.get('v') ?? '0');
-  h.update('|');
-  h.update(url.searchParams.get('demo') === '1' ? 'demo' : 'real');
   return `"${h.digest('hex')}"`;
 }
 
@@ -58,12 +55,7 @@ export async function GET(req: Request, ctx: RouteCtx): Promise<Response> {
     });
   }
   const url = new URL(req.url);
-  const demo = url.searchParams.get('demo') === '1';
   let org = url.searchParams.get('org') ?? 'unknown-org';
-  if (demo) {
-    const anon = createAnonymizer();
-    org = anon.scrubRepo(org);
-  }
   const gradeRaw = url.searchParams.get('grade') ?? 'C';
   const grade: RiskGrade = isRiskGrade(gradeRaw) ? gradeRaw : 'C';
 

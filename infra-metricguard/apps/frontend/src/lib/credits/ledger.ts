@@ -1,5 +1,3 @@
-import type { Anonymizer } from '@/lib/demo-mode/anonymize';
-
 export type LedgerType = 'purchase' | 'coupon' | 'reservation' | 'refund';
 
 export interface LedgerRow {
@@ -69,17 +67,6 @@ export function unifyLedger(input: LedgerInput): LedgerRow[] {
     running -= r.delta;
   }
   return out;
-}
-
-export function applyDemoMode(rows: LedgerRow[], a: Anonymizer): LedgerRow[] {
-  return rows.map((r) => {
-    let context = r.context;
-    if (r.type === 'reservation' && context.includes('/')) {
-      const [repo, branch] = context.split('/');
-      context = `${a.scrubRepo(repo)}/${a.scrubBranch(branch)}`;
-    }
-    return { ...r, reference: a.scrubLedgerReference(r.reference), context };
-  });
 }
 
 export function toCsvLine(row: LedgerRow): string {

@@ -3,7 +3,6 @@ import { describe, it, expect, vi, beforeAll } from 'vitest';
 
 beforeAll(() => {
   // jsdom has no ResizeObserver — recharts relies on it.
-  // @ts-expect-error — minimal polyfill for static-shell render.
   globalThis.ResizeObserver = class {
     observe() {}
     unobserve() {}
@@ -32,10 +31,6 @@ vi.mock('@/lib/api-server', () => ({
   getOrgLicenseKey: vi.fn().mockResolvedValue('mg_test_123'),
 }));
 vi.mock('@/lib/auth-helper', () => ({ safeAuth: vi.fn().mockResolvedValue(null) }));
-vi.mock('@/lib/demo-mode/actions', () => ({
-  readDemoModeCookie: vi.fn().mockResolvedValue(false),
-  setDemoMode: vi.fn(),
-}));
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
     push: vi.fn(),

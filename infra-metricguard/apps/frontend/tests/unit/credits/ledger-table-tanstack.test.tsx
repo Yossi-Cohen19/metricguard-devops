@@ -13,20 +13,20 @@ const INPUT: LedgerInput = {
 
 describe('LedgerTable — TanStack (Plan 4 Inc 10 Task 3)', () => {
   it('renders newest-first by default', () => {
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     const rows = screen.getAllByTestId('ledger-row');
     expect(rows[0].textContent).toMatch(/orders-api/);
   });
   it('clicking Date header toggles to oldest-first', async () => {
     const user = userEvent.setup();
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     await user.click(screen.getByRole('button', { name: /date/i }));
     const rows = screen.getAllByTestId('ledger-row');
     expect(rows[0].textContent).toMatch(/LAUNCH50/);
   });
   it('typing in the Reference column filter narrows visible rows', async () => {
     const user = userEvent.setup();
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     const input = screen.getByPlaceholderText(/filter reference/i);
     await user.type(input, 'LAUNCH');
     const rows = screen.getAllByTestId('ledger-row');
@@ -34,7 +34,7 @@ describe('LedgerTable — TanStack (Plan 4 Inc 10 Task 3)', () => {
     expect(rows[0].textContent).toMatch(/LAUNCH50/);
   });
   it('Export CSV button stays present', () => {
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     expect(screen.getByRole('button', { name: /export csv/i })).toBeTruthy();
   });
 });

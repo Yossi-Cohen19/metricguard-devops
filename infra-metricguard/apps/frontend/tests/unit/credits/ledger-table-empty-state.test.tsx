@@ -6,7 +6,7 @@ const EMPTY = { purchases: [], coupons: [], reservations: [], balanceNow: 0 };
 
 describe('LedgerTable empty state (Plan 4 Inc 10 Task 4)', () => {
   it('renders an inline empty-state row when there are no ledger entries', () => {
-    render(<LedgerTable input={EMPTY} demoMode={false} />);
+    render(<LedgerTable input={EMPTY} />);
     const row = screen.getByTestId('ledger-empty-row');
     expect(row.textContent).toMatch(/no ledger entries yet/i);
     expect(row.textContent).toMatch(/purchases, coupons, and in-flight reservations will appear here/i);
@@ -21,7 +21,6 @@ describe('LedgerTable empty state (Plan 4 Inc 10 Task 4)', () => {
           reservations: [],
           balanceNow: 1,
         }}
-        demoMode={false}
       />,
     );
     expect(screen.queryByTestId('ledger-empty-row')).toBeNull();

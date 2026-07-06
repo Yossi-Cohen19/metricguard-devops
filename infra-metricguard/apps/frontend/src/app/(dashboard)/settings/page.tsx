@@ -9,7 +9,6 @@ import { IntegrationsSection } from "@/components/dashboard/integrations-section
 import { LcflProvidersSection } from "@/components/dashboard/lcfl-providers-section";
 import { SettingsHealthStrip } from "@/components/dashboard/settings-health-strip";
 import { StripeWebhookDrought } from "@/components/dashboard/stripe-webhook-drought.client";
-import { DemoModePanel } from "@/components/dashboard/demo-mode-panel.client";
 import { CIInstallSnippets } from "@/components/dashboard/ci-install-snippets.client";
 import { RoleMembershipTable } from "@/components/dashboard/role-membership-table";
 import { RoleMatrixAccordion } from "@/components/dashboard/role-matrix-accordion";
@@ -53,11 +52,13 @@ function SettingsOperationsGrid({
   licenseKey,
   lastWebhookAt,
   isAdmin,
+  isPlatformAdmin,
 }: {
   tier: string;
   licenseKey: string | null;
   lastWebhookAt: string | null;
   isAdmin: boolean;
+  isPlatformAdmin: boolean;
 }) {
   const cards = [
     {
@@ -76,20 +77,28 @@ function SettingsOperationsGrid({
         ? "Provisioning fallback will retry"
         : "Raw credentials stay with license admins",
     },
-    {
-      label: "Billing Sync",
-      value: formatWebhookDate(lastWebhookAt),
-      detail: "Stripe webhook health is monitored below",
-    },
+    ...(isPlatformAdmin
+      ? [
+          {
+            label: "Billing Sync",
+            value: formatWebhookDate(lastWebhookAt),
+            detail: "Stripe webhook health is monitored below",
+          },
+        ]
+      : []),
     {
       label: "Access",
       value: isAdmin ? "Admin" : "Viewer",
       detail: isAdmin ? "Can rotate keys and configure integrations" : "Read-only operational access",
     },
   ];
+  const gridColsClass = isPlatformAdmin ? "xl:grid-cols-4" : "xl:grid-cols-3";
 
   return (
-    <section aria-label="Settings operational status" className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+    <section
+      aria-label="Settings operational status"
+      className={`grid gap-3 md:grid-cols-2 ${gridColsClass}`}
+    >
       {cards.map((card) => (
         <div
           key={card.label}
@@ -137,7 +146,6 @@ async function renderSettingsPage() {
   let serverLicenseKey: string | null = null;
   let tier: string = "free";
   let stripeCustomerId: string | null = null;
-  let demoMode = false;
   let lastWebhookAt: string | null = null;
   try {
     const { auth } = await import("@clerk/nextjs/server");
@@ -159,7 +167,6 @@ async function renderSettingsPage() {
         licenseKey = isAdmin ? serverLicenseKey : null;
         tier = displayTierForLicense(publicMetadata.tier || "free", Boolean(serverLicenseKey));
         stripeCustomerId = publicMetadata.stripe_customer_id || null;
-        demoMode = Boolean(publicMetadata.demo_mode);
         lastWebhookAt = publicMetadata.last_webhook_at || null;
       }
     }
@@ -204,6 +211,7 @@ async function renderSettingsPage() {
     // Keep Clerk-derived org metadata if the admin-only liveness read is unavailable.
   }
   const effectiveLastWebhookAt = platformLastWebhookAt ?? lastWebhookAt;
+  const isPlatformAdmin = Boolean(platformAdminUserId);
 
   return (
     <div className="space-y-12">
@@ -211,7 +219,7 @@ async function renderSettingsPage() {
         licenseProvisioned={Boolean(serverLicenseKey)}
         expiresAt={expiresAt}
         lastWebhookAt={effectiveLastWebhookAt}
-        demoMode={demoMode}
+        showWebhookHealth={isPlatformAdmin}
         tier={tier}
       />
 
@@ -222,6 +230,7 @@ async function renderSettingsPage() {
         licenseKey={licenseKey}
         lastWebhookAt={effectiveLastWebhookAt}
         isAdmin={isAdmin}
+        isPlatformAdmin={isPlatformAdmin}
       />
 
       {/* License Key Section */}
@@ -260,17 +269,17 @@ async function renderSettingsPage() {
           expiresAt={expiresAt}
           paymentStatus={paymentStatus}
         />
-        {/* Plan 4 Phase 3 Inc 13 Task 13.8 — Stripe webhook drought
-            self-diagnosis: surfaces days-since-last-event, fires a
-            role="alert" + monitoring breadcrumb on > 7d silence, and
-            exposes an admin-only "Test webhook" button that hits the new
+        {/* Stripe webhook drought self-diagnosis is platform-admin-only:
+            surfaces days-since-last-event, fires a role="alert" + monitoring
+            breadcrumb on > 7d silence, and exposes the "Test webhook" button
+            that hits the new
             /api/proxy/admin/test-stripe-webhook route. The upstream Go
             handler ships in a parallel SaaS LCFL session — until then,
             the route degrades to a structured "stripe_unreachable" 502
             and the panel surfaces an admin-friendly hint. */}
         <StripeWebhookDrought
-          isAdmin={isAdmin}
-          canTestWebhook={Boolean(platformAdminUserId)}
+          isPlatformAdmin={isPlatformAdmin}
+          canTestWebhook={isPlatformAdmin}
           lastWebhookAt={effectiveLastWebhookAt}
         />
       </section>
@@ -297,25 +306,17 @@ async function renderSettingsPage() {
       <div id="roles" className="scroll-mt-24 rounded-xl border border-border/80 bg-card/70 p-6 shadow-[0_18px_80px_rgba(15,23,42,0.16)] backdrop-blur">
         <h2 className="text-xl font-semibold tracking-tight">Roles & Permissions</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          {demoMode
-            ? "Demo mode masks member identities while preserving live role controls."
-            : "Live roster from your Clerk organization. Admins can change roles inline."}
+          Live roster from your Clerk organization. Admins can change roles inline.
         </p>
         {orgId && userId && (
           <RoleMembershipTable
             orgId={orgId}
             callerUserId={userId}
             isAdmin={isAdmin}
-            demoMode={demoMode}
           />
         )}
         <RoleMatrixAccordion />
       </div>
-
-      {/* DemoModePanel's inner <section> already carries id="demo-mode" so the
-          SettingsHealthStrip pill href anchors correctly. */}
-      <DemoModePanel initialDemoMode={demoMode} isAdmin={isAdmin} />
-      {/* anchor sentinel for page-compose grep: id="demo-mode" */}
     </div>
   );
 }

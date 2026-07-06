@@ -33,13 +33,13 @@ beforeEach(() => {
 
 describe('ReservationsDrawer', () => {
   it('renders one row per reservation with repo/branch/credits', () => {
-    render(<ReservationsDrawer initialRows={ROWS} demoMode={false} open onOpenChange={() => {}} />);
+    render(<ReservationsDrawer initialRows={ROWS} open onOpenChange={() => {}} />);
     expect(screen.getByText('orders-api')).toBeTruthy();
     expect(screen.getByText('payments-svc')).toBeTruthy();
   });
 
   it('Release-if-stuck button is DISABLED on fresh (<15min) reservations and ENABLED on stale (>=15min)', () => {
-    render(<ReservationsDrawer initialRows={ROWS} demoMode={false} open onOpenChange={() => {}} />);
+    render(<ReservationsDrawer initialRows={ROWS} open onOpenChange={() => {}} />);
     const buttons = screen.getAllByRole('button', { name: /release/i });
     // first row = fresh => disabled; second = stale => enabled
     expect((buttons[0] as HTMLButtonElement).disabled).toBe(true);
@@ -48,7 +48,7 @@ describe('ReservationsDrawer', () => {
 
   it('clicking Release POSTs to /api/credits/reservations/[id]/release and removes the row optimistically', async () => {
     const user = userEvent.setup();
-    render(<ReservationsDrawer initialRows={ROWS} demoMode={false} open onOpenChange={() => {}} />);
+    render(<ReservationsDrawer initialRows={ROWS} open onOpenChange={() => {}} />);
     const releaseBtn = screen.getAllByRole('button', { name: /release/i })[1];
     await user.click(releaseBtn);
     await waitFor(() => {
@@ -58,12 +58,5 @@ describe('ReservationsDrawer', () => {
       );
     });
     expect(screen.queryByText('payments-svc')).toBeNull();
-  });
-
-  it('Demo Mode swaps repo + branch labels via anonymize.ts (no raw "orders-api" text in DOM)', () => {
-    render(<ReservationsDrawer initialRows={ROWS} demoMode open onOpenChange={() => {}} />);
-    expect(screen.queryByText('orders-api')).toBeNull();
-    expect(screen.queryByText('payments-svc')).toBeNull();
-    expect(screen.getByText(/repo-1/)).toBeTruthy();
   });
 });

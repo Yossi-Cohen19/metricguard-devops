@@ -2,7 +2,6 @@ import { ImageResponse } from '@vercel/og';
 import { createHash } from 'node:crypto';
 import { createElement } from 'react';
 import type React from 'react';
-import { createAnonymizer } from '@/lib/demo-mode/anonymize';
 import { loadOgFonts, defaultProductionFaces, PRODUCTION_FONT_DIR } from '@/lib/og/fonts';
 import {
   ShareCardTemplate,
@@ -22,14 +21,14 @@ function isVariant(v: string): v is ShareCardVariant {
   return v === 'square' || v === 'link' || v === 'story';
 }
 
-function parseData(url: URL, demoMode: boolean): ShareCardData {
+function parseData(url: URL): ShareCardData {
   const get = (k: string, fallback = ''): string => url.searchParams.get(k) ?? fallback;
   const num = (k: string, fallback: number): number => {
     const raw = url.searchParams.get(k);
     const n = raw == null ? NaN : Number(raw);
     return Number.isFinite(n) ? n : fallback;
   };
-  const data: ShareCardData = {
+  return {
     ruleId: get('rule', 'MG-GO-067'),
     findingIndex: num('idx', 1),
     findingTotal: num('total', 1),
@@ -39,27 +38,7 @@ function parseData(url: URL, demoMode: boolean): ShareCardData {
     repo: get('repo', 'unknown-repo'),
     file: get('file', 'unknown.go'),
     line: num('line', 1),
-    demoMode,
   };
-  if (demoMode) {
-    const anon = createAnonymizer();
-    const scrubbed = anon.scrub({
-      repo: data.repo,
-      file: data.file,
-      line: data.line,
-      identifier: data.dangerousIdentifier,
-      costPerMonth: data.costPerMonth,
-      ruleId: data.ruleId,
-    });
-    data.repo = scrubbed.repo;
-    data.file = scrubbed.file;
-    data.dangerousIdentifier = scrubbed.identifier;
-    data.snippet = data.snippet.replaceAll(
-      url.searchParams.get('danger') ?? '',
-      scrubbed.identifier,
-    );
-  }
-  return data;
 }
 
 function etagFor(variant: string, url: URL): string {
@@ -71,8 +50,6 @@ function etagFor(variant: string, url: URL): string {
   h.update(url.searchParams.get('scan') ?? '');
   h.update('|');
   h.update(url.searchParams.get('v') ?? '0');
-  h.update('|');
-  h.update(url.searchParams.get('demo') === '1' ? 'demo' : 'real');
   return `"${h.digest('hex')}"`;
 }
 
@@ -89,8 +66,7 @@ export async function GET(req: Request, ctx: RouteCtx): Promise<Response> {
     });
   }
   const url = new URL(req.url);
-  const demo = url.searchParams.get('demo') === '1';
-  const data = parseData(url, demo);
+  const data = parseData(url);
   const { width, height } = SIZES[variant];
   const fonts = await loadOgFonts({
     fontDir: PRODUCTION_FONT_DIR,

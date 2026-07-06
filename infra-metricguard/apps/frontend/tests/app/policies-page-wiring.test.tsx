@@ -1,7 +1,7 @@
 // Plan 2 Inc 4 Task 4.8 — /policies page-wiring tests (RSC-aware).
 //
 // The page is a React Server Component that returns a Promise<JSX>. We mock
-// every external boundary (api.ts, auth, demo-mode) so the page resolves to
+// every external boundary (api.ts, auth) so the page resolves to
 // pure JSX in jsdom, then render and assert on the surfaced components.
 //
 // Two cases:
@@ -64,14 +64,6 @@ vi.mock('@/lib/api', () => ({
 }));
 vi.mock('@/lib/api-server', () => ({
   getOrgLicenseKey: vi.fn(),
-}));
-vi.mock('@/lib/demo-mode/get-demo-mode', () => ({
-  getDemoMode: vi.fn().mockResolvedValue(false),
-}));
-// readDemoModeCookie is the underlying server action — get-demo-mode wraps it.
-vi.mock('@/lib/demo-mode/actions', () => ({
-  readDemoModeCookie: vi.fn().mockResolvedValue(false),
-  setDemoMode: vi.fn(),
 }));
 
 import PoliciesPage from '@/app/(dashboard)/policies/page';

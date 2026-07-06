@@ -18,7 +18,6 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchPolicyResults, type PolicyResult } from "@/lib/api";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { deriveDrift } from "@/lib/policies/derive-drift";
-import { getDemoMode } from "@/lib/demo-mode/get-demo-mode";
 import { DriftRibbonWrapper } from "@/components/dashboard/policies/drift-ribbon-wrapper.client";
 import { ScopeMatrixCard } from "@/components/dashboard/policies/scope-matrix-card";
 import { PolicySourcePanel } from "@/components/dashboard/policies/policy-source-panel.client";
@@ -87,9 +86,7 @@ export function PoliciesHeader() {
 export async function renderPoliciesPage() {
   await safeAuth();
 
-  // Parallelize: license read + demo-mode cookie are independent. Results
-  // depend on license, so it joins after.
-  const [licenseKey, demoMode] = await Promise.all([getLicenseKey(), getDemoMode()]);
+  const licenseKey = await getLicenseKey();
   const results = licenseKey ? await loadResults(licenseKey) : null;
 
   if (!licenseKey) {
@@ -162,12 +159,11 @@ export async function renderPoliciesPage() {
       {/* Scope pass/fail matrix (RSC card; rows are client islands for hover). */}
       <ScopeMatrixCard results={workingResults} />
 
-      {/* Active policy source viewer (demoMode-aware). */}
+      {/* Active policy source viewer. */}
       {active && (
         <PolicySourcePanel
           policyBody={active.body}
           policyHash={active.hash}
-          demoMode={demoMode}
         />
       )}
 

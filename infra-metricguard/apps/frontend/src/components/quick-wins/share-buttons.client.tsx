@@ -118,7 +118,6 @@ export function QuickWinShareButton({ findingId, ruleId }: QuickWinShareButtonPr
     totalCount: 0,
     snippet: '',
     dangerousVar: '',
-    demoMode: false,
   };
   void findingId;
   return (

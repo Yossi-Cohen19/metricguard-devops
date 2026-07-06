@@ -5,10 +5,9 @@ interface Props {
   orgId: string;
   callerUserId: string;
   isAdmin: boolean;
-  demoMode?: boolean;
 }
 
-export async function RoleMembershipTable({ orgId, callerUserId, isAdmin, demoMode = false }: Props) {
+export async function RoleMembershipTable({ orgId, callerUserId, isAdmin }: Props) {
   const members = await fetchOrgMemberships(orgId, process.env.CLERK_SECRET_KEY ?? '');
   if (members.length === 0) {
     return (
@@ -34,14 +33,12 @@ export async function RoleMembershipTable({ orgId, callerUserId, isAdmin, demoMo
             </tr>
           </thead>
           <tbody>
-            {members.map((m, index) => (
+            {members.map((m) => (
               <RoleMembershipRow
                 key={m.id}
                 membership={m}
                 callerUserId={callerUserId}
                 isAdmin={isAdmin}
-                demoMode={demoMode}
-                displayIndex={index}
               />
             ))}
           </tbody>

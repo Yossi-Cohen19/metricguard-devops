@@ -18,24 +18,16 @@ import type { LedgerReservation } from '@/lib/credits/ledger';
 // with data-credits-open-reservations so we can find it without prop
 // drilling through CreditsHero).
 //
-// `demoMode` arrives from page.tsx → isDemoMode() in _data.ts so the
-// anonymizer in ReservationsDrawer never needs to read the cookie inside
-// a client component.
-
 export interface CreditsBalanceShellProps {
   initialAvailable: number;
   initialReserved: number;
-  scans30d: number;
   reservations: LedgerReservation[];
-  demoMode: boolean;
 }
 
 export function CreditsBalanceShell({
   initialAvailable,
   initialReserved,
-  scans30d,
   reservations,
-  demoMode,
 }: CreditsBalanceShellProps) {
   const [available, setAvailable] = useState(initialAvailable);
   const [confettiKey, setConfettiKey] = useState(0);
@@ -55,7 +47,6 @@ export function CreditsBalanceShell({
       <CreditsHero
         available={available}
         reserved={initialReserved}
-        scans30d={scans30d}
       />
       <CouponConfetti trigger={confettiKey} />
       <div className="mt-6">
@@ -69,7 +60,6 @@ export function CreditsBalanceShell({
       </div>
       <ReservationsDrawer
         initialRows={reservations}
-        demoMode={demoMode}
         open={drawerOpen}
         onOpenChange={setDrawerOpen}
       />

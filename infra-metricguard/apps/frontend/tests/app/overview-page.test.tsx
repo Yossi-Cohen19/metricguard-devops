@@ -4,7 +4,6 @@ import { describe, it, expect, vi, beforeAll } from "vitest";
 // jsdom has no ResizeObserver — recharts (cost-impact-chart, scan-trend-chart,
 // severity-donut) relies on it. Stub before any module imports recharts.
 beforeAll(() => {
-  // @ts-expect-error — minimal polyfill is enough for the static-shell render.
   globalThis.ResizeObserver = class {
     observe() { /* noop */ }
     unobserve() { /* noop */ }
@@ -33,10 +32,6 @@ vi.mock("@/lib/api-server", () => ({
   getOrgLicenseKey: vi.fn().mockResolvedValue("mg_test_123"),
 }));
 vi.mock("@/lib/auth-helper", () => ({ safeAuth: vi.fn().mockResolvedValue(null) }));
-vi.mock("@/lib/demo-mode/actions", () => ({
-  readDemoModeCookie: vi.fn().mockResolvedValue(false),
-  setDemoMode: vi.fn(),
-}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), back: vi.fn(), forward: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => "/overview",
@@ -75,6 +70,7 @@ describe("OverviewPage (Increment 4)", () => {
 
   it("does NOT export dynamic = 'force-dynamic' (would defeat PPR)", async () => {
     const mod = await import("@/app/(dashboard)/overview/page");
-    expect(mod.dynamic).not.toBe("force-dynamic");
+    const dynamic = "dynamic" in mod ? mod.dynamic : undefined;
+    expect(dynamic).not.toBe("force-dynamic");
   });
 });

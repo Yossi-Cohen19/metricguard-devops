@@ -9,7 +9,7 @@ interface Props {
   licenseProvisioned: boolean;
   expiresAt: string | null;
   lastWebhookAt: string | null;
-  demoMode: boolean;
+  showWebhookHealth: boolean;
   tier: string;
 }
 

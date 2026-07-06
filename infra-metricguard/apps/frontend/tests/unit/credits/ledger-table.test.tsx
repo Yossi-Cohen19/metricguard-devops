@@ -22,7 +22,7 @@ beforeEach(() => {
 
 describe('LedgerTable', () => {
   it('renders one row per unified ledger entry, newest first', () => {
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     const rows = screen.getAllByTestId('ledger-row');
     expect(rows.length).toBe(3);
     // newest = reservation refund at 2026-05-30
@@ -30,21 +30,21 @@ describe('LedgerTable', () => {
   });
 
   it('shows a Receipt link for purchase rows pointing at Stripe-hosted session URL', () => {
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     const link = screen.getByRole('link', { name: /receipt/i });
     expect(link.getAttribute('href')).toMatch(/checkout\.stripe\.com\/c\/pay\/cs_live_a1b2c3d4e5f6g7h8i9j0/);
   });
 
   it('filter dropdown to "coupon" leaves exactly the coupon row visible', async () => {
     const user = userEvent.setup();
-    render(<LedgerTable input={INPUT} demoMode={false} />);
+    render(<LedgerTable input={INPUT} />);
     await user.selectOptions(screen.getByLabelText(/filter by type/i), 'coupon');
     const rows = screen.getAllByTestId('ledger-row');
     expect(rows.length).toBe(1);
     expect(rows[0].textContent).toMatch(/LAUNCH50/);
   });
 
-  it('Export CSV triggers an a[download] click with anonymized reference column when demoMode=true', () => {
+  it('Export CSV triggers an a[download] click with raw ledger references', () => {
     const clickSpy = vi.fn();
     const origCreateElement = document.createElement.bind(document);
     vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
@@ -52,7 +52,7 @@ describe('LedgerTable', () => {
       if (tag === 'a') (el as unknown as { click: () => void }).click = clickSpy;
       return el;
     });
-    render(<LedgerTable input={INPUT} demoMode open />);
+    render(<LedgerTable input={INPUT} open />);
     fireEvent.click(screen.getByRole('button', { name: /export csv/i }));
     expect(clickSpy).toHaveBeenCalled();
   });

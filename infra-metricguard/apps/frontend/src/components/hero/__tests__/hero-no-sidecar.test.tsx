@@ -43,10 +43,9 @@ const SAMPLE_FINDING: HeroFinding = {
  * Plan 4 Phase 2 Task 6.10 — Delete the standalone HeroXRay sidecar panel.
  *
  * GAP 8: HeroXRay rendered a hardcoded `loki/distributor.go` /
- * `counter.WithLabelValues(req.TenantID, req.UserID)` snippet that bypassed
- * Demo Mode anonymization. The rotated finding rendered through HeroData →
- * HeroCodePanel is Demo-Mode-aware; the sidecar is not. Remove the sidecar
- * so the populated hero variant shows only the rotated finding.
+ * `counter.WithLabelValues(req.TenantID, req.UserID)` snippet. The rotated
+ * finding rendered through HeroData → HeroCodePanel is the intended source.
+ * Remove the sidecar so the populated hero variant shows only that finding.
  */
 describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP 8)', () => {
   it('does not render the hardcoded loki counter snippet', () => {
@@ -55,7 +54,6 @@ describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP
         variant="happy"
         finding={SAMPLE_FINDING}
         totalFindings={1}
-        demoMode={false}
       />,
     );
     expect(container.textContent ?? '').not.toContain('counter.WithLabelValues');
@@ -68,7 +66,6 @@ describe('Hero — no standalone HeroXRay sidecar (Plan 4 Phase 2 Task 6.10, GAP
         variant="happy"
         finding={SAMPLE_FINDING}
         totalFindings={1}
-        demoMode={false}
       />,
     );
 	    expect(container.querySelector('[data-testid="hero-x-ray-panel"]')).toBeNull();

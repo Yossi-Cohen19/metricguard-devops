@@ -1,11 +1,11 @@
-// Spec 2 §8.2(e) — pure function that computes the 4 pills shown in
+// Spec 2 §8.2(e) — pure function that computes the pills shown in
 // SettingsHealthStrip from data the RSC page already fetches. No I/O.
 // Returns [] for healthy free-tier orgs so the strip renders nothing.
 
 export type HealthTone = 'ok' | 'warn' | 'danger' | 'info';
 
 export interface HealthPill {
-  id: 'license' | 'jwt' | 'webhook' | 'demoMode';
+  id: 'license' | 'jwt' | 'webhook';
   label: string;
   tone: HealthTone;
   hrefAnchor: string;
@@ -15,7 +15,7 @@ export interface HealthInput {
   licenseProvisioned: boolean;
   expiresAt: string | null;
   lastWebhookAt: string | null;
-  demoMode: boolean;
+  showWebhookHealth: boolean;
   tier: 'free' | 'credits' | 'enterprise' | 'pro' | string;
   now: number;
 }
@@ -29,7 +29,7 @@ function isPaying(tier: string): boolean {
 
 export function deriveSettingsHealth(input: HealthInput): HealthPill[] {
   const pills: HealthPill[] = [];
-  if (!isPaying(input.tier) && input.licenseProvisioned && !input.demoMode) {
+  if (!isPaying(input.tier) && input.licenseProvisioned) {
     return [];
   }
 
@@ -54,7 +54,7 @@ export function deriveSettingsHealth(input: HealthInput): HealthPill[] {
     });
   }
 
-  if (isPaying(input.tier)) {
+  if (input.showWebhookHealth && isPaying(input.tier)) {
     const last = input.lastWebhookAt ? new Date(input.lastWebhookAt).getTime() : 0;
     const stale = input.now - last > 2 * HOUR_MS;
     pills.push({
@@ -64,13 +64,6 @@ export function deriveSettingsHealth(input: HealthInput): HealthPill[] {
       hrefAnchor: '#billing',
     });
   }
-
-  pills.push({
-    id: 'demoMode',
-    label: input.demoMode ? 'Demo Mode ON' : 'Demo Mode OFF',
-    tone: input.demoMode ? 'info' : 'ok',
-    hrefAnchor: '#demo-mode',
-  });
 
   return pills;
 }

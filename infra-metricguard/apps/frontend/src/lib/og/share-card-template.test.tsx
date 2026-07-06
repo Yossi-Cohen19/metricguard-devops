@@ -44,7 +44,6 @@ const DATA: ShareCardData = {
   repo: 'acme-platform',
   file: 'pkg/billing/handler.go',
   line: 142,
-  demoMode: false,
 };
 
 const VARIANTS: Array<[ShareCardVariant, number, number]> = [
@@ -66,15 +65,6 @@ for (const [variant, w, h] of VARIANTS) {
       expect(text).toContain('MG-GO-067');
       expect(text).toContain('#3 of 47');
       expect(text).toContain('metricguard.io');
-    });
-
-    it(`adds Demo Data watermark when demoMode=true`, async () => {
-      const svg = await satori(
-        <ShareCardTemplate data={{ ...DATA, demoMode: true }} variant={variant} />,
-        { width: w, height: h, fonts: await fonts(), embedFont: false },
-      );
-      const text = extractTextContent(svg);
-      expect(text).toContain('Demo Data');
     });
   });
 }

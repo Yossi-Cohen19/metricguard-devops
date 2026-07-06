@@ -43,12 +43,13 @@ describe('GET /api/og/share-card/[variant]', () => {
     expect(res.status).toBe(400);
   });
 
-  it('demo=1 anonymizes — no sentinel value appears in the rendered PNG byte stream', async () => {
-    const res = await GET(urlFor('square', { demo: '1' }), { params: Promise.resolve({ variant: 'square' }) });
-    expect(res.status).toBe(200);
-    const buf = Buffer.from(await res.arrayBuffer());
-    expect(buf.includes(Buffer.from('ZZZ_SENTINEL_REPO'))).toBe(false);
-    expect(buf.includes(Buffer.from('ZZZ_SENTINEL_ID'))).toBe(false);
+  it('ignores the removed demo query flag in the cache key', async () => {
+    const normal = await GET(urlFor('square'), { params: Promise.resolve({ variant: 'square' }) });
+    const withDemo = await GET(urlFor('square', { demo: '1' }), {
+      params: Promise.resolve({ variant: 'square' }),
+    });
+    expect(withDemo.status).toBe(200);
+    expect(withDemo.headers.get('etag')).toBe(normal.headers.get('etag'));
   });
 
   it('ETag cache key combines finding + scan + version', async () => {

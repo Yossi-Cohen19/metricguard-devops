@@ -17,7 +17,6 @@ describe('<Hero variant="happy" demoData /> — DEMO DATA ribbon (Inc 13 Task 13
         variant="happy"
         finding={SYNTHETIC_HERO_FINDING}
         totalFindings={1}
-        demoMode={false}
         demoData
       />,
     );
@@ -32,7 +31,6 @@ describe('<Hero variant="happy" demoData /> — DEMO DATA ribbon (Inc 13 Task 13
         variant="happy"
         finding={SYNTHETIC_HERO_FINDING}
         totalFindings={1}
-        demoMode={false}
       />,
     );
     expect(queryByTestId('hero-demo-data-ribbon')).toBeNull();
@@ -44,7 +42,6 @@ describe('<Hero variant="happy" demoData /> — DEMO DATA ribbon (Inc 13 Task 13
         variant="happy"
         finding={SYNTHETIC_HERO_FINDING}
         totalFindings={1}
-        demoMode={false}
         demoData
       />,
     );

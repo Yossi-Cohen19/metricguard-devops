@@ -1,7 +1,6 @@
 import { DashboardLayoutShell } from "./_layout-shell.client";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { metricguardApiUrl } from "@/lib/api-url";
-import { readDemoModeCookie } from "@/lib/demo-mode/actions";
 import { displayTierForLicense, type Tier } from "@/lib/license/tier";
 
 const API_URL = metricguardApiUrl();
@@ -26,20 +25,14 @@ async function readInitialLicenseTier(): Promise<Tier | null> {
   return null;
 }
 
-// Plan 4 Phase 3 Inc 6 Task 6.14 (GAP 14) — read the Demo Mode cookie
-// server-side and hand it to the client shell so the header switch hydrates
-// with the correct state (no flash of wrong-state).
 export default async function DashboardLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const [demoMode, initialTier] = await Promise.all([
-    readDemoModeCookie(),
-    readInitialLicenseTier(),
-  ]);
+  const initialTier = await readInitialLicenseTier();
   return (
-    <DashboardLayoutShell demoMode={demoMode} initialTier={initialTier}>
+    <DashboardLayoutShell initialTier={initialTier}>
       {children}
     </DashboardLayoutShell>
   );

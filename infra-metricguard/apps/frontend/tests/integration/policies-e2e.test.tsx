@@ -31,9 +31,6 @@ vi.mock('@/lib/api', async (orig) => {
   const mod = (await orig()) as Record<string, unknown>;
   return { ...mod, fetchPolicyResults: vi.fn().mockResolvedValue([]) };
 });
-vi.mock('@/lib/demo-mode/get-demo-mode', () => ({
-  getDemoMode: vi.fn().mockResolvedValue(false),
-}));
 
 describe('/policies end-to-end render (dev fixture path) — Phase 2 HIGH gaps', () => {
   const originalNodeEnv = process.env.NODE_ENV;

@@ -18,7 +18,7 @@ describe('see-it-run-data accuracy invariants', () => {
     expect(SCAN.filesScanned).toBe(1726);
     expect(SCAN.grade).toBe('F');
   });
-  it('repo label is anonymized (no real OSS project name)', () => {
+  it('repo label is aliased (no real OSS project name)', () => {
     expect(SCAN.repoLabel).toBe('example-service');
     expect(JSON.stringify(SCAN).toLowerCase()).not.toContain('argo');
   });

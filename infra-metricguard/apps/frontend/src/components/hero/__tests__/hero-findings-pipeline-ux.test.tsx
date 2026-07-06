@@ -46,7 +46,7 @@ describe("<Hero /> findings-pipeline UX", () => {
   it("renders the one-finding spotlight without the old connector beam", () => {
     const finding = makeFinding();
     const { container } = render(
-      <Hero variant="happy" finding={finding} totalFindings={1} demoMode={false} />,
+      <Hero variant="happy" finding={finding} totalFindings={1} />,
     );
 
     expect(screen.getByTestId("hero-region")).toHaveAttribute("data-hero-count", "single");
@@ -72,7 +72,6 @@ describe("<Hero /> findings-pipeline UX", () => {
         finding={active}
         rankedFindings={rankedFindings}
         totalFindings={rankedFindings.length}
-        demoMode={false}
       />,
     );
 
@@ -80,7 +79,7 @@ describe("<Hero /> findings-pipeline UX", () => {
     expect(screen.getByTestId("hero-region")).toHaveAttribute("data-hero-count", "multiple");
     expect(rail).toHaveTextContent("Ranked findings");
     expect(rail).toHaveTextContent("2/3");
-    expect(rail.textContent).toMatch(/MG-GO-SSA-004.*\$32,500/s);
-    expect(rail.textContent).toMatch(/MG-PY-001.*\$12,000/s);
+    expect(rail.textContent).toMatch(/MG-GO-SSA-004[\s\S]*\$32,500/);
+    expect(rail.textContent).toMatch(/MG-PY-001[\s\S]*\$12,000/);
   });
 });

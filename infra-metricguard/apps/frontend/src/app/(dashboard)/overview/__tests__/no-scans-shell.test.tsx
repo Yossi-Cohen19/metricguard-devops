@@ -35,10 +35,6 @@ vi.mock('@/lib/api', () => ({
   })),
   fetchTimeline: vi.fn(async () => []),
 }));
-vi.mock('@/lib/demo-mode/actions', () => ({
-  readDemoModeCookie: vi.fn(async () => false),
-  setDemoMode: vi.fn(async () => ({ enabled: false })),
-}));
 
 import { HeroData } from '@/app/(dashboard)/overview/_hero-data';
 

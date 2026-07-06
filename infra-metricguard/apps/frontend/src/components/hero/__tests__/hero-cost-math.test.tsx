@@ -57,7 +57,6 @@ describe('<Hero/> cost-math line (Task 6.12 — GAP 13)', () => {
         variant="happy"
         finding={finding}
         totalFindings={1}
-        demoMode={false}
       />,
     );
     const node = screen.getByTestId('hero-cost-math');
@@ -76,7 +75,6 @@ describe('<Hero/> cost-math line (Task 6.12 — GAP 13)', () => {
         variant="happy"
         finding={finding}
         totalFindings={1}
-        demoMode={false}
       />,
     );
     expect(screen.queryByTestId('hero-cost-math')).toBeNull();

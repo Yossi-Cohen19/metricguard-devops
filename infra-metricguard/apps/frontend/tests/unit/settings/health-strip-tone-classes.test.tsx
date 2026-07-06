@@ -14,7 +14,7 @@ describe('SettingsHealthStrip — pill tone classes bind real colors', () => {
         licenseProvisioned={true}
         expiresAt={'2026-12-31T00:00:00Z'}
         lastWebhookAt={null}
-        demoMode={false}
+        showWebhookHealth={true}
         tier='enterprise'
       />
     );

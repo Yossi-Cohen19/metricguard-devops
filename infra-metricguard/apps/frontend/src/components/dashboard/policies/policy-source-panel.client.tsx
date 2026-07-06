@@ -2,21 +2,19 @@
 
 import { useState, useMemo } from 'react';
 import { ChevronDown, ChevronRight, FileCode } from 'lucide-react';
-import { anonymizeYamlPolicy } from '@/lib/demo-mode/anonymize';
 
 interface Props {
   policyBody: string | undefined;
   policyHash: string;
-  demoMode: boolean;
 }
 
-export function PolicySourcePanel({ policyBody, policyHash, demoMode }: Props) {
+export function PolicySourcePanel({ policyBody, policyHash }: Props) {
   const [open, setOpen] = useState(false);
 
   const rendered = useMemo(() => {
     if (!policyBody) return undefined;
-    return demoMode ? anonymizeYamlPolicy(policyBody) : policyBody;
-  }, [policyBody, demoMode]);
+    return policyBody;
+  }, [policyBody]);
 
   return (
     <section className="rounded-lg border bg-card">

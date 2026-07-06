@@ -15,7 +15,6 @@ const DUMMY_DECK = {
   riskGrade: 'B' as const,
   monthOverMonthDelta: 0,
   topWasters: [],
-  demoMode: false,
 };
 
 describe('<CanvaFooterCta /> (Inc 13 Task 13.13)', () => {

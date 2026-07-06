@@ -22,9 +22,6 @@ vi.mock('@/lib/api', async (orig) => {
   const mod = (await orig()) as Record<string, unknown>;
   return { ...mod, fetchPolicyResults: vi.fn().mockResolvedValue([]) };
 });
-vi.mock('@/lib/demo-mode/get-demo-mode', () => ({
-  getDemoMode: vi.fn().mockResolvedValue(false),
-}));
 
 describe('renderPoliciesPage — dev-only fixture fallback (Plan 4 Phase 2 Task 9.3)', () => {
   const originalNodeEnv = process.env.NODE_ENV;

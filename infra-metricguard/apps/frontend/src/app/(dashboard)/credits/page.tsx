@@ -4,7 +4,6 @@ import {
   loadLedger,
   loadReservations,
   loadAutoRefill,
-  isDemoMode,
 } from './_data';
 import { BundleLadder } from '@/components/credits/bundle-ladder';
 import { LedgerTable } from '@/components/credits/ledger-table.client';
@@ -19,9 +18,7 @@ import { PageH1 } from '@/components/dashboard/page-h1';
 // AutoRefillIsland, LedgerIsland) each with a section-shaped skeleton
 // sized to the final island so CLS stays at 0. No Clerk-session or
 // next/headers reads live above the first Suspense boundary (silent PPR
-// downgrade guard pinned by tests/app/credits-page.test.tsx) — the only
-// non-suspended server lookup is isDemoMode(), which delegates to
-// _data.ts and is serialized into client props.
+// downgrade guard pinned by tests/app/credits-page.test.tsx).
 //
 // Island composition (rendered indirectly through CreditsBalanceShell):
 //   <CreditsHero /> — pure presentational, receives initial balance.
@@ -49,7 +46,7 @@ function AutoRefillSkeleton() {
   );
 }
 
-async function HeroIsland({ demoMode }: { demoMode: boolean }) {
+async function HeroIsland() {
   // Audit batch rank=30 — outage discriminator. When loadAboveFold's
   // kind is 'unavailable' we render the outage placeholder rather than
   // pretending the wallet has balance:0 (which silently misrepresents
@@ -63,16 +60,14 @@ async function HeroIsland({ demoMode }: { demoMode: boolean }) {
     <CreditsBalanceShell
       initialAvailable={initial.balance.available}
       initialReserved={initial.balance.reserved}
-      scans30d={initial.scans30d}
       reservations={reservations}
-      demoMode={demoMode}
     />
   );
 }
 
-async function LedgerIsland({ demoMode }: { demoMode: boolean }) {
+async function LedgerIsland() {
   const ledger = await loadLedger();
-  return <LedgerTable input={ledger} demoMode={demoMode} />;
+  return <LedgerTable input={ledger} />;
 }
 
 async function AutoRefillIsland() {
@@ -94,12 +89,6 @@ async function AutoRefillIsland() {
 }
 
 export default async function CreditsPage() {
-  // Demo-mode read does NOT live inside any Suspense boundary — it is the
-  // single non-suspended server lookup so client islands inherit a stable
-  // demoMode bool serialized into props. Going through isDemoMode() in
-  // _data.ts (which delegates to the Task 4.8 helper) keeps the source-of-
-  // truth swap Inc 6 will land in one place.
-  const demoMode = await isDemoMode();
   return (
     <div className="mx-auto max-w-7xl px-4 py-12 space-y-10 sm:px-6 lg:px-8">
       <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -127,7 +116,7 @@ export default async function CreditsPage() {
       </header>
 
       <Suspense fallback={<HeroSkeleton />}>
-        <HeroIsland demoMode={demoMode} />
+        <HeroIsland />
       </Suspense>
 
       <BundleLadder />
@@ -137,7 +126,7 @@ export default async function CreditsPage() {
       </Suspense>
 
       <Suspense fallback={<LedgerSkeleton />}>
-        <LedgerIsland demoMode={demoMode} />
+        <LedgerIsland />
       </Suspense>
     </div>
   );

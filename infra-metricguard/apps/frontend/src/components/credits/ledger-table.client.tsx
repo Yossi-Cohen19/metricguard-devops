@@ -11,8 +11,7 @@ import {
   type SortingState,
   type ColumnFiltersState,
 } from '@tanstack/react-table';
-import { unifyLedger, applyDemoMode, toCsv, type LedgerInput, type LedgerRow, type LedgerType } from '@/lib/credits/ledger';
-import { createAnonymizer } from '@/lib/demo-mode/anonymize';
+import { unifyLedger, toCsv, type LedgerInput, type LedgerRow, type LedgerType } from '@/lib/credits/ledger';
 import { LedgerRowTypeChip } from './ledger-row-type-chip';
 import { Button } from '@/components/ui/button';
 
@@ -26,13 +25,12 @@ function formatDate(iso: string): string {
 
 export interface LedgerTableProps {
   input: LedgerInput;
-  demoMode: boolean;
   open?: boolean; // for tests
 }
 
 const columnHelper = createColumnHelper<LedgerRow>();
 
-export function LedgerTable({ input, demoMode }: LedgerTableProps) {
+export function LedgerTable({ input }: LedgerTableProps) {
   const [typeFilter, setTypeFilter] = useState<'all' | LedgerType>('all');
   const [sorting, setSorting] = useState<SortingState>([{ id: 'date', desc: true }]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
@@ -141,10 +139,8 @@ export function LedgerTable({ input, demoMode }: LedgerTableProps) {
   });
 
   function exportCsv() {
-    const anon = createAnonymizer();
     // CSV exports the FULL unifyLedger row set, NOT the filtered view.
-    const exportRows = demoMode ? applyDemoMode(rows, anon) : rows;
-    const csv = toCsv(exportRows);
+    const csv = toCsv(rows);
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');

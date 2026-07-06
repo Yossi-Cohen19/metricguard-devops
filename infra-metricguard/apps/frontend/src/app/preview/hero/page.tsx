@@ -24,7 +24,6 @@ export default async function PreviewHeroPage({ searchParams }: PageProps) {
         variant="happy"
         finding={SYNTHETIC_HERO_FINDING}
         totalFindings={47}
-        demoMode={demoMode}
         demoData={demoMode}
       />
     </div>

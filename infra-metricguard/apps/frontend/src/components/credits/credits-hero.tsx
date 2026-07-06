@@ -2,25 +2,22 @@
 
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { Card, CardContent } from '@/components/ui/card';
-import { estimateRunway, formatRunwayLabel } from '@/lib/credits/runway';
 import { DURATION, EASE } from '@/lib/motion';
-import { Wallet, AlertCircle, Activity, Gauge, ShieldCheck } from 'lucide-react';
+import { Wallet, AlertCircle } from 'lucide-react';
 
 export interface CreditsHeroProps {
   available: number;
   reserved: number;
-  scans30d: number;
 }
 
-export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps) {
+export function CreditsHero({ available, reserved }: CreditsHeroProps) {
   const total = Math.max(available + reserved, 1);
   const availablePct = (available / total) * 100;
   const reservedPct = 100 - availablePct;
-  const runway = estimateRunway({ availableCredits: available, scans30d });
   const reduce = useReducedMotion();
   return (
     <Card className="overflow-hidden border-primary/20 bg-card/70">
-      <CardContent className="grid gap-6 p-6 lg:grid-cols-[1.05fr_1.15fr] lg:items-stretch">
+      <CardContent className="p-6">
         <div className="flex min-h-[260px] flex-col justify-between rounded-lg border border-border bg-background/50 p-5">
           <div>
             <div className="flex items-center justify-between gap-3">
@@ -86,7 +83,7 @@ export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps)
             {reserved > 0 && (
               <button
                 type="button"
-                aria-controls="reservations-drawer"
+                aria-haspopup="dialog"
                 data-credits-open-reservations
                 className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-mg-warn/40 px-2 py-1 text-xs text-mg-warn transition-colors hover:bg-mg-warn/10"
               >
@@ -94,60 +91,6 @@ export function CreditsHero({ available, reserved, scans30d }: CreditsHeroProps)
                 {reserved} reserved (in-flight scans) — review
               </button>
             )}
-          </div>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
-          <div className="rounded-lg border border-border bg-background/50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-semibold">Runway forecast</p>
-              <Gauge aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-            </div>
-            {runway.sufficient ? (
-              <p
-                data-testid="credits-hero-runway"
-                className="mt-2 text-sm font-medium tabular-nums"
-              >
-                {formatRunwayLabel(runway)}
-              </p>
-            ) : scans30d === 0 ? (
-              <p
-                data-testid="credits-hero-empty-runway"
-                className="mt-2 text-sm text-muted-foreground"
-              >
-                Run your first scan to see your runway estimate.
-              </p>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">
-                Needs 5 scans in 30 days to calculate a stable runway.
-              </p>
-            )}
-          </div>
-
-          <div className="rounded-lg border border-border bg-background/50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-semibold">Scan velocity</p>
-              <Activity aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <p className="mt-2 font-mono text-xl font-semibold tabular-nums">
-              {scans30d.toLocaleString('en-US')} / 30d
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Purchase planning follows actual uploaded scan cadence.
-            </p>
-          </div>
-
-          <div className="rounded-lg border border-border bg-background/50 p-4">
-            <div className="flex items-center justify-between gap-3">
-              <p className="text-sm font-semibold">Coverage</p>
-              <ShieldCheck aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-            </div>
-            <p className="mt-2 font-mono text-xl font-semibold tabular-nums">
-              All engines
-            </p>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Each credit runs every MetricGuard language, DFA, and SSA engine.
-            </p>
           </div>
         </div>
       </CardContent>

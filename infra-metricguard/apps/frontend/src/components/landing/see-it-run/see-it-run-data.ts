@@ -1,10 +1,10 @@
 // One typed source of truth for the "See it run" scene.
 // Numbers are REAL, sourced from a genuine `metricguard scan`; the repo
-// is shown under an anonymized label. See PROVENANCE.
+// is shown under an aliased label. See PROVENANCE.
 
 export const PROVENANCE =
   'Real metricguard v1.0.0 scan (artifact: check.md, repos_with_active_findings_r953/A/argo-cd, ' +
-  '2026-06-14, duration 837.26s). Shown under an anonymized repo label.';
+  '2026-06-14, duration 837.26s). Shown under an aliased repo label.';
 
 export const COMMAND = 'metricguard scan . --workers 10 --upload --fail-on high';
 

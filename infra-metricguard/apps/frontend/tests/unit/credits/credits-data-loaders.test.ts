@@ -10,13 +10,11 @@
 // a NESTED structure: an INNER `.catch` on fetchLedger inside the
 // Promise.all + an OUTER try/catch around the whole block. The inner catch
 // keeps the page above-the-fold green when only the ledger feed dies; the
-// outer catch is the last-resort safe default for balance / overview
-// catastrophic failures.
+// outer catch is the last-resort safe default for balance failures.
 //
-// We mock the three transport seams (@/lib/api-server, @/lib/credits/api,
-// @/lib/demo-mode/get-demo-mode) and stub global.fetch for the inline
-// `call()` helper. Each loader gets three rows: happy path, no-license,
-// fetch-throws.
+// We mock the transport seams (@/lib/api-server, @/lib/credits/api) and stub
+// global.fetch for the inline `call()` helper. Each loader gets three rows:
+// happy path, no-license, fetch-throws.
 
 import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest';
 
@@ -27,7 +25,6 @@ const mocks = vi.hoisted(() => ({
   fetchLedger: vi.fn(),
   fetchReservations: vi.fn(),
   fetchAutoRefill: vi.fn(),
-  getDemoMode: vi.fn<() => Promise<boolean>>(),
 }));
 
 vi.mock('@/lib/api-server', () => ({
@@ -40,16 +37,11 @@ vi.mock('@/lib/credits/api', () => ({
   fetchAutoRefill: mocks.fetchAutoRefill,
 }));
 
-vi.mock('@/lib/demo-mode/get-demo-mode', () => ({
-  getDemoMode: mocks.getDemoMode,
-}));
-
 beforeEach(() => {
   mocks.getOrgLicenseKey.mockReset();
   mocks.fetchLedger.mockReset();
   mocks.fetchReservations.mockReset();
   mocks.fetchAutoRefill.mockReset();
-  mocks.getDemoMode.mockReset();
   // Default: license present so the inline call() doesn't short-circuit.
   mocks.getOrgLicenseKey.mockResolvedValue('mg_credits_fake_key');
   vi.unstubAllGlobals();
@@ -78,10 +70,9 @@ async function freshLoaders() {
 }
 
 describe('loadAboveFold', () => {
-  it('happy path — returns kind:"ok" with wired balance + scans30d + hasPriorPurchase=true', async () => {
+  it('happy path — returns kind:"ok" with wired balance + hasPriorPurchase=true', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 12, reserved: 3 });
-      if (path.endsWith('/api/v1/findings/overview')) return okJson({ scans_30d: 42 });
       throw new Error(`unexpected fetch ${path}`);
     });
     mocks.fetchLedger.mockResolvedValue({
@@ -95,7 +86,6 @@ describe('loadAboveFold', () => {
     expect(out).toEqual({
       kind: 'ok',
       balance: { available: 12, reserved: 3 },
-      scans30d: 42,
       hasPriorPurchase: true,
     });
   });
@@ -128,14 +118,13 @@ describe('loadAboveFold', () => {
     expect(out).toEqual({ kind: 'unavailable' });
   });
 
-  // Inner-vs-outer catch nuance — fetchLedger throws but balance + overview
-  // succeed. The inner `.catch` on the fetchLedger row keeps the above-fold
-  // alive with hasPriorPurchase=false rather than collapsing the whole
+  // Inner-vs-outer catch nuance — fetchLedger throws but balance succeeds.
+  // The inner `.catch` on the fetchLedger row keeps the above-fold alive with
+  // hasPriorPurchase=false rather than collapsing the whole
   // PageInitial to kind:'unavailable'.
-  it('inner-catch — fetchLedger throws but balance+overview succeed → kind:"ok" with hasPriorPurchase=false', async () => {
+  it('inner-catch — fetchLedger throws but balance succeeds → kind:"ok" with hasPriorPurchase=false', async () => {
     stubFetch(async (path) => {
       if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 7, reserved: 1 });
-      if (path.endsWith('/api/v1/findings/overview')) return okJson({ scans_30d: 9 });
       throw new Error(`unexpected fetch ${path}`);
     });
     mocks.fetchLedger.mockRejectedValue(new Error('upstream_ledger_down'));
@@ -144,27 +133,8 @@ describe('loadAboveFold', () => {
     expect(out).toEqual({
       kind: 'ok',
       balance: { available: 7, reserved: 1 },
-      scans30d: 9,
       hasPriorPurchase: false,
     });
-  });
-
-  it('inner-catch — overview returns non-OK → kind:"ok" with scans30d:0', async () => {
-    stubFetch(async (path) => {
-      if (path.endsWith('/api/v1/credits/balance')) return okJson({ available: 4, reserved: 0 });
-      if (path.endsWith('/api/v1/findings/overview')) {
-        return new Response('boom', { status: 502 });
-      }
-      throw new Error(`unexpected fetch ${path}`);
-    });
-    mocks.fetchLedger.mockResolvedValue({ purchases: [], coupons: [], reservations: [], balanceNow: 4 });
-    const { loadAboveFold } = await freshLoaders();
-    const out = await loadAboveFold();
-    expect(out.kind).toBe('ok');
-    if (out.kind === 'ok') {
-      expect(out.scans30d).toBe(0);
-      expect(out.balance).toEqual({ available: 4, reserved: 0 });
-    }
   });
 });
 

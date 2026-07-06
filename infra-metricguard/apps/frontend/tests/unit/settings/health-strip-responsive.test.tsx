@@ -9,7 +9,7 @@ describe('SettingsHealthStrip — mobile horizontal scroll affordance (Gap 7)', 
         licenseProvisioned={true}
         expiresAt={'2026-12-31T00:00:00Z'}
         lastWebhookAt={'2026-05-31T11:00:00Z'}
-        demoMode={true}
+        showWebhookHealth={true}
         tier='enterprise'
       />
     );
@@ -30,7 +30,7 @@ describe('SettingsHealthStrip — mobile horizontal scroll affordance (Gap 7)', 
         licenseProvisioned={true}
         expiresAt={'2026-12-31T00:00:00Z'}
         lastWebhookAt={'2026-05-31T11:00:00Z'}
-        demoMode={true}
+        showWebhookHealth={true}
         tier='enterprise'
       />
     );

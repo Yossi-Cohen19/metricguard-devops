@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import {
   Sheet,
@@ -10,14 +10,12 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
-import { createAnonymizer } from '@/lib/demo-mode/anonymize';
 import type { LedgerReservation } from '@/lib/credits/ledger';
 
 const STALE_MIN = 15;
 
 export interface ReservationsDrawerProps {
   initialRows: LedgerReservation[];
-  demoMode: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -28,13 +26,11 @@ function ageMinutes(iso: string): number {
 
 export function ReservationsDrawer({
   initialRows,
-  demoMode,
   open,
   onOpenChange,
 }: ReservationsDrawerProps) {
   const [rows, setRows] = useState(initialRows);
   const [releasing, setReleasing] = useState<Set<string>>(new Set());
-  const anon = useMemo(() => (demoMode ? createAnonymizer() : null), [demoMode]);
 
   useEffect(() => {
     setRows(initialRows);
@@ -77,8 +73,6 @@ export function ReservationsDrawer({
             <p className="text-sm text-muted-foreground">No active reservations.</p>
           ) : (
             rows.map((r) => {
-              const repo = anon ? anon.scrubRepo(r.repo) : r.repo;
-              const branch = anon ? anon.scrubBranch(r.branch) : r.branch;
               const age = ageMinutes(r.created_at);
               const stale = age >= STALE_MIN;
               return (
@@ -88,9 +82,9 @@ export function ReservationsDrawer({
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">
-                      <span>{repo}</span>{' '}
+                      <span>{r.repo}</span>{' '}
                       <span className="text-muted-foreground">/</span>{' '}
-                      <span className="font-mono text-xs">{branch}</span>
+                      <span className="font-mono text-xs">{r.branch}</span>
                     </p>
                     <p className="text-xs text-muted-foreground tabular-nums">
                       {r.credits} credit{r.credits === 1 ? '' : 's'} · {age} min ago

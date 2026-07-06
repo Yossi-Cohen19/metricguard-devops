@@ -30,7 +30,6 @@ export default async function TestHeroPage({
       finding={rankedFindings[0]}
       rankedFindings={rankedFindings}
       totalFindings={rankedFindings.length}
-      demoMode={false}
     />
   );
 }

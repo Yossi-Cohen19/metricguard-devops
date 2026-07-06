@@ -12,9 +12,8 @@
 //      On the 502 stripe_unreachable degradation (handler not yet shipped
 //      in the parallel SaaS session), surfaces a useful admin hint.
 //
-// This component is admin-gated (`isAdmin` prop). Non-admins see neither
-// the alert nor the button — they get the standard pill in
-// SettingsHealthStrip and a contact-support pointer.
+// This component is platform-admin-gated. Customers see neither the alert nor
+// the button; webhook liveness is an internal operations signal.
 
 import { useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, Send } from 'lucide-react';
@@ -25,7 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const ALERT_THRESHOLD_DAYS = 7;
 
 export interface StripeWebhookDroughtProps {
-  isAdmin: boolean;
+  isPlatformAdmin: boolean;
   canTestWebhook?: boolean;
   // ISO timestamp of the most recent processed Stripe webhook, or null when
   // no event has been seen yet by the backend liveness source.
@@ -43,7 +42,7 @@ function daysSince(iso: string | null, now: Date): number | null {
 }
 
 export function StripeWebhookDrought({
-  isAdmin,
+  isPlatformAdmin,
   canTestWebhook = false,
   lastWebhookAt,
   nowOverride,
@@ -61,11 +60,11 @@ export function StripeWebhookDrought({
   // structured console.warn so the drought is still visible in pod
   // stdout — never silent.
   useEffect(() => {
-    if (!stale) return;
+    if (!isPlatformAdmin || !stale) return;
     const payload = {
       lastWebhookAt,
       daysSince: days,
-      isAdmin,
+      isPlatformAdmin,
     };
     type WindowWithSentry = Window & {
       Sentry?: {
@@ -85,7 +84,7 @@ export function StripeWebhookDrought({
       '[settings:stripe-webhook-drought]',
       JSON.stringify({ msg: 'stripe_webhook_drought', ...payload }),
     );
-  }, [stale, lastWebhookAt, days, isAdmin]);
+  }, [stale, lastWebhookAt, days, isPlatformAdmin]);
 
   async function handleTest() {
     setBusy(true);
@@ -113,9 +112,8 @@ export function StripeWebhookDrought({
     }
   }
 
-  // No staleness AND platform-admin permission → still show the button as a
-  // self-service test affordance (matches the spec's "Test webhook" surface).
-  if (!isAdmin && !stale) return null;
+  // Platform admins still see the self-service test affordance when healthy.
+  if (!isPlatformAdmin) return null;
 
   return (
     <section

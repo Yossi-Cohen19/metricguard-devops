@@ -4,16 +4,16 @@ import { deriveSettingsHealth, type HealthInput } from '@/lib/settings/health';
 const NOW = new Date('2026-05-31T12:00:00Z').getTime();
 
 describe('deriveSettingsHealth', () => {
-  it('returns 4 pills in fixed order: license, jwt, webhook, demoMode', () => {
+  it('returns 3 pills in fixed order for platform admins: license, jwt, webhook', () => {
     const out = deriveSettingsHealth({
       licenseProvisioned: true,
       expiresAt: '2026-12-31T00:00:00Z',
       lastWebhookAt: '2026-05-31T11:00:00Z',
-      demoMode: false,
+      showWebhookHealth: true,
       tier: 'enterprise',
       now: NOW,
     } satisfies HealthInput);
-    expect(out.map((p) => p.id)).toEqual(['license', 'jwt', 'webhook', 'demoMode']);
+    expect(out.map((p) => p.id)).toEqual(['license', 'jwt', 'webhook']);
   });
 
   it('marks JWT --mg-danger when expiring in < 7 days', () => {
@@ -21,23 +21,35 @@ describe('deriveSettingsHealth', () => {
       licenseProvisioned: true,
       expiresAt: '2026-06-03T00:00:00Z',
       lastWebhookAt: '2026-05-31T11:00:00Z',
-      demoMode: false,
+      showWebhookHealth: true,
       tier: 'enterprise',
       now: NOW,
     });
     expect(out.find((p) => p.id === 'jwt')!.tone).toBe('danger');
   });
 
-  it('marks webhook --mg-warn when > 2h stale for paying customer', () => {
+  it('marks webhook --mg-warn when > 2h stale for a paying platform-admin view', () => {
     const out = deriveSettingsHealth({
       licenseProvisioned: true,
       expiresAt: '2026-12-31T00:00:00Z',
       lastWebhookAt: '2026-05-31T08:00:00Z',
-      demoMode: false,
+      showWebhookHealth: true,
       tier: 'enterprise',
       now: NOW,
     });
     expect(out.find((p) => p.id === 'webhook')!.tone).toBe('warn');
+  });
+
+  it('hides webhook health for paying non-platform-admin views', () => {
+    const out = deriveSettingsHealth({
+      licenseProvisioned: true,
+      expiresAt: '2026-12-31T00:00:00Z',
+      lastWebhookAt: null,
+      showWebhookHealth: false,
+      tier: 'enterprise',
+      now: NOW,
+    });
+    expect(out.map((p) => p.id)).toEqual(['license', 'jwt']);
   });
 
   it('returns empty array for healthy free-tier org (no strip shown)', () => {
@@ -45,7 +57,7 @@ describe('deriveSettingsHealth', () => {
       licenseProvisioned: true,
       expiresAt: null,
       lastWebhookAt: null,
-      demoMode: false,
+      showWebhookHealth: false,
       tier: 'free',
       now: NOW,
     });
@@ -57,7 +69,7 @@ describe('deriveSettingsHealth', () => {
       licenseProvisioned: false,
       expiresAt: '2026-12-31T00:00:00Z',
       lastWebhookAt: '2026-05-31T11:00:00Z',
-      demoMode: true,
+      showWebhookHealth: true,
       tier: 'enterprise',
       now: NOW,
     });

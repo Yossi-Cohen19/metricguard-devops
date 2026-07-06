@@ -323,8 +323,11 @@ export function IntegrationsSection({ isAdmin }: Props) {
               )}
               {jira.saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
               <button
+                type="button"
                 onClick={onJiraToggle}
                 disabled={!isAdmin || !loaded || jira.saving}
+                aria-label={jira.enabled ? "Disable Jira integration" : "Enable Jira integration"}
+                aria-pressed={jira.enabled}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                   jira.enabled ? "bg-primary" : "bg-muted"
                 } ${!isAdmin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}
@@ -462,8 +465,11 @@ export function IntegrationsSection({ isAdmin }: Props) {
               )}
               {slack.saving && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
               <button
+                type="button"
                 onClick={onSlackToggle}
                 disabled={!isAdmin || !loaded || slack.saving}
+                aria-label={slack.enabled ? "Disable Slack integration" : "Enable Slack integration"}
+                aria-pressed={slack.enabled}
                 className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
                   slack.enabled ? "bg-primary" : "bg-muted"
                 } ${!isAdmin ? "cursor-not-allowed opacity-50" : "cursor-pointer"}`}

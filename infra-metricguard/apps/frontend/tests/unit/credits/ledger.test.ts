@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { unifyLedger, toCsvLine, applyDemoMode, type LedgerInput } from '@/lib/credits/ledger';
-import { createAnonymizer } from '@/lib/demo-mode/anonymize';
+import { unifyLedger, toCsvLine, type LedgerInput } from '@/lib/credits/ledger';
 
 const INPUT: LedgerInput = {
   purchases: [
@@ -34,24 +33,12 @@ describe('unifyLedger', () => {
     expect(reservation.delta).toBe(1);
   });
 
-  it('reference field carries the raw provider id (un-anonymized)', () => {
+  it('reference field carries the raw provider id', () => {
     const rows = unifyLedger(INPUT);
     const purchase = rows.find(r => r.type === 'purchase')!;
     expect(purchase.reference).toBe('cs_live_a1b2c3d4e5f6g7h8i9j0');
     const coupon = rows.find(r => r.type === 'coupon')!;
     expect(coupon.reference).toBe('LAUNCH50');
-  });
-});
-
-describe('applyDemoMode', () => {
-  it('scrubs reference column via anonymize.scrubLedgerReference and repo+branch on reservations', () => {
-    const rows = unifyLedger(INPUT);
-    const scrubbed = applyDemoMode(rows, createAnonymizer());
-    const purchase = scrubbed.find(r => r.type === 'purchase')!;
-    expect(purchase.reference).toMatch(/^cs_live_\*{4}/);
-    const reservation = scrubbed.find(r => r.type === 'reservation')!;
-    expect(reservation.reference).toBe('reservation-1');
-    expect(reservation.context).toMatch(/^repo-\d+\/branch-\d+$/);
   });
 });
 

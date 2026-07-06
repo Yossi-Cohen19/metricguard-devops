@@ -11,8 +11,7 @@
 // The Canva item synthesizes an aggregate "team" record from
 // aggregateContext + period and forwards it to the shareTeamCard server
 // action; the returned editUrl opens in a new tab so the user lands in
-// Canva without losing their dashboard context. Anonymization happens
-// server-side (see share-team-card-action.ts).
+// Canva without losing their dashboard context.
 //
 // We inline a minimal Radix DropdownMenu wrapper instead of pulling a
 // shadcn-style file — no other surface in /teams or /policies needs the
@@ -63,7 +62,6 @@ export function PageHeaderKebab({ period, aggregateContext, className }: PageHea
           monthlyCost: aggregateContext.totalCost,
           weekOverWeekDelta: aggregateContext.weekOverWeekDelta,
         },
-        demoMode: true,
       });
       if (typeof window !== "undefined" && typeof window.open === "function") {
         window.open(editUrl, "_blank", "noopener,noreferrer");

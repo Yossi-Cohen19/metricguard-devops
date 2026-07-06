@@ -46,10 +46,9 @@ export function QuickWins({ findings }: Props) {
       <div className="space-y-2">
         {top5.map((f, i) => {
           // Bridge FindingSummary → FindingCardInput (Canva share-card shape).
-          // FindingSummary lacks ruleId/title/monthlySavings/snippet/dangerousVar/demoMode —
+          // FindingSummary lacks ruleId/title/monthlySavings/snippet/dangerousVar —
           // map rule_id→ruleId, message→title, estimated_monthly_cost→monthlySavings;
-          // snippet/dangerousVar default to '' (not yet wired into the Quick Wins payload),
-          // demoMode is false here (overview dashboard renders real data).
+          // snippet/dangerousVar default to '' (not yet wired into the Quick Wins payload).
           const finding: FindingCardInput = {
             ruleId: f.rule_id,
             title: f.message,
@@ -58,7 +57,6 @@ export function QuickWins({ findings }: Props) {
             totalCount: top5.length,
             snippet: "",
             dangerousVar: "",
-            demoMode: false,
           };
           return (
             <div
