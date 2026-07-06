@@ -10,23 +10,28 @@ beforeAll(() => {
   };
 });
 
-vi.mock('@/lib/api', () => ({
-  fetchOverview: vi.fn().mockResolvedValue({
-    total_scans: 1284,
-    open_findings_count: 47,
-    resolved_findings_count: 219,
-    team_count: 6,
-    suppressed_count: 3,
-    total_estimated_cost: 8400,
-    potential_savings: 6000,
-    resolved_savings: 1200,
-    policy_pass_rate: 0.87,
-  }),
-  fetchTimeline: vi.fn().mockResolvedValue([]),
-  fetchByRepository: vi.fn().mockResolvedValue([]),
-  fetchFindingsList: vi.fn().mockResolvedValue([]),
-  getOrgLicenseKey: vi.fn().mockResolvedValue('mg_test_123'),
-}));
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>();
+  return {
+    ...actual,
+    fetchOverview: vi.fn().mockResolvedValue({
+      total_scans: 1284,
+      open_findings_count: 47,
+      resolved_findings_count: 219,
+      team_count: 6,
+      suppressed_count: 3,
+      total_estimated_cost: 8400,
+      potential_savings: 6000,
+      resolved_savings: 1200,
+      policy_pass_rate: 0.87,
+    }),
+    fetchTimeline: vi.fn().mockResolvedValue([]),
+    fetchByRepository: vi.fn().mockResolvedValue([]),
+    fetchFindingsList: vi.fn().mockResolvedValue([]),
+    fetchOrgSettings: vi.fn().mockResolvedValue({ scale_profile: {} }),
+    getOrgLicenseKey: vi.fn().mockResolvedValue('mg_test_123'),
+  };
+});
 vi.mock('@/lib/api-server', () => ({
   getOrgLicenseKey: vi.fn().mockResolvedValue('mg_test_123'),
 }));
