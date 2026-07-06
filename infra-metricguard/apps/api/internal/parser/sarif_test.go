@@ -34,6 +34,7 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	    "line_number": 42,
 	    "offending_code_snippet": "counter.WithLabelValues(userID).Inc()",
 	    "confidence_score": 92,
+	    "engine_confidence": "HIGH",
 	    "economic_impact": {
 	      "estimated_monthly_cost_usd": 123.45,
 	      "estimated_series_increase": 456
@@ -72,6 +73,9 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	}
 	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality != 456 {
 		t.Fatalf("native economic impact mismatch: cost=%v card=%v", f.EstimatedMonthlyCost, f.MetricCardinality)
+	}
+	if f.Confidence != 0.92 || f.EngineConfidence != "HIGH" {
+		t.Fatalf("native confidence fields mismatch: confidence=%v engine_confidence=%q", f.Confidence, f.EngineConfidence)
 	}
 	if f.FilePath != "pkg/http/handler.go" || f.StartLine != 42 || f.CodeSnippet != "counter.WithLabelValues(userID).Inc()" {
 		t.Fatalf("native location/snippet mismatch: file=%q line=%d snippet=%q", f.FilePath, f.StartLine, f.CodeSnippet)
@@ -213,6 +217,23 @@ func TestEvidenceFieldsParsed(t *testing.T) {
 	var hops []string
 	if err := json.Unmarshal(f.TaintPath, &hops); err != nil || len(hops) != 2 {
 		t.Fatalf("taint_path not parsed: %s (%v)", f.TaintPath, err)
+	}
+}
+
+func TestConfidenceAndEngineConfidenceParsed(t *testing.T) {
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{
+			Confidence:       0.97,
+			EngineConfidence: "HIGH",
+		}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.Confidence != 0.97 {
+		t.Fatalf("expected confidence=0.97, got %v", f.Confidence)
+	}
+	if f.EngineConfidence != "HIGH" {
+		t.Fatalf("expected engine_confidence=HIGH, got %q", f.EngineConfidence)
 	}
 }
 
