@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (CANONICAL, full corpus: 459 repos)
+# MetricGuard — Active Findings Scan (CANONICAL, active corpus: 458 repos)
 # Source: repos_with_active_findings/ — the consolidated full active-findings
 #   corpus (formerly the r953 + r954_part2 + r955_part3 subset trees, merged
 #   2026-06-17 per CLAUDE.md § Source-binding). Dedup by repo name.
@@ -23,11 +23,10 @@
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
 #   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
-#   knob — LPT re-packs for any count. The two unsplittable giant monorepos
-#   (azure-sdk-for-net ~99m, kibana ~60m) are the two heaviest weights, so
-#   LPT naturally seeds them onto S1/S2 alone; azure's ~99m is the hard
-#   makespan floor and every other shard packs to ~38-60m (was 18-89m under
-#   the old even-by-count split). Preview the plan WITHOUT launching:
+#   knob — LPT re-packs for any count. With azure-sdk-for-net removed from the
+#   active scan set, kibana (~60m) is the heaviest remaining unsplittable
+#   monorepo, so it becomes the makespan floor and the other shards pack around
+#   the next-heaviest repositories. Preview the plan WITHOUT launching:
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
 # Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
@@ -104,14 +103,12 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 459 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
-# Dedup by repo name (case-sensitive). Alphabetical-by-name sequential
-# sharding. Trailing comment tags origin campaign for provenance.
+# 458 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# Dedup by repo name (case-sensitive). LPT rebalances the actual shards below;
+# inline comments preserve origin/legacy block provenance only.
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
-  # ── S1 (1) — proj 1h33m scan — ANCHOR: azure-sdk-for-net ──
-  "https://github.com/Azure/azure-sdk-for-net.git"  # r954_part2
-  # ── S2 (1) — proj 0h59m scan — ANCHOR: kibana ──
+  # ── LPT seed: kibana (~0h59m scan) ──
   "https://github.com/elastic/kibana.git"  # r955_part3
   # ── S3 (17) — proj 0h49m scan — ANCHOR: AppMetrics ──
   "https://github.com/AppMetrics/AppMetrics.git"  # r953
@@ -599,7 +596,7 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (479 values). Median of
+# ONE integer per REPOS[] entry, SAME ORDER (458 values). Median of
 # SCAN_RESULT 'elapsed=' across Reports/scans/round{981,983,985}/shard-S*/
 # shard-S*.log (c7g.16xlarge, 62 workers). Drives the LPT shard balancer
 # below: repos scan sequentially within a shard, so shard wall == sum of
@@ -608,7 +605,7 @@ REPOS=(
 # Regenerate after editing REPOS by re-extracting medians from the latest
 # full-corpus scan logs (same grep as above) in REPOS order.
 REPO_WEIGHTS_SEC=(
-  5941 3613 62 40 7 18 66 60 189 2105 154 124 29 23 8 113
+  3613 62 40 7 18 66 60 189 2105 154 124 29 23 8 113
   23 26 124 2582 8 33 179 74 16 25 66 102 126 47 143 62
   14 96 43 32 145 80 220 37 56 1494 22 71 219 90 264 26
   13 58 211 7 462 814 72 122 83 256 55 220 22 14 128 165
@@ -692,18 +689,17 @@ TOTAL_REPOS=${#REPOS[@]}
 # MG_REPOS_FILE override keeps its contiguous even split (converted to
 # SHARD_MEMBERS in the unify block just below). Pure awk/sort — bash-3.2 safe.
 if [ -z "${MG_REPOS_FILE:-}" ]; then
-  if [ "${NUM_SHARDS}" -lt 3 ]; then
-    echo "ERROR: NUM_SHARDS must be >= 3 (azure + kibana each want their own shard)." >&2
+  if [ "${NUM_SHARDS}" -lt 1 ]; then
+    echo "ERROR: NUM_SHARDS must be >= 1." >&2
     exit 2
   fi
   if [ "${#REPO_WEIGHTS_SEC[@]}" -ne "${TOTAL_REPOS}" ]; then
     # Weight table drifted from REPOS — degrade safely to the old even split.
     echo "WARN: REPO_WEIGHTS_SEC has ${#REPO_WEIGHTS_SEC[@]} entries but REPOS has ${TOTAL_REPOS};" >&2
     echo "      regenerate the weight table. Falling back to even-by-count split." >&2
-    _rest_shards=$(( NUM_SHARDS - 2 )); _rest_repos=$(( TOTAL_REPOS - 2 ))
-    _base=$(( _rest_repos / _rest_shards )); _extra=$(( _rest_repos % _rest_shards ))
-    SHARD_SIZES=(1 1); SHARD_STARTS=(0 1); _start=2
-    for ((_k=0; _k<_rest_shards; _k++)); do
+    _base=$(( TOTAL_REPOS / NUM_SHARDS )); _extra=$(( TOTAL_REPOS % NUM_SHARDS ))
+    SHARD_SIZES=(); SHARD_STARTS=(); _start=0
+    for ((_k=0; _k<NUM_SHARDS; _k++)); do
       _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
       SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
     done
