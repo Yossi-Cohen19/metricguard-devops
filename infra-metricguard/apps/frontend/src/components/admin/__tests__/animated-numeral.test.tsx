@@ -32,11 +32,11 @@ describe('AnimatedNumeral — count-up via lib/motion.ts springs', () => {
         value={999}
         prefix="$"
         durationMs={1200}
-        ariaLabel="Monthly recurring revenue: $999"
+        ariaLabel="Monthly recurring revenue: $750"
       />,
     );
     expect(screen.getByTestId('animated-numeral').getAttribute('aria-label')).toBe(
-      'Monthly recurring revenue: $999',
+      'Monthly recurring revenue: $750',
     );
   });
 });

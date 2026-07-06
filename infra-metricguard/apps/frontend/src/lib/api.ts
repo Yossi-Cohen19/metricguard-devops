@@ -529,7 +529,7 @@ export interface AdminMetrics {
   mrr_usd: number;
   arr_usd: number;
   // "stripe" when mrr/arr are real summed Stripe subscription revenue,
-  // "estimated" when they fall back to enterprise_count × $999.
+  // "estimated" when they fall back to enterprise_count × Enterprise list price.
   mrr_source: "stripe" | "estimated";
   credit_revenue_all_time_usd: number;
   credit_revenue_30d_usd: number;

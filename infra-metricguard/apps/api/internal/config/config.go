@@ -36,11 +36,11 @@ type Config struct {
 	// Credit bundle price IDs (one-time payments, set up in Stripe Dashboard).
 	// Display prices live in the frontend pricing source (src/lib/pricing.ts);
 	// the Stripe products must be configured to match these dollar amounts.
-	StripeCreditPrice1  string // 1  credit  = $50
-	StripeCreditPrice5  string // 5  credits = $200
-	StripeCreditPrice10 string // 10 credits = $400
-	StripeCreditPrice25 string // 25 credits = $800
-	StripeCreditPrice50 string // 50 credits = $1500 (re-priced 2026-06-09 from $1600; the env STRIPE_CREDIT_PRICE_50 must be re-pointed to a Stripe price object of $1,500.00 USD before the frontend reaches prod, otherwise checkout will charge the old $1,600 while the marketing surface displays $1,500)
+	StripeCreditPrice1  string // 1  credit  = $25
+	StripeCreditPrice5  string // 5  credits = $100
+	StripeCreditPrice10 string // 10 credits = $175
+	StripeCreditPrice25 string // 25 credits = $400
+	StripeCreditPrice50 string // 50 credits = $750
 
 	// rank=40: configured cents per bundle, cross-checked against Stripe's
 	// AmountTotal in handleCreditPurchase. A mismatch logs ERROR + flags the
@@ -266,7 +266,7 @@ func (c *Config) Validate(log *slog.Logger) error {
 			errs = append(errs, "STRIPE_WEBHOOK_SECRET required when Stripe is configured")
 		}
 		if c.StripePriceID == "" {
-			errs = append(errs, "STRIPE_PRO_PRICE_ID (Enterprise $999/mo subscription) required when Stripe is configured")
+			errs = append(errs, "STRIPE_PRO_PRICE_ID (Enterprise $750/mo subscription) required when Stripe is configured")
 		}
 		for _, b := range ValidCreditBundles {
 			if c.CreditBundlePriceID(b) == "" {

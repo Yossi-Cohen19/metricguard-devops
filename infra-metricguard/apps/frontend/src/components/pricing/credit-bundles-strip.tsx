@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { CREDIT_BUNDLES } from '@/lib/pricing';
+import { CREDIT_BUNDLES, CREDIT_MIN_PER_SCAN } from '@/lib/pricing';
 import { cn } from '@/lib/utils';
 
 export function CreditBundlesStrip() {
@@ -16,7 +16,7 @@ export function CreditBundlesStrip() {
           id="credit-bundles-heading"
           className="mt-2 text-3xl font-bold tracking-tight md:text-4xl"
         >
-          Buy in bulk. Scale per-scan down to $30.
+          {`Buy in bulk. Scale per-scan down to $${CREDIT_MIN_PER_SCAN}.`}
         </h2>
       </div>
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-5">

@@ -5,7 +5,7 @@ import { LedgerTable } from '@/components/credits/ledger-table.client';
 import type { LedgerInput } from '@/lib/credits/ledger';
 
 const INPUT: LedgerInput = {
-  purchases: [{ credits: 25, amount_usd: 800, stripe_checkout_session: 'cs_live_AAA', created_at: '2026-05-20T10:00:00Z' }],
+  purchases: [{ credits: 25, amount_usd: 400, stripe_checkout_session: 'cs_live_AAA', created_at: '2026-05-20T10:00:00Z' }],
   coupons: [{ code: 'LAUNCH50', credits: 5, redeemed_at: '2026-05-15T09:00:00Z' }],
   reservations: [{ id: 'resv_BBB', repo: 'orders-api', branch: 'main', credits: 1, created_at: '2026-05-30T10:45:00Z', expires_at: '2026-05-30T11:00:00Z', state: 'expired' }],
   balanceNow: 29,

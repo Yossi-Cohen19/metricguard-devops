@@ -7,16 +7,16 @@ import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from "@/lib/pricing";
 describe("<PricingPreview /> (Spec 3 §4.1 row 9 — demoted)", () => {
   // 2026-06-09 — landing pricing-preview rewrite. "Pay-as-you-Go" eyebrow
   // replaced with "Credits". Enterprise card now leads with a value
-  // headline ("Unlimited CI/CD gates") + $999 as supporting text. The
+  // headline ("Unlimited CI/CD gates") + Enterprise price as supporting text. The
   // dollar tokens still ship; the assertion just reads from the new
   // dedicated card testids so future structural moves are easier to spot.
-  it("renders the Credits card with the live $50 price token", () => {
+  it("renders the Credits card with the live base-price token", () => {
     render(<PricingPreview />);
     expect(screen.getByText(`$${CREDIT_BASE_PRICE}`)).toBeInTheDocument();
     expect(screen.getByTestId('landing-pricing-card-credits')).toBeInTheDocument();
   });
 
-  it("renders the Enterprise card with the live $999/mo price as supporting text + value headline", () => {
+  it("renders the Enterprise card with the live monthly price as supporting text + value headline", () => {
     render(<PricingPreview />);
     const ent = screen.getByTestId('landing-pricing-card-enterprise');
     expect(ent).toBeInTheDocument();

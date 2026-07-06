@@ -33,7 +33,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-enterprise-billing',
     question: 'How does Enterprise billing work?',
     answer:
-      'Enterprise is a flat $999/month invoiced via Stripe in USD (EUR/GBP on request). Unlimited scans across every repo in your Clerk org, with LCFL, compliance evidence, and the executive report unlocked. Annual prepay with a discount is available on request; the subscription can be cancelled at any time and stops at the end of the current billing cycle.',
+      'Enterprise is a flat $750/month invoiced via Stripe in USD (EUR/GBP on request). Unlimited scans across every repo in your Clerk org, with LCFL, compliance evidence, and the executive report unlocked. Annual prepay with a discount is available on request; the subscription can be cancelled at any time and stops at the end of the current billing cycle.',
   },
   {
     id: 'faq-air-gap',

@@ -7,7 +7,7 @@ import { SITE_ORIGIN } from '@/lib/marketing/seo';
 
 describe('/pricing metadata + SEO chrome', () => {
   it('title + description match the SEO architecture table (spec §9)', () => {
-    expect(metadata.title).toBe('Pricing — MetricGuard | $50/scan PAYG or $999/mo Enterprise');
+    expect(metadata.title).toBe('Pricing — MetricGuard | $25/scan PAYG or $750/mo Enterprise');
     expect(typeof metadata.description).toBe('string');
     expect((metadata.description as string).length).toBeLessThanOrEqual(160);
   });
@@ -32,7 +32,7 @@ describe('/pricing metadata + SEO chrome', () => {
     expect(Array.isArray(json.offers)).toBe(true);
     expect(json.offers).toHaveLength(2);
     const prices = json.offers.map((o: { price: string }) => o.price).sort();
-    expect(prices).toEqual(['50', '999']);
+    expect(prices).toEqual(['25', '750']);
   });
 
   it('nav-links exposes Pricing -> /pricing (no longer the anchor /#pricing)', () => {

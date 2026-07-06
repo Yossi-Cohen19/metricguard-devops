@@ -344,8 +344,8 @@ Attach policies: `AmazonEKSClusterPolicy`, `AmazonEC2ContainerRegistryPowerUser`
 
 ## 5. License Management
 
-> **Billing model (current):** Pay-as-you-Go **credits** ($25→$16/scan) and
-> **Enterprise** ($800/mo). The legacy `basic`/`pro` tiers are **retired** and
+> **Billing model (current):** Pay-as-you-Go **credits** ($25→$15/scan) and
+> **Enterprise** ($750/mo). The legacy `basic`/`pro` tiers are **retired** and
 > `mg_pro_*` keys are deprecated (90-day grace, see the `X-MG-Deprecated`
 > response header). New orgs are provisioned on the **credits** tier.
 >

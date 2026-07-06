@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { CREDIT_BASE_PRICE, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { CREDIT_BASE_PRICE, CREDIT_MIN_PER_SCAN, ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 
 export const SITE_ORIGIN = 'https://metricguard.io';
@@ -29,10 +29,8 @@ export const MARKETING_SEO: Record<MarketingRoute, MarketingSeoEntry> = {
   },
   pricing: {
     title: `Pricing — MetricGuard | $${CREDIT_BASE_PRICE}/scan PAYG or $${ENTERPRISE_MONTHLY_USD}/mo Enterprise`,
-    // $30 volume-bundle floor stays literal — it's computed from CREDIT_BUNDLES
-    // and interpolating it here would require importing the full bundles array.
     description:
-      `Transparent pricing for MetricGuard's cardinality scanner. PAYG from $${CREDIT_BASE_PRICE}/scan with volume bundles down to $30, or Enterprise unlimited $${ENTERPRISE_MONTHLY_USD}/mo.`,
+      `Transparent pricing for MetricGuard's cardinality scanner. PAYG from $${CREDIT_BASE_PRICE}/scan with volume bundles down to $${CREDIT_MIN_PER_SCAN}, or Enterprise unlimited $${ENTERPRISE_MONTHLY_USD}/mo.`,
     canonical: `${SITE_ORIGIN}/pricing`,
     ogImage: '/api/og?route=pricing',
   },

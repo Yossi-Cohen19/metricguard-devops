@@ -11,7 +11,7 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 // / ROI / LCFL sections so the page reads as one design system.
 //
 // Enterprise card leads with the value headline ("Unlimited CI/CD gates")
-// instead of the $999 number — the price stays as supporting text so the
+// instead of the Enterprise price number — the price stays as supporting text so the
 // card sells the outcome, not the SKU.
 
 const PAYG_HIGHLIGHTS = [
@@ -33,7 +33,7 @@ export function PricingPreview() {
       <div className="mx-auto max-w-5xl px-4 py-20 md:px-6 md:py-28">
         <ScrollReveal className="mb-10 text-center">
           <h2 className="text-3xl font-semibold tracking-tight md:text-4xl">
-            One $50 scan can flag a modeled {formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/month label before it ships.
+            {`One $${CREDIT_BASE_PRICE} scan can flag a modeled ${formatUsd(IMPACT_EXAMPLE.monthlyCostUsd)}/month label before it ships.`}
           </h2>
           <p className="mt-3 text-muted-foreground">
             Example: {IMPACT_EXAMPLE.cardinality.toLocaleString()} distinct `{IMPACT_EXAMPLE.label}` values at{" "}

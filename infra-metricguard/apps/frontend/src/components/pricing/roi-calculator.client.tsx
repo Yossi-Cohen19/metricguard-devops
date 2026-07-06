@@ -1,10 +1,10 @@
 'use client';
 
 // 2026-06-09 — replaced the break-even calculator (repos × scansPerPR × 22
-// working days × $50 vs $999/mo) with the cardinality-risk variant used on
+// working days × per-scan price vs Enterprise monthly) with the cardinality-risk variant used on
 // the landing page. The break-even calc surfaced an engineers slider that
 // the math never consumed, which leaked the same honesty failure as the
-// landing teamSize slider. It also primed "$999" as the centerpiece, which
+// landing teamSize slider. It also primed the Enterprise price as the centerpiece, which
 // pulled focus away from what Enterprise actually delivers (live telemetry,
 // compliance evidence, private deployment).
 //

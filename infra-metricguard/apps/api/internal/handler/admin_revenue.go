@@ -25,7 +25,7 @@ func stripeOK(resp *http.Response) bool {
 
 // P5-ADMIN-003 (Batch B-1): real MRR/ARR from active Stripe subscriptions.
 //
-// The prior dashboard reported MRR as `enterprise_count × $999` — a DB
+// The prior dashboard reported MRR as `enterprise_count × list price` — a DB
 // row-count times a constant, not actual billed revenue. This file fetches
 // the active subscriptions Stripe already exposes (the same REST list the
 // StripeDrift card calls) and sums their real, monthly-normalized amounts.
@@ -34,7 +34,7 @@ func stripeOK(resp *http.Response) bool {
 // unit-tested without a network call. Mirrors stripeActiveSubscriptionCount:
 // raw net/http (no stripe-go coupling), Bearer STRIPE_SECRET_KEY, paginated,
 // 8s timeout, graceful (-1/false) on any failure so the caller can fall back
-// to the count×$999 estimate.
+// to the count×list-price estimate.
 
 type stripeRecurring struct {
 	Interval      string `json:"interval"`       // "month" | "year" | "week" | "day"

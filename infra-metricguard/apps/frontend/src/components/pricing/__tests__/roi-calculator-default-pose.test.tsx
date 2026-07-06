@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import { RoiCalculator } from '../roi-calculator.client';
 
 // 2026-06-09 — the break-even calculator (repos × scans-per-PR × 22 working
-// days × $50 vs $999/mo, with an unused engineers slider) was replaced with
+// days × per-scan price vs Enterprise monthly, with an unused engineers slider) was replaced with
 // the cardinality-risk variant the landing page uses. Spec §5.3's
 // "cinematic break-even moment" is retired alongside it; the new surface
 // is two honest sliders + an emerald-gradient ROI output + a heuristic

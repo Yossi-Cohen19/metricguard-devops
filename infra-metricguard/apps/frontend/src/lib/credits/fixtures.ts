@@ -10,8 +10,8 @@ export function fixtureReservations(): LedgerReservation[] {
 export function fixtureLedger(): LedgerInput {
   return {
     purchases: [
-      { credits: 25, amount_usd: 800, stripe_checkout_session: 'cs_live_a1b2c3d4e5f6g7h8i9j0', created_at: '2026-05-20T10:00:00Z' },
-      { credits: 5,  amount_usd: 200, stripe_checkout_session: 'cs_live_z9y8x7w6v5u4t3s2r1q0', created_at: '2026-04-12T14:22:00Z' },
+      { credits: 25, amount_usd: 400, stripe_checkout_session: 'cs_live_a1b2c3d4e5f6g7h8i9j0', created_at: '2026-05-20T10:00:00Z' },
+      { credits: 5,  amount_usd: 100, stripe_checkout_session: 'cs_live_z9y8x7w6v5u4t3s2r1q0', created_at: '2026-04-12T14:22:00Z' },
     ],
     coupons: [
       { code: 'LAUNCH50', credits: 5, redeemed_at: '2026-05-15T09:00:00Z' },
