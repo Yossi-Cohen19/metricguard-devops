@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, type RefObject } from 'react';
+import { Fragment } from 'react';
 import { motion } from 'motion/react';
 import { ChevronRight, ShieldCheck } from 'lucide-react';
 import { DURATION, EASE } from '@/lib/motion';
@@ -49,12 +49,9 @@ interface Props {
    *  to close. */
   activeOverlay: XrayOverlaySection;
   onOpenOverlay: (section: XrayOverlaySection) => void;
-  /** Ref the parent attaches to the sink-hop element so the trace connector
-   *  knows the line's geometry. */
-  sinkRef?: RefObject<HTMLElement | null>;
 }
 
-export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkRef }: Props) {
+export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay }: Props) {
   const phase = useXrayPhase();
   const critical = phase === 'critical_lit';
   const proofEngine = PROOF_ENGINE[sample.language];
@@ -162,7 +159,6 @@ export function HeroXrayAnnotation({ sample, activeOverlay, onOpenOverlay, sinkR
               data-testid={`hero-xray-hop-${hop.role}`}
               data-trace-state={phase}
               data-trace-active={isActive ? 'true' : 'false'}
-              ref={hop.role === 'sink' ? (sinkRef as RefObject<HTMLLIElement | null>) : undefined}
               className="flex items-start gap-2 rounded-md px-1 font-mono text-[11px] transition-all duration-200 data-[trace-active=true]:bg-red-500/10 data-[trace-active=true]:ring-1 data-[trace-active=true]:ring-red-400/60"
             >
               <span className="w-12 shrink-0 pt-px font-semibold uppercase tracking-wider text-muted-foreground">

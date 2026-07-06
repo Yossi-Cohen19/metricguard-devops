@@ -44,7 +44,9 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const text = document.body.textContent ?? "";
     const idx = (s: string) => text.indexOf(s);
     expect(idx("Estimated MetricGuard ROI")).toBeGreaterThan(-1);
-    expect(idx("Connect live telemetry, only when you opt in.")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("From source code to metric sink.")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("Supported Sinks, SDKs & Live APIs")).toBeGreaterThan(idx("From source code to metric sink."));
+    expect(idx("Connect live telemetry, only when you opt in.")).toBeGreaterThan(idx("Supported Sinks, SDKs & Live APIs"));
     expect(idx("Compare full pricing")).toBeGreaterThan(idx("Connect live telemetry, only when you opt in."));
     expect(idx("Five layers. One verdict.")).toBeGreaterThan(idx("OSS Repos"));
     expect(idx("From install to protected merges.")).toBeGreaterThan(idx("Five layers. One verdict."));
@@ -56,9 +58,12 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     expect(screen.queryByText(/start enterprise trial/i)).toBeNull();
   });
 
-  it("does NOT render the removed language/platform coverage section", () => {
+  it("restores platform coverage without the removed language scoreboard", () => {
     render(<Page />);
-    expect(screen.queryByRole("heading", { name: /from source code to metric sink/i, level: 2 })).toBeNull();
+    expect(screen.getByRole("heading", { name: /from source code to metric sink/i, level: 2 })).toBeInTheDocument();
+    expect(document.querySelectorAll("[data-platform-pill]")).toHaveLength(40);
+    expect(document.querySelectorAll("[data-live-api-badge]")).toHaveLength(9);
+    expect(document.querySelector("[data-testid='coverage-chart']")).toBeNull();
     expect(screen.queryByText(/2,063 deterministic rules/i)).toBeNull();
   });
 
@@ -130,9 +135,11 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
       'See it run',                              // row 5 — HeroTerminal mid-page
       'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
       'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
-      'Connect live telemetry, only when you opt in.',           // row 8 — LCFL teaser
-      'Compare full pricing',                    // row 9 — PricingPreview
-      'Run the scan before the bill exists.',       // row 10 — FinalCtaBand
+      'From source code to metric sink.',         // row 8 — PlatformCoverageBand
+      'Supported Sinks, SDKs & Live APIs',
+      'Connect live telemetry, only when you opt in.',           // row 9 — LCFL teaser
+      'Compare full pricing',                    // row 10 — PricingPreview
+      'Run the scan before the bill exists.',       // row 11 — FinalCtaBand
     ];
     let last = -1;
     for (const phrase of order) {

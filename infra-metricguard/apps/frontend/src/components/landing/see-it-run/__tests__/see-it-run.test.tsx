@@ -22,7 +22,8 @@ describe('SeeItRun (default-complete / no provider)', () => {
       name: 'Click here to see the scanner in action',
     });
     await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const hide = screen.getByRole('button', { name: 'Hide' });
+    expect(hide).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByText(/MetricGuard Enterprise/i)).toBeTruthy();
     expect(screen.getByText('Active Engines')).toBeTruthy();
     expect(screen.getByText('File Discovery')).toBeTruthy();
@@ -37,5 +38,29 @@ describe('SeeItRun (default-complete / no provider)', () => {
     }));
     expect(screen.getByTestId('see-it-run-caption').textContent)
       .toMatch(/Representative output from a real open-source scan\./);
+  });
+
+  it('collapses with Hide and can expand again without remounting the control', async () => {
+    render(<SeeItRun />);
+    const user = userEvent.setup();
+    const toggle = screen.getByRole('button', {
+      name: 'Click here to see the scanner in action',
+    });
+
+    await user.click(toggle);
+    expect(toggle).toHaveTextContent('Hide');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('see-it-run')).toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveTextContent('Click here to see the scanner in action');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('see-it-run')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(toggle);
+
+    await user.click(toggle);
+    expect(toggle).toHaveTextContent('Hide');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('see-it-run')).toBeInTheDocument();
   });
 });
