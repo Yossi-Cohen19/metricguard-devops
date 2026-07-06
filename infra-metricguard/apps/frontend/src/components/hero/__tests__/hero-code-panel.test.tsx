@@ -19,7 +19,7 @@ describe('<HeroCodePanel /> (Task 6.6 — hero syntax highlight)', () => {
     const colored = container.querySelectorAll('span[style*="color"]');
     expect(colored.length).toBeGreaterThan(0);
   });
-  it('highlights the danger-var with amber + red underline', () => {
+  it('highlights the danger-var without a red underline decoration', () => {
     render(
       <HeroCodePanel
         code="counter.WithLabelValues(req.TenantID).Inc()"
@@ -30,6 +30,7 @@ describe('<HeroCodePanel /> (Task 6.6 — hero syntax highlight)', () => {
     const dangerSpan = screen.getByTestId('hero-danger-var');
     expect(dangerSpan).toHaveTextContent('req.TenantID');
     expect(dangerSpan.className).toMatch(/text-amber/);
-    expect(dangerSpan.className).toMatch(/underline/);
+    expect(dangerSpan.className).not.toMatch(/underline/);
+    expect(dangerSpan.className).not.toMatch(/decoration-red/);
   });
 });

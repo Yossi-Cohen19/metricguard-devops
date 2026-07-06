@@ -107,7 +107,7 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
                       key={`d-${i}-${j}`}
                       data-testid="hero-danger-var"
                       data-danger-var
-                      className="text-amber-400 underline decoration-red-500 decoration-2"
+                      className="text-amber-400"
                     >
                       {acc}
                     </span>,

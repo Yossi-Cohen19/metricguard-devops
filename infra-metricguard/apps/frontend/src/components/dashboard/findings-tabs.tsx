@@ -12,9 +12,9 @@ interface Props {
 
 export function FindingsTabs({ data, licenseKey }: Props) {
   return (
-    <Tabs defaultValue="table">
-      <TabsList className="mb-4 text-slate-700 dark:text-muted-foreground">
-        <TabsTrigger value="table">All Findings</TabsTrigger>
+      <Tabs defaultValue="table">
+        <TabsList className="mb-4 text-slate-700 dark:text-muted-foreground">
+        <TabsTrigger value="table">Active Issues</TabsTrigger>
         <TabsTrigger value="sprint">Sprint Plan</TabsTrigger>
       </TabsList>
       <TabsContent value="table">

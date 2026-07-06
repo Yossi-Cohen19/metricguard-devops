@@ -3,10 +3,7 @@ export const experimental_ppr = true;
 import { Suspense } from "react";
 import { Download } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.client";
-import { layoutTreemap } from "@/lib/treemap/layout";
 import { OverviewAnimations, AnimateSection } from "@/components/dashboard/overview-animations";
 import { QuickWins, type QuickWin } from "@/components/quick-wins/quick-wins";
 import { LicenseProvisioningPending } from "@/components/dashboard/license-provisioning-pending.client";
@@ -22,7 +19,7 @@ import { safeAuth } from "@/lib/auth-helper";
 import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
-import { ApiResponseError, type FinOpsOverview, type TimelinePoint, type RepositoryCost, type FindingSummary } from "@/lib/api";
+import { ApiResponseError, type FinOpsOverview, type TimelinePoint, type FindingSummary } from "@/lib/api";
 
 // Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4).
 // dynamic({ ssr: false }) is disallowed in Server Components on Next 15,
@@ -138,7 +135,6 @@ export default async function OverviewPage() {
 
   const overview: FinOpsOverview = data.overview;
   const timeline: TimelinePoint[] = data.timeline;
-  const repos: RepositoryCost[] = data.repos;
   const findings: FindingSummary[] = data.findings;
 
   const severityCounts = findings.reduce(
@@ -150,13 +146,6 @@ export default async function OverviewPage() {
   );
 
   const { grade } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
-  const hotspotData = repos.map(r => ({
-    repository: r.repository,
-    critical_count: r.critical_count,
-    high_count: r.high_count,
-    estimated_cost: r.total_cost,
-  }));
-
   // Inc 7 derived series
   const finopsDebtSeries = timeline.map((t) => ({
     date: t.date,
@@ -206,13 +195,10 @@ export default async function OverviewPage() {
         {/* Header */}
         <AnimateSection delay={0}>{headerBlock}</AnimateSection>
 
-        {/* Plan 4 Phase 3 Inc 13 Task 13.5 — the 9-section vertical stack
-            carries explicit `data-testid="overview-section-*"` markers so the
-            ordering is verifiable. CostHotspotTreemap is section 5 (between
-            severity-donut at 4 and findings-trend at 6) per Spec §6.4.
-            Sections 1-9: hero (1), risk-strip (2), kpi-strip (3),
-            severity-donut (4), cost-hotspot-treemap (5), findings-trend (6),
-            live-activity (7), quick-wins (8), canva-footer (9). */}
+        {/* Plan 4 Phase 3 Inc 13 Task 13.5 — the vertical stack carries
+            explicit `data-testid="overview-section-*"` markers so the ordering
+            is verifiable. Sections: hero, risk-strip, kpi-strip, severity-donut,
+            findings-trend, live-activity, quick-wins, canva-footer. */}
 
         {/* Hero: streamed dynamic subtree behind Suspense. PPR-ready. */}
         <AnimateSection delay={0.04} data-testid="overview-section-hero">
@@ -276,34 +262,8 @@ export default async function OverviewPage() {
           </div>
         </AnimateSection>
 
-        {/* Cost Hotspot Treemap — section 5 (Spec §6.4: between
-            severity-donut and findings-trend). */}
-        <AnimateSection delay={0.30} data-testid="overview-section-cost-hotspot-treemap">
-          <Card className={analyticsCardClass}>
-            <CardHeader>
-              <CardTitle className="text-base">Cost Hotspot</CardTitle>
-              <p className="text-xs text-muted-foreground">Repositories sized by monthly waste, colored by severity density</p>
-            </CardHeader>
-            <CardContent>
-              <CostHotspotTreemap
-                rects={layoutTreemap(
-                  hotspotData.map((d) => ({
-                    repository: d.repository,
-                    totalCost: d.estimated_cost,
-                    findingCount: (d.critical_count ?? 0) + (d.high_count ?? 0),
-                    criticalCount: d.critical_count ?? 0,
-                    highCount: d.high_count ?? 0,
-                  })),
-                  { width: 800, height: 320 },
-                )}
-                height={320}
-              />
-            </CardContent>
-          </Card>
-        </AnimateSection>
-
         {/* Findings Trend — Inc 7 Task 7.3 (full-width, section 6) */}
-        <AnimateSection delay={0.36} data-testid="overview-section-findings-trend">
+        <AnimateSection delay={0.30} data-testid="overview-section-findings-trend">
           <Card className={`w-full ${analyticsCardClass}`}>
             <CardHeader>
               <CardTitle className="text-base">Remediation Trend</CardTitle>
@@ -316,7 +276,7 @@ export default async function OverviewPage() {
         </AnimateSection>
 
         {/* Live Activity — Inc 7 Task 7.4 (section 7) */}
-        <AnimateSection delay={0.40} data-testid="overview-section-live-activity">
+        <AnimateSection delay={0.36} data-testid="overview-section-live-activity">
           <Card className={analyticsCardClass}>
             <CardHeader><CardTitle className="text-base">Live Activity</CardTitle></CardHeader>
             <CardContent className="p-0">
@@ -331,7 +291,7 @@ export default async function OverviewPage() {
 
         {/* Quick Wins — Inc 7 Task 7.5 (section 8) */}
         {quickWinItems.length > 0 && (
-          <AnimateSection delay={0.48} data-testid="overview-section-quick-wins">
+          <AnimateSection delay={0.44} data-testid="overview-section-quick-wins">
             <Card>
               <CardHeader><CardTitle className="text-base">Quick Wins</CardTitle></CardHeader>
               <CardContent className="p-0">
@@ -344,7 +304,7 @@ export default async function OverviewPage() {
         {/* Task 6.10 + Inc 13 Task 13.13 — Canva footer CTA (section 9).
             The CanvaFooterCta component owns its own `data-testid` and
             short-circuits to `null` when NEXT_PUBLIC_FEATURE_CANVA != '1'. */}
-        <AnimateSection delay={0.56}>
+        <AnimateSection delay={0.52}>
           <CanvaFooterCta deck={canvaDeck} />
         </AnimateSection>
       </div>

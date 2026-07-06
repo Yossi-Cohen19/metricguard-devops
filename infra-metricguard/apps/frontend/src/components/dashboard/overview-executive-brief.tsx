@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { Activity, ArrowRight, Gauge, Route, ShieldCheck } from "lucide-react";
 import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 import type { FinOpsOverview, FindingSummary } from "@/lib/api";
 
 function formatUsd(value: number): string {
@@ -40,11 +39,6 @@ export function OverviewExecutiveBrief({
   const hasWaste = overview.total_estimated_cost > 0;
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
   const nextLabel = findings.length > 0 ? "Open highest ROI finding" : "Wire the next CI scan";
-  const pulseTone =
-    overview.open_findings_count > 0
-      ? "border-severity-critical/35 bg-severity-critical/10 text-severity-critical"
-      : "border-severity-resolved/35 bg-severity-resolved/10 text-severity-resolved";
-
   const cells = [
     {
       label: hasWaste ? "At-risk portfolio" : "Clean Scan Posture",
@@ -103,17 +97,6 @@ export function OverviewExecutiveBrief({
         })}
 
         <Card className="relative flex min-h-[132px] min-w-[220px] flex-col justify-between overflow-hidden border-border/80 bg-card/70 p-4 shadow-[0_14px_50px_rgba(15,23,42,0.14)] backdrop-blur">
-          <div
-            aria-hidden="true"
-            className={cn(
-              "absolute right-4 top-4 flex h-14 w-14 items-center justify-center rounded-full border",
-              pulseTone,
-            )}
-          >
-            <span className="absolute h-10 w-10 rounded-full border border-current/35" />
-            <span className="absolute h-7 w-7 rounded-full border border-current/45" />
-            <span className="h-2 w-2 rounded-full bg-current shadow-[0_0_18px_currentColor]" />
-          </div>
           <div>
             <p className="flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
               <Activity aria-hidden="true" className="h-3 w-3" />
