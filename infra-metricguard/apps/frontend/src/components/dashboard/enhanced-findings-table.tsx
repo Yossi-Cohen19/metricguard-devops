@@ -57,8 +57,12 @@ import type { FindingSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
 import { estimateSourceLabel, estimateSourceTone } from "@/lib/impact-methodology";
 import { cn } from "@/lib/utils";
-import { bulkUpdateFindingsAction } from "@/lib/actions";
+import {
+  bulkUpdateFindingsAction,
+  type BulkUpdateFindingsActionResult,
+} from "@/lib/actions";
 import { fixRoi } from "@/lib/findings/fix-roi";
+import { FINDING_IDS_MUTATE_CHUNK_SIZE, chunkArray } from "@/lib/waf-envelope";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { FindingsFilterPalette } from "@/components/findings/findings-filter-palette.client";
@@ -219,6 +223,43 @@ function lcflToneClass(tone: "neutral" | "success" | "danger" | "warning"): stri
     default:
       return "border-border bg-muted/30 text-muted-foreground";
   }
+}
+
+async function bulkUpdateFindingsActionChunked(
+  ids: string[],
+  status: "suppressed" | "resolved" | "open",
+): Promise<BulkUpdateFindingsActionResult> {
+  if (ids.length <= FINDING_IDS_MUTATE_CHUNK_SIZE) {
+    return bulkUpdateFindingsAction(ids, status);
+  }
+
+  let updated = 0;
+  const committedIds: string[] = [];
+  const chunks = chunkArray(ids, FINDING_IDS_MUTATE_CHUNK_SIZE);
+
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index];
+    const result = await bulkUpdateFindingsAction(chunk, status);
+    if (result.success) {
+      updated += result.updated;
+      committedIds.push(...chunk);
+      continue;
+    }
+
+    const chunkCommitted = result.committedIds ?? [];
+    const chunkCommittedSet = new Set(chunkCommitted);
+    const chunkFailed = result.failedIds ?? chunk.filter((id) => !chunkCommittedSet.has(id));
+    const remaining = chunks.slice(index + 1).flat();
+    return {
+      success: false,
+      updated: updated + result.updated,
+      error: result.error || `${committedIds.length + chunkCommitted.length} committed; ${chunkFailed.length + remaining.length} remain selected for retry.`,
+      committedIds: [...committedIds, ...chunkCommitted],
+      failedIds: [...chunkFailed, ...remaining],
+    };
+  }
+
+  return { success: true, updated };
 }
 
 function EstimateSourceBadge({ finding }: { finding: FindingSummary }) {
@@ -786,7 +827,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     const label = status === "suppressed" ? "Suppress" : "Resolve";
     startTransition(async () => {
       try {
-        const result = await bulkUpdateFindingsAction(ids, status);
+        const result = await bulkUpdateFindingsActionChunked(ids, status);
         if (result.success) {
           toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
           setSelectedIds(new Set());
@@ -811,7 +852,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   const handleBulkCommit = useCallback(
     async (ids: string[], status: BulkStatus): Promise<BulkCommitResult> => {
       try {
-        const result = await bulkUpdateFindingsAction(ids, status);
+        const result = await bulkUpdateFindingsActionChunked(ids, status);
         if (result.success) {
           toast.success(`${result.updated} finding${result.updated !== 1 ? "s" : ""} ${status}`);
           router.refresh();
