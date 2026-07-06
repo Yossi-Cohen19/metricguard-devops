@@ -86,6 +86,12 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     (dangerVar
       ? `${dangerVar} → ${metric} → cardinality risk`
       : `${f.rule_id} → ${f.classification ?? detail?.classification ?? "engine proof"}`);
+  const traceSteps = [
+    ...(Array.isArray(f.taint_path) ? f.taint_path : []),
+    ...(Array.isArray(f.evidence?.ssa_trace) ? f.evidence.ssa_trace : []),
+    ...(Array.isArray(detail?.taint_path) ? detail.taint_path : []),
+    ...(Array.isArray(detail?.evidence?.ssa_trace) ? detail.evidence.ssa_trace : []),
+  ].filter((step): step is string => typeof step === "string" && step.trim().length > 0);
   return {
     id: f.id,
     file: `${f.repository}/${f.file_path}`,
@@ -102,6 +108,13 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     estimateSourceLabel:
       f.display_source_label ?? detail?.display_source_label ?? estimateSourceLabel(estimateSource),
     costBasis: f.display_cost_basis ?? detail?.display_cost_basis,
+    classification: f.classification ?? detail?.classification,
+    ssaSink: f.ssa_sink ?? detail?.ssa_sink,
+    matchedGate: f.matched_gate ?? detail?.matched_gate,
+    category: f.category ?? detail?.category,
+    labelName: f.label_name ?? detail?.label_name,
+    metricName: f.metric_name ?? detail?.metric_name,
+    traceSteps,
   };
 }
 
@@ -184,7 +197,7 @@ export async function HeroData({ now }: HeroDataProps = {}) {
     );
     const top10 = enriched.map(({ summary, detail }) => toHero(summary, detail));
     return (
-      <HeroRotate intervalMs={10_000}>
+      <HeroRotate>
         {top10.map((f) => (
           <Hero
             key={f.id}

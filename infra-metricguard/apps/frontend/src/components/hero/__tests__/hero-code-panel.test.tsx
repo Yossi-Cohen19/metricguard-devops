@@ -33,4 +33,19 @@ describe('<HeroCodePanel /> (Task 6.6 — hero syntax highlight)', () => {
     expect(dangerSpan.className).not.toMatch(/underline/);
     expect(dangerSpan.className).not.toMatch(/decoration-red/);
   });
+
+  it('keeps long sink lines on one horizontally-scrollable line', () => {
+    const longLine = 'httpRequests.WithLabelValues(namespace, podName, containerName, tableName, shardName, customerAccountId, requestPath).Inc()';
+    const { container } = render(
+      <HeroCodePanel
+        code={longLine}
+        language="go"
+        dangerVar="customerAccountId"
+      />
+    );
+    const pre = container.querySelector('pre');
+    const line = container.querySelector('code.language-go div');
+    expect(pre).toHaveStyle({ fontSize: '12px', minWidth: 'max-content' });
+    expect(line).toHaveStyle({ whiteSpace: 'pre' });
+  });
 });

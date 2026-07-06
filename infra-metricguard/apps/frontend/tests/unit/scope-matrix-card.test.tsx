@@ -8,7 +8,9 @@
 // violation" + "default scope when missing" semantics in
 // `deriveScopeMatrix`. The behavioral contract — "card title + one row per
 // distinct scope, empty-state hint when results=[], 7-column cap" — is
-// preserved exactly.
+// preserved with the lane-47 rule that empty/default-only states render
+// nothing because the matrix carries no useful signal for a single default
+// scope.
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ScopeMatrixCard } from '@/components/dashboard/policies/scope-matrix-card';
@@ -69,9 +71,18 @@ describe('<ScopeMatrixCard />', () => {
     expect(screen.getByText('scope:default')).toBeInTheDocument();
   });
 
-  it('renders the empty-state hint when results is []', () => {
-    render(<ScopeMatrixCard results={[]} />);
-    expect(screen.getByText(/no evaluations to chart/i)).toBeInTheDocument();
+  it('hides the card when results is []', () => {
+    const { container } = render(<ScopeMatrixCard results={[]} />);
+    expect(container.firstChild).toBeNull();
+  });
+
+  it('hides the card when the org only has the default scope', () => {
+    const defaultOnly = makeResults().map((row) => ({
+      ...row,
+      violations: row.violations.map((violation) => ({ ...violation, scope: undefined })),
+    }));
+    const { container } = render(<ScopeMatrixCard results={defaultOnly} />);
+    expect(container.firstChild).toBeNull();
   });
 
   it('caps at 7 columns even when the corpus has more', () => {

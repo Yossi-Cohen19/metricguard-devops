@@ -25,6 +25,7 @@ import { PolicyTemplateGallery } from "@/components/dashboard/policies/policy-te
 import { PolicyEvaluationHistory } from "@/components/dashboard/policies/policy-evaluation-history.client";
 import type { DriftEvent } from "@/components/dashboard/policies/policy-drift-ribbon.client";
 import { getPoliciesFixture } from "@/lib/policies/fixtures";
+import { hasPermission } from "@/lib/roles";
 
 async function getLicenseKey(): Promise<string | null> {
   try {
@@ -83,7 +84,8 @@ export function PoliciesHeader() {
 }
 
 export async function renderPoliciesPage() {
-  await safeAuth();
+  const auth = await safeAuth();
+  const canClearPolicyHistory = !!auth?.orgRole && hasPermission(auth.orgRole, "settings:manage");
 
   const licenseKey = await getLicenseKey();
   const results = licenseKey ? await loadResults(licenseKey) : null;
@@ -113,6 +115,15 @@ export async function renderPoliciesPage() {
       <div className="space-y-6">
         <PoliciesHeader />
         <PolicyEmptyState />
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Evaluation History</CardTitle>
+            <CardDescription>Recent policy checks from CI/CD scans</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <PolicyEvaluationHistory results={[]} canClearHistory={false} />
+          </CardContent>
+        </Card>
         {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity. */}
         <PolicyTemplateGallery />
       </div>
@@ -173,7 +184,10 @@ export async function renderPoliciesPage() {
           <CardDescription>Recent policy checks from CI/CD scans</CardDescription>
         </CardHeader>
         <CardContent>
-          <PolicyEvaluationHistory results={workingResults} />
+          <PolicyEvaluationHistory
+            results={workingResults}
+            canClearHistory={canClearPolicyHistory}
+          />
         </CardContent>
       </Card>
     </div>

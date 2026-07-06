@@ -21,20 +21,14 @@ interface Props {
 
 export function ScopeMatrixCard({ results }: Props) {
   if (results.length === 0) {
-    return (
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Grid3x3 aria-hidden="true" className="h-4 w-4" />
-            Scope Matrix
-          </CardTitle>
-          <CardDescription>No evaluations to chart yet.</CardDescription>
-        </CardHeader>
-      </Card>
-    );
+    return null;
   }
 
   const matrix = deriveScopeMatrix(results, { maxColumns: 7 });
+  const hasOnlyDefaultScope = matrix.rows.length <= 1 && matrix.rows[0]?.scope === 'scope:default';
+  if (matrix.rows.length === 0 || hasOnlyDefaultScope) {
+    return null;
+  }
 
   return (
     <Card>
@@ -44,13 +38,30 @@ export function ScopeMatrixCard({ results }: Props) {
           Scope Matrix
         </CardTitle>
         <CardDescription>
-          Rows = scopes. Columns = last {matrix.columns.length} evaluation
-          {matrix.columns.length === 1 ? '' : 's'} (oldest &rarr; newest).
+          Each row is a policy scope; each column is one of the last {matrix.columns.length} CI
+          evaluation{matrix.columns.length === 1 ? '' : 's'} from oldest to newest.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm border border-[var(--mg-ok)]/35 bg-[var(--mg-ok)]/20" />
+            passed
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm border border-[var(--mg-danger)]/35 bg-[var(--mg-danger)]/30" />
+            failed
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-3 w-3 rounded-sm border border-border bg-muted" />
+            not evaluated in that failing run
+          </span>
+        </div>
         <div className="overflow-x-auto">
           <table className="border-separate border-spacing-0">
+            <caption className="sr-only">
+              Last seven policy evaluation outcomes by policy scope.
+            </caption>
             <thead>
               <tr>
                 <th scope="col" className="sr-only">Scope</th>

@@ -93,7 +93,7 @@ export const demoPreviousTeams: TeamSummary[] = [
   { name: "@ml-team",       display_name: "ML Team",        total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, top_repository: "" },
 ];
 
-// Wall of Fame demo data — three teams with realistic $ eliminated and
+// Wall of Fame demo data — three teams with realistic prior monthly estimates and
 // median time-to-fix that exercises the populated branch end-to-end.
 export const demoResolved: ResolvedTeam[] = [
   { name: "@payments",     display_name: "Payments",         resolved_cost_per_month: 2400, findings_closed: 6, median_days_to_fix: 4 },

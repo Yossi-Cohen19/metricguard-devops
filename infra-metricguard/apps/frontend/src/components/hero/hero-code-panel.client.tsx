@@ -41,7 +41,7 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
   }, []);
 
   return (
-    <div className="relative overflow-hidden">
+    <div className="relative min-w-max">
       <div
         data-testid="hero-scanlines-static"
         aria-hidden="true"
@@ -66,9 +66,11 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
 	        overflow: 'visible',
 	        padding: 0,
 	        margin: 0,
-	        fontSize: '14px',
+	        fontSize: '12px',
+          lineHeight: '1.35rem',
+          minWidth: 'max-content',
 	      }}
-      codeTagProps={{ className: `language-${language}` }}
+      codeTagProps={{ className: `language-${language}`, style: { whiteSpace: 'pre' } }}
       renderer={({ rows, stylesheet, useInlineStyles }) => {
         // Prism tokenizes `req.TenantID` into multiple children (`req`, `.`,
         // `TenantID`). To overlay the danger-var styling we have to find any
@@ -130,7 +132,7 @@ export function HeroCodePanel({ code, language, dangerVar }: HeroCodePanelProps)
             }
           }
           return (
-            <div key={i} style={{ display: 'block' }}>
+            <div key={i} style={{ display: 'block', whiteSpace: 'pre' }}>
               {out}
             </div>
           );

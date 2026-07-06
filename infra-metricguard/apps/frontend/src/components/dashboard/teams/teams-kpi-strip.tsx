@@ -46,16 +46,18 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <KPI
-        title="Total Team Debt"
+        title="Estimated Team Waste"
         value={`$${totalCost.toLocaleString()}/mo`}
         icon={DollarSign}
         variant="danger"
+        subtext="Modeled monthly estimate"
         footer={previousTeams ? <DeltaChip current={chipCurrent(totalCost)} previous={prevCost} kind="currency" /> : null}
       />
       <KPI
         title="Teams Tracked"
         value={teams.length}
         icon={Users}
+        subtext="CODEOWNERS queues"
         footer={previousTeams ? <DeltaChip current={chipCurrent(teams.length)} previous={prevTeamsCount} kind="count" /> : null}
       />
       <KPI
@@ -63,6 +65,7 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
         value={totalFindings}
         icon={AlertTriangle}
         variant={totalFindings > 0 ? "warning" : "default"}
+        subtext="Current scan set"
         footer={previousTeams ? <DeltaChip current={chipCurrent(totalFindings)} previous={prevFindings} kind="count" /> : null}
       />
       <KPI
@@ -70,6 +73,7 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
         value={cleanTeams}
         icon={CheckCircle2}
         variant="success"
+        subtext="Zero modeled waste"
         footer={previousTeams ? <DeltaChip current={chipCurrent(cleanTeams)} previous={prevClean} kind="count" /> : null}
       />
     </div>

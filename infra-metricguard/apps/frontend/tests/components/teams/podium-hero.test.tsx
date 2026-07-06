@@ -87,9 +87,10 @@ describe('<PodiumHero />', () => {
     expect(sweep3).toBeNull();
   });
 
-  it('caption on rank #1 reads "Owns the most waste this period."', () => {
+  it('caption on rank #1 keeps the modeled estimate framing', () => {
     render(<PodiumHero teams={teams} />);
-    expect(screen.getByText('Owns the most waste this period.')).toBeInTheDocument();
+    expect(screen.getByText('Highest modeled waste this period.')).toBeInTheDocument();
+    expect(screen.getAllByText('Modeled monthly estimate')).toHaveLength(3);
   });
 
   it('renders only as many cards as the teams array provides (fewer than 3 ok)', () => {

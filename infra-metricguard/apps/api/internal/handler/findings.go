@@ -846,9 +846,9 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 //
 // Plan 4 Phase 2 Task 8.9 — replaces the deriveResolved(teams) heuristic on
 // the /teams page (which surfaced teams with zero CURRENT debt but no
-// historical cost signal) with a real per-team historical dollars-eliminated
-// figure. Returns `[]` (not null) when no resolved rows exist so the
-// frontend can render the teaching empty state cleanly.
+// historical cost signal) with a real per-team resolved-findings record plus
+// the prior modeled monthly estimate. Returns `[]` (not null) when no resolved
+// rows exist so the frontend can render the teaching empty state cleanly.
 func (h *FindingsHandler) ByOwnerResolved(w http.ResponseWriter, r *http.Request) {
 	orgID, _ := r.Context().Value(orgIDKey).(string)
 	if orgID == "" {

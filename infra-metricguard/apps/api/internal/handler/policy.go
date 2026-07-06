@@ -3,11 +3,13 @@ package handler
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,16 +24,34 @@ import (
 // outcomes; 1 MiB is well above any real evaluation and bounds the
 // authenticated JSON endpoint. (G1)
 const policyUploadMaxBytes = 1 << 20
+const policyClearMaxBytes = 4 << 10
 
 // PolicyHandler serves policy evaluation results.
 type PolicyHandler struct {
-	db  DB
-	log *slog.Logger
+	db                 DB
+	log                *slog.Logger
+	internalProxyToken string
 }
 
 // NewPolicyHandler creates a new PolicyHandler.
-func NewPolicyHandler(db DB, log *slog.Logger) *PolicyHandler {
-	return &PolicyHandler{db: db, log: log}
+func NewPolicyHandler(db DB, log *slog.Logger, internalProxyToken ...string) *PolicyHandler {
+	token := ""
+	if len(internalProxyToken) > 0 {
+		token = strings.TrimSpace(internalProxyToken[0])
+	}
+	return &PolicyHandler{db: db, log: log, internalProxyToken: token}
+}
+
+func (h *PolicyHandler) requireDashboardMutationProxy(w http.ResponseWriter, r *http.Request) bool {
+	if h.internalProxyToken == "" {
+		return true
+	}
+	provided := strings.TrimSpace(r.Header.Get("X-Internal-Provision-Token"))
+	if subtle.ConstantTimeCompare([]byte(provided), []byte(h.internalProxyToken)) != 1 {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
+		return false
+	}
+	return true
 }
 
 // Results returns policy evaluation history for the authenticated org.
@@ -206,6 +226,161 @@ func (h *PolicyHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		"id":         id,
 		"passed":     req.Passed,
 		"violations": len(req.Violations),
+	})
+}
+
+type policyHistoryClearRequest struct {
+	Mode          string `json:"mode"`
+	OlderThanDays int    `json:"older_than_days,omitempty"`
+}
+
+func normalizePolicyHistoryClearRequest(req policyHistoryClearRequest) (mode string, olderThanDays int, reason string, err error) {
+	switch strings.TrimSpace(req.Mode) {
+	case "all":
+		return "all", 0, "cleared all policy evaluation history", nil
+	case "older_than":
+		if req.OlderThanDays != 30 && req.OlderThanDays != 90 {
+			return "", 0, "", errors.New("older_than_days must be 30 or 90")
+		}
+		return "older_than", req.OlderThanDays,
+			"cleared policy evaluation history older than " + strconv.Itoa(req.OlderThanDays) + " days", nil
+	default:
+		return "", 0, "", errors.New("mode must be all or older_than")
+	}
+}
+
+// ClearHistory deletes policy evaluation history for the authenticated org.
+// DELETE /api/v1/policies/results
+//
+// This is a dashboard-admin mutation: the browser must go through the Next.js
+// proxy, which checks Clerk org-admin permission and attaches the internal
+// mutation token. The database operation is scoped by the org license context
+// and deletes policy_results rows only; findings, SARIF reports, and
+// policy_bodies remain untouched.
+func (h *PolicyHandler) ClearHistory(w http.ResponseWriter, r *http.Request) {
+	orgID, _ := r.Context().Value(orgIDKey).(string)
+	if orgID == "" {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "org context required"})
+		return
+	}
+	if !h.requireDashboardMutationProxy(w, r) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, policyClearMaxBytes)
+	var req policyHistoryClearRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request body or body too large"})
+		return
+	}
+	mode, olderThanDays, reason, err := normalizePolicyHistoryClearRequest(req)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+
+	actor := strings.TrimSpace(r.Header.Get("X-MG-Actor-User-ID"))
+	if actor == "" {
+		actor = "dashboard"
+	}
+	if len(actor) > 200 {
+		actor = actor[:200]
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("policy history clear: begin tx", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "clear failed"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var totalBefore int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM policy_results WHERE org_id = $1`,
+		orgID,
+	).Scan(&totalBefore); err != nil {
+		h.log.Error("policy history clear: count before", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear failed"})
+		return
+	}
+
+	var deleted int
+	if mode == "all" {
+		err = tx.QueryRow(ctx, `
+			WITH deleted AS (
+				DELETE FROM policy_results
+				 WHERE org_id = $1
+				RETURNING id
+			)
+			SELECT COUNT(*) FROM deleted`,
+			orgID,
+		).Scan(&deleted)
+	} else {
+		err = tx.QueryRow(ctx, `
+			WITH deleted AS (
+				DELETE FROM policy_results
+				 WHERE org_id = $1
+				   AND evaluated_at < NOW() - ($2::int * INTERVAL '1 day')
+				RETURNING id
+			)
+			SELECT COUNT(*) FROM deleted`,
+			orgID, olderThanDays,
+		).Scan(&deleted)
+	}
+	if err != nil {
+		h.log.Error("policy history clear: delete", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear failed"})
+		return
+	}
+
+	var remaining int
+	if err := tx.QueryRow(ctx,
+		`SELECT COUNT(*) FROM policy_results WHERE org_id = $1`,
+		orgID,
+	).Scan(&remaining); err != nil {
+		h.log.Error("policy history clear: count remaining", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear failed"})
+		return
+	}
+
+	beforeState := jsonState(map[string]any{
+		"policy_results":  totalBefore,
+		"mode":            mode,
+		"older_than_days": olderThanDays,
+	})
+	afterState := jsonState(map[string]any{
+		"policy_results":  remaining,
+		"deleted":         deleted,
+		"mode":            mode,
+		"older_than_days": olderThanDays,
+	})
+
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO admin_audit_log
+			(action_id, actor_user_id, org_id, action, reason, before_state, after_state)
+		 VALUES (gen_random_uuid()::text, $1, $2, 'policy.history.clear', $3, $4, $5)`,
+		actor, orgID, reason, beforeState, afterState,
+	); err != nil {
+		h.log.Error("policy history clear: audit insert failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear failed"})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("policy history clear: commit failed", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "clear failed"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"deleted":         deleted,
+		"remaining":       remaining,
+		"mode":            mode,
+		"older_than_days": olderThanDays,
 	})
 }
 

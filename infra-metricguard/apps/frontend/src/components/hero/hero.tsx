@@ -25,6 +25,13 @@ export interface HeroFinding {
   estimateSource?: EstimateSource;
   estimateSourceLabel?: string;
   costBasis?: string;
+  classification?: string;
+  ssaSink?: string;
+  matchedGate?: string;
+  category?: string;
+  labelName?: string;
+  metricName?: string;
+  traceSteps?: string[];
 }
 
 export type HeroProps =
@@ -76,6 +83,7 @@ function estimateSourceBadgeClass(source?: EstimateSource): string {
 }
 
 function heroTraceStages(finding: HeroFinding): FindingTraceStage[] {
+  const firstTraceStep = finding.traceSteps?.find((step) => step.trim().length > 0);
   return [
     {
       title: "Detection",
@@ -87,18 +95,49 @@ function heroTraceStages(finding: HeroFinding): FindingTraceStage[] {
     {
       title: "Classification",
       eyebrow: "Signal",
-      body: "Deterministic engine proof",
-      meta: finding.dangerVar || "unbounded label",
+      body: finding.classification || "Deterministic engine proof",
+      meta: finding.matchedGate || finding.dangerVar || "unbounded label",
       tone: "danger",
     },
     {
       title: "Metric sink",
       eyebrow: "Reachability",
-      body: finding.ssaTrace,
+      body: firstTraceStep || finding.ssaTrace,
       meta: finding.vendor,
       tone: "warning",
     },
   ];
+}
+
+function HeroEvidenceChips({ finding }: { finding: HeroFinding }) {
+  const chips = [
+    finding.labelName ? ["Label", finding.labelName] : null,
+    finding.metricName ? ["Metric", finding.metricName] : null,
+    finding.category ? ["Category", finding.category] : null,
+    finding.ssaSink ? ["Sink", finding.ssaSink] : null,
+  ].filter(Boolean) as [string, string][];
+
+  if (chips.length === 0 && !finding.matchedGate) return null;
+
+  return (
+    <div data-testid="hero-evidence-chips" className="mt-4 flex flex-wrap gap-2">
+      {chips.map(([label, value]) => (
+        <span
+          key={`${label}-${value}`}
+          className="inline-flex max-w-full items-center gap-1 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-1 text-[11px] text-neutral-300"
+        >
+          <span className="font-mono uppercase tracking-wider text-neutral-400">{label}</span>
+          <span className="min-w-0 truncate font-mono">{value}</span>
+        </span>
+      ))}
+      {finding.matchedGate && (
+        <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-2.5 py-1 text-[11px] text-emerald-200">
+          <span className="font-mono uppercase tracking-wider text-emerald-300/80">Gate</span>
+          <span className="min-w-0 truncate font-mono">{finding.matchedGate}</span>
+        </span>
+      )}
+    </div>
+  );
 }
 
 export function Hero(props: HeroProps) {
@@ -126,15 +165,11 @@ export function Hero(props: HeroProps) {
       data-hero-variant="happy"
       data-hero-count={showRankedRail ? "multiple" : "single"}
       data-testid="hero-region"
-      className="relative isolate w-full overflow-hidden rounded-2xl border border-white/10 bg-neutral-950 p-5 shadow-2xl shadow-slate-950/30 md:p-6"
+      className="relative isolate w-full overflow-hidden rounded-2xl border border-emerald-400/20 bg-neutral-950 p-5 shadow-2xl shadow-emerald-950/20 md:p-6"
     >
       <div
         aria-hidden="true"
-        className="absolute inset-0 -z-10 bg-[linear-gradient(135deg,rgba(6,78,59,0.18),rgba(15,23,42,0.82)_42%,rgba(17,24,39,0.96))]"
-      />
-      <div
-        aria-hidden="true"
-        className="absolute inset-0 -z-10 bg-[linear-gradient(90deg,rgba(148,163,184,0.08)_1px,transparent_1px),linear-gradient(0deg,rgba(148,163,184,0.06)_1px,transparent_1px)] bg-[size:44px_44px] opacity-60"
+        className="pointer-events-none absolute inset-0 -z-10 bg-[radial-gradient(circle_at_20%_15%,rgba(16,185,129,0.20),transparent_30%),radial-gradient(circle_at_78%_18%,rgba(59,130,246,0.12),transparent_28%),linear-gradient(135deg,rgba(15,23,42,0.78),rgba(2,6,23,0.96))]"
       />
       <div
         aria-hidden="true"
@@ -156,11 +191,11 @@ export function Hero(props: HeroProps) {
       )}
       <div
         data-hero-grid
-        className="relative grid grid-cols-1 items-stretch gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(320px,0.56fr)]"
+        className="relative grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1.08fr)_minmax(320px,0.56fr)]"
       >
         <section
           aria-label="Finding spotlight"
-          className="flex min-w-0 flex-col self-stretch rounded-xl border border-white/10 bg-black/25 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+          className="flex min-w-0 flex-col self-start rounded-xl border border-white/10 bg-black/25 p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <span className="inline-flex items-center gap-2 rounded-full border border-emerald-400/20 bg-emerald-400/10 px-3 py-1 font-mono text-[10px] uppercase tracking-widest text-emerald-200">
@@ -182,7 +217,7 @@ export function Hero(props: HeroProps) {
               data-testid="hero-code-frame"
               tabIndex={0}
               aria-label="Hero finding code snippet"
-              className="relative mt-3 max-h-56 overflow-auto rounded-lg border border-white/10 bg-neutral-950 px-4 py-3 font-mono text-sm leading-6 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              className="relative mt-3 max-h-56 overflow-x-auto overflow-y-auto rounded-lg border border-white/10 bg-neutral-950 px-4 py-3 font-mono text-xs leading-5 text-neutral-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] [scrollbar-color:rgba(148,163,184,0.55)_transparent] [scrollbar-width:thin] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 [&::-webkit-scrollbar]:h-2 [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-neutral-600 [&::-webkit-scrollbar-track]:bg-transparent"
             >
               <HeroCodePanel
                 code={finding.code}
@@ -209,15 +244,15 @@ export function Hero(props: HeroProps) {
                 </div>
                 <div className="grid gap-3 sm:grid-cols-3">
                   <div className="rounded-md border border-white/10 bg-black/25 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-neutral-500">Rule</p>
+                    <p className="text-[10px] uppercase tracking-wider text-neutral-400">Rule</p>
                     <p className="mt-1 truncate font-mono text-xs text-neutral-100">{finding.ruleId}</p>
                   </div>
                   <div className="rounded-md border border-white/10 bg-black/25 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-neutral-500">Signal</p>
+                    <p className="text-[10px] uppercase tracking-wider text-neutral-400">Signal</p>
                     <p className="mt-1 truncate font-mono text-xs text-amber-100">{finding.dangerVar || "unbounded label"}</p>
                   </div>
                   <div className="rounded-md border border-white/10 bg-black/25 p-3">
-                    <p className="text-[10px] uppercase tracking-wider text-neutral-500">Impact</p>
+                    <p className="text-[10px] uppercase tracking-wider text-neutral-400">Impact</p>
                     <p className="mt-1 font-mono text-xs text-red-100">${finding.monthlyCost.toLocaleString()}/mo</p>
                   </div>
                 </div>
@@ -230,7 +265,23 @@ export function Hero(props: HeroProps) {
             testId="hero-trace-flow"
             className="mt-4 bg-neutral-950/35"
           />
-          <div className="mt-auto flex flex-wrap items-center justify-between gap-3 rounded-full border border-white/10 bg-black/20 px-3 py-2">
+          <HeroEvidenceChips finding={finding} />
+          {finding.traceSteps && finding.traceSteps.length > 1 && (
+            <div className="mt-4 rounded-lg border border-white/10 bg-black/20 p-3">
+              <p className="text-[10px] font-mono uppercase tracking-wider text-neutral-400">
+                Deterministic trace
+              </p>
+              <ol className="mt-2 space-y-1.5 text-xs text-neutral-300">
+                {finding.traceSteps.slice(0, 3).map((step, index) => (
+                  <li key={`${step}-${index}`} className="flex gap-2">
+                    <span className="font-mono text-neutral-400">{index + 1}</span>
+                    <span className="min-w-0 break-words">{step}</span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-full border border-white/10 bg-black/20 px-3 py-2">
             <span className="inline-flex items-center gap-2 text-xs text-neutral-300">
               <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-emerald-300" />
               Source-to-sink proof attached
@@ -264,7 +315,7 @@ export function Hero(props: HeroProps) {
                 {finding.costMath}
               </p>
               {finding.costBasis && (
-                <p className="mt-1 text-xs text-neutral-500">{finding.costBasis}</p>
+                <p className="mt-1 text-xs text-neutral-400">{finding.costBasis}</p>
               )}
             </div>
           )}

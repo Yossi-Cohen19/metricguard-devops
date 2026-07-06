@@ -9,11 +9,11 @@ export interface WallOfFameProps {
 export function WallOfFame({ teams }: WallOfFameProps) {
   const ranked = rankResolved(teams);
   return (
-    <Card data-accent="ok" className="border-mg-ok/30">
+    <Card data-accent="ok" className="border-mg-ok/25 bg-card/80 shadow-sm">
       <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2 text-mg-ok">
+        <CardTitle className="text-base flex items-center gap-2">
           <ShieldCheck aria-hidden="true" className="h-4 w-4" />
-          Resolved impact
+          Resolved findings
           <span className="text-xs font-normal text-muted-foreground">(last 90 days)</span>
         </CardTitle>
       </CardHeader>
@@ -28,8 +28,8 @@ export function WallOfFame({ teams }: WallOfFameProps) {
           // so the visual rhythm of the populated state is communicated.
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
-              No fixes shipped yet. This section ranks teams by dollars eliminated,
-              ideal for the quarterly review deck.
+              No resolved findings yet. This section ranks closed findings for the
+              quarterly review deck without treating prior estimates as booked savings.
             </p>
             <div
               aria-hidden="true"
@@ -44,7 +44,7 @@ export function WallOfFame({ teams }: WallOfFameProps) {
                 <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-mg-ok" />
               </div>
               <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                $4,200 eliminated · 8 findings closed · 3 days median time-to-fix
+                8 findings closed · $4,200 prior monthly estimate · 3 days median time-to-fix
               </p>
             </div>
           </div>
@@ -59,7 +59,7 @@ export function WallOfFame({ teams }: WallOfFameProps) {
                     <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-mg-ok" />
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
-                    ${t.resolved_cost_per_month.toLocaleString()} eliminated · {t.findings_closed} findings closed · {t.median_days_to_fix} days median time-to-fix
+                    {t.findings_closed} findings closed · ${t.resolved_cost_per_month.toLocaleString()} prior monthly estimate · {t.median_days_to_fix} days median time-to-fix
                   </p>
                 </div>
               </li>

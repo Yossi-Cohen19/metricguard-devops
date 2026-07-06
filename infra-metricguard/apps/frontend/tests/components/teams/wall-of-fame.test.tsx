@@ -9,12 +9,13 @@ const resolved: ResolvedTeam[] = [
 ];
 
 describe('<WallOfFame />', () => {
-  it('renders an --mg-ok-accented section ranking by resolved cost', () => {
+  it('renders an --mg-ok-accented section ranking by resolved findings', () => {
     const { container } = render(<WallOfFame teams={resolved} />);
-    expect(screen.getByText('Resolved impact')).toBeInTheDocument();
+    expect(screen.getByText('Resolved findings')).toBeInTheDocument();
     expect(screen.getByText('Alpha')).toBeInTheDocument();
-    expect(screen.getByText(/\$4,200 eliminated/)).toBeInTheDocument();
     expect(screen.getByText(/8 findings closed/)).toBeInTheDocument();
+    expect(screen.getByText(/\$4,200 prior monthly estimate/)).toBeInTheDocument();
+    expect(screen.queryByText(/eliminated/i)).not.toBeInTheDocument();
     expect(screen.getByText(/3 days median time-to-fix/)).toBeInTheDocument();
     // accent token check
     expect(container.querySelector('[data-accent="ok"]')).not.toBeNull();
@@ -22,7 +23,7 @@ describe('<WallOfFame />', () => {
 
   it('renders the encouraging empty state when no teams resolved anything in 90d', () => {
     render(<WallOfFame teams={[]} />);
-    expect(screen.getByText(/No fixes shipped yet/i)).toBeInTheDocument();
+    expect(screen.getByText(/No resolved findings yet/i)).toBeInTheDocument();
   });
 
   // Plan 4 Phase 2 Task 8.9 — empty-state teaching copy + sample row so a new

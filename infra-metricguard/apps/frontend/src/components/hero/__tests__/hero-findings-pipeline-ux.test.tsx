@@ -38,6 +38,13 @@ function makeFinding(overrides: Partial<HeroFinding> = {}): HeroFinding {
     monthlyCost: 650,
     costMath: "100,000 values x $0.0065/series/mo = $650/mo",
     vendor: "Prometheus",
+    classification: "TRUE_DANGER",
+    ssaSink: "prometheus.CounterVec.WithLabelValues",
+    matchedGate: "go_ssa",
+    category: "unbounded_label",
+    labelName: "user_id",
+    metricName: "checkout_requests_total",
+    traceSteps: ["gin.Context.Query(\"user_id\")", "userID", "WithLabelValues(userID)"],
     ...overrides,
   };
 }
@@ -56,7 +63,11 @@ describe("<Hero /> findings-pipeline UX", () => {
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Detection");
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Classification");
     expect(screen.getByTestId("hero-trace-flow")).toHaveTextContent("Metric sink");
+    expect(screen.getByTestId("hero-evidence-chips")).toHaveTextContent("Label");
+    expect(screen.getByTestId("hero-evidence-chips")).toHaveTextContent("checkout_requests_total");
+    expect(screen.getByText("Deterministic trace")).toBeInTheDocument();
     expect(screen.getByText("Customized")).toBeInTheDocument();
+    expect(container.querySelector('[class*="bg-[size:44px_44px]"]')).toBeNull();
   });
 
   it("shows a ranked findings rail when multiple spotlight findings are present", () => {

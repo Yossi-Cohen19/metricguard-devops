@@ -18,9 +18,15 @@ interface Props {
 }
 
 const CELL_BG: Record<MatrixRow['cells'][number]['status'], string> = {
-  pass: 'bg-[var(--mg-ok)]/20 hover:bg-[var(--mg-ok)]/30',
-  fail: 'bg-[var(--mg-danger)]/30 hover:bg-[var(--mg-danger)]/40',
-  absent: 'bg-muted hover:bg-muted/80',
+  pass: 'border-[var(--mg-ok)]/35 bg-[var(--mg-ok)]/20 text-[var(--mg-ok)] hover:bg-[var(--mg-ok)]/30',
+  fail: 'border-[var(--mg-danger)]/35 bg-[var(--mg-danger)]/30 text-[var(--mg-danger)] hover:bg-[var(--mg-danger)]/40',
+  absent: 'border-border bg-muted text-muted-foreground hover:bg-muted/80',
+};
+
+const CELL_LABEL: Record<MatrixRow['cells'][number]['status'], string> = {
+  pass: 'P',
+  fail: 'F',
+  absent: '-',
 };
 
 export function ScopeMatrixRow({ row }: Props) {
@@ -40,8 +46,10 @@ export function ScopeMatrixRow({ row }: Props) {
             data-col-idx={idx}
             aria-label={label}
             title={cell.message ?? cell.status}
-            className={`h-7 w-7 border border-border/40 ${CELL_BG[cell.status]}`}
-          />
+            className={`h-7 w-7 rounded-sm border text-center font-mono text-[10px] font-semibold ${CELL_BG[cell.status]}`}
+          >
+            {CELL_LABEL[cell.status]}
+          </td>
         );
       })}
     </tr>

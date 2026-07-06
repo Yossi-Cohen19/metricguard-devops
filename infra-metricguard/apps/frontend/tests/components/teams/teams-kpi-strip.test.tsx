@@ -13,9 +13,9 @@ const previous: TeamSummary[] = [
 ];
 
 describe('<TeamsKpiStrip />', () => {
-  it('renders 4 KPI tiles: Total Debt, Teams Tracked, Open Findings, Clean Teams', () => {
+  it('renders 4 KPI tiles: Estimated Team Waste, Teams Tracked, Open Findings, Clean Teams', () => {
     render(<TeamsKpiStrip teams={current} previousTeams={previous} />);
-    expect(screen.getByText('Total Team Debt')).toBeInTheDocument();
+    expect(screen.getByText('Estimated Team Waste')).toBeInTheDocument();
     expect(screen.getByText('Teams Tracked')).toBeInTheDocument();
     expect(screen.getByText('Open Findings')).toBeInTheDocument();
     expect(screen.getByText('Clean Teams')).toBeInTheDocument();

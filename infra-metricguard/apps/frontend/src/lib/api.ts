@@ -594,8 +594,8 @@ export async function fetchOwnerTrend(
   return apiCall(`/api/v1/findings/by-owner/trend?${params.toString()}`, { licenseKey });
 }
 
-// Plan 4 Phase 2 Task 8.9 — historical dollars-eliminated + median
-// time-to-fix per team. Drives the /teams WallOfFame card, replacing
+// Plan 4 Phase 2 Task 8.9 — resolved finding count + prior modeled monthly
+// estimate per team. Drives the /teams WallOfFame card, replacing
 // the deriveResolved(teams) heuristic. Backend at GET
 // /api/v1/findings/by-owner/resolved returns an array of
 // `ResolvedTeam`-shaped rows ordered by resolved_cost_per_month DESC.

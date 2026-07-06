@@ -38,6 +38,7 @@ var auditedPaths = map[string]string{
 	"POST /api/v1/coupons/redeem":           "coupons.redeem",
 	"POST /api/v1/baselines":                "baselines.upload",
 	"POST /api/v1/policies/results":         "policies.upload",
+	"DELETE /api/v1/policies/results":       "policies.clear_history",
 	"PATCH /api/v1/findings/bulk":           "findings.bulk_update",
 	"PATCH /api/v1/org/settings":            "org.settings_update",
 	"POST /api/v1/findings/":                "findings.jira", // POST .../jira sub-route

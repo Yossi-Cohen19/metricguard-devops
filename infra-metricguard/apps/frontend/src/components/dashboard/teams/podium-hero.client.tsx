@@ -32,13 +32,8 @@ export interface PodiumHeroProps {
 const ICONS = [Gauge, Activity, ShieldCheck] as const;
 const BORDERS = ["border-mg-danger/25", "border-mg-warn/25", "border-primary/25"] as const;
 const ACCENT_TEXTS = ["text-mg-danger", "text-mg-warn", "text-primary"] as const;
-const GLOW_CLASSES = [
-  "before:bg-mg-danger/10 after:bg-mg-danger/20",
-  "before:bg-mg-warn/10 after:bg-mg-warn/20",
-  "before:bg-primary/10 after:bg-primary/20",
-] as const;
 const SPARK_ACCENTS = ["text-mg-danger", "text-mg-warn", "text-primary"] as const;
-const LABELS = ["#1 Tier 1 Impact", "#2 Active Waste", "#3 Focus Queue"] as const;
+const LABELS = ["#1 Estimated Waste", "#2 Watch Queue", "#3 Focus Queue"] as const;
 
 interface PodiumCardProps {
   team: TeamSummary;
@@ -48,7 +43,6 @@ interface PodiumCardProps {
   border: string;
   accentText: string;
   sparkAccent: string;
-  glow: string;
   label: string;
   reduce: boolean;
   trendPoints?: OwnerTrendPoint[];
@@ -57,7 +51,7 @@ interface PodiumCardProps {
 // Inner component so the per-card `useCountUp` call sits at the top level
 // of its own component — keeps React rules-of-hooks happy even though the
 // parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
-function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, glow, label, reduce, trendPoints }: PodiumCardProps) {
+function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints }: PodiumCardProps) {
   return (
     <m.div
       data-testid={`podium-rank-${rank}`}
@@ -72,13 +66,9 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
     >
       <Card
         className={cn(
-          "relative overflow-hidden border bg-card/80 backdrop-blur transition-all duration-300",
-          "before:pointer-events-none before:absolute before:inset-0 before:opacity-0 before:transition-opacity before:duration-300",
-          "after:pointer-events-none after:absolute after:-right-10 after:-top-16 after:h-32 after:w-32 after:rounded-full after:blur-3xl after:opacity-0 after:transition-opacity after:duration-300",
-          "hover:-translate-y-0.5 hover:border-border/80 hover:shadow-[0_18px_70px_rgba(15,23,42,0.24)]",
-          "hover:before:opacity-100 hover:after:opacity-100 focus-within:before:opacity-100 focus-within:after:opacity-100",
+          "relative overflow-hidden border bg-card/80 shadow-sm backdrop-blur transition-all duration-300",
+          "hover:-translate-y-0.5 hover:border-border/80 hover:bg-card hover:shadow-md",
           border,
-          glow,
         )}
       >
         <CardContent className="relative z-10 pt-6">
@@ -96,7 +86,10 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           </div>
           <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
           <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
-          <p className="mt-5 text-4xl font-bold tracking-tight tabular-nums">
+          <p className="mt-4 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
+            Modeled monthly estimate
+          </p>
+          <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums">
             {/* Locale-locked en-US formatter so SSR and client hydration render
                 the same thousands separator regardless of browser locale.
                 Financial rank cards must be truthful on first paint; entrance
@@ -121,7 +114,9 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
             </div>
           ) : null}
           {rank === 1 ? (
-            <p className="mt-2 text-xs text-muted-foreground">Owns the most waste this period.</p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Highest modeled waste this period.
+            </p>
           ) : null}
         </CardContent>
         {rank === 1 ? (
@@ -156,7 +151,6 @@ export function PodiumHero({ teams, trendByOwner, className }: PodiumHeroProps) 
           border={BORDERS[i]}
           accentText={ACCENT_TEXTS[i]}
           sparkAccent={SPARK_ACCENTS[i]}
-          glow={GLOW_CLASSES[i]}
           label={LABELS[i]}
           reduce={reduce}
           trendPoints={trendByOwner?.[team.name]}

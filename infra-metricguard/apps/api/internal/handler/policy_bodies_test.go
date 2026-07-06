@@ -261,6 +261,195 @@ func TestPolicyBodies_ReUpload_BumpsLastSeen(t *testing.T) {
 	}
 }
 
+func TestNormalizePolicyHistoryClearRequest(t *testing.T) {
+	cases := []struct {
+		name    string
+		req     policyHistoryClearRequest
+		wantErr bool
+	}{
+		{"all", policyHistoryClearRequest{Mode: "all"}, false},
+		{"older 30", policyHistoryClearRequest{Mode: "older_than", OlderThanDays: 30}, false},
+		{"older 90", policyHistoryClearRequest{Mode: "older_than", OlderThanDays: 90}, false},
+		{"older invalid", policyHistoryClearRequest{Mode: "older_than", OlderThanDays: 7}, true},
+		{"unknown", policyHistoryClearRequest{Mode: "recent"}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := normalizePolicyHistoryClearRequest(tc.req)
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error")
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+func TestPolicyClearHistoryRequiresDashboardProxyToken(t *testing.T) {
+	h := NewPolicyHandler(nil, quietOrgSettingsLogger(), "internal-token")
+	req := httptest.NewRequest(
+		http.MethodDelete,
+		"/api/v1/policies/results",
+		bytes.NewReader([]byte(`{"mode":"all"}`)),
+	)
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, "org_policy_clear_proxy"))
+	rec := httptest.NewRecorder()
+
+	h.ClearHistory(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+}
+
+func seedPolicyClearResult(t *testing.T, h *PolicyHandler, org, repo, policyHash string, evaluatedAt time.Time) string {
+	t.Helper()
+	ctx := context.Background()
+	reportID := uuid.NewString()
+	if _, err := h.db.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org); err != nil {
+		t.Fatalf("seed org %s: %v", org, err)
+	}
+	if _, err := h.db.Exec(ctx,
+		`INSERT INTO sarif_reports (id, org_id, repository, raw_report, created_at)
+		 VALUES ($1, $2, $3, '{}'::jsonb, $4)`,
+		reportID, org, repo, evaluatedAt,
+	); err != nil {
+		t.Fatalf("seed sarif report: %v", err)
+	}
+	var resultID string
+	if err := h.db.QueryRow(ctx,
+		`INSERT INTO policy_results (report_id, org_id, policy_hash, passed, violations, evaluated_at)
+		 VALUES ($1, $2, $3, true, '[]'::jsonb, $4)
+		 RETURNING id`,
+		reportID, org, policyHash, evaluatedAt,
+	).Scan(&resultID); err != nil {
+		t.Fatalf("seed policy result: %v", err)
+	}
+	return resultID
+}
+
+func deletePolicyHistory(t *testing.T, h *PolicyHandler, org string, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/policies/results", bytes.NewReader([]byte(body)))
+	req.Header.Set("X-MG-Actor-User-ID", "user_policy_admin")
+	req = req.WithContext(context.WithValue(req.Context(), orgIDKey, org))
+	rec := httptest.NewRecorder()
+	h.ClearHistory(rec, req)
+	return rec
+}
+
+func TestPolicyClearHistoryOlderThan_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+	h := NewPolicyHandler(pool, quietOrgSettingsLogger())
+
+	orgA := "org_policy_clear_old_" + uuid.NewString()[:8]
+	orgB := "org_policy_clear_other_" + uuid.NewString()[:8]
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id IN ($1, $2)`, orgA, orgB)
+		_, _ = pool.Exec(ctx, `DELETE FROM policy_results WHERE org_id IN ($1, $2)`, orgA, orgB)
+		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id IN ($1, $2)`, orgA, orgB)
+		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id IN ($1, $2)`, orgA, orgB)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	oldAt := time.Now().Add(-45 * 24 * time.Hour)
+	recentAt := time.Now().Add(-10 * 24 * time.Hour)
+	seedPolicyClearResult(t, h, orgA, "acme/old", "hash-old-a", oldAt)
+	seedPolicyClearResult(t, h, orgA, "acme/recent", "hash-recent-a", recentAt)
+	seedPolicyClearResult(t, h, orgB, "other/old", "hash-old-b", oldAt)
+
+	rec := deletePolicyHistory(t, h, orgA, `{"mode":"older_than","older_than_days":30}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear older-than status %d, body %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Deleted   int `json:"deleted"`
+		Remaining int `json:"remaining"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.Deleted != 1 || resp.Remaining != 1 {
+		t.Fatalf("response = %+v, want deleted=1 remaining=1", resp)
+	}
+
+	var orgACount, orgBCount int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM policy_results WHERE org_id = $1`, orgA).Scan(&orgACount)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM policy_results WHERE org_id = $1`, orgB).Scan(&orgBCount)
+	if orgACount != 1 || orgBCount != 1 {
+		t.Fatalf("policy_results counts orgA=%d orgB=%d, want 1/1", orgACount, orgBCount)
+	}
+
+	var action, actor string
+	var after []byte
+	if err := pool.QueryRow(ctx,
+		`SELECT action, actor_user_id, after_state
+		   FROM admin_audit_log
+		  WHERE org_id = $1 AND action = 'policy.history.clear'
+		  ORDER BY created_at DESC LIMIT 1`,
+		orgA,
+	).Scan(&action, &actor, &after); err != nil {
+		t.Fatalf("read audit row: %v", err)
+	}
+	if action != "policy.history.clear" || actor != "user_policy_admin" {
+		t.Fatalf("audit action/actor = %q/%q", action, actor)
+	}
+	if !bytes.Contains(after, []byte(`"deleted": 1`)) &&
+		!bytes.Contains(after, []byte(`"deleted":1`)) {
+		t.Fatalf("audit after_state missing deleted count: %s", after)
+	}
+}
+
+func TestPolicyClearHistoryAllKeepsReportsAndPolicyBodies_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	ctx := context.Background()
+	h := NewPolicyHandler(pool, quietOrgSettingsLogger())
+
+	org := "org_policy_clear_all_" + uuid.NewString()[:8]
+	cleanup := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM policy_bodies WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM policy_results WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, org)
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+
+	policyHash := "hash-clear-all"
+	seedPolicyClearResult(t, h, org, "acme/service-a", policyHash, time.Now().Add(-24*time.Hour))
+	seedPolicyClearResult(t, h, org, "acme/service-b", policyHash, time.Now())
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO policy_bodies (policy_hash, org_id, body)
+		 VALUES ($1, $2, 'fail_on:\n  critical: 0\n')
+		 ON CONFLICT (policy_hash, org_id) DO NOTHING`,
+		policyHash, org,
+	); err != nil {
+		t.Fatalf("seed policy body: %v", err)
+	}
+
+	rec := deletePolicyHistory(t, h, org, `{"mode":"all"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear all status %d, body %s", rec.Code, rec.Body.String())
+	}
+
+	var policyCount, reportCount, bodyCount int
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM policy_results WHERE org_id = $1`, org).Scan(&policyCount)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM sarif_reports WHERE org_id = $1`, org).Scan(&reportCount)
+	_ = pool.QueryRow(ctx, `SELECT COUNT(*) FROM policy_bodies WHERE org_id = $1`, org).Scan(&bodyCount)
+	if policyCount != 0 {
+		t.Fatalf("policy_results count = %d, want 0", policyCount)
+	}
+	if reportCount != 2 || bodyCount != 1 {
+		t.Fatalf("reports/bodies counts = %d/%d, want 2/1", reportCount, bodyCount)
+	}
+}
+
 // listResults drives PolicyHandler.Results for the given org and returns the
 // decoded list of policy-result-with-body rows. Mirrors the local anon struct
 // in policy.go so the test can read policy_body directly.

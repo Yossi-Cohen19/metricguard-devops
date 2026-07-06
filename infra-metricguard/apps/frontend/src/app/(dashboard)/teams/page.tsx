@@ -155,7 +155,7 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     const resolved = await loadResolved(licenseKey);
 
     // Plan 4 Phase 3 Task 8.4 — synthesize the page-level Share kebab
-    // aggregate. totalCost mirrors TeamsKpiStrip's "Total Team Debt" tile so
+    // aggregate. totalCost mirrors TeamsKpiStrip's "Estimated Team Waste" tile so
     // the Canva quarterly-snapshot card always carries the same anchor
     // number the user just read at the top of the page.
     const totalCost = teams.reduce((s, t) => s + t.estimated_cost, 0);

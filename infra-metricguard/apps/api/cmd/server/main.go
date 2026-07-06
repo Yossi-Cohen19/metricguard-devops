@@ -199,7 +199,7 @@ func main() {
 	integrationsH := handler.NewIntegrationsHandler(scopedDB, log, cryptoEngine, cfg.InternalProvisionToken)
 	orgSettingsH := handler.NewOrgSettingsHandler(scopedDB, log, cfg.InternalProvisionToken)
 	baselineH := handler.NewBaselineHandler(scopedDB, log)
-	policyH := handler.NewPolicyHandler(scopedDB, log)
+	policyH := handler.NewPolicyHandler(scopedDB, log, cfg.InternalProvisionToken)
 	adminH := handler.NewAdminHandlerWithLicenseSync(pool, log, clerkClient, signer, cryptoEngine)
 
 	// Log integration status
@@ -394,6 +394,7 @@ func main() {
 
 			// Policies
 			r.Get("/policies/results", policyH.Results)
+			r.With(middleware.RateLimitByOrg(bulkUpdateLimiter)).Delete("/policies/results", policyH.ClearHistory)
 			r.Post("/policies/results", policyH.Upload)
 			// Plan 2 Pre-flight #5 — PolicySourcePanel reads the active
 			// policy YAML by hash (Spec 2 §6.2(d), Plan Inc 4 Task 4.7).

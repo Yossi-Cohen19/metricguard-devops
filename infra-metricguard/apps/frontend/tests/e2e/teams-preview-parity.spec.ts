@@ -14,12 +14,12 @@ import { test, expect } from '@playwright/test';
  * recorded inline in src/app/(dashboard)/teams/page.tsx).
  */
 test.describe('/preview/teams — populated-branch parity', () => {
-  test('renders KPI strip, Podium 1/2/3, Table, drawer-capable row, and resolved impact', async ({ page }) => {
+  test('renders KPI strip, Podium 1/2/3, Table, drawer-capable row, and resolved findings', async ({ page }) => {
     await page.goto('/preview/teams');
 
-    // 1. KPI strip — "Total Team Debt" is the leftmost tile across both the
+    // 1. KPI strip — "Estimated Team Waste" is the leftmost tile across both the
     //    populated dashboard and the preview surface.
-    await expect(page.getByText('Total Team Debt')).toBeVisible();
+    await expect(page.getByText('Estimated Team Waste')).toBeVisible();
 
     // 2. Podium ranks 1-3 — testids set by podium-hero.client.tsx.
     await expect(page.getByTestId('podium-rank-1')).toBeVisible();
@@ -47,10 +47,10 @@ test.describe('/preview/teams — populated-branch parity', () => {
     await firstTableRow.focus();
     await expect(firstTableRow).toBeFocused();
 
-    // 5. Resolved impact — populated with demoResolved so the ranked list path
+    // 5. Resolved findings — populated with demoResolved so the ranked list path
     //    is exercised, not the teaching empty-state branch.
-    await expect(page.getByText('Resolved impact')).toBeVisible();
-    // The first resolved row is "Payments" (highest $-eliminated in
+    await expect(page.getByText('Resolved findings')).toBeVisible();
+    // The first resolved row is "Payments" (highest prior monthly estimate in
     // demoResolved). Asserting its text catches a fixture-swap regression.
     await expect(page.getByText(/payments/i).first()).toBeVisible();
   });

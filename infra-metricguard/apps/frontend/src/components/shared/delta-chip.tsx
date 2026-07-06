@@ -60,7 +60,7 @@ export function DeltaChip({ current, previous, kind, className }: DeltaChipProps
         className,
       )}
       key={`${current}:${previous}:${kind}`}
-      initial={reduce ? false : { opacity: 0.6, y: -1 }}
+      initial={reduce ? false : { y: -1 }}
       animate={{ opacity: 1, y: 0 }}
       transition={reduce ? { duration: 0.00001 } : { duration: DURATION.slow, ease: EASE.inOutQuart }}
     >

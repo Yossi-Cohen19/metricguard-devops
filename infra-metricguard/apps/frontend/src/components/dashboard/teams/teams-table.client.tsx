@@ -47,7 +47,7 @@ export function TeamsTable({ teams, previousTeams, onRowClick }: TeamsTableProps
         <TableRow>
           <TableHead className="w-12 text-xs">Rank</TableHead>
           <TableHead className="text-xs">Team</TableHead>
-          <TableHead className="text-right text-xs">Monthly Waste</TableHead>
+          <TableHead className="text-right text-xs">Estimated /mo</TableHead>
           <TableHead className="text-right text-xs">Δ vs Previous</TableHead>
           <TableHead className="text-right text-xs">Findings</TableHead>
           <TableHead className="text-right text-xs">Critical</TableHead>
@@ -119,15 +119,15 @@ export function TeamsTable({ teams, previousTeams, onRowClick }: TeamsTableProps
               }
             }}
             className={cn(
-              "cursor-pointer opacity-60 hover:opacity-100 hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none",
+              "cursor-pointer bg-muted/10 hover:bg-accent/40 focus-visible:bg-accent/40 focus-visible:outline-none",
             )}
           >
-            <TableCell className="text-xs text-mg-ok">✓</TableCell>
+            <TableCell className="text-xs font-medium text-foreground">✓</TableCell>
             <TableCell>
               <div className="font-medium">{team.display_name}</div>
               <div className="text-xs text-muted-foreground font-mono">{team.name}</div>
             </TableCell>
-            <TableCell className="text-right text-xs text-mg-ok">Clean</TableCell>
+            <TableCell className="text-right text-xs font-medium text-foreground">Clean</TableCell>
             <TableCell className="text-right text-xs text-muted-foreground">—</TableCell>
             <TableCell className="text-right tabular-nums">{team.total_findings}</TableCell>
             <TableCell className="text-right tabular-nums text-muted-foreground">0</TableCell>

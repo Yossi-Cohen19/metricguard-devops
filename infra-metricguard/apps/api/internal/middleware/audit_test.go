@@ -98,6 +98,7 @@ func TestAuditLog_EveryAuditedPathEmitsRecord(t *testing.T) {
 		{http.MethodPost, "/api/v1/coupons/redeem", "coupons.redeem"},
 		{http.MethodPost, "/api/v1/baselines", "baselines.upload"},
 		{http.MethodPost, "/api/v1/policies/results", "policies.upload"},
+		{http.MethodDelete, "/api/v1/policies/results", "policies.clear_history"},
 		{http.MethodPatch, "/api/v1/findings/bulk", "findings.bulk_update"},
 		{http.MethodPatch, "/api/v1/org/settings", "org.settings_update"},
 		// Prefix entries — exercise a representative sub-route.
