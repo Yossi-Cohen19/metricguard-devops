@@ -1066,7 +1066,7 @@ if [ -s /home/ec2-user/.mg_ent_key ]; then
     ACT_STATUS=activate_failed
   fi
 fi
-rm -f /home/ec2-user/.mg_ent_key
+if [ "${MG_EC2_UPLOAD:-0}" != "1" ]; then rm -f /home/ec2-user/.mg_ent_key; fi
 MG_LIC_ENV="MG_FORCE_ENTERPRISE=1"
 if [ "\$ACT_STATUS" = "activated" ]; then MG_LIC_ENV=""; fi
 printf '{"shard":"S${SHARD}","round":"${ROUND}","activation_status":"%s","licensed_run":%s}\n' \
@@ -1078,7 +1078,7 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
