@@ -39,17 +39,26 @@ beforeAll(() => {
 import { beforeAll } from "vitest";
 
 describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
-  it("renders the new mid-page sections in spec order", () => {
+  it("renders the mid-page sections in spec order after the landing ROI estimator removal", () => {
     render(<Page />);
     const text = document.body.textContent ?? "";
     const idx = (s: string) => text.indexOf(s);
-    expect(idx("Estimated MetricGuard ROI")).toBeGreaterThan(-1);
-    expect(idx("From source code to metric sink.")).toBeGreaterThan(idx("Estimated MetricGuard ROI"));
+    expect(idx("Five layers. One verdict.")).toBeGreaterThan(idx("OSS Repos"));
+    expect(idx("From install to protected merges.")).toBeGreaterThan(idx("Five layers. One verdict."));
+    expect(idx("See it run")).toBeGreaterThan(idx("From install to protected merges."));
+    expect(idx("Enterprise-Grade Detection")).toBeGreaterThan(idx("See it run"));
+    expect(idx("From source code to metric sink.")).toBeGreaterThan(idx("Enterprise-Grade Detection"));
     expect(idx("Supported Sinks, SDKs & Live APIs")).toBeGreaterThan(idx("From source code to metric sink."));
     expect(idx("Connect live telemetry, only when you opt in.")).toBeGreaterThan(idx("Supported Sinks, SDKs & Live APIs"));
     expect(idx("Compare full pricing")).toBeGreaterThan(idx("Connect live telemetry, only when you opt in."));
-    expect(idx("Five layers. One verdict.")).toBeGreaterThan(idx("OSS Repos"));
-    expect(idx("From install to protected merges.")).toBeGreaterThan(idx("Five layers. One verdict."));
+  });
+
+  it("does not render the removed landing ROI estimator block", () => {
+    render(<Page />);
+    expect(screen.queryByRole("heading", { name: /estimate your monthly cardinality risk/i })).toBeNull();
+    expect(screen.queryByText(/Adjust spend and service count to model preventable observability waste/i)).toBeNull();
+    expect(screen.queryByText(/Estimated MetricGuard ROI/i)).toBeNull();
+    expect(screen.queryByRole("link", { name: /how is this calculated/i })).toBeNull();
   });
 
   it("does NOT render the deleted inline 14-row pricing volume bundles ladder", () => {
@@ -116,15 +125,16 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
         screen.getByRole("heading", { name: title, level: 3 })
       ).toBeInTheDocument();
     }
-    // Order: How-It-Works -> Capabilities Grid -> ROI Snapshot
+    // Order: How-It-Works -> Capabilities Grid -> Platform Coverage
     const text = document.body.textContent ?? "";
     expect(text.indexOf("Enterprise-Grade Detection"))
       .toBeGreaterThan(text.indexOf("From install to protected merges."));
-    expect(text.indexOf("Estimated MetricGuard ROI"))
+    expect(text.indexOf("From source code to metric sink."))
       .toBeGreaterThan(text.indexOf("Enterprise-Grade Detection"));
+    expect(text.indexOf("Estimated MetricGuard ROI")).toBe(-1);
   });
 
-  it('renders all Spec §4.1 sections in the canonical row order 1→11 (overall guard)', () => {
+  it('renders all landing sections in the canonical row order after the ROI row removal', () => {
     render(<Page />);
     const text = document.body.textContent ?? '';
     const order = [
@@ -134,12 +144,11 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
       'From install to protected merges.',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page
       'Enterprise-Grade Detection',              // row 6 — Capabilities Grid
-      'Estimated MetricGuard ROI',               // row 7 — ROI Snapshot
-      'From source code to metric sink.',         // row 8 — PlatformCoverageBand
+      'From source code to metric sink.',         // row 7 — PlatformCoverageBand
       'Supported Sinks, SDKs & Live APIs',
-      'Connect live telemetry, only when you opt in.',           // row 9 — LCFL teaser
-      'Compare full pricing',                    // row 10 — PricingPreview
-      'Run the scan before the bill exists.',       // row 11 — FinalCtaBand
+      'Connect live telemetry, only when you opt in.',           // row 8 — LCFL teaser
+      'Compare full pricing',                    // row 9 — PricingPreview
+      'Run the scan before the bill exists.',       // row 10 — FinalCtaBand
     ];
     let last = -1;
     for (const phrase of order) {

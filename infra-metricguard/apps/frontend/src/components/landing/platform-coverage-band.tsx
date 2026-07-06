@@ -152,11 +152,7 @@ export function PlatformCoverageBand() {
                     key={platform}
                     data-platform-pill
                     data-density-class={densityClass}
-                    className={
-                      isLive
-                        ? 'inline-flex items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3 py-1 text-xs font-medium text-emerald-200 transition-colors hover:border-emerald-500/60 hover:bg-emerald-500/15'
-                        : 'inline-flex items-center rounded-full border border-white/5 bg-white/[0.02] px-3 py-1 text-xs font-medium text-slate-500 transition-colors hover:border-white/10 hover:bg-white/[0.04] hover:text-slate-300'
-                    }
+                    className="inline-flex items-center rounded-full border border-white/5 bg-white/[0.02] px-3 py-1 text-xs font-medium text-slate-500 transition-colors hover:border-white/10 hover:bg-white/[0.04] hover:text-slate-300"
                   >
                     {platform}
                     {isLive && (
