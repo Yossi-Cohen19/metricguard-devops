@@ -9,6 +9,11 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { SprintCapacityPanel } from "@/components/findings/sprint-capacity-panel.client";
 import { summariseSelection, type SprintCapacityFinding } from "@/lib/sprint-plan/capacity";
 import type { FindingSummary } from "@/lib/api";
+import {
+  JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST,
+  WAF_REQUEST_BODY_SAFE_MAX_BYTES,
+  jsonBodyByteLength,
+} from "@/lib/waf-envelope";
 
 interface Props {
   findings: FindingSummary[];
@@ -77,12 +82,22 @@ export function SprintPlan({ findings }: Props) {
   const handleCreateJiraEpic = useCallback(
     async (ids: Set<string>) => {
       if (submitting || ids.size === 0) return;
+      const findingIds = Array.from(ids);
+      if (findingIds.length > JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST) {
+        toast.error(`Jira epic creation supports up to ${JIRA_EPIC_FINDING_IDS_MAX_PER_REQUEST} findings at a time`);
+        return;
+      }
+      const body = { finding_ids: findingIds };
+      if (jsonBodyByteLength(body) > WAF_REQUEST_BODY_SAFE_MAX_BYTES) {
+        toast.error("Selected findings exceed the safe request envelope for Jira epic creation");
+        return;
+      }
       setSubmitting(true);
       try {
         const res = await fetch("/api/proxy/findings/jira/epic", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ finding_ids: Array.from(ids) }),
+          body: JSON.stringify(body),
         });
         if (res.ok) {
           toast.success(`Created Jira epic with ${ids.size} finding${ids.size !== 1 ? "s" : ""}`);

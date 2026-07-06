@@ -1,5 +1,6 @@
 import type { FindingSummary } from '@/lib/api';
 import { classifierSignalKey } from '@/lib/findings/trace-labels';
+import { WAF_QUERY_STRING_SAFE_MAX_BYTES, queryStringByteLength } from '@/lib/waf-envelope';
 
 export interface FilterAxis {
   key: keyof ActiveFilters;
@@ -75,7 +76,12 @@ export function serializeFilters(af: ActiveFilters): string {
   for (const v of af.fix_effort) sp.append('fix_effort', v);
   for (const v of af.status)     sp.append('status', v);
   for (const v of af.archetype)  sp.append('archetype', v);
-  if (af.finding_ids.length > 0) sp.set('finding_ids', af.finding_ids.join(','));
+  if (af.finding_ids.length > 0) {
+    sp.set('finding_ids', af.finding_ids.join(','));
+    if (queryStringByteLength(sp) > WAF_QUERY_STRING_SAFE_MAX_BYTES) {
+      sp.delete('finding_ids');
+    }
+  }
   if (af.has_ssa) sp.set('has_ssa', '1');
   return sp.toString();
 }

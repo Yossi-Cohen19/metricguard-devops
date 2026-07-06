@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchFindingsList, type FindingSummary } from '@/lib/api';
+import {
+  FINDING_IDS_READ_CHUNK_SIZE,
+  WAF_QUERY_STRING_SAFE_MAX_BYTES,
+  queryStringByteLength,
+} from '@/lib/waf-envelope';
 
 function uuidAt(i: number): string {
   return `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`;
@@ -58,17 +63,28 @@ describe('fetchFindingsList finding_ids request shape', () => {
       });
 
       expect(got.map((row) => row.id).sort()).toEqual([...ids].sort());
-      expect(fetchSpy).toHaveBeenCalledTimes(Math.ceil(count / 100));
+      expect(fetchSpy).toHaveBeenCalledTimes(Math.ceil(count / FINDING_IDS_READ_CHUNK_SIZE));
       for (const [url, init] of fetchSpy.mock.calls) {
         const parsed = new URL(String(url));
         expect(parsed.pathname).toBe('/api/v1/findings');
-        expect(parsed.search.length).toBeLessThanOrEqual(4096);
+        expect(queryStringByteLength(parsed.search)).toBeLessThan(WAF_QUERY_STRING_SAFE_MAX_BYTES);
         const idsInRequest = parsed.searchParams.get('finding_ids')?.split(',') ?? [];
         expect(idsInRequest.length).toBeGreaterThan(0);
-        expect(idsInRequest.length).toBeLessThanOrEqual(100);
+        expect(idsInRequest.length).toBeLessThanOrEqual(FINDING_IDS_READ_CHUNK_SIZE);
         const headers = (init as RequestInit | undefined)?.headers as Record<string, string> | undefined;
         expect(headers?.['X-License-Key']).toBe('mg_lic_test');
       }
     },
   );
+
+  it('proves the old 100-id GET chunk breaches the new production-safe query pin', () => {
+    const ids = Array.from({ length: 100 }, (_, i) => uuidAt(i));
+    const query = new URLSearchParams();
+    query.set('status', 'open');
+    query.set('sort', 'cost');
+    query.set('limit', '1000');
+    query.set('finding_ids', ids.join(','));
+
+    expect(queryStringByteLength(query)).toBeGreaterThanOrEqual(WAF_QUERY_STRING_SAFE_MAX_BYTES);
+  });
 });

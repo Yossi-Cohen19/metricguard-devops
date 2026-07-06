@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { SprintPlan } from '@/components/dashboard/sprint-plan';
 import type { FindingSummary } from '@/lib/api';
@@ -127,5 +127,20 @@ describe('<SprintPlan /> — Create Jira epic wiring (Task 5)', () => {
     resolve(
       new Response(JSON.stringify({ epic_key: 'MG-1', issues_created: 1 }), { status: 201 }),
     );
+  });
+
+  it('prevents >100 selected IDs from sending a WAF-sized Jira epic request body', () => {
+    const manyFindings = Array.from({ length: 101 }, (_, i) =>
+      f(`f-${i}`, { estimated_monthly_cost: 10, estimated_fix_minutes: 1 }),
+    );
+    render(<SprintPlan findings={manyFindings} />);
+
+    for (const checkbox of screen.getAllByRole('checkbox', { name: /add to sprint/i })) {
+      fireEvent.click(checkbox);
+    }
+    fireEvent.click(screen.getByRole('button', { name: /create jira epic with 101 items/i }));
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(expect.stringMatching(/up to 100 findings/i));
   });
 });

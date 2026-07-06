@@ -35,9 +35,17 @@ import type { EstimateSource, OrgScaleProfile } from "@/lib/impact-methodology";
 // a client bundle — so this keeps the client-bundle-clean contract above.
 import { adminApiHeaders } from "@/lib/admin-headers";
 import { metricguardApiUrl } from "@/lib/api-url";
+import {
+  FINDING_IDS_MUTATE_CHUNK_SIZE,
+  FINDING_IDS_READ_CHUNK_SIZE,
+  WAF_QUERY_STRING_SAFE_MAX_BYTES,
+  WAF_REQUEST_BODY_SAFE_MAX_BYTES,
+  chunkArray,
+  jsonBodyByteLength,
+  queryStringByteLength,
+} from "@/lib/waf-envelope";
 
 const API_URL = metricguardApiUrl();
-const FINDING_IDS_GET_CHUNK_SIZE = 100;
 const DEFAULT_FINDINGS_LIMIT = 200;
 const MAX_FINDINGS_LIMIT = 1000;
 
@@ -56,6 +64,42 @@ export class ApiResponseError extends Error {
     this.name = "ApiResponseError";
     this.status = status;
     this.path = path;
+  }
+}
+
+export class WafEnvelopeError extends Error {
+  readonly kind: "query" | "body";
+  readonly bytes: number;
+  readonly maxBytes: number;
+
+  constructor(kind: "query" | "body", bytes: number, maxBytes: number) {
+    super(`${kind} envelope ${bytes} bytes exceeds safe ${maxBytes} byte client limit`);
+    this.name = "WafEnvelopeError";
+    this.kind = kind;
+    this.bytes = bytes;
+    this.maxBytes = maxBytes;
+  }
+}
+
+export class BulkUpdateFindingsChunkError extends Error {
+  readonly updated: number;
+  readonly committedIds: string[];
+  readonly failedIds: string[];
+  readonly failedChunkIndex: number;
+
+  constructor(args: {
+    updated: number;
+    committedIds: string[];
+    failedIds: string[];
+    failedChunkIndex: number;
+    message: string;
+  }) {
+    super(args.message);
+    this.name = "BulkUpdateFindingsChunkError";
+    this.updated = args.updated;
+    this.committedIds = args.committedIds;
+    this.failedIds = args.failedIds;
+    this.failedChunkIndex = args.failedChunkIndex;
   }
 }
 
@@ -346,14 +390,6 @@ interface FetchFindingsListParams {
   allPages?: boolean;
 }
 
-function chunkArray<T>(items: readonly T[], size: number): T[][] {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) {
-    chunks.push(items.slice(i, i + size));
-  }
-  return chunks;
-}
-
 function createdAtMs(finding: FindingSummary): number {
   const parsed = Date.parse(finding.created_at);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -436,6 +472,10 @@ export async function fetchFindingsList(
     forceAllPagesLimit?: boolean;
   } = {}): Promise<FindingsEnvelope | FindingSummary[]> => {
     const qs = buildQuery(opts);
+    const qsBytes = queryStringByteLength(qs);
+    if (qsBytes > WAF_QUERY_STRING_SAFE_MAX_BYTES) {
+      throw new WafEnvelopeError("query", qsBytes, WAF_QUERY_STRING_SAFE_MAX_BYTES);
+    }
     return apiCall<FindingsEnvelope | FindingSummary[]>(
       `/api/v1/findings${qs ? `?${qs}` : ""}`,
       { licenseKey },
@@ -466,9 +506,9 @@ export async function fetchFindingsList(
   };
 
   const requestedFindingIds = params?.finding_ids ?? [];
-  if (requestedFindingIds.length > FINDING_IDS_GET_CHUNK_SIZE) {
+  if (requestedFindingIds.length > FINDING_IDS_READ_CHUNK_SIZE) {
     const byId = new Map<string, FindingSummary>();
-    for (const chunk of chunkArray(requestedFindingIds, FINDING_IDS_GET_CHUNK_SIZE)) {
+    for (const chunk of chunkArray(requestedFindingIds, FINDING_IDS_READ_CHUNK_SIZE)) {
       for (const finding of await fetchAllPages(chunk, 0)) {
         byId.set(finding.id, finding);
       }
@@ -575,12 +615,57 @@ export async function fetchPolicyResults(licenseKey: string): Promise<PolicyResu
 
 // --- Bulk ---
 
-export async function bulkUpdateFindings(licenseKey: string, findingIds: string[], status: string, reason?: string): Promise<{ updated: number }> {
+async function bulkUpdateFindingsChunk(
+  licenseKey: string,
+  findingIds: string[],
+  status: string,
+  reason?: string,
+): Promise<{ updated: number }> {
+  const body = { finding_ids: findingIds, status, reason };
+  const bodyBytes = jsonBodyByteLength(body);
+  if (bodyBytes > WAF_REQUEST_BODY_SAFE_MAX_BYTES) {
+    throw new WafEnvelopeError("body", bodyBytes, WAF_REQUEST_BODY_SAFE_MAX_BYTES);
+  }
   return apiCall("/api/v1/findings/bulk", {
     method: "PATCH",
-    body: { finding_ids: findingIds, status, reason },
+    body,
     licenseKey,
   });
+}
+
+export async function bulkUpdateFindings(
+  licenseKey: string,
+  findingIds: string[],
+  status: string,
+  reason?: string,
+): Promise<{ updated: number; committedIds: string[] }> {
+  if (findingIds.length === 0) {
+    return { updated: 0, committedIds: [] };
+  }
+
+  let updated = 0;
+  const committedIds: string[] = [];
+  const chunks = chunkArray(findingIds, FINDING_IDS_MUTATE_CHUNK_SIZE);
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index];
+    try {
+      const result = await bulkUpdateFindingsChunk(licenseKey, chunk, status, reason);
+      updated += result.updated;
+      committedIds.push(...chunk);
+    } catch (error) {
+      const failedIds = findingIds.slice(committedIds.length);
+      const detail = error instanceof Error ? error.message : "upstream bulk update failed";
+      throw new BulkUpdateFindingsChunkError({
+        updated,
+        committedIds,
+        failedIds,
+        failedChunkIndex: index,
+        message: `${committedIds.length} finding IDs were committed before chunk ${index + 1} failed; ${failedIds.length} remain selected for retry. ${detail}`,
+      });
+    }
+  }
+
+  return { updated, committedIds };
 }
 
 // --- Admin ---

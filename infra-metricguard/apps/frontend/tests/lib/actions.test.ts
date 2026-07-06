@@ -8,6 +8,27 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getOrgLicenseKey: vi.fn(),
   bulkUpdateFindings: vi.fn(),
+  BulkUpdateFindingsChunkError: class BulkUpdateFindingsChunkError extends Error {
+    updated: number;
+    committedIds: string[];
+    failedIds: string[];
+    failedChunkIndex: number;
+
+    constructor(args: {
+      updated: number;
+      committedIds: string[];
+      failedIds: string[];
+      failedChunkIndex: number;
+      message: string;
+    }) {
+      super(args.message);
+      this.name = 'BulkUpdateFindingsChunkError';
+      this.updated = args.updated;
+      this.committedIds = args.committedIds;
+      this.failedIds = args.failedIds;
+      this.failedChunkIndex = args.failedChunkIndex;
+    }
+  },
 }));
 
 vi.mock('@/lib/api-server', () => ({
@@ -16,10 +37,12 @@ vi.mock('@/lib/api-server', () => ({
 
 vi.mock('@/lib/api', () => ({
   bulkUpdateFindings: mocks.bulkUpdateFindings,
+  BulkUpdateFindingsChunkError: mocks.BulkUpdateFindingsChunkError,
 }));
 
 beforeEach(() => {
-  Object.values(mocks).forEach((m) => m.mockReset());
+  mocks.getOrgLicenseKey.mockReset();
+  mocks.bulkUpdateFindings.mockReset();
 });
 
 describe('bulkUpdateFindingsAction', () => {
@@ -63,6 +86,25 @@ describe('bulkUpdateFindingsAction', () => {
     expect(typeof res.error).toBe('string');
     // Generic user-facing string; raw upstream message must NOT leak.
     expect(res.error).not.toContain('502');
+  });
+
+  it('returns exact committed and failed IDs on chunked partial failure', async () => {
+    mocks.getOrgLicenseKey.mockResolvedValueOnce('mg_credits_fake');
+    mocks.bulkUpdateFindings.mockRejectedValueOnce(new mocks.BulkUpdateFindingsChunkError({
+      updated: 100,
+      committedIds: ['a', 'b'],
+      failedIds: ['c', 'd'],
+      failedChunkIndex: 1,
+      message: 'partial failure',
+    }));
+    const { bulkUpdateFindingsAction } = await import('@/lib/actions');
+    const res = await bulkUpdateFindingsAction(['a', 'b', 'c', 'd'], 'resolved');
+
+    expect(res.success).toBe(false);
+    expect(res.updated).toBe(100);
+    expect(res.committedIds).toEqual(['a', 'b']);
+    expect(res.failedIds).toEqual(['c', 'd']);
+    expect(res.error).toContain('2 committed');
   });
 
   it('returns user-facing error on non-Error throw (string)', async () => {

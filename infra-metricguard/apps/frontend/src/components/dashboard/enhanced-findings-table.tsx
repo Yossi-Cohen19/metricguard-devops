@@ -768,6 +768,17 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [expandedRowId, setExpandedRowId] = useState<string | null>(null);
 
+  const preserveFailedBulkSubset = useCallback((result: {
+    success: false;
+    committedIds?: string[];
+    failedIds?: string[];
+  }) => {
+    if (result.committedIds?.length && result.failedIds?.length) {
+      setSelectedIds(new Set(result.failedIds));
+      router.refresh();
+    }
+  }, [router]);
+
   async function handleBulkAction(status: "suppressed" | "resolved") {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
@@ -781,6 +792,7 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
           setSelectedIds(new Set());
           router.refresh();
         } else {
+          preserveFailedBulkSubset(result);
           toast.error(`Failed to ${label.toLowerCase()} findings`, {
             description: result.error,
           });
@@ -805,16 +817,22 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
           router.refresh();
           return { success: true };
         }
+        preserveFailedBulkSubset(result);
         const error = result.error || "Bulk action failed. Selection was preserved so you can retry.";
         toast.error(`Failed to ${status} findings`, { description: error });
-        return { success: false, error };
+        return {
+          success: false,
+          error,
+          committedIds: result.committedIds,
+          failedIds: result.failedIds,
+        };
       } catch (err) {
         const error = err instanceof Error ? err.message : "Bulk action failed. Selection was preserved so you can retry.";
         toast.error(`Failed to ${status} findings`, { description: error });
         return { success: false, error };
       }
     },
-    [router],
+    [preserveFailedBulkSubset, router],
   );
   const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
 

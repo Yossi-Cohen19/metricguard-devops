@@ -6,6 +6,7 @@ import {
   applyFilters,
   type ActiveFilters,
 } from '@/lib/findings/filter-axes';
+import { WAF_QUERY_STRING_SAFE_MAX_BYTES, queryStringByteLength } from '@/lib/waf-envelope';
 import type { FindingSummary } from '@/lib/api';
 
 function f(partial: Partial<FindingSummary>): FindingSummary {
@@ -93,5 +94,21 @@ describe('findings filter axes', () => {
       has_ssa: false, archetype: [], finding_ids: ['b', 'c'],
     });
     expect(filtered.map((x) => x.id)).toEqual(['b', 'c']);
+  });
+
+  it('drops oversized finding_ids from serialized browser filters before they exceed the WAF query envelope', () => {
+    const qs = serializeFilters({
+      ...{
+        severity: [], classification: [], repository: ['edge-router'], owner: [], fix_effort: [],
+        status: [], has_ssa: false, archetype: [],
+      },
+      finding_ids: Array.from(
+        { length: 100 },
+        (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+      ),
+    });
+
+    expect(qs).not.toContain('finding_ids=');
+    expect(queryStringByteLength(qs)).toBeLessThan(WAF_QUERY_STRING_SAFE_MAX_BYTES);
   });
 });

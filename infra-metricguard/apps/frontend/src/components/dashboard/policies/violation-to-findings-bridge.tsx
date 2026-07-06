@@ -14,7 +14,10 @@
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import type { PolicyViolation } from '@/lib/policies/types';
-import { buildViolationBridgeUrl } from '@/lib/policies/violation-bridge-url';
+import {
+  buildViolationBridgeUrl,
+  violationBridgeIncludesFindingIds,
+} from '@/lib/policies/violation-bridge-url';
 
 interface Props {
   repository: string;
@@ -23,7 +26,7 @@ interface Props {
 
 export function ViolationToFindingsBridge({ repository, violation }: Props) {
   const href = buildViolationBridgeUrl({ repository, violation });
-  const hasIds = (violation.finding_ids?.length ?? 0) > 0;
+  const hasIds = violationBridgeIncludesFindingIds({ repository, violation });
   const label = hasIds
     ? `View ${violation.finding_ids!.length} findings`
     : 'View related findings';

@@ -12,7 +12,9 @@ function formatUsd(n: number): string {
 }
 
 export type BulkStatus = "suppressed" | "resolved";
-export type BulkCommitResult = { success: true } | { success: false; error: string };
+export type BulkCommitResult =
+  | { success: true }
+  | { success: false; error: string; committedIds?: string[]; failedIds?: string[] };
 
 export function FindingsBulkActionBar({
   selected,

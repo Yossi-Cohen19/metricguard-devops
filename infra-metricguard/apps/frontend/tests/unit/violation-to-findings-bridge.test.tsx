@@ -28,4 +28,22 @@ describe('<ViolationToFindingsBridge />', () => {
     const a = screen.getByRole('link', { name: /view related findings/i });
     expect(a).toHaveAttribute('href', '/findings?repository=web-frontend');
   });
+
+  it('renders the related-findings label when too many finding_ids would breach the WAF query envelope', () => {
+    render(
+      <ViolationToFindingsBridge
+        repository="edge-router"
+        violation={{
+          rule: 'fail_on.critical',
+          message: 'x',
+          finding_ids: Array.from(
+            { length: 100 },
+            (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`,
+          ),
+        }}
+      />,
+    );
+    const a = screen.getByRole('link', { name: /view related findings/i });
+    expect(a).toHaveAttribute('href', '/findings?repository=edge-router');
+  });
 });
