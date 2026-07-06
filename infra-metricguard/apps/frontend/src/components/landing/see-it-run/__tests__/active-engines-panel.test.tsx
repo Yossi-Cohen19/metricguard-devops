@@ -7,7 +7,10 @@ describe('ActiveEnginesPanel', () => {
     render(<ActiveEnginesPanel revealed />);
     expect(screen.getByText('Active Engines')).toBeTruthy();
     expect(screen.getByText('Semgrep AST')).toBeTruthy();
-    expect(screen.getByText('Inter-Procedural (2)')).toBeTruthy();
+    expect(screen.getByText('22 DFA Engines')).toBeTruthy();
+    expect(screen.getByText('Inter-Procedural Analyzers (2)')).toBeTruthy();
     expect(screen.getByText('Signal Classifier')).toBeTruthy();
+    expect(screen.queryByText('YAML / JSON / TOML')).toBeNull();
+    expect(screen.queryByText('Inter-Procedural (2)')).toBeNull();
   });
 });

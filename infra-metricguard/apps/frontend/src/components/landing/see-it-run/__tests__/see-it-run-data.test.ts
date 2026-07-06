@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { SCAN, PROVENANCE, COMMAND, fmtMonthly, fmtAnnual } from '../see-it-run-data';
+import {
+  SCAN,
+  PROVENANCE,
+  COMMAND,
+  ENGINE_LAYERS,
+  fmtMonthly,
+  fmtAnnual,
+} from '../see-it-run-data';
 
 describe('see-it-run-data accuracy invariants', () => {
   it('matches the real check.md argo-cd scan numbers', () => {
@@ -25,6 +32,13 @@ describe('see-it-run-data accuracy invariants', () => {
   });
   it('carries provenance pointing at the real artifact', () => {
     expect(PROVENANCE).toContain('check.md');
+  });
+  it('pins the customer-facing active engine labels', () => {
+    const text = JSON.stringify(ENGINE_LAYERS);
+    expect(text).toContain('22 DFA Engines');
+    expect(text).toContain('Inter-Procedural Analyzers (2)');
+    expect(text).not.toContain('YAML / JSON / TOML');
+    expect(text).not.toContain('Inter-Procedural (2)');
   });
   it('signal counts sum to total findings', () => {
     expect(SCAN.trueDanger.count + SCAN.needsReview.count + SCAN.noise.count)

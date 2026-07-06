@@ -21,10 +21,10 @@ export interface EngineLayer { name: string; engines: { name: string; desc: stri
 export const ENGINE_LAYERS: EngineLayer[] = [
   { name: 'Layer 1 · Pattern Scan', engines: [{ name: 'Semgrep AST', desc: '2000+ Rules, 22 Languages' }] },
   { name: 'Layer 2 · Data Flow Analysis', engines: [
-    { name: 'YAML / JSON / TOML', desc: 'Non Boundedness Proof' },
+    { name: '22 DFA Engines', desc: 'Non Boundedness Proof' },
     { name: 'Cloud SDK', desc: 'AWS, GCP, Azure scanners' },
   ] },
-  { name: 'Layer 3 · Deep Analysis', engines: [{ name: 'Inter-Procedural (2)', desc: 'Go, TS/JS' }] },
+  { name: 'Layer 3 · Deep Analysis', engines: [{ name: 'Inter-Procedural Analyzers (2)', desc: 'Go, TS/JS' }] },
   { name: 'Layer 4 · Precision', engines: [{ name: 'Signal Classifier', desc: 'True_Danger, Need_Review, Noise' }] },
   { name: 'Layer 5 · Live Cardinality', engines: [
     { name: 'LCFL (8 providers)', desc: 'Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir/Tempo, SigNoz' },
