@@ -3224,7 +3224,7 @@
           "id": "MG-GO-151",
           "anchor": "mg-go-151",
           "title": "DogStatsD metric with dynamic name from Sprintf.",
-          "severity": "medium"
+          "severity": "high"
         },
         {
           "id": "MG-GO-152",
@@ -3260,7 +3260,7 @@
           "id": "MG-GO-157",
           "anchor": "mg-go-157",
           "title": "IP from net.SplitHostPort used as metric label.",
-          "severity": "medium"
+          "severity": "high"
         },
         {
           "id": "MG-GO-158",
@@ -3541,7 +3541,7 @@
         {
           "id": "MG-GO-204",
           "anchor": "mg-go-204",
-          "title": "Kubernetes API object field used as OTel attribute.",
+          "title": "Kubernetes API object field used as OTel metric attribute.",
           "severity": "medium"
         },
         {
@@ -3805,7 +3805,7 @@
         {
           "id": "MG-GO-248",
           "anchor": "mg-go-248",
-          "title": "Gin/Echo request body or path as metric label.",
+          "title": "HTTP response/request body content used as metric label.",
           "severity": "medium"
         },
         {
@@ -4411,7 +4411,7 @@
         {
           "id": "MG-GO-363",
           "anchor": "mg-go-363",
-          "title": "Datadog dd-trace span tag with dynamic key or unbounded value.",
+          "title": "Datadog/dd-trace span tag with an unbounded value.",
           "severity": "medium"
         },
         {
@@ -11519,13 +11519,13 @@
         {
           "id": "MG-TS-003",
           "anchor": "mg-ts-003",
-          "title": "High-cardinality OTel attribute on span.",
+          "title": "High-cardinality OTel span attribute under a",
           "severity": "medium"
         },
         {
           "id": "MG-TS-004",
           "anchor": "mg-ts-004",
-          "title": "High-cardinality Datadog tag detected.",
+          "title": "High-cardinality span tag under billed span exporter.",
           "severity": "medium"
         },
         {
