@@ -995,6 +995,7 @@ export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
 # unset so the CLI writes both mg_<repo>.json (public) and
 # mg_<repo>.dev.json (row-complete internal envelope for scoring).
 unset MG_RAW_JSON
+unset MG_NO_DEV_JSON
 export MG_JAVA_AUTO_RESOLVE_DEPS=1
 echo "=== Engine ready: \$(metricguard --version) ==="
 
