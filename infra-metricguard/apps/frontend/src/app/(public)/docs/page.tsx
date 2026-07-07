@@ -56,7 +56,7 @@ const TOC: TocEntry[] = [
   { id: "precision", label: "Precision controls" },
   { id: "config", label: "Configuration file" },
   { id: "env-vars", label: "Environment variables" },
-  { id: "performance", label: "Performance & caching" },
+  { id: "performance", label: "CI performance & caching" },
   { id: "troubleshooting", label: "Troubleshooting" },
 ];
 
@@ -146,6 +146,131 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
     </pre>
   );
 }
+
+const CI_SSA_EXPECTATIONS = [
+  {
+    language: "Go",
+    sample: "Mimir, 1-file diff (lane 56)",
+    firstRun: "145.5s",
+    warmRun: "26.7s",
+    cache: "GOMODCACHE, GOCACHE, prescan cache",
+  },
+  {
+    language: "Java",
+    sample: "Zipkin, 1-file diff",
+    firstRun: "7.0s avg",
+    warmRun: "4.2s avg",
+    cache: "~/.m2/repository, prescan cache",
+  },
+  {
+    language: "C#",
+    sample: "prometheus-net, 1-file diff",
+    firstRun: "4.2s avg",
+    warmRun: "4.2s avg",
+    cache: "~/.nuget/packages, DOTNET_ROOT, prescan cache",
+  },
+  {
+    language: "TypeScript",
+    sample: "jaeger-ui, 1-file diff",
+    firstRun: "5.4s avg",
+    warmRun: "4.2s avg",
+    cache: "node_modules, npm cache, prescan cache",
+  },
+];
+
+const CI_CACHE_SIZE_MEASUREMENTS = [
+  {
+    language: "Java",
+    repo: "zipkin",
+    directory: "~/.m2/repository",
+    size: "207.7 MiB",
+  },
+  {
+    language: "C#",
+    repo: "prometheus-net",
+    directory: "~/.nuget/packages",
+    size: "853.0 MiB",
+  },
+  {
+    language: "TypeScript",
+    repo: "jaeger-ui",
+    directory: "node_modules + ~/.npm",
+    size: "784.0 MiB + 244.1 MiB",
+  },
+  {
+    language: "MetricGuard",
+    repo: "same runs",
+    directory: "~/.metricguard/prescan_cache",
+    size: "<0.1 MiB for these one-file diffs",
+  },
+];
+
+const GITHUB_ACTIONS_CACHE_SNIPPET = `env:
+  METRICGUARD_VERSION: "1.9.1"
+
+steps:
+  - uses: actions/checkout@v4
+    with: { fetch-depth: 0 }
+
+  # Go SSA: module graph + build cache. Keyed by go.sum so dependency changes invalidate.
+  - name: Cache Go modules and build cache
+    if: \${{ hashFiles('**/go.sum') != '' }}
+    uses: actions/cache@v4
+    with:
+      path: |
+        ~/go/pkg/mod
+        ~/.cache/go-build
+      key: \${{ runner.os }}-mg-go-\${{ hashFiles('**/go.sum') }}
+      restore-keys: |
+        \${{ runner.os }}-mg-go-
+
+  # Java SSA: Maven repository. Keyed by every pom.xml so reactor/dependency edits invalidate.
+  - name: Cache Maven repository
+    if: \${{ hashFiles('**/pom.xml') != '' }}
+    uses: actions/cache@v4
+    with:
+      path: ~/.m2/repository
+      key: \${{ runner.os }}-mg-m2-\${{ hashFiles('**/pom.xml') }}
+      restore-keys: |
+        \${{ runner.os }}-mg-m2-
+
+  # C# SSA: NuGet packages. Keyed by project files and lock files.
+  - name: Cache NuGet packages
+    if: \${{ hashFiles('**/*.csproj', '**/packages.lock.json') != '' }}
+    uses: actions/cache@v4
+    with:
+      path: ~/.nuget/packages
+      key: \${{ runner.os }}-mg-nuget-\${{ hashFiles('**/*.csproj', '**/packages.lock.json') }}
+      restore-keys: |
+        \${{ runner.os }}-mg-nuget-
+
+  # TypeScript SSA: package-manager cache plus installed graph for type resolution.
+  - name: Cache Node dependency graph
+    if: \${{ hashFiles('**/package-lock.json') != '' }}
+    uses: actions/cache@v4
+    with:
+      path: |
+        ~/.npm
+        node_modules
+        **/node_modules
+      key: \${{ runner.os }}-mg-node-\${{ hashFiles('**/package-lock.json') }}
+      restore-keys: |
+        \${{ runner.os }}-mg-node-
+
+  # MetricGuard SSA prescan: findings + module summaries. Key includes engine version,
+  # repository, branch, and manifest hashes so stale analyzer output is not reused.
+  - name: Cache MetricGuard SSA prescan
+    uses: actions/cache@v4
+    with:
+      path: ~/.metricguard/prescan_cache
+      key: \${{ runner.os }}-mg-prescan-\${{ env.METRICGUARD_VERSION }}-\${{ github.repository }}-\${{ github.ref_name }}-\${{ hashFiles('**/go.sum', '**/package-lock.json', '**/pom.xml', '**/*.csproj', '**/packages.lock.json', 'metricguard.yml') }}
+      restore-keys: |
+        \${{ runner.os }}-mg-prescan-\${{ env.METRICGUARD_VERSION }}-\${{ github.repository }}-
+
+  - uses: actions/setup-python@v5
+    with: { python-version: "3.12" }
+  - run: pip install metricguard==\${{ env.METRICGUARD_VERSION }}
+  - run: metricguard scan . --diff origin/main --workers 10 --format sarif --output mg.sarif --fail-on high`;
 
 function SectionHeading({ id, kicker, title, children }: { id: string; kicker?: string; title: string; children?: React.ReactNode }) {
   return (
@@ -973,74 +1098,144 @@ edition:
           </section>
 
           <section>
-            <SectionHeading id="performance" kicker="Speed" title="Performance & caching">
-              How the scanner stays fast on a million-line monorepo, and the knobs to push it
-              further.
+            <SectionHeading id="performance" kicker="Speed" title="CI performance & caching">
+              CI scan time is dominated by dependency graph restore plus project-level SSA
+              analysis. The numbers below are measured on an Apple M4 / 10-core reference host;
+              standard hosted CI is commonly 2-4x slower depending on CPU class, network, and
+              cache restore time.
             </SectionHeading>
 
-            <div className="space-y-6">
+            <div className="space-y-8">
               <div>
-                <h3 className="mb-2 text-base font-semibold">Worker auto-tuning</h3>
-                <p className="text-sm text-muted-foreground">
-                  Default workers ={" "}
-                  <code className="font-mono text-xs">
-                    max(2, min(CPU_cores, (RAM_GB &times; 0.75) / 3))
-                  </code>
-                  . On a 10-core 24 GB MacBook that&apos;s 6 workers with 25% headroom for the
-                  IDE / OS. Override with{" "}
-                  <code className="font-mono text-xs">--workers N</code> if you have a dedicated
-                  CI runner.
+                <h3 className="mb-3 text-base font-semibold">Warm-cache diff expectations</h3>
+                <div className="overflow-x-auto rounded-xl border border-border/50">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">SSA bridge</th>
+                        <th className="px-4 py-3 font-medium">Measured sample</th>
+                        <th className="px-4 py-3 font-medium">First run</th>
+                        <th className="px-4 py-3 font-medium">Warm run</th>
+                        <th className="px-4 py-3 font-medium">Cache layer</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {CI_SSA_EXPECTATIONS.map((row) => (
+                        <tr key={row.language} className="border-t border-border/40">
+                          <td className="px-4 py-3 font-medium">{row.language}</td>
+                          <td className="px-4 py-3 text-muted-foreground">{row.sample}</td>
+                          <td className="px-4 py-3 font-mono text-xs">{row.firstRun}</td>
+                          <td className="px-4 py-3 font-mono text-xs">{row.warmRun}</td>
+                          <td className="px-4 py-3 text-muted-foreground">{row.cache}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  First run means the cache key is new or evicted. Warm run means dependencies and{" "}
+                  <code className="font-mono text-xs">~/.metricguard/prescan_cache</code> were
+                  already restored for the same branch/repo/cache key.
                 </p>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">Parallel SSA prescan</h3>
+                <h3 className="mb-2 text-base font-semibold">How ephemeral runners stay warm</h3>
                 <p className="text-sm text-muted-foreground">
-                  All five SSA engines (Go, TypeScript, C#, Java, Python) run concurrently in a{" "}
-                  <code className="font-mono text-xs">ThreadPoolExecutor(max_workers=3)</code>{" "}
-                  before the per-file worker pool starts. On a polyglot monorepo this overlaps
-                  the heaviest analyzers instead of running them serially.
+                  Multi-GB caches are stored by the CI provider&apos;s cache service, not in git.
+                  GitHub Actions restores matching cache keys before the scan step and saves new
+                  keys after a successful job. GitHub&apos;s default cache limit is about 10 GB per
+                  repository, so keep keys split by ecosystem; granular Go, Maven, NuGet, Node,
+                  and MetricGuard keys avoid one large archive evicting everything else. For
+                  monorepos where restore time itself becomes expensive, self-hosted or persistent
+                  runners are the zero-restore-cost option.
                 </p>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">SSA module cache</h3>
+                <h3 className="mb-3 text-base font-semibold">Measured cache sizes</h3>
+                <div className="overflow-x-auto rounded-xl border border-border/50">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Layer</th>
+                        <th className="px-4 py-3 font-medium">Sample repo</th>
+                        <th className="px-4 py-3 font-medium">Directory</th>
+                        <th className="px-4 py-3 font-medium">Measured size</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {CI_CACHE_SIZE_MEASUREMENTS.map((row) => (
+                        <tr key={`${row.language}-${row.directory}`} className="border-t border-border/40">
+                          <td className="px-4 py-3 font-medium">{row.language}</td>
+                          <td className="px-4 py-3 text-muted-foreground">{row.repo}</td>
+                          <td className="px-4 py-3">
+                            <code className="font-mono text-xs">{row.directory}</code>
+                          </td>
+                          <td className="px-4 py-3 font-mono text-xs">{row.size}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="mb-3 text-base font-semibold">GitHub Actions cache steps</h3>
+                <p className="mb-3 text-sm text-muted-foreground">
+                  Put these workflow steps before the MetricGuard scan. The official MetricGuard
+                  action is a Docker action, so <code className="font-mono text-xs">actions/cache</code>{" "}
+                  must run in the caller workflow rather than inside the action metadata.
+                </p>
+                <CodeBlock>{GITHUB_ACTIONS_CACHE_SNIPPET}</CodeBlock>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">GitLab and Jenkins runners</h3>
                 <p className="text-sm text-muted-foreground">
-                  SSA prescans cache their findings + module summaries (v2 schema) at{" "}
-                  <code className="font-mono text-xs">~/.metricguard/cache/</code>, keyed by
-                  module fingerprint. On unchanged code the cache hit is instant; engine globals
-                  are deserialized so cache-hit and cache-miss output is identical.
+                  Persist the same directories in your runner cache:{" "}
+                  <code className="font-mono text-xs">~/go/pkg/mod</code>,{" "}
+                  <code className="font-mono text-xs">~/.cache/go-build</code>,{" "}
+                  <code className="font-mono text-xs">~/.m2/repository</code>,{" "}
+                  <code className="font-mono text-xs">~/.nuget/packages</code>,{" "}
+                  <code className="font-mono text-xs">~/.npm</code>, project{" "}
+                  <code className="font-mono text-xs">node_modules</code>, and{" "}
+                  <code className="font-mono text-xs">~/.metricguard/prescan_cache</code>.
+                  Use separate keys per ecosystem and include the package-manager lockfile hash
+                  plus the MetricGuard version in the prescan key.
                 </p>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">Per-engine timeouts</h3>
-                <ul className="space-y-1.5 text-sm text-muted-foreground">
-                  <li>
-                    <span className="text-foreground">Semgrep:</span> 60s per file (hard).
-                  </li>
-                  <li>
-                    <span className="text-foreground">TypeScript type checker:</span> 15s per
-                    project.
-                  </li>
-                  <li>
-                    <span className="text-foreground">Git diff:</span> 30s.
-                  </li>
-                  <li>
-                    <span className="text-foreground">Go SSA:</span> 14400s per module by default
-                    (override with{" "}
-                    <code className="font-mono text-xs">--ssa-timeout</code>); internal
-                    sub-budgets cap individual trace operations at 10s.
-                  </li>
-                </ul>
+                <h3 className="mb-2 text-base font-semibold">Diff scans vs full scans</h3>
+                <p className="text-sm text-muted-foreground">
+                  Use <code className="font-mono text-xs">--diff origin/main</code> for pull
+                  requests and <code className="font-mono text-xs">--staged</code> for pre-commit
+                  hooks. Diff mode narrows the files entering the scan, but Go, TypeScript, Java,
+                  and C# SSA still load the module or project root for changed files so type
+                  resolution stays correct. Use full scans for first adoption, nightly baselines,
+                  and dependency-wide rewrites.
+                </p>
               </div>
 
               <div>
-                <h3 className="mb-2 text-base font-semibold">Memory budget</h3>
+                <h3 className="mb-2 text-base font-semibold">Emergency speed escape hatch</h3>
                 <p className="text-sm text-muted-foreground">
-                  Files larger than 1 MiB are skipped with an OOM-guard log line. Symlinks are
-                  not followed. Three-stage file discovery prunes excluded directories before
-                  they ever hit the worker pool.
+                  <code className="font-mono text-xs">MG_NO_DEEP_SCAN=1</code> skips the heavy
+                  DFA/SSA deep-analysis layer and runs Semgrep-only detection. It is useful when
+                  CI must stay green during a temporary toolchain outage, but recall drops because
+                  cross-module wrapper flows and boundedness proofs are not evaluated.
+                </p>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Worker and timeout controls</h3>
+                <p className="text-sm text-muted-foreground">
+                  The per-file worker pool auto-tunes from CPU and memory; dedicated CI runners
+                  can override with <code className="font-mono text-xs">--workers N</code>. Heavy
+                  SSA prescans also use a RAM-tiered worker pool and respect{" "}
+                  <code className="font-mono text-xs">--ssa-timeout</code> for project-level
+                  analyzers.
                 </p>
               </div>
 

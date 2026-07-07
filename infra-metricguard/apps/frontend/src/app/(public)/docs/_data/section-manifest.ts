@@ -24,6 +24,6 @@ export const DOCS_SECTION_MANIFEST: DocsSection[] = [
   { id: 'precision',       label: 'Precision controls',               group: 'Operations',      blurb: 'Custom metric sinks, the ORM schema registry, and the Signal Quality classifier.' },
   { id: 'config',          label: 'Configuration file',               group: 'Operations',      blurb: 'metricguard.yml schema and worked examples.' },
   { id: 'env-vars',        label: 'Environment variables',            group: 'Operations',      blurb: 'License, network, debug, and live-provider env vars.' },
-  { id: 'performance',     label: 'Performance & caching',            group: 'Operations',      blurb: 'Workers, timeouts, scan time vs repo size.' },
+  { id: 'performance',     label: 'CI performance & caching',         group: 'Operations',      blurb: 'Warm-cache CI timings, dependency caches, diff scans, and SSA prescan persistence.' },
   { id: 'troubleshooting', label: 'Troubleshooting',                  group: 'Operations',      blurb: 'Common install, SSA, output, and license issues.' },
 ];

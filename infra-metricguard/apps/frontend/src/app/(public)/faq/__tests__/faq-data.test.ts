@@ -12,9 +12,17 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     expect(AUDIENCE_AWARE_FAQ).toHaveProperty('manager');
   });
 
-  it('shared block has exactly 5 questions in 1 group (Spec §6.4)', () => {
+  it('shared block has exactly 6 questions in 1 group (Spec §6.4 + lane 58 CI timing)', () => {
     expect(AUDIENCE_AWARE_FAQ.shared.groups).toHaveLength(1);
-    expect(allEntries(AUDIENCE_AWARE_FAQ.shared)).toHaveLength(5);
+    expect(allEntries(AUDIENCE_AWARE_FAQ.shared)).toHaveLength(6);
+  });
+
+  it('pins the CI scan-time FAQ entry to the measured caching guidance', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.shared).find((e) => e.id === 'ci-scan-time');
+    expect(entry?.q).toBe('How long does a CI scan take?');
+    expect(entry?.a).toContain('warm-cache one-file diffs');
+    expect(entry?.a).toContain('CI provider cache storage rather than committed to git');
+    expect(entry?.a).toContain('/docs#performance');
   });
 
   it('developer block has exactly 12 questions across 4 sub-groups (Spec §6.5)', () => {
