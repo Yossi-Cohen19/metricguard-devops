@@ -33,9 +33,9 @@
 # build. Trade-off vs. the ~300 MB Semgrep-only image: the shipped image now
 # actually delivers the engines CLAUDE.md promises.
 #
-# Sprint 7 (E1) shipped the MG_FORCE_ENTERPRISE strip logic
-# (metricguard/core/_build_info.py + three read sites). Sprint 27 (F1)
-# wires the actual sed rewrite into the runtime stage so the env var is
+# The source tree contains the MG_FORCE_ENTERPRISE strip logic
+# (metricguard/core/_build_info.py + three read sites). The runtime stage
+# wires the actual sed rewrite into the shipped image so the env var is
 # refused in the shipped image while staying live for dev + EC2 + CI.
 
 ARG TARGETARCH=
@@ -43,12 +43,11 @@ ARG TARGETARCH=
 # [project].version). Threaded through every builder stage so the Go SSA
 # binary's `var Version = "dev"` (main.go:5679) is replaced via
 # `-ldflags "-X main.Version=..."`. Without this, `mg-go-ssa --version`
-# self-identifies as `dev` and the CLI aggregator ships `dev` to every
-# customer (H4 audit Issue 2).
+# self-identifies as `dev` and the CLI aggregator ships `dev` to customers.
 ARG MG_VERSION=dev
 # MG_ENGINE_COMMIT carries the short git SHA into the runtime image so
 # baselines / SARIF / JSON envelopes report a real commit instead of
-# "unknown" (H4 audit Issue 9 / S3 audit Issue 15). Empty string is the
+# "unknown". Empty string is the
 # "not stamped" sentinel that makes _build_info.get_engine_commit fall
 # back to runtime `git rev-parse` for editable installs.
 ARG MG_ENGINE_COMMIT=
@@ -221,7 +220,7 @@ RUN pip install --no-cache-dir -e /app \
     && chmod +x /app/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa \
                 /app/metricguard/scanners/deep_scan/csharp/mg-cs-ssa
 
-# R912 S7 / E1 Issue 1 — engage the production build-time gate.
+# Engage the production build-time gate.
 # Rewrites metricguard/core/_build_info.py so that:
 #   - license.validate_license refuses MG_FORCE_ENTERPRISE in this image
 #   - license._resolve_public_key_pem refuses MG_JWT_PUBLIC_KEY_PEM
@@ -233,8 +232,8 @@ RUN sed -i 's/^IS_PRODUCTION_BUILD = False$/IS_PRODUCTION_BUILD = True/' \
     /app/metricguard/core/_build_info.py \
     && grep -q '^IS_PRODUCTION_BUILD = True$' /app/metricguard/core/_build_info.py
 
-# H4 audit Issue 9 / S3 audit Issue 15 — stamp ENGINE_VERSION + ENGINE_COMMIT
-# into the runtime image so baselines / SARIF / JSON envelopes carry real
+# Stamp ENGINE_VERSION + ENGINE_COMMIT into the runtime image so
+# baselines / SARIF / JSON envelopes carry real
 # provenance even though `__file__` lives outside a git checkout in the
 # container. The empty MG_ENGINE_COMMIT default is the dev fallback —
 # release.yml passes a concrete short SHA via --build-arg. The grep is a

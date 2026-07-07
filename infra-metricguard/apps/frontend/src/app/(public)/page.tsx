@@ -158,7 +158,7 @@ export default function LandingPage() {
               <ReceiptsTooltip content="Static SDK, wire-format, collector, and opt-in live API coverage.">
                 40+ observability platforms
               </ReceiptsTooltip>
-              . Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. Deterministic 5 Layers static analysis and impact gate.{' '}
+              . Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. Deterministic 5-layer static analysis and impact gate.{' '}
               <strong className="mt-2 block font-semibold text-slate-200">
                 No LLMs in the analysis path. No source code leaves your environment.
               </strong>

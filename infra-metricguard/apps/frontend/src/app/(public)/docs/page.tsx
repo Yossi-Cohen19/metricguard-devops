@@ -36,7 +36,6 @@ import {
   IMPACT_METHOD_VERIFIED_DATE,
   IMPACT_PRICING_ESTIMATES,
 } from "@/lib/impact-methodology";
-import pkg from "../../../../package.json";
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
 
@@ -150,7 +149,7 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
 const CI_SSA_EXPECTATIONS = [
   {
     language: "Go",
-    sample: "Mimir, 1-file diff (lane 56)",
+    sample: "Mimir, 1-file diff",
     firstRun: "145.5s",
     warmRun: "26.7s",
     cache: "GOMODCACHE, GOCACHE, prescan cache",
@@ -205,8 +204,10 @@ const CI_CACHE_SIZE_MEASUREMENTS = [
   },
 ];
 
+const METRICGUARD_CLI_VERSION = "1.9.1";
+
 const GITHUB_ACTIONS_CACHE_SNIPPET = `env:
-  METRICGUARD_VERSION: "1.9.1"
+  METRICGUARD_VERSION: "${METRICGUARD_CLI_VERSION}"
 
 steps:
   - uses: actions/checkout@v4
@@ -291,7 +292,7 @@ export default function DocsPage() {
     <DocsShell
       sections={DOCS_SECTION_MANIFEST}
       toc={TOC}
-      version={`v${pkg.version}`}
+      version={`v${METRICGUARD_CLI_VERSION}`}
       lastUpdated={new Date().toISOString()}
     >
       <>
@@ -567,7 +568,7 @@ export default function DocsPage() {
                   <CardHeader>
                     <CardTitle className="text-base">Pricing estimates</CardTitle>
                     <p className="text-xs text-muted-foreground">
-                      Prices are estimates, verified {IMPACT_METHOD_VERIFIED_DATE}.
+                      Prices last checked {IMPACT_METHOD_VERIFIED_DATE}.
                     </p>
                   </CardHeader>
                   <CardContent>
