@@ -69,6 +69,9 @@ DISK_SIZE=400
 # parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
 # observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
+# Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
+# MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
+SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -82,24 +85,6 @@ if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   V8_ENV_PREFIX="MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC} "
 else
   V8_ENV_PREFIX=""
-fi
-
-# R934 Sprint 6 v8 + r953 bulk-cluster sidecar — the gate is gated by
-# ``MG_R934_SIDECAR_AUDIT_MODE``. Internal MetricGuard EC2 audit runs SET
-# this to ``1`` so the sidecar loads + the cluster gate fires. Customer
-# scans / launches without this var pinned default to OFF (sidecar
-# returns empty frozenset). This protects future customer repos from
-# accidental file_path_shape overmatch on audited cluster_keys. See:
-#   Reports/audits/wave900_active_findings/r934/sprint6_v8/
-#     _hybrid_architecture_plan.md §6.5 Risk-1
-#   Reports/agent_sync/current.md — Codex Gate A v5 verdict 2026-06-14:
-#     "keep MG_R934_SIDECAR_AUDIT_MODE default-off and use this only for
-#      canary/audit scoring."
-R934_SIDECAR_AUDIT_MODE="${MG_R934_SIDECAR_AUDIT_MODE:-}"
-if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
-  R934_ENV_PREFIX="MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE} "
-else
-  R934_ENV_PREFIX=""
 fi
 
 # ──────────────────────────────────────────────────────────────────
@@ -783,9 +768,7 @@ echo "  Est. wall time: ~3-6hr (2x r953-only baseline)"
 if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
-if [ -n "${R934_SIDECAR_AUDIT_MODE}" ]; then
-  echo "  MG_R934_SIDECAR_AUDIT_MODE=${R934_SIDECAR_AUDIT_MODE}  *** R934 Sprint 6 v8 / r953 cluster-demote sidecar ENABLED (audit mode) ***"
-fi
+echo "  MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING}"
 echo "================================================================"
 echo ""
 
@@ -1079,7 +1062,7 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} && ${V8_ENV_PREFIX}${R934_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${MG_SCAN_PHASE_TIMING:-1} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
