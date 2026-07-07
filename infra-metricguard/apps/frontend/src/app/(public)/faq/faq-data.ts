@@ -14,8 +14,8 @@ export type FaqEntry = {
 // Copy was revised 2026-06-17 for enterprise quality (current-vs-source,
 // decision-useful, concise). Headline numbers come from SHARED_TRUST_NUMBERS
 // (single source of truth) — never hard-code platform/rule/precision counts
-// here. Entry ids and counts (5 shared / 12 developer / 12 manager = 29) are
-// load-bearing: faq-data.test.ts pins the counts and json-ld.ts emits all 29,
+// here. Entry ids and counts (6 shared / 12 developer / 12 manager = 30) are
+// load-bearing: faq-data.test.ts pins the counts and json-ld.ts emits all 30,
 // so rewrite copy in place rather than adding/removing entries.
 // ---------------------------------------------------------------------------
 
@@ -48,6 +48,7 @@ export const AUDIENCE_AWARE_FAQ: Record<FaqAudience, FaqAudienceBlock> = {
           { id: 'what-is-cardinality-explosion', q: 'What is a cardinality explosion (and why is it called "Denial of Wallet")?', a: 'A metric label bound to an unbounded runtime value (user_id, UUID, IP) creates a separate time series per unique value. Vendors bill by active cardinality, so the failure mode looks like a denial-of-service except the exhausted resource is your monitoring budget. Typical incident: Prometheus OOMs plus a 5–6 figure overage invoice.' },
           { id: 'what-does-metricguard-do', q: 'What does MetricGuard actually do, in one paragraph?', a: `Static-analysis scanner across ${SHARED_TRUST_NUMBERS.languages} languages and ${SHARED_TRUST_NUMBERS.platforms} observability platforms that finds unbounded values bound to metric labels in source code, before they reach production. Every finding carries a $/mo cost estimate and a CODEOWNERS-routed owner, emitted as SARIF/JUnit/JSON for CI gates.` },
           { id: 'languages-and-platforms', q: 'Which languages and platforms are covered?', a: `${SHARED_TRUST_NUMBERS.languages} languages: Go, Python, TypeScript/JavaScript, Java, C#, Rust, Kotlin, Scala, Ruby, PHP, C++, Elixir, Lua, Swift, Dart, Shell, HCL, Groovy, SQL, YAML, JSON. ${SHARED_TRUST_NUMBERS.platforms} observability platforms spanning cloud-native monitoring, time-series databases, APM and vendor backends, instrumentation libraries, agents, and product-analytics tools.` },
+          { id: 'ci-scan-time', q: 'How long does a CI scan take?', a: 'On measured M4 reference runs, warm-cache one-file diffs were 26.7s for Go on Mimir, 4.2s for Java on Zipkin, 4.2s for C# on prometheus-net, and 4.2s for TypeScript on jaeger-ui; standard hosted CI can run roughly 2-4x slower depending on CPU and cache restore time. The first run for a new cache key is slower because dependency caches and MetricGuard SSA prescan data are built once, then restored from your CI provider cache storage rather than committed to git. See /docs#performance for cache snippets, measured cache sizes, and when to use self-hosted runners for large monorepos.' },
           { id: 'is-open-source', q: 'Is MetricGuard open source?', a: 'No. Distributed as a licensed Python package + bundled Go/C#/Java SSA binaries, gated by Ed25519-signed JWT licenses. Examples, integration docs, the GitHub Action, and the marketing site are public; engines and rule packs are proprietary.' },
           { id: 'vs-semgrep-sonarqube-linter', q: 'How is this different from Semgrep, SonarQube, or a generic linter?', a: `Semgrep alone matches syntax patterns and has high false-positive rates without proof of boundedness. SonarQube is generalist code-quality. Linters are style + surface correctness. MetricGuard is purpose-built for metric cardinality: Semgrep is layer 1 of 5; DFA + SSA prove every candidate. Synthetic-corpus precision ${SHARED_TRUST_NUMBERS.precisionPercent} vs typical 30–40% for single-layer pattern matching.` },
         ],
