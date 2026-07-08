@@ -963,7 +963,10 @@ cd /opt/MetricGuard
 # Build Java SSA engine
 export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64
 cd /opt/MetricGuard/metricguard/scanners/deep_scan/java
-mvn clean package -q 2>&1 && cp target/mg-java-ssa-1.0.0.jar mg-java-ssa.jar || echo "WARN: Java SSA build failed"
+# Version-agnostic jar copy: the hardcoded 1.0.0 name broke silently when the
+# pom moved to 1.5.3/1.9.1 — rounds since ran the STALE committed jar behind
+# "WARN: Java SSA build failed". [0-9]* also excludes original-*.jar.
+mvn clean package -q 2>&1 && cp target/mg-java-ssa-[0-9]*.jar mg-java-ssa.jar || echo "WARN: Java SSA build failed"
 cd /opt/MetricGuard
 
 # Build C# SSA engine for Linux ARM64
