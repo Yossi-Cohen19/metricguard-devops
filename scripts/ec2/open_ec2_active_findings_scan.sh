@@ -1033,7 +1033,11 @@ chown -R ec2-user:ec2-user /opt/MetricGuard
 # Yossi 2026-07-06: shards activate with the REAL smoke Enterprise key so a
 # full round exercises one key across all shards in parallel. The key is
 # fetched from Secrets Manager on-instance (role: SecretsManagerReadWrite),
-# piped to `metricguard activate` via stdin (never argv, never echoed —
+# piped to 'metricguard activate' via stdin (never argv, never echoed —
+# NOTE: no backticks in this comment block — the enclosing USERDATA_EOF
+# heredoc is unquoted, so a backticked command here command-substitutes
+# LOCALLY at launch (pre-fix: every shard launch printed a spurious
+# "error: no license key provided" from the local expansion).
 # set +x guard). On ANY failure the shard falls back to MG_FORCE_ENTERPRISE=1
 # so the round still produces scan data; the outcome is recorded per shard
 # in mg_activation_status.json (synced to S3 for the round scorecard).
