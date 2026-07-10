@@ -1069,7 +1069,7 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=1 MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
@@ -1105,6 +1105,12 @@ if [ -f /tmp/repo_shas.json ]; then
 fi
 if [ -f /tmp/mg_activation_status.json ]; then
   aws s3 cp /tmp/mg_activation_status.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/mg_activation_status.json --region ${REGION}
+fi
+# Wrap-proof SCAN_TASK_SLOW census sidecar (MG_SCAN_TASK_SLOW_FILE) — the
+# stderr lines lose long path tails to console soft-wrap (round-1008:
+# 95/661 census paths unresolvable); the JSONL is the authoritative census.
+if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
+  aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/scan_task_slow_census.jsonl --region ${REGION}
 fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
