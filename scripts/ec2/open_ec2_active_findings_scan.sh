@@ -55,6 +55,11 @@ if [ -z "${ROUND}" ]; then
   exit 2
 fi
 BRANCH="${MG_SCAN_BRANCH:-main}"
+# D20 opt-in warm-~/.m2 lane; empty (default) disables it. Default-init is
+# load-bearing under `set -u`: a bare ${MG_M2_S3_CACHE} inside the unquoted
+# user-data heredoc would abort the heredoc CAPTURE and silently launch
+# every shard with EMPTY user-data (adversarial-review BLOCKER, lane-5).
+MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
 # Per-repo scan timeout (4h). Pre-R910 we hit 7200 on shards covering huge
 # monorepos (aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow,
 # vllm, …); the combined corpus pulls in even more (apache/spark, dotnet/
@@ -985,6 +990,21 @@ unset MG_NO_DEV_JSON
 export MG_JAVA_AUTO_RESOLVE_DEPS=1
 echo "=== Engine ready: \$(metricguard --version) ==="
 
+# ── D20 opt-in: warm ~/.m2 from S3 (MG_M2_S3_CACHE=s3://bucket/prefix) ──
+# A cold ~/.m2 makes Maven dependency resolution download the whole tree on
+# every fresh instance (round-1010a: apm-agent-java classpath_ms=568,758 —
+# 96% of its Java prescan parse). Pre-warming turns the ONLINE resolve into
+# a local computation; jars are release artifacts (content-stable per path),
+# so cross-shard last-write-wins on the sync-back is safe. Unset (default)
+# -> byte-identical behavior to before.
+if [ -n "${MG_M2_S3_CACHE:-}" ]; then
+  echo "=== Warming ~/.m2 from ${MG_M2_S3_CACHE:-} ==="
+  mkdir -p /home/ec2-user/.m2/repository
+  timeout 900 aws s3 sync "${MG_M2_S3_CACHE:-}" /home/ec2-user/.m2/repository \
+    --size-only --region ${REGION} --quiet || echo "WARN: m2 warm sync failed (continuing cold)"
+  chown -R ec2-user:ec2-user /home/ec2-user/.m2
+fi
+
 # ── Clone only this shard's repos ──────────────────────────────────
 SHARD_REPOS=(
 ${SHARD_REPO_LIST})
@@ -1111,6 +1131,13 @@ fi
 # 95/661 census paths unresolvable); the JSONL is the authoritative census.
 if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
   aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/scan_task_slow_census.jsonl --region ${REGION}
+fi
+# D20 opt-in: publish jars this shard fetched back to the shared m2 cache.
+# --size-only + last-write-wins is safe for release artifacts. Bounded so a
+# huge first-population sync cannot stall the _DONE marker indefinitely.
+if [ -n "${MG_M2_S3_CACHE:-}" ] && [ -d /home/ec2-user/.m2/repository ]; then
+  timeout 900 aws s3 sync /home/ec2-user/.m2/repository "${MG_M2_S3_CACHE:-}" \
+    --size-only --region ${REGION} --quiet || echo "WARN: m2 cache sync-back failed"
 fi
 aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
 
