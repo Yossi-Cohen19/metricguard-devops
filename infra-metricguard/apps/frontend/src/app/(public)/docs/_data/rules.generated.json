@@ -1,7 +1,7 @@
 {
   "$generatedBy": "scripts/docs/export_rules_docs_data.py",
   "$note": "Generated; do not edit by hand. See P9-DOC-013.",
-  "ruleCount": 2173,
+  "ruleCount": 2114,
   "familyCount": 26,
   "families": [
     {
@@ -41,7 +41,7 @@
         {
           "id": "MG-CPP-006",
           "anchor": "mg-cpp-006",
-          "title": "CRITICAL: High-cardinality OTel attribute KEY (C++).",
+          "title": "High-cardinality OTel metric attribute key (C++).",
           "severity": "high"
         },
         {
@@ -59,7 +59,7 @@
         {
           "id": "MG-CPP-009",
           "anchor": "mg-cpp-009",
-          "title": "High-cardinality OTel attribute key in C++.",
+          "title": "High-cardinality OTel metric attribute key in C++.",
           "severity": "medium"
         },
         {
@@ -135,12 +135,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-CPP-022",
-          "anchor": "mg-cpp-022",
-          "title": "OTel span/metric attribute with unbounded semantic key.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-CPP-023",
           "anchor": "mg-cpp-023",
           "title": "AWS CloudWatch dimension with dangerous name.",
@@ -183,12 +177,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-CPP-030",
-          "anchor": "mg-cpp-030",
-          "title": "prometheus-cpp metric with dynamic label value — unbounded.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-CPP-031",
           "anchor": "mg-cpp-031",
           "title": "prometheus-cpp .Add() with dynamic label value.",
@@ -207,15 +195,9 @@
           "severity": "medium"
         },
         {
-          "id": "MG-CPP-034",
-          "anchor": "mg-cpp-034",
-          "title": "StatsD metric with dynamic tags — unbounded.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-CPP-035",
           "anchor": "mg-cpp-035",
-          "title": "AWS CloudWatch PutMetricData with dynamic dimension.",
+          "title": "AWS CloudWatch PutMetricData with dynamic dimension value.",
           "severity": "medium"
         },
         {
@@ -227,7 +209,7 @@
         {
           "id": "MG-CPP-037",
           "anchor": "mg-cpp-037",
-          "title": "Azure Monitor metric with dynamic dimension.",
+          "title": "Azure Monitor metric with dynamic custom dimension.",
           "severity": "medium"
         },
         {
@@ -411,12 +393,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-CPP-068",
-          "anchor": "mg-cpp-068",
-          "title": "OTel attribute with high-cardinality key.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-CPP-069",
           "anchor": "mg-cpp-069",
           "title": "StatsD/DogStatsD metric with dynamic tag value.",
@@ -471,7 +447,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 77
+      "ruleCount": 73
     },
     {
       "id": "csharp",
@@ -1133,7 +1109,7 @@
         {
           "id": "MG-DART-005",
           "anchor": "mg-dart-005",
-          "title": "CRITICAL: UUID v4 used in telemetry.",
+          "title": "CRITICAL: UUID v4 used in metric labels or telemetry attributes.",
           "severity": "high"
         },
         {
@@ -1187,7 +1163,7 @@
         {
           "id": "MG-DART-014",
           "anchor": "mg-dart-014",
-          "title": "Crashlytics/Datadog attribute with dangerous key.",
+          "title": "Observability attribute with dangerous key.",
           "severity": "medium"
         },
         {
@@ -1655,7 +1631,7 @@
         {
           "id": "MG-DART-092",
           "anchor": "mg-dart-092",
-          "title": "Supabase/Postgres metric payload with",
+          "title": "Custom metric payload with",
           "severity": "medium"
         },
         {
@@ -1698,7 +1674,7 @@
         {
           "id": "MG-EX-005",
           "anchor": "mg-ex-005",
-          "title": "CRITICAL: High-cardinality StatsD tag KEY.",
+          "title": "CRITICAL: High-cardinality identifier in StatsD tag value.",
           "severity": "high"
         },
         {
@@ -2082,7 +2058,7 @@
         {
           "id": "MG-EX-073",
           "anchor": "mg-ex-073",
-          "title": "Dynamic table/schema name in metric context — unbounded.",
+          "title": "Dynamic query string or schema prefix in metric context — unbounded.",
           "severity": "medium"
         },
         {
@@ -2101,18 +2077,6 @@
           "id": "MG-EX-078",
           "anchor": "mg-ex-078",
           "title": "DynamoDB key in metric context — per-item, unbounded.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-EX-079",
-          "anchor": "mg-ex-079",
-          "title": "Ecto.Multi dynamic operation in metric context — unbounded.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-EX-082",
-          "anchor": "mg-ex-082",
-          "title": "Validation error message in metric context — freeform text, unbounded.",
           "severity": "medium"
         },
         {
@@ -2196,7 +2160,7 @@
         {
           "id": "MG-EX-096",
           "anchor": "mg-ex-096",
-          "title": "Raw StatsD/Graphite metric via gen_udp/gen_tcp with dynamic path.",
+          "title": "Raw StatsD/Graphite metric send via gen_udp/gen_tcp with dynamic path.",
           "severity": "medium"
         },
         {
@@ -2326,7 +2290,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 109
+      "ruleCount": 107
     },
     {
       "id": "go",
@@ -2405,12 +2369,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-GO-015",
-          "anchor": "mg-go-015",
-          "title": "Global mutable string state used as a label.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-GO-016",
           "anchor": "mg-go-016",
           "title": "CRITICAL: Sarama Kafka message Key used as metric label.",
@@ -2435,12 +2393,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-GO-020",
-          "anchor": "mg-go-020",
-          "title": "CRITICAL: Temporal workflow RunID used as metric label.",
-          "severity": "high"
-        },
-        {
           "id": "MG-GO-021",
           "anchor": "mg-go-021",
           "title": "NATS JetStream message Subject used as metric label.",
@@ -2455,7 +2407,7 @@
         {
           "id": "MG-GO-023",
           "anchor": "mg-go-023",
-          "title": "Full Redis key (including dynamic segment) used as metric label.",
+          "title": "Formatted key string with dynamic segment used as metric label.",
           "severity": "medium"
         },
         {
@@ -2483,15 +2435,9 @@
           "severity": "high"
         },
         {
-          "id": "MG-GO-028",
-          "anchor": "mg-go-028",
-          "title": "GraphQL field path used as metric label.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-GO-029",
           "anchor": "mg-go-029",
-          "title": "Redis key used as metric label.",
+          "title": "Redis value used as metric label.",
           "severity": "high"
         },
         {
@@ -2623,7 +2569,7 @@
         {
           "id": "MG-GO-051",
           "anchor": "mg-go-051",
-          "title": "S3/GCS object key used as metric label.",
+          "title": "S3 object key used as metric label.",
           "severity": "high"
         },
         {
@@ -2750,12 +2696,6 @@
           "id": "MG-GO-072",
           "anchor": "mg-go-072",
           "title": "GraphQL variable used as metric label.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-GO-073",
-          "anchor": "mg-go-073",
-          "title": "GraphQL field path used as metric label.",
           "severity": "medium"
         },
         {
@@ -4201,7 +4141,7 @@
         {
           "id": "MG-GO-318",
           "anchor": "mg-go-318",
-          "title": "Dynatrace CreateIntGauge/CreateFloatGauge with dynamic metric name.",
+          "title": "Dynatrace metric.NewMetric with dynamic metric name.",
           "severity": "high"
         },
         {
@@ -4613,12 +4553,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-GO-397",
-          "anchor": "mg-go-397",
-          "title": "Honeycomb libhoney Event.AddField with dynamic value.",
-          "severity": "high"
-        },
-        {
           "id": "MG-GO-398",
           "anchor": "mg-go-398",
           "title": "Honeycomb libhoney Event.Add with dynamic map values.",
@@ -4693,7 +4627,7 @@
         {
           "id": "MG-GO-ELASTICAPM-002",
           "anchor": "mg-go-elasticapm-002",
-          "title": "Elastic APM SetCustom() with a non-literal value.",
+          "title": "Elastic APM SetCustom() with a high-cardinality key.",
           "severity": "medium"
         },
         {
@@ -4889,7 +4823,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 426
+      "ruleCount": 421
     },
     {
       "id": "groovy",
@@ -4934,7 +4868,7 @@
         {
           "id": "MG-GROOVY-004",
           "anchor": "mg-groovy-004",
-          "title": "CRITICAL: Jenkins build parameters in metric tags.",
+          "title": "Jenkins build parameters in metric tags.",
           "severity": "high"
         },
         {
@@ -5204,7 +5138,7 @@
         {
           "id": "MG-GROOVY-050",
           "anchor": "mg-groovy-050",
-          "title": "gRPC full method name or authority in metric label.",
+          "title": "gRPC authority in metric label.",
           "severity": "medium"
         },
         {
@@ -5234,7 +5168,7 @@
         {
           "id": "MG-GROOVY-055",
           "anchor": "mg-groovy-055",
-          "title": "CRITICAL: Dynamic Dropwizard metric name.",
+          "title": "Dynamic Dropwizard metric name.",
           "severity": "high"
         },
         {
@@ -5342,7 +5276,7 @@
         {
           "id": "MG-GROOVY-073",
           "anchor": "mg-groovy-073",
-          "title": "Grails request params used as metric label.",
+          "title": "Grails request data used as metric label.",
           "severity": "medium"
         },
         {
@@ -5378,7 +5312,7 @@
         {
           "id": "MG-GROOVY-079",
           "anchor": "mg-groovy-079",
-          "title": "Micrometer metric with error_message/error_class tag.",
+          "title": "Micrometer metric with error message tag.",
           "severity": "medium"
         },
         {
@@ -5421,8 +5355,8 @@
         {
           "id": "MG-HCL-001",
           "anchor": "mg-hcl-001",
-          "title": "CRITICAL: for_each over unbounded data source.",
-          "severity": "high"
+          "title": "for_each over data source in monitoring resource.",
+          "severity": "medium"
         },
         {
           "id": "MG-HCL-002",
@@ -5511,8 +5445,8 @@
         {
           "id": "MG-HCL-016",
           "anchor": "mg-hcl-016",
-          "title": "CRITICAL: CloudWatch dimension with high-cardinality key.",
-          "severity": "high"
+          "title": "CloudWatch dimension with high-cardinality key.",
+          "severity": "medium"
         },
         {
           "id": "MG-HCL-017",
@@ -5523,13 +5457,13 @@
         {
           "id": "MG-HCL-018",
           "anchor": "mg-hcl-018",
-          "title": "CRITICAL: Azure Monitor dimension with wildcard (*).",
+          "title": "CRITICAL: Azure Monitor high-cardinality dimension with wildcard (*).",
           "severity": "high"
         },
         {
           "id": "MG-HCL-019",
           "anchor": "mg-hcl-019",
-          "title": "Azure Monitor dimension with high-cardinality name.",
+          "title": "Azure Monitor dimension with dynamic high-cardinality values.",
           "severity": "medium"
         },
         {
@@ -5559,13 +5493,7 @@
         {
           "id": "MG-HCL-024",
           "anchor": "mg-hcl-024",
-          "title": "Prometheus recording rule with unbounded label.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-HCL-025",
-          "anchor": "mg-hcl-025",
-          "title": "Datadog monitor tags with variable interpolation.",
+          "title": "Prometheus recording rule grouped by unbounded label.",
           "severity": "medium"
         },
         {
@@ -5613,8 +5541,8 @@
         {
           "id": "MG-HCL-033",
           "anchor": "mg-hcl-033",
-          "title": "CRITICAL: GCP monitoring alert with for_each iterating per resource.",
-          "severity": "high"
+          "title": "GCP monitoring alert with for_each iterating per resource.",
+          "severity": "medium"
         },
         {
           "id": "MG-HCL-034",
@@ -5635,12 +5563,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-HCL-037",
-          "anchor": "mg-hcl-037",
-          "title": "Azure Monitor alert scopes from data source.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-HCL-038",
           "anchor": "mg-hcl-038",
           "title": "Kubernetes ConfigMap with monitoring config from variables.",
@@ -5653,28 +5575,16 @@
           "severity": "medium"
         },
         {
-          "id": "MG-HCL-040",
-          "anchor": "mg-hcl-040",
-          "title": "Grafana resource with for_each over variable.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-HCL-041",
-          "anchor": "mg-hcl-041",
-          "title": "Datadog resource with count from variable length.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-HCL-042",
           "anchor": "mg-hcl-042",
-          "title": "CRITICAL: GCP monitoring alert filter interpolating each.value.",
-          "severity": "high"
+          "title": "GCP monitoring alert filter interpolating each.key/value.",
+          "severity": "medium"
         },
         {
           "id": "MG-HCL-043",
           "anchor": "mg-hcl-043",
-          "title": "CRITICAL: GCP monitoring resource with for_each from data source.",
-          "severity": "high"
+          "title": "GCP monitoring resource with for_each from data source.",
+          "severity": "medium"
         },
         {
           "id": "MG-HCL-044",
@@ -5739,49 +5649,49 @@
         {
           "id": "MG-HCL-054",
           "anchor": "mg-hcl-054",
-          "title": "GCP monitoring alert grouped by resource.label unbounded field.",
+          "title": "GCP monitoring alert grouped by unbounded resource label.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-055",
           "anchor": "mg-hcl-055",
-          "title": "New Relic alert/dashboard with for_each over unbounded map.",
+          "title": "New Relic alert/dashboard with for_each over potentially unbounded map.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-056",
           "anchor": "mg-hcl-056",
-          "title": "PagerDuty service/integration with for_each — unbounded.",
+          "title": "PagerDuty service/integration with for_each — potentially unbounded.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-057",
           "anchor": "mg-hcl-057",
-          "title": "Azure Monitor resource with for_each — unbounded per resource.",
+          "title": "Azure Monitor resource with for_each — potentially unbounded per resource.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-058",
           "anchor": "mg-hcl-058",
-          "title": "Datadog resource with for_each — unbounded.",
+          "title": "Datadog resource with for_each/count — potentially unbounded.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-059",
           "anchor": "mg-hcl-059",
-          "title": "Grafana resource with for_each — unbounded.",
+          "title": "Grafana resource with for_each/count — potentially unbounded.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-060",
           "anchor": "mg-hcl-060",
-          "title": "CloudWatch alarm/metric filter with dynamic namespace — unbounded.",
+          "title": "CloudWatch metric namespace derived from each.value.",
           "severity": "medium"
         },
         {
           "id": "MG-HCL-061",
           "anchor": "mg-hcl-061",
-          "title": "GCP monitoring resource with for_each per resource — unbounded.",
+          "title": "GCP monitoring resource with for_each per resource — potentially unbounded.",
           "severity": "medium"
         },
         {
@@ -5793,13 +5703,13 @@
         {
           "id": "MG-HCL-063",
           "anchor": "mg-hcl-063",
-          "title": "CRITICAL: CloudWatch metric filter extracting log field as dimension.",
+          "title": "CRITICAL: CloudWatch metric filter extracting high-cardinality log field as dimension.",
           "severity": "high"
         },
         {
           "id": "MG-HCL-064",
           "anchor": "mg-hcl-064",
-          "title": "CloudWatch alarm dimension with dynamic variable value.",
+          "title": "CloudWatch alarm dimension with high-cardinality variable value.",
           "severity": "medium"
         },
         {
@@ -5845,18 +5755,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-HCL-072",
-          "anchor": "mg-hcl-072",
-          "title": "GCP SLO filter referencing unbounded metric label.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-HCL-073",
-          "anchor": "mg-hcl-073",
-          "title": "GCP monitoring alert filter on ephemeral resource label.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-HCL-074",
           "anchor": "mg-hcl-074",
           "title": "CRITICAL: Monitoring resource with for_each from for expression.",
@@ -5875,21 +5773,9 @@
           "severity": "medium"
         },
         {
-          "id": "MG-HCL-077",
-          "anchor": "mg-hcl-077",
-          "title": "CloudWatch dimension from data source attribute.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-HCL-078",
           "anchor": "mg-hcl-078",
           "title": "Azure diagnostic setting with target_resource_id from variable.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-HCL-079",
-          "anchor": "mg-hcl-079",
-          "title": "Azure action group with for_each over subscriptions/resources.",
           "severity": "medium"
         },
         {
@@ -5907,13 +5793,7 @@
         {
           "id": "MG-HCL-082",
           "anchor": "mg-hcl-082",
-          "title": "Helm release for monitoring stack with variable values.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-HCL-083",
-          "anchor": "mg-hcl-083",
-          "title": "Datadog resource tags from variable for loop.",
+          "title": "Helm release for monitoring stack with dynamic fan-out or label config.",
           "severity": "medium"
         },
         {
@@ -5927,12 +5807,6 @@
           "anchor": "mg-hcl-085",
           "title": "CRITICAL: Azure scheduled query rules alert with unbounded KQL grouping.",
           "severity": "high"
-        },
-        {
-          "id": "MG-HCL-086",
-          "anchor": "mg-hcl-086",
-          "title": "Azure Log Analytics saved search with unbounded grouping.",
-          "severity": "medium"
         },
         {
           "id": "MG-HCL-087",
@@ -6055,12 +5929,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-HCL-107",
-          "anchor": "mg-hcl-107",
-          "title": "Grafana Alloy labelmap with wildcard regex.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-HCL-108",
           "anchor": "mg-hcl-108",
           "title": "Traefik headerLabels promoting HTTP headers to Prometheus labels.",
@@ -6075,7 +5943,7 @@
         {
           "id": "MG-HCL-110",
           "anchor": "mg-hcl-110",
-          "title": "New Relic NRQL condition with dynamic entity tagging.",
+          "title": "New Relic NRQL condition with dynamic entity fan-out.",
           "severity": "medium"
         },
         {
@@ -6139,7 +6007,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 120
+      "ruleCount": 109
     },
     {
       "id": "java",
@@ -6440,12 +6308,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-JAVA-051",
-          "anchor": "mg-java-051",
-          "title": "Exception class name as metric attribute.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-JAVA-052",
           "anchor": "mg-java-052",
           "title": "Hadoop MetricsRegistry tag with dynamic value.",
@@ -6612,12 +6474,6 @@
           "anchor": "mg-java-079",
           "title": "Dynatrace Writer Meter/Gauge/Timer with dynamic tag value.",
           "severity": "high"
-        },
-        {
-          "id": "MG-JAVA-080",
-          "anchor": "mg-java-080",
-          "title": "Dynatrace recordMetric with dynamic metric key.",
-          "severity": "medium"
         },
         {
           "id": "MG-JAVA-081",
@@ -6934,7 +6790,7 @@
         {
           "id": "MG-JAVA-LD-003",
           "anchor": "mg-java-ld-003",
-          "title": "LaunchDarkly track/trackMetric/trackData with",
+          "title": "LaunchDarkly custom event key is dynamic.",
           "severity": "medium"
         },
         {
@@ -6966,12 +6822,6 @@
           "anchor": "mg-java-questdb-002",
           "title": "QuestDB symbol column key matches a",
           "severity": "high"
-        },
-        {
-          "id": "MG-JAVA-SEGMENT-001",
-          "anchor": "mg-java-segment-001",
-          "title": "Segment Analytics builder sets userId /",
-          "severity": "medium"
         },
         {
           "id": "MG-JAVA-SEGMENT-002",
@@ -7052,7 +6902,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 151
+      "ruleCount": 148
     },
     {
       "id": "javascript",
@@ -7115,7 +6965,7 @@
         {
           "id": "MG-JS-014",
           "anchor": "mg-js-014",
-          "title": "Dynamic value in OTel Meter .add() attribute.",
+          "title": "Dynamic high-cardinality OTel Meter .add() attribute.",
           "severity": "medium"
         },
         {
@@ -7163,7 +7013,7 @@
         {
           "id": "MG-JS-022",
           "anchor": "mg-js-022",
-          "title": "High-cardinality label in prom-client/OTel observable callback.",
+          "title": "High-cardinality OTel observable metric attribute.",
           "severity": "medium"
         },
         {
@@ -7199,19 +7049,13 @@
         {
           "id": "MG-JS-028",
           "anchor": "mg-js-028",
-          "title": "AWS Embedded Metrics Logger with dynamic dimensions.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-JS-029",
-          "anchor": "mg-js-029",
-          "title": "Dynamic HTTP value in prom-client end() callback labels.",
+          "title": "AWS Embedded Metrics Logger with high-cardinality dimensions.",
           "severity": "medium"
         },
         {
           "id": "MG-JS-030",
           "anchor": "mg-js-030",
-          "title": "Azure App Insights trackMetric with custom properties.",
+          "title": "Azure App Insights trackMetric with dynamic custom properties.",
           "severity": "medium"
         },
         {
@@ -7653,18 +7497,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-JS-104",
-          "anchor": "mg-js-104",
-          "title": "NestJS Terminus health indicator with dynamic service name — unbounded.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-JS-105",
-          "anchor": "mg-js-105",
-          "title": "Winston/Bunyan structured log field used as dynamic metric key.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-JS-106",
           "anchor": "mg-js-106",
           "title": "process.env with a dynamic variable key or a",
@@ -7763,13 +7595,13 @@
         {
           "id": "MG-JS-122",
           "anchor": "mg-js-122",
-          "title": "EMF putDimension with request_id key — each Lambda",
+          "title": "AWS metric dimension with request_id key — each",
           "severity": "high"
         },
         {
           "id": "MG-JS-123",
           "anchor": "mg-js-123",
-          "title": "child_process exec/spawn output used as span",
+          "title": "child_process command output passed to a span",
           "severity": "medium"
         },
         {
@@ -7875,7 +7707,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 136
+      "ruleCount": 133
     },
     {
       "id": "kotlin",
@@ -8082,7 +7914,7 @@
         {
           "id": "MG-KT-034",
           "anchor": "mg-kt-034",
-          "title": "OTel tracer.spanBuilder with dynamic attributes.",
+          "title": "OTel tracer.spanBuilder with dynamic span name.",
           "severity": "medium"
         },
         {
@@ -8118,7 +7950,7 @@
         {
           "id": "MG-KT-040",
           "anchor": "mg-kt-040",
-          "title": "Dynamic value in Spring Observation API.",
+          "title": "Dynamic low-cardinality value in Spring Observation API.",
           "severity": "medium"
         },
         {
@@ -8136,8 +7968,8 @@
         {
           "id": "MG-KT-043",
           "anchor": "mg-kt-043",
-          "title": "CRITICAL: Firebase Analytics setUserId — unbounded.",
-          "severity": "high"
+          "title": "Firebase Analytics setUserId with dynamic value.",
+          "severity": "medium"
         },
         {
           "id": "MG-KT-044",
@@ -8287,8 +8119,8 @@
         {
           "id": "MG-LUA-004",
           "anchor": "mg-lua-004",
-          "title": "CRITICAL: High-cardinality label KEY registered in Lua Prometheus metric.",
-          "severity": "high"
+          "title": "Potentially high-cardinality label key in Lua Prometheus metric.",
+          "severity": "medium"
         },
         {
           "id": "MG-LUA-005",
@@ -8309,12 +8141,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-LUA-008",
-          "anchor": "mg-lua-008",
-          "title": "Kong consumer/request data used as metric label.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-LUA-009",
           "anchor": "mg-lua-009",
           "title": "Dynamic variable used as Prometheus label value in Lua.",
@@ -8329,8 +8155,8 @@
         {
           "id": "MG-LUA-011",
           "anchor": "mg-lua-011",
-          "title": "Kong consumer ID or username as metric label.",
-          "severity": "high"
+          "title": "Kong consumer ID as metric label.",
+          "severity": "medium"
         },
         {
           "id": "MG-LUA-012",
@@ -8419,7 +8245,7 @@
         {
           "id": "MG-LUA-026",
           "anchor": "mg-lua-026",
-          "title": "Kong JWT/OAuth claim value used as metric label.",
+          "title": "Kong credential or authenticated identity used as metric label.",
           "severity": "medium"
         },
         {
@@ -8509,7 +8335,7 @@
         {
           "id": "MG-LUA-041",
           "anchor": "mg-lua-041",
-          "title": "Error message text in StatsD metric name.",
+          "title": "Raw error message text in StatsD metric name.",
           "severity": "medium"
         },
         {
@@ -8558,12 +8384,6 @@
           "id": "MG-LUA-049",
           "anchor": "mg-lua-049",
           "title": "Kong plugin metric with consumer/credential data.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-LUA-050",
-          "anchor": "mg-lua-050",
-          "title": "Kong route/service attribute used as metric label.",
           "severity": "medium"
         },
         {
@@ -8653,14 +8473,14 @@
         {
           "id": "MG-LUA-065",
           "anchor": "mg-lua-065",
-          "title": "HAProxy Lua header/SSL/variable extraction used as metric label.",
-          "severity": "high"
+          "title": "HAProxy Lua request header or SSL field used as metric label.",
+          "severity": "medium"
         },
         {
           "id": "MG-LUA-066",
           "anchor": "mg-lua-066",
           "title": "HAProxy Lua SPOE field, stick table key, or ACL match",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-LUA-067",
@@ -8677,8 +8497,8 @@
         {
           "id": "MG-LUA-069",
           "anchor": "mg-lua-069",
-          "title": "Kong gRPC status detail, request header, or forwarded host",
-          "severity": "high"
+          "title": "Kong gRPC status detail, request ID header, or query identifier",
+          "severity": "medium"
         },
         {
           "id": "MG-LUA-070",
@@ -8701,11 +8521,11 @@
         {
           "id": "MG-LUA-073",
           "anchor": "mg-lua-073",
-          "title": "HAProxy Lua dynamic server/peer address used as metric label.",
-          "severity": "high"
+          "title": "HAProxy Lua dynamic server or peer address used as metric label.",
+          "severity": "medium"
         }
       ],
-      "ruleCount": 73
+      "ruleCount": 71
     },
     {
       "id": "php",
@@ -8901,7 +8721,7 @@
           "id": "MG-PHP-032",
           "anchor": "mg-php-032",
           "title": "New Relic newrelic_add_custom_parameter() with dynamic key or value.",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-PHP-033",
@@ -8990,7 +8810,7 @@
         {
           "id": "MG-PHP-047",
           "anchor": "mg-php-047",
-          "title": "Hyperf-style metric constructor with dynamic label value.",
+          "title": "Hyperf Metric helper with dynamic label value.",
           "severity": "high"
         }
       ],
@@ -9142,7 +8962,7 @@
         {
           "id": "MG-RB-003",
           "anchor": "mg-rb-003",
-          "title": "CRITICAL: High-cardinality DogStatsD tag KEY.",
+          "title": "CRITICAL: High-cardinality DogStatsD tag value.",
           "severity": "high"
         },
         {
@@ -9220,7 +9040,7 @@
         {
           "id": "MG-RB-016",
           "anchor": "mg-rb-016",
-          "title": "Known high-cardinality tag key detected in Ruby metric.",
+          "title": "Known high-cardinality tag value detected in Ruby metric.",
           "severity": "high"
         },
         {
@@ -9281,7 +9101,7 @@
           "id": "MG-RB-026",
           "anchor": "mg-rb-026",
           "title": "Rails request attribute used as metric label/tag.",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-RB-027",
@@ -9316,7 +9136,7 @@
         {
           "id": "MG-RB-032",
           "anchor": "mg-rb-032",
-          "title": "DogStatsD metric call — check for dynamic tags.",
+          "title": "DogStatsD metric call with dynamic tags.",
           "severity": "medium"
         },
         {
@@ -9346,7 +9166,7 @@
         {
           "id": "MG-RB-037",
           "anchor": "mg-rb-037",
-          "title": "High-cardinality tag in DogStatsD set/distribution call.",
+          "title": "High-cardinality tag in DogStatsD set/distribution/event call.",
           "severity": "medium"
         },
         {
@@ -9358,13 +9178,13 @@
         {
           "id": "MG-RB-039",
           "anchor": "mg-rb-039",
-          "title": "High-cardinality label in Prometheus .set/.gauge call.",
+          "title": "High-cardinality label in Prometheus .set call.",
           "severity": "medium"
         },
         {
           "id": "MG-RB-040",
           "anchor": "mg-rb-040",
-          "title": "High-cardinality tag in DogStatsD timing/event call.",
+          "title": "High-cardinality tag in DogStatsD timing call.",
           "severity": "medium"
         },
         {
@@ -9538,7 +9358,7 @@
         {
           "id": "MG-RB-069",
           "anchor": "mg-rb-069",
-          "title": "Fluentd plugin using error message/class as metric label.",
+          "title": "Fluentd plugin using error message as metric label.",
           "severity": "high"
         },
         {
@@ -9593,7 +9413,7 @@
         {
           "id": "MG-RS-004",
           "anchor": "mg-rs-004",
-          "title": "CRITICAL: High-cardinality Prometheus label KEY.",
+          "title": "CRITICAL: Dangerous metric label key with dynamic value.",
           "severity": "high"
         },
         {
@@ -9707,7 +9527,7 @@
         {
           "id": "MG-RS-023",
           "anchor": "mg-rs-023",
-          "title": "Environment variable in DogStatsD tag — may be unbounded in K8s.",
+          "title": "Environment-derived host/pod identifier in DogStatsD tag — may be unbounded in K8s.",
           "severity": "medium"
         },
         {
@@ -9737,7 +9557,7 @@
         {
           "id": "MG-RS-028",
           "anchor": "mg-rs-028",
-          "title": "OTel counter attribute with UUID/trace/request identifier.",
+          "title": "OTel telemetry attribute with UUID/trace/request identifier.",
           "severity": "medium"
         },
         {
@@ -9882,7 +9702,7 @@
         {
           "id": "MG-SQL-008",
           "anchor": "mg-sql-008",
-          "title": "Network address or hostname as metric label.",
+          "title": "Network address or hostname written as metric label.",
           "severity": "medium"
         },
         {
@@ -9966,7 +9786,7 @@
         {
           "id": "MG-SQL-023",
           "anchor": "mg-sql-023",
-          "title": "CloudWatch Metrics Insights SCHEMA with unbounded dimension.",
+          "title": "CloudWatch Metrics Insights grouped by unbounded dimension.",
           "severity": "medium"
         },
         {
@@ -9990,7 +9810,7 @@
         {
           "id": "MG-SQL-027",
           "anchor": "mg-sql-027",
-          "title": "Transaction ID or per-session setting as metric label.",
+          "title": "Transaction ID function written as metric label.",
           "severity": "medium"
         },
         {
@@ -10042,12 +9862,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SQL-037",
-          "anchor": "mg-sql-037",
-          "title": "SQL Server Extended Events session captures unbounded dimensions.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SQL-039",
           "anchor": "mg-sql-039",
           "title": "TO_CHAR of cursor/row field used as metric label.",
@@ -10056,7 +9870,7 @@
         {
           "id": "MG-SQL-040",
           "anchor": "mg-sql-040",
-          "title": "CloudWatch Insights parse creating dynamic fields.",
+          "title": "CloudWatch Insights parse feeds high-cardinality grouping.",
           "severity": "medium"
         },
         {
@@ -10074,7 +9888,7 @@
         {
           "id": "MG-SQL-043",
           "anchor": "mg-sql-043",
-          "title": "CloudWatch Insights fields/stats query pattern.",
+          "title": "CloudWatch Insights fields query grouped by high-cardinality field.",
           "severity": "medium"
         },
         {
@@ -10162,12 +9976,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SQL-059",
-          "anchor": "mg-sql-059",
-          "title": "PromQL absent check on metric with UUID/ID label.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SQL-060",
           "anchor": "mg-sql-060",
           "title": "PromQL vector match on unbounded label.",
@@ -10178,12 +9986,6 @@
           "anchor": "mg-sql-061",
           "title": "GCP MQL group_by with high-cardinality label.",
           "severity": "high"
-        },
-        {
-          "id": "MG-SQL-062",
-          "anchor": "mg-sql-062",
-          "title": "GCP MQL fetch with custom metric aggregation.",
-          "severity": "medium"
         },
         {
           "id": "MG-SQL-063",
@@ -10216,12 +10018,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-SQL-068",
-          "anchor": "mg-sql-068",
-          "title": "Datadog metric query with custom metric aggregation.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SQL-069",
           "anchor": "mg-sql-069",
           "title": "Graphite wildcard matching per-entity metric paths.",
@@ -10237,12 +10033,6 @@
           "id": "MG-SQL-071",
           "anchor": "mg-sql-071",
           "title": "BigQuery query selecting unbounded identifiers.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SQL-072",
-          "anchor": "mg-sql-072",
-          "title": "GCP MQL group_by on metric label.",
           "severity": "medium"
         },
         {
@@ -10288,7 +10078,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 75
+      "ruleCount": 70
     },
     {
       "id": "scala",
@@ -10375,8 +10165,8 @@
         {
           "id": "MG-SC-015",
           "anchor": "mg-sc-015",
-          "title": "CRITICAL: Prometheus metric declared with dangerous label name.",
-          "severity": "high"
+          "title": "Prometheus metric declared with high-risk label name.",
+          "severity": "medium"
         },
         {
           "id": "MG-SC-018",
@@ -10495,7 +10285,7 @@
         {
           "id": "MG-SC-038",
           "anchor": "mg-sc-038",
-          "title": "Micrometer metric builder — potential unbounded cardinality.",
+          "title": "Dynamic Micrometer metric name in Scala.",
           "severity": "medium"
         },
         {
@@ -10507,13 +10297,7 @@
         {
           "id": "MG-SC-040",
           "anchor": "mg-sc-040",
-          "title": "ZIO Metric with dynamic tag — unbounded.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SC-041",
-          "anchor": "mg-sc-041",
-          "title": "OTel span/meter attribute — unbounded.",
+          "title": "ZIO Metric with dynamic name or tag — unbounded.",
           "severity": "medium"
         },
         {
@@ -10619,7 +10403,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 54
+      "ruleCount": 53
     },
     {
       "id": "shell",
@@ -10740,12 +10524,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-SHELL-020",
-          "anchor": "mg-shell-020",
-          "title": "Azure Monitor metric with dynamic dimension.",
-          "severity": "high"
-        },
-        {
           "id": "MG-SHELL-021",
           "anchor": "mg-shell-021",
           "title": "Azure App Insights custom event with dynamic value.",
@@ -10827,12 +10605,6 @@
           "id": "MG-SHELL-034",
           "anchor": "mg-shell-034",
           "title": "GCP structured log with dangerous field feeding metric filters.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SHELL-035",
-          "anchor": "mg-shell-035",
-          "title": "GCP alert policy filtering by dynamic label.",
           "severity": "medium"
         },
         {
@@ -10935,7 +10707,7 @@
           "id": "MG-SHELL-052",
           "anchor": "mg-shell-052",
           "title": "Unbounded variable (email, IP, user ID) used in custom",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-SHELL-053",
@@ -10953,13 +10725,7 @@
           "id": "MG-SHELL-055",
           "anchor": "mg-shell-055",
           "title": "Unbounded variable in GCP structured log or metric label.",
-          "severity": "high"
-        },
-        {
-          "id": "MG-SHELL-056",
-          "anchor": "mg-shell-056",
-          "title": "Dynamic variable used as Azure Monitor metric dimension.",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-SHELL-057",
@@ -10983,7 +10749,7 @@
           "id": "MG-SHELL-060",
           "anchor": "mg-shell-060",
           "title": "curl to metrics API with unbounded label values.",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-SHELL-061",
@@ -11022,12 +10788,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SHELL-067",
-          "anchor": "mg-shell-067",
-          "title": "Azure Event Hub partition key used as metric dimension.",
-          "severity": "high"
-        },
-        {
           "id": "MG-SHELL-068",
           "anchor": "mg-shell-068",
           "title": "Graphite metric path with per-tenant/per-second segment.",
@@ -11061,7 +10821,7 @@
           "id": "MG-SHELL-073",
           "anchor": "mg-shell-073",
           "title": "StatsD metric tag with dynamic shell variable.",
-          "severity": "high"
+          "severity": "medium"
         },
         {
           "id": "MG-SHELL-074",
@@ -11074,21 +10834,9 @@
           "anchor": "mg-shell-075",
           "title": "Custom metrics API call with dynamic label value.",
           "severity": "high"
-        },
-        {
-          "id": "MG-SHELL-076",
-          "anchor": "mg-shell-076",
-          "title": "gcloud logging write with per-user field.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SHELL-077",
-          "anchor": "mg-shell-077",
-          "title": "Azure CLI command with dynamic per-entity value",
-          "severity": "medium"
         }
       ],
-      "ruleCount": 77
+      "ruleCount": 71
     },
     {
       "id": "swift",
@@ -11128,12 +10876,6 @@
           "id": "MG-SWIFT-006",
           "anchor": "mg-swift-006",
           "title": "Dynamic Sentry tag on iOS.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SWIFT-007",
-          "anchor": "mg-swift-007",
-          "title": "MetricKit payload tagged with device info.",
           "severity": "medium"
         },
         {
@@ -11209,12 +10951,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SWIFT-020",
-          "anchor": "mg-swift-020",
-          "title": "Sentry breadcrumb with dynamic data in Swift.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SWIFT-021",
           "anchor": "mg-swift-021",
           "title": "Sentry span tag with dynamic value in Swift.",
@@ -11229,7 +10965,7 @@
         {
           "id": "MG-SWIFT-023",
           "anchor": "mg-swift-023",
-          "title": "Datadog span/trace with dynamic tags.",
+          "title": "Datadog span/trace with dynamic values.",
           "severity": "medium"
         },
         {
@@ -11313,7 +11049,7 @@
         {
           "id": "MG-SWIFT-037",
           "anchor": "mg-swift-037",
-          "title": "Generic metric recording with tags — unbounded.",
+          "title": "Generic metric recording with dynamic tags.",
           "severity": "medium"
         },
         {
@@ -11325,7 +11061,7 @@
         {
           "id": "MG-SWIFT-039",
           "anchor": "mg-swift-039",
-          "title": "CLLocation coordinates as metric tag — unbounded.",
+          "title": "CLLocation coordinates used as metric labels.",
           "severity": "medium"
         },
         {
@@ -11365,12 +11101,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SWIFT-046",
-          "anchor": "mg-swift-046",
-          "title": "GCP custom metric descriptor — check for dynamic labels.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SWIFT-047",
           "anchor": "mg-swift-047",
           "title": "App Center trackEvent with dynamic properties.",
@@ -11385,7 +11115,7 @@
         {
           "id": "MG-SWIFT-049",
           "anchor": "mg-swift-049",
-          "title": "Firebase Performance trace — potential dynamic attributes.",
+          "title": "Firebase Performance trace with dynamic name.",
           "severity": "medium"
         },
         {
@@ -11449,21 +11179,9 @@
           "severity": "medium"
         },
         {
-          "id": "MG-SWIFT-060",
-          "anchor": "mg-swift-060",
-          "title": "os_signpost with dynamic name built from runtime data.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-SWIFT-061",
           "anchor": "mg-swift-061",
           "title": "MetricKit custom payload with unbounded identifier.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-SWIFT-062",
-          "anchor": "mg-swift-062",
-          "title": "CoreTelephony radio access technology used as metric dimension.",
           "severity": "medium"
         },
         {
@@ -11473,7 +11191,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 63
+      "ruleCount": 58
     },
     {
       "id": "telegraf",
@@ -11513,7 +11231,7 @@
         {
           "id": "MG-TS-002",
           "anchor": "mg-ts-002",
-          "title": "CRITICAL: High-cardinality label KEY in prom-client.",
+          "title": "CRITICAL: Dynamic value on a dangerous prom-client label.",
           "severity": "high"
         },
         {
@@ -11625,12 +11343,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-TS-022",
-          "anchor": "mg-ts-022",
-          "title": "Dynamic dimension in CDK CloudWatch Metric.",
-          "severity": "high"
-        },
-        {
           "id": "MG-TS-023",
           "anchor": "mg-ts-023",
           "title": "Template literal with dynamic ID in span attribute.",
@@ -11675,7 +11387,7 @@
         {
           "id": "MG-TS-030",
           "anchor": "mg-ts-030",
-          "title": "Function parameter used as metric label value.",
+          "title": "Dangerous identifier used as metric label value.",
           "severity": "medium"
         },
         {
@@ -11733,12 +11445,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-TS-040",
-          "anchor": "mg-ts-040",
-          "title": "Dynamic dimension in CDK CloudWatch dimensionsMap.",
-          "severity": "high"
-        },
-        {
           "id": "MG-TS-041",
           "anchor": "mg-ts-041",
           "title": "Dynamic value in AWS EMF putDimensions.",
@@ -11747,25 +11453,19 @@
         {
           "id": "MG-TS-042",
           "anchor": "mg-ts-042",
-          "title": "Dynamic value in AWS Powertools addDimension/addMetadata.",
+          "title": "Dynamic value in AWS Powertools addDimension.",
           "severity": "medium"
         },
         {
           "id": "MG-TS-043",
           "anchor": "mg-ts-043",
-          "title": "Dynamic value in X-Ray annotation or metadata.",
+          "title": "Dynamic value in X-Ray annotation.",
           "severity": "medium"
         },
         {
           "id": "MG-TS-044",
           "anchor": "mg-ts-044",
           "title": "Azure Application Insights track* with dynamic property.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-045",
-          "anchor": "mg-ts-045",
-          "title": "Azure App Insights track call with potentially unbounded property.",
           "severity": "medium"
         },
         {
@@ -11808,12 +11508,6 @@
           "id": "MG-TS-052",
           "anchor": "mg-ts-052",
           "title": "Step Functions execution ID in metric dimension.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-053",
-          "anchor": "mg-ts-053",
-          "title": "AppSync resolver ID or field name in metric.",
           "severity": "medium"
         },
         {
@@ -11951,7 +11645,7 @@
         {
           "id": "MG-TS-076",
           "anchor": "mg-ts-076",
-          "title": "OTel metric attribute with Kafka message key.",
+          "title": "OTel metric attribute with Kafka message identifier.",
           "severity": "medium"
         },
         {
@@ -11964,18 +11658,6 @@
           "id": "MG-TS-078",
           "anchor": "mg-ts-078",
           "title": "CloudWatch dimension with per-record identifier.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-079",
-          "anchor": "mg-ts-079",
-          "title": "DogStatsD metric with high-cardinality tag value.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-080",
-          "anchor": "mg-ts-080",
-          "title": "GraphQL/tRPC dynamic path or typename as metric label.",
           "severity": "medium"
         },
         {
@@ -12087,12 +11769,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-TS-099",
-          "anchor": "mg-ts-099",
-          "title": "dd-trace span resource.name with dynamic SQL/query — unbounded.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-TS-100",
           "anchor": "mg-ts-100",
           "title": "Request header value used as metric label — unbounded.",
@@ -12174,24 +11850,6 @@
           "id": "MG-TS-113",
           "anchor": "mg-ts-113",
           "title": "Inngest event payload data used as metric label.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-114",
-          "anchor": "mg-ts-114",
-          "title": "Dynatrace custom metric with dynamic dimension.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-115",
-          "anchor": "mg-ts-115",
-          "title": "Splunk/SignalFx custom metric with dynamic dimension.",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-116",
-          "anchor": "mg-ts-116",
-          "title": "Honeycomb event field with high-cardinality data.",
           "severity": "medium"
         },
         {
@@ -12725,7 +12383,7 @@
         {
           "id": "MG-TS-205",
           "anchor": "mg-ts-205",
-          "title": "Cloudflare Worker env binding value as metric dimension.",
+          "title": "Cloudflare Worker env binding value in a metric or billed span dimension.",
           "severity": "medium"
         },
         {
@@ -12891,18 +12549,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-TS-SEGMENT-002",
-          "anchor": "mg-ts-segment-002",
-          "title": "Segment properties/traits object contains",
-          "severity": "medium"
-        },
-        {
-          "id": "MG-TS-SEGMENT-003",
-          "anchor": "mg-ts-segment-003",
-          "title": "Segment Analytics call sets userId /",
-          "severity": "medium"
-        },
-        {
           "id": "MG-TS-SEGMENT-004",
           "anchor": "mg-ts-segment-004",
           "title": "Segment properties / traits object",
@@ -13023,7 +12669,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 253
+      "ruleCount": 241
     },
     {
       "id": "yaml",
