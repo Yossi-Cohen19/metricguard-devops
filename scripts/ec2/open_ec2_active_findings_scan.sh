@@ -13,22 +13,32 @@
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
 # Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3.
-# 40 shards × 64 vCPU = 2,560 vCPU total (fits the 2,600-vCPU spot quota).
-#   (Was 28 shards / 1,792 vCPU; bumped 2026-06-21 now that quota allows 40.)
+# 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, median of rounds 981/983/985 on
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of rounds 1012/1013 on
 #   c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
 #   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
-#   knob — LPT re-packs for any count. With azure-sdk-for-net removed from the
-#   active scan set, kibana (~60m) is the heaviest remaining unsplittable
-#   monorepo, so it becomes the makespan floor and the other shards pack around
-#   the next-heaviest repositories. Preview the plan WITHOUT launching:
+#   knob — LPT re-packs for any count.
+#
+# WHY 28 (rebalanced 2026-07-12, was 40): a shard's wall can never be shorter
+#   than its single heaviest repo, and repos are unsplittable. kubernetes is
+#   the heaviest at 1,642s (~27m), so 1,642s is the MAKESPAN FLOOR at ANY
+#   shard count. Corpus total is 42,884s, and 42,884/1,642 ≈ 26 — so past ~26
+#   shards you are buying vCPU that cannot shorten the run, only idle. At 40
+#   shards the ideal per-shard load was 1,072s, well BELOW the k8s floor: 39
+#   boxes finished ~10m early and waited (round1013 spread 1.59x by plan, 5.4x
+#   in practice on the stale weights). 28 shards lands the makespan ON the
+#   floor (1,642s) at a 1.08x spread — same wall as 40, ~30% less spot spend.
+#   Going below ~26 shards starts pushing the ideal load ABOVE the floor and
+#   the wall grows again. To actually beat 27m you must make kubernetes itself
+#   faster; no launcher change can.
+#   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
-# Est. wall time: ~1.5h scan + ~15m clone/build overhead per shard.
+# Est. wall time: ~28m scan + ~10m clone/build overhead per shard.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -41,7 +51,7 @@ INSTANCE_TYPE="${MG_INSTANCE_TYPE:-c7g.16xlarge}"   # 64 vCPU, 128GB RAM, ARM64 
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=40
+NUM_SHARDS=28
 WORKERS="${MG_WORKERS:-62}"
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 # Round name is MANDATORY. The previous silent default `round72` caused
@@ -589,44 +599,62 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (458 values). Median of
-# SCAN_RESULT 'elapsed=' across Reports/scans/round{981,983,985}/shard-S*/
+# ONE integer per REPOS[] entry, SAME ORDER (458 values). Per-repo MAX of
+# SCAN_RESULT 'elapsed=' across Reports/scans/round{1012,1013}/shard-S*/
 # shard-S*.log (c7g.16xlarge, 62 workers). Drives the LPT shard balancer
 # below: repos scan sequentially within a shard, so shard wall == sum of
 # its repos' scan times. Keep in sync with REPOS — on count mismatch the
 # balancer logs a warning and falls back to the old even-by-count split.
-# Regenerate after editing REPOS by re-extracting medians from the latest
-# full-corpus scan logs (same grep as above) in REPOS order.
+#
+# REGENERATED 2026-07-12 (was: median of rounds 981/983/985, sum 91,695s).
+# Those weights predated a ~2x engine speedup and had drifted BADLY out of
+# proportion — not uniformly (uniform inflation is harmless, LPT is scale-
+# invariant), but per-repo: kibana 3613->1072, aws-sdk-go-v2 2582->342,
+# moodle 2105->268, while apm-agent-java went 100->616 (cold-~/.m2 Maven
+# classpath resolve, see the D20 note above). LPT trusted the bad numbers
+# and handed whole 64-vCPU boxes a single over-weighted repo: round1013 S1
+# scanned kubernetes ALONE. Result was a 5.4x shard spread (341s..1841s).
+# New sum 42,884s; rounds 1012 and 1013 agree to a median 1.2% / p90 6.4%
+# relative diff on repos >60s, so this table is reproducible, not a fluke.
+#
+# Regenerate after editing REPOS (or after any big engine perf change) by
+# re-extracting from the two latest full-corpus rounds, in REPOS order:
+#   grep -ho 'SCAN_RESULT repo=[^ ]* elapsed=[0-9]*s' \
+#     Reports/scans/<round>/shard-S*/shard-S*.log \
+#     | sed -E 's/.*repo=([^ ]+) elapsed=([0-9]+)s/\1 \2/'
+# then take the per-repo max of the two rounds. NOTE the repo key is the
+# COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
+# matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  3613 62 40 7 18 66 60 189 2105 154 124 29 23 8 113
-  23 26 124 2582 8 33 179 74 16 25 66 102 126 47 143 62
-  14 96 43 32 145 80 220 37 56 1494 22 71 219 90 264 26
-  13 58 211 7 462 814 72 122 83 256 55 220 22 14 128 165
-  80 32 26 394 46 82 38 612 139 482 52 327 33 48 163 174
-  141 71 22 9 73 5 211 26 119 841 131 6 15 39 47 133
-  82 9 157 29 25 20 208 194 185 176 429 61 78 72 163 64
-  95 17 47 151 898 32 7 332 81 24 31 329 238 140 16 197
-  52 253 53 441 9 253 76 30 157 58 24 92 236 95 38 856
-  41 335 40 153 125 94 1654 307 58 8 387 37 25 142 40 44
-  16 71 78 213 297 108 191 82 59 63 34 15 99 20 781 36
-  35 454 343 140 7 64 211 45 444 771 73 15 19 373 97 140
-  27 211 730 33 42 58 10 84 61 82 198 493 21 67 577 11
-  121 6 120 184 39 24 46 57 63 132 142 230 422 29 277 21
-  228 34 24 82 274 54 214 50 6 6 117 39 14 70 425 491
-  1746 163 121 214 21 37 16 59 26 487 209 31 151 58 46 73
-  127 546 507 67 287 89 224 22 130 48 158 181 63 532 8 483
-  32 27 216 14 72 100 46 22 236 116 68 10 31 133 71 103
-  2461 10 23 27 147 87 58 39 195 9 131 25 45 263 172 71
-  50 12 1743 21 42 96 84 223 12 22 24 38 52 76 126 113
-  327 234 1442 70 145 156 343 107 12 59 25 87 50 229 1040 23
-  72 56 422 295 35 31 160 323 302 40 925 201 10 114 34 159
-  94 54 984 79 20 31 334 152 117 101 45 10 80 59 200 380
-  250 396 835 50 169 30 98 45 31 85 43 191 13 29 22 11
-  245 153 438 341 72 53 807 65 563 25 138 78 50 346 258 3629
-  39 126 51 139 42 329 36 58 1846 82 41 953 138 188 412 420
-  97 79 207 20 27 10 630 47 34 414 44 11 216 109 1691 679
-  54 169 63 720 120 91 22 38 165 28 145 132 226 25 117 24
-  61 151 54 473 532 532 73 34 10 41 414
+  1072 27 33 9 14 39 37 92 268 61 64 17 18 12 58 17
+  16 74 342 20 34 76 76 13 22 43 82 51 16 68 43 9
+  62 9 20 34 43 68 116 39 302 25 59 59 36 91 28 6
+  67 105 17 232 605 38 113 102 72 60 73 166 14 54 39 26
+  24 18 121 24 110 28 580 147 119 25 112 18 30 205 44 43
+  24 13 13 69 8 58 11 72 549 86 10 19 27 41 48 37
+  8 43 11 26 12 124 107 65 63 59 23 45 47 140 37 22
+  14 13 30 185 33 36 295 47 23 20 37 98 101 26 47 45
+  254 21 145 14 155 63 24 61 27 23 50 54 50 24 416 39
+  146 25 161 46 44 854 139 53 12 96 24 43 51 30 36 12
+  51 53 100 133 59 85 28 27 48 19 24 31 14 464 25 7
+  301 65 55 11 43 123 46 110 526 37 15 29 213 27 29 11
+  83 171 14 15 33 11 41 17 72 49 246 12 57 435 10 51
+  5 27 83 14 34 23 39 44 113 60 122 126 23 66 21 87
+  9 33 33 130 28 84 28 8 11 65 22 14 32 272 227 1480
+  87 76 48 14 28 17 47 12 145 184 16 46 88 23 54 63
+  123 381 39 111 57 102 41 60 20 68 83 24 205 13 247 15
+  32 56 9 43 616 42 23 163 39 49 17 27 49 36 53 1379
+  14 25 23 59 68 48 34 66 13 55 16 15 84 64 35 20
+  12 603 12 21 87 57 83 18 10 18 29 51 37 51 47 422
+  93 379 149 51 41 97 52 9 18 22 50 44 90 289 19 31
+  41 64 93 27 19 68 106 222 15 381 330 16 38 13 72 84
+  32 248 57 15 20 117 30 79 48 36 6 53 23 255 123 58
+  70 535 40 174 16 131 25 18 40 39 77 12 22 13 15 59
+  63 174 320 65 30 595 59 83 47 52 44 39 94 74 1642 21
+  38 34 45 26 84 34 228 827 129 32 148 39 93 264 126 35
+  36 55 12 14 12 297 52 34 147 18 13 86 70 267 487 45
+  69 42 129 48 37 18 15 67 22 48 53 41 16 93 20 30
+  115 33 232 226 275 56 21 14 26 134
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -676,6 +704,13 @@ COLLISION_NAMES="$(
 echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
 TOTAL_REPOS=${#REPOS[@]}
+# LPT_WEIGHTED=1 only when the LPT pack actually ran against a weight table that
+# lines up 1:1 with REPOS. The even-by-count fallback and the MG_REPOS_FILE
+# override both leave it 0 — in those paths REPO_WEIGHTS_SEC either doesn't
+# match REPOS index-for-index or describes a different corpus entirely, so any
+# per-repo weight lookup (e.g. the "heaviest repo" floor stat in MG_PRINT_SPLIT)
+# would be misaligned fiction. Gate every weight-derived readout on this.
+LPT_WEIGHTED=0
 # ── Shard balancer (default corpus) ────────────────────────────────────────
 # LPT bin-pack by measured per-repo scan time (REPO_WEIGHTS_SEC). Builds
 # SHARD_MEMBERS[k] = space-separated REPOS[] indices for shard k. The
@@ -728,6 +763,7 @@ if [ -z "${MG_REPOS_FILE:-}" ]; then
     done <<EOF_ASSIGN
 ${_assign}
 EOF_ASSIGN
+    LPT_WEIGHTED=1
     if [ "${_assigned}" -ne "${TOTAL_REPOS}" ]; then
       echo "ERROR: LPT placed ${_assigned} repos but corpus has ${TOTAL_REPOS}." >&2
       exit 2
@@ -752,14 +788,47 @@ fi
 # NUM_SHARDS without spending a cent.
 if [ -n "${MG_PRINT_SPLIT:-}" ]; then
   echo ">>> Shard plan: ${TOTAL_REPOS} repos / ${NUM_SHARDS} shards (LPT by measured scan time)"
-  _tot=0; _maxm=0
+  _tot=0; _maxm=0; _minm=999999; _summ=0
   for ((_k=0; _k<NUM_SHARDS; _k++)); do
     _c=0; for _x in ${SHARD_MEMBERS[$_k]}; do _c=$(( _c + 1 )); done
-    _m=${SHARD_EST_MIN[$_k]:-0}; [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
+    _m=${SHARD_EST_MIN[$_k]:-0}
+    [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
+    [ "${_m}" -lt "${_minm}" ] && _minm=${_m}
+    _summ=$(( _summ + _m ))
     printf '    S%-3d %3d repos  ~%3sm\n' "$(( _k + 1 ))" "${_c}" "${_m}"
     _tot=$(( _tot + _c ))
   done
-  echo ">>> placed ${_tot} repos; makespan floor ~${_maxm}m"
+  echo ">>> placed ${_tot} repos"
+  # Floor stats require a weight table that is index-aligned with REPOS — see
+  # LPT_WEIGHTED above. Unweighted paths (MG_REPOS_FILE override, count-mismatch
+  # fallback) print the counts only rather than a misaligned "heaviest repo".
+  if [ "${LPT_WEIGHTED}" = "1" ]; then
+    # A shard can never finish faster than its single heaviest repo (repos are
+    # unsplittable and run sequentially), so the achievable makespan at ANY
+    # shard count is max(heaviest_repo, total/NUM_SHARDS). Print both so an
+    # unbalanced plan is obvious BEFORE spending money: if ideal < floor, the
+    # extra shards are pure idle and NUM_SHARDS should come down toward
+    # total/heaviest.
+    _heavy=0; _heavy_i=0; _i=0
+    while [ "${_i}" -lt "${TOTAL_REPOS}" ]; do
+      if [ "${REPO_WEIGHTS_SEC[$_i]:-0}" -gt "${_heavy}" ]; then
+        _heavy=${REPO_WEIGHTS_SEC[$_i]}; _heavy_i=${_i}
+      fi
+      _i=$(( _i + 1 ))
+    done
+    _heavy_m=$(( _heavy / 60 ))
+    _ideal_m=$(( _summ / NUM_SHARDS ))
+    echo ">>> heaviest repo: $(basename "${REPOS[$_heavy_i]}" .git) ~${_heavy_m}m  <- unsplittable makespan FLOOR"
+    echo ">>> ideal load (total/${NUM_SHARDS}): ~${_ideal_m}m | planned makespan: ~${_maxm}m | lightest shard: ~${_minm}m"
+    # Only warn when the idle is worth acting on (>10% of the floor). Some slack
+    # under the floor is deliberate — it absorbs repo growth between rounds — so
+    # a WARN on every run would just get ignored.
+    if [ "${_heavy_m}" -gt 0 ] && [ "${_ideal_m}" -lt "$(( _heavy_m * 9 / 10 ))" ]; then
+      _sweet=$(( _summ / _heavy_m ))
+      echo ">>> WARN: ideal load (~${_ideal_m}m) is well BELOW the floor (~${_heavy_m}m) — shards will idle."
+      echo "          ~${_sweet} shards would hit the same makespan for less spot spend."
+    fi
+  fi
   exit 0
 fi
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
