@@ -327,12 +327,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-CPP-057",
-          "anchor": "mg-cpp-057",
-          "title": "Envoy dynamic stat name from runtime value.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-CPP-058",
           "anchor": "mg-cpp-058",
           "title": "Envoy counter/gauge/histogram from dynamic stat name.",
@@ -447,7 +441,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 73
+      "ruleCount": 72
     },
     {
       "id": "csharp",
@@ -8523,9 +8517,15 @@
           "anchor": "mg-lua-073",
           "title": "HAProxy Lua dynamic server or peer address used as metric label.",
           "severity": "medium"
+        },
+        {
+          "id": "MG-LUA-074",
+          "anchor": "mg-lua-074",
+          "title": "APISIX Prometheus active-LLM-connection metric uses",
+          "severity": "high"
         }
       ],
-      "ruleCount": 71
+      "ruleCount": 72
     },
     {
       "id": "php",
