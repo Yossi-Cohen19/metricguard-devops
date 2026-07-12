@@ -1,7 +1,7 @@
 {
   "$generatedBy": "scripts/docs/export_rules_docs_data.py",
   "$note": "Generated; do not edit by hand. See P9-DOC-013.",
-  "ruleCount": 2114,
+  "ruleCount": 2113,
   "familyCount": 26,
   "families": [
     {
@@ -9302,12 +9302,6 @@
           "severity": "medium"
         },
         {
-          "id": "MG-RB-060",
-          "anchor": "mg-rb-060",
-          "title": "Honeycomb start_span block adding dynamic fields.",
-          "severity": "medium"
-        },
-        {
           "id": "MG-RB-061",
           "anchor": "mg-rb-061",
           "title": "ActiveSupport::Notifications.instrument with dynamic event name — unbounded.",
@@ -9386,7 +9380,7 @@
           "severity": "medium"
         }
       ],
-      "ruleCount": 73
+      "ruleCount": 72
     },
     {
       "id": "rust",
