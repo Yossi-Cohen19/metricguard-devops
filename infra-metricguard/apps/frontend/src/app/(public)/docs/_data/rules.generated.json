@@ -1,7 +1,7 @@
 {
   "$generatedBy": "scripts/docs/export_rules_docs_data.py",
   "$note": "Generated; do not edit by hand. See P9-DOC-013.",
-  "ruleCount": 2114,
+  "ruleCount": 2113,
   "familyCount": 26,
   "families": [
     {
@@ -7659,12 +7659,6 @@
           "severity": "high"
         },
         {
-          "id": "MG-JSON-CWA-003",
-          "anchor": "mg-json-cwa-003",
-          "title": "Remove or bound the dynamic value for the affected metric label.",
-          "severity": "high"
-        },
-        {
           "id": "MG-JSON-DD-002",
           "anchor": "mg-json-dd-002",
           "title": "Remove or bound the dynamic value for the affected metric label.",
@@ -7701,7 +7695,7 @@
           "severity": "high"
         }
       ],
-      "ruleCount": 133
+      "ruleCount": 132
     },
     {
       "id": "kotlin",
