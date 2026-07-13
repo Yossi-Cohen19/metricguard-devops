@@ -1,7 +1,7 @@
 {
   "$generatedBy": "scripts/docs/export_rules_docs_data.py",
   "$note": "Generated; do not edit by hand. See P9-DOC-013.",
-  "ruleCount": 2113,
+  "ruleCount": 2112,
   "familyCount": 26,
   "families": [
     {
@@ -7890,7 +7890,7 @@
         {
           "id": "MG-KT-032",
           "anchor": "mg-kt-032",
-          "title": "Micrometer metric builder with .tag() — potential unbounded cardinality.",
+          "title": "Micrometer metric builder with tag evidence — potential unbounded cardinality.",
           "severity": "medium"
         },
         {
