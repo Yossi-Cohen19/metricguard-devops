@@ -16,29 +16,27 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of rounds 1012/1013 on
-#   c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, Round 1016 on c7g.16xlarge @ 62
+#   workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
 #   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28 (rebalanced 2026-07-12, was 40): a shard's wall can never be shorter
-#   than its single heaviest repo, and repos are unsplittable. kubernetes is
-#   the heaviest at 1,642s (~27m), so 1,642s is the MAKESPAN FLOOR at ANY
-#   shard count. Corpus total is 42,884s, and 42,884/1,642 ≈ 26 — so past ~26
-#   shards you are buying vCPU that cannot shorten the run, only idle. At 40
-#   shards the ideal per-shard load was 1,072s, well BELOW the k8s floor: 39
-#   boxes finished ~10m early and waited (round1013 spread 1.59x by plan, 5.4x
-#   in practice on the stale weights). 28 shards lands the makespan ON the
-#   floor (1,642s) at a 1.08x spread — same wall as 40, ~30% less spot spend.
-#   Going below ~26 shards starts pushing the ideal load ABOVE the floor and
-#   the wall grows again. To actually beat 27m you must make kubernetes itself
-#   faster; no launcher change can.
+# WHY 28 (Round 1017 validation hedge): Round 1016's raw elapsed table includes
+#   the classifier and Go aggregate fanout that Phase 1 fixes. Its apparent
+#   4,353s OpenTelemetry-Go floor is therefore deliberately conservative, not
+#   a post-fix shard-count signal. Reducing to the raw-table optimum of 14
+#   shards before validating P1-B/P1-C would pack unaffected repositories too
+#   tightly and could make the first combined validation slower. Keep 28 for
+#   Round 1017 so the known hotspots are isolated and every other raw-weight
+#   shard stays short. Refresh this table and reassess NUM_SHARDS from the
+#   actual post-fix Round 1017 elapsed times before the next corpus launch.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
-# Est. wall time: ~28m scan + ~10m clone/build overhead per shard.
+# Est. wall time: validation-dependent; Round 1016 raw floor was ~73m, while
+# Phase 1 removes substantial classifier/aggregate work from that floor.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -599,23 +597,19 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (458 values). Per-repo MAX of
-# SCAN_RESULT 'elapsed=' across Reports/scans/round{1012,1013}/shard-S*/
-# shard-S*.log (c7g.16xlarge, 62 workers). Drives the LPT shard balancer
+# ONE integer per REPOS[] entry, SAME ORDER (458 values). Per-repo SCAN_RESULT
+# `elapsed=` from Round 1016 (c7g.16xlarge, 62 workers). Drives the LPT balancer
 # below: repos scan sequentially within a shard, so shard wall == sum of
 # its repos' scan times. Keep in sync with REPOS — on count mismatch the
 # balancer logs a warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-12 (was: median of rounds 981/983/985, sum 91,695s).
-# Those weights predated a ~2x engine speedup and had drifted BADLY out of
-# proportion — not uniformly (uniform inflation is harmless, LPT is scale-
-# invariant), but per-repo: kibana 3613->1072, aws-sdk-go-v2 2582->342,
-# moodle 2105->268, while apm-agent-java went 100->616 (cold-~/.m2 Maven
-# classpath resolve, see the D20 note above). LPT trusted the bad numbers
-# and handed whole 64-vCPU boxes a single over-weighted repo: round1013 S1
-# scanned kubernetes ALONE. Result was a 5.4x shard spread (341s..1841s).
-# New sum 42,884s; rounds 1012 and 1013 agree to a median 1.2% / p90 6.4%
-# relative diff on repos >60s, so this table is reproducible, not a fluke.
+# REGENERATED 2026-07-14 from the complete 458/458 Round 1016 timing extract
+# (sum 58,100s). This is a conservative validation table: OpenTelemetry-Go,
+# Cassandra, Kubernetes, VS Code, and other hotspots still include work removed
+# by P1-B/P1-C. Do not use their raw floor to reduce NUM_SHARDS before Round
+# 1017. The purpose of this refresh is to stop the older Round 1012/1013 source
+# population from packing newly enlarged repositories together; Round 1017
+# supplies the first authoritative post-fix weights.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -626,35 +620,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  1072 27 33 9 14 39 37 92 268 61 64 17 18 12 58 17
-  16 74 342 20 34 76 76 13 22 43 82 51 16 68 43 9
-  62 9 20 34 43 68 116 39 302 25 59 59 36 91 28 6
-  67 105 17 232 605 38 113 102 72 60 73 166 14 54 39 26
-  24 18 121 24 110 28 580 147 119 25 112 18 30 205 44 43
-  24 13 13 69 8 58 11 72 549 86 10 19 27 41 48 37
-  8 43 11 26 12 124 107 65 63 59 23 45 47 140 37 22
-  14 13 30 185 33 36 295 47 23 20 37 98 101 26 47 45
-  254 21 145 14 155 63 24 61 27 23 50 54 50 24 416 39
-  146 25 161 46 44 854 139 53 12 96 24 43 51 30 36 12
-  51 53 100 133 59 85 28 27 48 19 24 31 14 464 25 7
-  301 65 55 11 43 123 46 110 526 37 15 29 213 27 29 11
-  83 171 14 15 33 11 41 17 72 49 246 12 57 435 10 51
-  5 27 83 14 34 23 39 44 113 60 122 126 23 66 21 87
-  9 33 33 130 28 84 28 8 11 65 22 14 32 272 227 1480
-  87 76 48 14 28 17 47 12 145 184 16 46 88 23 54 63
-  123 381 39 111 57 102 41 60 20 68 83 24 205 13 247 15
-  32 56 9 43 616 42 23 163 39 49 17 27 49 36 53 1379
-  14 25 23 59 68 48 34 66 13 55 16 15 84 64 35 20
-  12 603 12 21 87 57 83 18 10 18 29 51 37 51 47 422
-  93 379 149 51 41 97 52 9 18 22 50 44 90 289 19 31
-  41 64 93 27 19 68 106 222 15 381 330 16 38 13 72 84
-  32 248 57 15 20 117 30 79 48 36 6 53 23 255 123 58
-  70 535 40 174 16 131 25 18 40 39 77 12 22 13 15 59
-  63 174 320 65 30 595 59 83 47 52 44 39 94 74 1642 21
-  38 34 45 26 84 34 228 827 129 32 148 39 93 264 126 35
-  36 55 12 14 12 297 52 34 147 18 13 86 70 267 487 45
-  69 42 129 48 37 18 15 67 22 48 53 41 16 93 20 30
-  115 33 232 226 275 56 21 14 26 134
+  1528 27 36 10 18 38 36 169 298 64 45 17 24 13 66 18
+  16 72 340 20 25 74 88 13 23 52 83 49 16 70 44 9
+  62 8 20 34 47 78 120 43 298 27 65 55 33 86 43 8
+  56 113 9 240 477 39 115 99 74 54 74 204 15 89 41 26
+  24 19 203 32 115 36 463 168 178 127 110 18 31 200 44 44
+  36 15 15 69 8 67 10 74 1011 117 17 18 21 32 81 35
+  8 43 11 24 11 127 108 73 57 61 24 53 44 131 46 19
+  13 12 33 194 34 45 300 46 24 20 49 92 106 27 48 45
+  248 37 566 15 237 62 24 69 29 22 52 54 52 25 421 40
+  137 28 150 52 42 1006 157 47 11 103 26 43 59 29 39 14
+  41 61 147 151 58 74 38 32 53 28 24 30 14 473 26 8
+  381 68 58 11 47 131 44 99 660 37 15 29 219 41 47 11
+  97 187 14 14 33 12 50 17 72 50 293 14 53 444 10 46
+  6 28 222 15 26 24 42 44 116 63 118 140 23 76 21 92
+  9 29 32 178 27 86 32 12 11 66 23 18 39 289 246 1669
+  105 68 54 16 28 25 46 12 150 345 17 52 91 22 58 69
+  124 399 39 144 63 129 42 83 22 75 82 47 100 13 353 15
+  34 56 9 43 626 46 29 115 45 54 19 35 49 35 53 1489
+  14 26 23 61 61 47 31 70 13 54 18 18 121 66 37 21
+  12 594 12 22 77 56 120 11 10 18 32 52 48 51 50 437
+  110 384 4353 52 44 98 64 9 18 23 47 42 90 333 23 30
+  41 60 116 36 19 84 133 242 16 384 328 23 37 13 92 84
+  34 261 51 16 21 119 40 99 52 38 5 53 24 252 124 63
+  64 1644 34 3318 20 130 23 18 40 44 93 13 39 12 17 60
+  71 263 322 51 42 577 59 89 49 86 50 34 104 90 3847 33
+  39 34 61 31 96 37 229 1050 73 29 149 39 84 296 185 34
+  35 57 12 14 11 297 56 33 196 18 15 92 70 255 530 42
+  93 40 147 48 42 19 15 71 23 50 70 40 15 84 20 31
+  107 33 315 309 350 57 14 16 34 135
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
