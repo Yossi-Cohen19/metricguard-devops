@@ -6,9 +6,16 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, MousePointerClick, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet';
 import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DURATION, EASE } from '@/lib/motion';
+import { getContextWindow } from './hero-xray/context-window';
 import { useXrayTraceSequence } from './hero-xray/use-xray-trace-sequence';
 import { useXraySnapshotMode } from './hero-xray/use-xray-snapshot-mode';
 import { XrayPhaseContext, XrayReducedMotionContext } from './hero-xray/xray-trace-context';
@@ -74,6 +81,11 @@ export function HeroXray() {
   // column). Tab switches auto-close the overlay so users don't carry it
   // across language tabs.
   const [overlay, setOverlay] = useState<XrayOverlaySection>(null);
+  const [mobileSheet, setMobileSheet] = useState<Exclude<XrayOverlaySection, null> | null>(null);
+  const mobileSheetTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const mobileSheetOpenRef = useRef(false);
+  const breakpointSheetCloseRef = useRef(false);
+  const desktopActiveTabRef = useRef<HTMLButtonElement | null>(null);
 
   // Trace sequence — drives the source → param → sink pulse, the CRITICAL
   // badge highlight, and the cost count-up via XrayPhaseContext below.
@@ -93,14 +105,33 @@ export function HeroXray() {
     return () => obs.disconnect();
   }, []);
 
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const desktopQuery = window.matchMedia('(min-width: 1024px)');
+    const closeMismatchedSurface = (event: MediaQueryListEvent) => {
+      if (event.matches) {
+        if (mobileSheetOpenRef.current) {
+          breakpointSheetCloseRef.current = true;
+          mobileSheetOpenRef.current = false;
+          setMobileSheet(null);
+        }
+        return;
+      }
+      setOverlay(null);
+    };
+    desktopQuery.addEventListener('change', closeMismatchedSurface);
+    return () => desktopQuery.removeEventListener('change', closeMismatchedSurface);
+  }, []);
+
   const selectLang = useCallback(
     (lang: XraySampleLang) => {
       setActive(lang);
       setOverlay(null);
+      mobileSheetOpenRef.current = false;
+      setMobileSheet(null);
       const params = new URLSearchParams(searchParams.toString());
       params.set('lang', lang);
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-      emitMarketingEvent('hero_xray_tab_switch', { lang });
     },
     [pathname, router, searchParams],
   );
@@ -118,6 +149,19 @@ export function HeroXray() {
 
   const sample = getXraySample(active);
   const lines = sample.code.split('\n');
+  const contextWindow = getContextWindow(sample.code, sample.highlightLine);
+  const mobileLineNumbers = new Set(contextWindow.lines.map((line) => line.lineNumber));
+  const sourceHop = sample.taintHops.find((hop) => hop.role === 'source');
+  const sinkHop = sample.taintHops.find((hop) => hop.role === 'sink');
+
+  const openMobileSheet = (
+    section: Exclude<XrayOverlaySection, null>,
+    trigger: HTMLButtonElement,
+  ) => {
+    mobileSheetTriggerRef.current = trigger;
+    mobileSheetOpenRef.current = true;
+    setMobileSheet(section);
+  };
 
   return (
     <XrayReducedMotionContext.Provider value={reducedMotion}>
@@ -142,10 +186,33 @@ export function HeroXray() {
       </div>
       <div className="overflow-hidden rounded-2xl border border-border bg-[#0a0e14] shadow-2xl">
         <div
+          className="border-b border-border/60 bg-[#0d1117] p-3 lg:hidden"
+          data-testid="xray-mobile-language-control"
+        >
+          <label
+            htmlFor="hero-xray-language"
+            className="mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-wider text-muted-foreground"
+          >
+            Language
+          </label>
+          <select
+            id="hero-xray-language"
+            value={active}
+            onChange={(event) => selectLang(parseLang(event.target.value))}
+            className="min-h-11 w-full rounded-md border border-border bg-background px-3 py-2 font-mono text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-sky-400"
+          >
+            {LANG_ORDER.map((lang) => (
+              <option key={lang} value={lang}>
+                {XRAY_SAMPLES[lang].displayName}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div
           role="tablist"
           aria-label="Language"
           onKeyDown={onKeyDown}
-          className="flex flex-wrap items-center gap-y-0 border-b border-border/60 bg-[#0d1117]"
+          className="hidden flex-wrap items-center gap-y-0 border-b border-border/60 bg-[#0d1117] lg:flex"
         >
           {LANG_ORDER.map((lang) => (
             <button
@@ -154,6 +221,7 @@ export function HeroXray() {
               role="tab"
               aria-selected={active === lang}
               tabIndex={active === lang ? 0 : -1}
+              ref={active === lang ? desktopActiveTabRef : undefined}
               onClick={() => selectLang(lang)}
               className={`px-3 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
                 active === lang
@@ -169,15 +237,15 @@ export function HeroXray() {
           {sample.filename}
         </div>
 
-        {/* IDE area — fixed 360px height. Inside: a 2-col grid (code 1fr +
-            annotation 300px) so the annotation card no longer sits
-            absolutely on top of the code (which was clipping long lines).
-            Overlay popover renders as the grid's sibling at z-30 so it can
-            cover BOTH columns when open. */}
-        <div className="relative h-[360px]">
-          <div className="grid h-full grid-cols-1 gap-0 lg:grid-cols-[minmax(0,1fr)_300px]">
+        {/* Mobile uses natural height; desktop preserves the fixed-height IDE
+            and two-column code + annotation surface. */}
+        <div className="relative lg:h-[360px]" data-testid="xray-ide">
+          <div className="grid grid-cols-1 gap-0 lg:h-full lg:min-h-0 lg:grid-cols-[minmax(0,1fr)_300px]">
             {/* Code column */}
-            <div className="relative overflow-hidden border-b border-border/40 p-5 lg:border-b-0 lg:border-r">
+            <div
+              className="relative overflow-visible border-b border-border/40 p-5 lg:min-h-0 lg:overflow-hidden lg:border-b-0 lg:border-r"
+              data-testid="xray-code-pane"
+            >
               <div
                 data-testid="hero-xray-scanlines"
                 aria-hidden="true"
@@ -188,19 +256,32 @@ export function HeroXray() {
                 }}
               />
               <pre
-                className="h-full overflow-x-auto overflow-y-auto rounded-sm font-mono text-[10px] leading-5 outline-none focus-visible:ring-2 focus-visible:ring-sky-400 md:text-[11.5px] md:leading-[1.45]"
+                data-testid="xray-code"
+                className="overflow-visible whitespace-pre-wrap break-words rounded-sm font-mono text-[10px] leading-5 [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-sky-400 md:text-[11.5px] md:leading-[1.45] lg:h-full lg:overflow-x-auto lg:overflow-y-auto lg:whitespace-pre lg:break-normal lg:[overflow-wrap:normal]"
                 tabIndex={0}
                 aria-label={`${sample.displayName} finding code`}
               >
+                {contextWindow.hasLeadingEllipsis && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="xray-context-leading-ellipsis"
+                    className="flex text-muted-foreground/70 lg:hidden"
+                  >
+                    <span className="w-8 shrink-0 pr-2 text-right">…</span>
+                    <span>…</span>
+                  </div>
+                )}
                 {lines.map((line, i) => {
                   const lineNo = i + 1;
                   const isHighlight = lineNo === sample.highlightLine;
+                  const isInMobileWindow = mobileLineNumbers.has(lineNo);
                   return (
                     <div
                       key={lineNo}
+                      data-line-number={lineNo}
                       data-trace-line={isHighlight ? 'source' : undefined}
                       data-trace-state={isHighlight ? phase : undefined}
-                      className={`relative flex ${
+                      className={`relative ${isInMobileWindow ? 'flex' : 'hidden lg:flex'} ${
                         isHighlight
                           ? 'bg-red-400/20 ring-1 ring-inset ring-red-300/50'
                           : ''
@@ -221,26 +302,164 @@ export function HeroXray() {
                         {lineNo}
                       </span>
                       <code
-                        className={
+                        className={`min-w-0 flex-1 ${
                           isHighlight
-                            ? 'flex-1 font-semibold text-red-300'
+                            ? 'font-semibold text-red-300'
                             : 'text-foreground'
-                        }
+                        }`}
                       >
-                        {line || ' '}
+                        {line}
                       </code>
                     </div>
                   );
                 })}
+                {contextWindow.hasTrailingEllipsis && (
+                  <div
+                    aria-hidden="true"
+                    data-testid="xray-context-trailing-ellipsis"
+                    className="flex text-muted-foreground/70 lg:hidden"
+                  >
+                    <span className="w-8 shrink-0 pr-2 text-right">…</span>
+                    <span>…</span>
+                  </div>
+                )}
               </pre>
             </div>
 
-            {/* Annotation column */}
-            <HeroXrayAnnotation
-              sample={sample}
-              activeOverlay={overlay}
-              onOpenOverlay={(section) => setOverlay(section)}
-            />
+            {/* Desktop annotation column remains the existing implementation. */}
+            <div
+              className="hidden lg:block lg:h-full lg:min-h-0"
+              data-testid="xray-annotation-pane"
+            >
+              <HeroXrayAnnotation
+                sample={sample}
+                activeOverlay={overlay}
+                onOpenOverlay={(section) => setOverlay(section)}
+              />
+            </div>
+
+            <div
+              className="space-y-4 border-b border-border/40 p-4 lg:hidden"
+              data-testid="xray-mobile-summary"
+            >
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-lg border border-border/50 bg-card/30 p-3">
+                  <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Source
+                  </dt>
+                  <dd
+                    className="mt-1 flex flex-col gap-1 break-words text-sm text-foreground [overflow-wrap:anywhere]"
+                    data-testid="xray-mobile-source"
+                  >
+                    {sourceHop ? (
+                      <>
+                        <span>{sourceHop.symbol}</span>
+                        <span
+                          className="font-mono text-[10px] tabular-nums text-muted-foreground"
+                          data-testid="xray-mobile-source-location"
+                        >
+                          {sourceHop.file}:{sourceHop.line}
+                        </span>
+                      </>
+                    ) : (
+                      'Not separately resolved in this example.'
+                    )}
+                  </dd>
+                </div>
+                <div className="rounded-lg border border-border/50 bg-card/30 p-3">
+                  <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Sink
+                  </dt>
+                  <dd
+                    className="mt-1 flex flex-col gap-1 break-words text-sm text-foreground [overflow-wrap:anywhere]"
+                    data-testid="xray-mobile-sink"
+                  >
+                    {sinkHop ? (
+                      <>
+                        <span>{sinkHop.symbol}</span>
+                        <span
+                          className="font-mono text-[10px] tabular-nums text-muted-foreground"
+                          data-testid="xray-mobile-sink-location"
+                        >
+                          {sinkHop.file}:{sinkHop.line}
+                        </span>
+                      </>
+                    ) : (
+                      'Not separately resolved in this example.'
+                    )}
+                  </dd>
+                </div>
+                <div className="rounded-lg border border-red-300/30 bg-red-400/[0.06] p-3">
+                  <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Verdict
+                  </dt>
+                  <dd
+                    className="mt-1 font-mono text-sm font-semibold text-red-300"
+                    data-testid="xray-mobile-verdict"
+                  >
+                    CRITICAL · UNBOUNDED
+                  </dd>
+                </div>
+                <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/[0.05] p-3">
+                  <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Proof
+                  </dt>
+                  <dd
+                    className="mt-1 break-words font-mono text-sm text-emerald-300 [overflow-wrap:anywhere]"
+                    data-testid="xray-mobile-proof"
+                  >
+                    Static trace · {sample.ruleId}
+                  </dd>
+                </div>
+              </dl>
+
+              <ol
+                aria-label="Source to sink trace"
+                className="flex flex-col gap-2"
+                data-testid="xray-mobile-trace"
+              >
+                {sample.taintHops.map((hop) => (
+                  <li
+                    key={`${hop.role}-${hop.file}-${hop.line}`}
+                    className="flex min-w-0 items-start gap-2 rounded-md border border-border/40 px-3 py-2"
+                  >
+                    <span className="w-12 shrink-0 pt-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-sky-300">
+                      {hop.role}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                      <span className="break-words text-xs text-foreground [overflow-wrap:anywhere]">
+                        {hop.symbol}
+                      </span>
+                      <span
+                        className="break-all font-mono text-[10px] tabular-nums text-muted-foreground"
+                        data-testid={`xray-mobile-trace-location-${hop.role}`}
+                      >
+                        {hop.file}:{hop.line}
+                      </span>
+                    </span>
+                  </li>
+                ))}
+              </ol>
+
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  className="min-h-11 rounded-md border border-sky-400/40 px-3 py-2 text-sm text-sky-200 hover:bg-sky-400/10"
+                  data-testid="xray-mobile-why-button"
+                  onClick={(event) => openMobileSheet('why', event.currentTarget)}
+                >
+                  Why is this risky?
+                </button>
+                <button
+                  type="button"
+                  className="min-h-11 rounded-md border border-emerald-500/40 px-3 py-2 text-sm text-emerald-200 hover:bg-emerald-500/10"
+                  data-testid="xray-mobile-fix-button"
+                  onClick={(event) => openMobileSheet('fix', event.currentTarget)}
+                >
+                  How to fix
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* Why / Remediation overlay — covers the full IDE area when
@@ -253,10 +472,92 @@ export function HeroXray() {
               onClose={() => setOverlay(null)}
             />
           )}
+
+          <Sheet
+            open={mobileSheet !== null}
+            onOpenChange={(open) => {
+              if (!open) {
+                mobileSheetOpenRef.current = false;
+                setMobileSheet(null);
+              }
+            }}
+          >
+            <SheetContent
+              side="bottom"
+              className="lg:hidden"
+              data-testid="xray-mobile-sheet"
+              onCloseAutoFocus={(event) => {
+                event.preventDefault();
+                if (breakpointSheetCloseRef.current) {
+                  breakpointSheetCloseRef.current = false;
+                  mobileSheetTriggerRef.current = null;
+                  desktopActiveTabRef.current?.focus();
+                  return;
+                }
+                mobileSheetTriggerRef.current?.focus();
+                mobileSheetTriggerRef.current = null;
+              }}
+            >
+              <SheetHeader>
+                <SheetTitle>
+                  {mobileSheet === 'fix' ? 'How to fix' : 'Why this is risky'}
+                </SheetTitle>
+                <SheetDescription>
+                  {sample.displayName} · {sample.ruleId}
+                </SheetDescription>
+              </SheetHeader>
+
+              {mobileSheet === 'fix' ? (
+                <div className="space-y-4" data-testid="xray-mobile-fix-content">
+                  <p className="text-sm leading-relaxed text-emerald-200">
+                    {sample.remediation.subtitle}
+                  </p>
+                  <div className="space-y-3 font-mono text-xs">
+                    <div
+                      className="space-y-1 rounded-md border border-red-400/20 bg-red-400/[0.04] p-3"
+                      data-testid="xray-mobile-fix-before"
+                    >
+                      {sample.remediation.codeBefore.map((line, index) => (
+                        <code
+                          key={`mobile-before-${index}-${line}`}
+                          className="block whitespace-pre-wrap break-words text-red-300 [overflow-wrap:anywhere]"
+                        >
+                          {line}
+                        </code>
+                      ))}
+                    </div>
+                    <div
+                      className="space-y-1 rounded-md border border-emerald-500/20 bg-emerald-500/[0.04] p-3"
+                      data-testid="xray-mobile-fix-after"
+                    >
+                      {sample.remediation.codeAfter.map((line, index) => (
+                        <code
+                          key={`mobile-after-${index}-${line}`}
+                          className="block whitespace-pre-wrap break-words text-emerald-300 [overflow-wrap:anywhere]"
+                        >
+                          {line}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    {sample.remediation.explanation}
+                  </p>
+                </div>
+              ) : (
+                <p
+                  className="text-sm leading-relaxed text-muted-foreground"
+                  data-testid="xray-mobile-why-content"
+                >
+                  {sample.whyRisky}
+                </p>
+              )}
+            </SheetContent>
+          </Sheet>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-[#0d1117] px-5 py-3">
-          <ul className="flex items-baseline gap-3.5" aria-label="Severity distribution">
+          <ul className="hidden items-baseline gap-3.5 lg:flex" aria-label="Severity distribution">
             {SEVERITY_STRIP.map((s) => (
               <li
                 key={s.key}
@@ -279,9 +580,16 @@ export function HeroXray() {
             ))}
           </ul>
 
+          <div
+            className="font-mono text-xs font-semibold text-red-300 lg:hidden"
+            data-testid="xray-mobile-outcome"
+          >
+            CRITICAL · UNBOUNDED
+          </div>
+
           <Link
             href="/sign-up?utm_source=hero_xray"
-            className="flex items-center gap-1 rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-red-300/50 hover:text-foreground"
+            className="flex min-h-11 w-full items-center justify-center gap-1 rounded-full border border-border/60 px-3 py-1 text-xs text-muted-foreground transition-colors hover:border-red-300/50 hover:text-foreground lg:w-auto"
           >
             Try with your code <ArrowRight aria-hidden="true" className="h-3 w-3" />
           </Link>

@@ -28,4 +28,21 @@ test.describe('Landing hero — accessibility + interaction', () => {
     expect(animation).toBe('none');
     await ctx.close();
   });
+
+  test('mobile X-Ray and bottom Sheet have zero axe violations', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/?lang=go&snapshot=true&ambient=off');
+
+    const heroResults = await new AxeBuilder({ page })
+      .include('[data-testid="hero-xray"]')
+      .analyze();
+    expect(heroResults.violations).toEqual([]);
+
+    await page.getByTestId('xray-mobile-why-button').click();
+    await expect(page.getByRole('dialog', { name: 'Why this is risky' })).toBeVisible();
+    const sheetResults = await new AxeBuilder({ page })
+      .include('[data-testid="xray-mobile-sheet"]')
+      .analyze();
+    expect(sheetResults.violations).toEqual([]);
+  });
 });

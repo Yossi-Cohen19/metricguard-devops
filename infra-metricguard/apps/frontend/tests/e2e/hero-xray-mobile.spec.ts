@@ -1,0 +1,196 @@
+import { expect, test } from '@playwright/test';
+
+const MOBILE_VIEWPORTS = [
+  { width: 320, height: 800 },
+  { width: 375, height: 812 },
+  { width: 390, height: 844 },
+  { width: 430, height: 932 },
+  { width: 768, height: 1024 },
+] as const;
+
+async function expectNoClosedNestedScroll(page: import('@playwright/test').Page) {
+  const scrollRegions = await page.getByTestId('hero-xray').locator('*').evaluateAll((elements) =>
+    elements.flatMap((element) => {
+      const node = element as HTMLElement;
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      const visible = style.display !== 'none' && style.visibility !== 'hidden' && rect.width > 0 && rect.height > 0;
+      const overflows = node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1;
+      const scrollable = /(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`);
+      return visible && overflows && scrollable
+        ? [{ testid: node.dataset.testid ?? null, tag: node.tagName.toLowerCase() }]
+        : [];
+    }),
+  );
+  expect(scrollRegions).toEqual([]);
+}
+
+async function expectMinimumTarget(locator: import('@playwright/test').Locator) {
+  const box = await locator.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.height).toBeGreaterThanOrEqual(44);
+  expect(box!.width).toBeGreaterThanOrEqual(44);
+}
+
+async function swipeUpInsideCode(
+  page: import('@playwright/test').Page,
+  context: import('@playwright/test').BrowserContext,
+) {
+  const code = page.getByTestId('xray-code');
+  await code.scrollIntoViewIfNeeded();
+  const box = await code.boundingBox();
+  expect(box).not.toBeNull();
+  const viewport = page.viewportSize()!;
+  const x = Math.max(20, Math.min(viewport.width - 20, box!.x + box!.width / 2));
+  const startY = Math.max(120, Math.min(viewport.height - 80, box!.y + box!.height * 0.75));
+  const endY = Math.max(40, startY - 240);
+  const before = await page.evaluate(() => window.scrollY);
+  const cdp = await context.newCDPSession(page);
+
+  await cdp.send('Input.dispatchTouchEvent', {
+    type: 'touchStart',
+    touchPoints: [{ x, y: startY, radiusX: 2, radiusY: 2, force: 1 }],
+  });
+  for (let step = 1; step <= 6; step += 1) {
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [
+        {
+          x,
+          y: startY + ((endY - startY) * step) / 6,
+          radiusX: 2,
+          radiusY: 2,
+          force: 1,
+        },
+      ],
+    });
+    await page.waitForTimeout(32);
+  }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(before + 20);
+}
+
+for (const viewport of MOBILE_VIEWPORTS) {
+  test.describe(`Hero X-Ray mobile ${viewport.width}x${viewport.height}`, () => {
+    test.use({ viewport, hasTouch: true, isMobile: true });
+
+    test('has a non-trapping, reload-stable mobile interaction surface', async ({ page, context }) => {
+      await page.goto('/?lang=go&snapshot=true&ambient=off&campaign=phase13');
+
+      const hero = page.getByTestId('hero-xray');
+      const select = page.getByRole('combobox', { name: 'Language' });
+      await expect(select).toBeVisible();
+      await expect(page.getByRole('tablist', { name: 'Language' })).toBeHidden();
+      await expect(page.getByTestId('xray-mobile-summary')).toBeVisible();
+      await expect(page.getByLabel('Finding annotation')).toBeHidden();
+      await expect(page.getByTestId('xray-mobile-outcome')).toHaveText('CRITICAL · UNBOUNDED');
+      await expect(page.getByLabel('Severity distribution')).toBeHidden();
+      await expect(page.locator('[data-severity]:visible')).toHaveCount(0);
+
+      const documentOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+      expect(documentOverflow).toBeLessThanOrEqual(1);
+      await expectNoClosedNestedScroll(page);
+
+      await expectMinimumTarget(select);
+      await expectMinimumTarget(page.getByTestId('xray-mobile-why-button'));
+      await expectMinimumTarget(page.getByTestId('xray-mobile-fix-button'));
+      await expectMinimumTarget(page.getByRole('link', { name: /Try with your code/i }));
+
+      const duplicateIds = await hero.locator('[id]').evaluateAll((elements) => {
+        const counts = new Map<string, number>();
+        for (const element of elements) {
+          counts.set(element.id, (counts.get(element.id) ?? 0) + 1);
+        }
+        return [...counts.entries()].filter(([, count]) => count > 1);
+      });
+      expect(duplicateIds).toEqual([]);
+
+      await select.selectOption('lua');
+      await expect(page).toHaveURL(/(?:\?|&)lang=lua(?:&|$)/);
+      await expect(page).toHaveURL(/(?:\?|&)campaign=phase13(?:&|$)/);
+      await page.reload();
+      await expect(select).toHaveValue('lua');
+      await expect(page.locator('[data-line-number="8"]')).toBeVisible();
+      await expect(page.getByTestId('xray-context-leading-ellipsis')).toBeVisible();
+      await expect(page.getByTestId('xray-context-trailing-ellipsis')).toHaveCount(0);
+
+      const whyButton = page.getByTestId('xray-mobile-why-button');
+      await whyButton.click();
+      await expect(page.getByRole('dialog', { name: 'Why this is risky' })).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(whyButton).toBeFocused();
+
+      const fixButton = page.getByTestId('xray-mobile-fix-button');
+      await fixButton.click();
+      await expect(page.getByRole('dialog', { name: 'How to fix' })).toBeVisible();
+      const backdrop = page.locator('body > div.fixed.inset-0[data-state="open"]');
+      await expect(backdrop).toBeVisible();
+      await backdrop.click({ position: { x: 8, y: 8 } });
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect(fixButton).toBeFocused();
+
+      await swipeUpInsideCode(page, context);
+    });
+  });
+}
+
+test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scrolling, and overlay', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?lang=go&snapshot=true&ambient=off');
+
+  await expect(page.getByRole('combobox', { name: 'Language' })).toBeHidden();
+  await expect(page.getByRole('tablist', { name: 'Language' })).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(22);
+  await expect(page.getByLabel('Finding annotation')).toBeVisible();
+  await expect(page.getByTestId('xray-mobile-summary')).toBeHidden();
+  await expect(page.getByLabel('Severity distribution')).toBeVisible();
+  await expect(page.getByTestId('xray-ide')).toHaveCSS('height', '360px');
+  await expect(page.getByTestId('xray-code')).toHaveCSS('overflow-x', 'auto');
+  await expect(page.getByTestId('xray-code')).toHaveCSS('overflow-y', 'auto');
+
+  const ideBox = await page.getByTestId('xray-ide').boundingBox();
+  const codePaneBox = await page.getByTestId('xray-code-pane').boundingBox();
+  const annotationPaneBox = await page.getByTestId('xray-annotation-pane').boundingBox();
+  expect(ideBox).not.toBeNull();
+  expect(codePaneBox).not.toBeNull();
+  expect(annotationPaneBox).not.toBeNull();
+  expect(codePaneBox!.height).toBeLessThanOrEqual(ideBox!.height + 1);
+  expect(annotationPaneBox!.height).toBeLessThanOrEqual(ideBox!.height + 1);
+  expect(codePaneBox!.y + codePaneBox!.height).toBeLessThanOrEqual(ideBox!.y + ideBox!.height + 1);
+  expect(annotationPaneBox!.y + annotationPaneBox!.height).toBeLessThanOrEqual(
+    ideBox!.y + ideBox!.height + 1,
+  );
+
+  await page.getByTestId('xray-why-risky-toggle').click();
+  await expect(page.getByTestId('xray-overlay-why')).toBeVisible();
+  await expect(page.getByTestId('xray-why-risky-body')).toContainText('Datadog resource name');
+});
+
+test('entering the desktop breakpoint closes the controlled mobile Sheet', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?lang=go&snapshot=true&ambient=off');
+  await page.getByTestId('xray-mobile-why-button').click();
+  await expect(page.getByRole('dialog', { name: 'Why this is risky' })).toBeVisible();
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const activeTab = page.getByRole('tab', { name: 'Go', exact: true });
+  await expect(activeTab).toBeVisible();
+  await expect(activeTab).toHaveAttribute('aria-selected', 'true');
+  await expect(activeTab).toBeFocused();
+});
+
+test('entering mobile closes the desktop-only expansion overlay', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?lang=go&snapshot=true&ambient=off');
+  await page.getByTestId('xray-why-risky-toggle').click();
+  await expect(page.getByTestId('xray-overlay-why')).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByTestId('xray-overlay-why')).toHaveCount(0);
+  await expect(page.getByRole('combobox', { name: 'Language' })).toBeVisible();
+  await expect(page.getByTestId('xray-mobile-summary')).toBeVisible();
+});
