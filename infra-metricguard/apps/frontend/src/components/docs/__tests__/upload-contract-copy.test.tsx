@@ -43,6 +43,8 @@ describe('upload contract copy', () => {
     expect(docs).toContain('metricguard scan . --upload --upload-required');
     expect(docs).toContain('metricguard upload report.sarif');
     expect(docs).toContain('metricguard upload --last');
+    expect(docs).toMatch(/retry\s+the exact cached dashboard payload/);
+    expect(docs).toMatch(/separately prepared SARIF or native MetricGuard JSON report/);
     expect(docs).toMatch(/without a scan receipt is metered\s+separately/);
     expect(docs).toContain('cannot be redeemed');
     expect(docs).toContain('instead of falling back to a new charge');

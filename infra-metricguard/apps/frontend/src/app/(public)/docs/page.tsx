@@ -886,9 +886,12 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 </p>
                 <p>
                   Uploads require HTTPS except for loopback development addresses. If delivery
-                  fails, keep the local report and retry with
-                  <code className="mx-1 font-mono text-xs">metricguard upload FILE</code>. If the
-                  problem continues, email{" "}
+                  from <code className="mx-1 font-mono text-xs">scan --upload</code> fails, retry
+                  the exact cached dashboard payload with
+                  <code className="mx-1 font-mono text-xs">metricguard upload --last</code>. Use
+                  <code className="mx-1 font-mono text-xs">metricguard upload FILE</code> for a
+                  separately prepared SARIF or native MetricGuard JSON report. If the problem
+                  continues, email{" "}
                   <a className="text-primary hover:underline" href="mailto:support@metricguard.io">
                     support@metricguard.io
                   </a>{" "}
