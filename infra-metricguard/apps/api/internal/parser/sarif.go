@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/metricguard/api/internal/model"
 )
 
 // ErrUnrecognizedReportFormat means the report is valid JSON but not SARIF or native MetricGuard JSON.
@@ -41,6 +42,7 @@ func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 // ParseResult contains the outcome of a SARIF parsing operation.
 type ParseResult struct {
 	FindingsInserted int
+	ParseState       model.ReportParseState
 	TeamsUpserted    int
 	Suppressed       int
 	CriticalCount    int
@@ -631,6 +633,23 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 				}
 			}
 		}
+	}
+
+	result.ParseState = model.ReportParseStateClean
+	if result.FindingsInserted > 0 {
+		result.ParseState = model.ReportParseStateFindings
+	}
+	stateTag, err := tx.Exec(ctx,
+		`UPDATE sarif_reports
+		 SET parse_state = $1
+		 WHERE id = $2 AND org_id = $3`,
+		result.ParseState, reportID, orgID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("updating report parse state: %w", err)
+	}
+	if stateTag.RowsAffected() != 1 {
+		return nil, fmt.Errorf("updating report parse state: report not found")
 	}
 
 	if err := tx.Commit(ctx); err != nil {

@@ -221,6 +221,18 @@ func sarifReportCount(t *testing.T, pool *pgxpool.Pool, orgID string) int {
 	return n
 }
 
+func latestReportParseState(t *testing.T, pool *pgxpool.Pool, orgID string) string {
+	t.Helper()
+	var state string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT parse_state FROM sarif_reports WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1`,
+		orgID,
+	).Scan(&state); err != nil {
+		t.Fatalf("read report parse state: %v", err)
+	}
+	return state
+}
+
 func deeplyNestedReport(depth int) any {
 	var node any = map[string]any{"leaf": "x"}
 	for i := 0; i < depth; i++ {
@@ -505,6 +517,9 @@ func TestSarifUpload_ParserFailureIsPartialSuccessWithoutSecretLeak(t *testing.T
 		t.Fatalf("receipt=%q reports=%d, want redeemed/1",
 			status, sarifReportCount(t, pool, org))
 	}
+	if state := latestReportParseState(t, pool, org); state != "needs_attention" {
+		t.Fatalf("parse_state=%q, want needs_attention", state)
+	}
 }
 
 func TestSarifUpload_IdempotencyRowCascadesWithRetainedReport(t *testing.T) {
@@ -681,6 +696,9 @@ func TestSarifUpload_EmptyNativeReportAccepted(t *testing.T) {
 	}
 	if got := sarifReportCount(t, pool, org); got != 1 {
 		t.Fatalf("sarif_reports rows=%d, want 1", got)
+	}
+	if state := latestReportParseState(t, pool, org); state != "clean" {
+		t.Fatalf("parse_state=%q, want clean", state)
 	}
 }
 

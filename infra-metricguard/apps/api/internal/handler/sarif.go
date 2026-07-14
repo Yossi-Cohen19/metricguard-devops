@@ -365,9 +365,11 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		defer storeTx.Rollback(ctx)
 		_, err = storeTx.Exec(ctx,
-			`INSERT INTO sarif_reports (id, org_id, repository, commit_sha, branch, tool_name, raw_report, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-			reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport, time.Now().UTC(),
+			`INSERT INTO sarif_reports
+			 (id, org_id, repository, commit_sha, branch, tool_name, raw_report, parse_state, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+			reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport,
+			model.ReportParseStateNeedsAttention, time.Now().UTC(),
 		)
 	}
 	if err == nil && uploadReceiptID != "" {

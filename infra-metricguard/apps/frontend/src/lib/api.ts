@@ -201,6 +201,22 @@ export interface FindingSummary {
   display_cost_basis?: string;
 }
 
+export type ReportParseState = "clean" | "findings" | "needs_attention";
+
+export interface RecentReportSummary {
+  id: string;
+  repository?: string;
+  commit_sha?: string;
+  branch?: string;
+  received_at: string;
+  finding_count: number;
+  parse_state: ReportParseState;
+}
+
+interface RecentReportsResponse {
+  reports: RecentReportSummary[];
+}
+
 // Wave-2 LCFL classifier hint + Wave-3 provider types are defined in the
 // client-safe module `@/lib/lcfl-types` (Codex Gate A BLOCK#3 fix:
 // importing a runtime const from this file dragged server-only deps into
@@ -528,6 +544,14 @@ export async function fetchFindingsList(
 
 export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {
   return apiCall(`/api/v1/findings/${id}`, { licenseKey });
+}
+
+export async function fetchRecentReports(licenseKey: string): Promise<RecentReportSummary[]> {
+  const response = await apiCall<RecentReportsResponse>(
+    "/api/v1/findings/recent-reports",
+    { licenseKey },
+  );
+  return Array.isArray(response.reports) ? response.reports : [];
 }
 
 export async function fetchOverview(licenseKey: string): Promise<FinOpsOverview> {

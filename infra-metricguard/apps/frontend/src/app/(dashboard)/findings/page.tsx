@@ -1,7 +1,16 @@
 export const dynamic = "force-dynamic";
 
+import Link from "next/link";
 import { safeAuth } from "@/lib/auth-helper";
-import { fetchFindingsList, fetchOrgSettings, type FindingSummary, type OrgScaleProfile } from "@/lib/api";
+import {
+  ApiResponseError,
+  fetchFindingsList,
+  fetchOrgSettings,
+  fetchRecentReports,
+  type FindingSummary,
+  type OrgScaleProfile,
+  type RecentReportSummary,
+} from "@/lib/api";
 import { withResolvedImpact } from "@/lib/impact-methodology";
 import { FindingsTabs } from "@/components/dashboard/findings-tabs";
 import { EmptyState } from "@/components/dashboard/empty-state";
@@ -37,18 +46,32 @@ function parseFindingIds(value: string | string[] | undefined): string[] | undef
   return ids.length > 0 ? ids : undefined;
 }
 
-async function loadFindings(
+type FindingsData = {
+  kind: "ok";
+  findings: FindingSummary[];
+  reports: RecentReportSummary[];
+} | {
+  kind: "authorization";
+} | {
+  kind: "unavailable";
+};
+
+async function loadFindingsData(
   licenseKey: string,
   filters: FindingsSearchParams = {},
-): Promise<FindingSummary[] | null> {
+): Promise<FindingsData> {
   try {
-    return await fetchFindingsList(licenseKey, {
-      status: "open",
-      repository: firstParam(filters.repository),
-      finding_ids: parseFindingIds(filters.finding_ids),
-      sort: "cost",
-      allPages: true,
-    });
+    const [findings, reports] = await Promise.all([
+      fetchFindingsList(licenseKey, {
+        status: "open",
+        repository: firstParam(filters.repository),
+        finding_ids: parseFindingIds(filters.finding_ids),
+        sort: "cost",
+        allPages: true,
+      }),
+      fetchRecentReports(licenseKey),
+    ]);
+    return { kind: "ok", findings, reports };
   } catch (err) {
     // Audit batch rank=30 — structured fallback line so the outage is
     // visible in pod stdout. The page now distinguishes a thrown
@@ -59,11 +82,14 @@ async function loadFindings(
       "[dashboard:findings] render fallback",
       JSON.stringify({
         route: "/findings",
-        loader: "loadFindings",
+        loader: "loadFindingsData",
         message: err instanceof Error ? err.message : String(err),
       }),
     );
-    return null;
+    if (err instanceof ApiResponseError && (err.status === 401 || err.status === 403)) {
+      return { kind: "authorization" };
+    }
+    return { kind: "unavailable" };
   }
 }
 
@@ -88,11 +114,6 @@ export default async function FindingsPage({
     await safeAuth();
     const params = (await searchParams) ?? {};
     const licenseKey = await getLicenseKey();
-    const [rawFindings, scaleProfile] = licenseKey
-      ? await Promise.all([loadFindings(licenseKey, params), loadScaleProfile(licenseKey)])
-      : [null, {} as OrgScaleProfile];
-    const findings = rawFindings?.map((finding) => withResolvedImpact(finding, scaleProfile)) ?? rawFindings;
-
     if (!licenseKey) {
       return (
         <div className="space-y-6">
@@ -101,10 +122,32 @@ export default async function FindingsPage({
         </div>
       );
     }
-    // Audit batch rank=30 — distinguish loader-throw (findings === null)
-    // from explicit empty-success ([]). The pre-fix shape conflated both
-    // into EmptyState, hiding outages behind a "no findings yet" frame.
-    if (findings === null) {
+
+    const data = await loadFindingsData(licenseKey, params);
+    if (data.kind === "authorization") {
+      return (
+        <div className="space-y-6">
+          <FindingsHeader />
+          <EmptyState
+            variant="no-license"
+            pending
+            title="License access needs attention"
+            description={(
+              <>
+                We could not authorize this organization&apos;s license. Check the key in{" "}
+                <Link className="underline" href="/settings#license-key">Settings</Link>{" "}
+                or email{" "}
+                <a className="underline" href="mailto:support@metricguard.io">
+                  support@metricguard.io
+                </a>
+                .
+              </>
+            )}
+          />
+        </div>
+      );
+    }
+    if (data.kind === "unavailable") {
       return (
         <div className="space-y-6">
           <FindingsHeader />
@@ -112,15 +155,24 @@ export default async function FindingsPage({
         </div>
       );
     }
+
+    const scaleProfile = await loadScaleProfile(licenseKey);
+    const findings = data.findings.map((finding) => withResolvedImpact(finding, scaleProfile));
+    const reports = data.reports;
     if (findings.length === 0) {
+      if (reports.length > 0) {
+        return (
+          <div className="space-y-6">
+            <FindingsHeader />
+            <RecentScansTimeline scans={reports} />
+          </div>
+        );
+      }
       return (
         <div className="space-y-6">
           <FindingsHeader />
           <FindingsEmptyGhostRail />
           <FindingsFirstScanPanel />
-          {/* Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity
-              supporting widget. Renders below the activation panel so the
-              above-the-fold density matches /overview and /teams. */}
           <RecentScansTimeline scans={[]} />
         </div>
       );
@@ -131,6 +183,7 @@ export default async function FindingsPage({
         <FindingsHeader findings={findings} />
         <TopOfBacklogRail findings={findings} />
         <FindingsTabs data={findings} licenseKey={licenseKey} />
+        <RecentScansTimeline scans={reports} />
       </div>
     );
   } catch (err) {

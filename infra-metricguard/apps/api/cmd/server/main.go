@@ -369,6 +369,7 @@ func main() {
 			// the DB. The non-aggregated GETs (list, by id) stay uncapped to
 			// preserve existing pagination / detail-drawer UX.
 			r.Get("/findings", findingsH.List)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/recent-reports", findingsH.RecentReports)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/overview", findingsH.Overview)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/timeline", findingsH.Timeline)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner", findingsH.ByOwner)

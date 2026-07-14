@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/model"
 )
 
 // Golden-fixture integration tests for SARIFParser.Parse. These exercise
@@ -108,6 +109,9 @@ func TestParseGolden_Minimal(t *testing.T) {
 	if result.CriticalCount != 1 {
 		t.Fatalf("CriticalCount = %d, want 1", result.CriticalCount)
 	}
+	if result.ParseState != model.ReportParseStateFindings {
+		t.Fatalf("ParseState = %q, want findings", result.ParseState)
+	}
 
 	// Verify the row landed with the expected fingerprint.
 	var count int
@@ -119,6 +123,15 @@ func TestParseGolden_Minimal(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("expected 1 finding row with fp_minimal_one, got %d", count)
+	}
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT parse_state FROM sarif_reports WHERE id = $1`, reportID,
+	).Scan(&parseState); err != nil {
+		t.Fatalf("select parse_state: %v", err)
+	}
+	if parseState != string(model.ReportParseStateFindings) {
+		t.Fatalf("stored parse_state = %q, want findings", parseState)
 	}
 }
 

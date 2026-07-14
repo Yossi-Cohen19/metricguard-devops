@@ -2,11 +2,17 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/model"
 )
 
 // Item 3 / INFRA-004: the SARIF tenant-write path (sarif_reports + findings) now
@@ -35,15 +41,17 @@ func TestRLS_SARIFReportsAndFindings(t *testing.T) {
 	defer app.Close()
 
 	const orgA, orgB = "org_sarifA", "org_sarifB"
+	cleanup := func() {
+		_, _ = master.Exec(ctx, `DELETE FROM findings WHERE org_id IN ($1,$2)`, orgA, orgB)
+		_, _ = master.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id IN ($1,$2)`, orgA, orgB)
+		_, _ = master.Exec(ctx, `DELETE FROM orgs WHERE org_id IN ($1,$2)`, orgA, orgB)
+	}
+	cleanup()
 	for _, org := range []string{orgA, orgB} {
 		_, _ = master.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	}
 	reportID := uuid.New().String()
-	t.Cleanup(func() {
-		_, _ = master.Exec(ctx, `DELETE FROM findings WHERE org_id IN ($1,$2)`, orgA, orgB)
-		_, _ = master.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id IN ($1,$2)`, orgA, orgB)
-		_, _ = master.Exec(ctx, `DELETE FROM orgs WHERE org_id IN ($1,$2)`, orgA, orgB)
-	})
+	t.Cleanup(cleanup)
 
 	scoped := &OrgScopedDB{app: app}
 	ctxA := context.WithValue(ctx, orgIDKey, orgA)
@@ -95,5 +103,27 @@ func TestRLS_SARIFReportsAndFindings(t *testing.T) {
 		reportID, orgA, "MG-PY-002", "high", "repoA",
 	); err == nil {
 		t.Fatal("RLS WITH CHECK leak: org B inserted a finding tagged org A")
+	}
+
+	h := NewFindingsHandler(scoped, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	request := func(org string) model.RecentReportsResponse {
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/findings/recent-reports", nil)
+		req = req.WithContext(context.WithValue(req.Context(), orgIDKey, org))
+		rec := httptest.NewRecorder()
+		h.RecentReports(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("recent reports for %s: status=%d body=%s", org, rec.Code, rec.Body.String())
+		}
+		var response model.RecentReportsResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatalf("decode recent reports for %s: %v", org, err)
+		}
+		return response
+	}
+	if reports := request(orgA).Reports; len(reports) != 1 || reports[0].ID != reportID {
+		t.Fatalf("org A recent reports = %+v, want own report", reports)
+	}
+	if reports := request(orgB).Reports; len(reports) != 0 {
+		t.Fatalf("RLS recent-report leak: org B saw %+v", reports)
 	}
 }

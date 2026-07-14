@@ -1,31 +1,77 @@
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
-import '@testing-library/jest-dom/vitest';
-import { RecentScansTimeline } from '@/components/findings/recent-scans-timeline';
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
+import { RecentScansTimeline } from "@/components/findings/recent-scans-timeline";
+import type { RecentReportSummary } from "@/lib/api";
 
-// Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity widget pin.
-describe('<RecentScansTimeline /> (Inc 13 Task 13.10)', () => {
-  it('renders 4 skeleton rows + the current CI-scan CTA when empty', () => {
+function report(overrides: Partial<RecentReportSummary> = {}): RecentReportSummary {
+  return {
+    id: "report-1",
+    repository: "acme/widgets",
+    commit_sha: "abcdef1234567890",
+    branch: "main",
+    received_at: "2026-07-14T09:30:00Z",
+    finding_count: 0,
+    parse_state: "clean",
+    ...overrides,
+  };
+}
+
+describe("<RecentScansTimeline />", () => {
+  it("renders a real no-upload state instead of placeholder scan rows", () => {
     render(<RecentScansTimeline scans={[]} />);
-    expect(screen.getAllByTestId('scan-skeleton-row')).toHaveLength(4);
-    // 2026-06-29 bcd1e1c16 changed the empty-state CTA copy to point admins
-    // at wiring CI instead of a generic "run your first scan" instruction.
-    const cta = screen.getByRole('link', { name: /wire the first ci scan/i });
-    expect(cta).toBeInTheDocument();
-    expect(cta.getAttribute('href')).toBe('/settings#license-key');
+    expect(screen.getByTestId("no-upload-state")).toHaveTextContent(
+      "No scans have been uploaded yet.",
+    );
+    expect(screen.getByText("--upload")).toBeInTheDocument();
+    expect(screen.queryByTestId("scan-skeleton-row")).not.toBeInTheDocument();
   });
 
-  it('renders nothing when scans is non-empty (callers own the populated render)', () => {
-    const { container } = render(
+  it("shows a successful clean receipt distinctly from no upload", () => {
+    render(<RecentScansTimeline scans={[report()]} />);
+    const receipt = screen.getByTestId("recent-report-clean");
+    expect(receipt).toHaveTextContent("Upload complete");
+    expect(receipt).toHaveTextContent(
+      "MetricGuard found no dashboard findings in this scan.",
+    );
+    expect(receipt).toHaveTextContent(
+      "acme/widgets, branch main, commit abcdef123456",
+    );
+  });
+
+  it("shows the database-provided stored finding count", () => {
+    render(
       <RecentScansTimeline
-        scans={[{ id: 's1', createdAt: '2026-06-03T00:00:00Z' }]}
+        scans={[report({ parse_state: "findings", finding_count: 12 })]}
       />,
     );
-    expect(container.firstChild).toBeNull();
+    expect(screen.getByTestId("recent-report-findings")).toHaveTextContent(
+      "12 dashboard findings stored",
+    );
   });
 
-  it('carries the empty-state-supporting-widget testid for the cross-page density Playwright spec', () => {
-    render(<RecentScansTimeline scans={[]} />);
-    expect(screen.getByTestId('empty-state-supporting-widget')).toBeInTheDocument();
+  it("shows sanitized needs-attention guidance and the support mailbox", () => {
+    render(
+      <RecentScansTimeline
+        scans={[
+          report({
+            parse_state: "needs_attention",
+            repository: undefined,
+            commit_sha: undefined,
+            branch: undefined,
+          }),
+        ]}
+      />,
+    );
+    const receipt = screen.getByTestId("recent-report-needs_attention");
+    expect(receipt).toHaveTextContent("Upload needs attention");
+    expect(receipt).toHaveTextContent(
+      "finding extraction did not complete",
+    );
+    expect(receipt).toHaveTextContent("Repository metadata hidden");
+    const support = screen.getByRole("link", { name: "support@metricguard.io" });
+    expect(support).toHaveAttribute("href", "mailto:support@metricguard.io");
+    expect(receipt).not.toHaveTextContent("parser");
+    expect(receipt).not.toHaveTextContent("processing");
   });
 });

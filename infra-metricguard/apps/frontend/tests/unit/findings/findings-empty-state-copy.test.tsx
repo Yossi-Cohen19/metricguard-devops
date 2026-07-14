@@ -46,7 +46,11 @@ vi.mock('@/lib/auth-helper', () => ({ safeAuth: vi.fn().mockResolvedValue(undefi
 vi.mock('@/lib/api-server', () => ({ getOrgLicenseKey: vi.fn().mockResolvedValue('mg_test_key') }));
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
-  return { ...actual, fetchFindingsList: vi.fn().mockResolvedValue([]) };
+  return {
+    ...actual,
+    fetchFindingsList: vi.fn().mockResolvedValue([]),
+    fetchRecentReports: vi.fn().mockResolvedValue([]),
+  };
 });
 
 describe('Findings page integration — empty branch activation panel', () => {

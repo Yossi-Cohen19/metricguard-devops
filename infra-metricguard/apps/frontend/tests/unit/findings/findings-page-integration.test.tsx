@@ -85,6 +85,7 @@ describe('Findings page populated branch — Phase 2 integration pin', () => {
             created_at: '2026-05-01',
           },
         ]),
+        fetchRecentReports: vi.fn().mockResolvedValue([]),
       };
     });
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
@@ -116,6 +117,7 @@ describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.
       return {
         ...actual,
         fetchFindingsList: vi.fn().mockResolvedValue([]),
+        fetchRecentReports: vi.fn().mockResolvedValue([]),
       };
     });
     const Page = (await import('@/app/(dashboard)/findings/page')).default;
@@ -138,7 +140,7 @@ describe('Findings page empty branch — Phase 3 integration pin (Tasks 7.2 + 7.
     const licenseCta = getByRole('link', { name: /get license key/i });
     expect(licenseCta).toHaveAttribute('href', '/settings#license-key');
 
-    const recentScanCta = getByRole('link', { name: /wire the first CI scan/i });
+    const recentScanCta = getByRole('link', { name: /set up your first upload/i });
     expect(recentScanCta).toHaveAttribute('href', '/settings#license-key');
   });
 });

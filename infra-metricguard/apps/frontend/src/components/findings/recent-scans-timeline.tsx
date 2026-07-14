@@ -1,61 +1,122 @@
-import Link from 'next/link';
-import { Card } from '@/components/ui/card';
-import { Clock, ArrowRight } from 'lucide-react';
-
-// Plan 4 Phase 3 Inc 13 Task 13.10 — empty-state density parity widget for
-// /findings. Renders 4 skeleton scan rows + a CI onboarding CTA
-// so the empty page has comparable above-the-fold density with /overview
-// and /teams (Spec §5.6 — "Same card geometry — no layout shift later").
-//
-// Pure RSC — no client state, no `'use client'`.
+import Link from "next/link";
+import { AlertCircle, ArrowRight, CheckCircle2, Clock, SearchCheck } from "lucide-react";
+import { Card } from "@/components/ui/card";
+import type { RecentReportSummary, ReportParseState } from "@/lib/api";
 
 export interface RecentScansTimelineProps {
-  /**
-   * Scan list. When empty, the widget renders 4 placeholder skeleton rows
-   * + CTA. When populated, callers should render the real timeline
-   * separately — this widget is the empty-state companion only.
-   */
-  scans?: ReadonlyArray<{ id: string; createdAt: string; label?: string }>;
+  scans?: ReadonlyArray<RecentReportSummary>;
+}
+
+const STATE_COPY: Record<ReportParseState, {
+  title: (count: number) => string;
+  description: string;
+  icon: typeof CheckCircle2;
+  iconClass: string;
+}> = {
+  clean: {
+    title: () => "Upload complete",
+    description: "MetricGuard found no dashboard findings in this scan.",
+    icon: CheckCircle2,
+    iconClass: "text-emerald-600 dark:text-emerald-400",
+  },
+  findings: {
+    title: (count) => `${count} dashboard ${count === 1 ? "finding" : "findings"} stored`,
+    description: "The findings from this scan are ready to review.",
+    icon: SearchCheck,
+    iconClass: "text-primary",
+  },
+  needs_attention: {
+    title: () => "Upload needs attention",
+    description: "MetricGuard received the report, but finding extraction did not complete.",
+    icon: AlertCircle,
+    iconClass: "text-amber-600 dark:text-amber-400",
+  },
+};
+
+function receivedLabel(value: string): string {
+  const received = new Date(value);
+  if (Number.isNaN(received.getTime())) return "Received recently";
+  return new Intl.DateTimeFormat("en", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+  }).format(received);
 }
 
 export function RecentScansTimeline({ scans = [] }: RecentScansTimelineProps) {
-  if (scans.length > 0) {
-    // Populated branch is rendered by callers — this widget is the
-    // empty-state shaped companion. Render nothing when not empty to
-    // avoid the false-duplicate-data CLS surface.
-    return null;
-  }
   return (
     <Card
-      data-testid="empty-state-supporting-widget"
+      data-testid="recent-scans-timeline"
       className="p-4"
-      aria-label="Recent scans (empty)"
+      aria-label="Recent uploads"
     >
       <div className="mb-3 flex items-center gap-2">
         <Clock aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
-        <h3 className="text-sm font-semibold">Recent scans</h3>
+        <h3 className="text-sm font-semibold">Recent uploads</h3>
       </div>
-      <div className="space-y-2">
-        {[0, 1, 2, 3].map((i) => (
-          <div
-            key={i}
-            data-testid="scan-skeleton-row"
-            aria-hidden="true"
-            className="flex items-center gap-3 rounded-md border border-dashed border-border/60 bg-muted/20 px-3 py-2"
+      {scans.length === 0 ? (
+        <div data-testid="no-upload-state" className="rounded-md border border-dashed p-4">
+          <p className="text-sm font-medium">No scans have been uploaded yet.</p>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Run MetricGuard locally or in CI, then add{" "}
+            <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">--upload</code>{" "}
+            when you are ready to send the report.
+          </p>
+          <Link
+            href="/settings#license-key"
+            className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
           >
-            <div className="h-2 w-2 rounded-full bg-muted-foreground/30" />
-            <div className="h-3 w-32 rounded bg-muted-foreground/20" />
-            <div className="ml-auto h-3 w-16 rounded bg-muted-foreground/15 font-mono" />
-          </div>
-        ))}
-      </div>
-      <Link
-        href="/settings#license-key"
-        className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
-      >
-        Wire the first CI scan
-        <ArrowRight aria-hidden="true" className="h-3 w-3" />
-      </Link>
+            Set up your first upload
+            <ArrowRight aria-hidden="true" className="h-3 w-3" />
+          </Link>
+        </div>
+      ) : (
+        <ol className="space-y-2">
+          {scans.map((scan) => {
+            const state = STATE_COPY[scan.parse_state] ?? STATE_COPY.needs_attention;
+            const Icon = state.icon;
+            const revision = [
+              scan.branch ? `branch ${scan.branch}` : undefined,
+              scan.commit_sha ? `commit ${scan.commit_sha.slice(0, 12)}` : undefined,
+            ].filter(Boolean).join(", ");
+            return (
+              <li
+                key={scan.id}
+                data-testid={`recent-report-${scan.parse_state}`}
+                className="rounded-md border border-border/80 bg-muted/10 px-3 py-3"
+              >
+                <div className="flex items-start gap-3">
+                  <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${state.iconClass}`} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                      <p className="text-sm font-medium">{state.title(scan.finding_count)}</p>
+                      <time className="text-xs text-muted-foreground" dateTime={scan.received_at}>
+                        {receivedLabel(scan.received_at)} UTC
+                      </time>
+                    </div>
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                      {state.description}
+                    </p>
+                    <p className="mt-1 truncate font-mono text-xs text-muted-foreground">
+                      {scan.repository || "Repository metadata hidden"}
+                      {revision ? `, ${revision}` : ""}
+                    </p>
+                    {scan.parse_state === "needs_attention" && (
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        Keep your local report and email{" "}
+                        <a className="font-medium text-foreground underline" href="mailto:support@metricguard.io">
+                          support@metricguard.io
+                        </a>{" "}
+                        for help. Do not include the report or a license key unless support asks for it through an approved channel.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </Card>
   );
 }
