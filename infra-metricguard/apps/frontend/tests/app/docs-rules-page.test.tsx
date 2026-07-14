@@ -21,22 +21,25 @@ describe("/docs/rules page", () => {
     const { container } = render(<RulesPage />);
     expect(container.querySelector("#python")).toBeTruthy();
     expect(container.querySelector("#rust")).toBeTruthy();
+    expect(container.querySelector("#json")).toBeTruthy();
   });
 
-  it("renders an anchor for every family (first + last rule sampled)", () => {
-    // Completeness of the data set is guaranteed by the Python drift test
-    // (tests/test_rules_docs_export.py). Here we prove the page maps each
-    // family's data onto resolvable anchors without scanning all ~2.1k rows.
+  it("renders a resolvable anchor for every catalog rule", () => {
     const { container } = render(<RulesPage />);
+    const renderedIds = new Set(
+      Array.from(container.querySelectorAll("[id]"), (node) => node.id),
+    );
     for (const fam of rulesData.families) {
-      expect(container.querySelector(`#${CSS.escape(fam.id)}`), `family ${fam.id}`).toBeTruthy();
-      const sample = [fam.rules[0], fam.rules[fam.rules.length - 1]].filter(Boolean);
-      for (const rule of sample) {
-        expect(
-          container.querySelector(`#${CSS.escape(rule.anchor)}`),
-          `missing anchor for ${rule.id}`,
-        ).toBeTruthy();
+      expect(renderedIds.has(fam.id), `family ${fam.id}`).toBe(true);
+      for (const rule of fam.rules) {
+        expect(renderedIds.has(rule.anchor), `missing anchor for ${rule.id}`).toBe(true);
       }
     }
+  });
+
+  it("does not render duplicate ids", () => {
+    const { container } = render(<RulesPage />);
+    const ids = Array.from(container.querySelectorAll("[id]"), (node) => node.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

@@ -9,7 +9,7 @@ import rulesData from "@/app/(public)/docs/_data/rules.generated.json";
  * Generated MetricGuard finding `docs_url` values point at this page with a
  * per-rule fragment, e.g. `https://metricguard.io/docs/rules/#mg-rs-005`. The
  * rule data is produced offline by `scripts/docs/export_rules_docs_data.py`
- * from the scanner's own rule packs + remediation source of truth and committed
+ * from the scanner's rule packs and production emitter sources, then committed
  * to `_data/rules.generated.json` (drift-guarded by a Python test). Nothing on
  * this page is a hand-maintained duplicate of rule prose.
  *
@@ -23,7 +23,7 @@ type RuleFamily = { id: string; label: string; ruleCount: number; rules: RuleRow
 const FAMILIES = rulesData.families as RuleFamily[];
 
 export const metadata: Metadata = {
-  title: "Rules reference — MetricGuard",
+  title: "Rules reference | MetricGuard",
   description:
     "Every MetricGuard cardinality rule, grouped by language and family, with a " +
     "stable anchor per rule. Findings link here to explain the detected risk.",
@@ -42,6 +42,8 @@ function SeverityBadge({ severity }: { severity: string }) {
   const cls = SEVERITY_STYLES[severity] ?? "border-border/60 bg-muted/40 text-muted-foreground";
   return (
     <span
+      aria-label={`Default severity: ${severity}`}
+      title={`Default severity: ${severity}`}
       className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide ${cls}`}
     >
       {severity}
@@ -66,10 +68,12 @@ export default function RulesPage() {
         </p>
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Rules reference</h1>
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
-          MetricGuard ships {rulesData.ruleCount.toLocaleString()} cardinality rules across{" "}
-          {rulesData.familyCount} language families. Every finding links to its rule anchor
-          here. Run <code className="rounded bg-muted/50 px-1 py-0.5 font-mono text-xs">metricguard
-          rules explain &lt;RULE-ID&gt;</code> for the full remediation with code examples.
+          Browse {rulesData.ruleCount.toLocaleString()} rules generated from the same rule packs
+          and analyzer sources used by the scanner. Every finding links to a stable rule anchor
+          here. For remediation guidance and code examples, run{" "}
+          <code className="rounded bg-muted/50 px-1 py-0.5 font-mono text-xs">
+            metricguard rules explain &lt;RULE-ID&gt;
+          </code>.
         </p>
       </header>
 
