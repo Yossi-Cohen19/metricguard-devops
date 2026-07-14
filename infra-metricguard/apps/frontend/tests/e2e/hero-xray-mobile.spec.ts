@@ -80,12 +80,13 @@ for (const viewport of MOBILE_VIEWPORTS) {
       const hero = page.getByTestId('hero-xray');
       const select = page.getByRole('combobox', { name: 'Language' });
       await expect(select).toBeVisible();
-      await expect(page.getByRole('tablist', { name: 'Language' })).toBeHidden();
+      await expect(page.getByRole('tablist', { name: 'Primary languages' })).toBeHidden();
       await expect(page.getByTestId('xray-mobile-summary')).toBeVisible();
       await expect(page.getByLabel('Finding annotation')).toBeHidden();
       await expect(page.getByTestId('xray-mobile-outcome')).toHaveText('CRITICAL · UNBOUNDED');
-      await expect(page.getByLabel('Severity distribution')).toBeHidden();
-      await expect(page.locator('[data-severity]:visible')).toHaveCount(0);
+      await expect(page.getByTestId('xray-desktop-outcome')).toBeHidden();
+      await expect(page.getByLabel('Severity distribution')).toHaveCount(0);
+      await expect(page.locator('[data-severity]')).toHaveCount(0);
 
       const documentOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -141,15 +142,28 @@ test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scroll
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/?lang=go&snapshot=true&ambient=off');
 
-  await expect(page.getByRole('combobox', { name: 'Language' })).toBeHidden();
-  await expect(page.getByRole('tablist', { name: 'Language' })).toBeVisible();
-  await expect(page.getByRole('tab')).toHaveCount(22);
+  await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toBeHidden();
+  await expect(page.getByRole('tablist', { name: 'Primary languages' })).toBeVisible();
+  await expect(page.getByRole('tab')).toHaveCount(6);
+  await expect(page.getByRole('combobox', { name: 'More languages' }).locator('option')).toHaveCount(17);
   await expect(page.getByLabel('Finding annotation')).toBeVisible();
   await expect(page.getByTestId('xray-mobile-summary')).toBeHidden();
-  await expect(page.getByLabel('Severity distribution')).toBeVisible();
+  await expect(page.getByLabel('Severity distribution')).toHaveCount(0);
+  const desktopOutcome = page.getByTestId('xray-desktop-outcome');
+  await expect(desktopOutcome).toBeVisible();
+  await expect(desktopOutcome).toHaveText('CRITICAL · UNBOUNDED');
+  await expect(desktopOutcome).toHaveCSS('visibility', 'visible');
+  await expect(desktopOutcome).toHaveCSS('opacity', '1');
+  await expect(page.getByTestId('xray-mobile-outcome')).toBeHidden();
   await expect(page.getByTestId('xray-ide')).toHaveCSS('height', '360px');
   await expect(page.getByTestId('xray-code')).toHaveCSS('overflow-x', 'auto');
   await expect(page.getByTestId('xray-code')).toHaveCSS('overflow-y', 'auto');
+  await expect(page.getByTestId('xray-annotation-outcome')).toBeVisible();
+  await expect(page.getByTestId('xray-proof-engine')).toBeVisible();
+  await expect(page.getByTestId('xray-annotation-impact')).toBeVisible();
+  await expect(page.getByTestId('xray-ssa-pill')).toHaveCount(0);
+  await expect(page.locator('[data-severity]')).toHaveCount(0);
+  await expect(page.getByTestId('hero-xray').locator('video')).toHaveCount(0);
 
   const ideBox = await page.getByTestId('xray-ide').boundingBox();
   const codePaneBox = await page.getByTestId('xray-code-pane').boundingBox();
@@ -167,6 +181,110 @@ test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scroll
   await page.getByTestId('xray-why-risky-toggle').click();
   await expect(page.getByTestId('xray-overlay-why')).toBeVisible();
   await expect(page.getByTestId('xray-why-risky-body')).toContainText('Datadog resource name');
+});
+
+for (const viewport of [
+  { width: 1024, height: 768 },
+  { width: 1440, height: 900 },
+]) {
+  test(`Hero X-Ray desktop ${viewport.width} keeps navigation and fixed proof header in bounds`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/?lang=go&snapshot=true&ambient=off&campaign=phase13');
+
+    const hero = page.getByTestId('hero-xray');
+    const more = page.getByRole('combobox', { name: 'More languages' });
+    await expect(page.getByRole('tab')).toHaveCount(6);
+    await expect(more.locator('option:not(:disabled)')).toHaveCount(16);
+    await expect(more).toHaveValue('');
+    await expect(page.getByTestId('xray-ide')).toHaveCSS('height', '360px');
+    await expect(hero.locator('video')).toHaveCount(0);
+
+    const documentOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(documentOverflow).toBeLessThanOrEqual(1);
+
+    const annotation = page.getByLabel('Finding annotation');
+    const header = page.getByTestId('xray-annotation-header');
+    const detailScroll = page.getByTestId('xray-annotation-scroll');
+    const headerBefore = await header.boundingBox();
+    expect(headerBefore).not.toBeNull();
+    await detailScroll.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+    });
+    const headerAfter = await header.boundingBox();
+    expect(headerAfter).not.toBeNull();
+    expect(Math.abs(headerAfter!.y - headerBefore!.y)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('xray-annotation-outcome')).toBeVisible();
+    await expect(page.getByTestId('xray-proof-engine')).toBeVisible();
+    await expect(page.getByTestId('xray-annotation-impact')).toBeVisible();
+
+    const annotationOverflow = await annotation.evaluate((node) => ({
+      outerX: node.scrollWidth - node.clientWidth,
+      detailX:
+        node.querySelector<HTMLElement>('[data-testid="xray-annotation-scroll"]')!.scrollWidth -
+        node.querySelector<HTMLElement>('[data-testid="xray-annotation-scroll"]')!.clientWidth,
+    }));
+    expect(annotationOverflow.outerX).toBeLessThanOrEqual(1);
+    expect(annotationOverflow.detailX).toBeLessThanOrEqual(1);
+
+    const visibleScrollableRegions = await hero.locator('*').evaluateAll((elements) =>
+      elements.flatMap((element) => {
+        const node = element as HTMLElement;
+        const style = getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        const overflows =
+          node.scrollWidth > node.clientWidth + 1 || node.scrollHeight > node.clientHeight + 1;
+        const scrollable = /(auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`);
+        return rect.width > 0 && rect.height > 0 && overflows && scrollable
+          ? [node.dataset.testid ?? node.getAttribute('aria-label') ?? node.tagName]
+          : [];
+      }),
+    );
+    expect(visibleScrollableRegions.sort()).toEqual([
+      'xray-annotation-scroll',
+      'xray-code',
+    ]);
+  });
+}
+
+test('desktop secondary language persists with query parameters and primary keyboard focus is roving', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?campaign=phase13&snapshot=true&ambient=off&lang=lua');
+
+  const more = page.getByRole('combobox', { name: 'More languages' });
+  await expect(more).toHaveValue('lua');
+  await expect(more).toHaveAttribute('data-secondary-active', 'true');
+  for (const tab of await page.getByRole('tab').all()) {
+    await expect(tab).toHaveAttribute('aria-selected', 'false');
+  }
+  const goTab = page.getByRole('tab', { name: 'Go', exact: true });
+  await expect(goTab).toHaveAttribute('tabindex', '0');
+  await expect(page.getByTestId('xray-code')).toContainText('ngx.var.upstream_addr');
+  await expect(page).toHaveURL(/(?:\?|&)campaign=phase13(?:&|$)/);
+  await page.reload();
+  await expect(more).toHaveValue('lua');
+  // SSR now supplies Lua immediately. Wait until React attaches the controlled
+  // select handler; the server-rendered value alone is not hydration evidence.
+  await expect.poll(() => more.evaluate((node) =>
+    Object.keys(node).some((key) => key.startsWith('__reactProps$')),
+  )).toBe(true);
+
+  await more.selectOption('yaml');
+  await expect(page).toHaveURL(/(?:\?|&)lang=yaml(?:&|$)/);
+  await expect(page).toHaveURL(/(?:\?|&)campaign=phase13(?:&|$)/);
+  await expect(more).toHaveValue('yaml');
+
+  await goTab.focus();
+  await page.keyboard.press('ArrowLeft');
+  const rustTab = page.getByRole('tab', { name: 'Rust', exact: true });
+  await expect(rustTab).toBeFocused();
+  await expect(rustTab).toHaveAttribute('aria-selected', 'true');
+  await expect(more).toHaveValue('');
+  await page.keyboard.press('Home');
+  await expect(goTab).toBeFocused();
+  await page.keyboard.press('End');
+  await expect(rustTab).toBeFocused();
 });
 
 test('entering the desktop breakpoint closes the controlled mobile Sheet', async ({ page }) => {

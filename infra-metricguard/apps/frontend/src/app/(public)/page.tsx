@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
+import { Suspense, use } from "react";
 import Link from "next/link";
 import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
@@ -110,7 +110,21 @@ const FEATURES = [
   },
 ];
 
-export default function LandingPage() {
+type LandingPageProps = {
+  searchParams?: Promise<{
+    snapshot?: string | string[];
+    lang?: string | string[];
+  }>;
+};
+
+export default function LandingPage({ searchParams }: LandingPageProps) {
+  // Next supplies searchParams on the server. Tests render this component
+  // directly without them, so the synchronous content path remains available.
+  // React's `use` may be conditional and lets the client X-Ray receive the
+  // snapshot/lang state in the SSR payload rather than discovering it after paint.
+  const initialParams = searchParams ? use(searchParams) : undefined;
+  const initialSnapshot = initialParams?.snapshot === 'true';
+  const initialLang = typeof initialParams?.lang === 'string' ? initialParams.lang : undefined;
   return (
     <>
       <JsonLd data={softwareApplicationLd()} />
@@ -160,7 +174,8 @@ export default function LandingPage() {
               </ReceiptsTooltip>
               . Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. Deterministic 5-layer static analysis and impact gate.{' '}
               <strong className="mt-2 block font-semibold text-slate-200">
-                No LLMs in the analysis path. No source code leaves your environment.
+                No LLMs in the analysis path. Scans stay in your environment. Dashboard reports
+                are optional and may include the code snippets that explain each finding.
               </strong>
             </p>
 
@@ -187,7 +202,7 @@ export default function LandingPage() {
                 the URL. Fallback height matches the rendered panel so the page
                 does not jump on hydration. */}
             <Suspense fallback={<div className="h-[420px] rounded-lg border border-border bg-muted/10" aria-hidden="true" />}>
-              <HeroXray />
+              <HeroXray initialSnapshot={initialSnapshot} initialLang={initialLang} />
             </Suspense>
           </div>
         </div>
@@ -292,8 +307,9 @@ export default function LandingPage() {
                     Ready for private codebases
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-emerald-100/70">
-                    The scanner runs inside your developer machine or CI runner. Uploads contain
-                    evidence and findings, not your source tree.
+                    The scanner runs inside your developer machine or CI runner. Dashboard uploads
+                    are optional and include the report, with the code snippets that explain each
+                    finding.
                   </p>
                 </div>
               </div>

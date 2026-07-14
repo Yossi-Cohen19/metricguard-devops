@@ -39,9 +39,14 @@ describe('HeroXray — trace sequence wiring', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('renders all 22 tabs (regression pin: trace wiring must not drop tabs)', () => {
+  it('keeps all 22 languages reachable through six primary tabs and 16 secondary options', () => {
     render(<HeroXray />);
-    expect(screen.getAllByRole('tab').length).toBe(22);
+    expect(screen.getAllByRole('tab')).toHaveLength(6);
+    expect(
+      screen
+        .getByRole('combobox', { name: 'More languages' })
+        .querySelectorAll('option:not(:disabled)'),
+    ).toHaveLength(16);
   });
 
   it('source-line carries data-trace-state="pulse_source" after the idle delay', () => {
@@ -50,6 +55,18 @@ describe('HeroXray — trace sequence wiring', () => {
     const sourceLine = document.querySelector('[data-trace-line="source"]') as HTMLElement;
     expect(sourceLine).toBeTruthy();
     expect(sourceLine.getAttribute('data-trace-state')).toBe('pulse_source');
+    expect(screen.getByTestId('xray-annotation-scroll')).toHaveAttribute('data-revealed', 'true');
+    expect(screen.getByTestId('xray-annotation-outcome')).toHaveAttribute(
+      'data-revealed',
+      'false',
+    );
+    expect(screen.getByTestId('xray-annotation-impact')).toHaveAttribute(
+      'data-revealed',
+      'false',
+    );
+    const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
+    expect(getComputedStyle(desktopOutcome).visibility).toBe('hidden');
+    expect(getComputedStyle(desktopOutcome).opacity).toBe('0');
   });
 
   it('does not render the removed red trace connector during pulse phases', () => {
@@ -72,6 +89,18 @@ describe('HeroXray — trace sequence wiring', () => {
     act(() => { vi.advanceTimersByTime(3200); });
     const sourceLine = document.querySelector('[data-trace-line="source"]') as HTMLElement;
     expect(sourceLine?.getAttribute('data-trace-state')).toBe('cost_counted');
+    expect(screen.getByTestId('xray-annotation-outcome')).toHaveAttribute(
+      'data-revealed',
+      'true',
+    );
+    expect(screen.getByTestId('xray-annotation-impact')).toHaveAttribute(
+      'data-revealed',
+      'true',
+    );
+    const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
+    expect(desktopOutcome).toHaveAttribute('data-revealed', 'true');
+    expect(getComputedStyle(desktopOutcome).visibility).toBe('visible');
+    expect(getComputedStyle(desktopOutcome).opacity).toBe('1');
   });
 
   it('CRITICAL badge carries data-trace-state attribute that follows phase', () => {
@@ -79,6 +108,18 @@ describe('HeroXray — trace sequence wiring', () => {
     act(() => { vi.advanceTimersByTime(180 + 800 + 800 + 900 + 10); });
     const critical = screen.getByTestId('hero-xray-critical-badge');
     expect(critical.getAttribute('data-trace-state')).toBe('critical_lit');
+    expect(screen.getByTestId('xray-annotation-outcome')).toHaveAttribute(
+      'data-revealed',
+      'true',
+    );
+    expect(screen.getByTestId('xray-annotation-impact')).toHaveAttribute(
+      'data-revealed',
+      'false',
+    );
+    const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
+    expect(desktopOutcome).toHaveAttribute('data-trace-state', 'critical_lit');
+    expect(getComputedStyle(desktopOutcome).visibility).toBe('visible');
+    expect(getComputedStyle(desktopOutcome).opacity).toBe('1');
   });
 
   it('source hop has data-trace-active="true" during pulse_source', () => {

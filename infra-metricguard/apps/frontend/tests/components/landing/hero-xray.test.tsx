@@ -9,18 +9,30 @@ vi.mock('next/navigation', () => ({
 }));
 
 describe('HeroXray', () => {
-  it('renders all 22 language tabs', () => {
+  it('renders six primary tabs and all 16 remaining languages once in More languages', () => {
     render(<HeroXray />);
     const tabs = screen.getAllByRole('tab');
-    expect(tabs).toHaveLength(22);
+    expect(tabs).toHaveLength(6);
     expect(screen.getByRole('tab', { name: /^Go$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Python$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Java$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^C#$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Rust$/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /^Lua$/ })).toBeInTheDocument();
-    expect(screen.getByRole('tab', { name: /^YAML$/ })).toBeInTheDocument();
+
+    const more = screen.getByRole('combobox', { name: 'More languages' });
+    const options = Array.from(more.querySelectorAll('option'));
+    expect(options).toHaveLength(17);
+    expect(options[0]).toBeDisabled();
+    expect(options.slice(1).map((option) => option.value)).toEqual([
+      'js', 'rb', 'php', 'cpp', 'scala', 'swift', 'dart', 'ex',
+      'lua', 'kt', 'groovy', 'hcl', 'sh', 'sql', 'json', 'yaml',
+    ]);
+    const allValues = [
+      ...tabs.map((tab) => tab.getAttribute('data-lang')),
+      ...options.slice(1).map((option) => option.value),
+    ];
+    expect(new Set(allValues).size).toBe(22);
   });
 
   it('Go is the default active tab', () => {
@@ -37,21 +49,66 @@ describe('HeroXray', () => {
     expect(screen.getByText(/applicationinsights/)).toBeInTheDocument();
   });
 
-  it('ArrowRight from Go selects Python (keyboard navigation)', () => {
+  it('primary arrows, Home, and End wrap six tabs and move actual focus', () => {
     render(<HeroXray />);
     const goTab = screen.getByRole('tab', { name: /^Go$/ });
     goTab.focus();
     fireEvent.keyDown(goTab, { key: 'ArrowRight' });
-    expect(screen.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
+    const pythonTab = screen.getByRole('tab', { name: /^Python$/ });
+    expect(pythonTab).toHaveAttribute('aria-selected', 'true');
+    expect(pythonTab).toHaveFocus();
+
+    fireEvent.keyDown(pythonTab, { key: 'End' });
+    const rustTab = screen.getByRole('tab', { name: /^Rust$/ });
+    expect(rustTab).toHaveAttribute('aria-selected', 'true');
+    expect(rustTab).toHaveFocus();
+
+    fireEvent.keyDown(rustTab, { key: 'ArrowRight' });
+    expect(goTab).toHaveAttribute('aria-selected', 'true');
+    expect(goTab).toHaveFocus();
+
+    fireEvent.keyDown(goTab, { key: 'ArrowLeft' });
+    expect(rustTab).toHaveAttribute('aria-selected', 'true');
+    expect(rustTab).toHaveFocus();
+
+    fireEvent.keyDown(rustTab, { key: 'Home' });
+    expect(goTab).toHaveAttribute('aria-selected', 'true');
+    expect(goTab).toHaveFocus();
   });
 
-  it('renders the annotation card and severity strip', () => {
+  it('keeps a secondary language visibly selected with a Go tab-stop fallback', () => {
+    render(<HeroXray />);
+    const more = screen.getByRole('combobox', { name: 'More languages' });
+    fireEvent.change(more, { target: { value: 'lua' } });
+
+    expect(more).toHaveValue('lua');
+    expect(more).toHaveAttribute('data-secondary-active', 'true');
+    expect(screen.getByText(/ngx\.var\.upstream_addr/)).toBeInTheDocument();
+    for (const tab of screen.getAllByRole('tab')) {
+      expect(tab).toHaveAttribute('aria-selected', 'false');
+    }
+    expect(screen.getByRole('tab', { name: /^Go$/ })).toHaveAttribute('tabindex', '0');
+
+    fireEvent.click(screen.getByRole('tab', { name: /^TypeScript$/ }));
+    expect(more).toHaveValue('');
+    expect(more).toHaveAttribute('data-secondary-active', 'false');
+    expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+  });
+
+  it('renders the annotation card and keeps the desktop outcome hidden before reveal', () => {
     render(<HeroXray />);
     expect(screen.getByLabelText(/Finding annotation/i)).toBeInTheDocument();
-    // CRITICAL appears in both the annotation badge and the severity strip — verify both.
-    const criticals = screen.getAllByText(/CRITICAL/);
-    expect(criticals.length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByLabelText(/Severity distribution/i)).toBeInTheDocument();
+    const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
+    expect(desktopOutcome).toHaveTextContent('CRITICAL · UNBOUNDED');
+    expect(desktopOutcome).toHaveClass('hidden', 'lg:block');
+    expect(getComputedStyle(desktopOutcome).visibility).toBe('hidden');
+    expect(getComputedStyle(desktopOutcome).opacity).toBe('0');
+    expect(screen.queryByTestId('xray-rail-proof')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Severity distribution/i)).not.toBeInTheDocument();
+    expect(document.querySelector('[data-severity]')).toBeNull();
   });
 
   it('renders the Try with your code CTA', () => {
@@ -68,27 +125,6 @@ describe('HeroXray', () => {
     expect((overlay as HTMLElement).getAttribute('aria-hidden')).toBe('true');
     // Pure CSS, no animation classes
     expect((overlay as HTMLElement).className).not.toMatch(/animate-/);
-  });
-
-  it('severity-strip items have flex-shrink-0 so the Go filename never clips the INFO count (Gap 11)', () => {
-    const { container } = render(<HeroXray />);
-    const strip = container.querySelector('[aria-label="Severity distribution"]');
-    expect(strip).not.toBeNull();
-    const items = Array.from(strip!.querySelectorAll('li'));
-    expect(items.length).toBeGreaterThanOrEqual(5);
-    for (const li of items) {
-      expect(li.className).toMatch(/(shrink-0|flex-shrink-0)/);
-    }
-  });
-
-  it('severity strip represents the 22 approved critical examples', () => {
-    render(<HeroXray />);
-    const strip = screen.getByLabelText(/Severity distribution/i);
-    const critical = strip.querySelector('[data-severity="CRITICAL"]');
-    expect(critical?.textContent).toMatch(/22/);
-    const info = strip.querySelector('[data-severity="INFO"]');
-    expect(info?.textContent).toMatch(/0/);
-    expect(info?.textContent).not.toMatch(/17%/);
   });
 
   it('code <pre> has responsive mobile font sizing (Gap 12)', () => {
@@ -130,6 +166,12 @@ describe('HeroXray', () => {
     fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
     const overlay = container.querySelector('[data-testid="xray-overlay-why"]');
     expect(overlay).not.toBeNull();
+    expect(overlay).toHaveAttribute('id', 'xray-overlay-why');
+    expect(screen.getByTestId('xray-why-risky-toggle')).toHaveAttribute(
+      'aria-controls',
+      'xray-overlay-why',
+    );
+    expect(screen.getByTestId('xray-why-risky-toggle')).toHaveAttribute('aria-expanded', 'true');
     // Body text matches the enterprise whyRisky for `go` (default tab)
     const body = container.querySelector('[data-testid="xray-why-risky-body"]');
     expect(body).not.toBeNull();
@@ -146,6 +188,15 @@ describe('HeroXray', () => {
     fireEvent.click(screen.getByTestId('xray-remediation-toggle'));
     const overlay = container.querySelector('[data-testid="xray-overlay-fix"]');
     expect(overlay).not.toBeNull();
+    expect(overlay).toHaveAttribute('id', 'xray-overlay-fix');
+    expect(screen.getByTestId('xray-remediation-toggle')).toHaveAttribute(
+      'aria-controls',
+      'xray-overlay-fix',
+    );
+    expect(screen.getByTestId('xray-remediation-toggle')).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
     const body = container.querySelector('[data-testid="xray-remediation-body"]');
     expect(body).not.toBeNull();
     // -/+ diff for `go` swaps the raw path resource name for a bounded route.

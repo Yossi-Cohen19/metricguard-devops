@@ -96,6 +96,7 @@ describe('HeroXray mobile contract', () => {
     expect(screen.getByTestId('xray-mobile-proof')).toHaveTextContent(
       `Static trace · ${XRAY_SAMPLES.go.ruleId}`,
     );
+    expect(screen.getByTestId('xray-mobile-proof')).toHaveClass('text-emerald-300');
 
     await user.selectOptions(select, 'hcl');
     expect(screen.getByTestId('xray-mobile-source')).toHaveTextContent(
@@ -122,14 +123,22 @@ describe('HeroXray mobile contract', () => {
     );
   });
 
-  it('keeps counts desktop-only and exposes mobile outcome and 44px action targets', () => {
+  it('removes synthetic counts and exposes the concise outcome and 44px action targets', () => {
     render(<HeroXray />);
 
-    expect(screen.getByLabelText('Severity distribution')).toHaveClass('hidden', 'lg:flex');
+    expect(screen.queryByLabelText('Severity distribution')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-severity]')).toBeNull();
     expect(screen.getByTestId('xray-mobile-outcome')).toHaveTextContent(
       'CRITICAL · UNBOUNDED',
     );
     expect(screen.getByTestId('xray-mobile-outcome')).not.toHaveTextContent(/\d/);
+    expect(screen.getByTestId('xray-mobile-outcome')).not.toHaveClass('invisible', 'opacity-0');
+    expect(screen.getByTestId('xray-mobile-verdict-card')).not.toHaveClass(
+      'invisible',
+      'opacity-0',
+    );
+    expect(screen.getByTestId('xray-mobile-outcome')).not.toHaveAttribute('data-revealed');
+    expect(screen.getByTestId('xray-mobile-verdict-card')).not.toHaveAttribute('data-revealed');
     expect(screen.getByTestId('xray-mobile-why-button')).toHaveClass('min-h-11');
     expect(screen.getByTestId('xray-mobile-fix-button')).toHaveClass('min-h-11');
     expect(screen.getByRole('link', { name: /Try with your code/i })).toHaveClass(

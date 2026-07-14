@@ -16,17 +16,146 @@ test.describe('Landing hero — accessibility + interaction', () => {
     await goTab.focus();
     await page.keyboard.press('ArrowRight');
     await expect(page.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tab', { name: /^Python$/ })).toBeFocused();
     await expect(page).toHaveURL(/[?&]lang=py(&|$)/);
   });
 
   test('prefers-reduced-motion disables the highlighted-line pulse animation', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await ctx.newPage();
+    await page.addInitScript(() => {
+      const state = window as typeof window & {
+        __xrayReducedFirstPaint?: {
+          outcome: [string, string];
+          impact: [string, string];
+          annotation: [string, string];
+          pulse: string;
+          phase: string | undefined;
+        };
+      };
+      const observer = new MutationObserver(() => {
+        if (state.__xrayReducedFirstPaint) return;
+        const hero = document.querySelector<HTMLElement>('[data-testid="hero-xray"]');
+        const outcome = document.querySelector<HTMLElement>('[data-testid="xray-annotation-outcome"]');
+        const impact = document.querySelector<HTMLElement>('[data-testid="xray-annotation-impact"]');
+        const annotation = document.querySelector<HTMLElement>('[aria-label="Finding annotation"]');
+        const pulse = document.querySelector<HTMLElement>('[data-testid="xray-highlight-line"] span[aria-hidden]');
+        if (
+          !hero
+          || hero.dataset.motionPreferenceReady !== 'true'
+          || !outcome
+          || !impact
+          || !annotation
+          || !pulse
+        ) return;
+        requestAnimationFrame(() => {
+          const outcomeStyle = getComputedStyle(outcome);
+          const impactStyle = getComputedStyle(impact);
+          const annotationStyle = getComputedStyle(annotation);
+          state.__xrayReducedFirstPaint = {
+            outcome: [outcomeStyle.opacity, outcomeStyle.visibility],
+            impact: [impactStyle.opacity, impactStyle.visibility],
+            annotation: [annotationStyle.opacity, annotationStyle.transform],
+            pulse: getComputedStyle(pulse).animationName,
+            phase: outcome.dataset.traceState,
+          };
+          observer.disconnect();
+        });
+      });
+      observer.observe(document, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-motion-preference-ready'],
+      });
+    });
     await page.goto('/');
+    await expect.poll(() => page.evaluate(() =>
+      (window as typeof window & {
+        __xrayReducedFirstPaint?: {
+          outcome: [string, string];
+          impact: [string, string];
+          annotation: [string, string];
+          pulse: string;
+          phase: string | undefined;
+        };
+      }).__xrayReducedFirstPaint,
+    )).toMatchObject({
+      outcome: ['1', 'visible'],
+      impact: ['1', 'visible'],
+      pulse: 'none',
+      phase: 'cost_counted',
+    });
+    const firstPaint = await page.evaluate(() =>
+      (window as typeof window & {
+        __xrayReducedFirstPaint: {
+          outcome: [string, string];
+          impact: [string, string];
+          annotation: [string, string];
+          pulse: string;
+          phase: string | undefined;
+        };
+      }).__xrayReducedFirstPaint,
+    );
+    expect(firstPaint.annotation[0]).toBe('1');
+    expect(['none', 'matrix(1, 0, 0, 1, 0, 0)']).toContain(firstPaint.annotation[1]);
     const line = page.getByTestId('xray-highlight-line');
     const animation = await line.locator('span[aria-hidden]').first().evaluate((el) => getComputedStyle(el).animationName);
     expect(animation).toBe('none');
+    await expect(page.getByTestId('xray-annotation-outcome')).toHaveAttribute(
+      'data-trace-state',
+      'cost_counted',
+    );
+    await expect(page.getByTestId('xray-annotation-outcome')).toHaveAttribute(
+      'data-revealed',
+      'true',
+    );
+    await expect(page.getByTestId('xray-annotation-impact')).toHaveAttribute(
+      'data-revealed',
+      'true',
+    );
+    await expect(page.getByTestId('xray-annotation-outcome')).toHaveCSS(
+      'transition-duration',
+      '0s',
+    );
     await ctx.close();
+  });
+
+  test('desktop Why and Fix overlays have resolvable controls, direct activation, Escape focus restoration, and zero axe violations', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/?lang=go&snapshot=true&ambient=off');
+
+    for (const variant of [
+      {
+        trigger: 'xray-why-risky-toggle',
+        overlay: 'xray-overlay-why',
+        name: 'Why is this risky?',
+      },
+      {
+        trigger: 'xray-remediation-toggle',
+        overlay: 'xray-overlay-fix',
+        name: 'Remediation — bound the label',
+      },
+    ]) {
+      const trigger = page.getByTestId(variant.trigger);
+      await trigger.click();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+      await expect(trigger).toHaveAttribute('aria-controls', variant.overlay);
+      const dialog = page.getByRole('dialog', { name: variant.name });
+      await expect(dialog).toBeVisible();
+      await expect(dialog).toHaveAttribute('id', variant.overlay);
+
+      const results = await new AxeBuilder({ page })
+        .include(`[data-testid="${variant.overlay}"]`)
+        .analyze();
+      expect(results.violations).toEqual([]);
+
+      await dialog.getByRole('button', { name: 'Close' }).focus();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toHaveCount(0);
+      await expect(trigger).toBeFocused();
+      await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    }
   });
 
   test('mobile X-Ray and bottom Sheet have zero axe violations', async ({ page }) => {

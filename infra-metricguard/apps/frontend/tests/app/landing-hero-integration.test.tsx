@@ -37,19 +37,23 @@ beforeAll(() => {
 });
 
 describe('LandingPage hero integration', () => {
-  it('renders Yossi hero paragraph verbatim with the no-LLM/no-source sentences in strong emphasis', () => {
+  it('keeps the local-scan and optional-report boundary in strong hero emphasis', () => {
     render(<LandingPage />);
-    const normalized = (document.body.textContent ?? '').replace(/\s+/g, ' ');
-    expect(normalized).toContain(
-      'MetricGuard traces unbounded metric labels from source to sink across 22 languages and 40+ observability platforms. Scan locally from your CLI, then enforce it in CI to stop the next explosion before it ships. Deterministic 5-layer static analysis and impact gate. No LLMs in the analysis path. No source code leaves your environment.',
-    );
-
     const strong = Array.from(document.querySelectorAll('strong')).find(
-      (node) =>
-        node.textContent?.replace(/\s+/g, ' ').trim() ===
-        'No LLMs in the analysis path. No source code leaves your environment.',
+      (node) => node.textContent?.includes('No LLMs in the analysis path'),
     );
     expect(strong).toBeTruthy();
+    expect(strong).toHaveTextContent(
+      'No LLMs in the analysis path. Scans stay in your environment. Dashboard reports are optional and may include the code snippets that explain each finding.',
+    );
+    expect(strong?.closest('p')).toHaveTextContent(
+      /MetricGuard traces unbounded metric labels from source to sink.*Scan locally from your CLI/,
+    );
+    expect(
+      screen.getByText(/The scanner runs inside your developer machine or CI runner/),
+    ).toHaveTextContent(
+      'Dashboard uploads are optional and include the report, with the code snippets that explain each finding.',
+    );
   });
 
   it('renders the new H1 — no $47,000 token, no HeroDollarGlow', () => {
@@ -66,13 +70,24 @@ describe('LandingPage hero integration', () => {
     ).toBeNull();
   });
 
-  it('renders the HeroXray 22-tab panel above the fold', () => {
+  it('renders the HeroXray six-primary plus 16-secondary language panel above the fold', () => {
     render(<LandingPage />);
     expect(screen.getByRole('tab', { name: /^Go$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Python$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Java$/ })).toBeInTheDocument();
-    expect(screen.getAllByRole('tab')).toHaveLength(22);
+    expect(screen.getByRole('tab', { name: /^C#$/ })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^Rust$/ })).toBeInTheDocument();
+    expect(screen.getAllByRole('tab')).toHaveLength(6);
+    expect(
+      screen.getByRole('combobox', { name: 'More languages' }).querySelectorAll('option'),
+    ).toHaveLength(17);
+    const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
+    expect(desktopOutcome).toHaveTextContent('CRITICAL · UNBOUNDED');
+    expect(desktopOutcome).toHaveClass('hidden', 'lg:block');
+    expect(getComputedStyle(desktopOutcome).visibility).toBe('hidden');
+    expect(getComputedStyle(desktopOutcome).opacity).toBe('0');
+    expect(screen.queryByLabelText('Severity distribution')).not.toBeInTheDocument();
   });
 
   it('renders the split Engine and Benchmark stat bands with 5 tokens each', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 
 export const XRAY_PHASES = [
   'idle',
@@ -32,7 +32,7 @@ export function useXrayTraceSequence(opts: UseXrayTraceSequenceOpts): { phase: X
   const { reducedMotion, visible, key } = opts;
   const [phase, setPhase] = useState<XrayPhase>(reducedMotion ? XRAY_FINAL_PHASE : 'idle');
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (reducedMotion) {
       setPhase(XRAY_FINAL_PHASE);
       return;

@@ -1,10 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, MousePointerClick, X } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
+import { motion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import {
   Sheet,
@@ -18,7 +18,11 @@ import { DURATION, EASE } from '@/lib/motion';
 import { getContextWindow } from './hero-xray/context-window';
 import { useXrayTraceSequence } from './hero-xray/use-xray-trace-sequence';
 import { useXraySnapshotMode } from './hero-xray/use-xray-snapshot-mode';
-import { XrayPhaseContext, XrayReducedMotionContext } from './hero-xray/xray-trace-context';
+import {
+  XrayPhaseContext,
+  XrayReducedMotionContext,
+  useXrayReducedMotion,
+} from './hero-xray/xray-trace-context';
 
 export type XrayOverlaySection = 'why' | 'fix' | null;
 
@@ -48,25 +52,34 @@ const LANG_ORDER: XraySampleLang[] = [
 ];
 
 const LANG_SET: ReadonlySet<XraySampleLang> = new Set(LANG_ORDER);
-
-const SEVERITY_STRIP = [
-  { key: 'CRITICAL', count: 22, color: '#fca5a5' },
-  { key: 'HIGH', count: 0, color: '#94a3b8' },
-  { key: 'MEDIUM', count: 0, color: '#94a3b8' },
-  { key: 'LOW', count: 0, color: '#94a3b8' },
-  { key: 'INFO', count: 0, color: '#94a3b8' },
-];
+const PRIMARY_LANGS = ['go', 'py', 'ts', 'java', 'cs', 'rs'] as const satisfies readonly XraySampleLang[];
+type PrimaryLang = (typeof PRIMARY_LANGS)[number];
+const PRIMARY_TAB_LABEL: Record<PrimaryLang, string> = {
+  go: 'Go',
+  py: 'Python',
+  ts: 'TypeScript',
+  java: 'Java',
+  cs: 'C#',
+  rs: 'Rust',
+};
+const PRIMARY_LANG_SET: ReadonlySet<XraySampleLang> = new Set(PRIMARY_LANGS);
+const SECONDARY_LANGS = LANG_ORDER.filter((lang) => !PRIMARY_LANG_SET.has(lang));
 
 function parseLang(raw: string | null): XraySampleLang {
   if (raw && LANG_SET.has(raw as XraySampleLang)) return raw as XraySampleLang;
   return 'go';
 }
 
-export function HeroXray() {
+interface HeroXrayProps {
+  initialSnapshot?: boolean;
+  initialLang?: string;
+}
+
+export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps = {}) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const [active, setActive] = useState<XraySampleLang>('go');
+  const [active, setActive] = useState<XraySampleLang>(() => parseLang(initialLang ?? null));
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const lang = parseLang(params.get('lang'));
@@ -86,13 +99,33 @@ export function HeroXray() {
   const mobileSheetOpenRef = useRef(false);
   const breakpointSheetCloseRef = useRef(false);
   const desktopActiveTabRef = useRef<HTMLButtonElement | null>(null);
+  const primaryTabRefs = useRef<Partial<Record<PrimaryLang, HTMLButtonElement | null>>>({});
 
   // Trace sequence — drives the source → param → sink pulse, the CRITICAL
   // badge highlight, and the cost count-up via XrayPhaseContext below.
-  const reducedMotionRaw = useReducedMotion() ?? false;
+  const [reducedMotionMedia, setReducedMotionMedia] = useState(false);
+  const [motionPreferenceReady, setMotionPreferenceReady] = useState(false);
+  useLayoutEffect(() => {
+    if (typeof window.matchMedia !== 'function') {
+      setMotionPreferenceReady(true);
+      return;
+    }
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncPreference = () => {
+      setReducedMotionMedia(query.matches);
+      setMotionPreferenceReady(true);
+    };
+    syncPreference();
+    query.addEventListener('change', syncPreference);
+    return () => query.removeEventListener('change', syncPreference);
+  }, []);
   const snapshot = useXraySnapshotMode();
-  const reducedMotion = reducedMotionRaw || snapshot;
+  // Keep the server and first hydration render identical. Client-only motion
+  // preferences then settle the trace in the first post-hydration update.
+  const reducedMotion =
+    initialSnapshot || snapshot || (motionPreferenceReady && reducedMotionMedia);
   const { phase } = useXrayTraceSequence({ reducedMotion, visible, key: active });
+  const desktopOutcomeRevealed = phase === 'critical_lit' || phase === 'cost_counted';
 
   useEffect(() => {
     const node = panelRef.current;
@@ -136,15 +169,20 @@ export function HeroXray() {
     [pathname, router, searchParams],
   );
 
-  const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+  const onPrimaryKeyDown = (e: React.KeyboardEvent, current: PrimaryLang) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
     e.preventDefault();
-    const i = LANG_ORDER.indexOf(active);
-    const next =
-      e.key === 'ArrowRight'
-        ? (i + 1) % LANG_ORDER.length
-        : (i - 1 + LANG_ORDER.length) % LANG_ORDER.length;
-    selectLang(LANG_ORDER[next]);
+    const currentIndex = PRIMARY_LANGS.indexOf(current);
+    let next: PrimaryLang;
+    if (e.key === 'Home') next = PRIMARY_LANGS[0];
+    else if (e.key === 'End') next = PRIMARY_LANGS[PRIMARY_LANGS.length - 1];
+    else if (e.key === 'ArrowRight') {
+      next = PRIMARY_LANGS[(currentIndex + 1) % PRIMARY_LANGS.length];
+    } else {
+      next = PRIMARY_LANGS[(currentIndex - 1 + PRIMARY_LANGS.length) % PRIMARY_LANGS.length];
+    }
+    primaryTabRefs.current[next]?.focus();
+    selectLang(next);
   };
 
   const sample = getXraySample(active);
@@ -153,6 +191,8 @@ export function HeroXray() {
   const mobileLineNumbers = new Set(contextWindow.lines.map((line) => line.lineNumber));
   const sourceHop = sample.taintHops.find((hop) => hop.role === 'source');
   const sinkHop = sample.taintHops.find((hop) => hop.role === 'sink');
+  const activeIsSecondary = !PRIMARY_LANG_SET.has(active);
+  const desktopTabStop: PrimaryLang = activeIsSecondary ? 'go' : (active as PrimaryLang);
 
   const openMobileSheet = (
     section: Exclude<XrayOverlaySection, null>,
@@ -163,10 +203,38 @@ export function HeroXray() {
     setMobileSheet(section);
   };
 
+  const closeOverlayAndRestoreFocus = useCallback(() => {
+    const section = overlay;
+    setOverlay(null);
+    if (!section) return;
+    window.requestAnimationFrame(() => {
+      const triggerTestId = section === 'why' ? 'xray-why-risky-toggle' : 'xray-remediation-toggle';
+      panelRef.current
+        ?.querySelector<HTMLButtonElement>(`[data-testid="${triggerTestId}"]`)
+        ?.focus();
+    });
+  }, [overlay]);
+
+  useEffect(() => {
+    if (!overlay) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeOverlayAndRestoreFocus();
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [closeOverlayAndRestoreFocus, overlay]);
+
   return (
     <XrayReducedMotionContext.Provider value={reducedMotion}>
     <XrayPhaseContext.Provider value={phase}>
-    <div className="dark relative" ref={panelRef} data-testid="hero-xray">
+    <div
+      className="dark relative"
+      ref={panelRef}
+      data-testid="hero-xray"
+      data-motion-preference-ready={motionPreferenceReady ? 'true' : 'false'}
+    >
       {/* Eyebrow — glassmorphism pill with MousePointerClick icon. Sits
           above the IDE card so the eye finds an interaction cue before
           parsing the demo. */}
@@ -177,9 +245,9 @@ export function HeroXray() {
         >
           <MousePointerClick
             aria-hidden="true"
-            className="h-3.5 w-3.5 shrink-0 text-emerald-400/80"
+            className="h-3.5 w-3.5 shrink-0 text-sky-300/70"
           />
-          <span className="font-mono text-xs font-semibold uppercase tracking-wider text-slate-200">
+          <span className="font-mono text-xs font-medium uppercase tracking-wider text-slate-300">
             Pick a language. Trace the label before it becomes a bill.
           </span>
         </span>
@@ -209,29 +277,63 @@ export function HeroXray() {
           </select>
         </div>
         <div
-          role="tablist"
-          aria-label="Language"
-          onKeyDown={onKeyDown}
-          className="hidden flex-wrap items-center gap-y-0 border-b border-border/60 bg-[#0d1117] lg:flex"
+          className="hidden items-stretch border-b border-border/60 bg-[#0d1117] lg:flex"
+          data-testid="xray-desktop-language-nav"
         >
-          {LANG_ORDER.map((lang) => (
-            <button
-              key={lang}
-              type="button"
-              role="tab"
-              aria-selected={active === lang}
-              tabIndex={active === lang ? 0 : -1}
-              ref={active === lang ? desktopActiveTabRef : undefined}
-              onClick={() => selectLang(lang)}
-              className={`px-3 py-2.5 font-mono text-xs uppercase tracking-wider transition-colors ${
-                active === lang
-                  ? 'border-b-2 border-red-300 text-foreground'
-                  : 'text-muted-foreground hover:text-foreground'
+          <div role="tablist" aria-label="Primary languages" className="flex min-w-0 flex-1">
+            {PRIMARY_LANGS.map((lang) => (
+              <button
+                key={lang}
+                type="button"
+                role="tab"
+                data-lang={lang}
+                aria-selected={active === lang}
+                tabIndex={desktopTabStop === lang ? 0 : -1}
+                ref={(node) => {
+                  primaryTabRefs.current[lang] = node;
+                  if (desktopTabStop === lang) desktopActiveTabRef.current = node;
+                }}
+                onClick={() => selectLang(lang)}
+                onKeyDown={(event) => onPrimaryKeyDown(event, lang)}
+                className={`shrink-0 whitespace-nowrap px-2 py-2.5 font-mono text-[11px] uppercase tracking-wide transition-colors 2xl:px-3 2xl:text-xs 2xl:tracking-wider ${
+                  active === lang
+                    ? 'border-b-2 border-red-300 text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {PRIMARY_TAB_LABEL[lang]}
+              </button>
+            ))}
+          </div>
+          <div className="flex shrink-0 items-center border-l border-border/40 px-2">
+            <label htmlFor="hero-xray-more-languages" className="sr-only">
+              More languages
+            </label>
+            <select
+              id="hero-xray-more-languages"
+              aria-label="More languages"
+              value={activeIsSecondary ? active : ''}
+              data-secondary-active={activeIsSecondary ? 'true' : 'false'}
+              onChange={(event) => {
+                const lang = event.target.value as XraySampleLang;
+                if (SECONDARY_LANGS.includes(lang)) selectLang(lang);
+              }}
+              className={`min-h-9 w-[124px] rounded-md border bg-background px-2 py-1 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-400 2xl:w-[148px] ${
+                activeIsSecondary
+                  ? 'border-sky-400/60 text-sky-200'
+                  : 'border-border text-muted-foreground'
               }`}
             >
-              {XRAY_SAMPLES[lang].displayName}
-            </button>
-          ))}
+              <option value="" disabled>
+                More languages
+              </option>
+              {SECONDARY_LANGS.map((lang) => (
+                <option key={lang} value={lang}>
+                  {XRAY_SAMPLES[lang].displayName}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
         <div className="w-full border-b border-border/40 bg-[#0d1117] px-5 py-1.5 text-right font-mono text-[10px] text-muted-foreground">
           {sample.filename}
@@ -291,7 +393,7 @@ export function HeroXray() {
                       {isHighlight && (
                         <span
                           aria-hidden
-                          className={`absolute left-0 top-0 h-full w-[3px] bg-red-300 ${visible ? 'hero-xray-pulse' : ''}`}
+                          className={`absolute left-0 top-0 h-full w-[3px] bg-red-300 ${phase === 'pulse_source' && !reducedMotion ? 'hero-xray-pulse' : ''}`}
                         />
                       )}
                       <span
@@ -389,7 +491,10 @@ export function HeroXray() {
                     )}
                   </dd>
                 </div>
-                <div className="rounded-lg border border-red-300/30 bg-red-400/[0.06] p-3">
+                <div
+                  className="rounded-lg border border-red-300/30 bg-red-400/[0.06] p-3"
+                  data-testid="xray-mobile-verdict-card"
+                >
                   <dt className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                     Verdict
                   </dt>
@@ -469,7 +574,7 @@ export function HeroXray() {
             <XrayExpansionOverlay
               section={overlay}
               sample={sample}
-              onClose={() => setOverlay(null)}
+              onClose={closeOverlayAndRestoreFocus}
             />
           )}
 
@@ -556,33 +661,29 @@ export function HeroXray() {
           </Sheet>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-[#0d1117] px-5 py-3">
-          <ul className="hidden items-baseline gap-3.5 lg:flex" aria-label="Severity distribution">
-            {SEVERITY_STRIP.map((s) => (
-              <li
-                key={s.key}
-                className="flex shrink-0 items-baseline gap-1.5 font-mono text-[10px]"
-                data-severity={s.key}
-              >
-                <span
-                  aria-hidden
-                  className="h-2 w-2 shrink-0 translate-y-px rounded-full"
-                  style={{ background: s.color, boxShadow: `0 0 8px ${s.color}` }}
-                />
-                <span className="uppercase tracking-wider text-muted-foreground">{s.key}</span>
-                <span
-                  className="text-[13px] font-bold leading-none tabular-nums"
-                  style={{ color: s.color }}
-                >
-                  {s.count}
-                </span>
-              </li>
-            ))}
-          </ul>
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 border-t border-border/60 bg-[#0d1117] px-5 py-3"
+          data-testid="xray-outcome-rail"
+        >
+          <div className="min-w-0 lg:hidden">
+            <div
+              className="font-mono text-xs font-semibold text-red-300"
+              data-testid="xray-mobile-outcome"
+            >
+              CRITICAL · UNBOUNDED
+            </div>
+          </div>
 
           <div
-            className="font-mono text-xs font-semibold text-red-300 lg:hidden"
-            data-testid="xray-mobile-outcome"
+            className="hidden min-w-0 font-mono text-xs font-semibold text-red-300 transition-opacity lg:block"
+            data-testid="xray-desktop-outcome"
+            data-trace-state={phase}
+            data-revealed={desktopOutcomeRevealed ? 'true' : 'false'}
+            style={{
+              visibility: desktopOutcomeRevealed ? 'visible' : 'hidden',
+              opacity: desktopOutcomeRevealed ? 1 : 0,
+              transitionDuration: reducedMotion ? '0ms' : undefined,
+            }}
           >
             CRITICAL · UNBOUNDED
           </div>
@@ -617,21 +718,24 @@ function XrayExpansionOverlay({
   sample: ReturnType<typeof getXraySample>;
   onClose: () => void;
 }) {
+  const reducedMotion = useXrayReducedMotion();
+  const overlayId = section === 'why' ? 'xray-overlay-why' : 'xray-overlay-fix';
   return (
     <motion.div
+      id={overlayId}
       data-testid={
-        section === 'why' ? 'xray-overlay-why' : 'xray-overlay-fix'
+        overlayId
       }
       role="dialog"
       aria-modal="false"
       aria-label={section === 'why' ? 'Why is this risky?' : 'Remediation — bound the label'}
-      initial={{ opacity: 0, y: 6 }}
+      initial={reducedMotion ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: DURATION.base, ease: EASE.outQuart }}
+      transition={{ duration: reducedMotion ? 0 : DURATION.base, ease: EASE.outQuart }}
       className="absolute inset-3 z-30 flex flex-col rounded-xl border border-border bg-[#0a0e14] p-4 shadow-[0_24px_72px_-12px_rgba(0,0,0,0.85)] ring-1 ring-inset ring-white/5"
     >
       <div className="flex items-center justify-between border-b border-border/40 pb-2.5">
-        <h3 className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-foreground">
+        <h2 className="flex items-center gap-2 font-mono text-[11px] uppercase tracking-wider text-foreground">
           {section === 'why' ? (
             <span className="text-sky-300">Why is this risky?</span>
           ) : (
@@ -640,7 +744,7 @@ function XrayExpansionOverlay({
           <span className="rounded-sm bg-card/60 px-1.5 py-0.5 text-[9px] text-muted-foreground">
             {sample.ruleId}
           </span>
-        </h3>
+        </h2>
         <button
           type="button"
           onClick={onClose}
