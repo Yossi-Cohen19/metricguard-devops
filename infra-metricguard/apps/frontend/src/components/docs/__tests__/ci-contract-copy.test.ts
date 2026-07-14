@@ -32,7 +32,8 @@ describe('public CI contract', () => {
 
   it('keeps every release recipe visibly provisional', () => {
     expect(CI_RECIPES.every((recipe) => recipe.provisional)).toBe(true);
-    expect(docs).toContain('intentionally contain Phase 3 placeholders');
+    expect(docs).toContain('Release references are pending publication');
+    expect(docs).toContain('These provisional recipes contain');
     expect(docs).not.toContain('under five minutes');
   });
 

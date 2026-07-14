@@ -1,8 +1,8 @@
 'use client';
 
 // Dashboard CI starters for Credits and Enterprise.
-// Display shows the masked key. Copying remains disabled while Phase 3
-// artifact coordinates are placeholders, and viewers without a raw key
+// Display shows the masked key. Copying remains disabled while release
+// coordinates are placeholders, and viewers without a raw key
 // cannot copy after those coordinates are published.
 
 import { useState } from 'react';
@@ -40,8 +40,8 @@ export function CIInstallSnippets({ maskedKey, rawKey }: Props) {
         Display shows masked key; Copy writes the real key to clipboard.
       </p>
       <p className="mt-2 rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-100">
-        Phase 3 artifact references are still pending. Review these starter configurations now;
-        copying remains disabled until the approved Action, package, and image references replace
+        Release references are pending publication. Review these starter configurations now;
+        copying remains disabled until the published Action, package, and image references replace
         every placeholder.
       </p>
       <Tabs defaultValue="github-credits" className="mt-4">
@@ -65,7 +65,7 @@ export function CIInstallSnippets({ maskedKey, rawKey }: Props) {
                 className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
                 aria-label={
                   s.provisional
-                    ? `${s.title} snippet unavailable until Phase 3 artifacts are approved`
+                    ? `${s.title} snippet unavailable until release references are published`
                     : `Copy ${s.title} snippet`
                 }
               >

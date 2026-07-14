@@ -12,7 +12,7 @@ describe('buildSnippets', () => {
     ]);
   });
 
-  it('GitHub snippets stay pinned to the Phase 3 placeholder and current secret name', () => {
+  it('GitHub snippets stay pinned to the release placeholder and current secret name', () => {
     const out = buildSnippets({ maskedKey: 'mg_ent_••••AB12' });
     const github = out.filter((snippet) => snippet.id.startsWith('github-'));
     expect(github).toHaveLength(2);
@@ -23,7 +23,7 @@ describe('buildSnippets', () => {
     }
   });
 
-  it('GitLab snippet uses a Phase 3 image placeholder and the current key name', () => {
+  it('GitLab snippet uses an image placeholder and the current key name', () => {
     const gitlab = buildSnippets({ maskedKey: 'mg_ent_••••AB12' }).find(
       (snippet) => snippet.id === 'gitlab',
     )!;

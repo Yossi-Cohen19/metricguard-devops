@@ -37,7 +37,7 @@ export const CI_RECIPES: CiRecipe[] = [
     id: 'gitlab',
     label: 'GitLab CI',
     filename: '.gitlab-ci.yml',
-    snippet: `# Phase 3 placeholder. Replace the image before running this pipeline.
+    snippet: `# Provisional template. Replace the image placeholder with the published reference before use.
 metricguard:
   image: <PHASE_3_IMAGE_REFERENCE>
   script:
@@ -58,7 +58,7 @@ metricguard:
   stages {
     stage('MetricGuard') {
       steps {
-        // Phase 3 placeholder. Replace this package command before use.
+        // Provisional template. Replace the package placeholder with the published version before use.
         sh 'python -m pip install metricguard==<PHASE_3_PACKAGE_VERSION>'
         sh 'metricguard activate'
         catchError(buildResult: 'FAILURE', stageResult: 'FAILURE') {
@@ -75,7 +75,7 @@ metricguard:
     id: 'precommit',
     label: 'Pre-commit, Enterprise',
     filename: '.pre-commit-config.yaml',
-    snippet: `# Phase 3 placeholder. Install the approved package before enabling this hook.
+    snippet: `# Provisional template. Install the published package before enabling this hook.
 repos:
   - repo: local
     hooks:
@@ -90,7 +90,7 @@ repos:
     id: 'azure',
     label: 'Azure Pipelines',
     filename: 'azure-pipelines.yml',
-    snippet: `# Phase 3 placeholder. Replace the package version before running this pipeline.
+    snippet: `# Provisional template. Replace the package placeholder with the published version before use.
 trigger: [main]
 pool: { vmImage: ubuntu-latest }
 steps:
@@ -111,7 +111,7 @@ steps:
     id: 'circleci',
     label: 'CircleCI',
     filename: '.circleci/config.yml',
-    snippet: `# Phase 3 placeholder. Replace the package version before running this pipeline.
+    snippet: `# Provisional template. Replace the package placeholder with the published version before use.
 version: 2.1
 jobs:
   metricguard:

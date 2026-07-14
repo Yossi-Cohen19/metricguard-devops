@@ -1012,9 +1012,10 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 trusted scan, or use a separate workflow that does not receive secrets.
               </p>
               <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-amber-100">
-                These recipes intentionally contain Phase 3 placeholders for the Action, package,
-                or image. Do not run them until the approved release tag, immutable commit,
-                package version, and image reference replace every placeholder.
+                Release references are pending publication. These provisional recipes contain
+                placeholders for the Action, package, or image. Do not run them until the
+                published release tag, immutable commit, package version, and image reference
+                replace every placeholder.
               </p>
               <p>
                 Match the local report name to its format: <code className="font-mono text-xs">.sarif</code>
@@ -1033,8 +1034,8 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                   <div className="space-y-2">
                     {c.provisional && (
                       <p className="text-xs text-amber-200">
-                        Phase 3 placeholder present. Review the workflow now, but wait for the
-                        approved artifact reference before use.
+                        Release reference pending. Review the workflow now, but wait for the
+                        published artifact reference before use.
                       </p>
                     )}
                     <CopyCodeBlock code={c.snippet} filename={c.filename} />
@@ -1058,7 +1059,7 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                   <code className="font-mono text-xs"># noqa: MG-*</code> are honored across every
                   language.
                 </p>
-                {/* Plan 4 Phase 3 C-4 — extend ruleId chip to docs page so rule-specific
+                {/* Internal rule-reference task: extend ruleId chip to docs page so rule-specific
                     snippets show the red-dot identity treatment matching the landing X-Ray. */}
                 <CopyCodeBlock
                   code={`counter.labels(user_id=request.user.id).inc()  # metricguard:ignore`}

@@ -20,7 +20,7 @@ describe('dashboard CI snippets', () => {
     expect(enterprise?.body).toContain('gh pr comment "$PR_NUMBER" --body-file');
   });
 
-  it('keeps every starter blocked on an explicit Phase 3 placeholder', () => {
+  it('keeps every starter blocked on an explicit release placeholder', () => {
     expect(snippets).toHaveLength(4);
     for (const snippet of snippets) {
       expect(snippet.provisional).toBe(true);
@@ -38,12 +38,12 @@ describe('dashboard CI snippets', () => {
       .toContain('export MG_LICENSE_KEY=mg_credits_••••1234');
   });
 
-  it('shows a visible Phase 3 notice and disables provisional copy controls', () => {
+  it('shows a visible publication notice and disables provisional copy controls', () => {
     const source = readFileSync(
       join(process.cwd(), 'src/components/dashboard/ci-install-snippets.client.tsx'),
       'utf8',
     );
-    expect(source).toContain('Phase 3 artifact references are still pending');
+    expect(source).toContain('Release references are pending publication');
     expect(source).toContain('disabled={!rawKey || s.provisional}');
   });
 });

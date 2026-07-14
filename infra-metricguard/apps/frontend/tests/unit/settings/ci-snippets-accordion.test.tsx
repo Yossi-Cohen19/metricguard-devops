@@ -13,6 +13,6 @@ describe('CIInstallSnippets — collapsible accordion (Gap 9 / spec §8.2(b))', 
   it('renders the discoverable summary copy', () => {
     render(<CIInstallSnippets maskedKey='Enterprise key · ****abcd' rawKey={null} />);
     expect(screen.getByText('CI install snippets')).toBeTruthy();
-    expect(screen.getByText(/Phase 3 artifact references are still pending/i)).toBeTruthy();
+    expect(screen.getByText(/Release references are pending publication/i)).toBeTruthy();
   });
 });

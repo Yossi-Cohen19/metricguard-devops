@@ -247,7 +247,10 @@ RUN sed -i "s/^ENGINE_VERSION = \"\"$/ENGINE_VERSION = \"${MG_VERSION}\"/" \
          && grep -q "^ENGINE_COMMIT = \"${MG_ENGINE_COMMIT}\"$" /app/metricguard/core/_build_info.py; \
        fi
 
-USER appuser
+# GitHub Docker actions must use the image's default root user so the runner's
+# mounted /github/workspace and /github/home directories remain accessible.
+# The least-privilege account stays available for direct container use with
+# `docker run --user appuser ...` when the caller controls mount permissions.
 
 # GitHub Actions mounts the caller workspace at /github/workspace.
 WORKDIR /github/workspace

@@ -4,8 +4,8 @@ const WORKFLOW_HEADER = `name: MetricGuard
 on:
   pull_request:
 
-# Phase 3 placeholder. Replace the Action reference below with the approved
-# release tag or immutable commit before running this workflow.
+# Provisional template. Replace the Action placeholder below with the published
+# release tag or immutable commit before use.
 `;
 
 export const GITHUB_CREDITS_WORKFLOW = `${WORKFLOW_HEADER}jobs:

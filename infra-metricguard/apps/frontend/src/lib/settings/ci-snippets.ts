@@ -13,7 +13,7 @@ export interface Snippet {
 }
 
 export function buildSnippets({ maskedKey }: { maskedKey: string }): Snippet[] {
-  const gitlab = `# Phase 3 placeholder. Replace the image before running this pipeline.
+  const gitlab = `# Provisional template. Replace the image placeholder with the published reference before use.
 # Add MG_LICENSE_KEY as a masked, protected CI/CD variable.
 metricguard:
   image: <PHASE_3_IMAGE_REFERENCE>
@@ -26,7 +26,7 @@ metricguard:
       junit: results.xml
 `;
 
-  const shell = `# Phase 3 placeholder. Replace the package version before running these commands.
+  const shell = `# Provisional template. Replace the package placeholder with the published version before use.
 python -m pip install metricguard==<PHASE_3_PACKAGE_VERSION>
 export MG_LICENSE_KEY=${maskedKey}
 metricguard activate

@@ -46,7 +46,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-self-hosted',
     question: 'Is there a self-hosted option?',
     answer:
-      'On-premises and private deployments are available by arrangement with Enterprise. Email contact@metricguard.io with your environment, compliance requirements, network boundaries, and expected scan volume. Final supported artifact and platform details will be documented after the Phase 3 release package is approved.',
+      'On-premises and private deployments are available by arrangement with Enterprise. Email contact@metricguard.io with your environment, compliance requirements, network boundaries, and expected scan volume. Final artifact and platform details will be documented after the signed release package is published.',
   },
   {
     id: 'faq-refund-policy',

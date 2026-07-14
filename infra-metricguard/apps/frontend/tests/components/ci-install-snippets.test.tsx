@@ -35,7 +35,7 @@ describe('<CIInstallSnippets />', () => {
     render(<CIInstallSnippets maskedKey="mg_ent_••••AB12" rawKey="mg_ent_realsecret_AB12" />);
     await user.click(screen.getByRole('tab', { name: 'Shell' }));
     expect(
-      screen.getByRole('button', { name: /Shell snippet unavailable until Phase 3/i }),
+      screen.getByRole('button', { name: /Shell snippet unavailable until release references/i }),
     ).toBeDisabled();
     expect(writeText).not.toHaveBeenCalled();
   });
@@ -44,7 +44,7 @@ describe('<CIInstallSnippets />', () => {
     installClipboard();
     render(<CIInstallSnippets maskedKey="mg_ent_••••AB12" rawKey={null} />);
     expect(
-      screen.getByRole('button', { name: /GitHub Credits snippet unavailable until Phase 3/i }),
+      screen.getByRole('button', { name: /GitHub Credits snippet unavailable until release references/i }),
     ).toBeDisabled();
   });
 });
