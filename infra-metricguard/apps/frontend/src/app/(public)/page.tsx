@@ -293,8 +293,9 @@ export default function LandingPage() {
                     Ready for private codebases
                   </div>
                   <p className="mt-2 text-xs leading-relaxed text-emerald-100/70">
-                    The scanner runs inside your developer machine or CI runner. Uploads contain
-                    evidence and findings, not your source tree.
+                    The scanner runs inside your developer machine or CI runner. Dashboard uploads
+                    are optional and include the report, with the code snippets that explain each
+                    finding.
                   </p>
                 </div>
               </div>
