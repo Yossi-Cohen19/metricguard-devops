@@ -31,6 +31,13 @@ export function tierLabel(tier: string | null | undefined): string {
   return 'No active license';
 }
 
+export function tierLabelForLicenseState(
+  tier: string | null | undefined,
+  active: boolean,
+): string {
+  return active ? tierLabel(tier) : 'No active license';
+}
+
 export function displayTierForLicense(
   tier: string | null | undefined,
   licenseProvisioned: boolean,

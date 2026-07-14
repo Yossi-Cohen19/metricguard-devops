@@ -2,7 +2,11 @@ import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { LicenseBadge } from '@/components/dashboard/license-badge';
-import { displayTierForLicense, tierLabel } from '@/lib/license/tier';
+import {
+  displayTierForLicense,
+  tierLabel,
+  tierLabelForLicenseState,
+} from '@/lib/license/tier';
 
 describe('tierLabel', () => {
   it('maps provisioned legacy BASIC -> Credits', () => {
@@ -28,6 +32,19 @@ describe('tierLabel', () => {
     expect(new Set(labels)).toEqual(new Set(['Credits', 'Enterprise', 'No active license']));
     for (const retired of ['Free', 'Basic', 'Pay-as-you-Go', 'PRO']) {
       expect(labels).not.toContain(retired);
+    }
+  });
+});
+
+describe('tierLabelForLicenseState', () => {
+  it('normalizes active legacy plans', () => {
+    expect(tierLabelForLicenseState('basic', true)).toBe('Credits');
+    expect(tierLabelForLicenseState('pro', true)).toBe('Enterprise');
+  });
+
+  it('never exposes a raw plan for inactive rows', () => {
+    for (const tier of ['basic', 'pro', 'credits', 'enterprise']) {
+      expect(tierLabelForLicenseState(tier, false)).toBe('No active license');
     }
   });
 });

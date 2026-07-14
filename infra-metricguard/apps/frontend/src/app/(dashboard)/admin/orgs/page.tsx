@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { AdminState } from "@/components/admin/admin-state";
 import { fetchAdminOrgs, type AdminOrgRow } from "@/lib/api";
 import { getAdminUserId } from "@/lib/admin-auth";
+import { tierLabelForLicenseState } from "@/lib/license/tier";
 
 // P5-ADMIN-004 (Batch B-2): founder customer/org/payer search + list. Also the
 // destination every /admin KPI card links to (`/admin/orgs`, `?tier=...`,
@@ -186,7 +187,7 @@ export default async function AdminOrgsPage({ searchParams }: PageProps) {
                           variant="outline"
                           className={tierColors[o.tier] || tierColors.free}
                         >
-                          {o.tier.toUpperCase()}
+                          {tierLabelForLicenseState(o.tier, o.active)}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums text-muted-foreground">
