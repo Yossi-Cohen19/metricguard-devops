@@ -16,19 +16,9 @@
 // shell snippet `export METRICGUARD_LICENSE_KEY=...` stays pasteable on
 // copy — see maskKeyToken() below.
 
+import { tierLabel } from '@/lib/license/tier';
+
 export type Tier = 'enterprise' | 'pro' | 'credits' | 'free' | 'basic' | string;
-
-const TIER_LABEL: Record<string, string> = {
-  enterprise: 'Enterprise',
-  pro: 'Enterprise', // legacy alias
-  credits: 'Credits',
-  basic: 'Basic',
-  free: 'Free',
-};
-
-function tierLabel(tier: Tier): string {
-  return TIER_LABEL[tier] ?? 'License';
-}
 
 /**
  * Token-only mask: `mg_••••<last4>`.

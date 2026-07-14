@@ -15,20 +15,20 @@
 export type Tier = 'basic' | 'enterprise' | 'credits' | 'pro' | 'free';
 
 const LABELS: Record<Tier, string> = {
-  basic: 'Basic',
+  basic: 'Credits',
   enterprise: 'Enterprise',
   // "pro" is a legacy alias still emitted by the older billing webhook path —
   // it means the same thing as "enterprise" for display purposes.
   pro: 'Enterprise',
-  credits: 'Pay-as-you-Go Credits',
-  free: 'Free',
+  credits: 'Credits',
+  free: 'No active license',
 };
 
 export function tierLabel(tier: string | null | undefined): string {
-  if (!tier) return 'Free';
+  if (!tier) return 'No active license';
   const normalized = tier.toLowerCase();
   if (normalized in LABELS) return LABELS[normalized as Tier];
-  return 'Free';
+  return 'No active license';
 }
 
 export function displayTierForLicense(
@@ -36,14 +36,16 @@ export function displayTierForLicense(
   licenseProvisioned: boolean,
 ): Tier {
   const normalized = (tier ?? '').toLowerCase();
+  if (!licenseProvisioned) return 'free';
   if (normalized === 'enterprise' || normalized === 'pro') return normalized;
-  if (normalized === 'credits') return 'credits';
+  if (normalized === 'credits' || normalized === 'basic' || normalized === 'free') {
+    return 'credits';
+  }
 
   // There is no customer-facing free tier. `free` and `basic` can still appear
   // from legacy DB rows or stale Clerk metadata; once a MetricGuard license key
-  // exists, render and route that org as Pay-as-you-Go Credits.
-  if (licenseProvisioned) return 'credits';
-  return 'free';
+  // exists, render that org as Credits. Authorization continues to use API state.
+  return 'credits';
 }
 
 export function isEnterpriseTier(tier: string | null | undefined): boolean {

@@ -140,6 +140,22 @@ func TestSeverityPrefersMetricGuardOverLevel(t *testing.T) {
 	}
 }
 
+func TestHistoricalScanTierValuesRemainOpaqueAndAccepted(t *testing.T) {
+	p := newTestParser()
+	for _, value := range []string{"Community", "PRO", "enterprise", "standard_scan", "deep_scan"} {
+		f, err := p.resultToFinding(
+			mgResult("warning", metricGuardProps{ScanTier: value}),
+			"rep", "org", "repo", "MetricGuard", "1.0.0", "", "", nil,
+		)
+		if err != nil {
+			t.Fatalf("scan_tier=%q rejected: %v", value, err)
+		}
+		if f.ScanTier != value {
+			t.Errorf("scan_tier=%q changed during ingestion: got %q", value, f.ScanTier)
+		}
+	}
+}
+
 func TestSeverityFallsBackToLevelWhenAbsentOrInvalid(t *testing.T) {
 	p := newTestParser()
 	for _, tc := range []struct {

@@ -23,7 +23,7 @@ describe('<BillingSection />', () => {
     expect(screen.getByText('Enterprise')).toBeInTheDocument();
   });
 
-  it('shows Pay-as-you-Go Credits instead of Free for credits orgs', () => {
+  it('shows Credits for credits orgs', () => {
     render(
       <BillingSection
         isAdmin
@@ -32,7 +32,7 @@ describe('<BillingSection />', () => {
       />,
     );
 
-    expect(screen.getByText('Pay-as-you-Go Credits')).toBeInTheDocument();
+    expect(screen.getByText('Credits')).toBeInTheDocument();
     expect(screen.queryByText('Free')).not.toBeInTheDocument();
   });
 });

@@ -295,8 +295,8 @@ func featuresForTier(tier Tier) map[string]any {
 		"cs_ssa":             true,
 		"java_ssa":           true,
 		"signal_quality":     true,
-		"cloud_sdk_scanners": tier == TierEnterprise,
-		"upload":             tier == TierEnterprise,
+		"cloud_sdk_scanners": true,
+		"upload":             true,
 	}
 }
 

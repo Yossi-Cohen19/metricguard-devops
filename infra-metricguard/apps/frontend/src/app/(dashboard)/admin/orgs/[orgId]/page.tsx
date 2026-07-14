@@ -30,6 +30,7 @@ import {
 import { getAdminUserId } from "@/lib/admin-auth";
 import { OrgAdminActions } from "@/components/admin/org-admin-actions.client";
 import { AdminAuditLogCard } from "@/components/admin/audit-log-card";
+import { tierLabel } from "@/lib/license/tier";
 
 const tierColors: Record<string, string> = {
   pro: "bg-severity-low/20 text-severity-low border-severity-low/30",
@@ -87,6 +88,7 @@ async function renderOrgDetailPage({ params }: PageProps) {
     reservations,
     integrations,
   } = detail;
+  const displayPlan = lic.active ? tierLabel(lic.tier) : "No active license";
   const totalFindings = Object.values(findings_by_severity).reduce((s, n) => s + n, 0);
   const totalSpent = credit_purchases.reduce((s, p) => s + p.amount_usd, 0);
   const unverifiedPurchases = credit_purchases.filter((p) => !p.verified).length;
@@ -111,7 +113,7 @@ async function renderOrgDetailPage({ params }: PageProps) {
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {!lic.active && <Badge variant="secondary">Inactive</Badge>}
           <Badge variant="outline" className={tierColors[lic.tier] || tierColors.free}>
-            {lic.tier.toUpperCase()}
+            {displayPlan}
           </Badge>
           {lic.legacy_key && <Badge variant="outline">Legacy key</Badge>}
           {lic.payment_status === "past_due" && (
@@ -540,11 +542,9 @@ async function renderOrgDetailPage({ params }: PageProps) {
           />
           <div>
             <p className="text-sm font-medium">
-              {lic.tier === "enterprise"
-                ? "Enterprise customer"
-                : lic.tier === "credits"
-                  ? "Pay-as-you-Go customer"
-                  : "Legacy / free customer"}
+              {displayPlan === "No active license"
+                ? "No active license"
+                : `${displayPlan} customer`}
             </p>
             <p className="text-xs text-muted-foreground">
               {lic.tier === "enterprise" && lic.payment_status === "active"

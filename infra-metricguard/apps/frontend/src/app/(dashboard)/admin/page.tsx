@@ -43,6 +43,7 @@ import {
 } from "@/lib/api";
 import { getAdminUserId } from "@/lib/admin-auth";
 import { webhookDroughtStatus } from "@/lib/admin-webhook";
+import { tierLabel } from "@/lib/license/tier";
 
 const fmtUSD = (n: number) =>
   n >= 1000
@@ -322,7 +323,7 @@ async function renderAdminPage() {
         </div>
       </div>
 
-      {/* Customer mix — Inc 12 editorial 3-col grid; Legacy/Free folded
+      {/* Customer mix. Legacy records are folded
           into the Past Due card subtext so the headline emphasizes
           actionable revenue states. */}
       <div>
@@ -339,7 +340,7 @@ async function renderAdminPage() {
             href="/admin/orgs?tier=enterprise"
           />
           <AdminKPI
-            title="Credits (Pay-as-you-Go)"
+            title="Credits"
             value={m.tier_credits.toLocaleString()}
             icon={Zap}
             subtext="Per-scan billing"
@@ -351,8 +352,8 @@ async function renderAdminPage() {
             icon={AlertTriangle}
             subtext={
               m.past_due > 0
-                ? `Payment failed — needs attention · Legacy/Free: ${m.tier_free_legacy}`
-                : `All current · Legacy/Free: ${m.tier_free_legacy}`
+                ? `Payment failed, needs attention · Legacy license records: ${m.tier_free_legacy}`
+                : `All current · Legacy license records: ${m.tier_free_legacy}`
             }
             variant={m.past_due > 0 ? "danger" : "default"}
             href="/admin/orgs?filter=past_due"
@@ -568,7 +569,7 @@ async function renderAdminPage() {
                           variant="outline"
                           className={tierColors[o.tier] || tierColors.free}
                         >
-                          {o.tier}
+                          {tierLabel(o.tier)}
                         </Badge>
                         <span className="text-xs text-muted-foreground tabular-nums">
                           {new Date(o.created_at).toLocaleDateString()}

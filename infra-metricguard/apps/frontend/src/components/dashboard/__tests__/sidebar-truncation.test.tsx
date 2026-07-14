@@ -98,7 +98,7 @@ describe('<Sidebar /> org/repo line truncation (Inc 13 Task 13.14)', () => {
       '/api/proxy/billing/tier-check',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
-    expect(chip).toHaveTextContent('Pay-as-you-Go');
+    expect(chip).toHaveTextContent('Credits');
     expect(screen.queryByText('Free')).not.toBeInTheDocument();
   });
 });

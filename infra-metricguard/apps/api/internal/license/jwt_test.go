@@ -72,6 +72,56 @@ func TestSignLicenseJWT_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestFeaturesForTierPaidEngineAndUploadParity(t *testing.T) {
+	for _, tier := range []Tier{TierCredits, TierBasic, TierEnterprise} {
+		features := featuresForTier(tier)
+		for _, name := range []string{
+			"semgrep", "dfa", "python_ssa", "go_ssa", "ts_ssa", "cs_ssa",
+			"java_ssa", "signal_quality", "cloud_sdk_scanners", "upload",
+		} {
+			if got := features[name]; got != true {
+				t.Errorf("featuresForTier(%q)[%q]: want true, got %v", tier, name, got)
+			}
+		}
+	}
+}
+
+func TestSignCreditsJWTAdvertisesCloudScannersAndUpload(t *testing.T) {
+	s := devSigner(t)
+	tok, _, err := s.SignLicenseJWT("org_credits", TierCredits, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("SignLicenseJWT: %v", err)
+	}
+	parts := strings.Split(tok, ".")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	var claims Claims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatalf("unmarshal claims: %v", err)
+	}
+	if claims.Tier != TierCredits {
+		t.Fatalf("tier: want credits, got %q", claims.Tier)
+	}
+	for _, name := range []string{"cloud_sdk_scanners", "upload"} {
+		if got := claims.Features[name]; got != true {
+			t.Errorf("signed Credits features[%q]: want true, got %v", name, got)
+		}
+	}
+}
+
+func TestFeaturesForTierDoesNotAdvertiseEnterpriseOnlyControls(t *testing.T) {
+	for _, tier := range []Tier{TierCredits, TierBasic, TierEnterprise} {
+		features := featuresForTier(tier)
+		for _, name := range []string{"lcfl", "offline", "on_prem", "staged_scan", "pr_comment"} {
+			if _, exists := features[name]; exists {
+				t.Errorf("featuresForTier(%q) unexpectedly advertises %q", tier, name)
+			}
+		}
+	}
+}
+
 func TestSignDeepScanToken_HasShortExpiry(t *testing.T) {
 	s := devSigner(t)
 	tok, exp, err := s.SignDeepScanToken("org_acme", 0) // default 24h

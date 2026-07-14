@@ -5,21 +5,30 @@ import { LicenseBadge } from '@/components/dashboard/license-badge';
 import { displayTierForLicense, tierLabel } from '@/lib/license/tier';
 
 describe('tierLabel', () => {
-  it('maps BASIC -> Basic', () => {
-    expect(tierLabel('basic')).toBe('Basic');
+  it('maps provisioned legacy BASIC -> Credits', () => {
+    expect(tierLabel('basic')).toBe('Credits');
   });
   it('maps ENTERPRISE -> Enterprise', () => {
     expect(tierLabel('enterprise')).toBe('Enterprise');
   });
-  it('maps CREDITS -> Pay-as-you-Go Credits', () => {
-    expect(tierLabel('credits')).toBe('Pay-as-you-Go Credits');
+  it('maps CREDITS -> Credits', () => {
+    expect(tierLabel('credits')).toBe('Credits');
   });
   it('maps PRO -> Enterprise (legacy alias)', () => {
     expect(tierLabel('pro')).toBe('Enterprise');
   });
-  it('falls back to Free for unknown values', () => {
-    expect(tierLabel('free')).toBe('Free');
-    expect(tierLabel(undefined)).toBe('Free');
+  it('falls back to No active license for unknown values', () => {
+    expect(tierLabel('free')).toBe('No active license');
+    expect(tierLabel(undefined)).toBe('No active license');
+    expect(tierLabel('unknown')).toBe('No active license');
+  });
+
+  it('emits only approved customer plan labels', () => {
+    const labels = ['credits', 'enterprise', 'basic', 'pro', 'free', undefined].map(tierLabel);
+    expect(new Set(labels)).toEqual(new Set(['Credits', 'Enterprise', 'No active license']));
+    for (const retired of ['Free', 'Basic', 'Pay-as-you-Go', 'PRO']) {
+      expect(labels).not.toContain(retired);
+    }
   });
 });
 
@@ -34,14 +43,19 @@ describe('<LicenseBadge /> (Plan 4 Phase 1 Task 6.15)', () => {
     expect(screen.getByText(/mg_basi\*+/)).toBeInTheDocument();
   });
 
-  it('shows Basic when tier is basic (regardless of key prefix)', () => {
-    render(<LicenseBadge tier="basic" maskedKey="mg_ent*****" />);
-    expect(screen.getByText('Basic')).toBeInTheDocument();
+  it('shows No active license for a missing tier', () => {
+    render(<LicenseBadge tier={undefined} />);
+    expect(screen.getByText('No active license')).toBeInTheDocument();
   });
 
-  it('shows Pay-as-you-Go Credits when tier is credits', () => {
+  it('shows Credits when tier is legacy basic (regardless of key prefix)', () => {
+    render(<LicenseBadge tier="basic" maskedKey="mg_ent*****" />);
+    expect(screen.getByText('Credits')).toBeInTheDocument();
+  });
+
+  it('shows Credits when tier is credits', () => {
     render(<LicenseBadge tier="credits" maskedKey="mg_credit*****" />);
-    expect(screen.getByText('Pay-as-you-Go Credits')).toBeInTheDocument();
+    expect(screen.getByText('Credits')).toBeInTheDocument();
   });
 });
 
@@ -54,6 +68,14 @@ describe('displayTierForLicense', () => {
   it('keeps the no-license sentinel as free', () => {
     expect(displayTierForLicense('free', false)).toBe('free');
     expect(displayTierForLicense(undefined, false)).toBe('free');
+  });
+
+  it('does not promote stored paid metadata without a provisioned license', () => {
+    expect(displayTierForLicense('enterprise', false)).toBe('free');
+    expect(displayTierForLicense('pro', false)).toBe('free');
+    expect(displayTierForLicense('credits', false)).toBe('free');
+    expect(displayTierForLicense('basic', false)).toBe('free');
+    expect(displayTierForLicense('unknown', false)).toBe('free');
   });
 
   it('preserves Enterprise for provisioned Enterprise orgs', () => {

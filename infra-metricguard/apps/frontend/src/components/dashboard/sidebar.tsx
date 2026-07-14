@@ -21,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { useThemedClerkAppearance } from "@/components/providers/themed-clerk-provider.client";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { isCreditsTier, isEnterpriseTier } from "@/lib/license/tier";
+import { isCreditsTier, isEnterpriseTier, tierLabel } from "@/lib/license/tier";
 import { cn } from "@/lib/utils";
 
 const OrganizationSwitcher = dynamic(
@@ -106,8 +106,7 @@ function TierChip({
   // their current tier is. The prior "hide on free" gate was opinionated
   // sidebar cleanliness but it left free orgs with no tier indicator at
   // all, defeating the Yossi-flagged bug fix.
-  if (!tier) return null;
-  const label = tierLabelLocal(tier);
+  const label = tierLabel(tier);
   if (collapsed) {
     return (
       <span
@@ -129,20 +128,12 @@ function TierChip({
   );
 }
 
-function tierLabelLocal(tier: string): string {
-  const t = tier.toLowerCase();
-  if (isEnterpriseTier(t)) return "Enterprise";
-  if (t === "credits") return "Pay-as-you-Go";
-  if (t === "basic") return "Basic";
-  return "Free";
-}
-
 function normalizeTierInfo(tier: string | null | undefined): { tier: string } | null {
-  if (!tier) return null;
+  if (!tier) return { tier: "free" };
   const normalized = tier.toLowerCase();
   if (isEnterpriseTier(normalized)) return { tier: normalized };
   if (isCreditsTier(normalized)) return { tier: "credits" };
-  if (normalized === "basic") return { tier: "basic" };
+  if (normalized === "basic") return { tier: "credits" };
   return { tier: "free" };
 }
 
