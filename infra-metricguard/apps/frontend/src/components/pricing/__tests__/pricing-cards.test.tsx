@@ -22,6 +22,27 @@ describe('<PricingCards />', () => {
     expect(cta).toHaveAttribute('href', '/sign-up?plan=payg');
   });
 
+  it('Credits card includes working CI and report capabilities', () => {
+    render(<PricingCards />);
+    const credits = screen.getByTestId('pricing-card-payg');
+    expect(within(credits).getByText(/GitHub Action, changed-file scans, policies/i))
+      .toBeInTheDocument();
+    expect(within(credits).getByText(/Executive report and compliance evidence file/i))
+      .toBeInTheDocument();
+    expect(within(credits).getByText(/optional dashboard upload/i)).toBeInTheDocument();
+  });
+
+  it('Enterprise card presents only the approved differentiators', () => {
+    render(<PricingCards />);
+    const enterprise = screen.getByTestId('pricing-card-enterprise');
+    expect(within(enterprise).getByText(/Unlimited scans and dashboard uploads/i))
+      .toBeInTheDocument();
+    expect(within(enterprise).getByText(/Staged-file scans and generated pull-request/i))
+      .toBeInTheDocument();
+    expect(within(enterprise).queryByText(/Executive reports and compliance evidence/i))
+      .toBeNull();
+  });
+
   // 2026-06-09 (v3) — Enterprise card primary CTA reinstated as the
   // self-serve "Buy Enterprise" Stripe checkout (/sign-up?plan=enterprise).
   // The email-sales fallback is preserved as inline supporting text

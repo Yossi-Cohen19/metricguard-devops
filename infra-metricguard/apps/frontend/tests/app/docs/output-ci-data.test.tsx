@@ -13,13 +13,14 @@ describe("OUTPUT_FORMATS", () => {
 });
 
 describe("CI_RECIPES", () => {
-  it("contains the 6 spec'd CI systems", () => {
+  it("contains the two GitHub plans and five additional CI systems", () => {
     expect(CI_RECIPES.map(c => c.id)).toEqual([
-      "github", "gitlab", "jenkins", "precommit", "azure", "circleci",
+      "github-credits", "github-enterprise", "gitlab", "jenkins", "precommit", "azure", "circleci",
     ]);
   });
   it.each(CI_RECIPES)("recipe $id ships a non-empty YAML/script", (c) => {
     expect(c.snippet.length).toBeGreaterThan(40);
     expect(c.filename.length).toBeGreaterThan(0);
+    expect(c.provisional).toBe(true);
   });
 });

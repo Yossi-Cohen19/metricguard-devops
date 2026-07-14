@@ -41,8 +41,8 @@ describe('<PricingFaq>', () => {
 
     expect(source).toBeDefined();
     expect(structured.acceptedAnswer.text).toBe(source?.answer);
-    expect(structured.acceptedAnswer.text).toContain('Credits cannot scan offline');
-    expect(structured.acceptedAnswer.text).toContain('not block explicit uploads');
+    expect(structured.acceptedAnswer.text).toContain('Credits scans require access to the MetricGuard API');
+    expect(structured.acceptedAnswer.text).toContain('does not block uploads');
   });
 
   it('renders a deep-link to /faq for full answers', () => {

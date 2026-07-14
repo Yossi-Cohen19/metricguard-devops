@@ -41,7 +41,7 @@ function PricingCard() {
       <div style={{ display: 'flex', fontSize: 28, color: INFO, letterSpacing: 1 }}>PRICING</div>
       <div style={{ display: 'flex', gap: 64, alignItems: 'flex-end' }}>
         <div style={{ display: 'flex', fontSize: 144, color: FG, fontWeight: 800, letterSpacing: -3 }}>${CREDIT_BASE_PRICE}</div>
-        <div style={{ display: 'flex', fontSize: 32, color: MUTED, paddingBottom: 18 }}>per scan, PAYG</div>
+        <div style={{ display: 'flex', fontSize: 32, color: MUTED, paddingBottom: 18 }}>per completed scan, Credits</div>
       </div>
       <div style={{ display: 'flex', gap: 64, alignItems: 'flex-end' }}>
         <div style={{ display: 'flex', fontSize: 144, color: DANGER, fontWeight: 800, letterSpacing: -3 }}>${ENTERPRISE_MONTHLY_USD}</div>

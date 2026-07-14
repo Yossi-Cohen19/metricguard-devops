@@ -45,16 +45,39 @@ describe('tier-features data layer', () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
-  // 2026-06-09 — CI/CD automation is Enterprise-only; Credits cannot use
-  // the GitHub Action / PR comment surface. Locks in the data-layer
-  // representation of that licensing boundary.
-  it('GitHub Action and PR comments are gated to Enterprise (Credits = false)', () => {
+  it('offers Action scans to both plans while keeping the two Enterprise controls distinct', () => {
     const action = TIER_FEATURES.find((r) => r.id === 'ci-action')!;
+    const staged = TIER_FEATURES.find((r) => r.id === 'ci-staged')!;
     const pr = TIER_FEATURES.find((r) => r.id === 'ci-pr')!;
-    expect(action.values.payg).toBe(false);
-    expect(action.values.enterprise).toBe(true);
+
+    expect(action.values).toEqual({
+      payg: 'One credit per completed scan',
+      enterprise: 'Unlimited',
+    });
+    expect(staged.values).toEqual({ payg: false, enterprise: true });
     expect(pr.values.payg).toBe(false);
     expect(pr.values.enterprise).toBe(true);
+  });
+
+  it('includes reports, policies, executive reporting, and evidence with Credits', () => {
+    for (const id of ['ci-diff', 'ci-formats', 'ci-policy']) {
+      expect(TIER_FEATURES.find((row) => row.id === id)?.values.payg).toBe(true);
+    }
+    expect(TIER_FEATURES.find((row) => row.id === 'rep-exec')?.values.payg)
+      .toBe('Included in the scan credit');
+    expect(TIER_FEATURES.find((row) => row.id === 'comp-evidence')?.values.payg)
+      .toBe('Included in the scan credit');
+  });
+
+  it('distinguishes inline dashboard upload from standalone upload billing', () => {
+    expect(TIER_FEATURES.find((row) => row.id === 'rep-upload-scan')?.values).toEqual({
+      payg: 'Included in the scan credit',
+      enterprise: 'Included',
+    });
+    expect(TIER_FEATURES.find((row) => row.id === 'rep-upload-standalone')?.values).toEqual({
+      payg: 'One credit',
+      enterprise: 'Included',
+    });
   });
 
   it('gates offline scanning to Enterprise and requires deployment controls for no egress', () => {
@@ -62,9 +85,19 @@ describe('tier-features data layer', () => {
     const noEgress = TIER_FEATURES.find((row) => row.id === 'air-no-telemetry')!;
 
     expect(offline.values).toEqual({ payg: false, enterprise: true });
-    expect(offline.hint).toContain('revoked-JTI updates');
-    expect(noEgress.label).toBe('True no-egress deployment');
+    expect(offline.hint).toContain('revocation refresh');
+    expect(noEgress.label).toBe('True no-egress operation');
     expect(noEgress.values).toEqual({ payg: false, enterprise: 'Deployment-enforced' });
-    expect(noEgress.hint).toContain('firewall, container, or runner');
+    expect(noEgress.hint).toContain('runner, container, or network boundary');
+  });
+
+  it('uses current customer plan names in labels and customer-facing values', () => {
+    const publicCopy = TIER_FEATURES.map((row) => [row.label, row.hint, ...Object.values(row.values)])
+      .flat()
+      .filter(Boolean)
+      .join('\n');
+
+    expect(publicCopy).not.toMatch(/Pay-as-you-Go|\bPAYG\b|Community|\bBasic\b|\bPRO\b/);
+    expect(publicCopy).not.toMatch(/Slack|Jira|webhook/i);
   });
 });

@@ -20,28 +20,26 @@ interface CardBullet { text: string; }
 // - Credits card keeps its base-price anchor — that is the canonical per-scan
 //   number the rest of the site indexes on.
 
-const PAYG_BULLETS: CardBullet[] = [
-  { text: 'All 22 languages, 22 DFA engines, and 5 SSA analyzers' },
-  { text: 'Static financial impact estimates' },
-  { text: 'SARIF, JSON, JUnit, and dashboard upload' },
-  { text: 'Baseline suppression for existing debt' },
+const CREDITS_BULLETS: CardBullet[] = [
+  { text: 'The same scanning engines used by Enterprise' },
+  { text: 'GitHub Action, changed-file scans, policies, and fail-on gates' },
+  { text: 'JSON, SARIF, JUnit, and optional dashboard upload' },
+  { text: 'Executive report and compliance evidence file' },
   { text: 'Credits never expire' },
-  { text: 'Coupon credits may be offered during limited campaigns' },
 ];
 
 const ENTERPRISE_BULLETS: CardBullet[] = [
-  { text: 'Unlimited CLI, CI/CD, and dashboard uploads' },
-  { text: 'GitHub Action, PR comments, --staged, and policy gates' },
-  { text: 'Live Cardinality Feedback across opt-in scanner-side vendor APIs' },
-  { text: 'Executive reports and compliance evidence bundle' },
-  { text: 'Private support; response terms set by Enterprise agreement' },
-  { text: 'On-prem, air-gap, or self-hosted by arrangement' },
+  { text: 'Unlimited scans and dashboard uploads' },
+  { text: 'Staged-file scans and generated pull-request comment files' },
+  { text: 'Live Cardinality Feedback with explicitly enabled providers' },
+  { text: 'Offline and private deployment controls by arrangement' },
+  { text: 'Support terms defined in your Enterprise agreement' },
 ];
 
 export function PricingCards() {
   return (
     <div className="grid gap-6 md:grid-cols-2 md:gap-8">
-      {/* Credits (Pay-as-you-Go) */}
+      {/* Credits */}
       <SpotlightCard className="rounded-2xl">
       <article
         data-testid="pricing-card-payg"
@@ -62,12 +60,12 @@ export function PricingCards() {
             <span className="text-lg text-muted-foreground">/ scan</span>
           </div>
           <p className="mt-2 text-sm text-muted-foreground">
-            One credit runs one full CLI scan on one repository. No subscription.
+            One credit covers one completed scan. Buy credits when you need them; no subscription.
           </p>
         </header>
 
         <ul className="mb-8 space-y-3 text-sm">
-          {PAYG_BULLETS.map((b) => (
+          {CREDITS_BULLETS.map((b) => (
             <li key={b.text} className="flex items-start gap-2">
               <Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" aria-hidden />
               <span>{b.text}</span>

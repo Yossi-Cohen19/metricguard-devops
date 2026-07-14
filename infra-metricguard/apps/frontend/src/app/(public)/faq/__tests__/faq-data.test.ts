@@ -51,6 +51,18 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     expect(entry?.a).not.toContain('zero outbound');
   });
 
+  it('documents the Action caller contract and explicit final gate', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.developer).find(
+      (e) => e.id === 'gha-pr-gate',
+    );
+    expect(entry?.a).toContain('format, output-file, diff-base, fail-on');
+    expect(entry?.a).toContain('with Enterprise, pr-comment-file');
+    expect(entry?.a).toContain('explicit final gate');
+    expect(entry?.a).toContain('skips secret-bearing scans for forked pull requests');
+    expect(entry?.a).not.toContain('--format sarif');
+    expect(entry?.a).not.toContain('soft-block');
+  });
+
   it('manager block has exactly 13 questions across 4 sub-groups (Spec §6.6)', () => {
     expect(AUDIENCE_AWARE_FAQ.manager.groups).toHaveLength(4);
     expect(allEntries(AUDIENCE_AWARE_FAQ.manager)).toHaveLength(13);
@@ -73,6 +85,42 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     expect(entry?.a).toContain('normally retained for 90 days');
     expect(entry?.a).toContain('backup copies age out');
     expect(entry?.a).not.toMatch(/within \d+/i);
+  });
+
+  it('includes executive reports and compliance evidence with Credits', () => {
+    const evaluation = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'trial-evaluation',
+    );
+    const evidence = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'soc2-iso-evidence',
+    );
+
+    expect(evaluation?.a).toContain('Each completed scan includes the same analysis engines');
+    expect(evaluation?.a).toContain('an executive report');
+    expect(evaluation?.a).toContain('a compliance evidence file');
+    expect(evidence?.a).toContain('available with Credits and Enterprise');
+    expect(evidence?.a).toContain('not a SOC 2 or ISO 27001 certification');
+  });
+
+  it('describes fail-on as a real caller-controlled gate', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'false-positive-controls',
+    );
+    expect(entry?.a).toContain('returns a failing result');
+    expect(entry?.a).toContain('preserves SARIF');
+    expect(entry?.a).toContain('explicit final step fails the job');
+    expect(entry?.a).not.toContain('never hard-blocks');
+    expect(entry?.a).not.toContain('soft gate');
+  });
+
+  it('uses implemented ownership controls without an unsupported rollout-time promise', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'fifty-engineer-rollout',
+    );
+    expect(entry?.a).toContain('CODEOWNERS');
+    expect(entry?.a).toContain('--baseline');
+    expect(entry?.a).not.toMatch(/Slack|Jira|webhook/i);
+    expect(entry?.a).not.toMatch(/minutes?|hours?/i);
   });
 
   it('explains the optional upload and the limits of metadata redaction', () => {

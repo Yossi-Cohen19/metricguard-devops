@@ -14,17 +14,17 @@ import { ScrollReveal } from "@/components/landing/scroll-reveal";
 // instead of the Enterprise price number — the price stays as supporting text so the
 // card sells the outcome, not the SKU.
 
-const PAYG_HIGHLIGHTS = [
-  "All 22 DFA + 5 SSA engines, run locally",
+const CREDITS_HIGHLIGHTS = [
+  "The same scanning engines used by Enterprise",
+  "GitHub Action, policies, reports, and optional dashboard upload",
   "Credits never expire",
-  "SARIF + JSON + JUnit outputs",
 ];
 
 const ENTERPRISE_HIGHLIGHTS = [
-  "Unlimited CI/CD gates across every PR",
-  "Scanner-side live cardinality feedback (Datadog / Prom / CW / GCP / Azure / Mimir / Tempo / SigNoz)",
-  "Compliance evidence bundle + executive report",
-  "On-prem, air-gap, or self-hosted by arrangement",
+  "Unlimited scans and dashboard uploads",
+  "Staged-file scans and generated pull-request comment files",
+  "Live Cardinality Feedback with explicitly enabled providers",
+  "Offline and private deployment controls by arrangement",
 ];
 
 export function PricingPreview() {
@@ -46,7 +46,7 @@ export function PricingPreview() {
         </ScrollReveal>
 
         <div className="grid gap-6 md:grid-cols-2">
-          {/* Credits (Pay-as-you-Go) */}
+          {/* Credits */}
           <ScrollReveal delay={0.08}>
           <SpotlightCard className="rounded-2xl">
           <article
@@ -56,15 +56,15 @@ export function PricingPreview() {
             <header className="mb-6">
               <p className="text-xs font-medium uppercase tracking-wider text-emerald-300/80">Credits</p>
               <h3 className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
-                On-demand local CLI scans
+                Flexible scans without a subscription
               </h3>
               <p className="mt-3 text-sm text-muted-foreground">
                 <span className="font-mono text-base tabular-nums text-foreground">${CREDIT_BASE_PRICE}</span>
-                <span className="ml-1">/ scan · pay per credit, no subscription</span>
+                <span className="ml-1">/ completed scan · Credits do not expire</span>
               </p>
             </header>
             <ul className="mb-8 space-y-3 text-sm">
-              {PAYG_HIGHLIGHTS.map((h) => (
+              {CREDITS_HIGHLIGHTS.map((h) => (
                 <li key={h} className="flex items-start gap-2">
                   <Check aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                   <span className="text-foreground">{h}</span>

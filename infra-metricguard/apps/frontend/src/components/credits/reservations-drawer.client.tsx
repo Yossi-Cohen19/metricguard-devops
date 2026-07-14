@@ -45,9 +45,9 @@ export function ReservationsDrawer({
         { method: 'POST' },
       );
       if (!res.ok) throw new Error('release_failed');
-      toast.success('Reservation released — 1 credit returned to wallet');
+      toast.success('Reservation released. One credit returned to your balance.');
     } catch {
-      toast.error('Could not release reservation — try again in a moment');
+      toast.error('Could not release the reservation. Try again in a moment.');
       setRows(initialRows); // rollback
     } finally {
       setReleasing((s) => {
@@ -64,8 +64,9 @@ export function ReservationsDrawer({
         <SheetHeader>
           <SheetTitle>Active reservations</SheetTitle>
           <SheetDescription>
-            Credits held by in-flight scans. A reservation is auto-released after 15 minutes;
-            use Release if a scan crashed before that.
+            Credits held by scans that have not completed. A reservation expires automatically
+            after one hour. If a scan stopped unexpectedly, manual Release becomes available after
+            15 minutes.
           </SheetDescription>
         </SheetHeader>
         <div className="mt-4 space-y-2">

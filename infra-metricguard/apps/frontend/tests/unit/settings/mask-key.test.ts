@@ -26,9 +26,9 @@ describe('maskKey (Spec §8.2(b) + Inc 13 Task 13.4 — U+2022 bullets + mg_ pre
   it('renders Credits label for a mg_credits_* key', () => {
     expect(maskKey(creditsFixtureKey, 'credits')).toBe('Credits key · mg_••••wxyz');
   });
-  it('renders Free label for a mg_free_* key', () => {
+  it('renders No active license for a legacy mg_free_* key', () => {
     expect(maskKey('mg_free_fixturetoken_never_secret_pqrs', 'free')).toBe(
-      'Free key · mg_••••pqrs',
+      'No active license key · mg_••••pqrs',
     );
   });
   it('renders Enterprise label even for an unknown-prefix raw key when tier=enterprise', () => {

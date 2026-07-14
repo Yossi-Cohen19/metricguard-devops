@@ -31,11 +31,28 @@ describe('PRICING_FAQ data — Spec §5.5 8 mandatory questions', () => {
 
   it('does not market MG_LICENSE_OFFLINE as Credits support or a process-wide egress block', () => {
     const answer = PRICING_FAQ.find((item) => item.id === 'faq-air-gap')?.answer;
-    expect(answer).toContain('Credits cannot scan offline');
-    expect(answer).toContain('Enterprise can scan with an installed signed license');
-    expect(answer).toContain('does not block explicit uploads');
-    expect(answer).toContain('dependency/build-tool networking');
-    expect(answer).toContain('firewall, container, or runner');
+    expect(answer).toContain('Credits scans require access to the MetricGuard API');
+    expect(answer).toContain('Enterprise can use an installed signed license');
+    expect(answer).toContain('does not block uploads');
+    expect(answer).toContain('dependency downloads');
+    expect(answer).toContain('runner, container, or network boundary');
     expect(answer).not.toContain('runs entirely');
+  });
+
+  it('explains when a completed Credits scan consumes its reservation', () => {
+    const scan = PRICING_FAQ.find((item) => item.id === 'faq-what-is-a-scan')?.answer;
+    const refund = PRICING_FAQ.find((item) => item.id === 'faq-refund-policy')?.answer;
+
+    expect(scan).toContain('after the local report is written');
+    expect(scan).toContain('policy or severity gate returns a nonzero result');
+    expect(scan).toContain('no credit is consumed');
+    expect(scan).toContain('writes a reconciliation file');
+    expect(refund).not.toContain('Failed or incomplete scans do not consume credits');
+  });
+
+  it('does not advertise unverified annual, currency, or cancellation terms', () => {
+    const billing = PRICING_FAQ.find((item) => item.id === 'faq-enterprise-billing')?.answer ?? '';
+    expect(billing).toContain('$750 monthly list price');
+    expect(billing).not.toMatch(/annual|EUR|GBP|cancelled at any time/i);
   });
 });

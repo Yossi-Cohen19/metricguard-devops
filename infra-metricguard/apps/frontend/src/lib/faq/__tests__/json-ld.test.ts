@@ -50,7 +50,7 @@ describe('buildFaqJsonLd — Spec §6.2 union (shared + dev + manager)', () => {
     );
     expect(source).toBeDefined();
     expect(structured?.acceptedAnswer.text).toBe(source?.a);
-    expect(structured?.acceptedAnswer.text).toContain('Credits cannot scan offline');
+    expect(structured?.acceptedAnswer.text).toContain('Credits scans require MetricGuard API access');
     expect(structured?.acceptedAnswer.text).toContain('not a process-wide network switch');
   });
 

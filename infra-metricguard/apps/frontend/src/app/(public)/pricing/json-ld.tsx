@@ -12,7 +12,7 @@ export function PricingJsonLd() {
     offers: [
       {
         '@type': 'Offer',
-        name: 'Pay as you go',
+        name: 'Credits',
         price: String(CREDIT_BASE_PRICE),
         priceCurrency: 'USD',
         url: `${SITE_ORIGIN}/pricing`,

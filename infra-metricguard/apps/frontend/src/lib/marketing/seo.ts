@@ -28,9 +28,9 @@ export const MARKETING_SEO: Record<MarketingRoute, MarketingSeoEntry> = {
     ogImage: '/api/og?route=landing',
   },
   pricing: {
-    title: `Pricing — MetricGuard | $${CREDIT_BASE_PRICE}/scan PAYG or $${ENTERPRISE_MONTHLY_USD}/mo Enterprise`,
+    title: `MetricGuard Pricing | $${CREDIT_BASE_PRICE} Credits or $${ENTERPRISE_MONTHLY_USD}/mo Enterprise`,
     description:
-      `Transparent pricing for MetricGuard's cardinality scanner. PAYG from $${CREDIT_BASE_PRICE}/scan with volume bundles down to $${CREDIT_MIN_PER_SCAN}, or Enterprise unlimited $${ENTERPRISE_MONTHLY_USD}/mo.`,
+      `Buy Credits from $${CREDIT_BASE_PRICE} per scan, with bundles down to $${CREDIT_MIN_PER_SCAN}, or choose Enterprise for unlimited scans at $${ENTERPRISE_MONTHLY_USD} per month.`,
     canonical: `${SITE_ORIGIN}/pricing`,
     ogImage: '/api/og?route=pricing',
   },

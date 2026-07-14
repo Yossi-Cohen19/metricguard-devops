@@ -18,6 +18,7 @@ import '@testing-library/jest-dom/vitest';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { tierLabel } from '@/lib/license/tier';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const SIDEBAR_SRC = readFileSync(
@@ -42,18 +43,18 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(SIDEBAR_SRC).toContain('data-testid="sidebar-tier-dot"');
   });
 
-  it('TierChip does not turn unknown/null tier state into a visible Free chip', () => {
-    expect(SIDEBAR_SRC).toContain('if (!tier) return null');
-    expect(SIDEBAR_SRC).not.toMatch(/tierLabelLocal\(tier\s*\?\?\s*"free"\)/);
+  it('TierChip delegates customer-facing labels to the canonical tier helper', () => {
+    expect(SIDEBAR_SRC).toContain('const label = tierLabel(tier)');
+    expect(SIDEBAR_SRC).not.toContain('Pay-as-you-Go');
   });
 
-  it('TierChip maps enterprise/pro tier to "Enterprise" label', () => {
-    expect(SIDEBAR_SRC).toContain('isEnterpriseTier(t)');
-    expect(SIDEBAR_SRC).toContain('return "Enterprise"');
+  it('canonical helper maps enterprise/pro tier to "Enterprise" label', () => {
+    expect(tierLabel('enterprise')).toBe('Enterprise');
+    expect(tierLabel('pro')).toBe('Enterprise');
   });
 
-  it('TierChip maps credits tier to "Pay-as-you-Go" label', () => {
-    expect(SIDEBAR_SRC).toContain('return "Pay-as-you-Go"');
+  it('canonical helper maps credits tier to "Credits" label', () => {
+    expect(tierLabel('credits')).toBe('Credits');
   });
 
   // Render a minimal stand-in component that exercises the same conditional
@@ -66,16 +67,7 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     tier: string | null | undefined;
     collapsed: boolean;
   }) {
-    if (!tier) return null;
-    const t = tier;
-    const label =
-      t === 'enterprise' || t === 'pro'
-        ? 'Enterprise'
-        : t === 'credits'
-          ? 'Pay-as-you-Go'
-          : t === 'basic'
-            ? 'Basic'
-            : 'Free';
+    const label = tierLabel(tier);
     if (collapsed) {
       return (
         <span data-testid="sidebar-tier-dot" aria-label={`License tier: ${label}`} />
@@ -95,13 +87,13 @@ describe('Sidebar tier chip (Plan 4 Phase 1 Task 6.15 iteration)', () => {
     expect(dot.getAttribute('aria-label')).toMatch(/license tier:\s*enterprise/i);
   });
 
-  it('tier=free → renders "Free" chip when free is a known tier value', () => {
+  it('tier=free → renders "No active license" for compatibility input', () => {
     render(<StandaloneTierChip tier="free" collapsed={false} />);
-    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('Free');
+    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('No active license');
   });
 
-  it('tier=null → renders no chip instead of inventing Free', () => {
+  it('tier=null → renders "No active license" instead of inventing a plan', () => {
     render(<StandaloneTierChip tier={null} collapsed={false} />);
-    expect(screen.queryByTestId('sidebar-tier-chip')).not.toBeInTheDocument();
+    expect(screen.getByTestId('sidebar-tier-chip')).toHaveTextContent('No active license');
   });
 });
