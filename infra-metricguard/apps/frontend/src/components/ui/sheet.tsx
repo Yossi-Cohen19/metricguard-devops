@@ -33,6 +33,8 @@ const sheetVariants = cva(
       side: {
         right:
           "inset-y-0 right-0 h-full w-3/4 border-l border-border data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-xl",
+        bottom:
+          "inset-x-0 bottom-0 w-full max-h-[85dvh] overflow-y-hidden rounded-t-2xl border-t border-border data-[state=open]:overflow-y-auto data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom motion-reduce:transition-none motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none",
       },
     },
     defaultVariants: { side: "right" },
@@ -48,10 +50,22 @@ const SheetContent = React.forwardRef<
   SheetContentProps
 >(({ side = "right", className, children, ...props }, ref) => (
   <SheetPortal>
-    <SheetOverlay />
+    <SheetOverlay
+      className={
+        side === "bottom"
+          ? "motion-reduce:data-[state=closed]:animate-none motion-reduce:data-[state=open]:animate-none"
+          : undefined
+      }
+    />
     <DialogPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring">
+      <DialogPrimitive.Close
+        className={cn(
+          "absolute right-4 top-4 rounded-sm opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring",
+          side === "bottom" &&
+            "flex h-11 w-11 items-center justify-center rounded-md",
+        )}
+      >
         <X className="h-4 w-4" />
         <span className="sr-only">Close</span>
       </DialogPrimitive.Close>
