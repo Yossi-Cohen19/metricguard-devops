@@ -5,9 +5,11 @@ import { resolve } from "node:path";
 describe("Findings report receipt state wiring", () => {
   const source = readFileSync(resolve(__dirname, "..", "page.tsx"), "utf8");
 
-  it("loads findings and recent reports together", () => {
+  it("loads findings and recent reports independently", () => {
     expect(source).toContain("fetchRecentReports(licenseKey)");
     expect(source).toContain("Promise.all");
+    expect(source).toContain("loadRecentReportsData");
+    expect(source).toContain('<RecentScansTimeline unavailable />');
   });
 
   it("keeps missing license, authorization failure, and API failure distinct", () => {

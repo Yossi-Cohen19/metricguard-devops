@@ -5,6 +5,7 @@ import type { RecentReportSummary, ReportParseState } from "@/lib/api";
 
 export interface RecentScansTimelineProps {
   scans?: ReadonlyArray<RecentReportSummary>;
+  unavailable?: boolean;
 }
 
 const STATE_COPY: Record<ReportParseState, {
@@ -15,19 +16,19 @@ const STATE_COPY: Record<ReportParseState, {
 }> = {
   clean: {
     title: () => "Upload complete",
-    description: "MetricGuard found no dashboard findings in this scan.",
+    description: "The report was processed successfully and has no findings to review.",
     icon: CheckCircle2,
     iconClass: "text-emerald-600 dark:text-emerald-400",
   },
   findings: {
-    title: (count) => `${count} dashboard ${count === 1 ? "finding" : "findings"} stored`,
-    description: "The findings from this scan are ready to review.",
+    title: (count) => `${count} ${count === 1 ? "finding" : "findings"} ready to review`,
+    description: "MetricGuard processed the report and added its findings to the dashboard.",
     icon: SearchCheck,
     iconClass: "text-primary",
   },
   needs_attention: {
     title: () => "Upload needs attention",
-    description: "MetricGuard received the report, but finding extraction did not complete.",
+    description: "MetricGuard received the report, but could not finish preparing all findings for the dashboard.",
     icon: AlertCircle,
     iconClass: "text-amber-600 dark:text-amber-400",
   },
@@ -43,7 +44,7 @@ function receivedLabel(value: string): string {
   }).format(received);
 }
 
-export function RecentScansTimeline({ scans = [] }: RecentScansTimelineProps) {
+export function RecentScansTimeline({ scans = [], unavailable = false }: RecentScansTimelineProps) {
   return (
     <Card
       data-testid="recent-scans-timeline"
@@ -54,7 +55,18 @@ export function RecentScansTimeline({ scans = [] }: RecentScansTimelineProps) {
         <Clock aria-hidden="true" className="h-4 w-4 text-muted-foreground" />
         <h3 className="text-sm font-semibold">Recent uploads</h3>
       </div>
-      {scans.length === 0 ? (
+      {unavailable ? (
+        <div data-testid="recent-uploads-unavailable" className="rounded-md border border-dashed p-4">
+          <p className="text-sm font-medium">Recent uploads are temporarily unavailable.</p>
+          <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+            Refresh the page. If this continues, email{" "}
+            <a className="font-medium text-foreground underline" href="mailto:support@metricguard.io">
+              support@metricguard.io
+            </a>
+            .
+          </p>
+        </div>
+      ) : scans.length === 0 ? (
         <div data-testid="no-upload-state" className="rounded-md border border-dashed p-4">
           <p className="text-sm font-medium">No scans have been uploaded yet.</p>
           <p className="mt-1 text-sm leading-relaxed text-muted-foreground">

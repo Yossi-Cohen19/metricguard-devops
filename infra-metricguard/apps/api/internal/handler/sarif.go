@@ -529,6 +529,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	h.log.Info("SARIF findings extracted",
 		"report_id", reportID,
 		"findings", parseResult.FindingsInserted,
+		"skipped_results", parseResult.SkippedResults,
 		"suppressed", parseResult.Suppressed,
 		"teams", parseResult.TeamsUpserted,
 	)
@@ -597,9 +598,13 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	message := fmt.Sprintf("report stored, %d findings extracted (%d suppressed)", parseResult.FindingsInserted, parseResult.Suppressed)
+	if parseResult.ParseState == model.ReportParseStateNeedsAttention {
+		message = fmt.Sprintf("report stored, %d findings ready; some results need attention", parseResult.FindingsInserted)
+	}
 	response := model.SARIFUploadResponse{
 		ID:      reportID,
-		Message: fmt.Sprintf("report stored, %d findings extracted (%d suppressed)", parseResult.FindingsInserted, parseResult.Suppressed),
+		Message: message,
 	}
 	if idempotencyKey != "" && !h.completeUploadIdempotency(
 		idempotencyKey, orgID, idempotencyOwner, response, http.StatusCreated,

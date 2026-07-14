@@ -49,9 +49,15 @@ function parseFindingIds(value: string | string[] | undefined): string[] | undef
 type FindingsData = {
   kind: "ok";
   findings: FindingSummary[];
-  reports: RecentReportSummary[];
 } | {
   kind: "authorization";
+} | {
+  kind: "unavailable";
+};
+
+type RecentReportsData = {
+  kind: "ok";
+  reports: RecentReportSummary[];
 } | {
   kind: "unavailable";
 };
@@ -61,17 +67,14 @@ async function loadFindingsData(
   filters: FindingsSearchParams = {},
 ): Promise<FindingsData> {
   try {
-    const [findings, reports] = await Promise.all([
-      fetchFindingsList(licenseKey, {
-        status: "open",
-        repository: firstParam(filters.repository),
-        finding_ids: parseFindingIds(filters.finding_ids),
-        sort: "cost",
-        allPages: true,
-      }),
-      fetchRecentReports(licenseKey),
-    ]);
-    return { kind: "ok", findings, reports };
+    const findings = await fetchFindingsList(licenseKey, {
+      status: "open",
+      repository: firstParam(filters.repository),
+      finding_ids: parseFindingIds(filters.finding_ids),
+      sort: "cost",
+      allPages: true,
+    });
+    return { kind: "ok", findings };
   } catch (err) {
     // Audit batch rank=30 — structured fallback line so the outage is
     // visible in pod stdout. The page now distinguishes a thrown
@@ -89,6 +92,25 @@ async function loadFindingsData(
     if (err instanceof ApiResponseError && (err.status === 401 || err.status === 403)) {
       return { kind: "authorization" };
     }
+    return { kind: "unavailable" };
+  }
+}
+
+async function loadRecentReportsData(licenseKey: string): Promise<RecentReportsData> {
+  try {
+    return { kind: "ok", reports: await fetchRecentReports(licenseKey) };
+  } catch (err) {
+    // Recent uploads supplement the Findings table. A failure here must not
+    // hide findings that the primary request already loaded successfully.
+    // eslint-disable-next-line no-console
+    console.error(
+      "[dashboard:findings] recent uploads unavailable",
+      JSON.stringify({
+        route: "/findings",
+        loader: "loadRecentReportsData",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+    );
     return { kind: "unavailable" };
   }
 }
@@ -123,7 +145,10 @@ export default async function FindingsPage({
       );
     }
 
-    const data = await loadFindingsData(licenseKey, params);
+    const [data, recentReportsData] = await Promise.all([
+      loadFindingsData(licenseKey, params),
+      loadRecentReportsData(licenseKey),
+    ]);
     if (data.kind === "authorization") {
       return (
         <div className="space-y-6">
@@ -158,7 +183,26 @@ export default async function FindingsPage({
 
     const scaleProfile = await loadScaleProfile(licenseKey);
     const findings = data.findings.map((finding) => withResolvedImpact(finding, scaleProfile));
-    const reports = data.reports;
+    if (recentReportsData.kind === "unavailable") {
+      if (findings.length === 0) {
+        return (
+          <div className="space-y-6">
+            <FindingsHeader />
+            <RecentScansTimeline unavailable />
+          </div>
+        );
+      }
+      return (
+        <div className="space-y-6">
+          <FindingsHeader findings={findings} />
+          <TopOfBacklogRail findings={findings} />
+          <FindingsTabs data={findings} licenseKey={licenseKey} />
+          <RecentScansTimeline unavailable />
+        </div>
+      );
+    }
+
+    const reports = recentReportsData.reports;
     if (findings.length === 0) {
       if (reports.length > 0) {
         return (

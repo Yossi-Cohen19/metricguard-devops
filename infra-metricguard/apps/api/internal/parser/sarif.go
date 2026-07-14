@@ -42,6 +42,7 @@ func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 // ParseResult contains the outcome of a SARIF parsing operation.
 type ParseResult struct {
 	FindingsInserted int
+	SkippedResults   int
 	ParseState       model.ReportParseState
 	TeamsUpserted    int
 	Suppressed       int
@@ -558,7 +559,8 @@ func severityToLevel(severity string) string {
 }
 
 // Parse extracts findings from raw SARIF JSON and inserts them into the DB.
-// Everything runs in a single transaction — if any step fails, the whole upload is rolled back.
+// Transaction-fatal failures roll back all extracted rows. Individual malformed
+// results are skipped, counted, and make the committed report needs_attention.
 func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository string, rawReport []byte) (*ParseResult, error) {
 	report, err := decodeReport(rawReport)
 	if err != nil {
@@ -597,6 +599,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		for _, r := range run.Results {
 			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion, baselineFingerprints)
 			if err != nil {
+				result.SkippedResults++
 				p.log.Warn("skipping malformed result", "rule_id", r.RuleID, "error", err)
 				continue
 			}
@@ -635,9 +638,11 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		}
 	}
 
-	result.ParseState = model.ReportParseStateClean
-	if result.FindingsInserted > 0 {
+	result.ParseState = model.ReportParseStateNeedsAttention
+	if result.SkippedResults == 0 && result.FindingsInserted > 0 {
 		result.ParseState = model.ReportParseStateFindings
+	} else if result.SkippedResults == 0 {
+		result.ParseState = model.ReportParseStateClean
 	}
 	stateTag, err := tx.Exec(ctx,
 		`UPDATE sarif_reports
@@ -659,6 +664,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 	p.log.Info("SARIF parsed",
 		"report_id", reportID,
 		"findings", result.FindingsInserted,
+		"skipped_results", result.SkippedResults,
 		"suppressed", result.Suppressed,
 		"teams", result.TeamsUpserted,
 	)
@@ -683,6 +689,9 @@ func levelToSeverity(level string) string {
 }
 
 func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
+	if strings.TrimSpace(r.RuleID) == "" {
+		return nil, errors.New("result rule_id is required")
+	}
 	f := &findingRow{
 		ID:            uuid.New().String(),
 		ReportID:      reportID,

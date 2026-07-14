@@ -190,3 +190,106 @@ func TestBackfill_NoOpAfterColumnsDropped(t *testing.T) {
 		}
 	}
 }
+
+func TestMigration041_BackfillsOnlyProvableHistoricalFindings(t *testing.T) {
+	pool := ephemeralMigratedDBWithSkippedMigrations(t, map[string]bool{
+		"041_sarif_report_parse_state.sql": true,
+	})
+	ctx := context.Background()
+	const (
+		org              = "org_migration_041"
+		findingsReport   = "04100000-0000-0000-0000-000000000001"
+		emptyReport      = "04100000-0000-0000-0000-000000000002"
+		postApplyPartial = "04100000-0000-0000-0000-000000000003"
+	)
+
+	if _, err := pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1)`, org); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_reports (id, org_id, repository, raw_report)
+		 VALUES ($1, $3, 'acme/with-findings', '{}'::jsonb),
+		        ($2, $3, 'acme/empty', '{}'::jsonb)`,
+		findingsReport, emptyReport, org,
+	); err != nil {
+		t.Fatalf("seed historical reports: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO findings (report_id, org_id, rule_id, severity, repository)
+		 VALUES ($1, $2, 'MG-MIGRATION-041', 'high', 'acme/with-findings')`,
+		findingsReport, org,
+	); err != nil {
+		t.Fatalf("seed historical finding: %v", err)
+	}
+
+	up, err := os.ReadFile("../../migrations/041_sarif_report_parse_state.sql")
+	if err != nil {
+		t.Fatalf("read migration 041: %v", err)
+	}
+	down, err := os.ReadFile("../../migrations/down/041_sarif_report_parse_state_down.sql")
+	if err != nil {
+		t.Fatalf("read down migration 041: %v", err)
+	}
+	apply := func(label string, sql []byte) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", label, err)
+		}
+	}
+	state := func(reportID string) string {
+		t.Helper()
+		var got string
+		if err := pool.QueryRow(ctx,
+			`SELECT parse_state FROM sarif_reports WHERE id = $1`, reportID,
+		).Scan(&got); err != nil {
+			t.Fatalf("read parse state for %s: %v", reportID, err)
+		}
+		return got
+	}
+
+	apply("initial apply", up)
+	if got := state(findingsReport); got != "findings" {
+		t.Fatalf("historical report with stored finding = %q, want findings", got)
+	}
+	if got := state(emptyReport); got != "needs_attention" {
+		t.Fatalf("historical empty report = %q, want needs_attention", got)
+	}
+
+	// A post-migration partial parse can have stored findings while remaining
+	// needs_attention. Rerunning 041 must not overwrite that proven state.
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_reports (id, org_id, repository, raw_report, parse_state)
+		 VALUES ($1, $2, 'acme/partial', '{}'::jsonb, 'needs_attention')`,
+		postApplyPartial, org,
+	); err != nil {
+		t.Fatalf("seed post-apply partial report: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO findings (report_id, org_id, rule_id, severity, repository)
+		 VALUES ($1, $2, 'MG-MIGRATION-PARTIAL', 'high', 'acme/partial')`,
+		postApplyPartial, org,
+	); err != nil {
+		t.Fatalf("seed post-apply partial finding: %v", err)
+	}
+	apply("rerun", up)
+	if got := state(postApplyPartial); got != "needs_attention" {
+		t.Fatalf("rerun changed post-apply partial state to %q", got)
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1`, postApplyPartial); err != nil {
+		t.Fatalf("remove post-apply probe: %v", err)
+	}
+	apply("rollback", down)
+	if exists, err := columnExists(ctx, pool, "sarif_reports", "parse_state"); err != nil {
+		t.Fatalf("check rolled-back column: %v", err)
+	} else if exists {
+		t.Fatal("rollback left sarif_reports.parse_state present")
+	}
+	apply("reapply", up)
+	if got := state(findingsReport); got != "findings" {
+		t.Fatalf("reapplied historical findings state = %q", got)
+	}
+	if got := state(emptyReport); got != "needs_attention" {
+		t.Fatalf("reapplied historical empty state = %q", got)
+	}
+}

@@ -329,7 +329,7 @@ func main() {
 				With(middleware.RequireCreditOrPro(pool, log)).
 				Post("/sarif/upload", sarifH.Upload)
 
-			// Free + PRO: billing management
+			// Credits and Enterprise billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
 			r.Post("/billing/portal", billingH.CreatePortal)
 			r.Post("/billing/credits/checkout", billingH.CreateCreditCheckout)
@@ -362,7 +362,7 @@ func main() {
 			// Audit batch rank=4 — pre-flight check for the CouponRedeemForm.
 			r.Post("/coupons/validate", couponsH.Validate)
 
-			// Free + PRO: basic findings access. Audit batch rank=13 — five
+			// Credits and Enterprise findings access. Audit batch rank=13. Five
 			// aggregation endpoints (overview/timeline/by-owner/by-repository/
 			// hotspots) and the bulk PATCH share per-org sliding-window limits
 			// so a runaway dashboard tab or scripted client cannot saturate

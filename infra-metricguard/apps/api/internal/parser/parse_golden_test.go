@@ -135,6 +135,87 @@ func TestParseGolden_Minimal(t *testing.T) {
 	}
 }
 
+func TestParseGolden_MixedMalformedNeedsAttention(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_mixed_" + uuid.NewString()[:8]
+	repo := "metricguard/mixed-malformed"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	result, err := newGoldenParser(pool).Parse(
+		context.Background(), reportID, org, repo, loadFixture(t, "mixed_malformed.sarif.json"),
+	)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 1 || result.SkippedResults != 1 {
+		t.Fatalf("FindingsInserted=%d SkippedResults=%d, want 1 and 1",
+			result.FindingsInserted, result.SkippedResults)
+	}
+	if result.ParseState != model.ReportParseStateNeedsAttention {
+		t.Fatalf("ParseState=%q, want needs_attention", result.ParseState)
+	}
+
+	var findingCount int
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(f.id), r.parse_state
+		 FROM sarif_reports r
+		 LEFT JOIN findings f ON f.report_id = r.id AND f.org_id = r.org_id
+		 WHERE r.id = $1
+		 GROUP BY r.parse_state`, reportID,
+	).Scan(&findingCount, &parseState); err != nil {
+		t.Fatalf("read mixed parse result: %v", err)
+	}
+	if findingCount != 1 || parseState != string(model.ReportParseStateNeedsAttention) {
+		t.Fatalf("stored count=%d state=%q, want 1 and needs_attention", findingCount, parseState)
+	}
+}
+
+func TestParseGolden_AllMalformedNeedsAttention(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_malformed_" + uuid.NewString()[:8]
+	repo := "metricguard/all-malformed"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	raw := []byte(`{"runs":[{"tool":{"driver":{"name":"MetricGuard"}},"results":[{"message":{"text":"missing rule identifier"}}]}]}`)
+	result, err := newGoldenParser(pool).Parse(context.Background(), reportID, org, repo, raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 0 || result.SkippedResults != 1 {
+		t.Fatalf("FindingsInserted=%d SkippedResults=%d, want 0 and 1",
+			result.FindingsInserted, result.SkippedResults)
+	}
+	if result.ParseState != model.ReportParseStateNeedsAttention {
+		t.Fatalf("ParseState=%q, want needs_attention", result.ParseState)
+	}
+
+	var findingCount int
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(f.id), r.parse_state
+		 FROM sarif_reports r
+		 LEFT JOIN findings f ON f.report_id = r.id AND f.org_id = r.org_id
+		 WHERE r.id = $1
+		 GROUP BY r.parse_state`, reportID,
+	).Scan(&findingCount, &parseState); err != nil {
+		t.Fatalf("read malformed parse result: %v", err)
+	}
+	if findingCount != 0 || parseState != string(model.ReportParseStateNeedsAttention) {
+		t.Fatalf("stored count=%d state=%q, want 0 and needs_attention", findingCount, parseState)
+	}
+}
+
 // TestParseGolden_PolicyResults proves parseRunProperties writes a
 // policy_results row from properties.metricguard.policy_result and
 // ParseResult.PolicyPassed reflects the fixture's passed=false.

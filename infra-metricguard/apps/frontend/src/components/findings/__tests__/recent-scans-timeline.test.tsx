@@ -32,7 +32,7 @@ describe("<RecentScansTimeline />", () => {
     const receipt = screen.getByTestId("recent-report-clean");
     expect(receipt).toHaveTextContent("Upload complete");
     expect(receipt).toHaveTextContent(
-      "MetricGuard found no dashboard findings in this scan.",
+      "The report was processed successfully and has no findings to review.",
     );
     expect(receipt).toHaveTextContent(
       "acme/widgets, branch main, commit abcdef123456",
@@ -46,7 +46,10 @@ describe("<RecentScansTimeline />", () => {
       />,
     );
     expect(screen.getByTestId("recent-report-findings")).toHaveTextContent(
-      "12 dashboard findings stored",
+      "12 findings ready to review",
+    );
+    expect(screen.getByTestId("recent-report-findings")).toHaveTextContent(
+      "MetricGuard processed the report and added its findings to the dashboard.",
     );
   });
 
@@ -66,12 +69,23 @@ describe("<RecentScansTimeline />", () => {
     const receipt = screen.getByTestId("recent-report-needs_attention");
     expect(receipt).toHaveTextContent("Upload needs attention");
     expect(receipt).toHaveTextContent(
-      "finding extraction did not complete",
+      "could not finish preparing all findings for the dashboard",
     );
     expect(receipt).toHaveTextContent("Repository metadata hidden");
     const support = screen.getByRole("link", { name: "support@metricguard.io" });
     expect(support).toHaveAttribute("href", "mailto:support@metricguard.io");
     expect(receipt).not.toHaveTextContent("parser");
     expect(receipt).not.toHaveTextContent("processing");
+  });
+
+  it("shows a bounded unavailable state without claiming there are no uploads", () => {
+    render(<RecentScansTimeline unavailable />);
+    const unavailable = screen.getByTestId("recent-uploads-unavailable");
+    expect(unavailable).toHaveTextContent("Recent uploads are temporarily unavailable.");
+    expect(unavailable).not.toHaveTextContent("No scans have been uploaded yet.");
+    expect(screen.getByRole("link", { name: "support@metricguard.io" })).toHaveAttribute(
+      "href",
+      "mailto:support@metricguard.io",
+    );
   });
 });

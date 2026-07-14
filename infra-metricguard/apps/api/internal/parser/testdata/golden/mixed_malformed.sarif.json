@@ -1,0 +1,37 @@
+{
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "MetricGuard",
+          "version": "1.0.0"
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "dynamic label from request param"},
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {"uri": "internal/handler/http.go"},
+                "region": {"startLine": 42, "endLine": 42}
+              }
+            }
+          ],
+          "properties": {
+            "metricguard": {
+              "confidence": 0.95,
+              "fingerprint": "fp_mixed_valid"
+            }
+          }
+        },
+        {
+          "level": "warning",
+          "message": {"text": "missing the required rule identifier"}
+        }
+      ]
+    }
+  ]
+}
