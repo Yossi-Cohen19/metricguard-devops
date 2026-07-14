@@ -16,7 +16,7 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, Round 1016 on c7g.16xlarge @ 62
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, Round 1017 on c7g.16xlarge @ 62
 #   workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -24,19 +24,15 @@
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28 (Round 1017 validation hedge): Round 1016's raw elapsed table includes
-#   the classifier and Go aggregate fanout that Phase 1 fixes. Its apparent
-#   4,353s OpenTelemetry-Go floor is therefore deliberately conservative, not
-#   a post-fix shard-count signal. Reducing to the raw-table optimum of 14
-#   shards before validating P1-B/P1-C would pack unaffected repositories too
-#   tightly and could make the first combined validation slower. Keep 28 for
-#   Round 1017 so the known hotspots are isolated and every other raw-weight
-#   shard stays short. Refresh this table and reassess NUM_SHARDS from the
-#   actual post-fix Round 1017 elapsed times before the next corpus launch.
+# WHY 28 (Round 1018 operator choice): Round 1017 measured 47,366 scan-seconds
+#   across all 458 repositories after the Phase 1 performance fixes. Kubernetes
+#   is the unsplittable 3,035s floor, so the timing model predicts no shorter
+#   makespan beyond 16 shards. Round 1018 nevertheless keeps the prior 28-shard
+#   fleet shape at the operator's explicit request, preserving the established
+#   capacity hedge and repository isolation for this validation round.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
-# Est. wall time: validation-dependent; Round 1016 raw floor was ~73m, while
-# Phase 1 removes substantial classifier/aggregate work from that floor.
+# Est. scan wall: ~51m plus clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -598,18 +594,15 @@ REPOS=(
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
 # ONE integer per REPOS[] entry, SAME ORDER (458 values). Per-repo SCAN_RESULT
-# `elapsed=` from Round 1016 (c7g.16xlarge, 62 workers). Drives the LPT balancer
+# `elapsed=` from Round 1017 (c7g.16xlarge, 62 workers). Drives the LPT balancer
 # below: repos scan sequentially within a shard, so shard wall == sum of
 # its repos' scan times. Keep in sync with REPOS — on count mismatch the
 # balancer logs a warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-14 from the complete 458/458 Round 1016 timing extract
-# (sum 58,100s). This is a conservative validation table: OpenTelemetry-Go,
-# Cassandra, Kubernetes, VS Code, and other hotspots still include work removed
-# by P1-B/P1-C. Do not use their raw floor to reduce NUM_SHARDS before Round
-# 1017. The purpose of this refresh is to stop the older Round 1012/1013 source
-# population from packing newly enlarged repositories together; Round 1017
-# supplies the first authoritative post-fix weights.
+# REGENERATED 2026-07-15 from the complete 458/458 Round 1017 timing extract
+# (sum 47,366s, all status=OK). The measured LPT floor is Kubernetes at 3,035s;
+# 16 shards reach that modeled floor, but Round 1018 retains the prior 28-shard
+# validation hedge by explicit operator choice.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -620,35 +613,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  1528 27 36 10 18 38 36 169 298 64 45 17 24 13 66 18
-  16 72 340 20 25 74 88 13 23 52 83 49 16 70 44 9
-  62 8 20 34 47 78 120 43 298 27 65 55 33 86 43 8
-  56 113 9 240 477 39 115 99 74 54 74 204 15 89 41 26
-  24 19 203 32 115 36 463 168 178 127 110 18 31 200 44 44
-  36 15 15 69 8 67 10 74 1011 117 17 18 21 32 81 35
-  8 43 11 24 11 127 108 73 57 61 24 53 44 131 46 19
-  13 12 33 194 34 45 300 46 24 20 49 92 106 27 48 45
-  248 37 566 15 237 62 24 69 29 22 52 54 52 25 421 40
-  137 28 150 52 42 1006 157 47 11 103 26 43 59 29 39 14
-  41 61 147 151 58 74 38 32 53 28 24 30 14 473 26 8
-  381 68 58 11 47 131 44 99 660 37 15 29 219 41 47 11
-  97 187 14 14 33 12 50 17 72 50 293 14 53 444 10 46
-  6 28 222 15 26 24 42 44 116 63 118 140 23 76 21 92
-  9 29 32 178 27 86 32 12 11 66 23 18 39 289 246 1669
-  105 68 54 16 28 25 46 12 150 345 17 52 91 22 58 69
-  124 399 39 144 63 129 42 83 22 75 82 47 100 13 353 15
-  34 56 9 43 626 46 29 115 45 54 19 35 49 35 53 1489
-  14 26 23 61 61 47 31 70 13 54 18 18 121 66 37 21
-  12 594 12 22 77 56 120 11 10 18 32 52 48 51 50 437
-  110 384 4353 52 44 98 64 9 18 23 47 42 90 333 23 30
-  41 60 116 36 19 84 133 242 16 384 328 23 37 13 92 84
-  34 261 51 16 21 119 40 99 52 38 5 53 24 252 124 63
-  64 1644 34 3318 20 130 23 18 40 44 93 13 39 12 17 60
-  71 263 322 51 42 577 59 89 49 86 50 34 104 90 3847 33
-  39 34 61 31 96 37 229 1050 73 29 149 39 84 296 185 34
-  35 57 12 14 11 297 56 33 196 18 15 92 70 255 530 42
-  93 40 147 48 42 19 15 71 23 50 70 40 15 84 20 31
-  107 33 315 309 350 57 14 16 34 135
+  1403 27 36 15 18 36 37 93 276 64 45 16 25 13 61 18
+  16 69 403 20 23 71 84 12 22 41 80 46 15 70 41 8
+  52 8 20 34 44 75 107 43 289 25 63 60 35 88 32 9
+  56 109 9 227 586 38 115 104 75 61 65 205 14 59 40 26
+  23 18 140 28 115 25 455 150 138 54 108 17 30 181 44 46
+  28 14 13 67 8 59 11 72 735 96 10 19 21 30 57 35
+  8 43 11 24 11 148 109 70 65 60 23 51 39 131 41 20
+  13 11 31 191 34 45 284 45 16 20 39 88 107 28 47 44
+  188 29 254 15 206 61 24 64 27 22 57 52 46 25 419 39
+  135 30 147 44 43 920 152 51 12 96 25 43 57 29 39 14
+  38 57 107 141 58 70 37 31 41 28 25 30 14 441 29 7
+  337 67 56 11 44 120 44 99 605 37 13 29 225 33 33 11
+  97 188 14 15 34 12 41 18 72 51 261 14 53 431 10 42
+  5 28 150 14 34 24 42 43 113 63 120 136 23 71 28 87
+  9 28 30 128 27 78 30 12 11 56 23 19 29 285 239 1527
+  98 67 52 23 31 24 36 13 150 243 17 51 89 23 52 67
+  117 392 39 126 57 113 42 72 22 70 81 32 100 14 228 16
+  27 55 10 43 601 41 28 112 43 53 16 29 48 35 47 1431
+  14 26 23 59 65 47 31 69 12 55 18 19 100 64 42 22
+  12 599 12 21 77 56 99 19 9 19 32 49 46 51 49 382
+  91 387 1176 51 45 98 58 8 18 23 49 40 91 322 22 30
+  41 61 97 34 20 71 115 227 16 387 324 16 38 12 74 85
+  30 262 53 15 20 118 31 80 49 37 5 51 24 252 109 62
+  70 816 41 809 17 129 23 18 38 42 86 12 39 13 17 60
+  66 197 321 47 34 576 52 88 47 62 50 33 98 81 3035 26
+  38 39 48 30 93 37 228 852 65 29 149 39 88 261 152 33
+  35 57 12 14 11 260 54 40 149 18 23 89 64 250 488 39
+  67 41 143 48 54 18 15 54 22 51 61 40 15 92 19 30
+  114 25 255 265 288 55 21 16 31 131
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
