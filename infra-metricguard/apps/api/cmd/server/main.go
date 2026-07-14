@@ -426,7 +426,7 @@ func main() {
 				With(middleware.RequirePro).
 				Get("/integrations/lcfl/env", integrationsH.LcflEnv)
 
-			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
+			// Enterprise-only: advanced analytics (deep scan, hotspots, DFA traces).
 			// Audit batch rank=13 — same per-org dashboard read cap as the
 			// other aggregation endpoints.
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).
