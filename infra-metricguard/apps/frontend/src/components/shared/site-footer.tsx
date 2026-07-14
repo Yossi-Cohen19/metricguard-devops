@@ -55,7 +55,7 @@ export function SiteFooter() {
             Refunds
           </Link>
           <a
-            href="mailto:security@metricguard.io"
+            href="mailto:support@metricguard.io?subject=Security%20report"
             className="hover:text-foreground transition-colors"
           >
             Security

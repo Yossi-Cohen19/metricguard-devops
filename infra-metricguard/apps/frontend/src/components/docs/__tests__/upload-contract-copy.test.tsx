@@ -4,7 +4,7 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import PrivacyPage from '@/app/(public)/privacy/page';
 import TermsPage from '@/app/(public)/terms/page';
-import { ENV_VARS } from '@/app/(public)/docs/_data/scan-flags';
+import { ENV_VARS, SCAN_FLAG_GROUPS } from '@/app/(public)/docs/_data/scan-flags';
 
 function source(relativePath: string): string {
   return readFileSync(path.join(process.cwd(), relativePath), 'utf8');
@@ -14,6 +14,14 @@ function envPurpose(name: string): string {
   const entry = ENV_VARS.find((item) => item.name === name);
   expect(entry).toBeDefined();
   return entry?.purpose ?? '';
+}
+
+function scanFlagHelp(name: string): string {
+  const entry = SCAN_FLAG_GROUPS.flatMap((group) => group.flags).find(
+    (item) => item.flag === name,
+  );
+  expect(entry).toBeDefined();
+  return entry?.help ?? '';
 }
 
 describe('upload contract copy', () => {
@@ -31,8 +39,29 @@ describe('upload contract copy', () => {
     expect(docs).toContain('does not send your repository as a source tree');
     expect(docs).toContain('relevant code snippets');
     expect(docs).toContain('report file you provide');
+    expect(docs).toContain('metricguard scan . --upload --license-key');
+    expect(docs).toContain('metricguard scan . --upload --upload-required');
+    expect(docs).toContain('metricguard upload report.sarif');
+    expect(docs).toContain('metricguard upload --last');
+    expect(docs).toMatch(/without a scan receipt is metered\s+separately/);
+    expect(docs).toContain('cannot be redeemed');
+    expect(docs).toContain('instead of falling back to a new charge');
+    expect(docs).not.toContain('without a valid receipt is metered separately');
+    expect(docs).toContain('normally retained for 90 days');
+    expect(docs).toContain('support@metricguard.io');
     expect(docs).not.toContain('Source is analyzed locally and never uploaded');
     expect(docs).not.toContain('Every integration uses read-only credentials');
+  });
+
+  it('keeps both upload controls searchable with their narrow behavior', () => {
+    const required = scanFlagHelp('--upload-required');
+    expect(required).toContain('Use with --upload');
+    expect(required).toContain('exits with code 3');
+    expect(required).toContain('usage error');
+
+    const metadata = scanFlagHelp('--no-git-metadata');
+    expect(metadata).toContain('repository URL, commit, and branch');
+    expect(metadata).toContain('Finding paths, snippets, evidence, and remediation context remain');
   });
 
   it('explains that git and host controls are narrow and generation-time', () => {
@@ -59,8 +88,9 @@ describe('upload contract copy', () => {
 
   it('states the durable credit boundary and customer responsibility in Terms', () => {
     render(<TermsPage />);
-    expect(screen.getByText(/fails before the report is stored/)).toBeTruthy();
-    expect(screen.getByText(/Once the report is stored, the credit is used/)).toBeTruthy();
+    expect(screen.getByText(/completed Credits scan uses one credit/)).toBeTruthy();
+    expect(screen.getByText(/does not add another charge/)).toBeTruthy();
+    expect(screen.getByText(/delivery fails, the completed scan credit remains used/)).toBeTruthy();
     expect(screen.getByText(/does not send the repository as a source tree/)).toBeTruthy();
     expect(screen.getByText(/Do not upload secrets, regulated data/)).toBeTruthy();
   });

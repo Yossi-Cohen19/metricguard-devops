@@ -16,7 +16,7 @@ export type LiveApiVendor = {
   label: string;
   envVars: EnvVar[];
   outboundUrl: string;
-  curl: string;
+  requestShape: string;
   notes?: ReactNode;
 };
 
@@ -28,8 +28,9 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_DD_ENABLED" }, { name: "MG_DD_API_KEY" },
       { name: "MG_DD_APP_KEY" }, { name: "MG_DD_SITE" },
     ],
-    outboundUrl: "https://api.{site}/api/v2/metrics/…",
-    curl: "curl -sH \"DD-API-KEY: $MG_DD_API_KEY\" -H \"DD-APPLICATION-KEY: $MG_DD_APP_KEY\" \"https://api.$MG_DD_SITE/api/v2/metrics/active?from=$(date -v-1d +%s)\"",
+    outboundUrl: "https://api.{site}/api/v2/metrics/{metric}/all-tags",
+    requestShape: "curl -sS -H \"DD-API-KEY: $MG_DD_API_KEY\" -H \"DD-APPLICATION-KEY: $MG_DD_APP_KEY\" \"https://api.$MG_DD_SITE/api/v2/metrics/$METRIC_NAME/all-tags?window%5Bseconds%5D=86400\"",
+    notes: "MetricGuard counts distinct values from the all-tags response. The window is sent in seconds and is clamped to Datadog's four-hour minimum.",
   },
   {
     id: "prometheus",
@@ -39,7 +40,8 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_PROM_TOKEN", note: "or MG_PROM_BASIC_AUTH" },
     ],
     outboundUrl: "{MG_PROM_URL}/api/v1/query",
-    curl: "curl -sH \"Authorization: Bearer $MG_PROM_TOKEN\" \"$MG_PROM_URL/api/v1/query?query=up\"",
+    requestShape: "curl -sS -H \"Authorization: Bearer $MG_PROM_TOKEN\" --get \"$MG_PROM_URL/api/v1/query\" --data-urlencode 'query=count(count by (user_id) (last_over_time(http_requests_total{user_id!=\"\"}[7d])))'",
+    notes: "Use either a bearer token or basic authentication when your Prometheus endpoint requires it.",
   },
   {
     id: "aws",
@@ -50,7 +52,8 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_AWS_COST_EXPLORER_ENABLED", note: "chargeback, metered $0.01/query" },
     ],
     outboundUrl: "https://monitoring.{region}.amazonaws.com",
-    curl: "curl -s \"https://monitoring.$AWS_REGION.amazonaws.com/?Action=ListMetrics&MaxRecords=1\" --aws-sigv4 \"aws:amz:$AWS_REGION:cloudwatch\" --user \"$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY\"",
+    requestShape: "aws cloudwatch list-metrics \\\n  --region \"$AWS_REGION\" \\\n  --metric-name http_requests_total \\\n  --recently-active PT3H \\\n  --max-items 1",
+    notes: "The AWS CLI signs ListMetrics through its standard credential chain, so the secret key is not placed in command arguments. MetricGuard also uses signed ListMetrics requests. Cost Explorer is separate and optional.",
   },
   {
     id: "gcp",
@@ -59,8 +62,9 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_GCP_ENABLED" }, { name: "GOOGLE_APPLICATION_CREDENTIALS" },
       { name: "MG_GCP_PROJECT_ID", note: "optional" },
     ],
-    outboundUrl: "https://monitoring.googleapis.com/v3/projects/…",
-    curl: "curl -sH \"Authorization: Bearer $(gcloud auth application-default print-access-token)\" \"https://monitoring.googleapis.com/v3/projects/$MG_GCP_PROJECT_ID/metricDescriptors?pageSize=1\"",
+    outboundUrl: "https://monitoring.googleapis.com/v1/projects/{project}/location/global/prometheus/api/v1/label/{label}/values",
+    requestShape: "curl -sS -H \"Authorization: Bearer $(gcloud auth application-default print-access-token)\" \"https://monitoring.googleapis.com/v1/projects/$MG_GCP_PROJECT_ID/location/global/prometheus/api/v1/label/user_id/values?match%5B%5D=http_requests_total&start=$START_UNIX&end=$END_UNIX\"",
+    notes: "MetricGuard tries the Google Managed Service for Prometheus label-values endpoint first. If that path is unavailable, it falls back to Cloud Monitoring timeSeries.list with the LCFL window.",
   },
   {
     id: "azure",
@@ -72,7 +76,8 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_AZ_RATE" },
     ],
     outboundUrl: "https://management.azure.com{resource}/…/metrics",
-    curl: "curl -sH \"Authorization: Bearer $AZ_TOKEN\" \"https://management.azure.com$MG_AZ_RESOURCE_URI/providers/microsoft.insights/metrics?api-version=2023-10-01\"",
+    requestShape: "curl -sS -H \"Authorization: Bearer $AZ_TOKEN\" \"https://management.azure.com$MG_AZ_RESOURCE_URI/providers/microsoft.insights/metrics?api-version=2023-10-01&metricnames=http_requests_total&resultType=Metadata&top=10000&timespan=$START_ISO/$END_ISO\"",
+    notes: "MetricGuard requests metric metadata for the selected resource and applies the configured LCFL window to the timespan.",
   },
   // ── Wave-2.5 OTel-routed backends ──────────────────────────────────
   {
@@ -83,8 +88,9 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_MIMIR_TENANT_ID", note: "X-Scope-OrgID; recommended for multi-tenant" },
       { name: "MG_MIMIR_TOKEN", note: "optional Bearer" },
     ],
-    outboundUrl: "{MG_MIMIR_URL}/api/v1/cardinality/label_values",
-    curl: "curl -sH \"X-Scope-OrgID: $MG_MIMIR_TENANT_ID\" -H \"Authorization: Bearer $MG_MIMIR_TOKEN\" \"$MG_MIMIR_URL/api/v1/cardinality/label_values?label_names%5B%5D=user_id&selector=up\"",
+    outboundUrl: "{MG_MIMIR_URL}/api/v1/cardinality/active_series",
+    requestShape: "curl -sS -H \"X-Scope-OrgID: $MG_MIMIR_TENANT_ID\" -H \"Authorization: Bearer $MG_MIMIR_TOKEN\" --get \"$MG_MIMIR_URL/api/v1/cardinality/active_series\" --data-urlencode 'selector=http_requests_total{user_id!=\"\"}'",
+    notes: "MetricGuard uses Mimir's active-series cardinality API for LCFL. A deployment that does not expose that API can fall back to the Prometheus-compatible label-values endpoint.",
   },
   {
     id: "tempo",
@@ -96,17 +102,19 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
       { name: "MG_TEMPO_SPAN_ATTR_GUARD", note: "opt-in: =1 to enable span-attr cardinality" },
     ],
     outboundUrl: "{MG_TEMPO_URL}/api/metrics/query_range",
-    curl: "curl -sH \"X-Scope-OrgID: $MG_TEMPO_TENANT_ID\" -H \"Authorization: Bearer $MG_TEMPO_TOKEN\" \"$MG_TEMPO_URL/api/metrics/query_range?q=%7B%7D%20%7C%20count_over_time()%20by(service.name)&since=1h\"",
+    requestShape: "curl -sS -H \"X-Scope-OrgID: $MG_TEMPO_TENANT_ID\" -H \"Authorization: Bearer $MG_TEMPO_TOKEN\" --get \"$MG_TEMPO_URL/api/metrics/query_range\" --data-urlencode 'q={ span.http_requests_total != nil } | count_over_time() by(span.user_id)' --data-urlencode 'since=7d'",
+    notes: "Tempo also requires metrics-generator with local-blocks enabled and a backend query window that covers the LCFL lookback. An empty generator ring or a successful response with no series leaves the static finding classification unchanged.",
   },
   {
     id: "signoz",
     label: "SigNoz",
     envVars: [
       { name: "MG_SIGNOZ_ENABLED" }, { name: "MG_SIGNOZ_URL" },
-      { name: "MG_SIGNOZ_API_KEY", note: "SIGNOZ-API-KEY header — NOT Authorization: Bearer" },
+      { name: "MG_SIGNOZ_API_KEY", note: "SIGNOZ-API-KEY header, not Authorization: Bearer" },
     ],
     outboundUrl: "{MG_SIGNOZ_URL}/api/v5/query_range",
-    curl: "curl -sX POST -H \"SIGNOZ-API-KEY: $MG_SIGNOZ_API_KEY\" -H 'Content-Type: application/json' \"$MG_SIGNOZ_URL/api/v5/query_range\" -d '{\"start\":0,\"end\":0,\"requestType\":\"scalar\",\"compositeQuery\":{\"queries\":[{\"type\":\"builder_query\",\"spec\":{\"name\":\"A\",\"signal\":\"metrics\",\"aggregations\":[{\"expression\":\"count_distinct(user_id)\"}],\"filter\":{\"expression\":\"__name__=\\\"http_requests_total\\\"\"}}}]}}'",
+    requestShape: "curl -sS -X POST -H \"SIGNOZ-API-KEY: $MG_SIGNOZ_API_KEY\" -H 'Content-Type: application/json' \"$MG_SIGNOZ_URL/api/v5/query_range\" -d '{\"schemaVersion\":\"v1\",\"start\":0,\"end\":0,\"requestType\":\"scalar\",\"compositeQuery\":{\"queries\":[{\"type\":\"promql\",\"spec\":{\"name\":\"A\",\"query\":\"count(count by (user_id) (last_over_time(http_requests_total{user_id!=\\\"\\\"}[7d])))\",\"step\":60,\"disabled\":false}}]}}'",
+    notes: "SigNoz uses the v5 query API, a PromQL scalar request, and the SIGNOZ-API-KEY header. MetricGuard does not send the key as a bearer token.",
   },
   {
     id: "otel",
@@ -114,14 +122,8 @@ export const LIVE_API_VENDORS: LiveApiVendor[] = [
     envVars: [
       { name: "MG_OTEL_BACKEND", note: "mimir | tempo | signoz | prometheus" },
     ],
-    outboundUrl: "(routed) — see backend row above",
-    // Codex round-2 D3: the OTel router is a routing meta-config, not an
-    // independently enabled provider. There is no `MG_OTEL_ENABLED`
-    // env var in the scanner; the router fires whenever the per-backend
-    // gate (e.g. `MG_MIMIR_ENABLED=1`) is set AND `MG_OTEL_BACKEND` is
-    // set to a built backend. Documenting a non-existent flag was a
-    // genuine spec drift the previous round-1 pass introduced.
-    curl: "# OTLP is push-only — there is no query endpoint to curl.\n# Set MG_OTEL_BACKEND=<backend> and configure the backend row above:\nMG_OTEL_BACKEND=mimir \\\n  MG_MIMIR_ENABLED=1 MG_MIMIR_URL=https://mimir.example.com \\\n  MG_MIMIR_TENANT_ID=tenant-a metricguard scan .",
-    notes: "OTLP is push-only — there is no rpc Query in the spec. \"OTel live provider\" is implemented as a backend router: for findings whose platform=otel/opentelemetry, MG_OTEL_BACKEND picks which downstream store (Mimir / Tempo / SigNoz / Prometheus) answers the LCFL cardinality query. Defense-in-depth: setting MG_OTEL_BACKEND alone never triggers outbound HTTPS; the per-backend gate MG_<X>_ENABLED=1 is the real switch. Default (unset MG_OTEL_BACKEND) routes through the Prometheus backend (matches the dominant 2026 OTel→remote_write→Prom topology).",
+    outboundUrl: "No separate query URL. Requests use the selected backend.",
+    requestShape: "# Local setup example\nMG_OTEL_BACKEND=mimir \\\n  MG_MIMIR_ENABLED=1 \\\n  MG_MIMIR_URL=https://mimir.example.com \\\n  MG_MIMIR_TENANT_ID=tenant-a \\\n  metricguard scan .",
+    notes: "OpenTelemetry is a router, not a separate query service. Select Prometheus, Mimir, Tempo, or SigNoz in the dashboard, or set MG_OTEL_BACKEND locally with that provider's complete enabled configuration. The selector alone cannot start a request.",
   },
 ];

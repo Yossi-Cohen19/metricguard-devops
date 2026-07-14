@@ -176,7 +176,19 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--upload",
         status: "preview",
         help:
-          "Upload scan results to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Upload is independent of --format: MetricGuard generates the SaaS SARIF payload internally even when local output is json or junit. Credits-tier scan --upload uses the scan credit reservation; Enterprise uploads are unlimited.",
+          "Upload scan results to the MetricGuard dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Upload is independent of --format because MetricGuard builds the dashboard SARIF payload internally. A completed Credits scan uses one credit whether delivery succeeds or fails, and inline upload adds no second charge. Enterprise scans and uploads are unlimited.",
+      },
+      {
+        flag: "--upload-required",
+        status: "preview",
+        help:
+          "Use with --upload when dashboard delivery is mandatory. If delivery fails, the scan exits with code 3. This option does not turn upload on by itself; using it without --upload is a usage error.",
+      },
+      {
+        flag: "--no-git-metadata",
+        status: "preview",
+        help:
+          "Leave the repository URL, commit, and branch out of the upload envelope. Finding paths, snippets, evidence, and remediation context remain in the report.",
       },
       {
         flag: "--license-key",
@@ -253,6 +265,11 @@ export const ENV_VARS: EnvVarSpec[] = [
     name: "MG_LICENSE_OFFLINE",
     purpose:
       "Enterprise only (=1, installed signed license): disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches. Credits still require MetricGuard API access to reserve and complete each scan credit. This is not a process-wide network switch and does not block explicit uploads, scanner-side locally configured telemetry providers, or dependency/build-tool networking. For true no-egress, omit uploads, disable external providers (or allow only approved in-network providers), preload dependencies/toolchains, and enforce egress at the firewall, container, or runner.",
+  },
+  {
+    name: "MG_LCFL_FETCH_CONFIG",
+    purpose:
+      "Set to 0 to skip the dashboard-managed LCFL configuration fetch for a scan. Local provider configuration remains available and can still make network requests when enabled.",
   },
   {
     name: "MG_UPLOAD_REDACT_REPO",
@@ -407,7 +424,7 @@ export const ENV_VARS: EnvVarSpec[] = [
   // ── Wave-2.5 OTel-routed backends ─────────────────────────────────
   {
     name: "MG_OTEL_BACKEND",
-    purpose: "For findings with platform=otel/opentelemetry, override the default Prometheus-delegation routing to pick a specific backend: mimir / tempo / signoz / prometheus. Defense-in-depth: requires both this AND MG_<VENDOR>_ENABLED=1.",
+    purpose: "For OpenTelemetry findings, select Prometheus, Mimir, Tempo, or SigNoz as the downstream LCFL backend. This chooses the route but does not enable the provider. Supply that provider's complete local configuration, including MG_<VENDOR>_ENABLED=1.",
   },
   {
     name: "MG_MIMIR_TOKEN",

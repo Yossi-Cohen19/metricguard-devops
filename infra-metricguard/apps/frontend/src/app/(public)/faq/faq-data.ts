@@ -14,8 +14,8 @@ export type FaqEntry = {
 // Copy was revised 2026-06-17 for enterprise quality (current-vs-source,
 // decision-useful, concise). Headline numbers come from SHARED_TRUST_NUMBERS
 // (single source of truth) — never hard-code platform/rule/precision counts
-// here. Entry ids and counts (6 shared / 12 developer / 12 manager = 30) are
-// load-bearing: faq-data.test.ts pins the counts and json-ld.ts emits all 30,
+// here. Entry ids and counts (6 shared / 12 developer / 13 manager = 31) are
+// load-bearing: faq-data.test.ts pins the counts and json-ld.ts emits all 31,
 // so rewrite copy in place rather than adding/removing entries.
 // ---------------------------------------------------------------------------
 
@@ -118,7 +118,12 @@ export const AUDIENCE_AWARE_FAQ: Record<FaqAudience, FaqAudienceBlock> = {
             q: 'Does MetricGuard upload our source code?',
             a: 'Scanning happens in your own CLI or CI environment. MetricGuard never uploads your repository automatically. If you add --upload, MetricGuard sends a compact scan report to your organization\'s dashboard. The report contains what your team needs to review a finding, including file paths, relevant code snippets, evidence, remediation context, and scan details. It can also include the repository URL, commit, and branch so the dashboard can connect the report to the right revision. Use --no-git-metadata or MG_UPLOAD_REDACT_REPO=1 if you do not want to send the repository URL, commit, or branch. Use MG_SCAN_HOST_REDACT=1 to record the host as redacted when MetricGuard creates the report. These settings do not remove file paths, code snippets, or evidence from the report itself. The standalone metricguard upload command sends the report file you choose. Review that file before uploading it, especially if another tool created it. License and Credits requests do not include report content.',
           },
-          { id: 'live-vendor-pricing', q: 'Can it pull live cardinality from our Datadog / CloudWatch / Prometheus / Mimir / Tempo / SigNoz contract?', a: 'Yes (Enterprise, and only with explicit opt-in). Scanner-side live cardinality supports Datadog, Prometheus, AWS CloudWatch, GCP Monitoring, Azure Monitor, Grafana Mimir, Grafana Tempo, and SigNoz, plus an OpenTelemetry backend router that sends platform=otel findings to whichever of those backends you run. Dashboard-managed credential setup covers all eight live backends. Each provider stays off until you set its per-vendor MG_<VENDOR>_ENABLED=1 flag or save a dashboard-managed config. MetricGuard only makes read requests to these services. Give it credentials that can access only the metrics it needs. MetricGuard cannot reduce permissions already attached to credentials you provide. When live data is unavailable, the cost calculator falls back to static heuristics automatically.' },
+          {
+            id: 'hosted-data-privacy-requests',
+            q: 'How do I access, export, correct, or delete our hosted data?',
+            a: 'An authorized organization administrator can email support@metricguard.io to request access, correction, export, early report deletion, or organization deletion. We verify the requester, confirm the scope, create a support ticket and audit trail, and keep destructive actions behind our approval process. Hosted reports are normally retained for 90 days. Some payment, accounting, fraud, abuse, security, administrative audit, legal, or dispute records may need to remain, and backup copies age out under the applicable backup schedule. Do not email license keys, provider credentials, reports, or confidential source code.',
+          },
+          { id: 'live-vendor-pricing', q: 'Can it pull live cardinality from our Datadog / CloudWatch / Prometheus / Mimir / Tempo / SigNoz contract?', a: 'Yes, with Enterprise and explicit opt-in. MetricGuard can query Prometheus, Datadog, AWS CloudWatch, GCP Cloud Monitoring, Azure Monitor, Grafana Mimir, Grafana Tempo, and SigNoz. For OpenTelemetry findings, choose Prometheus, Mimir, Tempo, or SigNoz as the downstream backend. OpenTelemetry is a routing choice, not a separate query service. Each provider stays off until you enable it locally with its complete MG_<VENDOR>_* configuration or save and enable a dashboard-managed configuration. MetricGuard only makes read requests. Give it credentials that can access only the metrics or traces it needs. MetricGuard cannot reduce permissions already attached to credentials you provide. If live data is unavailable, the scan completes with its static classification and records the LCFL status for review.' },
         ],
       },
       {

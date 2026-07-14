@@ -42,10 +42,16 @@ export default function TermsPage() {
         <section>
           <h2 className="text-xl font-semibold text-foreground">Credits And Enterprise</h2>
           <p className="mt-3">
-            Credits are used for pay-as-you-go scans and dashboard uploads. If an upload fails
-            before the report is stored, MetricGuard releases the reservation or restores the
-            credit. Once the report is stored, the credit is used even if MetricGuard can process
-            only part of its findings.
+            Credits are used for pay-as-you-go scans. A completed Credits scan uses one credit
+            when MetricGuard finishes the local report. Adding dashboard upload to that scan does
+            not add another charge. If dashboard delivery fails, the completed scan credit remains
+            used because the local scan completed.
+          </p>
+          <p className="mt-3">
+            A valid scan receipt links an inline or later standalone upload to the scan that
+            already used its credit. A standalone upload without a scan receipt is metered
+            separately when the report is stored. If a supplied receipt cannot be redeemed,
+            MetricGuard rejects the upload instead of falling back to a new charge.
           </p>
           <p className="mt-3">
             Enterprise subscriptions include unlimited scans and automation for the subscribed
@@ -76,9 +82,14 @@ export default function TermsPage() {
           <p className="mt-3">
             MetricGuard may update the service, scanner, rules, billing flows, and documentation.
             Public support is best-effort unless a separate written Enterprise agreement states
-            otherwise. Security issues should be reported to{" "}
-            <a className="text-emerald-300 hover:underline" href="mailto:security@metricguard.io">
-              security@metricguard.io
+            otherwise. For product support, technical problems, billing help, privacy requests,
+            or security reports, contact{" "}
+            <a className="text-emerald-300 hover:underline" href="mailto:support@metricguard.io">
+              support@metricguard.io
+            </a>
+            . For sales, Enterprise evaluations, and general business inquiries, contact{" "}
+            <a className="text-emerald-300 hover:underline" href="mailto:contact@metricguard.io">
+              contact@metricguard.io
             </a>
             .
           </p>

@@ -51,9 +51,9 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     expect(entry?.a).not.toContain('zero outbound');
   });
 
-  it('manager block has exactly 12 questions across 4 sub-groups (Spec §6.6)', () => {
+  it('manager block has exactly 13 questions across 4 sub-groups (Spec §6.6)', () => {
     expect(AUDIENCE_AWARE_FAQ.manager.groups).toHaveLength(4);
-    expect(allEntries(AUDIENCE_AWARE_FAQ.manager)).toHaveLength(12);
+    expect(allEntries(AUDIENCE_AWARE_FAQ.manager)).toHaveLength(13);
     const titles = AUDIENCE_AWARE_FAQ.manager.groups.map((g) => g.title);
     expect(titles).toEqual([
       'ROI & pricing',
@@ -61,6 +61,18 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
       'Team rollout & support',
       'Risk & adoption',
     ]);
+  });
+
+  it('gives organization administrators a controlled privacy request path', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'hosted-data-privacy-requests',
+    );
+    expect(entry?.a).toContain('authorized organization administrator');
+    expect(entry?.a).toContain('support@metricguard.io');
+    expect(entry?.a).toContain('support ticket and audit trail');
+    expect(entry?.a).toContain('normally retained for 90 days');
+    expect(entry?.a).toContain('backup copies age out');
+    expect(entry?.a).not.toMatch(/within \d+/i);
   });
 
   it('explains the optional upload and the limits of metadata redaction', () => {
@@ -82,7 +94,7 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
       (e) => e.id === 'live-vendor-pricing',
     );
     expect(entry?.a).toContain('only makes read requests');
-    expect(entry?.a).toContain('credentials that can access only the metrics it needs');
+    expect(entry?.a).toContain('credentials that can access only the metrics or traces it needs');
     expect(entry?.a).toContain('cannot reduce permissions');
     expect(entry?.a).not.toContain('every integration uses read-only credentials');
   });

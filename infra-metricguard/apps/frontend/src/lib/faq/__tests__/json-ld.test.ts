@@ -9,9 +9,9 @@ describe('buildFaqJsonLd — Spec §6.2 union (shared + dev + manager)', () => {
     expect(ld['@type']).toBe('FAQPage');
   });
 
-  it('mainEntity contains exactly 30 questions (6 shared + 12 dev + 12 manager)', () => {
+  it('mainEntity contains exactly 31 questions (6 shared + 12 dev + 13 manager)', () => {
     const ld = buildFaqJsonLd();
-    expect(ld.mainEntity).toHaveLength(30);
+    expect(ld.mainEntity).toHaveLength(31);
   });
 
   it('every entry is a Question with a nested acceptedAnswer.Answer', () => {

@@ -57,13 +57,6 @@ export default function PrivacyPage() {
         </section>
 
         <section>
-          <h2 className="text-xl font-semibold text-foreground">Public Website</h2>
-          <p className="mt-3">
-            The public website does not use a third-party marketing analytics SDK.
-          </p>
-        </section>
-
-        <section>
           <h2 className="text-xl font-semibold text-foreground">Live Cardinality Feedback</h2>
           <p className="mt-3">
             Enterprise LCFL is opt-in. Dashboard-managed provider credentials can be configured
@@ -71,27 +64,63 @@ export default function PrivacyPage() {
             Grafana Mimir, Grafana Tempo, and SigNoz. The CLI can also use
             environment-provided provider credentials when explicitly enabled by your organization.
           </p>
+          <p className="mt-3">
+            Dashboard-managed credentials are encrypted at rest and masked in dashboard responses.
+            Provider query results are cached in memory for the current scan. Reports can include
+            the observed provider, observation window, observed cardinality, and LCFL status for a
+            finding, but they do not include the provider credential.
+          </p>
+          <p className="mt-3">
+            Slack, Jira, and LCFL telemetry connections are customer-directed integrations. They
+            stay off until your organization configures or enables them, and data sent to them is
+            handled under your organization&apos;s agreement with the selected provider.
+          </p>
         </section>
 
         <section>
           <h2 className="text-xl font-semibold text-foreground">Retention And Deletion</h2>
           <p className="mt-3">
-            SARIF reports have a default retention timestamp, and deleting report records also
-            removes attached findings. Some records, including billing, security, fraud,
-            operational logs, backups, and admin audit logs, may be retained longer where needed
-            for legal, accounting, security, or service-integrity reasons. Deletion from live
-            systems may not immediately remove data from backups.
+            Hosted scan reports are normally retained for 90 days. When a report reaches the end
+            of that period, MetricGuard deletes the report and its attached findings from active
+            systems through the regular retention process.
+          </p>
+          <p className="mt-3">
+            An authorized organization administrator may ask us to delete a hosted report earlier.
+            We verify the requester, confirm the organization and scope, create an auditable
+            support record, and keep destructive production actions behind our approval process.
+          </p>
+          <p className="mt-3">
+            Some records may need to remain after a deletion request. These can include payment
+            and accounting records, fraud and abuse records, security records, administrative
+            audit history, and information we must retain for legal obligations or a dispute.
+            Deleting data from active systems does not immediately erase backup copies. Backup
+            copies age out under the applicable backup schedule and are not restored for ordinary
+            product use after a verified deletion.
           </p>
         </section>
 
         <section>
-          <h2 className="text-xl font-semibold text-foreground">Requests</h2>
+          <h2 className="text-xl font-semibold text-foreground">Privacy Requests</h2>
           <p className="mt-3">
-            For privacy, export, or deletion requests, contact{" "}
+            To request access to, correction of, export of, or deletion of your organization&apos;s
+            hosted MetricGuard data, email{" "}
             <a className="text-emerald-300 hover:underline" href="mailto:support@metricguard.io">
               support@metricguard.io
             </a>
-            . Review the{" "}
+            . Write from an address associated with your organization and include the organization
+            name and the type of request. Do not send license keys, provider credentials, reports,
+            or confidential source code by email.
+          </p>
+          <p className="mt-3">
+            We verify that the requester is an authorized organization administrator before we
+            act, then record the request in a support ticket and audit trail. We may ask for more
+            information to identify the relevant account or report. Destructive actions remain
+            subject to MetricGuard&apos;s approval controls, and timing follows applicable law and the
+            verified process. MetricGuard does not currently provide a self-service privacy export
+            or organization-deletion button.
+          </p>
+          <p className="mt-3">
+            Review the{" "}
             <Link className="text-emerald-300 hover:underline" href="/subprocessors">
               subprocessor list
             </Link>

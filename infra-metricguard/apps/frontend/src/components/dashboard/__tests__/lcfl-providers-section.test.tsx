@@ -72,7 +72,7 @@ describe("<LcflProvidersSection /> OTel backend group", () => {
     render(<LcflProvidersSection isAdmin />);
 
     const groupTitle = await screen.findByText(
-      "Grafana Stack & OTel backends — Mimir · Tempo · SigNoz",
+      "Grafana Stack & OTel backends: Mimir, Tempo, and SigNoz",
     );
     expect(screen.queryByText("Grafana Mimir URL")).not.toBeInTheDocument();
 
@@ -90,7 +90,7 @@ describe("<LcflProvidersSection /> OTel backend group", () => {
     render(<LcflProvidersSection isAdmin />);
 
     const groupTitle = await screen.findByText(
-      "Grafana Stack & OTel backends — Mimir · Tempo · SigNoz",
+      "Grafana Stack & OTel backends: Mimir, Tempo, and SigNoz",
     );
     const groupRow = groupTitle.closest("div.rounded-lg") as HTMLElement;
     fireEvent.click(within(groupRow).getByRole("button", { name: "Configure" }));
@@ -143,8 +143,29 @@ describe("<LcflProvidersSection /> OTel backend group", () => {
   it("keeps configure controls admin-only", async () => {
     render(<LcflProvidersSection isAdmin={false} />);
 
-    await screen.findByText("Grafana Stack & OTel backends — Mimir · Tempo · SigNoz");
+    await screen.findByText("Grafana Stack & OTel backends: Mimir, Tempo, and SigNoz");
     expect(screen.queryByRole("button", { name: "Configure" })).not.toBeInTheDocument();
     expect(screen.getByText(/Only organization admins can configure LCFL providers/)).toBeInTheDocument();
+  });
+
+  it("explains dashboard routing, current request shapes, and the Tempo prerequisites", async () => {
+    render(<LcflProvidersSection isAdmin />);
+
+    expect(await screen.findByText(/Local environment variables take precedence as a complete provider tuple/)).toBeInTheDocument();
+    expect(screen.getByText(/all-tags and counts distinct values/)).toBeInTheDocument();
+
+    const routerTitle = screen.getByText("OpenTelemetry router");
+    const routerRow = routerTitle.closest("div.rounded-lg") as HTMLElement;
+    fireEvent.click(within(routerRow).getByRole("button", { name: "Edit" }));
+    expect(within(routerRow).getByText(/Dashboard-managed scans receive the selected route/)).toBeInTheDocument();
+
+    const groupTitle = screen.getByText(
+      "Grafana Stack & OTel backends: Mimir, Tempo, and SigNoz",
+    );
+    const groupRow = groupTitle.closest("div.rounded-lg") as HTMLElement;
+    fireEvent.click(within(groupRow).getByRole("button", { name: "Configure" }));
+    expect(screen.getByText(/PromQL scalar request and the SIGNOZ-API-KEY header/)).toBeInTheDocument();
+    expect(screen.getAllByText(/metrics-generator with local-blocks/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/backend window covers the LCFL lookback/).length).toBeGreaterThan(0);
   });
 });

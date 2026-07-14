@@ -28,7 +28,7 @@ describe('<SiteFooter />', () => {
     render(<SiteFooter />);
     expect(screen.getByRole('link', { name: /^security$/i })).toHaveAttribute(
       'href',
-      'mailto:security@metricguard.io',
+      'mailto:support@metricguard.io?subject=Security%20report',
     );
     expect(screen.getByRole('link', { name: /^support$/i })).toHaveAttribute(
       'href',

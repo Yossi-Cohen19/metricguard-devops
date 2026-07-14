@@ -58,4 +58,10 @@ describe('buildDocsSearchIndex', () => {
     const ids = index.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  it('indexes the required upload controls and dashboard LCFL fetch control', () => {
+    expect(index.some((entry) => entry.kind === 'flag' && entry.label === '--upload-required')).toBe(true);
+    expect(index.some((entry) => entry.kind === 'flag' && entry.label === '--no-git-metadata')).toBe(true);
+    expect(index.some((entry) => entry.kind === 'env' && entry.label === 'MG_LCFL_FETCH_CONFIG')).toBe(true);
+  });
 });

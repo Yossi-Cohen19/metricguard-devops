@@ -15,18 +15,36 @@ describe("LIVE_API_VENDORS", () => {
       "mimir", "tempo", "signoz", "otel",
     ]);
   });
-  it.each(LIVE_API_VENDORS)("vendor $id has env vars, outbound URL, and cURL snippet", (v) => {
+  it.each(LIVE_API_VENDORS)("vendor $id has env vars, outbound URL, and request shape", (v) => {
     expect(v.envVars.length).toBeGreaterThan(0);
     expect(typeof v.outboundUrl).toBe("string");
     expect(v.outboundUrl.length).toBeGreaterThan(0);
-    expect(typeof v.curl).toBe("string");
-    // OTel router cURL starts with a `#` comment explaining that OTLP
-    // is push-only; all other vendor cURL probes start with `curl `.
+    expect(typeof v.requestShape).toBe("string");
     if (v.id === "otel") {
-      expect(v.curl).toMatch(/push-only/i);
+      expect(v.requestShape).toMatch(/Local setup example/i);
+    } else if (v.id === "aws") {
+      expect(v.requestShape).toMatch(/^aws cloudwatch list-metrics/);
     } else {
-      expect(v.curl).toMatch(/^curl /);
+      expect(v.requestShape).toMatch(/^curl /);
     }
+  });
+  it("matches the current Datadog, GCP, SigNoz, Tempo, and OTel contracts", () => {
+    const byId = Object.fromEntries(LIVE_API_VENDORS.map((vendor) => [vendor.id, vendor]));
+
+    expect(byId.datadog.outboundUrl).toContain("/all-tags");
+    expect(byId.datadog.requestShape).toContain("window%5Bseconds%5D");
+    expect(byId.datadog.requestShape).not.toContain("tag-cardinalities");
+    expect(byId.aws.requestShape).toContain("--recently-active PT3H");
+    expect(byId.aws.requestShape).not.toContain("AWS_SECRET_ACCESS_KEY");
+    expect(String(byId.aws.notes)).toContain("standard credential chain");
+    expect(byId.gcp.requestShape).toContain("/prometheus/api/v1/label/user_id/values");
+    expect(String(byId.gcp.notes)).toContain("timeSeries.list");
+    expect(byId.signoz.requestShape).toContain('"type":"promql"');
+    expect(byId.signoz.requestShape).not.toContain("builder_query");
+    expect(byId.signoz.requestShape).not.toContain("count_distinct");
+    expect(String(byId.tempo.notes)).toContain("local-blocks");
+    expect(String(byId.tempo.notes)).toContain("backend query window");
+    expect(String(byId.otel.notes)).toContain("router, not a separate query service");
   });
   it("renders every vendor LABEL into the DOM when used inside VendorTabs (SEO)", () => {
     const tabs = LIVE_API_VENDORS.map(v => ({

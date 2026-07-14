@@ -53,14 +53,14 @@ const PROVIDER_LABELS: Record<LcflProvider, string> = {
 
 const PROVIDER_BLURBS: Record<LcflProvider, string> = {
   prometheus: "Queries your Prometheus server's PromQL API for live label cardinality using the requested LCFL window.",
-  datadog: "Queries Datadog /api/v2/metrics/{name}/all-tags. Window selection is advisory because the public API is windowless.",
+  datadog: "Queries Datadog /api/v2/metrics/{name}/all-tags and counts distinct values for the selected label and LCFL window.",
   cloudwatch: "Queries CloudWatch ListMetrics with SigV4-signed requests. ListMetrics reflects the provider's recent retention window.",
-  gcp: "Queries GCP Cloud Monitoring timeSeries.list using the requested LCFL window.",
+  gcp: "Queries Google Managed Service for Prometheus label values, with Cloud Monitoring timeSeries.list as a compatibility fallback.",
   azure: "Queries Azure Monitor microsoft.insights/metrics using a matching timespan.",
   mimir: "Queries Grafana Mimir cardinality APIs, with Prometheus-compatible fallback when cardinality analysis is disabled.",
-  tempo: "Queries Grafana Tempo TraceQL-Metrics for span-attribute cardinality only when the explicit guard is enabled.",
-  signoz: "Queries SigNoz v5 query_range with count_distinct label aggregation and the SIGNOZ-API-KEY header.",
-  otel: "Routes platform=otel findings to a selected downstream backend. The backend's own saved credentials and enable flags are still required.",
+  tempo: "Queries Grafana Tempo TraceQL Metrics for span-attribute cardinality only when both MetricGuard controls are enabled.",
+  signoz: "Queries the SigNoz v5 range API with a PromQL scalar request and the SIGNOZ-API-KEY header.",
+  otel: "Routes OpenTelemetry findings to Prometheus, Mimir, Tempo, or SigNoz. Select the route here for dashboard-managed setup.",
 };
 
 const PRIMARY_LCFL_PROVIDERS: LcflProvider[] = [
@@ -102,7 +102,7 @@ const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
         { value: "tempo", label: "Grafana Tempo" },
         { value: "signoz", label: "SigNoz" },
       ],
-      help: "MG_OTEL_BACKEND is emitted only with the selected backend's own env vars.",
+      help: "Dashboard-managed scans receive the selected route only with that backend's enabled configuration. For local setup, use MG_OTEL_BACKEND with the provider's complete enabled tuple.",
     },
     { key: "prometheus_url", label: "Prometheus URL", kind: "url", echoFrom: "prometheus_url", placeholder: "https://prometheus.example.com" },
     { key: "prometheus_token", label: "Prometheus bearer token (optional)", kind: "password", echoFrom: "prometheus_token_mask" },
@@ -120,7 +120,7 @@ const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
       label: "Enable Tempo span-attribute cardinality queries",
       kind: "switch",
       echoFrom: "tempo_span_attr_guard",
-      help: "Opt in only after confirming the Tempo query frontend can handle span-attribute cardinality requests.",
+      help: "Enable only after the selected tenant runs metrics-generator with local-blocks and the query frontend's backend window covers the LCFL lookback.",
     },
     { key: "signoz_url", label: "SigNoz URL", kind: "url", echoFrom: "signoz_url", placeholder: "https://signoz.example.com" },
     { key: "signoz_api_key", label: "SigNoz API key", kind: "password", echoFrom: "signoz_api_key_mask" },
@@ -169,7 +169,7 @@ const PROVIDER_FIELDS: Record<LcflProvider, FieldDef[]> = {
       label: "Enable Tempo span-attribute cardinality queries",
       kind: "switch",
       echoFrom: "tempo_span_attr_guard",
-      help: "Opt in only after confirming the Tempo query frontend can handle span-attribute cardinality requests.",
+      help: "Enable only after the selected tenant runs metrics-generator with local-blocks and the query frontend's backend window covers the LCFL lookback.",
     },
   ],
   signoz: [
@@ -524,8 +524,9 @@ export function LcflProvidersSection({ isAdmin }: Props) {
             <p className="text-xs text-muted-foreground">
               Empty inputs leave existing values untouched. Sensitive fields
               (tokens, secrets, tenant IDs, service-account JSON) are encrypted
-              at rest and never returned to the browser. Check Clear to remove
-              a saved value.
+              at rest. Dashboard responses return masked summaries, not cleartext
+              values. Saving a configuration does not run a provider connectivity
+              test. Check Clear to remove a saved value.
             </p>
           </div>
         )}
@@ -558,11 +559,11 @@ export function LcflProvidersSection({ isAdmin }: Props) {
       <CardHeader>
         <CardTitle>Live Cardinality Feedback Providers</CardTitle>
         <p className="text-sm text-muted-foreground">
-          Enterprise organizations can connect approved telemetry providers
-          for post-classification cardinality verification. For findings with
-          platform=otel, the scanner follows MG_OTEL_BACKEND to Prometheus,
-          Grafana Mimir, Grafana Tempo, or SigNoz; saved dashboard configs
-          supply the selected backend credentials only when enabled.
+          Enterprise organizations can connect a telemetry provider for
+          post-classification cardinality verification. Choose Save and enable
+          to make a dashboard-managed configuration available to authenticated
+          Enterprise scans. Local environment variables take precedence as a
+          complete provider tuple and are never mixed with saved dashboard values.
         </p>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -571,11 +572,12 @@ export function LcflProvidersSection({ isAdmin }: Props) {
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <h3 className="text-base font-semibold">
-                Grafana Stack &amp; OTel backends — Mimir · Tempo · SigNoz
+                Grafana Stack &amp; OTel backends: Mimir, Tempo, and SigNoz
               </h3>
               <p className="mt-1 text-xs text-muted-foreground">
-                Configure downstream stores used by the OpenTelemetry backend
-                router. Choose the backend during scans with MG_OTEL_BACKEND.
+                Configure reusable backend connections here. Select the route in
+                the OpenTelemetry router card for dashboard-managed scans, or use
+                MG_OTEL_BACKEND with a complete local provider configuration.
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {otelEnabledProviders.length > 0 ? (
