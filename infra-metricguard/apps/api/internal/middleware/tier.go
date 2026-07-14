@@ -2,11 +2,14 @@ package middleware
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -111,14 +114,14 @@ const (
 	scanCountKey scanCounterKey = "scan_count"
 )
 
-// RequirePro rejects requests from free-tier orgs with 402 Payment Required.
+// RequirePro rejects requests that are not entitled to Enterprise-only routes.
 func RequirePro(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tier, _ := r.Context().Value(handler.TierKey()).(string)
 		if tier != "pro" && tier != "enterprise" {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusPaymentRequired)
-			_, _ = w.Write([]byte(`{"error":"SaaS Dashboard and advanced analytics are available for PRO users only.","upgrade_url":"https://metricguard.io/pricing"}`))
+			_, _ = w.Write([]byte(`{"error":"This feature is available with Enterprise.","upgrade_url":"https://metricguard.io/pricing"}`))
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -129,13 +132,14 @@ func RequirePro(next http.Handler) http.Handler {
 // model:
 //
 //   - pro / enterprise — pass through, no per-scan deduction.
-//   - credits          — a valid X-MG-Scan-Receipt skips metering once.
-//     The redeemed receipt id is put into the request context so the handler
-//     can restore it if upload storage fails. Otherwise, atomically reserve 1
-//     credit; reservation_id is put into the request context so the handler can
-//     complete it on success or release it on failure. If the CLI already
-//     reserved (X-MG-Reservation-Id header), the existing reservation is reused.
+//   - credits: validate a supplied receipt/reservation, or confirm
+//     one standalone credit is available. The handler consumes the identity or
+//     meters the standalone upload in the same transaction as report storage.
 //   - free / unknown   — 402 with `{error:"no_credits", upgrade_url}`.
+//
+// X-MG-Idempotency-Key is checked before any receipt, reservation, or wallet
+// mutation. New clients always send it; requests without it remain supported
+// during the staged CLI/API rollout.
 //
 // On insufficient credits the response body is `{error:"no_credits", ...}` so
 // the CLI can surface a "💳 Out of credits" message verbatim.
@@ -143,17 +147,58 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			tier, _ := r.Context().Value(handler.TierKey()).(string)
+			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
+			idempotencyKey := strings.TrimSpace(r.Header.Get("X-MG-Idempotency-Key"))
+			if idempotencyKey != "" && orgID == "" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				_, _ = w.Write([]byte(`{"error":"org context required"}`))
+				return
+			}
+
+			// Claim the durable org/key row before touching receipts or credits.
+			// Other workers wait on the row without retaining a pool connection;
+			// the owner renews a short lease while the handler is live.
+			var idemClaim *uploadIdempotencyClaim
+			if idempotencyKey != "" {
+				var replay *uploadIdempotencyReplay
+				var err error
+				idemClaim, replay, err = acquireUploadIdempotency(
+					r.Context(), db, orgID, idempotencyKey,
+				)
+				if err != nil {
+					if errors.Is(err, errInvalidUploadIdempotencyKey) {
+						writeUploadConflict(w)
+					} else {
+						log.Error("RequireCreditOrPro: idempotency unavailable", "error", err, "org_id", orgID)
+						writeJSONError(w, http.StatusServiceUnavailable, "upload unavailable")
+					}
+					return
+				}
+				if replay != nil {
+					writeUploadReplay(w, replay)
+					return
+				}
+				var stopHeartbeat func()
+				r, stopHeartbeat = idemClaim.attach(r, db)
+				defer stopHeartbeat()
+			}
+
 			if tier == "pro" || tier == "enterprise" {
 				next.ServeHTTP(w, r)
 				return
 			}
 			if tier != "credits" {
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
 				writeNoCredits(w, "no credits available — buy credits or upgrade to Enterprise")
 				return
 			}
-
-			orgID, _ := r.Context().Value(handler.OrgIDKey()).(string)
 			if orgID == "" {
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
 				_, _ = w.Write([]byte(`{"error":"org context required"}`))
@@ -161,112 +206,321 @@ func RequireCreditOrPro(db *pgxpool.Pool, log *slog.Logger) func(http.Handler) h
 			}
 
 			if receipt := r.Header.Get("X-MG-Scan-Receipt"); receipt != "" {
-				if redeemUploadReceiptAtGate(r.Context(), db, log, receipt, orgID) {
+				valid, err := validateUploadReceiptAtGate(r.Context(), db, receipt, orgID)
+				if err != nil {
+					if idemClaim != nil {
+						idemClaim.clear(db)
+					}
+					log.Error("RequireCreditOrPro: receipt validation unavailable", "error", err, "org_id", orgID)
+					writeJSONError(w, http.StatusServiceUnavailable, "upload unavailable")
+					return
+				}
+				if valid {
 					ctx := context.WithValue(r.Context(), handler.UploadReceiptIDKey(), receipt)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
-				log.Warn("RequireCreditOrPro: scan receipt not redeemable; falling back to metered path",
-					"org_id", orgID, "receipt", safeReceiptSuffix(receipt))
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
+				log.Warn("RequireCreditOrPro: supplied scan receipt not redeemable", "org_id", orgID)
+				writeUploadConflict(w)
+				return
 			}
 
-			// Re-use a CLI-driven reservation if one was passed in — but ONLY
-			// by ATOMICALLY claiming it here at the gate. Gate 0 #4 (post-R923
-			// INFRA-001):
-			//   v1 of this fix validated the header with a read-only
-			//   `SELECT EXISTS(... status='pending' ...)` and then let the
-			//   upload proceed. That left a TOCTOU double-use race (Codex
-			//   BLOCK): two concurrent uploads could both pass the read, both
-			//   store SARIF, and only the first completion would deduct a
-			//   credit — one reserved credit paying for many uploads.
-			//
-			// The race-safe shape is a single transaction that flips the
-			// reservation pending->completed via `UPDATE ... RETURNING` (only
-			// ONE concurrent request can win the row) and deducts the held
-			// credit in the same tx. Losers (forged / cross-org / completed /
-			// expired / malformed / already-claimed-by-a-concurrent-request)
-			// match zero rows and fall through to the normal metered path
-			// below, which re-checks the credit balance (a zero-credit org
-			// then gets 402). The handler is told via ReservationBilledKey not
-			// to complete again, and to refund (not release) on a pre-storage
-			// failure.
+			// Supplied identities are validated here without mutation. The
+			// handler claims/deducts the reservation in the same transaction as
+			// report storage, closing both the double-use race and the crash gap
+			// between gate billing and durable storage.
 			if existing := r.Header.Get("X-MG-Reservation-Id"); existing != "" {
-				if claimReservationAtGate(r.Context(), db, log, existing, orgID) {
+				valid, err := validateReservationAtGate(r.Context(), db, existing, orgID)
+				if err != nil {
+					if idemClaim != nil {
+						idemClaim.clear(db)
+					}
+					log.Error("RequireCreditOrPro: reservation validation unavailable", "error", err, "org_id", orgID)
+					writeJSONError(w, http.StatusServiceUnavailable, "upload unavailable")
+					return
+				}
+				if valid {
 					ctx := context.WithValue(r.Context(), handler.ReservationIDKey(), existing)
-					ctx = context.WithValue(ctx, handler.ReservationBilledKey(), true)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
-				log.Warn("RequireCreditOrPro: reservation header not claimable; falling back to metered path",
-					"org_id", orgID, "reservation_id", existing)
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
+				log.Warn("RequireCreditOrPro: supplied reservation not claimable", "org_id", orgID)
+				writeUploadConflict(w)
+				return
 			}
 
-			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-			defer cancel()
-
-			tx, err := db.Begin(ctx)
+			available, err := hasAvailableCredit(r.Context(), db, orgID)
 			if err != nil {
-				log.Error("RequireCreditOrPro: begin tx", "error", err)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"db error"}`))
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
+				log.Error("RequireCreditOrPro: balance validation unavailable", "error", err, "org_id", orgID)
+				writeJSONError(w, http.StatusServiceUnavailable, "upload unavailable")
 				return
 			}
-			defer tx.Rollback(ctx)
-
-			var credits, reserved int
-			if err := tx.QueryRow(ctx,
-				`SELECT credits, reserved_credits FROM licenses
-				 WHERE org_id = $1 AND active = true FOR UPDATE`,
-				orgID,
-			).Scan(&credits, &reserved); err != nil {
-				log.Error("RequireCreditOrPro: row lock", "error", err, "org_id", orgID)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"db error"}`))
-				return
-			}
-
-			if credits-reserved < 1 {
+			if !available {
+				if idemClaim != nil {
+					idemClaim.clear(db)
+				}
 				writeNoCredits(w, "out of credits — buy more at /credits or upgrade to Enterprise")
 				return
 			}
-
-			if _, err := tx.Exec(ctx,
-				`UPDATE licenses SET reserved_credits = reserved_credits + 1 WHERE org_id = $1`,
-				orgID,
-			); err != nil {
-				log.Error("RequireCreditOrPro: increment reserved", "error", err)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"db error"}`))
-				return
-			}
-
-			var reservationID string
-			if err := tx.QueryRow(ctx,
-				`INSERT INTO scan_reservations (org_id) VALUES ($1) RETURNING id`,
-				orgID,
-			).Scan(&reservationID); err != nil {
-				log.Error("RequireCreditOrPro: create reservation", "error", err)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"db error"}`))
-				return
-			}
-
-			if err := tx.Commit(ctx); err != nil {
-				log.Error("RequireCreditOrPro: commit", "error", err)
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = w.Write([]byte(`{"error":"db error"}`))
-				return
-			}
-
-			ctxNext := context.WithValue(r.Context(), handler.ReservationIDKey(), reservationID)
+			ctxNext := context.WithValue(r.Context(), handler.UploadMeteredKey(), true)
 			next.ServeHTTP(w, r.WithContext(ctxNext))
 		})
 	}
+}
+
+var errInvalidUploadIdempotencyKey = errors.New("invalid upload idempotency key")
+
+type uploadIdempotencyReplay struct {
+	reportID string
+	status   int
+	message  string
+}
+
+var (
+	uploadIdempotencyLease             = 30 * time.Second
+	uploadIdempotencyHeartbeatInterval = 10 * time.Second
+	uploadIdempotencyWait              = 65 * time.Second
+	uploadIdempotencyPollInterval      = 250 * time.Millisecond
+	uploadIdempotencyMaxPollInterval   = time.Second
+)
+
+// uploadIdempotencyClaim is a durable, renewable ownership token. It does not
+// retain a pgxpool connection while the handler stores and parses the report,
+// so a full pool of unrelated uploads cannot deadlock on nested DB work.
+type uploadIdempotencyClaim struct {
+	orgID string
+	key   string
+	owner string
+}
+
+func acquireUploadIdempotency(
+	parent context.Context,
+	db *pgxpool.Pool,
+	orgID, key string,
+) (*uploadIdempotencyClaim, *uploadIdempotencyReplay, error) {
+	if !validUploadIdempotencyKey(key) {
+		return nil, nil, errInvalidUploadIdempotencyKey
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), uploadIdempotencyWait)
+	defer cancel()
+	owner := uuid.NewString()
+	claim := &uploadIdempotencyClaim{orgID: orgID, key: key, owner: owner}
+	var inserted bool
+	err := db.QueryRow(ctx,
+		`INSERT INTO sarif_upload_idempotency
+		 (org_id, idempotency_key, owner_token, lease_expires_at)
+		 VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 millisecond'))
+		 ON CONFLICT (org_id, idempotency_key) DO NOTHING
+		 RETURNING true`,
+		orgID, key, owner, int64(uploadIdempotencyLease/time.Millisecond),
+	).Scan(&inserted)
+	if err == nil && inserted {
+		return claim, nil, nil
+	}
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, err
+	}
+
+	pollDelay := uploadIdempotencyPollInterval
+	for {
+		var state, reportID, message string
+		var status int
+		var leaseExpires time.Time
+		err = db.QueryRow(ctx,
+			`SELECT state, COALESCE(report_id::text, ''),
+			        COALESCE(response_status, 0), COALESCE(response_message, ''),
+			        lease_expires_at
+			 FROM sarif_upload_idempotency
+			 WHERE org_id = $1 AND idempotency_key = $2`,
+			orgID, key,
+		).Scan(&state, &reportID, &status, &message, &leaseExpires)
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = db.QueryRow(ctx,
+				`INSERT INTO sarif_upload_idempotency
+				 (org_id, idempotency_key, owner_token, lease_expires_at)
+				 VALUES ($1, $2, $3, NOW() + ($4 * INTERVAL '1 millisecond'))
+				 ON CONFLICT (org_id, idempotency_key) DO NOTHING
+				 RETURNING true`,
+				orgID, key, owner, int64(uploadIdempotencyLease/time.Millisecond),
+			).Scan(&inserted)
+			if err == nil && inserted {
+				return claim, nil, nil
+			}
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return nil, nil, err
+			}
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if state == "completed" && reportID != "" && status != 0 {
+			if message == "" {
+				message = "report stored"
+			}
+			return nil, &uploadIdempotencyReplay{
+				reportID: reportID, status: status, message: message,
+			}, nil
+		}
+		if !leaseExpires.After(time.Now()) {
+			if state == "stored" && reportID != "" {
+				const recoveredMessage = "report stored"
+				tag, recoverErr := db.Exec(ctx,
+					`UPDATE sarif_upload_idempotency i
+					 SET state = 'completed', response_status = $3,
+					     response_message = $4, updated_at = NOW()
+					 WHERE i.org_id = $1 AND i.idempotency_key = $2
+					   AND i.state = 'stored' AND i.lease_expires_at <= NOW()
+					   AND EXISTS (
+					       SELECT 1 FROM sarif_reports r
+					       WHERE r.id = i.report_id AND r.org_id = i.org_id
+					   )`,
+					orgID, key, http.StatusCreated, recoveredMessage,
+				)
+				if recoverErr != nil {
+					return nil, nil, recoverErr
+				}
+				if tag.RowsAffected() == 1 {
+					return nil, &uploadIdempotencyReplay{
+						reportID: reportID,
+						status:   http.StatusCreated,
+						message:  recoveredMessage,
+					}, nil
+				}
+			}
+			tag, takeoverErr := db.Exec(ctx,
+				`UPDATE sarif_upload_idempotency
+				 SET owner_token = $3,
+				     lease_expires_at = NOW() + ($4 * INTERVAL '1 millisecond'),
+				     prepared_report_id = NULL, report_id = NULL, response_status = NULL,
+				     response_message = NULL, updated_at = NOW()
+				 WHERE org_id = $1 AND idempotency_key = $2
+				   AND state = 'processing' AND lease_expires_at <= NOW()`,
+				orgID, key, owner, int64(uploadIdempotencyLease/time.Millisecond),
+			)
+			if takeoverErr != nil {
+				return nil, nil, takeoverErr
+			}
+			if tag.RowsAffected() == 1 {
+				return claim, nil, nil
+			}
+		}
+
+		timer := time.NewTimer(pollDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, ctx.Err()
+		case <-timer.C:
+			if pollDelay < uploadIdempotencyMaxPollInterval {
+				pollDelay *= 2
+				if pollDelay > uploadIdempotencyMaxPollInterval {
+					pollDelay = uploadIdempotencyMaxPollInterval
+				}
+			}
+		}
+	}
+}
+
+func validUploadIdempotencyKey(key string) bool {
+	if len(key) < 16 || len(key) > 200 {
+		return false
+	}
+	for _, r := range key {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') ||
+			(r >= '0' && r <= '9') || strings.ContainsRune("-_.:", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (c *uploadIdempotencyClaim) attach(
+	r *http.Request,
+	db *pgxpool.Pool,
+) (*http.Request, func()) {
+	ctx, cancelRequest := context.WithCancel(r.Context())
+	ctx = context.WithValue(ctx, handler.UploadIdempotencyOwnerKey(), c.owner)
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(uploadIdempotencyHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				hbCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				tag, err := db.Exec(hbCtx,
+					`UPDATE sarif_upload_idempotency
+					 SET lease_expires_at = NOW() + ($4 * INTERVAL '1 millisecond'),
+					     updated_at = NOW()
+					 WHERE org_id = $1 AND idempotency_key = $2
+					   AND owner_token = $3 AND state IN ('processing', 'stored')`,
+					c.orgID, c.key, c.owner, int64(uploadIdempotencyLease/time.Millisecond),
+				)
+				cancel()
+				if err == nil && tag.RowsAffected() == 0 {
+					cancelRequest()
+					return
+				}
+			}
+		}
+	}()
+	return r.WithContext(ctx), func() {
+		close(stop)
+		<-done
+		cancelRequest()
+	}
+}
+
+func (c *uploadIdempotencyClaim) clear(db *pgxpool.Pool) {
+	if c == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = db.Exec(ctx,
+		`DELETE FROM sarif_upload_idempotency
+		 WHERE org_id = $1 AND idempotency_key = $2
+		   AND owner_token = $3 AND state = 'processing'`,
+		c.orgID, c.key, c.owner,
+	)
+}
+
+func writeUploadReplay(w http.ResponseWriter, replay *uploadIdempotencyReplay) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(replay.status)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"id": replay.reportID, "message": replay.message,
+	})
+}
+
+func writeUploadConflict(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusConflict)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"error":   "upload_conflict",
+		"message": "The upload identity could not be accepted.",
+	})
+}
+
+func writeJSONError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
 }
 
 func writeNoCredits(w http.ResponseWriter, msg string) {
@@ -275,88 +529,69 @@ func writeNoCredits(w http.ResponseWriter, msg string) {
 	_, _ = w.Write([]byte(`{"error":"no_credits","message":"` + msg + `","upgrade_url":"https://metricguard.io/credits"}`))
 }
 
-// claimReservationAtGate atomically consumes a CLI-supplied reservation: it
-// flips it pending->completed (only one concurrent request can win the row)
-// and deducts the held credit, in a single transaction. Returns true only when
-// THIS call claimed the reservation. A forged / cross-org / completed /
-// expired / malformed id, or losing the race to a concurrent upload, returns
-// false with no side effect, so the caller falls through to the metered path.
-//
-// Deducting both credits and reserved_credits converts the prior hold (placed
-// when the reservation was created) into a spend. GREATEST(...,0) guards the
-// reserved counter; a valid pending reservation guarantees credits >= 1.
-func claimReservationAtGate(parent context.Context, db *pgxpool.Pool, log *slog.Logger, reservationID, orgID string) bool {
+func validateReservationAtGate(parent context.Context, db *pgxpool.Pool, reservationID, orgID string) (bool, error) {
+	if _, err := uuid.Parse(reservationID); err != nil {
+		return false, nil
+	}
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-
-	tx, err := db.Begin(ctx)
-	if err != nil {
-		// On a DB error we conservatively decline the header claim and let the
-		// metered path (which re-checks credits) decide — never a free pass.
-		log.Error("claimReservationAtGate: begin tx", "error", err, "reservation_id", reservationID)
-		return false
-	}
-	defer tx.Rollback(ctx)
-
-	var claimed string
-	// $1 is compared against a UUID column; a malformed id errors here, and a
-	// non-pending / expired / cross-org id matches zero rows (pgx.ErrNoRows).
-	if err := tx.QueryRow(ctx,
-		`UPDATE scan_reservations
-		 SET status = 'completed', completed_at = NOW()
-		 WHERE id = $1 AND org_id = $2 AND status = 'pending' AND expires_at > NOW()
-		 RETURNING id`,
-		reservationID, orgID,
-	).Scan(&claimed); err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Warn("claimReservationAtGate: claim query", "error", err, "reservation_id", reservationID)
-		}
-		return false
-	}
-
-	if _, err := tx.Exec(ctx,
-		`UPDATE licenses
-		 SET credits = credits - 1,
-		     reserved_credits = GREATEST(0, reserved_credits - 1)
-		 WHERE id = (SELECT id FROM licenses
-		             WHERE org_id = $1 AND active = true LIMIT 1)`,
-		orgID,
-	); err != nil {
-		log.Error("claimReservationAtGate: deduct credit", "error", err, "reservation_id", reservationID)
-		return false
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		log.Error("claimReservationAtGate: commit", "error", err, "reservation_id", reservationID)
-		return false
-	}
-	return true
-}
-
-func redeemUploadReceiptAtGate(parent context.Context, db *pgxpool.Pool, log *slog.Logger, receiptID, orgID string) bool {
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
-	defer cancel()
-
-	var redeemed string
+	var valid bool
 	if err := db.QueryRow(ctx,
-		`UPDATE upload_receipts
-		 SET status = 'redeemed', redeemed_at = NOW()
-		 WHERE id = $1 AND org_id = $2 AND status = 'pending'
-		 RETURNING id`,
+		`SELECT EXISTS (
+		   SELECT 1 FROM scan_reservations
+		   WHERE id = $1 AND org_id = $2
+		     AND status = 'pending' AND expires_at > NOW()
+		 )`,
+		reservationID, orgID,
+	).Scan(&valid); err != nil {
+		return false, err
+	}
+	return valid, nil
+}
+
+func validateUploadReceiptAtGate(parent context.Context, db *pgxpool.Pool, receiptID, orgID string) (bool, error) {
+	if !validUploadReceiptID(receiptID) {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+
+	var valid bool
+	if err := db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM upload_receipts
+		   WHERE id = $1 AND org_id = $2 AND status = 'pending'
+		 )`,
 		receiptID, orgID,
-	).Scan(&redeemed); err != nil {
-		if !errors.Is(err, pgx.ErrNoRows) {
-			log.Warn("redeemUploadReceiptAtGate: redeem query",
-				"error", err, "receipt", safeReceiptSuffix(receiptID))
-		}
+	).Scan(&valid); err != nil {
+		return false, err
+	}
+	return valid, nil
+}
+
+func validUploadReceiptID(receiptID string) bool {
+	if len(receiptID) != 68 || !strings.HasPrefix(receiptID, "mgr_") {
 		return false
+	}
+	for _, r := range receiptID[4:] {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
 	}
 	return true
 }
 
-func safeReceiptSuffix(receipt string) string {
-	if len(receipt) <= 8 {
-		return "***"
+func hasAvailableCredit(parent context.Context, db *pgxpool.Pool, orgID string) (bool, error) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+	var available bool
+	if err := db.QueryRow(ctx,
+		`SELECT EXISTS (
+		   SELECT 1 FROM licenses
+		   WHERE org_id = $1 AND active = true AND credits - reserved_credits >= 1
+		 )`, orgID,
+	).Scan(&available); err != nil {
+		return false, err
 	}
-	return "..." + receipt[len(receipt)-8:]
+	return available, nil
 }

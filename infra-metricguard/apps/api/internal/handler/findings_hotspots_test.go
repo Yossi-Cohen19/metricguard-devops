@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/metricguard/api/internal/handler"
@@ -50,6 +51,14 @@ func TestFindings_HotspotsPROGate(t *testing.T) {
 			guarded.ServeHTTP(rec, req)
 			if rec.Code != c.wantCode {
 				t.Fatalf("tier=%q: got %d want %d (body: %s)", c.tier, rec.Code, c.wantCode, rec.Body.String())
+			}
+			if c.wantCode == http.StatusPaymentRequired {
+				if !strings.Contains(rec.Body.String(), "available with Enterprise") {
+					t.Fatalf("tier=%q: route-accurate Enterprise message missing: %s", c.tier, rec.Body.String())
+				}
+				if strings.Contains(rec.Body.String(), "PRO users") {
+					t.Fatalf("tier=%q: stale PRO wording returned: %s", c.tier, rec.Body.String())
+				}
 			}
 		})
 	}

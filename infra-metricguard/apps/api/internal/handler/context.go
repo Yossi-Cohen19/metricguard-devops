@@ -10,18 +10,17 @@ type contextKey string
 const (
 	orgIDKey         contextKey = "org_id"
 	reservationIDKey contextKey = "reservation_id"
-	// uploadReceiptIDKey is set by RequireCreditOrPro after it atomically
-	// redeems an already-paid scan receipt. SARIFHandler.Upload restores that
-	// receipt to pending if the upload fails before the report is durably
-	// stored, mirroring the gate-billed reservation refund path.
+	// uploadReceiptIDKey is set after RequireCreditOrPro validates an
+	// already-paid receipt. SARIFHandler consumes it in the same transaction as
+	// report storage, so a pre-storage crash cannot strand a redeemed receipt.
 	uploadReceiptIDKey contextKey = "upload_receipt_id"
-	// reservationBilledKey is set true by RequireCreditOrPro when it has
-	// ALREADY atomically claimed + deducted the credit for a CLI-supplied
-	// reservation at the gate (the race-safe path). When set, the SARIF
-	// handler must NOT complete the reservation again, and must refund —
-	// not release — the credit if the upload fails before the report is
-	// durably stored.
-	reservationBilledKey contextKey = "reservation_billed"
+	// uploadMeteredKey marks a standalone Credits upload. The handler performs
+	// the charge atomically with durable report storage.
+	uploadMeteredKey contextKey = "upload_metered"
+	// uploadIdempotencyOwnerKey identifies the current durable owner of an
+	// idempotent upload attempt. Handler writes must match this opaque token so
+	// a stale worker cannot finalize or clear a newer attempt.
+	uploadIdempotencyOwnerKey contextKey = "upload_idempotency_owner"
 	// tierKey was historically defined in middleware/tier.go under a
 	// different unexported type (`middleware.tierContextKey`). Because
 	// Go context.WithValue keys are compared by type-identity, not
@@ -40,15 +39,17 @@ func OrgIDKey() contextKey { return orgIDKey }
 // reservation through `RequireCreditOrPro` to the SARIF handler.
 func ReservationIDKey() contextKey { return reservationIDKey }
 
-// UploadReceiptIDKey returns the context key used to thread a redeemed
+// UploadReceiptIDKey returns the context key used to thread a validated
 // already-paid upload receipt through `RequireCreditOrPro` to the SARIF handler.
 func UploadReceiptIDKey() contextKey { return uploadReceiptIDKey }
 
-// ReservationBilledKey returns the context key set by RequireCreditOrPro when
-// the credit for a CLI-supplied reservation was already claimed + deducted at
-// the gate (race-safe path). The SARIF handler reads it to skip re-completion
-// and to refund (not release) on pre-storage failure.
-func ReservationBilledKey() contextKey { return reservationBilledKey }
+// UploadMeteredKey returns the context key used to request one atomic
+// standalone-upload credit charge at durable report storage.
+func UploadMeteredKey() contextKey { return uploadMeteredKey }
+
+// UploadIdempotencyOwnerKey returns the context key used to carry the opaque
+// durable-attempt owner from the upload gate to the SARIF handler.
+func UploadIdempotencyOwnerKey() contextKey { return uploadIdempotencyOwnerKey }
 
 // TierKey returns the context key used to store the caller's tier
 // ("free" | "pro" | "enterprise" | "credits" | "basic"). The

@@ -38,6 +38,29 @@ func TestRLSMigrationCoversOrgScopedTables(t *testing.T) {
 	downText := string(down)
 	smokeText := string(smoke)
 	for _, table := range orgTables {
+		if table == "sarif_upload_idempotency" {
+			up40, err := os.ReadFile("../../migrations/040_sarif_upload_idempotency.sql")
+			if err != nil {
+				t.Fatalf("read 040_sarif_upload_idempotency.sql: %v", err)
+			}
+			up40Text := string(up40)
+			if !strings.Contains(up40Text, "ALTER TABLE sarif_upload_idempotency ENABLE ROW LEVEL SECURITY") ||
+				!strings.Contains(up40Text, "ALTER TABLE sarif_upload_idempotency FORCE ROW LEVEL SECURITY") ||
+				!strings.Contains(up40Text, "CREATE POLICY sarif_upload_idempotency_org_isolation") {
+				t.Fatal("040_sarif_upload_idempotency.sql must enable and force RLS with the org policy")
+			}
+			down40, err := os.ReadFile("../../migrations/down/040_sarif_upload_idempotency_down.sql")
+			if err != nil {
+				t.Fatalf("read 040_sarif_upload_idempotency_down.sql: %v", err)
+			}
+			if !strings.Contains(string(down40), "DROP TABLE IF EXISTS sarif_upload_idempotency") {
+				t.Fatal("040 down migration must remove the idempotency ledger")
+			}
+			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(table) + `\b`).MatchString(smokeText) {
+				t.Fatalf("rls_staging_smoke.sh must include %s in TENANT_TABLES", table)
+			}
+			continue
+		}
 		if table == "org_settings" {
 			up39, err := os.ReadFile("../../migrations/039_org_settings.sql")
 			if err != nil {
@@ -104,6 +127,28 @@ func TestRLSDownReversesRoleGrantsAndDefaultPrivileges(t *testing.T) {
 	} {
 		if !strings.Contains(downText, want) {
 			t.Fatalf("037_rls_down.sql must reverse role/default privilege fragment %q", want)
+		}
+	}
+}
+
+func TestUploadIdempotencyLeaseContractStaysAligned(t *testing.T) {
+	for path, wants := range map[string][]string{
+		"../../migrations/040_sarif_upload_idempotency.sql": {"INTERVAL '30 seconds'"},
+		"sarif.go": {"lease_expires_at = NOW() + INTERVAL '30 seconds'"},
+		"../middleware/tier.go": {
+			"uploadIdempotencyLease             = 30 * time.Second",
+			"uploadIdempotencyHeartbeatInterval = 10 * time.Second",
+			"uploadIdempotencyWait              = 65 * time.Second",
+		},
+	} {
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(body), want) {
+				t.Fatalf("%s must contain upload timing contract %q", path, want)
+			}
 		}
 	}
 }

@@ -32,7 +32,7 @@ TENANT_TABLES=(
   licenses sarif_reports findings integration_configs teams baselines
   policy_results credit_purchases scan_reservations coupon_redemptions
   scan_errors revoked_jwts policy_bodies admin_audit_log upload_receipts
-  org_settings orgs
+  sarif_upload_idempotency org_settings orgs
 )
 
 log() { printf '[rls-smoke] %s\n' "$*" >&2; }

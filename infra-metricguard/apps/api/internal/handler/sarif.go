@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +15,7 @@ import (
 
 	chimw "github.com/go-chi/chi/v5/middleware"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
@@ -23,6 +25,12 @@ import (
 )
 
 const maxSARIFUploadJSONDepth = 128
+
+var (
+	errUploadIdentityConflict  = errors.New("upload identity conflict")
+	errUploadCreditUnavailable = errors.New("upload credit unavailable")
+	errUploadOwnershipLost     = errors.New("upload idempotency ownership lost")
+)
 
 func isSupportedSARIFUploadMediaType(contentType string) bool {
 	if strings.TrimSpace(contentType) == "" {
@@ -173,8 +181,14 @@ type SARIFHandler struct {
 	scoped   DB
 	log      *slog.Logger
 	notifier *integration.Notifier
-	parser   *parser.SARIFParser
+	parser   sarifUploadParser
 	cr       *crypto.Crypto // envelope crypto for reading per-tenant integration secrets (B-1)
+}
+
+type sarifUploadParser interface {
+	Parse(
+		ctx context.Context, reportID, orgID, repository string, rawReport []byte,
+	) (*parser.ParseResult, error)
 }
 
 // NewSARIFHandler creates a new SARIFHandler. `db` is the master pool (cross-org
@@ -195,11 +209,11 @@ func NewSARIFHandler(db *pgxpool.Pool, scoped DB, log *slog.Logger, notifier *in
 // If the org has Jira auto-create enabled, critical findings trigger Jira issue creation.
 // POST /api/v1/sarif/upload
 //
-// Credit billing: if RequireCreditOrPro placed a reservation_id in the
-// request context, this handler completes it on a successful parse or
-// releases it if storage / parse fails — guaranteeing a credit is never
-// spent for a failed upload. If the gate redeemed an already-paid upload
-// receipt, this handler restores it when the upload fails before storage.
+// Credit billing: completed scans arrive with an already-paid upload receipt.
+// Standalone uploads without a receipt are charged only at durable storage. A
+// stable
+// org-scoped idempotency key is finalized with the stored report response so a
+// lost response can be replayed without another receipt or charge.
 func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// Audit batch rank=28 — domain RED counters. tier label is read once
 	// here so every exit path uses the same value (Context().Value is
@@ -217,33 +231,17 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	reservationID, _ := r.Context().Value(reservationIDKey).(string)
 	uploadReceiptID, _ := r.Context().Value(uploadReceiptIDKey).(string)
+	meterStandalone, _ := r.Context().Value(uploadMeteredKey).(bool)
 	orgID, _ := r.Context().Value(orgIDKey).(string)
-	// billedAtGate: the middleware already atomically claimed + deducted the
-	// credit for a CLI-supplied reservation (INFRA-001 race-safe path). In that
-	// case the credit is already spent, so we must NOT complete again, and a
-	// pre-storage failure must REFUND (not release) it.
-	billedAtGate, _ := r.Context().Value(reservationBilledKey).(bool)
-	billed := billedAtGate
+	idempotencyKey := strings.TrimSpace(r.Header.Get("X-MG-Idempotency-Key"))
+	idempotencyOwner, _ := r.Context().Value(uploadIdempotencyOwnerKey).(string)
 	storedOK := false
 	defer func() {
-		if uploadReceiptID != "" && !storedOK {
-			// The gate already redeemed this already-paid scan receipt, but
-			// the report was not durably stored. Make the receipt retryable so
-			// a transient upload failure cannot meter the customer twice.
-			h.restoreUploadReceipt(uploadReceiptID, orgID)
-		}
-		if reservationID == "" {
-			return
-		}
-		switch {
-		case billedAtGate && !storedOK:
-			// Gate already spent the credit but the upload failed before the
-			// report was durably stored — give the credit back.
-			h.refundReservation(reservationID, orgID)
-		case !billed:
-			// Metered (no-header) path that failed before completion — release
-			// the hold so the credit is not stranded.
-			h.releaseReservation(reservationID, orgID)
+		if idempotencyKey != "" && !storedOK {
+			// Pre-storage failures are retryable. The middleware still owns the
+			// renewable lease while this cleanup runs; the owner predicate keeps
+			// a stale worker from deleting a newer attempt.
+			h.clearUploadIdempotency(idempotencyKey, orgID, idempotencyOwner)
 		}
 	}()
 
@@ -349,16 +347,125 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	if idempotencyKey != "" && !h.prepareUploadIdempotency(
+		ctx, idempotencyKey, orgID, idempotencyOwner, reportID,
+	) {
+		uploadOutcome = "idempotency_error"
+		writeJSON(w, http.StatusServiceUnavailable, model.SARIFUploadResponse{
+			Message: "upload could not be prepared safely",
+		})
+		return
+	}
 
-	// INFRA-004: tenant report row goes through the RLS-scoped pool. `ctx` is
-	// derived from r.Context() (behind LicenseAuth) so it carries org_id for the
-	// SET LOCAL app.org_id scoping; inert when the app role is unconfigured.
-	_, err = h.scoped.Exec(ctx,
-		`INSERT INTO sarif_reports (id, org_id, repository, commit_sha, branch, tool_name, raw_report, created_at)
+	// Store the report, consume any supplied paid identity, and apply any
+	// standalone charge in one tenant-scoped transaction. A failure cannot
+	// leave a durable report without its charge or spend a credit without the
+	// report.
+	storeTx, err := h.scoped.Begin(ctx)
+	if err == nil {
+		defer storeTx.Rollback(ctx)
+		_, err = storeTx.Exec(ctx,
+			`INSERT INTO sarif_reports (id, org_id, repository, commit_sha, branch, tool_name, raw_report, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport, time.Now().UTC(),
-	)
+			reportID, orgID, req.Repository, req.CommitSHA, req.Branch, req.ToolName, rawReport, time.Now().UTC(),
+		)
+	}
+	if err == nil && uploadReceiptID != "" {
+		var tag pgconn.CommandTag
+		tag, err = storeTx.Exec(ctx,
+			`UPDATE upload_receipts
+			 SET status = 'redeemed', redeemed_at = NOW()
+			 WHERE id = $1 AND org_id = $2 AND status = 'pending'`,
+			uploadReceiptID, orgID,
+		)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = errUploadIdentityConflict
+		}
+	}
+	if err == nil && reservationID != "" {
+		var tag pgconn.CommandTag
+		tag, err = storeTx.Exec(ctx,
+			`UPDATE scan_reservations
+			 SET status = 'completed', completed_at = NOW()
+			 WHERE id = $1 AND org_id = $2 AND status = 'pending'
+			   AND expires_at > NOW()`,
+			reservationID, orgID,
+		)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = errUploadIdentityConflict
+		}
+		if err == nil {
+			tag, err = storeTx.Exec(ctx,
+				`UPDATE licenses
+				 SET credits = credits - 1,
+				     reserved_credits = GREATEST(0, reserved_credits - 1)
+				 WHERE org_id = $1 AND active = true AND credits >= 1`,
+				orgID,
+			)
+			if err == nil && tag.RowsAffected() != 1 {
+				err = errUploadCreditUnavailable
+			}
+		}
+	}
+	if err == nil && meterStandalone {
+		var tag pgconn.CommandTag
+		tag, err = storeTx.Exec(ctx,
+			`UPDATE licenses
+			 SET credits = credits - 1
+			 WHERE org_id = $1 AND active = true
+			   AND credits - reserved_credits >= 1`,
+			orgID,
+		)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = errUploadCreditUnavailable
+		}
+		if err == nil {
+			_, err = storeTx.Exec(ctx,
+				`INSERT INTO scan_reservations
+				 (org_id, status, completed_at)
+				 VALUES ($1, 'completed', NOW())`,
+				orgID,
+			)
+		}
+	}
+	if err == nil && idempotencyKey != "" {
+		var tag pgconn.CommandTag
+		tag, err = storeTx.Exec(ctx,
+			`UPDATE sarif_upload_idempotency
+			 SET state = 'stored', report_id = $4, prepared_report_id = NULL,
+			     lease_expires_at = NOW() + INTERVAL '30 seconds', updated_at = NOW()
+			 WHERE org_id = $1 AND idempotency_key = $2
+			   AND owner_token = $3 AND state = 'processing'`,
+			orgID, idempotencyKey, idempotencyOwner, reportID,
+		)
+		if err == nil && tag.RowsAffected() != 1 {
+			err = errUploadOwnershipLost
+		}
+	}
+	if err == nil {
+		err = storeTx.Commit(ctx)
+	}
 	if err != nil {
+		switch {
+		case errors.Is(err, errUploadIdentityConflict):
+			uploadOutcome = "upload_conflict"
+			writeJSON(w, http.StatusConflict, map[string]string{
+				"error": "upload_conflict", "message": "The upload identity could not be accepted.",
+			})
+			return
+		case errors.Is(err, errUploadCreditUnavailable):
+			uploadOutcome = "no_credits"
+			writeJSON(w, http.StatusPaymentRequired, map[string]string{
+				"error": "no_credits", "message": "No upload credit is available.",
+			})
+			return
+		case errors.Is(err, errUploadOwnershipLost):
+			uploadOutcome = "idempotency_error"
+			writeJSON(w, http.StatusServiceUnavailable, model.SARIFUploadResponse{
+				Message: "upload ownership changed; retry the same upload",
+			})
+			return
+		}
 		uploadOutcome = "storage_error"
 		h.log.Error("failed to store SARIF report", "error", err, "org_id", orgID)
 		h.recordScanError(orgID, req.Repository, "storage", err.Error())
@@ -374,14 +481,6 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// must not be refunded (a parser failure below still returns 201 and keeps
 	// the data, so refunding would be a free-scan loophole).
 	storedOK = true
-
-	// Bill the metered (no-header) reservation now. Header reservations were
-	// already atomically claimed + deducted at the gate (billedAtGate) — do not
-	// complete them again here.
-	if reservationID != "" && !billedAtGate {
-		h.completeReservation(reservationID, orgID)
-		billed = true
-	}
 
 	// G1-17: parse SARIF in a context detached from r.Context(). The
 	// global chimw.Timeout(30s) clamps any child of r.Context() to
@@ -406,11 +505,22 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		uploadOutcome = "parse_error"
 		h.log.Error("failed to parse SARIF findings", "error", parseErr, "report_id", reportID)
 		h.recordScanError(orgID, req.Repository, "parse", parseErr.Error())
-		// Report is stored but findings extraction failed — return partial success
-		writeJSON(w, http.StatusCreated, model.SARIFUploadResponse{
+		// Report is stored but findings extraction failed. Keep the customer
+		// response generic: raw parser errors can contain report content or
+		// provider values and belong only in the masked internal error record.
+		response := model.SARIFUploadResponse{
 			ID:      reportID,
-			Message: "report stored but finding extraction failed: " + parseErr.Error(),
-		})
+			Message: "report stored but finding extraction was incomplete",
+		}
+		if idempotencyKey != "" && !h.completeUploadIdempotency(
+			idempotencyKey, orgID, idempotencyOwner, response, http.StatusCreated,
+		) {
+			writeJSON(w, http.StatusServiceUnavailable, model.SARIFUploadResponse{
+				ID: reportID, Message: "report stored; response reconciliation is pending",
+			})
+			return
+		}
+		writeJSON(w, http.StatusCreated, response)
 		return
 	}
 
@@ -485,10 +595,71 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	writeJSON(w, http.StatusCreated, model.SARIFUploadResponse{
+	response := model.SARIFUploadResponse{
 		ID:      reportID,
 		Message: fmt.Sprintf("report stored, %d findings extracted (%d suppressed)", parseResult.FindingsInserted, parseResult.Suppressed),
-	})
+	}
+	if idempotencyKey != "" && !h.completeUploadIdempotency(
+		idempotencyKey, orgID, idempotencyOwner, response, http.StatusCreated,
+	) {
+		writeJSON(w, http.StatusServiceUnavailable, model.SARIFUploadResponse{
+			ID: reportID, Message: "report stored; response reconciliation is pending",
+		})
+		return
+	}
+	writeJSON(w, http.StatusCreated, response)
+}
+
+func (h *SARIFHandler) prepareUploadIdempotency(
+	ctx context.Context, key, orgID, owner, reportID string,
+) bool {
+	tag, err := h.db.Exec(ctx,
+		`UPDATE sarif_upload_idempotency
+		 SET prepared_report_id = $3, updated_at = NOW()
+		 WHERE org_id = $1 AND idempotency_key = $2
+		   AND owner_token = $4 AND state = 'processing'`,
+		orgID, key, reportID, owner,
+	)
+	if err != nil {
+		h.log.Error("prepare upload idempotency failed", "error", err, "org_id", orgID)
+		return false
+	}
+	return tag.RowsAffected() == 1
+}
+
+func (h *SARIFHandler) completeUploadIdempotency(
+	key, orgID, owner string,
+	response model.SARIFUploadResponse,
+	status int,
+) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tag, err := h.db.Exec(ctx,
+		`UPDATE sarif_upload_idempotency
+		 SET state = 'completed', response_status = $3, response_message = $4,
+		     updated_at = NOW()
+		 WHERE org_id = $1 AND idempotency_key = $2
+		   AND owner_token = $6 AND state = 'stored' AND report_id = $5`,
+		orgID, key, status, response.Message, response.ID, owner,
+	)
+	if err != nil {
+		h.log.Error("complete upload idempotency failed", "error", err, "org_id", orgID)
+		return false
+	}
+	return tag.RowsAffected() == 1
+}
+
+func (h *SARIFHandler) clearUploadIdempotency(key, orgID, owner string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := h.db.Exec(ctx,
+		`DELETE FROM sarif_upload_idempotency
+		 WHERE org_id = $1 AND idempotency_key = $2
+		   AND owner_token = $3 AND state = 'processing'`,
+		orgID, key, owner,
+	); err != nil {
+		h.log.Error("clear upload idempotency failed", "error", err, "org_id", orgID)
+	}
 }
 
 // recordScanError persists a failed upload attempt to the scan_errors table
@@ -518,7 +689,9 @@ func (h *SARIFHandler) recordScanError(orgID, repository, errorType, message str
 	}()
 }
 
-// completeReservation marks a metered (no-header) reservation completed and
+// completeReservation is retained for legacy reconciliation and its focused
+// transaction tests. Live uploads now perform this transition inside the
+// report-storage transaction above. It marks a reservation completed and
 // deducts 1 credit. Returns true only when THIS call claimed the pending row
 // (RowsAffected == 1) and committed the deduction; an already-completed /
 // expired / cross-org / missing reservation returns false with no deduction.
@@ -574,7 +747,9 @@ func (h *SARIFHandler) completeReservation(reservationID, orgID string) bool {
 	return true
 }
 
-// releaseReservation gives back a held credit when a metered (no-header) upload
+// releaseReservation is retained for legacy reconciliation and focused tests.
+// Live upload validation does not create a pre-storage hold. This helper gives
+// back a held credit when a legacy upload
 // fails before completion (e.g. body too large, storage error). It releases the
 // hold (status pending->expired, reserved_credits-1) — it never touches the
 // spendable `credits` balance, because a metered reservation was never billed.
@@ -623,9 +798,9 @@ func (h *SARIFHandler) releaseReservation(reservationID, orgID string) {
 	h.log.Info("credit reservation released (upload failed)", "reservation_id", reservationID)
 }
 
-// refundReservation gives back a credit that was ALREADY spent at the gate
-// (billedAtGate) when a CLI-supplied reservation's upload then failed before the
-// report was durably stored. It reverses the gate's deduction: credits+1 and
+// refundReservation is retained for legacy reconciliation and focused tests.
+// The current gate is validation-only and does not call it. It reverses an old
+// gate-time deduction: credits+1 and
 // marks the reservation expired. Scoped to the org and gated on the reservation
 // being in the 'completed' state the gate left it in, so it runs at most once.
 func (h *SARIFHandler) refundReservation(reservationID, orgID string) {
@@ -671,39 +846,6 @@ func (h *SARIFHandler) refundReservation(reservationID, orgID string) {
 		return
 	}
 	h.log.Info("credit refunded (upload failed after gate billing)", "reservation_id", reservationID)
-}
-
-// restoreUploadReceipt makes an already-paid scan receipt retryable again when
-// the upload gate redeemed it but SARIFHandler.Upload failed before the report
-// row was durably stored. The update is org-scoped and status-gated, so forged,
-// cross-org, pending, or already-restored receipts are no-ops.
-func (h *SARIFHandler) restoreUploadReceipt(receiptID, orgID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	tag, err := h.db.Exec(ctx,
-		`UPDATE upload_receipts
-		 SET status = 'pending', redeemed_at = NULL
-		 WHERE id = $1 AND org_id = $2 AND status = 'redeemed'`,
-		receiptID, orgID,
-	)
-	if err != nil {
-		h.log.Error("restore upload receipt: update",
-			"error", err, "receipt_suffix", safeUploadReceiptSuffix(receiptID))
-		return
-	}
-	if tag.RowsAffected() == 0 {
-		return
-	}
-	h.log.Info("upload receipt restored (upload failed before storage)",
-		"receipt_suffix", safeUploadReceiptSuffix(receiptID))
-}
-
-func safeUploadReceiptSuffix(receipt string) string {
-	if len(receipt) <= 8 {
-		return "***"
-	}
-	return "..." + receipt[len(receipt)-8:]
 }
 
 // autoCreateJiraForCriticals queries critical findings for a report and
