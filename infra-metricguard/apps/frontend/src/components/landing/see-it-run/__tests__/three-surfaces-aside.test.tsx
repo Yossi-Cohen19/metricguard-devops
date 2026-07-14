@@ -20,11 +20,12 @@ describe('ThreeSurfacesAside', () => {
     renderAt(5);
     expect(screen.getByTestId('surface-dashboard').getAttribute('data-active')).toBe('true');
   });
-  it('shows licensed-upload tier framing on the upload surface', () => {
+  it('shows the optional report boundary on the upload surface', () => {
     renderAt(5);
     const uploadSurface = screen.getByTestId('surface-upload');
-    expect(uploadSurface.textContent).toContain('Licensed upload (Credits or Enterprise)');
-    expect(uploadSurface.textContent).toContain('findings + evidence only');
-    expect(uploadSurface.textContent).toContain('never source');
+    expect(uploadSurface.textContent).toContain('Optional for Credits and Enterprise');
+    expect(uploadSurface.textContent).toContain('file paths');
+    expect(uploadSurface.textContent).toContain('code snippets');
+    expect(uploadSurface.textContent).not.toContain('never source');
   });
 });

@@ -53,4 +53,17 @@ describe('buildFaqJsonLd — Spec §6.2 union (shared + dev + manager)', () => {
     expect(structured?.acceptedAnswer.text).toContain('Credits cannot scan offline');
     expect(structured?.acceptedAnswer.text).toContain('not a process-wide network switch');
   });
+
+  it('keeps the upload disclosure identical between visible FAQ data and JSON-LD', () => {
+    const source = AUDIENCE_AWARE_FAQ.manager.groups
+      .flatMap((group) => group.entries)
+      .find((entry) => entry.id === 'source-code-egress');
+    const structured = buildFaqJsonLd().mainEntity.find(
+      (entry) => entry.name === source?.q,
+    );
+    expect(source).toBeDefined();
+    expect(structured?.acceptedAnswer.text).toBe(source?.a);
+    expect(structured?.acceptedAnswer.text).toContain('never uploads your repository automatically');
+    expect(structured?.acceptedAnswer.text).toContain('do not remove file paths');
+  });
 });

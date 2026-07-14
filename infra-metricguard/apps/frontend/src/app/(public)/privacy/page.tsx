@@ -22,10 +22,26 @@ export default function PrivacyPage() {
         <section>
           <h2 className="text-xl font-semibold text-foreground">Scanner And Upload Data</h2>
           <p className="mt-3">
-            MetricGuard CLI scans run locally. Managed services receive data when you activate or
-            refresh a license, reserve or complete credits, upload reports, or fetch Enterprise
-            LCFL configuration. Uploaded reports may include findings, snippets, file paths, rule
-            IDs, evidence, and optional repository metadata.
+            MetricGuard scans your code in your own CLI or CI environment. We do not upload your
+            repository automatically.
+          </p>
+          <p className="mt-3">
+            If you choose to upload a report, MetricGuard sends it to the hosted dashboard. Reports
+            can include file paths, code snippets surrounding a finding, finding messages, evidence,
+            remediation details, fingerprints, cost or live-cardinality information, and scan
+            details. By default, MetricGuard also includes the repository URL, commit, and branch so
+            the report can be tied to the correct revision.
+          </p>
+          <p className="mt-3">
+            <code>--no-git-metadata</code> and <code>MG_UPLOAD_REDACT_REPO=1</code> leave the
+            repository URL, commit, and branch out of the upload envelope.{' '}
+            <code>MG_SCAN_HOST_REDACT=1</code> records the host as redacted when MetricGuard creates
+            a report. These settings do not remove file paths, code snippets, evidence, or
+            information already stored inside the report.
+          </p>
+          <p className="mt-3">
+            License activation, license refresh, and Credits reservation and completion requests do
+            not include report content.
           </p>
         </section>
 

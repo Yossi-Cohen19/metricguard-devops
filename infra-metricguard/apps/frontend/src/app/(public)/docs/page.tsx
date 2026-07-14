@@ -428,7 +428,7 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
-              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Dashboard-managed LCFL setup covers Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir, Grafana Tempo, and SigNoz; the OpenTelemetry router follows <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_OTEL_BACKEND</code> to the selected downstream store for platform=otel findings. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in or saved dashboard provider config. By default every live provider is off, so an Enterprise customer who never opts in sees the same outbound surface as a default Pay-as-you-Go scan. Every integration uses read-only credentials — MetricGuard only queries cardinality and never writes to your telemetry backend.
+              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Dashboard-managed LCFL setup covers Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir, Grafana Tempo, and SigNoz; the OpenTelemetry router follows <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_OTEL_BACKEND</code> to the selected downstream store for platform=otel findings. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in or saved dashboard provider config. By default every live provider is off, so an Enterprise customer who never opts in sees the same outbound surface as a default Credits scan. MetricGuard only makes read requests to these services. Give it credentials that can access only the metrics it needs. MetricGuard cannot reduce permissions already attached to credentials you provide.
             </SectionHeading>
 
             <VendorTabs
@@ -754,6 +754,29 @@ metricguard health`}</CodeBlock>
                 </CardContent>
               </Card>
             </div>
+
+            <aside className="mt-6 rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
+              <h3 className="font-semibold text-foreground">Before you upload</h3>
+              <div className="mt-2 space-y-3 text-sm leading-6 text-muted-foreground">
+                <p>
+                  Uploads are off by default. When you run{' '}
+                  <code className="font-mono text-xs">metricguard scan --upload</code>, MetricGuard
+                  creates a compact SARIF report and sends it to your organization&apos;s dashboard. It
+                  does not send your repository as a source tree.
+                </p>
+                <p>
+                  The report can contain file paths, relevant code snippets, finding messages,
+                  evidence, remediation details, fingerprints, cost context, and scan information.
+                  The repository URL, commit, and branch are included by default so your team can
+                  identify the scanned revision.
+                </p>
+                <p>
+                  The standalone <code className="font-mono text-xs">metricguard upload</code>{' '}
+                  command uses the report file you provide. Check that file before sending it,
+                  especially if it came from another tool or an earlier scan.
+                </p>
+              </div>
+            </aside>
           </section>
 
           <section>
@@ -1061,7 +1084,9 @@ edition:
               kicker="Environment"
               title="Environment variables"
             >
-              Override defaults without changing the command line. Source is analyzed locally and never uploaded; <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">--upload</code> sends only the SARIF report plus git metadata, and the credential-bearing values below are auto-redacted from logs and error reports. For air-gapped runs, set <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE=1</code>.
+              Override defaults without changing the command line. Credential-bearing values
+              marked below are redacted from logs and error reports. For the exact Enterprise
+              offline boundary, see <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE</code>.
             </SectionHeading>
 
             <div className="overflow-x-auto rounded-xl border border-border/50">

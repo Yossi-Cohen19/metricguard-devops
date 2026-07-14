@@ -63,6 +63,30 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     ]);
   });
 
+  it('explains the optional upload and the limits of metadata redaction', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'source-code-egress',
+    );
+    expect(entry?.q).toBe('Does MetricGuard upload our source code?');
+    expect(entry?.a).toContain('never uploads your repository automatically');
+    expect(entry?.a).toContain('file paths, relevant code snippets, evidence');
+    expect(entry?.a).toContain('MG_UPLOAD_REDACT_REPO=1');
+    expect(entry?.a).toContain('do not remove file paths, code snippets, or evidence');
+    expect(entry?.a).toContain('standalone metricguard upload command');
+    expect(entry?.a).toContain('License and Credits requests do not include report content');
+    expect(entry?.a).not.toContain('Source is analyzed locally and never leaves');
+  });
+
+  it('describes LCFL requests without claiming customer credentials are read-only', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.manager).find(
+      (e) => e.id === 'live-vendor-pricing',
+    );
+    expect(entry?.a).toContain('only makes read requests');
+    expect(entry?.a).toContain('credentials that can access only the metrics it needs');
+    expect(entry?.a).toContain('cannot reduce permissions');
+    expect(entry?.a).not.toContain('every integration uses read-only credentials');
+  });
+
   it('every entry has a stable kebab-case id (used for JSON-LD + hash anchors)', () => {
     const all = [
       ...allEntries(AUDIENCE_AWARE_FAQ.shared),

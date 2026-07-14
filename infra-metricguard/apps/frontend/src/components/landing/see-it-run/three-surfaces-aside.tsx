@@ -12,8 +12,8 @@ const SURFACES = [
   {
     id: 'upload',
     label: 'SARIF upload',
-    // license-tier framing per spec §3.3 + source-privacy per spec §3.4
-    detail: 'Licensed upload (Credits or Enterprise): findings + evidence only, never source.',
+    detail:
+      'Optional for Credits and Enterprise. Sends findings, file paths, evidence, and the code snippets that explain them.',
     activeFrom: 5,
     activeUntil: 5,
   },

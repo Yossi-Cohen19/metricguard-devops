@@ -257,17 +257,17 @@ export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_UPLOAD_REDACT_REPO",
     purpose:
-      "Strip git origin, commit SHA, and branch from --upload payloads.",
+      "Leaves the repository URL, commit, and branch out of the upload envelope. It does not remove file paths, code snippets, or evidence from the report itself.",
   },
   {
     name: "MG_SCAN_HOST_REDACT",
     purpose:
-      "Redact the scan host name from uploaded reports and the scan_host field.",
+      "Records the report's host as redacted when MetricGuard creates the report. It does not clean an existing report.",
   },
   {
     name: "MG_SCAN_HOST",
     purpose:
-      "Override the scan_host value recorded in reports and upload payloads.",
+      "Sets the host name stored in newly generated reports. Use an opaque name if you need runner attribution without revealing an internal hostname.",
   },
   {
     name: "MG_FORCE_ENTERPRISE",

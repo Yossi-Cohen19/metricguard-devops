@@ -16,7 +16,7 @@ export default function TermsPage() {
       <h1 className="mt-4 text-4xl font-extrabold tracking-tight md:text-5xl">
         Terms of Service
       </h1>
-      <p className="mt-4 text-sm text-muted-foreground">Last updated June 29, 2026.</p>
+      <p className="mt-4 text-sm text-muted-foreground">Last updated July 14, 2026.</p>
 
       <div className="mt-10 space-y-8 text-sm leading-7 text-muted-foreground">
         <section>
@@ -42,20 +42,32 @@ export default function TermsPage() {
         <section>
           <h2 className="text-xl font-semibold text-foreground">Credits And Enterprise</h2>
           <p className="mt-3">
-            Credits are used for pay-as-you-go scans and dashboard uploads. Failed or incomplete
-            uploads should not consume credits. Enterprise subscriptions provide unlimited scans
-            and automation for the subscribed organization according to the active order,
-            checkout, or written agreement.
+            Credits are used for pay-as-you-go scans and dashboard uploads. If an upload fails
+            before the report is stored, MetricGuard releases the reservation or restores the
+            credit. Once the report is stored, the credit is used even if MetricGuard can process
+            only part of its findings.
+          </p>
+          <p className="mt-3">
+            Enterprise subscriptions include unlimited scans and automation for the subscribed
+            organization, subject to the active order or written agreement.
           </p>
         </section>
 
         <section>
           <h2 className="text-xl font-semibold text-foreground">Customer Data</h2>
           <p className="mt-3">
-            Uploaded SARIF/native reports may include findings, snippets, paths, repository
-            metadata, and scan evidence. You control whether uploads include git metadata through
-            the CLI flags documented in the product docs. Do not submit secrets, regulated data, or
-            third-party confidential data unless your organization has approved that use.
+            MetricGuard scans repositories locally by default. If you choose to upload a report,
+            it may contain file paths, code snippets, finding messages, evidence, remediation
+            details, fingerprints, repository information, and scan details.
+          </p>
+          <p className="mt-3">
+            A scan-generated upload does not send the repository as a source tree. The standalone
+            upload command sends the report file you provide. Please review reports and apply your
+            organization&apos;s approved upload settings before sending them.
+          </p>
+          <p className="mt-3">
+            Do not upload secrets, regulated data, or confidential third-party information unless
+            your organization has approved that use.
           </p>
         </section>
 
