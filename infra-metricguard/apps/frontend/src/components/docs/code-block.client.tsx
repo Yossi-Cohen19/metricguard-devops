@@ -23,14 +23,12 @@ export function CodeBlock({ code, filename, language, className, ruleId }: Props
     try {
       await navigator.clipboard.writeText(code);
       setCopied(true);
-      // Analytics: docs_copy_button_click — wired by parent in Task 9
-      window.dispatchEvent(new CustomEvent("mg:docs_copy", { detail: { target: filename ?? language ?? "code" } }));
       window.setTimeout(() => setCopied(false), 1600);
     } catch {
       // Graceful: clipboard API may be blocked in some browsers / iframes.
       setCopied(false);
     }
-  }, [code, filename, language]);
+  }, [code]);
 
   return (
     <figure className={cn("overflow-hidden rounded-lg border border-border/50 bg-[#0a0e14]", className)}>

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { useRouter, usePathname } from 'next/navigation';
 import { AUDIENCES, STORAGE_KEY, type Audience } from '@/lib/faq/audience';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DURATION, EASE, SPRING } from '@/lib/motion';
 import {
   Tooltip,
@@ -72,7 +71,6 @@ export function AudienceToggle({ current, firstVisit = false }: AudienceTogglePr
       if (next === current) return;
       try { window.localStorage.setItem(STORAGE_KEY, next); } catch { /* silent */ }
       router.replace(`${pathname}?audience=${URL_SHORT[next]}`, { scroll: false });
-      emitMarketingEvent('faq_audience_toggle', { from: current, to: next });
     },
     [current, pathname, router],
   );

@@ -1,13 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
 import { PersonaCtaCard } from '@/components/faq/persona-cta-card.client';
-
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
-beforeEach(() => emitSpy.mockReset());
 
 describe('<PersonaCtaCard>', () => {
   it('developer variant shows "Open the docs" + pip install copy button', () => {
@@ -29,11 +22,6 @@ describe('<PersonaCtaCard>', () => {
     expect(primary.className).toContain('faq-persona-glow-hover');
   });
 
-  it('emits faq_persona_cta_click on primary CTA click (target=email_sales after the 2026-06-09 rewrite)', () => {
-    render(<PersonaCtaCard audience="manager" />);
-    fireEvent.click(screen.getByRole('link', { name: /email sales/i }));
-    expect(emitSpy).toHaveBeenCalledWith('faq_persona_cta_click', { audience: 'manager', target: 'email_sales' });
-  });
 });
 
 // Inc 3 Task 3.8 — Spec §6.7 cinematic-D chrome + repair --mg-d_g (the danger-glow var)

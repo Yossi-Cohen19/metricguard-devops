@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { Link2 } from 'lucide-react';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import type { Audience } from '@/lib/faq/audience';
 import { SPRING } from '@/lib/motion';
 
@@ -24,7 +23,7 @@ const OTHER_SHORT: Record<PersonaAudience, { other: PersonaAudience; short: stri
 };
 
 export function CrossAudienceNudge({ current, origin }: Props) {
-  const { other, short, label } = OTHER_SHORT[current];
+  const { short, label } = OTHER_SHORT[current];
   const url = `${origin}/faq?audience=${short}`;
   // Inc 3 Task 3.7 — "Link copied" toast state. Auto-dismisses after 1.8s.
   const [copied, setCopied] = useState(false);
@@ -36,9 +35,8 @@ export function CrossAudienceNudge({ current, origin }: Props) {
   }, [copied]);
 
   const onCopy = useCallback(() => {
-    emitMarketingEvent('faq_cross_audience_link_copy', { other });
     void navigator.clipboard.writeText(url).then(() => setCopied(true));
-  }, [url, other]);
+  }, [url]);
 
   return (
     <p className="mt-12 text-center text-sm text-muted-foreground">

@@ -12,7 +12,7 @@
 // two surfaces stay in lock-step.
 
 import Link from 'next/link';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import * as SliderPrimitive from '@radix-ui/react-slider';
 import {
   ROI_SNAPSHOT_DEFAULTS,
@@ -20,9 +20,6 @@ import {
   type RoiSnapshotInput,
   estimateMonthlySavings,
 } from '@/lib/marketing/roi';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
-
-const DEBOUNCE_MS = 120;
 
 const FORMATTER = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -40,31 +37,11 @@ export interface RoiCalculatorProps {
 
 export function RoiCalculator({ defaults = ROI_SNAPSHOT_DEFAULTS }: RoiCalculatorProps = {}) {
   const [values, setValues] = useState<RoiSnapshotInput>(defaults);
-  const lastTrackedField = useRef<FieldName | null>(null);
-  const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const savings = useMemo(() => estimateMonthlySavings(values), [values]);
 
-  useEffect(() => {
-    if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (!lastTrackedField.current) return;
-    const field = lastTrackedField.current;
-    debounceRef.current = setTimeout(() => {
-      emitMarketingEvent('roi_snapshot_input_change', {
-        input: field,
-        value: values[field],
-        surface: 'pricing',
-      });
-      lastTrackedField.current = null;
-    }, DEBOUNCE_MS);
-    return () => {
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-    };
-  }, [values]);
-
   function update(field: FieldName, next: number) {
     if (!Number.isFinite(next)) return;
-    lastTrackedField.current = field;
     setValues((prev) => ({ ...prev, [field]: next }));
   }
 

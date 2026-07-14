@@ -1,7 +1,6 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 
 export function HeroDollarGlow({ children }: { children: React.ReactNode }) {
   const [shouldGlow, setShouldGlow] = useState(false);
@@ -11,7 +10,6 @@ export function HeroDollarGlow({ children }: { children: React.ReactNode }) {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (reduce) return;
     setShouldGlow(true);
-    emitMarketingEvent('hero_dollar_glow_fired', {});
   }, []);
 
   return (

@@ -8,12 +8,6 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/faq',
 }));
 
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
-
 // jsdom in this repo ships a broken window.localStorage (no .clear() method).
 // Mirror the Map-backed polyfill used by hero-rotate.test.tsx and
 // sprint-plan-capacity-storage.test.ts.
@@ -34,7 +28,6 @@ function installLocalStoragePolyfill() {
 beforeEach(() => {
   installLocalStoragePolyfill();
   routerReplace.mockClear();
-  emitSpy.mockClear();
   window.localStorage.clear();
   if (typeof globalThis.IntersectionObserver === 'undefined') {
     (globalThis as Record<string, unknown>).IntersectionObserver = class { observe(){} disconnect(){} unobserve(){} };
@@ -71,17 +64,11 @@ describe('<AudienceToggle>', () => {
     expect(routerReplace).toHaveBeenCalledWith('/faq?audience=manager', { scroll: false });
   });
 
-  it('emits faq_audience_toggle with {from, to}', () => {
-    render(<AudienceToggle current="developer" />);
-    fireEvent.click(screen.getByRole('radio', { name: "I'm a manager" }));
-    expect(emitSpy).toHaveBeenCalledWith('faq_audience_toggle', { from: 'developer', to: 'manager' });
-  });
-
   it('no-ops when clicking the already-active pill', () => {
     render(<AudienceToggle current="developer" />);
     fireEvent.click(screen.getByRole('radio', { name: "I'm a developer" }));
     expect(routerReplace).not.toHaveBeenCalled();
-    expect(emitSpy).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem('mg-faq-audience')).toBe('developer');
   });
 });
 
@@ -166,7 +153,7 @@ describe('First-visit tooltip — Spec §6.1 (Inc 3 Task 3.4)', () => {
 });
 
 describe('Three-way audience toggle (Task 5.7)', () => {
-  beforeEach(() => { installLocalStoragePolyfill(); routerReplace.mockReset(); emitSpy.mockReset(); });
+  beforeEach(() => { installLocalStoragePolyfill(); routerReplace.mockReset(); });
 
   it('renders exactly 3 segmented buttons: everyone, developer, manager', () => {
     render(<AudienceToggle current="everyone" />);

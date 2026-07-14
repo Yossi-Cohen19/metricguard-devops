@@ -1,5 +1,5 @@
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect } from 'vitest';
 import { RoiCalculator } from '@/components/pricing/roi-calculator.client';
 import { ROI_SNAPSHOT_DEFAULTS } from '@/lib/marketing/roi';
 
@@ -9,21 +9,7 @@ import { ROI_SNAPSHOT_DEFAULTS } from '@/lib/marketing/roi';
 // "switch to enterprise CTA on crossing" behaviours; both are gone with
 // the surface change.
 
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
-
 describe('<RoiCalculator> (cardinality-risk variant — 2026-06-09)', () => {
-  beforeEach(() => {
-    emitSpy.mockReset();
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it('renders exactly two sliders (spend + services) — engineers / repos / scans-per-PR are gone', () => {
     render(<RoiCalculator />);
     expect(screen.getAllByRole('slider')).toHaveLength(2);
@@ -50,21 +36,14 @@ describe('<RoiCalculator> (cardinality-risk variant — 2026-06-09)', () => {
     );
   });
 
-  it('debounces slider input and emits roi_snapshot_input_change with surface=pricing', () => {
+  it('updates the spend slider and ROI output immediately', () => {
     render(<RoiCalculator />);
     const sliders = screen.getAllByRole('slider');
-    fireEvent.keyDown(sliders[1], { key: 'ArrowRight' });
-    expect(emitSpy).not.toHaveBeenCalledWith(
-      'roi_snapshot_input_change',
-      expect.anything(),
-    );
-    act(() => {
-      vi.advanceTimersByTime(120);
-    });
-    expect(emitSpy).toHaveBeenCalledWith(
-      'roi_snapshot_input_change',
-      expect.objectContaining({ input: 'services', surface: 'pricing' }),
-    );
+    const beforeValue = Number(sliders[0].getAttribute('aria-valuenow'));
+    const beforeOutput = screen.getByTestId('roi-savings-output').textContent;
+    fireEvent.keyDown(sliders[0], { key: 'ArrowRight' });
+    expect(Number(sliders[0].getAttribute('aria-valuenow'))).toBeGreaterThan(beforeValue);
+    expect(screen.getByTestId('roi-savings-output').textContent).not.toBe(beforeOutput);
   });
 
   it('does NOT render any of the retired break-even surface: no glow, no switch-to-enterprise CTA, no roi-break-even testid', () => {

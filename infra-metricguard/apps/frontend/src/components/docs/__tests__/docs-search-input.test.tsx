@@ -3,10 +3,6 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { DocsSearchInput } from '@/components/docs/docs-search-input.client';
 
-vi.mock('@/lib/marketing/analytics', () => ({
-  emitMarketingEvent: vi.fn(),
-}));
-
 describe('<DocsSearchInput /> shortcut affordance', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'matchMedia', {

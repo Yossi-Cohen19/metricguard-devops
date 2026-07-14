@@ -1,6 +1,5 @@
 import { SiteNavbar } from "@/components/shared/site-navbar";
 import { SiteFooter } from "@/components/shared/site-footer";
-import { MarketingAnalytics } from "@/components/analytics/marketing-analytics.client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 // 2026-06-09 (v2) — Aurora-mesh background inspired by Vercel, Linear, and
@@ -61,7 +60,6 @@ export default function PublicLayout({
 
         {/* Content */}
         <div className="relative z-10">
-          <MarketingAnalytics />
           <SiteNavbar />
           <main>{children}</main>
           <SiteFooter />

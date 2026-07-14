@@ -2,8 +2,8 @@
 //
 // Single-point sink for client-side error reports. Today it is a no-op
 // stub — both src/app/error.tsx and src/app/global-error.tsx call
-// reportClientError(err) on mount so the actual wire-up (Sentry,
-// PostHog, internal /api/vitals-style endpoint) can land in a single
+// reportClientError(err) on mount so the actual wire-up (Sentry or an
+// internal /api/vitals-style endpoint) can land in a single
 // follow-up batch without touching every error boundary again.
 //
 // Audit batch rank=78 (R934-followup infra-metricguard audit, MEDIUM).

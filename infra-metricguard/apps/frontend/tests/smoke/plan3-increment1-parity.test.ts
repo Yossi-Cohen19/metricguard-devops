@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import sitemap from '@/app/sitemap';
 import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 import { MARKETING_SEO, buildMarketingMetadata } from '@/lib/marketing/seo';
-import { MARKETING_EVENT_NAMES } from '@/lib/marketing/analytics';
 import { OG_ROUTE_PARAMS } from '@/lib/og/route-params';
 
 describe('Plan 3 Increment 1 — increment-level parity', () => {
@@ -20,10 +19,6 @@ describe('Plan 3 Increment 1 — increment-level parity', () => {
   it('SHARED_TRUST_NUMBERS values surface in every page metadata description that mentions them', () => {
     const landingDesc = MARKETING_SEO.landing.description;
     expect(landingDesc).toContain(SHARED_TRUST_NUMBERS.languages);
-  });
-
-  it('analytics event names contract is exactly the 13 spec\'d events', () => {
-    expect(MARKETING_EVENT_NAMES).toHaveLength(13);
   });
 
   it('buildMarketingMetadata produces an openGraph with siteName MetricGuard for every route', () => {

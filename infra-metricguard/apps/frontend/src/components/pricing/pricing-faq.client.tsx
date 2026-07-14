@@ -2,7 +2,6 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import type { PricingFaqItem } from '@/app/(public)/pricing/_data/pricing-faq';
 
 export interface PricingFaqProps {
@@ -34,7 +33,6 @@ export function PricingFaq({ items }: PricingFaqProps) {
   const onValueChange = (value: string) => {
     setOpen(value || undefined);
     if (value) {
-      emitMarketingEvent('pricing_faq_open', { question_id: value });
       if (typeof window !== 'undefined') history.replaceState(null, '', `#${value}`);
     }
   };

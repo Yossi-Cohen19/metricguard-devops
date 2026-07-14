@@ -7,7 +7,6 @@ import { ArrowRight, MousePointerClick, X } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import { XRAY_SAMPLES, getXraySample, type XraySampleLang } from '@/lib/marketing/xray-samples';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DURATION, EASE } from '@/lib/motion';
 import { useXrayTraceSequence } from './hero-xray/use-xray-trace-sequence';
 import { useXraySnapshotMode } from './hero-xray/use-xray-snapshot-mode';
@@ -100,7 +99,6 @@ export function HeroXray() {
       const params = new URLSearchParams(searchParams.toString());
       params.set('lang', lang);
       router.replace(`${pathname}?${params.toString()}`, { scroll: false });
-      emitMarketingEvent('hero_xray_tab_switch', { lang });
     },
     [pathname, router, searchParams],
   );

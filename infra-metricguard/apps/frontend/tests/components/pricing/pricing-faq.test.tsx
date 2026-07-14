@@ -1,18 +1,10 @@
 import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { PricingFaq } from '@/components/pricing/pricing-faq.client';
 import { PRICING_FAQ } from '@/app/(public)/pricing/_data/pricing-faq';
 
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
-
 describe('<PricingFaq>', () => {
   beforeEach(() => {
-    emitSpy.mockReset();
     window.location.hash = '';
   });
 
@@ -51,13 +43,6 @@ describe('<PricingFaq>', () => {
     expect(structured.acceptedAnswer.text).toBe(source?.answer);
     expect(structured.acceptedAnswer.text).toContain('Credits cannot scan offline');
     expect(structured.acceptedAnswer.text).toContain('not block explicit uploads');
-  });
-
-  it('fires pricing_faq_open with question_id when an item is expanded', async () => {
-    const user = userEvent.setup();
-    render(<PricingFaq items={PRICING_FAQ} />);
-    await user.click(screen.getByRole('button', { name: /what counts as a scan/i }));
-    expect(emitSpy).toHaveBeenCalledWith('pricing_faq_open', { question_id: 'faq-what-is-a-scan' });
   });
 
   it('renders a deep-link to /faq for full answers', () => {

@@ -8,14 +8,8 @@ Object.defineProperty(navigator, 'clipboard', {
   value: { writeText },
 });
 
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
 beforeEach(() => {
   writeText.mockClear();
-  emitSpy.mockReset();
 });
 
 describe('<CrossAudienceNudge>', () => {
@@ -31,11 +25,6 @@ describe('<CrossAudienceNudge>', () => {
     expect(writeText).toHaveBeenCalledWith('https://metricguard.io/faq?audience=dev');
   });
 
-  it('emits faq_cross_audience_link_copy with the other audience', () => {
-    render(<CrossAudienceNudge current="developer" origin="https://metricguard.io" />);
-    fireEvent.click(screen.getByRole('button', { name: /copy share link/i }));
-    expect(emitSpy).toHaveBeenCalledWith('faq_cross_audience_link_copy', { other: 'manager' });
-  });
 });
 
 // Inc 3 Task 3.7 — Spec §6.8: restore full "toggle persists in their browser"

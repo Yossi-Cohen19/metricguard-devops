@@ -5,7 +5,6 @@ import { Command } from 'cmdk';
 import Fuse from 'fuse.js';
 import { Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import { DOCS_SEARCH_INDEX, type DocsIndexEntry } from './docs-search-index';
 
 const POPULAR_QUERIES = [
@@ -45,7 +44,6 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
     function onKey(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        emitMarketingEvent('docs_search_cmdk_open', { trigger: 'shortcut' });
         onOpenChange(!open);
       }
     }
@@ -152,18 +150,6 @@ export function DocsSearch({ open, onOpenChange, onResultSelect }: DocsSearchPro
                   key={item.id}
                   value={`${item.kind}:${item.label}`}
                   onSelect={() => {
-                    // rank=78: sanitize at emission. A docs-search query can
-                    // contain a copy-pasted email / customer name / internal
-                    // path — never ship the raw string to PostHog. Only the
-                    // length + a one-bit "@" signal (used to detect mis-pasted
-                    // emails) leave the browser.
-                    emitMarketingEvent('docs_search_query', {
-                      query: q.length > 64 ? '[truncated]' : q,
-                      query_length: q.length,
-                      has_at_sign: q.includes('@'),
-                      result_kind: item.kind,
-                      result_id: item.id,
-                    });
                     onResultSelect(item);
                   }}
                   role="option"

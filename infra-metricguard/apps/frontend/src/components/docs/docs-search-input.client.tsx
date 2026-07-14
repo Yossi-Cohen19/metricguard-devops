@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Search } from 'lucide-react';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 
 const PLACEHOLDERS = [
   'Search docs, flags, env vars… try "--diff"',
@@ -20,7 +19,6 @@ export function DocsSearchInput({ onOpen }: DocsSearchInputProps) {
   const inputRef = useRef<HTMLInputElement>(null);
 
   function onActivate() {
-    emitMarketingEvent('docs_search_cmdk_open', { trigger: 'hero' });
     onOpen();
   }
 

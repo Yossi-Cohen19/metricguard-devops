@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 
 export const metadata: Metadata = {
   title: "Subprocessors - MetricGuard",
-  description: "MetricGuard subprocessors and data-processing roles for authentication, billing, hosting, analytics, and support.",
+  description: "MetricGuard subprocessors and data-processing roles for authentication, billing, hosting, and support.",
   alternates: { canonical: "/subprocessors" },
 };
 
@@ -19,10 +19,6 @@ const subprocessors = [
     name: "Clerk",
     role: "Authentication, sessions, organization membership, and user identity for the hosted dashboard.",
   },
-  {
-    name: "PostHog",
-    role: "Optional public-website analytics when the production analytics key is configured; not part of the CLI scanner.",
-  },
 ] as const;
 
 export default function SubprocessorsPage() {
@@ -34,10 +30,10 @@ export default function SubprocessorsPage() {
       <h1 className="mt-4 text-4xl font-extrabold tracking-tight md:text-5xl">
         Subprocessors
       </h1>
-      <p className="mt-4 text-sm text-muted-foreground">Last updated June 29, 2026.</p>
+      <p className="mt-4 text-sm text-muted-foreground">Last updated July 14, 2026.</p>
       <p className="mt-8 text-sm leading-7 text-muted-foreground">
         MetricGuard uses the following service providers to operate authentication, billing,
-        hosting, analytics, support, and related product workflows. Enterprise contracts may
+        hosting, support, and related product workflows. Enterprise contracts may
         include a separate DPA, region, or notice process.
       </p>
 

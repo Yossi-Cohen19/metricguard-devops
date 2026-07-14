@@ -34,7 +34,6 @@ export function FlagRow({ flag, defaultValue, enterpriseOnly, status, exampleHre
     try {
       await navigator.clipboard.writeText(flag);
       setCopied(true);
-      window.dispatchEvent(new CustomEvent("mg:docs_copy", { detail: { target: "flag" } }));
       window.setTimeout(() => setCopied(false), 1600);
     } catch { /* clipboard blocked */ }
   }, [flag]);

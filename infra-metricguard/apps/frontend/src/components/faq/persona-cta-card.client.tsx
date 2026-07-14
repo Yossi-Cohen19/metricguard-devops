@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useCallback, useState } from 'react';
 import { Copy, Mail } from 'lucide-react';
-import { emitMarketingEvent } from '@/lib/marketing/analytics';
 import type { Audience } from '@/lib/faq/audience';
 
 type Props = { audience: Audience };
@@ -20,7 +19,6 @@ function DevContent() {
   const onCopy = useCallback(() => {
     void navigator.clipboard.writeText('pip install metricguard').then(() => {
       setCopied(true);
-      emitMarketingEvent('faq_persona_cta_click', { audience: 'developer', target: 'pip_copy' });
       window.setTimeout(() => setCopied(false), 1800);
     });
   }, []);
@@ -28,7 +26,6 @@ function DevContent() {
     <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
       <Link
         href="/docs"
-        onClick={() => emitMarketingEvent('faq_persona_cta_click', { audience: 'developer', target: 'docs' })}
         className="faq-persona-glow-hover inline-flex items-center rounded-md bg-[var(--mg-danger,theme(colors.red.600))] px-5 py-2.5 text-sm font-semibold text-white transition-shadow duration-200"
       >
         Open the docs
@@ -51,7 +48,6 @@ function ManagerContent() {
     <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
       <a
         href={MANAGER_MAILTO}
-        onClick={() => emitMarketingEvent('faq_persona_cta_click', { audience: 'manager', target: 'email_sales' })}
         className="faq-persona-glow-hover inline-flex items-center gap-2 rounded-md bg-[var(--mg-danger,theme(colors.red.600))] px-5 py-2.5 text-sm font-semibold text-white transition-shadow duration-200"
       >
         <Mail aria-hidden="true" className="h-4 w-4" />

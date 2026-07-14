@@ -3,7 +3,7 @@ import Link from "next/link";
 
 export const metadata: Metadata = {
   title: "Privacy Policy - MetricGuard",
-  description: "How MetricGuard handles CLI, SaaS, billing, authentication, analytics, support, and LCFL data.",
+  description: "How MetricGuard handles CLI, SaaS, billing, authentication, website, support, and LCFL data.",
   alternates: { canonical: "/privacy" },
 };
 
@@ -16,7 +16,7 @@ export default function PrivacyPage() {
       <h1 className="mt-4 text-4xl font-extrabold tracking-tight md:text-5xl">
         Privacy Policy
       </h1>
-      <p className="mt-4 text-sm text-muted-foreground">Last updated June 29, 2026.</p>
+      <p className="mt-4 text-sm text-muted-foreground">Last updated July 14, 2026.</p>
 
       <div className="mt-10 space-y-8 text-sm leading-7 text-muted-foreground">
         <section>
@@ -41,12 +41,9 @@ export default function PrivacyPage() {
         </section>
 
         <section>
-          <h2 className="text-xl font-semibold text-foreground">Marketing Analytics</h2>
+          <h2 className="text-xl font-semibold text-foreground">Public Website</h2>
           <p className="mt-3">
-            The public website can load PostHog only when the production analytics key is
-            configured. The current implementation disables autocapture, pageview, and pageleave
-            capture, uses memory persistence, and opts visitors out by default. This is separate
-            from the CLI scanner; the CLI does not include a PostHog SDK.
+            The public website does not use a third-party marketing analytics SDK.
           </p>
         </section>
 

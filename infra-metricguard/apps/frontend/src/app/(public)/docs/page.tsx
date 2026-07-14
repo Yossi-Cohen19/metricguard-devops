@@ -26,7 +26,6 @@ import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client"
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
-import { DocsCopyAnalytics } from "@/components/docs/docs-copy-analytics.client";
 import { BenchmarkChart } from "@/components/docs/benchmark-chart.client";
 import { StickyGroupHeader } from "@/components/docs/sticky-group-header";
 import { ConfigYamlExplainer } from "@/components/docs/config-yaml-explainer";
@@ -296,7 +295,6 @@ export default function DocsPage() {
       lastUpdated={new Date().toISOString()}
     >
       <>
-          <DocsCopyAnalytics />
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
               Install, activate, scan, and gate a repository with the same CLI used in CI.

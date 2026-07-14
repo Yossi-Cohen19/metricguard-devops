@@ -11,7 +11,7 @@ import { reportClientError } from "@/lib/observability/report-client-error";
 // the server-side log line.
 //
 // rank=78 — also call the cross-boundary reportClientError stub so a
-// future single-point wiring (Sentry, PostHog, /api/vitals-style sink)
+// future single-point wiring (Sentry or an internal /api/vitals-style sink)
 // reaches both this and global-error.tsx with one change.
 interface SentryLike {
   captureException?: (err: unknown, opts: { tags: Record<string, string> }) => void;
