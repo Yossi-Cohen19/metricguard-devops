@@ -17,7 +17,13 @@ import rulesData from "@/app/(public)/docs/_data/rules.generated.json";
  * renders an `id="<family>"` anchor, so deep links from reports resolve.
  */
 
-type RuleRow = { id: string; anchor: string; title: string; severity: string };
+type RuleRow = {
+  id: string;
+  anchor: string;
+  title: string;
+  severity: string | null;
+  severityMode: "fixed" | "evidence-based";
+};
 type RuleFamily = { id: string; label: string; ruleCount: number; rules: RuleRow[] };
 
 const FAMILIES = rulesData.families as RuleFamily[];
@@ -38,12 +44,26 @@ const SEVERITY_STYLES: Record<string, string> = {
   info: "border-blue-500/40 bg-blue-500/10 text-blue-400",
 };
 
-function SeverityBadge({ severity }: { severity: string }) {
+function SeverityBadge({ rule }: { rule: RuleRow }) {
+  if (rule.severityMode === "evidence-based") {
+    const explanation = "Severity is assigned from the evidence detected at scan time.";
+    return (
+      <span
+        aria-label={explanation}
+        title={explanation}
+        className="shrink-0 rounded-full border border-border/60 bg-muted/40 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground"
+      >
+        Evidence-based
+      </span>
+    );
+  }
+
+  const severity = rule.severity ?? "unknown";
   const cls = SEVERITY_STYLES[severity] ?? "border-border/60 bg-muted/40 text-muted-foreground";
   return (
     <span
-      aria-label={`Default severity: ${severity}`}
-      title={`Default severity: ${severity}`}
+      aria-label={`Rule severity: ${severity}`}
+      title={`Rule severity: ${severity}`}
       className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide ${cls}`}
     >
       {severity}
@@ -70,7 +90,9 @@ export default function RulesPage() {
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
           Browse {rulesData.ruleCount.toLocaleString()} rules generated from the same rule packs
           and analyzer sources used by the scanner. Every finding links to a stable rule anchor
-          here. For remediation guidance and code examples, run{" "}
+          here. Some rules have a fixed severity. For evidence-based rules, severity reflects the
+          source, sink, and confidence established during the scan. For remediation guidance and
+          code examples, run{" "}
           <code className="rounded bg-muted/50 px-1 py-0.5 font-mono text-xs">
             metricguard rules explain &lt;RULE-ID&gt;
           </code>.
@@ -111,7 +133,7 @@ export default function RulesPage() {
                       <code className="font-mono text-xs font-semibold text-foreground">
                         {rule.id}
                       </code>
-                      <SeverityBadge severity={rule.severity} />
+                      <SeverityBadge rule={rule} />
                     </div>
                     <span className="text-sm leading-relaxed text-muted-foreground">
                       {rule.title}

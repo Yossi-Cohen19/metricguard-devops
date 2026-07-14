@@ -42,4 +42,16 @@ describe("/docs/rules page", () => {
     const ids = Array.from(container.querySelectorAll("[id]"), (node) => node.id);
     expect(new Set(ids).size).toBe(ids.length);
   });
+
+  it("explains fixed and evidence-based severity without claiming a false default", () => {
+    const { container, getAllByText } = render(<RulesPage />);
+    expect(getAllByText("Evidence-based").length).toBeGreaterThan(0);
+    expect(container.textContent).not.toContain("Default severity");
+    expect(container.querySelector('[aria-label="Rule severity: critical"]')).toBeTruthy();
+    expect(
+      container.querySelector(
+        '[aria-label="Severity is assigned from the evidence detected at scan time."]',
+      ),
+    ).toBeTruthy();
+  });
 });
