@@ -28,4 +28,14 @@ describe('PRICING_FAQ data — Spec §5.5 8 mandatory questions', () => {
       expect(i.question.length).toBeGreaterThan(0);
     });
   });
+
+  it('does not market MG_LICENSE_OFFLINE as Credits support or a process-wide egress block', () => {
+    const answer = PRICING_FAQ.find((item) => item.id === 'faq-air-gap')?.answer;
+    expect(answer).toContain('Credits cannot scan offline');
+    expect(answer).toContain('Enterprise can scan with an installed signed license');
+    expect(answer).toContain('does not block explicit uploads');
+    expect(answer).toContain('dependency/build-tool networking');
+    expect(answer).toContain('firewall, container, or runner');
+    expect(answer).not.toContain('runs entirely');
+  });
 });

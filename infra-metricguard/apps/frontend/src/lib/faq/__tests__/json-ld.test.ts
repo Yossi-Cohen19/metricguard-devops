@@ -40,4 +40,17 @@ describe('buildFaqJsonLd — Spec §6.2 union (shared + dev + manager)', () => {
     expect(ld.mainEntity[6].name).toBe(firstDevQ);
     expect(ld.mainEntity[18].name).toBe(firstMgrQ);
   });
+
+  it('keeps the offline contract identical between visible FAQ data and JSON-LD', () => {
+    const source = AUDIENCE_AWARE_FAQ.developer.groups
+      .flatMap((group) => group.entries)
+      .find((entry) => entry.id === 'air-gap-network-surface');
+    const structured = buildFaqJsonLd().mainEntity.find(
+      (entry) => entry.name === source?.q,
+    );
+    expect(source).toBeDefined();
+    expect(structured?.acceptedAnswer.text).toBe(source?.a);
+    expect(structured?.acceptedAnswer.text).toContain('Credits cannot scan offline');
+    expect(structured?.acceptedAnswer.text).toContain('not a process-wide network switch');
+  });
 });

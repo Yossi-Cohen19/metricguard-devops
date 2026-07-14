@@ -64,7 +64,7 @@ export const TIER_FEATURES: readonly TierFeatureRow[] = [
   { id: 'sup-slack', group: 'support', label: 'Slack / Jira routing + shared channel', values: { payg: false, enterprise: true } },
   { id: 'sup-sla', group: 'support', label: 'Support response', values: { payg: 'Best-effort', enterprise: 'By agreement' } },
   // --- Air-Gap (3 rows) ---
-  { id: 'air-offline', group: 'airgap', label: 'Offline license grace (7d)', values: { payg: true, enterprise: true } },
+  { id: 'air-offline', group: 'airgap', label: 'Offline scanning with an installed signed license', hint: 'MG_LICENSE_OFFLINE disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches.', values: { payg: false, enterprise: true } },
   { id: 'air-onprem', group: 'airgap', label: 'On-prem / air-gap / self-hosted', hint: 'By arrangement — email sales with environment + compliance requirements', values: { payg: false, enterprise: true } },
-  { id: 'air-no-telemetry', group: 'airgap', label: 'Zero outbound calls when offline flag set', values: { payg: true, enterprise: true } },
+  { id: 'air-no-telemetry', group: 'airgap', label: 'True no-egress deployment', hint: 'Disable uploads and external providers, preload dependencies/toolchains, and enforce egress at the firewall, container, or runner.', values: { payg: false, enterprise: 'Deployment-enforced' } },
 ];

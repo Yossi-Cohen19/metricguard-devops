@@ -31,6 +31,17 @@ describe("ENV_VARS redaction risk column", () => {
   it("at least one ENV_VARS entry declares redactionRisk", () => {
     expect(ENV_VARS.some(e => typeof e.redactionRisk === "string" && e.redactionRisk.length > 0)).toBe(true);
   });
+
+  it("documents the bounded Enterprise-only MG_LICENSE_OFFLINE contract", () => {
+    const offline = ENV_VARS.find(e => e.name === "MG_LICENSE_OFFLINE");
+    expect(offline?.purpose).toContain("Enterprise only");
+    expect(offline?.purpose).toContain("Credits still require MetricGuard API access");
+    expect(offline?.purpose).toContain("revoked-JTI updates");
+    expect(offline?.purpose).toContain("does not block explicit uploads");
+    expect(offline?.purpose).toContain("locally configured telemetry providers");
+    expect(offline?.purpose).toContain("firewall, container, or runner");
+    expect(offline?.purpose).not.toContain("no license network calls");
+  });
 });
 
 describe("SCAN_FLAG_GROUPS", () => {

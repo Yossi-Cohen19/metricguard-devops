@@ -87,7 +87,11 @@ export const AUDIENCE_AWARE_FAQ: Record<FaqAudience, FaqAudienceBlock> = {
       {
         id: 'dev-airgap-licensing', title: 'Air-gap & licensing',
         entries: [
-          { id: 'air-gap-network-surface', q: "Can I run it offline / air-gapped — and what's the network surface?", a: 'Yes (Enterprise). Two network touchpoints: license activate (once) and license refresh (every 30 days, suppressible with MG_LICENSE_OFFLINE=1, then 7-day grace before downgrade). Between those, zero outbound. Source code never leaves the machine. --upload to SaaS is strictly opt-in.' },
+          {
+            id: 'air-gap-network-surface',
+            q: "Can I run it offline / air-gapped — and what's the network surface?",
+            a: 'Credits scans require MetricGuard API access to reserve and complete a scan credit, so Credits cannot scan offline. Enterprise can scan with an installed signed license and MG_LICENSE_OFFLINE=1. That flag disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches; it is not a process-wide network switch. It does not block explicit uploads, scanner-side locally configured telemetry providers, or dependency/build-tool networking. For a true no-egress deployment, omit uploads, disable external providers (or allow only approved in-network providers), preload dependencies and toolchains, and enforce egress at the firewall, container, or runner.',
+          },
           { id: 'scan-time-footprint', q: "What's the scan time and resource footprint on a large codebase?", a: '~10K files in 60s on a 10-core machine. Per-file Semgrep timeout 60s, TS type-check 15s, Go SSA per-module --ssa-timeout 14400s (4h ceiling). Max file size 1 MiB. Worker count auto-tunes from CPU + free memory; override with --workers.' },
         ],
       },

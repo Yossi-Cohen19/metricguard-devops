@@ -37,6 +37,20 @@ describe('AUDIENCE_AWARE_FAQ shape (Spec §6.4 + §6.5 + §6.6)', () => {
     ]);
   });
 
+  it('describes MG_LICENSE_OFFLINE as an Enterprise control-plane switch, not zero egress', () => {
+    const entry = allEntries(AUDIENCE_AWARE_FAQ.developer).find(
+      (e) => e.id === 'air-gap-network-surface',
+    );
+    expect(entry?.a).toContain('Credits cannot scan offline');
+    expect(entry?.a).toContain('installed signed license');
+    expect(entry?.a).toContain('revoked-JTI updates');
+    expect(entry?.a).toContain('dashboard-managed LCFL configuration fetches');
+    expect(entry?.a).toContain('does not block explicit uploads');
+    expect(entry?.a).toContain('locally configured telemetry providers');
+    expect(entry?.a).toContain('firewall, container, or runner');
+    expect(entry?.a).not.toContain('zero outbound');
+  });
+
   it('manager block has exactly 12 questions across 4 sub-groups (Spec §6.6)', () => {
     expect(AUDIENCE_AWARE_FAQ.manager.groups).toHaveLength(4);
     expect(allEntries(AUDIENCE_AWARE_FAQ.manager)).toHaveLength(12);

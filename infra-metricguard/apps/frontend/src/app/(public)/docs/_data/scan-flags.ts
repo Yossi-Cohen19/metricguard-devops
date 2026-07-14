@@ -252,7 +252,7 @@ export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_LICENSE_OFFLINE",
     purpose:
-      "Air-gap mode (=1): suppress the periodic license refresh. The cached license keeps working through a 7-day grace window before deep-scan engines downgrade; no license network calls are made while set.",
+      "Enterprise only (=1, installed signed license): disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches. Credits still require MetricGuard API access to reserve and complete each scan credit. This is not a process-wide network switch and does not block explicit uploads, scanner-side locally configured telemetry providers, or dependency/build-tool networking. For true no-egress, omit uploads, disable external providers (or allow only approved in-network providers), preload dependencies/toolchains, and enforce egress at the firewall, container, or runner.",
   },
   {
     name: "MG_UPLOAD_REDACT_REPO",

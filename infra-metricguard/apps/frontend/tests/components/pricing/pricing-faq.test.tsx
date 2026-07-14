@@ -38,6 +38,21 @@ describe('<PricingFaq>', () => {
     expect(json.mainEntity[0].acceptedAnswer['@type']).toBe('Answer');
   });
 
+  it('keeps the offline answer identical in the accordion and pricing JSON-LD', () => {
+    render(<PricingFaq items={PRICING_FAQ} />);
+    const source = PRICING_FAQ.find((item) => item.id === 'faq-air-gap');
+    const script = document.querySelector('script[type="application/ld+json"]');
+    const json = JSON.parse(script?.textContent ?? '{}');
+    const structured = json.mainEntity.find(
+      (entry: { name: string }) => entry.name === source?.question,
+    );
+
+    expect(source).toBeDefined();
+    expect(structured.acceptedAnswer.text).toBe(source?.answer);
+    expect(structured.acceptedAnswer.text).toContain('Credits cannot scan offline');
+    expect(structured.acceptedAnswer.text).toContain('not block explicit uploads');
+  });
+
   it('fires pricing_faq_open with question_id when an item is expanded', async () => {
     const user = userEvent.setup();
     render(<PricingFaq items={PRICING_FAQ} />);

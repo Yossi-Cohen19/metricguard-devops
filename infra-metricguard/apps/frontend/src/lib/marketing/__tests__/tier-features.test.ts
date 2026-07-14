@@ -56,4 +56,15 @@ describe('tier-features data layer', () => {
     expect(pr.values.payg).toBe(false);
     expect(pr.values.enterprise).toBe(true);
   });
+
+  it('gates offline scanning to Enterprise and requires deployment controls for no egress', () => {
+    const offline = TIER_FEATURES.find((row) => row.id === 'air-offline')!;
+    const noEgress = TIER_FEATURES.find((row) => row.id === 'air-no-telemetry')!;
+
+    expect(offline.values).toEqual({ payg: false, enterprise: true });
+    expect(offline.hint).toContain('revoked-JTI updates');
+    expect(noEgress.label).toBe('True no-egress deployment');
+    expect(noEgress.values).toEqual({ payg: false, enterprise: 'Deployment-enforced' });
+    expect(noEgress.hint).toContain('firewall, container, or runner');
+  });
 });

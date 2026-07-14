@@ -7,7 +7,8 @@ export interface PricingFaqItem {
 // 2026-06-09 — copy realigned with the actual licensing model. Removed the
 // public 14-day free trial language (no public trial exists), tightened the
 // refund policy ("credit purchases are final"), and constrained self-hosted
-// + air-gap claims to "by arrangement for qualified Enterprise deployments".
+// claims to "by arrangement for qualified Enterprise deployments". Offline
+// scanning is Enterprise-only and still requires deployment-level egress controls.
 // Volume answer now points above 50 credits to sales-led conversation rather
 // than self-serve.
 export const PRICING_FAQ: readonly PricingFaqItem[] = [
@@ -39,7 +40,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-air-gap',
     question: 'What about air-gap or offline environments?',
     answer:
-      'Air-gap and offline runs are Enterprise-only and provisioned by arrangement. Set `MG_LICENSE_OFFLINE=1` to skip the HTTPS license refresh and the CLI runs entirely from a cached signed license with a 7-day grace on rotation. Source code stays local; `--upload` is opt-in and not required for an air-gapped scan.',
+      'Credits require MetricGuard API access to reserve and complete each scan credit, so Credits cannot scan offline. Enterprise can scan with an installed signed license and `MG_LICENSE_OFFLINE=1`. The flag disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches, but it does not block explicit uploads, scanner-side locally configured telemetry providers, dependency/build-tool networking, or all process egress. For a true no-egress deployment, omit uploads, disable external providers (or allow only approved in-network providers), preload dependencies and toolchains, and enforce egress at the firewall, container, or runner.',
   },
   {
     id: 'faq-self-hosted',
