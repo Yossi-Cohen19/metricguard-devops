@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import LandingPage from '@/app/(public)/page';
 
 vi.mock('next/navigation', () => ({
@@ -33,6 +33,28 @@ beforeAll(() => {
       unobserve() {}
       disconnect() {}
     };
+  }
+  if (typeof globalThis.PointerEvent === 'undefined') {
+    class PointerEventPolyfill extends MouseEvent {
+      pointerId: number;
+      pointerType: string;
+
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init);
+        this.pointerId = init.pointerId ?? 0;
+        this.pointerType = init.pointerType ?? 'mouse';
+      }
+    }
+    (globalThis as unknown as { PointerEvent: typeof PointerEventPolyfill }).PointerEvent =
+      PointerEventPolyfill;
+  }
+  if (typeof Element.prototype.hasPointerCapture === 'undefined') {
+    Element.prototype.hasPointerCapture = () => false;
+    Element.prototype.setPointerCapture = () => undefined;
+    Element.prototype.releasePointerCapture = () => undefined;
+  }
+  if (typeof Element.prototype.scrollIntoView === 'undefined') {
+    Element.prototype.scrollIntoView = () => undefined;
   }
 });
 
@@ -79,9 +101,10 @@ describe('LandingPage hero integration', () => {
     expect(screen.getByRole('tab', { name: /^C#$/ })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: /^Rust$/ })).toBeInTheDocument();
     expect(screen.getAllByRole('tab')).toHaveLength(6);
-    expect(
-      screen.getByRole('combobox', { name: 'More languages' }).querySelectorAll('option'),
-    ).toHaveLength(17);
+    const moreLanguages = screen.getByRole('combobox', { name: 'More languages' });
+    expect(moreLanguages).toHaveTextContent('More languages');
+    fireEvent.pointerDown(moreLanguages, { button: 0, ctrlKey: false });
+    expect(screen.getAllByRole('option')).toHaveLength(16);
     const desktopOutcome = screen.getByTestId('xray-desktop-outcome');
     expect(desktopOutcome).toHaveTextContent('CRITICAL · UNBOUNDED');
     expect(desktopOutcome).toHaveClass('hidden', 'lg:block');
