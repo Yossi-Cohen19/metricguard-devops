@@ -235,6 +235,7 @@ test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scroll
 
 for (const viewport of [
   { width: 1024, height: 768 },
+  { width: 1280, height: 800 },
   { width: 1440, height: 900 },
 ]) {
   test(`Hero X-Ray desktop ${viewport.width} keeps navigation and fixed proof header in bounds`, async ({ page }) => {
@@ -245,6 +246,37 @@ for (const viewport of [
     const more = page.getByRole('combobox', { name: 'More languages' });
     await expect(page.getByRole('tab')).toHaveCount(6);
     await expect(more).toHaveText('More languages');
+    const moreGeometry = await more.evaluate((node) => ({
+      clientHeight: node.clientHeight,
+      scrollHeight: node.scrollHeight,
+      whiteSpace: getComputedStyle(node).whiteSpace,
+    }));
+    expect(moreGeometry.whiteSpace).toBe('nowrap');
+    expect(moreGeometry.scrollHeight).toBeLessThanOrEqual(moreGeometry.clientHeight + 1);
+    const [navBox, tablistBox, wrapperBox, firstTabBox, lastTabBox, moreBox] = await Promise.all([
+      page.getByTestId('xray-desktop-language-nav').boundingBox(),
+      page.getByRole('tablist', { name: 'Primary languages' }).boundingBox(),
+      page.getByTestId('xray-more-languages-wrapper').boundingBox(),
+      page.getByRole('tab', { name: 'Go', exact: true }).boundingBox(),
+      page.getByRole('tab', { name: 'Rust', exact: true }).boundingBox(),
+      more.boundingBox(),
+    ]);
+    expect(navBox).not.toBeNull();
+    expect(tablistBox).not.toBeNull();
+    expect(wrapperBox).not.toBeNull();
+    expect(firstTabBox).not.toBeNull();
+    expect(lastTabBox).not.toBeNull();
+    expect(moreBox).not.toBeNull();
+    expect(tablistBox!.x).toBeGreaterThanOrEqual(navBox!.x - 1);
+    expect(firstTabBox!.x).toBeGreaterThanOrEqual(navBox!.x - 1);
+    expect(lastTabBox!.x + lastTabBox!.width).toBeLessThanOrEqual(wrapperBox!.x + 1);
+    expect(moreBox!.x).toBeGreaterThanOrEqual(lastTabBox!.x + lastTabBox!.width - 1);
+    expect(moreBox!.x + moreBox!.width).toBeLessThanOrEqual(
+      wrapperBox!.x + wrapperBox!.width + 1,
+    );
+    expect(wrapperBox!.x + wrapperBox!.width).toBeLessThanOrEqual(
+      navBox!.x + navBox!.width + 1,
+    );
     await expect(page.getByTestId('xray-ide')).toHaveCSS('height', '360px');
     await expect(hero.locator('video')).toHaveCount(0);
 

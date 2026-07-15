@@ -311,7 +311,10 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
               </button>
             ))}
           </div>
-          <div className="flex shrink-0 items-center border-l border-border/40 px-2">
+          <div
+            className="flex shrink-0 items-center border-l border-border/40 px-2"
+            data-testid="xray-more-languages-wrapper"
+          >
             <SelectPrimitive.Root
               value={activeIsSecondary ? active : ''}
               onValueChange={(value) => {
@@ -323,7 +326,7 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
                 id="hero-xray-more-languages"
                 aria-label="More languages"
                 data-secondary-active={activeIsSecondary ? 'true' : 'false'}
-                className={`group inline-flex min-h-9 w-[132px] items-center justify-between gap-2 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-[border-color,background-color,color] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d1117] motion-reduce:transition-none 2xl:w-[148px] ${
+                className={`group inline-flex min-h-9 w-[148px] items-center justify-between gap-2 whitespace-nowrap rounded-md border px-2.5 py-1 font-mono text-[11px] transition-[border-color,background-color,color] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d1117] motion-reduce:transition-none 2xl:w-[160px] ${
                   activeIsSecondary
                     ? 'border-sky-300/60 bg-sky-400/[0.09] text-sky-100'
                     : 'border-white/15 bg-white/[0.025] text-slate-300 hover:border-sky-300/40 hover:bg-sky-400/[0.06] hover:text-slate-100'
