@@ -36,6 +36,28 @@ test.describe('Landing hero — accessibility + interaction', () => {
     await expect(trigger).toBeFocused();
   });
 
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+  ]) {
+    test(
+      `desktop More languages popup has zero axe violations at ${viewport.width}`,
+      async ({ page }) => {
+        await page.setViewportSize(viewport);
+        await page.goto('/?lang=go&snapshot=true&ambient=off&campaign=phase13');
+
+        await page.getByRole('combobox', { name: 'More languages' }).click();
+        const menu = page.getByTestId('xray-more-languages-content');
+        await expect(menu).toBeVisible();
+        const results = await new AxeBuilder({ page })
+          .include('[data-testid="xray-more-languages-content"]')
+          .analyze();
+        expect(results.violations).toEqual([]);
+      },
+    );
+  }
+
   test('prefers-reduced-motion disables the highlighted-line pulse animation', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await ctx.newPage();

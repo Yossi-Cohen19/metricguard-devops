@@ -380,7 +380,10 @@ for (const viewport of [
     await page.getByRole('option', { name: 'Lua', exact: true }).click();
     await expect(more).toHaveAttribute('data-secondary-active', 'true');
     await expect(more).toHaveText('Lua');
-    await page.getByTestId('xray-code').focus();
+    await expect(more).toBeFocused();
+    const xrayCode = page.getByTestId('xray-code');
+    await xrayCode.focus();
+    await expect(xrayCode).toBeFocused();
     const activeMoreStyle = await more.evaluate((node) => {
       const style = getComputedStyle(node);
       return {
@@ -395,6 +398,9 @@ for (const viewport of [
 
     await more.click();
     await expect(menu).toBeVisible();
+    await menu.evaluate((node) =>
+      Promise.all(node.getAnimations().map((animation) => animation.finished)),
+    );
     await page.mouse.click(8, 8);
     await expect(menu).toHaveCount(0);
 

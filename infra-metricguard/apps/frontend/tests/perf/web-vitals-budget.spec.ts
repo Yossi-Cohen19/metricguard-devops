@@ -34,6 +34,20 @@ async function collectVitals(page: Page): Promise<{ lcp: number; inp: number; cl
   );
 }
 
+test('web-vitals budget — /', async ({ page }) => {
+  await page.goto('/', { waitUntil: 'networkidle' });
+  const vitalsPromise = collectVitals(page);
+  await page.getByRole('tab', { name: 'Python', exact: true }).click();
+  const v = await vitalsPromise;
+  test.info().annotations.push({
+    type: 'vitals',
+    description: `/ → LCP=${v.lcp.toFixed(0)}ms INP=${v.inp.toFixed(0)}ms CLS=${v.cls.toFixed(3)}`,
+  });
+  expect(v.lcp, 'LCP on /').toBeLessThanOrEqual(BUDGETS.lcp);
+  expect(v.inp, 'INP on /').toBeLessThanOrEqual(BUDGETS.inp);
+  expect(v.cls, 'CLS on /').toBeLessThanOrEqual(BUDGETS.cls);
+});
+
 for (const route of ROUTES) {
   test(`web-vitals budget — ${route}`, async ({ page }) => {
     await page.goto(route, { waitUntil: 'networkidle' });
