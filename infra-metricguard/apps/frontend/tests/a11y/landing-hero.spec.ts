@@ -11,6 +11,13 @@ test.describe('Landing hero — accessibility + interaction', () => {
   });
 
   test('arrow keys navigate between language tabs and update URL', async ({ page }) => {
+    const rscRequests: string[] = [];
+    page.on('request', (request) => {
+      const url = new URL(request.url());
+      if (url.searchParams.get('lang') === 'py' && url.searchParams.has('_rsc')) {
+        rscRequests.push(request.url());
+      }
+    });
     await page.goto('/');
     const goTab = page.getByRole('tab', { name: /^Go$/ });
     await goTab.focus();
@@ -18,6 +25,10 @@ test.describe('Landing hero — accessibility + interaction', () => {
     await expect(page.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('tab', { name: /^Python$/ })).toBeFocused();
     await expect(page).toHaveURL(/[?&]lang=py(&|$)/);
+    expect(rscRequests).toEqual([]);
+
+    await page.reload();
+    await expect(page.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
   });
 
   test('desktop More languages popup is keyboard-operable with focus restoration', async ({ page }) => {

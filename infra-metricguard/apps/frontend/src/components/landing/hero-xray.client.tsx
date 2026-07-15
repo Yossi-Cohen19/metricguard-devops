@@ -1,9 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import Link from 'next/link';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, Check, ChevronDown, MousePointerClick, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
@@ -77,9 +76,6 @@ interface HeroXrayProps {
 }
 
 export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps = {}) {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const pathname = usePathname();
   const [active, setActive] = useState<XraySampleLang>(() => parseLang(initialLang ?? null));
   const [moreLanguagesTabStop, setMoreLanguagesTabStop] = useState<XraySampleLang>(
     SECONDARY_LANGS[0],
@@ -167,15 +163,26 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
       // horizontal position from a longer sample carries across languages and
       // makes the next finding look clipped at the left edge.
       if (codeScrollRef.current) codeScrollRef.current.scrollLeft = 0;
-      setActive(lang);
+      // The code, trace, and annotation panes are substantial. They are a
+      // non-urgent preview update, so let the browser paint the tab interaction
+      // before React renders the selected sample.
+      startTransition(() => setActive(lang));
       setOverlay(null);
       mobileSheetOpenRef.current = false;
       setMobileSheet(null);
-      const params = new URLSearchParams(searchParams.toString());
-      params.set('lang', lang);
-      router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+      // This state is local to the interactive proof. A Next router replace
+      // performs an unnecessary RSC navigation for every tab click and makes
+      // the interaction wait on the server. Preserve the current history state
+      // while updating the shareable/reload-safe URL entirely in the browser.
+      const url = new URL(window.location.href);
+      url.searchParams.set('lang', lang);
+      window.history.replaceState(
+        window.history.state,
+        '',
+        `${url.pathname}${url.search}${url.hash}`,
+      );
     },
-    [pathname, router, searchParams],
+    [],
   );
 
   const onPrimaryKeyDown = (e: React.KeyboardEvent, current: PrimaryLang) => {

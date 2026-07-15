@@ -11,6 +11,8 @@ export function HeroAmbient() {
       testId="hero-ambient"
       srcDir="/hero-ambient"
       opacityClassName="opacity-20"
+      videoPosterSrc="/hero-ambient/poster-lcp.webp"
+      playDelayMs={4000}
     />
   );
 }

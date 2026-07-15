@@ -9,7 +9,7 @@ import { describe, it, expect, vi } from 'vitest';
 // middleware uses at runtime. Admin routes are NOT tested here — they
 // run through a separate isAdminRoute → 404 layer.
 
-import { PUBLIC_ROUTE_PATTERNS, config } from '@/middleware';
+import { PUBLIC_ROUTE_PATTERNS, config, isPublicPathname } from '@/middleware';
 
 // Minimal NextRequest-like double — Clerk's createRouteMatcher only
 // reads .nextUrl.pathname (or .url for the next-runtime fallback).
@@ -54,6 +54,7 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
     ];
     for (const p of expectedPublic) {
       expect(isPublic(fakeRequest(p) as unknown as Request)).toBe(true);
+      expect(isPublicPathname(p), `${p} should use the public fast path`).toBe(true);
     }
   });
 
@@ -69,6 +70,13 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
     ];
     for (const p of expectedPrivate) {
       expect(isPublic(fakeRequest(p) as unknown as Request)).toBe(false);
+      expect(isPublicPathname(p), `${p} must not use the public fast path`).toBe(false);
+    }
+  });
+
+  it('public fast-path prefixes require a path boundary', () => {
+    for (const p of ['/previewer', '/sign-internal', '/api/ography', '/api/shared']) {
+      expect(isPublicPathname(p), `${p} must remain private`).toBe(false);
     }
   });
 

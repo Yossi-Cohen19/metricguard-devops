@@ -11,13 +11,23 @@ export interface AmbientVideoProps {
   srcDir: string;
   /** Tailwind opacity utility, e.g. "opacity-40" — appended last so output is deterministic */
   opacityClassName: string;
+  /** Optional low-byte poster for an above-the-fold video LCP candidate. */
+  videoPosterSrc?: string;
+  /** Delay decorative playback so the first user interaction gets the main thread. */
+  playDelayMs?: number;
 }
 
 // Shared atmosphere video. Decorative only (pointer-events:none, z-0, aria-hidden).
 // A PERSISTENT IntersectionObserver plays the video when its section enters the
 // viewport and PAUSES it when it leaves — so multiple on-page ambient videos
 // never decode off-screen simultaneously (the prerequisite for a third video).
-export function AmbientVideo({ testId, srcDir, opacityClassName }: AmbientVideoProps) {
+export function AmbientVideo({
+  testId,
+  srcDir,
+  opacityClassName,
+  videoPosterSrc,
+  playDelayMs = 0,
+}: AmbientVideoProps) {
   const { ambientOff, posterOnly } = useAmbientGate();
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -32,23 +42,33 @@ export function AmbientVideo({ testId, srcDir, opacityClassName }: AmbientVideoP
       });
     };
 
-    if (typeof IntersectionObserver === "undefined") {
-      tryPlay();
-      return;
-    }
+    let observer: IntersectionObserver | undefined;
+    const startPlaybackGate = () => {
+      if (typeof IntersectionObserver === "undefined") {
+        tryPlay();
+        return;
+      }
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) tryPlay();
-          else video.pause?.();
-        }
-      },
-      { threshold: 0.1 },
-    );
-    observer.observe(video);
-    return () => observer.disconnect();
-  }, [ambientOff, posterOnly]);
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) tryPlay();
+            else video.pause?.();
+          }
+        },
+        { threshold: 0.1 },
+      );
+      observer.observe(video);
+    };
+
+    let timer: number | undefined;
+    if (playDelayMs > 0) timer = window.setTimeout(startPlaybackGate, playDelayMs);
+    else startPlaybackGate();
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      observer?.disconnect();
+    };
+  }, [ambientOff, playDelayMs, posterOnly]);
 
   if (ambientOff) return null;
 
@@ -69,7 +89,7 @@ export function AmbientVideo({ testId, srcDir, opacityClassName }: AmbientVideoP
         <video
           ref={videoRef}
           data-testid={`${testId}-video`}
-          poster={`${srcDir}/poster.png`}
+          poster={videoPosterSrc}
           loop
           muted
           playsInline

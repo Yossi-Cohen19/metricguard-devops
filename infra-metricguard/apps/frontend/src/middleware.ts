@@ -93,6 +93,44 @@ export const PUBLIC_ROUTE_PATTERNS: string[] = [
   "/devtest/(.*)",
 ];
 
+const PUBLIC_EXACT_PATHS = new Set([
+  "/",
+  "/docs",
+  "/faq",
+  "/pricing",
+  "/privacy",
+  "/refunds",
+  "/subprocessors",
+  "/terms",
+  "/api/health",
+  "/sitemap.xml",
+  "/robots.txt",
+]);
+
+const PUBLIC_PATH_PREFIXES = [
+  "/preview",
+  "/sign-in",
+  "/sign-up",
+  "/api/og",
+  "/api/share",
+  "/devtest",
+] as const;
+
+/**
+ * Fast public-route proof used before Clerk middleware is constructed.
+ *
+ * Public pages do not need an auth handshake. Running them through
+ * clerkMiddleware caused signed-out cold navigations to bounce through Clerk
+ * redirects before returning to the same public page. Keep the existing Clerk
+ * patterns for defense-in-depth and pin this helper against them in tests.
+ */
+export function isPublicPathname(pathname: string): boolean {
+  if (PUBLIC_EXACT_PATHS.has(pathname)) return true;
+  return PUBLIC_PATH_PREFIXES.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+  );
+}
+
 // Dynamic import to avoid Clerk validation when key is not configured
 async function getClerkMiddleware() {
   const { clerkMiddleware, createRouteMatcher } = await import("@clerk/nextjs/server");
@@ -147,6 +185,16 @@ export default async function middleware(request: NextRequest) {
         { status: 503 }
       );
     }
+    return applySecurityHeaders(
+      NextResponse.next({ request: { headers: requestHeaders } }),
+      nonce,
+      csp,
+    );
+  }
+
+  // A public page still receives the per-request CSP nonce and security
+  // headers, but it must not pay for or be redirected by an auth handshake.
+  if (isPublicPathname(request.nextUrl.pathname)) {
     return applySecurityHeaders(
       NextResponse.next({ request: { headers: requestHeaders } }),
       nonce,

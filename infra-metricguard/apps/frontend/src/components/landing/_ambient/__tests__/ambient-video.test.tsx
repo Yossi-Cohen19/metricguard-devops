@@ -37,6 +37,7 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   setSearch("");
   setReducedMotion(false);
   vi.unstubAllGlobals();
@@ -51,6 +52,7 @@ describe("AmbientVideo", () => {
     render(<AmbientVideo {...PROPS} />);
     const video = screen.getByTestId("demo-ambient-video");
     expect(video).toBeInTheDocument();
+    expect(video).not.toHaveAttribute("poster");
     expect(video.querySelector('source[type="video/webm"]')?.getAttribute("src")).toBe("/demo-ambient/loop.webm");
     expect(video.querySelector('source[type="video/mp4"]')?.getAttribute("src")).toBe("/demo-ambient/loop.mp4");
   });
@@ -116,5 +118,43 @@ describe("AmbientVideo", () => {
 
     play.mockRestore();
     pause.mockRestore();
+  });
+
+  it("can defer decorative playback without delaying the poster element", () => {
+    vi.useFakeTimers();
+    let ioCallback: (entries: Array<{ isIntersecting: boolean }>) => void = () => {};
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) {
+          ioCallback = cb;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, "play")
+      .mockResolvedValue(undefined as never);
+
+    render(
+      <AmbientVideo
+        {...PROPS}
+        videoPosterSrc="/demo-ambient/poster-lcp.webp"
+        playDelayMs={4000}
+      />,
+    );
+    expect(screen.getByTestId("demo-ambient-video")).toHaveAttribute(
+      "poster",
+      "/demo-ambient/poster-lcp.webp",
+    );
+    ioCallback([{ isIntersecting: true }]);
+    expect(play).not.toHaveBeenCalled();
+
+    vi.advanceTimersByTime(4000);
+    ioCallback([{ isIntersecting: true }]);
+    expect(play).toHaveBeenCalledOnce();
+
+    play.mockRestore();
   });
 });

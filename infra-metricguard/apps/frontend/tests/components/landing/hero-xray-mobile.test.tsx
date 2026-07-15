@@ -5,11 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HeroXray } from '@/components/landing/hero-xray.client';
 import { XRAY_SAMPLES, type XraySampleLang } from '@/lib/marketing/xray-samples';
 
-const { replaceMock } = vi.hoisted(() => ({ replaceMock: vi.fn() }));
-
 vi.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(window.location.search),
-  useRouter: () => ({ replace: replaceMock }),
+  useRouter: () => ({ replace: vi.fn() }),
   usePathname: () => '/',
 }));
 
@@ -25,7 +23,6 @@ function sampleHop(lang: XraySampleLang, role: 'source' | 'sink') {
 
 describe('HeroXray mobile contract', () => {
   beforeEach(() => {
-    replaceMock.mockReset();
     window.history.replaceState({}, '', '/?campaign=phase13&snapshot=true&lang=go');
   });
 
@@ -48,10 +45,8 @@ describe('HeroXray mobile contract', () => {
     expect(screen.getByTestId('xray-mobile-sink')).toHaveTextContent(
       sampleHop('py', 'sink')!.symbol,
     );
-    expect(replaceMock).toHaveBeenLastCalledWith(
-      '/?campaign=phase13&snapshot=true&lang=py',
-      { scroll: false },
-    );
+    expect(window.location.pathname).toBe('/');
+    expect(window.location.search).toBe('?campaign=phase13&snapshot=true&lang=py');
   });
 
   it('renders the Go and Lua mobile context windows with only needed ellipses', async () => {

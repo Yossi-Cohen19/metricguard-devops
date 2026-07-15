@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Suspense, use } from "react";
+import { use } from "react";
 import Link from "next/link";
 import { buildMarketingMetadata } from "@/lib/marketing/seo";
 import {
@@ -127,6 +127,12 @@ export default function LandingPage({ searchParams }: LandingPageProps) {
   const initialLang = typeof initialParams?.lang === 'string' ? initialParams.lang : undefined;
   return (
     <>
+      <link
+        rel="preload"
+        href="/hero-ambient/poster-lcp.webp"
+        as="image"
+        fetchPriority="high"
+      />
       <JsonLd data={softwareApplicationLd()} />
       <JsonLd data={breadcrumbListLd([{ name: 'Home', url: '/' }])} />
       {/* 2026-06-09 — section-level bg-[var(--mg-bg)] removed; the public
@@ -196,14 +202,7 @@ export default function LandingPage({ searchParams }: LandingPageProps) {
 
           {/* Right column — 7/12 */}
           <div className="lg:col-span-7">
-            {/* Audit batch rank=16 — HeroXray uses useSearchParams which Next 15
-                requires to be wrapped in a Suspense boundary, and the wrapper
-                lets the rest of the hero stream while the client hook resolves
-                the URL. Fallback height matches the rendered panel so the page
-                does not jump on hydration. */}
-            <Suspense fallback={<div className="h-[420px] rounded-lg border border-border bg-muted/10" aria-hidden="true" />}>
-              <HeroXray initialSnapshot={initialSnapshot} initialLang={initialLang} />
-            </Suspense>
+            <HeroXray initialSnapshot={initialSnapshot} initialLang={initialLang} />
           </div>
         </div>
 

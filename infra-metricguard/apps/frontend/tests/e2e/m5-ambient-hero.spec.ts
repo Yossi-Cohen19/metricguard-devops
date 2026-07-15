@@ -8,12 +8,13 @@ import { test, expect } from '@playwright/test';
 // baselines, which would flake against a playing video.
 
 test.describe('M5 hero ambient', () => {
-  test('default view renders the autoplaying <video> (no poster fallback)', async ({ page }) => {
+  test('default view renders the deferred ambient video over its low-byte poster', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await page.goto('/');
 
     const video = page.getByTestId('hero-ambient-video');
     await expect(video).toBeAttached();
+    await expect(video).toHaveAttribute('poster', '/hero-ambient/poster-lcp.webp');
     await expect(page.getByTestId('hero-ambient-poster')).toHaveCount(0);
 
     // Both encoded sources are wired so the UA can pick webm or mp4.

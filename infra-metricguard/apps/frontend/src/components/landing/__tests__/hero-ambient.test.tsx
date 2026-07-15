@@ -43,7 +43,10 @@ describe("HeroAmbient", () => {
   it("renders the <video> element by default (no flags, no reduced-motion)", () => {
     render(<HeroAmbient />);
     expect(screen.getByTestId("hero-ambient")).toBeInTheDocument();
-    expect(screen.getByTestId("hero-ambient-video")).toBeInTheDocument();
+    expect(screen.getByTestId("hero-ambient-video")).toHaveAttribute(
+      "poster",
+      "/hero-ambient/poster-lcp.webp",
+    );
     expect(screen.queryByTestId("hero-ambient-poster")).not.toBeInTheDocument();
   });
 
