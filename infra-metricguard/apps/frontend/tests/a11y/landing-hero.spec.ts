@@ -31,6 +31,28 @@ test.describe('Landing hero — accessibility + interaction', () => {
     await expect(popup).toBeVisible();
     await expect(page.getByRole('option')).toHaveCount(16);
 
+    const options = page.getByRole('option');
+    const firstOption = options.first();
+    const lastOption = options.last();
+    const viewport = popup.locator('[data-radix-select-viewport]');
+    await expect(firstOption).toBeFocused();
+    await expect(firstOption).toHaveAttribute('tabindex', '0');
+
+    await page.keyboard.press('End');
+    await expect(lastOption).toBeFocused();
+    await expect(lastOption).toHaveAttribute('tabindex', '0');
+    await expect(firstOption).toHaveAttribute('tabindex', '-1');
+    await expect.poll(() => viewport.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+    await page.keyboard.press('Enter');
+    await expect(popup).toHaveCount(0);
+    await expect(trigger).toContainText('YAML');
+    await expect(page).toHaveURL(/[?&]lang=yaml(&|$)/);
+    await expect(trigger).toBeFocused();
+
+    await page.keyboard.press('Enter');
+    await expect(popup).toBeVisible();
+
     await page.keyboard.press('Escape');
     await expect(popup).toHaveCount(0);
     await expect(trigger).toBeFocused();

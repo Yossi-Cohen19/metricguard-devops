@@ -81,6 +81,9 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
   const router = useRouter();
   const pathname = usePathname();
   const [active, setActive] = useState<XraySampleLang>(() => parseLang(initialLang ?? null));
+  const [moreLanguagesTabStop, setMoreLanguagesTabStop] = useState<XraySampleLang>(
+    SECONDARY_LANGS[0],
+  );
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const lang = parseLang(params.get('lang'));
@@ -317,6 +320,13 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
           >
             <SelectPrimitive.Root
               value={activeIsSecondary ? active : ''}
+              onOpenChange={(open) => {
+                if (open) {
+                  setMoreLanguagesTabStop(
+                    activeIsSecondary ? active : SECONDARY_LANGS[0],
+                  );
+                }
+              }}
               onValueChange={(value) => {
                 const lang = value as XraySampleLang;
                 if (SECONDARY_LANGS.includes(lang)) selectLang(lang);
@@ -355,6 +365,8 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
                         key={lang}
                         value={lang}
                         data-lang={lang}
+                        tabIndex={lang === moreLanguagesTabStop ? 0 : -1}
+                        onFocus={() => setMoreLanguagesTabStop(lang)}
                         className="relative flex min-h-9 cursor-default select-none items-center rounded-md py-2 pl-8 pr-3 font-mono text-xs text-slate-200 outline-none data-[highlighted]:bg-sky-400/[0.12] data-[highlighted]:text-sky-100 data-[state=checked]:bg-sky-400/[0.08] data-[state=checked]:text-sky-200"
                       >
                         <span className="absolute left-2.5 inline-flex h-4 w-4 items-center justify-center text-sky-300">
