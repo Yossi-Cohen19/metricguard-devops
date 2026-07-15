@@ -188,7 +188,11 @@ test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scroll
   await expect(page.getByRole('combobox', { name: 'Language', exact: true })).toBeHidden();
   await expect(page.getByRole('tablist', { name: 'Primary languages' })).toBeVisible();
   await expect(page.getByRole('tab')).toHaveCount(6);
-  await expect(page.getByRole('combobox', { name: 'More languages' }).locator('option')).toHaveCount(17);
+  const moreLanguages = page.getByRole('combobox', { name: 'More languages' });
+  await moreLanguages.click();
+  await expect(page.getByRole('option')).toHaveCount(16);
+  await page.keyboard.press('Escape');
+  await expect(moreLanguages).toBeFocused();
   await expect(page.getByLabel('Finding annotation')).toBeVisible();
   await expect(page.getByTestId('xray-mobile-summary')).toBeHidden();
   await expect(page.getByLabel('Severity distribution')).toHaveCount(0);
@@ -240,8 +244,7 @@ for (const viewport of [
     const hero = page.getByTestId('hero-xray');
     const more = page.getByRole('combobox', { name: 'More languages' });
     await expect(page.getByRole('tab')).toHaveCount(6);
-    await expect(more.locator('option:not(:disabled)')).toHaveCount(16);
-    await expect(more).toHaveValue('');
+    await expect(more).toHaveText('More languages');
     await expect(page.getByTestId('xray-ide')).toHaveCSS('height', '360px');
     await expect(hero.locator('video')).toHaveCount(0);
 
@@ -315,15 +318,37 @@ for (const viewport of [
     });
     await expect(more).toHaveAttribute('data-secondary-active', 'false');
     expect(idleMoreStyle.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
-    expect(idleMoreStyle.boxShadow).not.toBe('none');
+    expect(idleMoreStyle.boxShadow).toBe('none');
     await more.focus();
     await expect(more).toBeFocused();
     await expect
       .poll(() => more.evaluate((node) => getComputedStyle(node).boxShadow))
       .not.toBe(idleMoreStyle.boxShadow);
 
-    await more.selectOption('lua');
+    await more.click();
+    const menu = page.getByTestId('xray-more-languages-content');
+    await expect(menu).toBeVisible();
+    await expect(page.getByRole('option')).toHaveCount(16);
+    const menuPresentation = await menu.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const rect = node.getBoundingClientRect();
+      return {
+        backgroundColor: style.backgroundColor,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        left: rect.left,
+      };
+    });
+    expect(menuPresentation.backgroundColor).toBe('rgb(11, 17, 26)');
+    expect(menuPresentation.top).toBeGreaterThanOrEqual(0);
+    expect(menuPresentation.left).toBeGreaterThanOrEqual(0);
+    expect(menuPresentation.right).toBeLessThanOrEqual(viewport.width);
+    expect(menuPresentation.bottom).toBeLessThanOrEqual(viewport.height);
+    await page.getByRole('option', { name: 'Lua', exact: true }).click();
     await expect(more).toHaveAttribute('data-secondary-active', 'true');
+    await expect(more).toHaveText('Lua');
+    await page.getByTestId('xray-code').focus();
     const activeMoreStyle = await more.evaluate((node) => {
       const style = getComputedStyle(node);
       return {
@@ -332,7 +357,14 @@ for (const viewport of [
         boxShadow: style.boxShadow,
       };
     });
-    expect(activeMoreStyle).not.toEqual(idleMoreStyle);
+    await expect(more).toHaveClass(/border-sky-300\/60/);
+    await expect(more).toHaveClass(/bg-sky-400\/\[0\.09\]/);
+    expect(activeMoreStyle.boxShadow).toBe('none');
+
+    await more.click();
+    await expect(menu).toBeVisible();
+    await page.mouse.click(8, 8);
+    await expect(menu).toHaveCount(0);
 
     await expectDesktopPythonHighlight(page);
     const overflowAfterPython = await page.evaluate(
@@ -381,7 +413,7 @@ test('desktop secondary language persists with query parameters and primary keyb
   await page.goto('/?campaign=phase13&snapshot=true&ambient=off&lang=lua');
 
   const more = page.getByRole('combobox', { name: 'More languages' });
-  await expect(more).toHaveValue('lua');
+  await expect(more).toHaveText('Lua');
   await expect(more).toHaveAttribute('data-secondary-active', 'true');
   for (const tab of await page.getByRole('tab').all()) {
     await expect(tab).toHaveAttribute('aria-selected', 'false');
@@ -391,24 +423,47 @@ test('desktop secondary language persists with query parameters and primary keyb
   await expect(page.getByTestId('xray-code')).toContainText('ngx.var.upstream_addr');
   await expect(page).toHaveURL(/(?:\?|&)campaign=phase13(?:&|$)/);
   await page.reload();
-  await expect(more).toHaveValue('lua');
+  await expect(more).toHaveText('Lua');
   // SSR now supplies Lua immediately. Wait until React attaches the controlled
   // select handler; the server-rendered value alone is not hydration evidence.
   await expect.poll(() => more.evaluate((node) =>
     Object.keys(node).some((key) => key.startsWith('__reactProps$')),
   )).toBe(true);
 
-  await more.selectOption('yaml');
+  await more.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('xray-more-languages-content')).toBeVisible();
+  await expect(page.getByRole('option', { name: 'Lua', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await page.keyboard.press('ArrowDown');
+  await expect(page.getByRole('option', { name: 'Kotlin', exact: true })).toHaveAttribute(
+    'data-highlighted',
+    '',
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('xray-more-languages-content')).toHaveCount(0);
+  await expect(more).toBeFocused();
+
+  await page.keyboard.press(' ');
+  await expect(page.getByTestId('xray-more-languages-content')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(more).toBeFocused();
+
+  await more.click();
+  await expect(page.getByTestId('xray-more-languages-content')).toBeVisible();
+  await page.getByRole('option', { name: 'YAML', exact: true }).click();
   await expect(page).toHaveURL(/(?:\?|&)lang=yaml(?:&|$)/);
   await expect(page).toHaveURL(/(?:\?|&)campaign=phase13(?:&|$)/);
-  await expect(more).toHaveValue('yaml');
+  await expect(more).toHaveText('YAML');
 
   await goTab.focus();
   await page.keyboard.press('ArrowLeft');
   const rustTab = page.getByRole('tab', { name: 'Rust', exact: true });
   await expect(rustTab).toBeFocused();
   await expect(rustTab).toHaveAttribute('aria-selected', 'true');
-  await expect(more).toHaveValue('');
+  await expect(more).toHaveText('More languages');
   await page.keyboard.press('Home');
   await expect(goTab).toBeFocused();
   await page.keyboard.press('End');

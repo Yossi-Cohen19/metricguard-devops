@@ -8,6 +8,29 @@ vi.mock('next/navigation', () => ({
   usePathname: () => '/',
 }));
 
+if (typeof globalThis.PointerEvent === 'undefined') {
+  class PE extends MouseEvent {
+    pointerId: number;
+    pointerType: string;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? 'mouse';
+    }
+  }
+  (globalThis as unknown as { PointerEvent: typeof PE }).PointerEvent = PE;
+}
+if (typeof Element.prototype.hasPointerCapture === 'undefined') {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => undefined;
+}
+if (typeof Element.prototype.releasePointerCapture === 'undefined') {
+  Element.prototype.releasePointerCapture = () => undefined;
+}
+if (typeof Element.prototype.scrollIntoView === 'undefined') {
+  Element.prototype.scrollIntoView = () => undefined;
+}
+
 describe('HeroXray', () => {
   it('renders six primary tabs and all 16 remaining languages once in More languages', () => {
     render(<HeroXray />);
@@ -21,16 +44,17 @@ describe('HeroXray', () => {
     expect(screen.getByRole('tab', { name: /^Rust$/ })).toBeInTheDocument();
 
     const more = screen.getByRole('combobox', { name: 'More languages' });
-    const options = Array.from(more.querySelectorAll('option'));
-    expect(options).toHaveLength(17);
-    expect(options[0]).toBeDisabled();
-    expect(options.slice(1).map((option) => option.value)).toEqual([
+    expect(more).toHaveTextContent('More languages');
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const options = screen.getAllByRole('option');
+    expect(options).toHaveLength(16);
+    expect(options.map((option) => option.getAttribute('data-lang'))).toEqual([
       'js', 'rb', 'php', 'cpp', 'scala', 'swift', 'dart', 'ex',
       'lua', 'kt', 'groovy', 'hcl', 'sh', 'sql', 'json', 'yaml',
     ]);
     const allValues = [
       ...tabs.map((tab) => tab.getAttribute('data-lang')),
-      ...options.slice(1).map((option) => option.value),
+      ...options.map((option) => option.getAttribute('data-lang')),
     ];
     expect(new Set(allValues).size).toBe(22);
   });
@@ -86,21 +110,12 @@ describe('HeroXray', () => {
   });
 
   it('keeps a secondary language visibly selected with a Go tab-stop fallback', () => {
-    render(<HeroXray />);
+    render(<HeroXray initialLang="lua" />);
     const more = screen.getByRole('combobox', { name: 'More languages' });
-    expect(more).toHaveAttribute('data-secondary-active', 'false');
-    expect(more).toHaveClass('border-sky-400/50', 'bg-sky-400/[0.07]', 'text-slate-200');
-    expect(more).not.toHaveClass('ring-inset');
-    fireEvent.change(more, { target: { value: 'lua' } });
-
-    expect(more).toHaveValue('lua');
     expect(more).toHaveAttribute('data-secondary-active', 'true');
-    expect(more).toHaveClass(
-      'border-sky-300',
-      'bg-sky-400/15',
-      'text-sky-100',
-      'ring-inset',
-    );
+    expect(more).toHaveTextContent('Lua');
+    expect(more).toHaveClass('border-sky-300/60', 'bg-sky-400/[0.09]', 'text-sky-100');
+    expect(more).not.toHaveClass('shadow-[0_0_0_1px_rgba(125,211,252,0.22),0_0_22px_rgba(56,189,248,0.16)]');
     expect(screen.getByText(/ngx\.var\.upstream_addr/)).toBeInTheDocument();
     for (const tab of screen.getAllByRole('tab')) {
       expect(tab).toHaveAttribute('aria-selected', 'false');
@@ -108,7 +123,7 @@ describe('HeroXray', () => {
     expect(screen.getByRole('tab', { name: /^Go$/ })).toHaveAttribute('tabindex', '0');
 
     fireEvent.click(screen.getByRole('tab', { name: /^TypeScript$/ }));
-    expect(more).toHaveValue('');
+    expect(more).toHaveTextContent('More languages');
     expect(more).toHaveAttribute('data-secondary-active', 'false');
     expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toHaveAttribute(
       'aria-selected',

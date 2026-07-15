@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import * as SelectPrimitive from '@radix-ui/react-select';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { ArrowRight, MousePointerClick, X } from 'lucide-react';
+import { ArrowRight, Check, ChevronDown, MousePointerClick, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { HeroXrayAnnotation } from '@/components/landing/hero-xray-annotation.client';
 import {
@@ -311,33 +312,62 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
             ))}
           </div>
           <div className="flex shrink-0 items-center border-l border-border/40 px-2">
-            <label htmlFor="hero-xray-more-languages" className="sr-only">
-              More languages
-            </label>
-            <select
-              id="hero-xray-more-languages"
-              aria-label="More languages"
+            <SelectPrimitive.Root
               value={activeIsSecondary ? active : ''}
-              data-secondary-active={activeIsSecondary ? 'true' : 'false'}
-              onChange={(event) => {
-                const lang = event.target.value as XraySampleLang;
+              onValueChange={(value) => {
+                const lang = value as XraySampleLang;
                 if (SECONDARY_LANGS.includes(lang)) selectLang(lang);
               }}
-              className={`min-h-9 w-[124px] rounded-md border px-2 py-1 font-mono text-[11px] transition-[border-color,background-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-sky-400 motion-reduce:transition-none 2xl:w-[148px] ${
-                activeIsSecondary
-                  ? 'border-sky-300 bg-sky-400/15 text-sky-100 shadow-[0_0_0_1px_rgba(125,211,252,0.22),0_0_22px_rgba(56,189,248,0.16)] ring-1 ring-inset ring-sky-300/40'
-                  : 'border-sky-400/50 bg-sky-400/[0.07] text-slate-200 shadow-[0_0_0_1px_rgba(56,189,248,0.08),0_0_18px_rgba(56,189,248,0.08)] hover:border-sky-300/70 hover:bg-sky-400/[0.11]'
-              }`}
             >
-              <option value="" disabled>
-                More languages
-              </option>
-              {SECONDARY_LANGS.map((lang) => (
-                <option key={lang} value={lang}>
-                  {XRAY_SAMPLES[lang].displayName}
-                </option>
-              ))}
-            </select>
+              <SelectPrimitive.Trigger
+                id="hero-xray-more-languages"
+                aria-label="More languages"
+                data-secondary-active={activeIsSecondary ? 'true' : 'false'}
+                className={`group inline-flex min-h-9 w-[132px] items-center justify-between gap-2 rounded-md border px-2.5 py-1 font-mono text-[11px] transition-[border-color,background-color,color] focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-300/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#0d1117] motion-reduce:transition-none 2xl:w-[148px] ${
+                  activeIsSecondary
+                    ? 'border-sky-300/60 bg-sky-400/[0.09] text-sky-100'
+                    : 'border-white/15 bg-white/[0.025] text-slate-300 hover:border-sky-300/40 hover:bg-sky-400/[0.06] hover:text-slate-100'
+                }`}
+              >
+                <SelectPrimitive.Value placeholder="More languages" />
+                <SelectPrimitive.Icon asChild>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-sky-300/70 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                  />
+                </SelectPrimitive.Icon>
+              </SelectPrimitive.Trigger>
+              <SelectPrimitive.Portal>
+                <SelectPrimitive.Content
+                  position="popper"
+                  align="end"
+                  sideOffset={6}
+                  collisionPadding={12}
+                  data-testid="xray-more-languages-content"
+                  className="z-[90] min-w-[10rem] overflow-hidden rounded-lg border border-sky-400/25 bg-[#0b111a] text-slate-100 shadow-[0_18px_50px_rgba(0,0,0,0.55)]"
+                >
+                  <SelectPrimitive.Viewport className="max-h-[min(20rem,var(--radix-select-content-available-height))] overflow-y-auto p-1.5">
+                    {SECONDARY_LANGS.map((lang) => (
+                      <SelectPrimitive.Item
+                        key={lang}
+                        value={lang}
+                        data-lang={lang}
+                        className="relative flex min-h-9 cursor-default select-none items-center rounded-md py-2 pl-8 pr-3 font-mono text-xs text-slate-200 outline-none data-[highlighted]:bg-sky-400/[0.12] data-[highlighted]:text-sky-100 data-[state=checked]:bg-sky-400/[0.08] data-[state=checked]:text-sky-200"
+                      >
+                        <span className="absolute left-2.5 inline-flex h-4 w-4 items-center justify-center text-sky-300">
+                          <SelectPrimitive.ItemIndicator>
+                            <Check aria-hidden="true" className="h-3.5 w-3.5" />
+                          </SelectPrimitive.ItemIndicator>
+                        </span>
+                        <SelectPrimitive.ItemText>
+                          {XRAY_SAMPLES[lang].displayName}
+                        </SelectPrimitive.ItemText>
+                      </SelectPrimitive.Item>
+                    ))}
+                  </SelectPrimitive.Viewport>
+                </SelectPrimitive.Content>
+              </SelectPrimitive.Portal>
+            </SelectPrimitive.Root>
           </div>
         </div>
         <div className="w-full border-b border-border/40 bg-[#0d1117] px-5 py-1.5 text-right font-mono text-[10px] text-muted-foreground">

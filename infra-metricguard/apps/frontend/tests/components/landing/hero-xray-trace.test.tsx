@@ -11,6 +11,29 @@ vi.mock('motion/react', async () => {
   return { ...actual, useReducedMotion: () => false };
 });
 
+if (typeof globalThis.PointerEvent === 'undefined') {
+  class PE extends MouseEvent {
+    pointerId: number;
+    pointerType: string;
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init);
+      this.pointerId = init.pointerId ?? 0;
+      this.pointerType = init.pointerType ?? 'mouse';
+    }
+  }
+  (globalThis as unknown as { PointerEvent: typeof PE }).PointerEvent = PE;
+}
+if (typeof Element.prototype.hasPointerCapture === 'undefined') {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.setPointerCapture = () => undefined;
+}
+if (typeof Element.prototype.releasePointerCapture === 'undefined') {
+  Element.prototype.releasePointerCapture = () => undefined;
+}
+if (typeof Element.prototype.scrollIntoView === 'undefined') {
+  Element.prototype.scrollIntoView = () => undefined;
+}
+
 class ImmediateIO {
   callback: IntersectionObserverCallback;
   constructor(cb: IntersectionObserverCallback) { this.callback = cb; }
@@ -42,11 +65,11 @@ describe('HeroXray — trace sequence wiring', () => {
   it('keeps all 22 languages reachable through six primary tabs and 16 secondary options', () => {
     render(<HeroXray />);
     expect(screen.getAllByRole('tab')).toHaveLength(6);
-    expect(
-      screen
-        .getByRole('combobox', { name: 'More languages' })
-        .querySelectorAll('option:not(:disabled)'),
-    ).toHaveLength(16);
+    fireEvent.pointerDown(screen.getByRole('combobox', { name: 'More languages' }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    expect(screen.getAllByRole('option')).toHaveLength(16);
   });
 
   it('source-line carries data-trace-state="pulse_source" after the idle delay', () => {

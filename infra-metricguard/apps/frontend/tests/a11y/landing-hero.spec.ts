@@ -20,6 +20,22 @@ test.describe('Landing hero — accessibility + interaction', () => {
     await expect(page).toHaveURL(/[?&]lang=py(&|$)/);
   });
 
+  test('desktop More languages popup is keyboard-operable with focus restoration', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/?lang=go&snapshot=true&ambient=off');
+
+    const trigger = page.getByRole('combobox', { name: 'More languages' });
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    const popup = page.getByTestId('xray-more-languages-content');
+    await expect(popup).toBeVisible();
+    await expect(page.getByRole('option')).toHaveCount(16);
+
+    await page.keyboard.press('Escape');
+    await expect(popup).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+
   test('prefers-reduced-motion disables the highlighted-line pulse animation', async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await ctx.newPage();
