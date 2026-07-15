@@ -32,6 +32,49 @@ async function expectMinimumTarget(locator: import('@playwright/test').Locator) 
   expect(box!.width).toBeGreaterThanOrEqual(44);
 }
 
+async function expectDesktopPythonHighlight(page: import('@playwright/test').Page) {
+  const codeScroller = page.getByTestId('xray-code');
+  await codeScroller.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+  });
+  await expect.poll(() => codeScroller.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await page.getByRole('tab', { name: 'Python', exact: true }).click();
+  await expect.poll(() => codeScroller.evaluate((node) => node.scrollLeft)).toBe(0);
+
+  const highlightedRow = page.getByTestId('xray-highlight-line');
+  await expect(highlightedRow.locator('code')).toHaveText(
+    'client.track_metric("checkout.probe", 1, properties=props)',
+  );
+  const highlightGeometry = await highlightedRow.evaluate((row) => {
+    const scroller = row.closest('pre')!;
+    scroller.scrollLeft = scroller.scrollWidth;
+    const code = row.querySelector('code')!;
+    const text = code.textContent!;
+    const tail = 'properties=props)';
+    const textNode = code.firstChild!;
+    const range = document.createRange();
+    range.setStart(textNode, text.indexOf(tail));
+    range.setEnd(textNode, text.length);
+    const rowRect = row.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const tailRect = range.getBoundingClientRect();
+    return {
+      rowWidth: rowRect.width,
+      rowScrollWidth: row.scrollWidth,
+      scrollerClientWidth: scroller.clientWidth,
+      tailInsideRow: tailRect.left >= rowRect.left - 1 && tailRect.right <= rowRect.right + 1,
+      tailVisibleAtMaxScroll:
+        tailRect.left >= scrollerRect.left - 1 && tailRect.right <= scrollerRect.right + 1,
+      backgroundColor: getComputedStyle(row).backgroundColor,
+    };
+  });
+  expect(highlightGeometry.rowWidth).toBeGreaterThan(highlightGeometry.scrollerClientWidth);
+  expect(highlightGeometry.rowWidth).toBeGreaterThanOrEqual(highlightGeometry.rowScrollWidth - 1);
+  expect(highlightGeometry.tailInsideRow).toBe(true);
+  expect(highlightGeometry.tailVisibleAtMaxScroll).toBe(true);
+  expect(highlightGeometry.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+}
+
 async function swipeUpInsideCode(
   page: import('@playwright/test').Page,
   context: import('@playwright/test').BrowserContext,
@@ -181,6 +224,9 @@ test('Hero X-Ray desktop 1440 preserves tabs, fixed IDE, annotation, code scroll
   await page.getByTestId('xray-why-risky-toggle').click();
   await expect(page.getByTestId('xray-overlay-why')).toBeVisible();
   await expect(page.getByTestId('xray-why-risky-body')).toContainText('Datadog resource name');
+  await page.getByRole('button', { name: /^Close$/ }).click();
+
+  await expectDesktopPythonHighlight(page);
 });
 
 for (const viewport of [
@@ -245,6 +291,88 @@ for (const viewport of [
       'xray-annotation-scroll',
       'xray-code',
     ]);
+    const horizontalScrollableRegions = await hero.locator('*').evaluateAll((elements) =>
+      elements.flatMap((element) => {
+        const node = element as HTMLElement;
+        const style = getComputedStyle(node);
+        const rect = node.getBoundingClientRect();
+        const horizontallyScrollable =
+          node.scrollWidth > node.clientWidth + 1 && /(auto|scroll)/.test(style.overflowX);
+        return rect.width > 0 && rect.height > 0 && horizontallyScrollable
+          ? [node.dataset.testid ?? node.getAttribute('aria-label') ?? node.tagName]
+          : [];
+      }),
+    );
+    expect(horizontalScrollableRegions).toEqual(['xray-code']);
+
+    const idleMoreStyle = await more.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        backgroundColor: style.backgroundColor,
+        borderColor: style.borderColor,
+        boxShadow: style.boxShadow,
+      };
+    });
+    await expect(more).toHaveAttribute('data-secondary-active', 'false');
+    expect(idleMoreStyle.backgroundColor).not.toBe('rgba(0, 0, 0, 0)');
+    expect(idleMoreStyle.boxShadow).not.toBe('none');
+    await more.focus();
+    await expect(more).toBeFocused();
+    await expect
+      .poll(() => more.evaluate((node) => getComputedStyle(node).boxShadow))
+      .not.toBe(idleMoreStyle.boxShadow);
+
+    await more.selectOption('lua');
+    await expect(more).toHaveAttribute('data-secondary-active', 'true');
+    const activeMoreStyle = await more.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        backgroundColor: style.backgroundColor,
+        borderColor: style.borderColor,
+        boxShadow: style.boxShadow,
+      };
+    });
+    expect(activeMoreStyle).not.toEqual(idleMoreStyle);
+
+    await expectDesktopPythonHighlight(page);
+    const overflowAfterPython = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflowAfterPython).toBeLessThanOrEqual(1);
+  });
+}
+
+for (const viewport of [
+  { width: 360, height: 800 },
+  { width: 390, height: 844 },
+]) {
+  test(`Hero X-Ray mobile ${viewport.width} keeps the full Python finding inside its red row`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto('/?lang=py&snapshot=true&ambient=off&campaign=phase13');
+
+    const highlightedRow = page.getByTestId('xray-highlight-line');
+    await expect(highlightedRow.locator('code')).toHaveText(
+      'client.track_metric("checkout.probe", 1, properties=props)',
+    );
+    const mobileGeometry = await highlightedRow.evaluate((row) => {
+      const scroller = row.closest('pre')!;
+      const rowRect = row.getBoundingClientRect();
+      const scrollerRect = scroller.getBoundingClientRect();
+      return {
+        rowScrollWidth: row.scrollWidth,
+        rowClientWidth: row.clientWidth,
+        insideScroller:
+          rowRect.left >= scrollerRect.left - 1 && rowRect.right <= scrollerRect.right + 1,
+        whiteSpace: getComputedStyle(scroller).whiteSpace,
+      };
+    });
+    expect(mobileGeometry.rowScrollWidth).toBeLessThanOrEqual(mobileGeometry.rowClientWidth + 1);
+    expect(mobileGeometry.insideScroller).toBe(true);
+    expect(mobileGeometry.whiteSpace).toBe('pre-wrap');
+    const documentOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(documentOverflow).toBeLessThanOrEqual(1);
   });
 }
 

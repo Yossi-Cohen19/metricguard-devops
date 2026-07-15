@@ -44,9 +44,18 @@ describe('HeroXray', () => {
 
   it('clicking Python swaps the visible code surface', () => {
     render(<HeroXray />);
+    const codeScroller = screen.getByTestId('xray-code');
+    codeScroller.scrollLeft = 48;
     fireEvent.click(screen.getByRole('tab', { name: /^Python$/ }));
     expect(screen.getByRole('tab', { name: /^Python$/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/applicationinsights/)).toBeInTheDocument();
+    expect(codeScroller.scrollLeft).toBe(0);
+
+    const highlight = screen.getByTestId('xray-highlight-line');
+    expect(highlight).toHaveClass('lg:w-max', 'lg:min-w-full');
+    expect(highlight.querySelector('code')).toHaveTextContent(
+      'client.track_metric("checkout.probe", 1, properties=props)',
+    );
   });
 
   it('primary arrows, Home, and End wrap six tabs and move actual focus', () => {
@@ -79,10 +88,19 @@ describe('HeroXray', () => {
   it('keeps a secondary language visibly selected with a Go tab-stop fallback', () => {
     render(<HeroXray />);
     const more = screen.getByRole('combobox', { name: 'More languages' });
+    expect(more).toHaveAttribute('data-secondary-active', 'false');
+    expect(more).toHaveClass('border-sky-400/50', 'bg-sky-400/[0.07]', 'text-slate-200');
+    expect(more).not.toHaveClass('ring-inset');
     fireEvent.change(more, { target: { value: 'lua' } });
 
     expect(more).toHaveValue('lua');
     expect(more).toHaveAttribute('data-secondary-active', 'true');
+    expect(more).toHaveClass(
+      'border-sky-300',
+      'bg-sky-400/15',
+      'text-sky-100',
+      'ring-inset',
+    );
     expect(screen.getByText(/ngx\.var\.upstream_addr/)).toBeInTheDocument();
     for (const tab of screen.getAllByRole('tab')) {
       expect(tab).toHaveAttribute('aria-selected', 'false');

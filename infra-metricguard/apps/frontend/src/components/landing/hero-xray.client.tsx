@@ -100,6 +100,7 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
   const breakpointSheetCloseRef = useRef(false);
   const desktopActiveTabRef = useRef<HTMLButtonElement | null>(null);
   const primaryTabRefs = useRef<Partial<Record<PrimaryLang, HTMLButtonElement | null>>>({});
+  const codeScrollRef = useRef<HTMLPreElement | null>(null);
 
   // Trace sequence — drives the source → param → sink pulse, the CRITICAL
   // badge highlight, and the cost count-up via XrayPhaseContext below.
@@ -158,6 +159,10 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
 
   const selectLang = useCallback(
     (lang: XraySampleLang) => {
+      // Each sample should open at its first column. Without this reset, the
+      // horizontal position from a longer sample carries across languages and
+      // makes the next finding look clipped at the left edge.
+      if (codeScrollRef.current) codeScrollRef.current.scrollLeft = 0;
       setActive(lang);
       setOverlay(null);
       mobileSheetOpenRef.current = false;
@@ -318,10 +323,10 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
                 const lang = event.target.value as XraySampleLang;
                 if (SECONDARY_LANGS.includes(lang)) selectLang(lang);
               }}
-              className={`min-h-9 w-[124px] rounded-md border bg-background px-2 py-1 font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-sky-400 2xl:w-[148px] ${
+              className={`min-h-9 w-[124px] rounded-md border px-2 py-1 font-mono text-[11px] transition-[border-color,background-color,color,box-shadow] focus:outline-none focus:ring-2 focus:ring-sky-400 motion-reduce:transition-none 2xl:w-[148px] ${
                 activeIsSecondary
-                  ? 'border-sky-400/60 text-sky-200'
-                  : 'border-border text-muted-foreground'
+                  ? 'border-sky-300 bg-sky-400/15 text-sky-100 shadow-[0_0_0_1px_rgba(125,211,252,0.22),0_0_22px_rgba(56,189,248,0.16)] ring-1 ring-inset ring-sky-300/40'
+                  : 'border-sky-400/50 bg-sky-400/[0.07] text-slate-200 shadow-[0_0_0_1px_rgba(56,189,248,0.08),0_0_18px_rgba(56,189,248,0.08)] hover:border-sky-300/70 hover:bg-sky-400/[0.11]'
               }`}
             >
               <option value="" disabled>
@@ -358,6 +363,7 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
                 }}
               />
               <pre
+                ref={codeScrollRef}
                 data-testid="xray-code"
                 className="overflow-visible whitespace-pre-wrap break-words rounded-sm font-mono text-[10px] leading-5 [overflow-wrap:anywhere] outline-none focus-visible:ring-2 focus-visible:ring-sky-400 md:text-[11.5px] md:leading-[1.45] lg:h-full lg:overflow-x-auto lg:overflow-y-auto lg:whitespace-pre lg:break-normal lg:[overflow-wrap:normal]"
                 tabIndex={0}
@@ -383,7 +389,7 @@ export function HeroXray({ initialSnapshot = false, initialLang }: HeroXrayProps
                       data-line-number={lineNo}
                       data-trace-line={isHighlight ? 'source' : undefined}
                       data-trace-state={isHighlight ? phase : undefined}
-                      className={`relative ${isInMobileWindow ? 'flex' : 'hidden lg:flex'} ${
+                      className={`relative lg:w-max lg:min-w-full ${isInMobileWindow ? 'flex' : 'hidden lg:flex'} ${
                         isHighlight
                           ? 'bg-red-400/20 ring-1 ring-inset ring-red-300/50'
                           : ''
