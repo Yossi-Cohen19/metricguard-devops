@@ -83,6 +83,10 @@ INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
+# Render and byte-check every shard payload without creating instances. EC2
+# rejects user data above 16 KiB; use this preflight whenever bootstrap content
+# changes so a launch cannot fail shard-by-shard after capacity is requested.
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -958,17 +962,6 @@ dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm j
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
-# Optional JVM build resolvers used only when a scanned project declares the
-# corresponding build manifest. Maven remains installed above; Ant and SBT
-# close source-classpath gaps without changing customer-default behavior.
-dnf install -y -q ant > /dev/null 2>&1 || yum install -y -q ant > /dev/null 2>&1 || true
-curl -fsSL https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
-  | tar -C /opt -xz && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt \
-  || echo "WARN: SBT launcher install failed; SBT projects will retain honest partial-classpath health"
-curl -fsSL https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-arm64 \
-  -o /usr/local/bin/bazelisk && chmod 0755 /usr/local/bin/bazelisk \
-  || echo "WARN: Bazelisk install failed; Bazel projects will retain honest partial-classpath health"
-
 # Install Go 1.26.1
 curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
@@ -1120,37 +1113,8 @@ echo "" >> "\$SHAS_FILE"
 echo "}" >> "\$SHAS_FILE"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
-# Install every source-requested global.json SDK side-by-side. The C# engine
-# asks the dotnet host to resolve global.json authoritatively; a channel-10-only
-# fleet image cannot satisfy older LTS or preview source pins. Values are parsed
-# as JSON and strictly version-validated before reaching dotnet-install.
-SDK_VERSIONS_FILE=/tmp/mg-cs-sdk-versions.txt
-: > "\$SDK_VERSIONS_FILE"
-while IFS= read -r -d '' global_json; do
-  sdk_version=\$(jq -r '.sdk.version // empty' "\$global_json" 2>/dev/null || true)
-  if [[ "\$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-    printf '%s\n' "\$sdk_version" >> "\$SDK_VERSIONS_FILE"
-  else
-    [ -z "\$sdk_version" ] || echo "WARN: ignoring invalid global.json SDK version in \$global_json"
-  fi
-done < <(find "\$REPOS_DIR" -type f -name global.json -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0)
-sort -u "\$SDK_VERSIONS_FILE" -o "\$SDK_VERSIONS_FILE"
-if [ -s "\$SDK_VERSIONS_FILE" ]; then
-  if curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/mg-dotnet-install.sh; then
-    while IFS= read -r sdk_version; do
-      if dotnet --list-sdks | awk '{print \$1}' | grep -Fxq "\$sdk_version"; then
-        echo "C# SSA SDK already installed: \$sdk_version"
-        continue
-      fi
-      echo "Installing source-requested C# SSA SDK: \$sdk_version"
-      bash /tmp/mg-dotnet-install.sh --version "\$sdk_version" \
-        --install-dir /usr/share/dotnet --skip-non-versioned-files --no-path \
-        || echo "WARN: source-requested SDK \$sdk_version unavailable; C# SSA will use honest Adhoc fallback"
-    done < "\$SDK_VERSIONS_FILE"
-  else
-    echo "WARN: dotnet-install bootstrap unavailable; C# SSA will retain honest SDK-gap health"
-  fi
-fi
+bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
+  || echo "WARN: optional SSA build dependency bootstrap failed"
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Enterprise license activation (Round1001+: parallel real-key test) ──
@@ -1250,6 +1214,16 @@ shutdown -h now
 USERDATA_EOF
 )
 
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
+  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
+  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds EC2's 16384-byte limit" >&2
+    exit 2
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    continue
+  fi
+
   INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
     --image-id "$AMI_ID" \
@@ -1278,6 +1252,11 @@ USERDATA_EOF
 
   sleep 2  # stagger to avoid clone storms
 done
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All selected shard user-data payloads fit EC2's 16384-byte limit."
+  exit 0
+fi
 
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 
