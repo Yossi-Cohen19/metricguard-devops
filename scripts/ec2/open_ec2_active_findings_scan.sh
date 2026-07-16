@@ -958,6 +958,17 @@ dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm j
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
+# Optional JVM build resolvers used only when a scanned project declares the
+# corresponding build manifest. Maven remains installed above; Ant and SBT
+# close source-classpath gaps without changing customer-default behavior.
+dnf install -y -q ant > /dev/null 2>&1 || yum install -y -q ant > /dev/null 2>&1 || true
+curl -fsSL https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
+  | tar -C /opt -xz && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt \
+  || echo "WARN: SBT launcher install failed; SBT projects will retain honest partial-classpath health"
+curl -fsSL https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-arm64 \
+  -o /usr/local/bin/bazelisk && chmod 0755 /usr/local/bin/bazelisk \
+  || echo "WARN: Bazelisk install failed; Bazel projects will retain honest partial-classpath health"
+
 # Install Go 1.26.1
 curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
@@ -1048,6 +1059,7 @@ unset MG_RAW_JSON
 unset MG_NO_DEV_JSON
 # Customer default is auto-resolve OFF (opt-in feature); fleet rounds keep 1.
 export MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1}
+export MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1}
 echo "=== Engine ready: \$(metricguard --version) ==="
 
 # ── D20 opt-in: warm ~/.m2 from S3 (MG_M2_S3_CACHE=s3://bucket/prefix) ──
@@ -1107,6 +1119,38 @@ done
 echo "" >> "\$SHAS_FILE"
 echo "}" >> "\$SHAS_FILE"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
+
+# Install every source-requested global.json SDK side-by-side. The C# engine
+# asks the dotnet host to resolve global.json authoritatively; a channel-10-only
+# fleet image cannot satisfy older LTS or preview source pins. Values are parsed
+# as JSON and strictly version-validated before reaching dotnet-install.
+SDK_VERSIONS_FILE=/tmp/mg-cs-sdk-versions.txt
+: > "\$SDK_VERSIONS_FILE"
+while IFS= read -r -d '' global_json; do
+  sdk_version=\$(jq -r '.sdk.version // empty' "\$global_json" 2>/dev/null || true)
+  if [[ "\$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+    printf '%s\n' "\$sdk_version" >> "\$SDK_VERSIONS_FILE"
+  else
+    [ -z "\$sdk_version" ] || echo "WARN: ignoring invalid global.json SDK version in \$global_json"
+  fi
+done < <(find "\$REPOS_DIR" -type f -name global.json -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0)
+sort -u "\$SDK_VERSIONS_FILE" -o "\$SDK_VERSIONS_FILE"
+if [ -s "\$SDK_VERSIONS_FILE" ]; then
+  if curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/mg-dotnet-install.sh; then
+    while IFS= read -r sdk_version; do
+      if dotnet --list-sdks | awk '{print \$1}' | grep -Fxq "\$sdk_version"; then
+        echo "C# SSA SDK already installed: \$sdk_version"
+        continue
+      fi
+      echo "Installing source-requested C# SSA SDK: \$sdk_version"
+      bash /tmp/mg-dotnet-install.sh --version "\$sdk_version" \
+        --install-dir /usr/share/dotnet --skip-non-versioned-files --no-path \
+        || echo "WARN: source-requested SDK \$sdk_version unavailable; C# SSA will use honest Adhoc fallback"
+    done < "\$SDK_VERSIONS_FILE"
+  else
+    echo "WARN: dotnet-install bootstrap unavailable; C# SSA will retain honest SDK-gap health"
+  fi
+fi
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 # ── Enterprise license activation (Round1001+: parallel real-key test) ──
@@ -1149,7 +1193,7 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
