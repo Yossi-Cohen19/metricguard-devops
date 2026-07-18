@@ -9,8 +9,8 @@ REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 # Maven is installed by the parent launcher. These resolvers are consulted only
 # when the corresponding project manifest exists; failures stay fail-open and
 # are reported later by the Java SSA health envelope.
-dnf install -y -q ant > /dev/null 2>&1 \
-  || yum install -y -q ant > /dev/null 2>&1 \
+dnf install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
+  || yum install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
   || true
 curl -fsSL https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
   | tar -C /opt -xz \
@@ -22,19 +22,130 @@ curl -fsSL \
   && chmod 0755 /usr/local/bin/bazelisk \
   || echo "WARN: Bazelisk install failed; Bazel projects retain honest classpath health"
 
+# Some source archives retain gradle/wrapper/gradle-wrapper.properties but omit
+# the POSIX gradlew script; a few projects have no wrapper at all. The Java SSA
+# resolver correctly falls back to `gradle` for those projects, so install only
+# the official versions actually requested by this shard. Projects without a
+# version pin use the final Gradle 8 maintenance release, which runs on the
+# Corretto 21 host and avoids a Gradle 9 compatibility jump for legacy builds.
+# Every distribution is checksum-verified against Gradle's official checksum
+# endpoint before extraction. The dispatcher selects the nearest source pin at
+# scan time and otherwise uses the shard-local fallback.
+GRADLE_FALLBACK_VERSION=8.14.3
+GRADLE_FALLBACK_SHA256=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
+GRADLE_VERSIONS_FILE=/tmp/mg-gradle-versions.txt
+: > "$GRADLE_VERSIONS_FILE"
+needs_system_gradle=0
+while IFS= read -r -d '' build_file; do
+  current_dir=$(dirname "$build_file")
+  wrapper_found=0
+  wrapper_properties=""
+  while [[ "$current_dir" == "$REPOS_DIR"/* ]]; do
+    if [ -f "$current_dir/gradlew" ]; then
+      wrapper_found=1
+      break
+    fi
+    if [ -z "$wrapper_properties" ] \
+      && [ -f "$current_dir/gradle/wrapper/gradle-wrapper.properties" ]; then
+      wrapper_properties="$current_dir/gradle/wrapper/gradle-wrapper.properties"
+    fi
+    if [ -e "$current_dir/.git" ]; then
+      break
+    fi
+    current_dir=$(dirname "$current_dir")
+  done
+  [ "$wrapper_found" -eq 0 ] || continue
+  needs_system_gradle=1
+  requested_version=""
+  if [ -n "$wrapper_properties" ]; then
+    requested_version=$(sed -nE \
+      's#.*gradle-([0-9]+[.][0-9]+([.][0-9]+)?)-(bin|all)[.]zip.*#\1#p' \
+      "$wrapper_properties" | head -1)
+  fi
+  printf '%s\n' "${requested_version:-$GRADLE_FALLBACK_VERSION}" \
+    >> "$GRADLE_VERSIONS_FILE"
+done < <(
+  find "$REPOS_DIR" -type f \
+    \( -name build.gradle -o -name build.gradle.kts \) \
+    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
+)
+
+if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; then
+  sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE"
+  default_gradle_version=$(head -1 "$GRADLE_VERSIONS_FILE")
+  while IFS= read -r gradle_version; do
+    [ -n "$gradle_version" ] || continue
+    gradle_dir="/opt/gradle-$gradle_version"
+    [ -x "$gradle_dir/bin/gradle" ] && continue
+    gradle_zip="/tmp/gradle-$gradle_version-bin.zip"
+    expected_sha=$(curl -fsSL \
+      "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip.sha256" \
+      || true)
+    if [ "$gradle_version" = "$GRADLE_FALLBACK_VERSION" ]; then
+      [ "$expected_sha" = "$GRADLE_FALLBACK_SHA256" ] || {
+        echo "WARN: Gradle $gradle_version checksum metadata mismatch; skipping"
+        continue
+      }
+    fi
+    if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]] \
+      || ! curl -fsSL \
+        "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip" \
+        -o "$gradle_zip" \
+      || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
+      || ! python3.11 -m zipfile -e "$gradle_zip" /opt; then
+      echo "WARN: Gradle $gradle_version install failed; Java SSA retains honest classpath health"
+    fi
+    rm -f "$gradle_zip"
+  done < "$GRADLE_VERSIONS_FILE"
+
+  if [ -x "/opt/gradle-$default_gradle_version/bin/gradle" ]; then
+    cat > /usr/local/bin/gradle <<'GRADLE_DISPATCH_EOF'
+#!/bin/bash
+set -u
+default_version="__MG_DEFAULT_GRADLE_VERSION__"
+current_dir="$PWD"
+while [ "$current_dir" != "/" ]; do
+  properties="$current_dir/gradle/wrapper/gradle-wrapper.properties"
+  if [ -f "$properties" ]; then
+    requested_version=$(sed -nE \
+      's#.*gradle-([0-9]+[.][0-9]+([.][0-9]+)?)-(bin|all)[.]zip.*#\1#p' \
+      "$properties" | head -1)
+    if [ -n "$requested_version" ] \
+      && [ -x "/opt/gradle-$requested_version/bin/gradle" ]; then
+      exec "/opt/gradle-$requested_version/bin/gradle" "$@"
+    fi
+  fi
+  [ -e "$current_dir/.git" ] && break
+  current_dir=$(dirname "$current_dir")
+done
+exec "/opt/gradle-$default_version/bin/gradle" "$@"
+GRADLE_DISPATCH_EOF
+    sed -i "s/__MG_DEFAULT_GRADLE_VERSION__/$default_gradle_version/" \
+      /usr/local/bin/gradle
+    chmod 0755 /usr/local/bin/gradle
+    echo "Java SSA system Gradle ready: $(gradle --version | awk '/^Gradle /{print $2; exit}')"
+  fi
+fi
+
 # Install every valid, source-requested global.json SDK side-by-side. The C#
 # engine asks the dotnet host to resolve global.json authoritatively; the base
 # channel-10 SDK alone cannot satisfy older LTS or preview source pins.
 SDK_VERSIONS_FILE=/tmp/mg-cs-sdk-versions.txt
 : > "$SDK_VERSIONS_FILE"
 while IFS= read -r -d '' global_json; do
-  sdk_version=$(jq -r '.sdk.version // empty' "$global_json" 2>/dev/null || true)
-  if [[ "$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-    printf '%s\n' "$sdk_version" >> "$SDK_VERSIONS_FILE"
-  else
-    [ -z "$sdk_version" ] \
-      || echo "WARN: ignoring invalid global.json SDK version in $global_json"
-  fi
+  while IFS= read -r sdk_version; do
+    if [[ "$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+      printf '%s\n' "$sdk_version" >> "$SDK_VERSIONS_FILE"
+    else
+      [ -z "$sdk_version" ] \
+        || echo "WARN: ignoring invalid global.json SDK version in $global_json"
+    fi
+  done < <(
+    # sdk.version is the public schema. tools.dotnet is the source-requested
+    # SDK pin used by Microsoft Arcade repositories such as dotnet-monitor.
+    jq -r '(.sdk.version? // empty), (.tools.dotnet? // empty)' \
+      "$global_json" 2>/dev/null || true
+  )
 done < <(
   find "$REPOS_DIR" -type f -name global.json \
     -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
