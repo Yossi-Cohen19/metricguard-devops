@@ -37,6 +37,11 @@
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
+if [ "$#" -gt 1 ]; then
+  echo "ERROR: launcher accepts exactly one optional round argument." >&2
+  exit 2
+fi
+
 # Customer-shape overrides (round-1012c): MG_INSTANCE_TYPE + MG_WORKERS let a
 # leg run on customer-sized hardware (e.g. c7g.2xlarge @ 6 workers ≈ a beefy
 # CI runner) to measure customer-perceived scan wall. Defaults unchanged.
@@ -60,7 +65,18 @@ if [ -z "${ROUND}" ]; then
   echo "    MG_SCAN_ROUND=round953-... bash $0 round953-..." >&2
   exit 2
 fi
-BRANCH="${MG_SCAN_BRANCH:-main}"
+if ! [[ "${ROUND}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "ERROR: round name contains unsupported characters." >&2
+  exit 2
+fi
+BRANCH="${MG_SCAN_BRANCH:-}"
+if ! [[ "${BRANCH}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "ERROR: MG_SCAN_BRANCH must be a full 40-hex commit SHA." >&2
+  exit 2
+fi
+# Normalize once so local validation, remote checkout, S3 markers, and EC2 tags
+# all carry one exact engine identity.
+BRANCH="$(printf '%s' "${BRANCH}" | tr 'A-F' 'a-f')"
 # D20 opt-in warm-~/.m2 lane; empty (default) disables it. Default-init is
 # load-bearing under `set -u`: a bare ${MG_M2_S3_CACHE} inside the unquoted
 # user-data heredoc would abort the heredoc CAPTURE and silently launch
@@ -80,6 +96,10 @@ DISK_SIZE=400
 # parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
 # observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
+if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
+  exit 2
+fi
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
@@ -95,6 +115,15 @@ fi
 # rejects user data above 16 KiB; use this preflight whenever bootstrap content
 # changes so a launch cannot fail shard-by-shard after capacity is requested.
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
+ATTEMPT_ID="${MG_SCAN_ATTEMPT_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
+if ! [[ "$ATTEMPT_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "ERROR: MG_SCAN_ATTEMPT_ID contains unsupported characters." >&2
+  exit 2
+fi
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -833,6 +862,44 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
   fi
   exit 0
 fi
+
+# Validate shard selection before the first AWS call. This intentionally avoids
+# associative arrays because the canonical launcher runs under macOS bash 3.2.
+ONLY_SHARDS_RAW="${MG_ONLY_SHARDS:-}"
+ONLY_SHARDS="${ONLY_SHARDS_RAW}"
+ONLY_SHARDS="${ONLY_SHARDS//,/ }"
+if [ -n "${ONLY_SHARDS_RAW}" ]; then
+  if ! [[ "${ONLY_SHARDS}" =~ ^[[:space:]0-9]+$ ]]; then
+    echo "ERROR: MG_ONLY_SHARDS must contain only decimal shard numbers." >&2
+    exit 2
+  fi
+  _validated_only_shards=""
+  _seen_only_shards=" "
+  for _shard in ${ONLY_SHARDS}; do
+    if ! [[ "${_shard}" =~ ^[0-9]+$ ]] || \
+       [ "$((10#${_shard}))" -lt 1 ] || \
+       [ "$((10#${_shard}))" -gt "$NUM_SHARDS" ]; then
+      echo "ERROR: MG_ONLY_SHARDS entry '${_shard}' is outside 1..${NUM_SHARDS}." >&2
+      exit 2
+    fi
+    _canonical_shard="$((10#${_shard}))"
+    case "${_seen_only_shards}" in
+      *" ${_canonical_shard} "*)
+        echo "ERROR: MG_ONLY_SHARDS repeats shard ${_canonical_shard}." >&2
+        exit 2
+        ;;
+    esac
+    _validated_only_shards="${_validated_only_shards}${_canonical_shard} "
+    _seen_only_shards="${_seen_only_shards}${_canonical_shard} "
+  done
+  if [ -z "${_validated_only_shards}" ]; then
+    echo "ERROR: MG_ONLY_SHARDS must select at least one shard." >&2
+    exit 2
+  fi
+  ONLY_SHARDS="${_validated_only_shards% }"
+  echo ">>> MG_ONLY_SHARDS set — launching ONLY shards: ${ONLY_SHARDS}"
+fi
+
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 GIT_BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "unknown")
 
@@ -852,9 +919,28 @@ echo "  MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL:-auto}"
 echo "================================================================"
 echo ""
 
+# A real launch first renders every selected payload in a no-AWS subprocess.
+# This guarantees EC2's 16 KiB user-data limit before S3 marker quarantine or
+# any instance creation. The environment sentinel prevents recursion.
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ] && [ "${MG_USER_DATA_PREFLIGHT_DONE:-0}" != "1" ]; then
+  echo ">>> Rendering all selected user-data payloads before AWS preflight..."
+  MG_VALIDATE_USER_DATA_ONLY=1 MG_USER_DATA_PREFLIGHT_DONE=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
+    bash "$0" "$ROUND" || {
+      echo "ERROR: user-data preflight failed; no AWS state was changed." >&2
+      exit 2
+    }
+fi
+
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  AMI_ID="validation-only"
+  VPC_ID="validation-only"
+  SG_ID="validation-no-ingress"
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+else
 AMI_ID=$(aws ec2 describe-images \
   --region "$REGION" \
   --owners amazon \
@@ -919,6 +1005,7 @@ if [ -z "$PROFILE_ARN" ] || [ "$PROFILE_ARN" = "None" ]; then
 fi
 echo "IAM Profile: $PROFILE_ARN"
 echo ""
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # Launch shards
@@ -926,17 +1013,155 @@ echo ""
 declare -a INSTANCE_IDS
 declare -a INSTANCE_SHARDS
 declare -a FAILED_SHARDS
+declare -a RECOVERY_PRIOR_ATTEMPTS
 
-# MG_ONLY_SHARDS — restrict the launch to a subset of shards (space- or
-# comma-separated shard numbers, e.g. "3 7 12"). Used to RESCUE shards whose
-# spot instance was reclaimed before writing its _DONE marker: relaunch with the
-# SAME round + the lost shard numbers, and each rescue re-clones exactly that
-# shard's repos (deterministic LPT mapping: same REPOS + NUM_SHARDS reproduce it) and writes to the same
-# ${ROUND}/shard-S<N>/ prefix. Empty (default) => launch all NUM_SHARDS.
-ONLY_SHARDS="${MG_ONLY_SHARDS:-}"
-ONLY_SHARDS="${ONLY_SHARDS//,/ }"
-if [ -n "${ONLY_SHARDS}" ]; then
-  echo ">>> MG_ONLY_SHARDS set — launching ONLY shards: ${ONLY_SHARDS}"
+# MG_ONLY_SHARDS was normalized and validated before AWS preflight above.
+
+shard_map_sha() {
+  _map_shard="$1"
+  _map_idx=$(( _map_shard - 1 ))
+  for _map_member in ${SHARD_MEMBERS[$_map_idx]}; do
+    printf '%s\n' "${REPOS[$_map_member]}"
+  done | shasum -a 256 | awk '{print $1}'
+}
+
+# Resolve every selected S3 target before launching the first instance. A
+# collision on a later shard must not be discovered after earlier shards have
+# already started. Recovery removes only terminal markers here; the old reports
+# remain available until a complete healthy replacement clears the prefix.
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  if [ -z "${ONLY_SHARDS}" ]; then
+    _round_objects=$(aws s3 ls "${S3_BUCKET}/${ROUND}/" --recursive --region "$REGION" 2>&1)
+    _round_s3_rc=$?
+    if [ "$_round_s3_rc" -ne 0 ]; then
+      echo "ERROR: unable to verify fresh S3 target ${S3_BUCKET}/${ROUND}/: ${_round_objects}" >&2
+      exit 2
+    fi
+    if [ -n "${_round_objects}" ]; then
+      echo "ERROR: fresh-run round root is not empty: ${S3_BUCKET}/${ROUND}/" >&2
+      echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
+      exit 2
+    fi
+  fi
+  for _preflight_shard in $(seq 1 "$NUM_SHARDS"); do
+    if [ -n "${ONLY_SHARDS}" ]; then
+      _preflight_want=0
+      for _selected_shard in ${ONLY_SHARDS}; do
+        [ "${_selected_shard}" = "${_preflight_shard}" ] && _preflight_want=1 && break
+      done
+      [ "${_preflight_want}" = "1" ] || continue
+    fi
+    _preflight_prefix="${S3_BUCKET}/${ROUND}/shard-S${_preflight_shard}"
+    _expected_map_sha=$(shard_map_sha "$_preflight_shard")
+    _expected_count=0
+    for _preflight_member in ${SHARD_MEMBERS[$((_preflight_shard - 1))]}; do
+      _expected_count=$(( _expected_count + 1 ))
+    done
+    if [ -z "${ONLY_SHARDS}" ]; then
+      _existing_objects=$(aws s3 ls "${_preflight_prefix}/" --recursive --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to verify fresh S3 target ${_preflight_prefix}/: ${_existing_objects}" >&2
+        exit 2
+      fi
+      if [ -n "${_existing_objects}" ]; then
+        echo "ERROR: fresh-run target is not empty: ${_preflight_prefix}/" >&2
+        echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
+        exit 2
+      fi
+    else
+      _launch_listing=$(aws s3 ls "${_preflight_prefix}/_LAUNCH" --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ] || [ -z "$_launch_listing" ]; then
+        echo "ERROR: recovery requires an authoritative ${_preflight_prefix}/_LAUNCH manifest." >&2
+        [ -n "$_launch_listing" ] && echo "${_launch_listing}" >&2
+        exit 2
+      fi
+      _launch_body=$(aws s3 cp "${_preflight_prefix}/_LAUNCH" - --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to read ${_preflight_prefix}/_LAUNCH: ${_launch_body}" >&2
+        exit 2
+      fi
+      for _required_identity in \
+        "round=${ROUND}" \
+        "shard=S${_preflight_shard}" \
+        "expected=${_expected_count}" \
+        "engine=${BRANCH}" \
+        "map=${_expected_map_sha}"; do
+        case " $_launch_body " in
+          *" ${_required_identity} "*) ;;
+          *) echo "ERROR: recovery _LAUNCH identity mismatch (${_required_identity}): $_launch_body" >&2; exit 2 ;;
+        esac
+      done
+      _launch_attempt=$(printf '%s\n' "$_launch_body" | sed -n 's/.* attempt=\([^ ]*\).*/\1/p')
+      if [ -z "$_launch_attempt" ]; then
+        echo "ERROR: recovery _LAUNCH is missing its attempt identity: $_launch_body" >&2
+        exit 2
+      fi
+      if [ "$ATTEMPT_ID" = "$_launch_attempt" ]; then
+        echo "ERROR: recovery attempt ID must differ from prior attempt ${_launch_attempt}." >&2
+        exit 2
+      fi
+      RECOVERY_PRIOR_ATTEMPTS[$_preflight_shard]="$_launch_attempt"
+      _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to inspect ${_preflight_prefix}/_DONE: ${_done_listing}" >&2
+        exit 2
+      fi
+      if [ -n "$_done_listing" ]; then
+        echo "ERROR: shard S${_preflight_shard} is already COMPLETE; choose a fresh round to rerun it." >&2
+        exit 2
+      fi
+      _failed_listing=$(aws s3 ls "${_preflight_prefix}/_FAILED" --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to inspect ${_preflight_prefix}/_FAILED: ${_failed_listing}" >&2
+        exit 2
+      fi
+      if [ -z "$_failed_listing" ]; then
+        echo "ERROR: recovery requires a terminal ${_preflight_prefix}/_FAILED marker." >&2
+        exit 2
+      fi
+      if [ -n "$_failed_listing" ]; then
+        _failed_body=$(aws s3 cp "${_preflight_prefix}/_FAILED" - --region "$REGION" 2>&1)
+        _s3_rc=$?
+        if [ "$_s3_rc" -ne 0 ]; then
+          echo "ERROR: unable to read ${_preflight_prefix}/_FAILED: ${_failed_body}" >&2
+          exit 2
+        fi
+        case " $_failed_body " in
+          *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
+          *) echo "ERROR: recovery engine does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
+        esac
+        case " $_failed_body " in
+          *" map=${_expected_map_sha} "*) ;;
+          *) echo "ERROR: recovery shard map does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
+        esac
+        case " $_failed_body " in
+          *" attempt=${_launch_attempt} "*) ;;
+          *) echo "ERROR: recovery attempt does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
+        esac
+      fi
+      _live_prior=$(aws ec2 describe-instances --region "$REGION" \
+        --filters \
+          "Name=tag:Round,Values=${ROUND}" \
+          "Name=tag:Shard,Values=S${_preflight_shard}" \
+          "Name=tag:Attempt,Values=${_launch_attempt}" \
+          "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
+        --query 'Reservations[].Instances[].InstanceId' --output text 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to verify prior recovery attempt is terminal: ${_live_prior}" >&2
+        exit 2
+      fi
+      if [ -n "$_live_prior" ] && [ "$_live_prior" != "None" ]; then
+        echo "ERROR: prior attempt ${_launch_attempt} is still live (${_live_prior}); recovery refused." >&2
+        exit 2
+      fi
+    fi
+  done
 fi
 
 for SHARD in $(seq 1 $NUM_SHARDS); do
@@ -955,15 +1180,38 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
   done
 
   echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan)"
+  SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
 
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
+set -euo pipefail
 set -x
 
-# ── Boot-time hard-deadline watchdog ──────────────────────────────────
-shutdown -h +${INSTANCE_MAX_MINUTES} "MetricGuard watchdog: hard ${INSTANCE_MAX_MINUTES}m deadline" || true
-( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 + 120 )); /sbin/shutdown -h now; halt -f ) &
+ACTIVE_SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+EXPECTED_MAP_SHA="${SHARD_MAP_SHA}"
+ATTEMPT_ID="${ATTEMPT_ID}"
+FAILURE_REASON="bootstrap_or_upload_failure"
+active_shard_exit() {
+  _exit_rc=\$?
+  trap - EXIT
+  [ "\$_exit_rc" -ne 0 ] || return
+  set +e
+  kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
+  _exit_engine="\${HEAD_SHA:-unverified}"
+  _exit_map="\${EXPECTED_MAP_SHA}"
+  printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=${BRANCH} engine=%s map=%s attempt=${ATTEMPT_ID}\n' \
+    "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > /tmp/shard_failed
+  aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
+  aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
+    "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
+  shutdown -h now || true
+}
+trap active_shard_exit EXIT
+
+# Hard deadline emits terminal evidence before shutdown.
+( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
@@ -971,29 +1219,18 @@ echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "Cores: \$(nproc)"
 echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 
-# Install deps (AL2023 ARM64)
 dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || \
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
-# Install Go 1.26.1
 curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 echo "Go: \$(go version)"
 
-# Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
-# C# SSA host-runtime fix (R971 Track C): the self-contained mg-cs-ssa binary
-# spawns a framework-dependent Roslyn BuildHost subprocess through the system
-# .NET host (hostfxr). Without DOTNET_ROOT pointing at the installed runtime,
-# the BuildHost fails with hostfxr_resolve_sdk2 / RemoteInvocationException
-# ("Failed to find all versions of .NET SDK") and MSBuildWorkspace silently
-# degrades to AdhocWorkspace (lost type resolution -> AppMetrics/Radarr raw~=0).
-# This is a host-runtime PRESENCE issue, NOT a version pin (global.json is moot).
 export DOTNET_ROOT=/usr/share/dotnet
 
-# Clone MetricGuard
 REGION="us-east-1"
 set +x  # stop tracing — secret region
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
@@ -1002,80 +1239,39 @@ export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
-# SHA-or-branch clone (round937 launcher post-mortem):
-if [[ "${BRANCH}" =~ ^[a-f0-9]{7,40}$ ]]; then
-  echo "=== MG_SCAN_BRANCH=${BRANCH} looks like a SHA — clone main + checkout ==="
-  git clone \\
-    -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
-    "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
-  cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
-  git checkout "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
-  HEAD_SHA=\$(git rev-parse HEAD)
-  echo "=== MetricGuard HEAD at \${HEAD_SHA} (pinned to ${BRANCH}) ==="
-else
-  echo "=== MG_SCAN_BRANCH=${BRANCH} looks like a branch/tag — shallow clone --branch ==="
-  git clone --depth 1 --branch ${BRANCH} \\
-    -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
-    "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed for branch ${BRANCH}"; exit 1; }
-  cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+echo "=== cloning pinned MetricGuard commit ${BRANCH} ==="
+git clone \\
+  -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
+  "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
+cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+git checkout --detach "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
+HEAD_SHA=\$(git rev-parse HEAD)
+HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
+if [ "\$HEAD_SHA_NORMALIZED" != "${BRANCH}" ]; then
+  echo "ERROR: checked-out HEAD \$HEAD_SHA does not match pinned commit ${BRANCH}"
+  exit 1
 fi
+echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
 unset GH_TOKEN GH_AUTH
 set -x
 
 [ "\$(pwd)" = "/opt/MetricGuard" ] || { echo "ERROR: expected CWD=/opt/MetricGuard, got \$(pwd) — venv path will be wrong"; exit 1; }
 
-# Python venv + install
 python3.11 -m venv .venv
 source .venv/bin/activate
 pip install -q --no-cache-dir --upgrade pip
 pip install -q --no-cache-dir -e ".[pro]" || pip install -q --no-cache-dir -e ".[semgrep,rich]" || pip install -q --no-cache-dir -e .
 echo "=== pip install done ==="
 
-# Build Go SSA binary for Linux ARM64
-export HOME=/root GOPATH=/opt/MetricGuard/.go GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache
-cd metricguard/scanners/deep_scan/go/analyzer && go build -o mg-go-ssa . 2>&1 || echo "WARN: Go SSA build failed"
-cd /opt/MetricGuard
-
-# Build TS SSA engine
-cd /opt/MetricGuard/metricguard/scanners/deep_scan/typescript
-npm install typescript --silent 2>/dev/null || echo "WARN: npm install failed"
-npx tsc --project tsconfig.json > /dev/null 2>&1 || echo "WARN: TS SSA build failed"
-cd /opt/MetricGuard
-
-# Build Java SSA engine
-export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64
-cd /opt/MetricGuard/metricguard/scanners/deep_scan/java
-# Version-agnostic jar copy: the hardcoded 1.0.0 name broke silently when the
-# pom moved to 1.5.3/1.9.1 — rounds since ran the STALE committed jar behind
-# "WARN: Java SSA build failed". [0-9]* also excludes original-*.jar.
-mvn clean package -q 2>&1 && cp target/mg-java-ssa-[0-9]*.jar mg-java-ssa.jar || echo "WARN: Java SSA build failed"
-cd /opt/MetricGuard
-
-# Build C# SSA engine for Linux ARM64
-cd /opt/MetricGuard/metricguard/scanners/deep_scan/csharp
-dotnet publish -c Release --self-contained -r linux-arm64 \
-  -p:PublishSingleFile=true -p:PublishReadyToRun=false \
-  -o /tmp/mg-cs-ssa-publish 2>&1 && cp /tmp/mg-cs-ssa-publish/mg-cs-ssa . || echo "WARN: C# SSA build failed"
-cd /opt/MetricGuard
+/opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
-# Keep default JSON output public-facing. The OSS harness leaves MG_RAW_JSON
-# unset so the CLI writes both mg_<repo>.json (public) and
-# mg_<repo>.dev.json (row-complete internal envelope for scoring).
 unset MG_RAW_JSON
 unset MG_NO_DEV_JSON
-# Customer default is auto-resolve OFF (opt-in feature); fleet rounds keep 1.
 export MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1}
 export MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1}
 echo "=== Engine ready: \$(metricguard --version) ==="
 
-# ── D20 opt-in: warm ~/.m2 from S3 (MG_M2_S3_CACHE=s3://bucket/prefix) ──
-# A cold ~/.m2 makes Maven dependency resolution download the whole tree on
-# every fresh instance (round-1010a: apm-agent-java classpath_ms=568,758 —
-# 96% of its Java prescan parse). Pre-warming turns the ONLINE resolve into
-# a local computation; jars are release artifacts (content-stable per path),
-# so cross-shard last-write-wins on the sync-back is safe. Unset (default)
-# -> byte-identical behavior to before.
 if [ -n "${MG_M2_S3_CACHE:-}" ]; then
   echo "=== Warming ~/.m2 from ${MG_M2_S3_CACHE:-} ==="
   mkdir -p /home/ec2-user/.m2/repository
@@ -1128,21 +1324,10 @@ echo "}" >> "\$SHAS_FILE"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
 bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
-  || echo "WARN: optional SSA build dependency bootstrap failed"
+  || { echo "ERROR: required SSA build dependency bootstrap failed"; exit 1; }
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
-# ── Enterprise license activation (Round1001+: parallel real-key test) ──
-# Yossi 2026-07-06: shards activate with the REAL smoke Enterprise key so a
-# full round exercises one key across all shards in parallel. The key is
-# fetched from Secrets Manager on-instance (role: SecretsManagerReadWrite),
-# piped to 'metricguard activate' via stdin (never argv, never echoed —
-# NOTE: no backticks in this comment block — the enclosing USERDATA_EOF
-# heredoc is unquoted, so a backticked command here command-substitutes
-# LOCALLY at launch (pre-fix: every shard launch printed a spurious
-# "error: no license key provided" from the local expansion).
-# set +x guard). On ANY failure the shard falls back to MG_FORCE_ENTERPRISE=1
-# so the round still produces scan data; the outcome is recorded per shard
-# in mg_activation_status.json (synced to S3 for the round scorecard).
+# ── Enterprise license activation ──
 set +x
 ACT_STATUS=secret_fetch_failed
 aws secretsmanager get-secret-value --region ${REGION} \
@@ -1171,59 +1356,68 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+set +e
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
+set -e
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
 # ── Upload results ─────────────────────────────────────────────────
 REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-# R986: count one artifact per scanned repo via the unambiguous executive-md
-# name. The old 'mg_*.json ! -name *.dev.json' glob undercounted dotted-name
-# repos (e.g. trigger.dev: its public mg_trigger.dev.json ends in '.dev.json'
-# and was wrongly excluded, so shard _DONE markers reported reports=N-1).
 REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
-if [ "\${REPORT_COUNT}" -eq 0 ]; then
-  for candidate in /opt/MetricGuard/Reports/oss_*/; do
-    c=\$(find "\${candidate}" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
-    if [ "\${c}" -gt 0 ]; then
-      REPORT_DIR="\${candidate%/}"
-      REPORT_COUNT="\${c}"
-      break
-    fi
-  done
+set +e
+SSA_HEALTH_RESULT=\$(python3 scripts/ec2/validate_ts_ssa_shard_health.py \
+  "\${REPORT_DIR}" "${SHARD_COUNT}")
+SSA_HEALTH_EXIT=\$?
+set -e
+echo "=== Reports: executive=\${REPORT_COUNT} expected=${SHARD_COUNT} ==="
+echo "=== SSA health: \${SSA_HEALTH_RESULT} ==="
+
+SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+SHARD_SUCCESS=0
+if [ "\${SCAN_EXIT}" -eq 0 ] && \
+   [ "\${REPORT_COUNT}" -eq "${SHARD_COUNT}" ] && \
+   [ "\${SSA_HEALTH_EXIT}" -eq 0 ]; then
+  SHARD_SUCCESS=1
 fi
-echo "=== Reports: \${REPORT_COUNT} in \${REPORT_DIR} ==="
-if [ "\${REPORT_COUNT}" -gt 0 ]; then
-  # Upload the whole report directory: public mg_<repo>.json, dev
-  # mg_<repo>.dev.json, executive markdown, and per-repo scan logs.
-  aws s3 sync \${REPORT_DIR}/ ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/ --exclude "oss_round*/*" --region ${REGION}
-  echo "SHARD_S${SHARD}_COMPLETE reports=\${REPORT_COUNT} commit=${GIT_COMMIT}" > /tmp/shard_done
+
+if [ "\${SHARD_SUCCESS}" -eq 1 ]; then
+  kill "\${WATCHDOG_PID}" 2>/dev/null || true
+  wait "\${WATCHDOG_PID}" 2>/dev/null || true
+  [ ! -e /tmp/mg_watchdog_fired ] || { FAILURE_REASON="watchdog_timeout"; exit 124; }
+  # Recovery writes to the same logical shard prefix. Remove all prior attempt
+  # artifacts only after the replacement is locally complete and healthy, then
+  # publish _DONE last so consumers can never observe a mixed successful shard.
+  aws s3 rm "\${SHARD_PREFIX}/" --recursive --exclude '*_LAUNCH' --region ${REGION} || exit 1
+  aws s3 sync "\${REPORT_DIR}/" "\${SHARD_PREFIX}/" --exclude "oss_round*/*" --region ${REGION} || exit 1
+  printf 'SHARD_S${SHARD}_COMPLETE reports=%s expected=${SHARD_COUNT} ssa_health=healthy engine=%s map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' \
+    "\${REPORT_COUNT}" "\${HEAD_SHA}" > /tmp/shard_done
 else
-  echo "SHARD_S${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT} commit=${GIT_COMMIT}" > /tmp/shard_done
+  FAILURE_PREFIX="\${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
+  aws s3 sync "\${REPORT_DIR}/" "\${FAILURE_PREFIX}/reports/" --exclude "oss_round*/*" --region ${REGION} || exit 1
+  printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
+  aws s3 cp /tmp/ssa_health.txt "\${FAILURE_PREFIX}/ssa_health.txt" --region ${REGION} || exit 1
+  FAILURE_REASON="scan_or_ssa_health_failed reports=\${REPORT_COUNT} exit=\${SCAN_EXIT} ssa_health=\${SSA_HEALTH_RESULT}"
+  exit 1
 fi
-aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
-if [ -f /tmp/repo_shas.json ]; then
-  aws s3 cp /tmp/repo_shas.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/repo_shas.json --region ${REGION}
-fi
+aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log "\${SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
+[ -s /tmp/repo_shas.json ] || { echo "ERROR: source provenance is missing"; exit 1; }
+aws s3 cp /tmp/repo_shas.json "\${SHARD_PREFIX}/repo_shas.json" --region ${REGION} || exit 1
 if [ -f /tmp/mg_activation_status.json ]; then
-  aws s3 cp /tmp/mg_activation_status.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/mg_activation_status.json --region ${REGION}
+  aws s3 cp /tmp/mg_activation_status.json "\${SHARD_PREFIX}/mg_activation_status.json" --region ${REGION} || true
 fi
-# Wrap-proof SCAN_TASK_SLOW census sidecar (MG_SCAN_TASK_SLOW_FILE) — the
-# stderr lines lose long path tails to console soft-wrap (round-1008:
-# 95/661 census paths unresolvable); the JSONL is the authoritative census.
+aws s3 cp /tmp/ssa_build_provenance.json "\${SHARD_PREFIX}/ssa_build_provenance.json" --region ${REGION} || exit 1
 if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
-  aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/scan_task_slow_census.jsonl --region ${REGION}
+  aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl "\${SHARD_PREFIX}/scan_task_slow_census.jsonl" --region ${REGION} || true
 fi
-# D20 opt-in: publish jars this shard fetched back to the shared m2 cache.
-# --size-only + last-write-wins is safe for release artifacts. Bounded so a
-# huge first-population sync cannot stall the _DONE marker indefinitely.
 if [ -n "${MG_M2_S3_CACHE:-}" ] && [ -d /home/ec2-user/.m2/repository ]; then
   timeout 900 aws s3 sync /home/ec2-user/.m2/repository "${MG_M2_S3_CACHE:-}" \
     --size-only --region ${REGION} --quiet || echo "WARN: m2 cache sync-back failed"
 fi
-aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
+aws s3 cp /tmp/shard_done "\${SHARD_PREFIX}/_DONE" --region ${REGION} || exit 1
 
-echo "=== r953+r954+r955 Combined Shard S${SHARD} COMPLETE — shutting down ==="
+echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=\${SHARD_SUCCESS} — shutting down ==="
+trap - EXIT
 shutdown -h now
 USERDATA_EOF
 )
@@ -1236,6 +1430,35 @@ USERDATA_EOF
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
     continue
+  fi
+
+  SHARD_S3_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+  PRIOR_ATTEMPT="${RECOVERY_PRIOR_ATTEMPTS[$SHARD]:-}"
+  if [ -n "$PRIOR_ATTEMPT" ]; then
+    aws s3 cp "${SHARD_S3_PREFIX}/_FAILED" \
+      "${SHARD_S3_PREFIX}/attempt-${PRIOR_ATTEMPT}-failed/_FAILED" \
+      --region "$REGION" >/dev/null || {
+        echo "ERROR: failed to preserve prior S${SHARD} terminal evidence." >&2
+        exit 2
+      }
+  fi
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
+    | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
+      echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
+      exit 2
+    }
+  if [ -n "$PRIOR_ATTEMPT" ]; then
+    aws s3 rm "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || {
+      echo "ERROR: failed to quarantine prior S${SHARD} terminal marker." >&2
+      exit 2
+    }
+    PRIOR_FAILED_LEFT=$(aws s3 ls "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" 2>&1)
+    PRIOR_FAILED_RC=$?
+    if [ "$PRIOR_FAILED_RC" -ne 0 ] || [ -n "$PRIOR_FAILED_LEFT" ]; then
+      echo "ERROR: prior S${SHARD} terminal marker remains after quarantine." >&2
+      exit 2
+    fi
   fi
 
   INSTANCE_ID=$(aws ec2 run-instances \
@@ -1252,7 +1475,7 @@ USERDATA_EOF
     --metadata-options "HttpTokens=required,HttpEndpoint=enabled,HttpPutResponseHopLimit=2" \
     --user-data "$USER_DATA" \
     --instance-initiated-shutdown-behavior terminate \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-combined-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Wave,Value=combined-r953-r954-r955}]" \
+    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-combined-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Shard,Value=S${SHARD}},{Key=Attempt,Value=${ATTEMPT_ID}},{Key=Wave,Value=combined-r953-r954-r955}]" \
     --query 'Instances[0].InstanceId' \
     --output text 2>&1)
 
@@ -1262,6 +1485,10 @@ USERDATA_EOF
     echo "  Launched: $INSTANCE_ID"
   else
     echo "  FAILED S${SHARD}: $INSTANCE_ID"
+    printf 'SHARD_S%s_FAILED reason=instance_launch_failed exit=2 expected=%s requested_engine=%s engine=unverified map=%s attempt=%s\n' \
+      "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
+      | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
+        echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
     FAILED_SHARDS+=("$SHARD")
   fi
 
@@ -1339,3 +1566,7 @@ echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"
 echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
+if [ ${#FAILED_SHARDS[@]} -gt 0 ]; then
+  echo "ERROR: one or more shard instances failed to launch." >&2
+  exit 2
+fi

@@ -307,8 +307,9 @@ cd /opt/MetricGuard
 
 # Build TS SSA engine
 cd /opt/MetricGuard/metricguard/scanners/deep_scan/typescript
-npm install typescript --silent 2>/dev/null || echo "WARN: npm install failed"
-npx tsc --project tsconfig.json > /dev/null 2>&1 || echo "WARN: TS SSA build failed"
+npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || { echo "ERROR: TS SSA npm ci failed"; exit 1; }
+npm run build --silent || { echo "ERROR: TS SSA build failed"; exit 1; }
+git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_type_checker.js || { echo "ERROR: generated TS SSA JavaScript differs from the pinned commit"; exit 1; }
 cd /opt/MetricGuard
 
 # Build Java SSA engine

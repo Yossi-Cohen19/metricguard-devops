@@ -7,8 +7,10 @@ set -uo pipefail
 REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 
 # Maven is installed by the parent launcher. These resolvers are consulted only
-# when the corresponding project manifest exists; failures stay fail-open and
-# are reported later by the Java SSA health envelope.
+# when the corresponding project manifest exists. Optional resolver failures
+# remain visible in the Java SSA health envelope; a required system Gradle that
+# cannot be installed is shard-fatal so the fleet never records known-degraded
+# coverage as a completed validation round.
 dnf install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
   || yum install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
   || true
@@ -71,21 +73,31 @@ done < <(
 )
 
 if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; then
+  # The dispatcher must always have a known-good default.  A shard can request
+  # an old Gradle release whose distribution is no longer reachable; choosing
+  # the first sorted source pin as the default then left /usr/local/bin/gradle
+  # absent even when another requested version installed successfully.
+  printf '%s\n' "$GRADLE_FALLBACK_VERSION" >> "$GRADLE_VERSIONS_FILE"
   sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE"
-  default_gradle_version=$(head -1 "$GRADLE_VERSIONS_FILE")
+  default_gradle_version="$GRADLE_FALLBACK_VERSION"
   while IFS= read -r gradle_version; do
     [ -n "$gradle_version" ] || continue
     gradle_dir="/opt/gradle-$gradle_version"
     [ -x "$gradle_dir/bin/gradle" ] && continue
     gradle_zip="/tmp/gradle-$gradle_version-bin.zip"
-    expected_sha=$(curl -fsSL \
+    published_sha=$(curl -fsSL \
       "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip.sha256" \
       || true)
+    expected_sha="$published_sha"
     if [ "$gradle_version" = "$GRADLE_FALLBACK_VERSION" ]; then
-      [ "$expected_sha" = "$GRADLE_FALLBACK_SHA256" ] || {
+      # The fallback digest is pinned in-repo, so a transient checksum-endpoint
+      # outage must not disable Java SSA bootstrap.  A conflicting published
+      # digest is still fail-closed.
+      [ -z "$published_sha" ] || [ "$published_sha" = "$GRADLE_FALLBACK_SHA256" ] || {
         echo "WARN: Gradle $gradle_version checksum metadata mismatch; skipping"
         continue
       }
+      expected_sha="$GRADLE_FALLBACK_SHA256"
     fi
     if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]] \
       || ! curl -fsSL \
@@ -94,6 +106,11 @@ if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; the
       || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
       || ! python3.11 -m zipfile -e "$gradle_zip" /opt; then
       echo "WARN: Gradle $gradle_version install failed; Java SSA retains honest classpath health"
+    elif ! chmod 0755 "$gradle_dir/bin/gradle"; then
+      # Python's zipfile extractor does not reliably restore Unix executable
+      # mode bits.  Without this explicit chmod every verified distribution can
+      # be present on disk yet fail the -x dispatcher readiness check.
+      echo "WARN: Gradle $gradle_version launcher is not executable; Java SSA retains honest classpath health"
     fi
     rm -f "$gradle_zip"
   done < "$GRADLE_VERSIONS_FILE"
@@ -123,7 +140,15 @@ GRADLE_DISPATCH_EOF
     sed -i "s/__MG_DEFAULT_GRADLE_VERSION__/$default_gradle_version/" \
       /usr/local/bin/gradle
     chmod 0755 /usr/local/bin/gradle
-    echo "Java SSA system Gradle ready: $(gradle --version | awk '/^Gradle /{print $2; exit}')"
+    gradle_ready_version=$(gradle --version 2>/dev/null | awk '/^Gradle /{print $2; exit}')
+    if [ -z "$gradle_ready_version" ]; then
+      echo "ERROR: verified Gradle fallback cannot start; refusing a degraded Java SSA shard"
+      exit 1
+    fi
+    echo "Java SSA system Gradle ready: $gradle_ready_version"
+  else
+    echo "ERROR: verified Gradle fallback unavailable; refusing a degraded Java SSA shard"
+    exit 1
   fi
 fi
 

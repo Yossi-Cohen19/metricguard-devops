@@ -1,0 +1,948 @@
+#!/usr/bin/env python3
+"""Fail closed unless an EC2 shard has exact, healthy SSA reports."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+_TS_LANGUAGES = ("typescript", "javascript")
+_TS_INTENTIONAL_SKIP_REASONS = {
+    "generated_hashed_bundle",
+    "minified_line_density",
+}
+_TS_INTENTIONAL_SKIP_STATUS = "not_applicable_intentionally_skipped"
+_HEALTHY_TS_STATUSES = {
+    "no_sink_sites",
+    "sinks_found_no_taint_findings",
+    "findings_emitted",
+}
+_HEALTHY_GO_STATUSES = {
+    "healthy",
+    "not_applicable_no_module_root",
+    "no_metric_imports",
+    "test_example_skip",
+    "template_module_skip",
+    "nonproduction_build_tag_skip",
+}
+_BENIGN_GO_SKIP_STATUSES = {
+    "no_metric_imports",
+    "test_example_skip",
+    "template_module_skip",
+    "nonproduction_build_tag_skip",
+}
+_HEALTHY_JAVA_STATUSES = {
+    "not_applicable_no_project_root",
+    "healthy",
+    "no_metric_import",
+    "no_sink_candidates",
+    "sink_candidates_no_flows",
+}
+_HEALTHY_CSHARP_STATUSES = {
+    "healthy",
+    "not_applicable_no_project_root",
+    "no_sink_candidates",
+    "sink_candidates_no_flows",
+    "template_coverage_warning",
+    "nonproduction_coverage_warning",
+}
+_ALLOWED_CSHARP_ERROR_CLASSES = {
+    "apphost_build_gap",
+    "build_policy_diagnostic",
+    "non_csharp_project_ignored",
+    "nonproduction_build_gap",
+    "stale_project_reference",
+    "stale_solution_reference",
+    "template_placeholder",
+}
+_RECOVERABLE_JAVA_ERROR_CLASSES = {
+    "jdt_batch_crash",
+    "jdt_one_file_binding_crash",
+    "jdt_retry_subbatch_crash",
+}
+_PROJECT_ROLES = {"generated", "production", "sample", "template", "test"}
+_REQUIRED_TS_KEYS = {
+    "engine_available",
+    "source_files_discovered",
+    "files_dispatched",
+    "files_intentionally_skipped",
+    "skip_reason_counts",
+    "parent_projects_prescanned",
+    "worker_summary_receipts_expected",
+    "worker_summary_receipts_received",
+    "worker_summary_receipts_rejected",
+    "projects_attempted",
+    "projects_analyzed",
+    "projects_completed",
+    "projects_envelopes_received",
+    "projects_with_errors",
+    "project_timeouts",
+    "project_crashes",
+    "projects_degraded",
+    "source_files",
+    "summary_captured",
+    "status",
+    "degraded",
+    "degraded_classes",
+    "error_classes",
+    "errors",
+    "timeout_detail_phases",
+}
+_REQUIRED_PROJECT_KEYS = {
+    "projects_analyzed",
+    "projects_completed",
+    "projects_with_errors",
+    "project_timeouts",
+    "project_crashes",
+    "health_status",
+}
+_REQUIRED_CSHARP_KEYS = _REQUIRED_PROJECT_KEYS | {
+    "degraded_classes",
+    "error_classes",
+    "errors",
+    "project_roles",
+    "source_files",
+    "status_breakdown",
+}
+_REQUIRED_JAVA_KEYS = _REQUIRED_PROJECT_KEYS | {
+    "projects_discovered",
+    "projects_attempted",
+    "projects_envelopes_received",
+    "projects_degraded",
+    "jdt_batch_crashes",
+    "jdt_recovered_with_bindings",
+    "jdt_no_binding_fallback_files",
+    "jdt_skipped_files",
+    "status_breakdown",
+    "degraded_classes",
+    "error_classes",
+    "errors",
+    "project_roles",
+    "source_files",
+}
+_REQUIRED_GO_KEYS = {
+    "modules_discovered",
+    "modules_analyzed",
+    "modules_completed",
+    "modules_not_applicable",
+    "modules_skipped",
+    "modules_with_errors",
+    "modules_degraded",
+    "packages_loaded",
+    "type_check_failures",
+    "trace_timeouts",
+    "caller_fanout_incomplete",
+    "wrapper_proof_panics",
+    "degraded_coverage_diagnostics",
+    "analysis_status",
+    "health_status",
+    "timed_out_at_phase",
+    "panic_recovered",
+    "errors",
+}
+
+
+def _load_json(path: Path, problems: list[str]) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        problems.append(f"{path.name}:invalid_json:{type(exc).__name__}")
+        return None
+    if not isinstance(payload, dict):
+        problems.append(f"{path.name}:root_not_object")
+        return None
+    return payload
+
+
+def _require_keys(
+    block: dict[str, Any], required: set[str], label: str, problems: list[str]
+) -> bool:
+    missing = sorted(required - block.keys())
+    if missing:
+        problems.append(f"{label}:missing_keys={','.join(missing)}")
+        return False
+    return True
+
+
+def _count(block: dict[str, Any], key: str, label: str, problems: list[str]) -> int:
+    value = block.get(key)
+    if type(value) is not int or value < 0:
+        problems.append(f"{label}:{key}=invalid")
+        return -1
+    return value
+
+
+def _counter_map(
+    value: Any, field: str, label: str, problems: list[str]
+) -> dict[str, int] | None:
+    if not isinstance(value, dict):
+        problems.append(f"{label}:{field}=invalid")
+        return None
+    normalized: dict[str, int] = {}
+    for raw_key, raw_count in value.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            problems.append(f"{label}:{field}=invalid")
+            return None
+        key = raw_key.strip().lower()
+        if key in normalized or type(raw_count) is not int or raw_count < 0:
+            problems.append(f"{label}:{field}.{key}=invalid")
+            return None
+        normalized[key] = raw_count
+    return normalized
+
+
+_TRUNCATED_SENTINEL_RE = re.compile(r"^\+(\d+) more truncated$")
+
+
+def _truncated_count(entry: dict[str, Any], label: str, problems: list[str]) -> int:
+    message = entry.get("message")
+    message_count: int | None = None
+    if isinstance(message, str):
+        match = _TRUNCATED_SENTINEL_RE.fullmatch(message.strip())
+        if match:
+            message_count = int(match.group(1))
+    raw = entry.get("truncated_count")
+    structured_count: int | None = None
+    if raw is not None:
+        if type(raw) is not int or raw < 0:
+            problems.append(f"{label}:truncated_count=invalid")
+            return 1
+        structured_count = raw
+    truncated = entry.get("truncated")
+    if truncated is not None and type(truncated) is not bool:
+        problems.append(f"{label}:truncated=invalid")
+        return 1
+    if (
+        structured_count is not None
+        and message_count is not None
+        and structured_count != message_count
+    ):
+        problems.append(f"{label}:truncation_fields_mismatch")
+        return max(1, structured_count, message_count)
+    count = structured_count if structured_count is not None else (message_count or 0)
+    if truncated is True and count == 0:
+        problems.append(f"{label}:truncation_fields_mismatch")
+        return 1
+    if truncated is False and count > 0:
+        problems.append(f"{label}:truncation_fields_mismatch")
+    return count
+
+
+def _coverage_degrading_error_count(
+    value: Any,
+    field: str,
+    label: str,
+    problems: list[str],
+    *,
+    warning_markers: tuple[str, ...] = ("degraded",),
+) -> int:
+    if not isinstance(value, list):
+        problems.append(f"{label}:{field}=invalid")
+        return -1
+    degraded = 0
+    for index, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            problems.append(f"{label}:{field}[{index}]=invalid")
+            continue
+        level = entry.get("level")
+        message = entry.get("message")
+        if (
+            not isinstance(level, str)
+            or level.strip().lower() not in {"info", "warning", "error"}
+            or not isinstance(message, str)
+        ):
+            problems.append(f"{label}:{field}[{index}]=invalid")
+            continue
+        normalized_level = level.strip().lower()
+        if (
+            _truncated_count(entry, f"{label}:{field}[{index}]", problems) > 0
+            or normalized_level == "error"
+            or (
+                normalized_level == "warning"
+                and any(marker in message.lower() for marker in warning_markers)
+            )
+        ):
+            degraded += 1
+    return degraded
+
+
+def _go_degraded_error_count(value: Any, label: str, problems: list[str]) -> int:
+    if not isinstance(value, list):
+        problems.append(f"{label}:errors=invalid")
+        return -1
+    degraded = 0
+    for index, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            problems.append(f"{label}:errors[{index}]=invalid")
+            continue
+        level = entry.get("level")
+        message = entry.get("message")
+        if (
+            not isinstance(level, str)
+            or level.strip().lower() not in {"info", "warning", "error"}
+            or not isinstance(message, str)
+        ):
+            problems.append(f"{label}:errors[{index}]=invalid")
+            continue
+        lowered = message.lower()
+        if (
+            _truncated_count(entry, f"{label}:errors[{index}]", problems) > 0
+            or level.strip().lower() == "error"
+            or (
+                level.strip().lower() == "warning"
+                and (
+                    "degraded" in lowered
+                    or "caller fan-out traversal incomplete" in lowered
+                    or "trace timeout" in lowered
+                )
+            )
+        ):
+            degraded += 1
+    return degraded
+
+
+def _require_empty_string_list(
+    value: Any, field: str, label: str, problems: list[str]
+) -> None:
+    if not isinstance(value, list) or value:
+        problems.append(f"{label}:{field}=nonempty_or_invalid")
+
+
+def _language_count(
+    languages: dict[str, Any], names: tuple[str, ...], label: str, problems: list[str]
+) -> int:
+    total = 0
+    for name in names:
+        value = languages.get(name, 0)
+        if type(value) is not int or value < 0:
+            problems.append(f"{label}:files_by_language.{name}=invalid")
+            continue
+        total += value
+    return total
+
+
+def _validate_go(
+    block: dict[str, Any], label: str, required: bool, problems: list[str]
+) -> None:
+    if not _require_keys(block, _REQUIRED_GO_KEYS, label, problems):
+        return
+    analyzed = _count(block, "modules_analyzed", label, problems)
+    discovered = _count(block, "modules_discovered", label, problems)
+    completed = _count(block, "modules_completed", label, problems)
+    not_applicable = _count(block, "modules_not_applicable", label, problems)
+    skipped = _count(block, "modules_skipped", label, problems)
+    packages_loaded = _count(block, "packages_loaded", label, problems)
+    counters = {
+        key: _count(block, key, label, problems)
+        for key in (
+            "modules_with_errors",
+            "modules_degraded",
+            "type_check_failures",
+            "trace_timeouts",
+            "caller_fanout_incomplete",
+            "wrapper_proof_panics",
+            "degraded_coverage_diagnostics",
+        )
+    }
+    health = block["health_status"]
+    health_counts = _counter_map(health, "health_status", label, problems)
+    health_total = 0
+    healthy_modules = 0
+    benign_skips = 0
+    if not health_counts:
+        problems.append(f"{label}:health_status=invalid")
+    else:
+        for status, raw_count in health_counts.items():
+            health_total += raw_count
+            if status == "healthy":
+                healthy_modules += raw_count
+            elif status in _BENIGN_GO_SKIP_STATUSES:
+                benign_skips += raw_count
+            if status not in _HEALTHY_GO_STATUSES:
+                problems.append(f"{label}:health_status={status}")
+    analysis = block["analysis_status"]
+    statuses = [] if analysis in (None, "") else analysis if isinstance(analysis, list) else [analysis]
+    if any(
+        not isinstance(status, str)
+        or status.strip().lower() not in (_HEALTHY_GO_STATUSES | {"ok"})
+        for status in statuses
+    ):
+        problems.append(f"{label}:analysis_status=unhealthy")
+    no_module = (
+        required
+        and discovered == 0
+        and analyzed == 0
+        and completed == 0
+        and not_applicable == 1
+        and skipped == 1
+        and health == {"not_applicable_no_module_root": 1}
+        and statuses == ["not_applicable_no_module_root"]
+    )
+    normal_complete = (
+        analyzed > 0
+        and discovered == analyzed
+        and not_applicable == 0
+        and completed == healthy_modules
+        and skipped == benign_skips
+        and completed + skipped == analyzed
+        and health_total == analyzed
+    )
+    degraded_errors = _go_degraded_error_count(block["errors"], label, problems)
+    if (
+        (required and not (no_module or normal_complete))
+        or (not required and analyzed > 0 and not normal_complete)
+        or any(value != 0 for value in counters.values())
+        or block["timed_out_at_phase"] not in (None, "")
+        or bool(block["panic_recovered"])
+        or degraded_errors != 0
+        or (completed > 0 and packages_loaded <= 0)
+        or (completed == 0 and packages_loaded != 0)
+    ):
+        problems.append(
+            f"{label}:discovered={discovered},analyzed={analyzed},"
+            f"completed={completed},skipped={skipped},health_total={health_total}"
+        )
+
+
+def _validate_project_engine(
+    block: dict[str, Any],
+    label: str,
+    required: bool,
+    healthy_statuses: set[str],
+    problems: list[str],
+    *,
+    allow_project_errors: bool = False,
+) -> tuple[int, int]:
+    if not _require_keys(block, _REQUIRED_PROJECT_KEYS, label, problems):
+        return -1, -1
+    analyzed = _count(block, "projects_analyzed", label, problems)
+    completed = _count(block, "projects_completed", label, problems)
+    project_errors = _count(block, "projects_with_errors", label, problems)
+    counters = {
+        key: _count(block, key, label, problems)
+        for key in ("project_timeouts", "project_crashes")
+    }
+    if not allow_project_errors:
+        counters["projects_with_errors"] = project_errors
+    status = block["health_status"]
+    if not isinstance(status, str) or status.strip().lower() not in healthy_statuses:
+        problems.append(f"{label}:health_status={status}")
+    if (
+        (required and analyzed <= 0)
+        or completed != analyzed
+        or any(value != 0 for value in counters.values())
+        or bool(block.get("degraded_classes"))
+    ):
+        problems.append(f"{label}:analyzed={analyzed},completed={completed}")
+    return analyzed, completed
+
+
+def _validate_java(
+    block: dict[str, Any], label: str, required: bool, problems: list[str]
+) -> None:
+    if not _require_keys(block, _REQUIRED_JAVA_KEYS, label, problems):
+        return
+    analyzed, _ = _validate_project_engine(
+        block, label, False, _HEALTHY_JAVA_STATUSES, problems
+    )
+    project_errors = _count(block, "projects_with_errors", label, problems)
+    projects_degraded = _count(block, "projects_degraded", label, problems)
+    counters = {
+        key: _count(block, key, label, problems)
+        for key in ("jdt_no_binding_fallback_files", "jdt_skipped_files")
+    }
+    batch_crashes = _count(block, "jdt_batch_crashes", label, problems)
+    recovered_bindings = _count(block, "jdt_recovered_with_bindings", label, problems)
+    discovered = _count(block, "projects_discovered", label, problems)
+    source_files = _count(block, "source_files", label, problems)
+    for key in ("projects_attempted", "projects_envelopes_received"):
+        if _count(block, key, label, problems) != analyzed:
+            problems.append(f"{label}:{key}_mismatch")
+    statuses = _counter_map(block["status_breakdown"], "status_breakdown", label, problems)
+    not_applicable = discovered - analyzed
+    degraded_status_count = -1
+    if statuses is not None:
+        status_total = sum(statuses.values())
+        na_count = statuses.get("not_applicable_no_project_root", 0)
+        if status_total != discovered or na_count != not_applicable:
+            problems.append(f"{label}:status_breakdown_mismatch")
+        degraded_status_count = sum(
+            count
+            for status, count in statuses.items()
+            if status not in _HEALTHY_JAVA_STATUSES
+        )
+        unknown_statuses = set(statuses) - (
+            _HEALTHY_JAVA_STATUSES
+            | {
+                "analysis_timeout",
+                "degraded_build",
+                "dependency_timeout",
+                "jdt_crash_partial",
+                "jdt_npe_partial",
+                "no_build_manifest",
+                "partial_classpath",
+                "partial_recovered",
+                "scanner_crash",
+            }
+        )
+        if unknown_statuses:
+            problems.append(
+                f"{label}:status_breakdown_unknown={','.join(sorted(unknown_statuses))}"
+            )
+        if degraded_status_count:
+            problems.append(f"{label}:status_breakdown_degraded")
+        if (
+            degraded_status_count != project_errors
+            or degraded_status_count != projects_degraded
+        ):
+            problems.append(f"{label}:degraded_accounting_mismatch")
+    roles = _counter_map(block["project_roles"], "project_roles", label, problems)
+    if roles is not None and sum(roles.values()) != discovered:
+        problems.append(f"{label}:project_roles_mismatch")
+    if roles is not None and set(roles) - _PROJECT_ROLES:
+        problems.append(f"{label}:project_roles_unknown")
+    _require_empty_string_list(
+        block["degraded_classes"], "degraded_classes", label, problems
+    )
+    error_classes = _counter_map(
+        block["error_classes"], "error_classes", label, problems
+    )
+    fully_recovered_jdt = (
+        batch_crashes > 0
+        and recovered_bindings > 0
+        and counters["jdt_no_binding_fallback_files"] == 0
+        and counters["jdt_skipped_files"] == 0
+    )
+    allowed_error_classes = {"orphan_emission"}
+    if not_applicable > 0:
+        allowed_error_classes.add("no_build_manifest")
+    if fully_recovered_jdt:
+        allowed_error_classes.update(_RECOVERABLE_JAVA_ERROR_CLASSES)
+    if error_classes is not None:
+        invalid_classes = {
+            error_class
+            for error_class in error_classes
+            if error_class not in allowed_error_classes
+        }
+        if invalid_classes:
+            problems.append(
+                f"{label}:error_classes_unhealthy={','.join(sorted(invalid_classes))}"
+            )
+    degrading_errors = _coverage_degrading_error_count(
+        block["errors"], "errors", label, problems
+    )
+    if degrading_errors != 0:
+        problems.append(f"{label}:coverage_degrading_errors={degrading_errors}")
+    if required and discovered <= 0:
+        problems.append(f"{label}:projects_discovered={discovered}")
+    if analyzed > 0 and source_files <= 0:
+        problems.append(f"{label}:source_files={source_files}")
+    if projects_degraded != 0 or any(value != 0 for value in counters.values()):
+        problems.append(f"{label}:java_degraded_counters")
+    if batch_crashes > 0 and recovered_bindings <= 0:
+        problems.append(f"{label}:jdt_crash_unrecovered")
+
+
+def _validate_csharp(
+    block: dict[str, Any], label: str, required: bool, problems: list[str]
+) -> None:
+    if not _require_keys(block, _REQUIRED_CSHARP_KEYS, label, problems):
+        return
+    analyzed, _ = _validate_project_engine(
+        block,
+        label,
+        required,
+        _HEALTHY_CSHARP_STATUSES,
+        problems,
+        allow_project_errors=True,
+    )
+    project_errors = _count(block, "projects_with_errors", label, problems)
+    source_files = _count(block, "source_files", label, problems)
+    if required and source_files <= 0:
+        problems.append(f"{label}:source_files={source_files}")
+    statuses = _counter_map(block["status_breakdown"], "status_breakdown", label, problems)
+    warning_projects = -1
+    if statuses is not None:
+        if sum(statuses.values()) != analyzed:
+            problems.append(f"{label}:status_breakdown_mismatch")
+        invalid_statuses = {
+            status
+            for status in statuses
+            if status not in _HEALTHY_CSHARP_STATUSES
+        }
+        if invalid_statuses:
+            problems.append(
+                f"{label}:status_breakdown_unhealthy={','.join(sorted(invalid_statuses))}"
+            )
+        scalar_status = block["health_status"]
+        if (
+            not isinstance(scalar_status, str)
+            or statuses.get(scalar_status.strip().lower(), 0) <= 0
+        ):
+            problems.append(f"{label}:health_status_breakdown_mismatch")
+        warning_projects = sum(
+            statuses.get(status, 0)
+            for status in (
+                "template_coverage_warning",
+                "nonproduction_coverage_warning",
+            )
+        )
+        if project_errors > warning_projects:
+            problems.append(f"{label}:project_errors_unaccounted")
+    roles = _counter_map(block["project_roles"], "project_roles", label, problems)
+    if roles is not None and sum(roles.values()) != analyzed:
+        problems.append(f"{label}:project_roles_mismatch")
+    if roles is not None and set(roles) - _PROJECT_ROLES:
+        problems.append(f"{label}:project_roles_unknown")
+    error_classes = _counter_map(
+        block["error_classes"], "error_classes", label, problems
+    )
+    if error_classes is not None:
+        invalid_classes = {
+            error_class
+            for error_class in error_classes
+            if error_class not in _ALLOWED_CSHARP_ERROR_CLASSES
+        }
+        if invalid_classes:
+            problems.append(
+                f"{label}:error_classes_unhealthy={','.join(sorted(invalid_classes))}"
+            )
+        nonproduction_error_count = sum(
+            count
+            for error_class, count in error_classes.items()
+            if error_class != "build_policy_diagnostic"
+        )
+        if bool(nonproduction_error_count) != bool(warning_projects):
+            problems.append(f"{label}:warning_error_class_mismatch")
+    _require_empty_string_list(
+        block["degraded_classes"], "degraded_classes", label, problems
+    )
+    degrading_errors = _coverage_degrading_error_count(
+        block["errors"], "errors", label, problems
+    )
+    if degrading_errors != 0:
+        problems.append(f"{label}:coverage_degrading_errors={degrading_errors}")
+
+
+def _is_exact_ts_intentional_skip_receipt(
+    block: dict[str, Any], source_count: int
+) -> bool:
+    if source_count <= 0:
+        return False
+    reasons = block.get("skip_reason_counts")
+    if (
+        not isinstance(reasons, dict)
+        or set(reasons) != _TS_INTENTIONAL_SKIP_REASONS
+        or any(type(value) is not int or value < 0 for value in reasons.values())
+        or sum(reasons.values()) != source_count
+    ):
+        return False
+    integer_fields = (
+        "source_files_discovered",
+        "files_dispatched",
+        "files_intentionally_skipped",
+        "parent_projects_prescanned",
+        "worker_summary_receipts_expected",
+        "worker_summary_receipts_received",
+        "worker_summary_receipts_rejected",
+        "projects_attempted",
+        "projects_analyzed",
+        "projects_completed",
+        "projects_envelopes_received",
+        "projects_with_errors",
+        "projects_degraded",
+        "project_timeouts",
+        "project_crashes",
+        "source_files",
+        "call_index_symbols",
+        "sink_sites",
+        "raw_findings",
+        "filtered_findings",
+    )
+    if any(type(block.get(field)) is not int for field in integer_fields):
+        return False
+    expected = {
+        "engine_available": True,
+        "source_files_discovered": source_count,
+        "files_dispatched": 0,
+        "files_intentionally_skipped": source_count,
+        "skip_reason_counts": reasons,
+        "parent_projects_prescanned": 0,
+        "worker_summary_receipts_expected": 0,
+        "worker_summary_receipts_received": 0,
+        "worker_summary_receipts_rejected": 0,
+        "intentional_skip_receipt": True,
+        "projects_attempted": 0,
+        "projects_analyzed": 0,
+        "projects_completed": 0,
+        "projects_envelopes_received": 0,
+        "projects_with_errors": 0,
+        "projects_degraded": 0,
+        "project_timeouts": 0,
+        "project_crashes": 0,
+        "error_classes": {},
+        "source_files": 0,
+        "call_index_symbols": 0,
+        "sink_sites": 0,
+        "raw_findings": 0,
+        "filtered_findings": 0,
+        "confidence_breakdown": {"HIGH": 0, "MEDIUM": 0, "LOW": 0},
+        "elapsed_seconds": 0.0,
+        "degraded_classes": [],
+        "timeout_detail_phases": {},
+        "summary_captured": True,
+        "status": _TS_INTENTIONAL_SKIP_STATUS,
+        "degraded": False,
+        "errors": [],
+    }
+    return type(block.get("elapsed_seconds")) is float and block == expected
+
+
+def _validate_ts(
+    block: dict[str, Any], label: str, source_count: int, problems: list[str]
+) -> None:
+    if not _require_keys(block, _REQUIRED_TS_KEYS, label, problems):
+        return
+    required = source_count > 0
+    source_discovered = _count(block, "source_files_discovered", label, problems)
+    files_dispatched = _count(block, "files_dispatched", label, problems)
+    files_skipped = _count(block, "files_intentionally_skipped", label, problems)
+    parent_projects = _count(block, "parent_projects_prescanned", label, problems)
+    receipts_expected = _count(
+        block, "worker_summary_receipts_expected", label, problems
+    )
+    receipts_received = _count(
+        block, "worker_summary_receipts_received", label, problems
+    )
+    receipts_rejected = _count(
+        block, "worker_summary_receipts_rejected", label, problems
+    )
+    attempted = _count(block, "projects_attempted", label, problems)
+    analyzed = _count(block, "projects_analyzed", label, problems)
+    completed = _count(block, "projects_completed", label, problems)
+    envelopes = _count(block, "projects_envelopes_received", label, problems)
+    source_files = _count(block, "source_files", label, problems)
+    reasons = _counter_map(
+        block["skip_reason_counts"], "skip_reason_counts", label, problems
+    )
+    accounting_invalid = (
+        block["engine_available"] is not True
+        or "intentional_skip_receipt" in block
+        or source_discovered != source_count
+        or files_dispatched <= 0
+        or source_discovered != files_dispatched + files_skipped
+        or reasons is None
+        or set(reasons) != _TS_INTENTIONAL_SKIP_REASONS
+        or (reasons is not None and sum(reasons.values()) != files_skipped)
+        or receipts_received != receipts_expected
+        or receipts_rejected != 0
+        or receipts_expected > files_dispatched
+        or analyzed != parent_projects + receipts_received
+        or attempted != analyzed
+        or source_files <= 0
+    )
+    if accounting_invalid:
+        problems.append(f"{label}:source_dispatch_receipt_accounting_invalid")
+    counters = {
+        "errors": _count(block, "projects_with_errors", label, problems),
+        "timeouts": _count(block, "project_timeouts", label, problems),
+        "crashes": _count(block, "project_crashes", label, problems),
+        "degraded": _count(block, "projects_degraded", label, problems),
+    }
+    _require_empty_string_list(
+        block["degraded_classes"], "degraded_classes", label, problems
+    )
+    error_classes = _counter_map(
+        block["error_classes"], "error_classes", label, problems
+    )
+    if error_classes:
+        problems.append(
+            f"{label}:error_classes_unhealthy={','.join(sorted(error_classes))}"
+        )
+    timeout_phases = _counter_map(
+        block["timeout_detail_phases"], "timeout_detail_phases", label, problems
+    )
+    if timeout_phases:
+        problems.append(f"{label}:timeout_detail_phases_nonempty")
+    degrading_errors = _coverage_degrading_error_count(
+        block["errors"],
+        "errors",
+        label,
+        problems,
+        warning_markers=(
+            "degraded",
+            "proof pass failed",
+            "older than mg-ts-taint.ts",
+            "invalid routed-file manifest",
+            "routed-file manifest rejected",
+            "tsconfig parse failure",
+            "depth cap",
+            "depth-cap",
+            "global timeout",
+            "timed out",
+            "timeout",
+        ),
+    )
+    status = block["status"]
+    if (
+        block["summary_captured"] is not True
+        or block["degraded"] is not False
+        or not isinstance(status, str)
+        or status not in _HEALTHY_TS_STATUSES
+        or (required and analyzed <= 0)
+        or completed != analyzed
+        or envelopes != analyzed
+        or any(value != 0 for value in counters.values())
+        or degrading_errors != 0
+    ):
+        detail = ",".join(f"{key}={value}" for key, value in counters.items())
+        problems.append(
+            f"{label}:analyzed={analyzed},completed={completed},envelopes={envelopes},{detail}"
+        )
+
+
+def _validate_ssa_payload(payload: dict[str, Any], label: str, problems: list[str]) -> int:
+    summary = payload.get("summary")
+    engines = payload.get("ssa_engines")
+    if not isinstance(summary, dict) or not isinstance(engines, dict):
+        problems.append(f"{label}:ssa_structure_invalid")
+        return 0
+    languages = summary.get("files_by_language")
+    if not isinstance(languages, dict):
+        problems.append(f"{label}:ssa_structure_invalid")
+        return 0
+    required_counts = {
+        "go": _language_count(languages, ("go",), label, problems),
+        "java": _language_count(languages, ("java",), label, problems),
+        "csharp": _language_count(languages, ("csharp", "c#"), label, problems),
+        "typescript": _language_count(languages, _TS_LANGUAGES, label, problems),
+    }
+    validated = 0
+    for engine, count in required_counts.items():
+        block = engines.get(engine)
+        if not isinstance(block, dict):
+            if count > 0:
+                problems.append(f"{label}:{engine}_summary_missing")
+            continue
+        validated += 1
+        required = count > 0
+        engine_label = f"{label}:{engine}"
+        if engine == "go":
+            _validate_go(block, engine_label, required, problems)
+        elif engine == "java":
+            _validate_java(block, engine_label, required, problems)
+        elif engine == "csharp":
+            expected_no_project = {
+                "projects_discovered": 0,
+                "projects_analyzed": 0,
+                "projects_completed": 0,
+                "projects_with_errors": 0,
+                "project_timeouts": 0,
+                "project_crashes": 0,
+                "source_files": count,
+                "health_status": "not_applicable_no_project_root",
+                "status_breakdown": {"not_applicable_no_project_root": 1},
+                "error_classes": {},
+                "project_roles": {},
+                "degraded_classes": [],
+                "engine_available": True,
+                "errors": [],
+            }
+            no_project = (
+                required
+                and block.get("health_status") == "not_applicable_no_project_root"
+                and block == expected_no_project
+            )
+            if (
+                block.get("health_status") == "not_applicable_no_project_root"
+                and not no_project
+            ):
+                problems.append(f"{engine_label}:no_project_receipt_invalid")
+            if not no_project:
+                _validate_csharp(block, engine_label, required, problems)
+        else:
+            intentional_skip = (
+                block.get("status") == _TS_INTENTIONAL_SKIP_STATUS
+                and _is_exact_ts_intentional_skip_receipt(block, count)
+            )
+            if (
+                block.get("status") == _TS_INTENTIONAL_SKIP_STATUS
+                and not intentional_skip
+            ):
+                problems.append(f"{engine_label}:intentional_skip_receipt_invalid")
+            if not intentional_skip:
+                _validate_ts(block, engine_label, count, problems)
+    return validated
+
+
+def validate(report_dir: Path, expected: int) -> tuple[bool, str]:
+    problems: list[str] = []
+    executives = sorted(report_dir.glob("mg_*_executive.md"))
+    if len(executives) != expected:
+        problems.append(f"executive_reports={len(executives)} expected={expected}")
+
+    ssa_blocks = 0
+    expected_json_paths: set[Path] = set()
+    for executive in executives:
+        stem = executive.name.removesuffix("_executive.md")
+        public_path = report_dir / f"{stem}.json"
+        dev_path = report_dir / f"{stem}.dev.json"
+        expected_json_paths.update((public_path, dev_path))
+        if not public_path.is_file():
+            problems.append(f"{public_path.name}:missing")
+        else:
+            _load_json(public_path, problems)
+        if not dev_path.is_file():
+            problems.append(f"{dev_path.name}:missing")
+            continue
+
+        payload = _load_json(dev_path, problems)
+        if payload is None:
+            continue
+        ssa_blocks += _validate_ssa_payload(payload, dev_path.name, problems)
+
+    extra_json = sorted(set(report_dir.glob("mg_*.json")) - expected_json_paths)
+    if extra_json:
+        problems.append("unexpected_json=" + ",".join(path.name for path in extra_json[:20]))
+
+    if problems:
+        return False, "unhealthy " + ";".join(problems[:20])
+    return True, f"healthy reports={len(executives)} ssa_blocks={ssa_blocks}"
+
+
+def validate_single_report(path: Path) -> tuple[bool, str]:
+    problems: list[str] = []
+    payload = _load_json(path, problems)
+    if payload is not None:
+        _validate_ssa_payload(payload, path.name, problems)
+    if problems:
+        return False, "unhealthy " + ";".join(problems[:20])
+    return True, "healthy single_report=1"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("report_dir", type=Path, nargs="?")
+    parser.add_argument("expected", type=int, nargs="?")
+    parser.add_argument("--single-report", type=Path)
+    args = parser.parse_args()
+    if args.single_report is not None:
+        if args.report_dir is not None or args.expected is not None:
+            parser.error("--single-report cannot be combined with shard arguments")
+        healthy, message = validate_single_report(args.single_report)
+        print(message)
+        return 0 if healthy else 1
+    if args.report_dir is None or args.expected is None:
+        parser.error("report_dir and expected are required")
+    if args.expected < 1:
+        parser.error("expected must be positive")
+    healthy, message = validate(args.report_dir, args.expected)
+    print(message)
+    return 0 if healthy else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$REPO_ROOT"
+export GOPATH="$REPO_ROOT/.go"
+export GOMODCACHE="$REPO_ROOT/.gomodcache"
+export GOCACHE="$REPO_ROOT/.gocache"
+
+GO_SSA_BIN="$REPO_ROOT/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa"
+rm -f "$GO_SSA_BIN"
+"$REPO_ROOT/scripts/build_go_ssa.sh" "$GO_SSA_BIN"
+[ -x "$GO_SSA_BIN" ] && [ -s "$GO_SSA_BIN" ] || {
+  echo "ERROR: fresh Go SSA binary missing" >&2
+  exit 1
+}
+MG_VERSION="$(grep -m1 '^version[[:space:]]*=' pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+GO_SSA_VERSION="$("$GO_SSA_BIN" --version)"
+[ "$GO_SSA_VERSION" = "mg-go-ssa $MG_VERSION" ] || {
+  echo "ERROR: Go SSA version mismatch: $GO_SSA_VERSION expected=$MG_VERSION" >&2
+  exit 1
+}
+GO_SSA_SHA="$(sha256sum "$GO_SSA_BIN" | awk '{print $1}')"
+
+TS_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/typescript"
+cd "$TS_DIR"
+npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || {
+  echo "ERROR: TS SSA npm ci failed" >&2; exit 1;
+}
+npm run build --silent || { echo "ERROR: TS SSA build failed" >&2; exit 1; }
+git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_type_checker.js || {
+  echo "ERROR: generated TS SSA JavaScript differs from the pinned commit" >&2; exit 1;
+}
+[ -s mg-ts-taint.js ] || { echo "ERROR: generated TS SSA entrypoint missing" >&2; exit 1; }
+TS_SSA_SHA="$(sha256sum mg-ts-taint.js | awk '{print $1}')"
+
+export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64
+JAVA_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/java"
+cd "$JAVA_DIR"
+rm -f mg-java-ssa.jar
+mvn clean package -q
+JAVA_JAR_COUNT="$(find target -maxdepth 1 -type f -name 'mg-java-ssa-[0-9]*.jar' ! -name 'original-*' | wc -l)"
+[ "$JAVA_JAR_COUNT" -eq 1 ] || {
+  echo "ERROR: expected one fresh Java SSA jar, found $JAVA_JAR_COUNT" >&2
+  exit 1
+}
+JAVA_BUILT_JAR="$(find target -maxdepth 1 -type f -name 'mg-java-ssa-[0-9]*.jar' ! -name 'original-*')"
+cp "$JAVA_BUILT_JAR" mg-java-ssa.jar
+[ -s mg-java-ssa.jar ] || { echo "ERROR: fresh Java SSA jar missing" >&2; exit 1; }
+jar tf mg-java-ssa.jar > /tmp/mg-java-ssa.entries
+grep -qx 'io/metricguard/ssa/Main.class' /tmp/mg-java-ssa.entries || {
+  echo "ERROR: fresh Java SSA jar failed structural verification" >&2
+  exit 1
+}
+JAVA_SSA_SHA="$(sha256sum mg-java-ssa.jar | awk '{print $1}')"
+
+CS_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/csharp"
+cd "$CS_DIR"
+rm -f mg-cs-ssa
+CS_PUBLISH_DIR="$(mktemp -d /tmp/mg-cs-ssa-publish.XXXXXX)"
+cleanup_cs_publish() {
+  rm -rf -- "$CS_PUBLISH_DIR"
+}
+trap cleanup_cs_publish EXIT
+dotnet publish -c Release --self-contained -r linux-arm64 \
+  -p:PublishSingleFile=true -p:PublishReadyToRun=false \
+  -o "$CS_PUBLISH_DIR"
+[ -x "$CS_PUBLISH_DIR/mg-cs-ssa" ] && [ -s "$CS_PUBLISH_DIR/mg-cs-ssa" ] || {
+  echo "ERROR: fresh C# SSA publish artifact missing" >&2
+  exit 1
+}
+install -m 0755 "$CS_PUBLISH_DIR/mg-cs-ssa" mg-cs-ssa
+[ -x mg-cs-ssa ] && [ -s mg-cs-ssa ] || {
+  echo "ERROR: fresh C# SSA binary missing" >&2
+  exit 1
+}
+CS_SSA_SHA="$(sha256sum mg-cs-ssa | awk '{print $1}')"
+
+printf '{"engine_source":"%s","go_binary_sha256":"%s","ts_js_sha256":"%s","java_jar_sha256":"%s","csharp_binary_sha256":"%s"}\n' \
+  "$(git -C "$REPO_ROOT" rev-parse HEAD)" \
+  "$GO_SSA_SHA" "$TS_SSA_SHA" "$JAVA_SSA_SHA" "$CS_SSA_SHA" \
+  > /tmp/ssa_build_provenance.json

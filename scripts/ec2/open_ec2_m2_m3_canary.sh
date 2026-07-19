@@ -30,6 +30,11 @@
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
+if [ "$#" -gt 1 ]; then
+  echo "ERROR: launcher accepts exactly one optional round argument." >&2
+  exit 2
+fi
+
 INSTANCE_TYPE="c7g.8xlarge"            # 32 vCPU, 64GB ARM64
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000002"   # metricguard-staging-public-us-east-1b
@@ -43,16 +48,28 @@ if [ -z "${ROUND}" ]; then
   echo "  e.g.: bash $0 round960-m2m3-canary-\$(date +%Y%m%d-%H%M)" >&2
   exit 2
 fi
-BRANCH="${MG_SCAN_BRANCH:-main}"
-if [ "${BRANCH}" = "main" ]; then
-  echo "WARNING: MG_SCAN_BRANCH=main (not pinned to the M2+M3 tip SHA)." >&2
-  echo "  Pin the exact final-tip SHA so the only variable vs the round956" >&2
-  echo "  baseline is the engine. Ctrl-C to abort." >&2
-  sleep 5
+if ! [[ "${ROUND}" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "ERROR: round name contains unsupported characters." >&2
+  exit 2
 fi
+BRANCH="${MG_SCAN_BRANCH:-}"
+if ! [[ "${BRANCH}" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "ERROR: MG_SCAN_BRANCH must be a full 40-hex commit SHA." >&2
+  exit 2
+fi
+BRANCH="$(printf '%s' "${BRANCH}" | tr 'A-F' 'a-f')"
 SCAN_TIMEOUT=14400
 DISK_SIZE=300
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-300}"
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
+  exit 2
+fi
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
 
 # Target repos (carry the demoted rows) + TP/protected guards.
 REPOS=(
@@ -95,6 +112,13 @@ echo "  Baseline to diff against: round956-f15c20106-merged"
 echo "================================================================"
 echo ""
 
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  AMI_ID="validation-only"
+  VPC_ID="validation-only"
+  SG_ID="validation-only"
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+else
 AMI_ID=$(aws ec2 describe-images --region "$REGION" --owners amazon \
   --filters "Name=name,Values=al2023-ami-2023*-arm64" "Name=state,Values=available" \
   --query 'Images | sort_by(@, &CreationDate) | [-1].ImageId' --output text)
@@ -114,9 +138,36 @@ PROFILE_ARN=$(aws iam get-instance-profile --instance-profile-name "$PROFILE_NAM
   --query 'InstanceProfile.Arn' --output text 2>/dev/null || echo "")
 echo "IAM Profile: $PROFILE_ARN"
 echo ""
+fi
 
 declare -a INSTANCE_IDS
 declare -a FAILED_SHARDS
+
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+ROUND_EXISTING=$(aws s3 ls "${S3_BUCKET}/${ROUND}/" --recursive --region "$REGION" 2>&1)
+ROUND_RC=$?
+if [ "$ROUND_RC" -ne 0 ]; then
+  echo "ERROR: unable to verify fresh S3 target ${S3_BUCKET}/${ROUND}/: ${ROUND_EXISTING}" >&2
+  exit 2
+fi
+if [ -n "$ROUND_EXISTING" ]; then
+  echo "ERROR: canary round root is not empty: ${S3_BUCKET}/${ROUND}/; choose a fresh round." >&2
+  exit 2
+fi
+for SHARD in $(seq 1 "$NUM_SHARDS"); do
+  PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+  EXISTING=$(aws s3 ls "${PREFIX}/" --recursive --region "$REGION" 2>&1)
+  RC=$?
+  if [ "$RC" -ne 0 ]; then
+    echo "ERROR: unable to verify fresh S3 target ${PREFIX}/: ${EXISTING}" >&2
+    exit 2
+  fi
+  if [ -n "$EXISTING" ]; then
+    echo "ERROR: canary target is not empty: ${PREFIX}/; choose a fresh round." >&2
+    exit 2
+  fi
+done
+fi
 
 for SHARD in $(seq 1 $NUM_SHARDS); do
   idx=$(( SHARD - 1 ))
@@ -132,9 +183,36 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 exec > /var/log/metricguard-shard-S${SHARD}-m2m3.log 2>&1
+set -euo pipefail
 set -x
-shutdown -h +${INSTANCE_MAX_MINUTES} "MetricGuard watchdog: hard ${INSTANCE_MAX_MINUTES}m deadline" || true
-( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 + 120 )); /sbin/shutdown -h now; halt -f ) &
+SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+FAILURE_REASON="bootstrap_or_upload_failure"
+m2m3_exit() {
+  rc=\$?
+  trap - EXIT
+  [ "\$rc" -ne 0 ] || return
+  set +e
+  kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
+  shutdown -c 2>/dev/null || true
+  printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=1 requested_engine=${BRANCH} engine=%s\n' \
+    "\$FAILURE_REASON" "\$rc" "\${HEAD_SHA:-unverified}" > /tmp/shard_failed
+  aws s3 cp /tmp/shard_failed "\${SHARD_PREFIX}/_FAILED" --region ${REGION} || true
+  aws s3 cp /var/log/metricguard-shard-S${SHARD}-m2m3.log \
+    "\${SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
+  shutdown -h now || true
+}
+trap m2m3_exit EXIT
+shutdown -h +$(( ${INSTANCE_MAX_MINUTES} + 2 )) "MetricGuard watchdog backstop" || true
+(
+  sleep $(( ${INSTANCE_MAX_MINUTES} * 60 ))
+  touch /tmp/mg_m2m3_watchdog_fired
+  printf 'SHARD_S${SHARD}_FAILED reason=watchdog_timeout exit=124 expected=1 requested_engine=${BRANCH} engine=unverified\n' > /tmp/shard_failed
+  aws s3 cp /tmp/shard_failed "\${SHARD_PREFIX}/_FAILED" --region ${REGION} || true
+  /sbin/shutdown -h now || true
+  sleep 120
+  halt -f
+) &
+WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — M2+M3 canary Shard S${SHARD}/${NUM_SHARDS} ==="
 echo "Engine pin: ${BRANCH}"
@@ -152,18 +230,17 @@ GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
-if [[ "${BRANCH}" =~ ^[a-f0-9]{7,40}$ ]]; then
-  git clone -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
-    "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
-  cd MetricGuard || { echo "ERROR: cd MetricGuard failed"; exit 1; }
-  git checkout "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
-else
-  git clone --depth 1 --branch ${BRANCH} \\
-    -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
-    "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
-  cd MetricGuard || { echo "ERROR: cd MetricGuard failed"; exit 1; }
+git clone -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
+  "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
+cd MetricGuard || { echo "ERROR: cd MetricGuard failed"; exit 1; }
+git checkout --detach "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
+HEAD_SHA=\$(git rev-parse HEAD)
+HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
+if [ "\$HEAD_SHA_NORMALIZED" != "${BRANCH}" ]; then
+  echo "ERROR: checked-out HEAD \$HEAD_SHA does not match ${BRANCH}"
+  exit 1
 fi
-HEAD_SHA=\$(git rev-parse HEAD); echo "=== MetricGuard HEAD at \${HEAD_SHA} ==="
+echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
 unset GH_TOKEN GH_AUTH
 set -x
 [ "\$(pwd)" = "/opt/MetricGuard" ] || { echo "ERROR: expected CWD=/opt/MetricGuard"; exit 1; }
@@ -174,7 +251,21 @@ pip install -q --no-cache-dir --upgrade pip
 pip install -q --no-cache-dir -e ".[pro]" || pip install -q --no-cache-dir -e ".[semgrep,rich]" || pip install -q --no-cache-dir -e .
 
 export HOME=/root GOPATH=/opt/MetricGuard/.go GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache
-cd metricguard/scanners/deep_scan/go/analyzer && go build -o mg-go-ssa . 2>&1 || echo "WARN: Go SSA build failed"
+cd metricguard/scanners/deep_scan/go/analyzer
+rm -f mg-go-ssa
+go build -o mg-go-ssa . 2>&1 || { echo "ERROR: Go SSA build failed"; exit 1; }
+[ -x mg-go-ssa ] && [ -s mg-go-ssa ] || { echo "ERROR: fresh Go SSA binary missing"; exit 1; }
+cd /opt/MetricGuard
+
+# Build the exact generated TypeScript SSA engine pinned by the commit.
+cd metricguard/scanners/deep_scan/typescript
+npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || { echo "ERROR: TS SSA npm ci failed"; exit 1; }
+npm run build --silent || { echo "ERROR: TS SSA build failed"; exit 1; }
+git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_type_checker.js || { echo "ERROR: generated TS SSA JavaScript differs from the pinned commit"; exit 1; }
+[ -s mg-ts-taint.js ] || { echo "ERROR: generated TS SSA entrypoint missing"; exit 1; }
+TS_SSA_SHA=\$(sha256sum mg-ts-taint.js | awk '{print \$1}')
+printf '{"engine_source":"%s","ts_js_sha256":"%s"}\n' \
+  "\$HEAD_SHA" "\$TS_SSA_SHA" > /tmp/ts_ssa_build_provenance.json
 cd /opt/MetricGuard
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
@@ -191,12 +282,14 @@ for url in "\${SHARD_REPOS[@]}"; do
   dest="\$REPOS_DIR/\$name"
   if [ ! -d "\$dest/.git" ]; then
     echo "[CLONE] \$name ..."
-    git clone "\$url" "\$dest" || echo "[FAIL] \$name clone"
+    git clone "\$url" "\$dest" || { echo "[FAIL] \$name clone"; exit 1; }
     pin="\${REPO_PIN_SHAS[\$name]:-}"
-    if [ -n "\$pin" ] && [ -d "\$dest/.git" ]; then
-      git -C "\$dest" checkout -q "\$pin" || echo "[FAIL] \$name checkout \$pin"
-      echo "[PIN] \$name @ \$pin"
-    fi
+    [ -n "\$pin" ] || { echo "[FAIL] missing source pin for \$name"; exit 1; }
+    git -C "\$dest" checkout -q "\$pin" || { echo "[FAIL] \$name checkout \$pin"; exit 1; }
+    actual_pin=\$(git -C "\$dest" rev-parse HEAD)
+    printf '%s\n' "\$actual_pin" | grep -q "^\$pin" \
+      || { echo "[FAIL] \$name HEAD \$actual_pin does not match pin \$pin"; exit 1; }
+    echo "[PIN] \$name @ \$actual_pin"
   fi
   if [ -d "\$dest/.git" ]; then
     sha=\$(git -C "\$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
@@ -208,32 +301,56 @@ echo "" >> "\$SHAS_FILE"; echo "}" >> "\$SHAS_FILE"
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 echo "=== Starting M2+M3 canary shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 TERM=xterm-256color && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+set +e
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:\$PATH GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 TERM=xterm-256color && MG_FORCE_ENTERPRISE=1 MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
+set -e
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
 REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-REPORT_COUNT=\$(ls \${REPORT_DIR}/mg_*.json 2>/dev/null | wc -l)
-if [ "\${REPORT_COUNT}" -eq 0 ]; then
-  for candidate in /opt/MetricGuard/Reports/oss_*/; do
-    c=\$(ls "\${candidate}"mg_*.json 2>/dev/null | wc -l)
-    if [ "\${c}" -gt 0 ]; then REPORT_DIR="\${candidate%/}"; REPORT_COUNT="\${c}"; break; fi
-  done
-fi
-echo "=== Reports: \${REPORT_COUNT} in \${REPORT_DIR} ==="
-if [ "\${REPORT_COUNT}" -gt 0 ]; then
-  aws s3 sync \${REPORT_DIR}/ ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/ --exclude "oss_round*/*" --region ${REGION}
-  echo "SHARD_S${SHARD}_COMPLETE reports=\${REPORT_COUNT} engine=\${HEAD_SHA}" > /tmp/shard_done
+REPORT_COUNT=\$(find "\${REPORT_DIR}" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
+set +e
+TS_HEALTH_RESULT=\$(python3 scripts/ec2/validate_ts_ssa_shard_health.py "\${REPORT_DIR}" 1)
+TS_HEALTH_EXIT=\$?
+set -e
+echo "=== Reports: executive=\${REPORT_COUNT} expected=1 ==="
+echo "=== TypeScript SSA health: \${TS_HEALTH_RESULT} ==="
+if [ "\${SCAN_EXIT}" -eq 0 ] && \
+   [ "\${REPORT_COUNT}" -eq 1 ] && [ "\${TS_HEALTH_EXIT}" -eq 0 ]; then
+  kill "\${WATCHDOG_PID}" 2>/dev/null || true
+  wait "\${WATCHDOG_PID}" 2>/dev/null || true
+  shutdown -c 2>/dev/null || true
+  [ ! -e /tmp/mg_m2m3_watchdog_fired ] || { FAILURE_REASON="watchdog_timeout"; exit 124; }
+  aws s3 rm "\${SHARD_PREFIX}/" --recursive --region ${REGION} || exit 1
+  aws s3 sync "\${REPORT_DIR}/" "\${SHARD_PREFIX}/" --exclude "oss_round*/*" --region ${REGION} || exit 1
+  printf 'SHARD_S${SHARD}_COMPLETE reports=1 expected=1 ts_health=healthy engine=%s\n' \
+    "\${HEAD_SHA}" > /tmp/shard_done
+  aws s3 cp /var/log/metricguard-shard-S${SHARD}-m2m3.log \
+    "\${SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || exit 1
+  [ -s /tmp/repo_shas.json ] || { echo "ERROR: source provenance is missing"; exit 1; }
+  aws s3 cp /tmp/repo_shas.json "\${SHARD_PREFIX}/repo_shas.json" --region ${REGION} || exit 1
+  aws s3 cp /tmp/ts_ssa_build_provenance.json \
+    "\${SHARD_PREFIX}/ts_ssa_build_provenance.json" --region ${REGION} || exit 1
+  aws s3 cp /tmp/shard_done "\${SHARD_PREFIX}/_DONE" --region ${REGION} || exit 1
 else
-  echo "SHARD_S${SHARD}_FAILED reports=0 exit=\${SCAN_EXIT}" > /tmp/shard_done
+  FAILURE_REASON="scan_or_ts_health_failed reports=\${REPORT_COUNT} exit=\${SCAN_EXIT} ts_health=\${TS_HEALTH_RESULT}"
+  exit 1
 fi
-aws s3 cp /var/log/metricguard-shard-S${SHARD}-m2m3.log ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/shard-S${SHARD}.log --region ${REGION}
-[ -f /tmp/repo_shas.json ] && aws s3 cp /tmp/repo_shas.json ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/repo_shas.json --region ${REGION}
-aws s3 cp /tmp/shard_done ${S3_BUCKET}/${ROUND}/shard-S${SHARD}/_DONE --region ${REGION}
-echo "=== M2+M3 canary Shard S${SHARD} COMPLETE — shutting down ==="
+echo "=== M2+M3 canary Shard S${SHARD} finished — shutting down ==="
+trap - EXIT
 shutdown -h now
 USERDATA_EOF
 )
+
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
+  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
+  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds EC2's 16384-byte limit (${USER_DATA_BYTES})." >&2
+    exit 2
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    continue
+  fi
 
   INSTANCE_ID=$(aws ec2 run-instances --region "$REGION" --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" --key-name "$KEY_NAME" --security-group-ids "$SG_ID" \
@@ -253,6 +370,11 @@ USERDATA_EOF
   fi
   sleep 2
 done
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All M2+M3 user-data payloads fit EC2's 16384-byte limit."
+  exit 0
+fi
 
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 

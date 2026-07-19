@@ -22,9 +22,23 @@ KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
 S3_BUCKET="metricguard-mega-scans-REDACTED"
-# Branch to clone on the EC2 host. Override with MG_SCAN_BRANCH=<branch> to pin a
-# specific fix commit for Gate-B provenance (must be pushed to origin first).
-BRANCH="${MG_SCAN_BRANCH:-main}"
+# Exact engine commit to clone on the EC2 host (must be pushed first).
+BRANCH="${MG_SCAN_BRANCH:-}"
+INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-360}"
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+if ! [[ "$BRANCH" =~ ^[0-9a-fA-F]{40}$ ]]; then
+  echo "ERROR: MG_SCAN_BRANCH must be a full 40-hex commit SHA." >&2
+  exit 2
+fi
+BRANCH="$(printf '%s' "$BRANCH" | tr 'A-F' 'a-f')"
+if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
+  exit 2
+fi
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
 
 # Trap directories to benchmark. One spot instance per entry.
 TRAP_DIRS=("Traps" "Traps_enterprise_ssa_pri")
@@ -39,6 +53,14 @@ echo ""
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  AMI_ID="validation-only"
+  VPC_ID="validation-only"
+  SG_ID="validation-only"
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+else
 
 # Get latest Amazon Linux 2023 ARM64 AMI
 AMI_ID=$(aws ec2 describe-images \
@@ -106,6 +128,7 @@ if [ -z "$PROFILE_ARN" ] || [ "$PROFILE_ARN" = "None" ]; then
 fi
 echo "IAM Profile: $PROFILE_ARN"
 echo ""
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # User-data template (runs ON the instance)
@@ -121,6 +144,7 @@ echo ""
 USER_DATA_TEMPLATE=$(cat << 'USERDATA_EOF'
 #!/bin/bash
 exec > /var/log/metricguard-benchmark.log 2>&1
+set -euo pipefail
 set -x
 
 # ──────────────────────────────────────────────────────────────
@@ -135,6 +159,49 @@ echo "Timezone: $(date) ($(cat /etc/timezone 2>/dev/null || readlink /etc/localt
 
 TRAP_DIR="__TRAP_DIR__"
 S3_SUBDIR="__S3_SUBDIR__"
+SCAN_REF="__BRANCH__"
+BUCKET="metricguard-mega-scans-REDACTED"
+RUN_ID="run-$(date +%Y-%m-%d-%H%M%S)-${S3_SUBDIR}-${SCAN_REF:0:12}-$$"
+
+# Every bootstrap/scan failure writes a durable marker and terminates the spot.
+publish_failure() {
+  reason="$1"
+  rc="$2"
+  set +e
+  engine_sha="${HEAD_SHA:-unverified}"
+  echo "ERROR: Trap benchmark failed reason=${reason} exit=${rc}"
+  printf 'FAILED reason=%s exit=%s trap_dir=%s run_id=%s requested_engine=%s engine=%s\n' \
+    "$reason" "$rc" "$TRAP_DIR" "$RUN_ID" "$SCAN_REF" "$engine_sha" \
+    > /tmp/trap_benchmark_failed
+  aws s3 cp /tmp/trap_benchmark_failed \
+    "s3://${BUCKET}/${RUN_ID}/_FAILED" --region us-east-1 || true
+  aws s3 cp /var/log/metricguard-benchmark.log \
+    "s3://${BUCKET}/${RUN_ID}/ec2_run.log" --region us-east-1 || true
+}
+benchmark_exit() {
+  rc=$?
+  trap - EXIT
+  if [ "$rc" -eq 0 ]; then
+    return
+  fi
+  kill "${WATCHDOG_PID:-}" 2>/dev/null || true
+  shutdown -c 2>/dev/null || true
+  publish_failure "process_exit" "$rc"
+  shutdown -h now || true
+}
+trap benchmark_exit EXIT
+# Kernel shutdown is a backstop. The independent watchdog emits _FAILED first,
+# then requests shutdown; a final forced halt prevents a wedged shutdown path.
+shutdown -h +$(( __MAX_MINUTES__ + 2 )) \
+  "MetricGuard trap watchdog backstop" || true
+(
+  sleep $(( __MAX_MINUTES__ * 60 ))
+  publish_failure "watchdog_timeout" 124
+  /sbin/shutdown -h now || true
+  sleep 120
+  halt -f
+) &
+WATCHDOG_PID=$!
 
 echo "Starting MetricGuard Trap Benchmark (${TRAP_DIR})..."
 CORES=$(nproc)
@@ -176,13 +243,20 @@ fi
 # ──────────────────────────────────────────────────────────────
 cd /opt
 GH_AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
-git clone --depth 1 --branch __BRANCH__ \
+git clone \
   -c http."https://github.com/".extraheader="AUTHORIZATION: basic ${GH_AUTH}" \
   "https://github.com/Yossi-Cohen19/MetricGuard.git"
+cd MetricGuard
+git checkout --detach "$SCAN_REF"
+HEAD_SHA=$(git rev-parse HEAD)
+HEAD_SHA_NORMALIZED=$(printf '%s' "$HEAD_SHA" | tr 'A-F' 'a-f')
+if [ "$HEAD_SHA_NORMALIZED" != "$SCAN_REF" ]; then
+  echo "ERROR: checked-out HEAD ${HEAD_SHA} does not match ${SCAN_REF}"
+  exit 1
+fi
 unset GH_TOKEN GH_AUTH
 set -x  # resume tracing — secret no longer in scope
-cd MetricGuard
-echo "=== cloned branch __BRANCH__ @ commit $(git rev-parse --short HEAD) ==="
+echo "=== cloned ref ${SCAN_REF} @ commit ${HEAD_SHA} ==="
 
 python3.11 -m venv .venv
 source .venv/bin/activate
@@ -200,8 +274,13 @@ cd /opt/MetricGuard
 
 # Build TS SSA engine
 cd metricguard/scanners/deep_scan/typescript
-npm install typescript 2>&1 || echo "WARN: npm install failed"
-npx tsc --project tsconfig.json 2>&1 || echo "WARN: TS SSA build failed"
+npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || { echo "ERROR: TS SSA npm ci failed"; exit 1; }
+npm run build --silent || { echo "ERROR: TS SSA build failed"; exit 1; }
+git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_type_checker.js || { echo "ERROR: generated TS SSA JavaScript differs from the pinned commit"; exit 1; }
+[ -s mg-ts-taint.js ] || { echo "ERROR: generated TS SSA entrypoint missing"; exit 1; }
+TS_SSA_SHA=$(sha256sum mg-ts-taint.js | awk '{print $1}')
+printf '{"engine_source":"%s","ts_js_sha256":"%s"}\n' \
+  "$HEAD_SHA" "$TS_SSA_SHA" > /tmp/ts_ssa_build_provenance.json
 cd /opt/MetricGuard
 
 # Build Java SSA engine (fat JAR — arch-independent)
@@ -243,8 +322,6 @@ echo "Engine ready: $(metricguard --version 2>/dev/null || echo 'unknown')"
 # ──────────────────────────────────────────────────────────────
 # 4. Config
 # ──────────────────────────────────────────────────────────────
-BUCKET="metricguard-mega-scans-REDACTED"
-RUN_ID="run-$(date +%Y-%m-%d-%H%M)-${S3_SUBDIR}"
 WORKERS=$((CORES * 80 / 100))
 [ "$WORKERS" -lt 10 ] && WORKERS=10
 
@@ -257,18 +334,23 @@ START_TIME=$(date +%s)
 # 5. Scan the trap dir
 # ──────────────────────────────────────────────────────────────
 echo "Scanning ${TRAP_DIR}/ ..."
+set +e
 metricguard scan "${TRAP_DIR}/" \
   --format json \
   --output Reports/mega_scan.json \
   --workers "$WORKERS" --ssa-timeout 3600
 RC=$?
+set -e
 if [ "$RC" -ge 2 ]; then
-  echo "WARN: Scan failed (exit $RC)"
+  echo "ERROR: Scan failed (exit $RC)"
+  exit "$RC"
 fi
 
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 echo "Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
+python3 scripts/ec2/validate_ts_ssa_shard_health.py \
+  --single-report Reports/mega_scan.json
 
 # ──────────────────────────────────────────────────────────────
 # 6. Evaluate & Print Scorecard
@@ -282,11 +364,9 @@ else
   EVAL_SCRIPT="scripts/benchmark/evaluate_benchmark.py"
 fi
 
-if [ -f "${EVAL_SCRIPT}" ]; then
-  python "${EVAL_SCRIPT}" Reports/mega_scan.json || echo "WARN: evaluator failed"
-else
-  echo "WARN: evaluator script ${EVAL_SCRIPT} not found; uploading raw scan only"
-fi
+[ -f "${EVAL_SCRIPT}" ] || { echo "ERROR: evaluator ${EVAL_SCRIPT} not found"; exit 1; }
+python "${EVAL_SCRIPT}" Reports/mega_scan.json
+python3 -c 'import json; json.load(open("Reports/benchmark_scorecard.json", encoding="utf-8"))'
 
 python3 -c "
 import json, os
@@ -311,12 +391,18 @@ for lang, d in sorted(sc.get('per_language', {}).items(), key=lambda x: x[1].get
 echo "Uploading to s3://$BUCKET/$RUN_ID/ ..."
 
 # Scorecard + scan report
-aws s3 cp Reports/benchmark_scorecard.json "s3://$BUCKET/$RUN_ID/benchmark_scorecard.json" 2>/dev/null || true
-aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json" || true
+aws s3 cp Reports/benchmark_scorecard.json "s3://$BUCKET/$RUN_ID/benchmark_scorecard.json"
+aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json"
+aws s3 cp /tmp/ts_ssa_build_provenance.json \
+  "s3://$BUCKET/$RUN_ID/ts_ssa_build_provenance.json"
 
 # EC2 run log
 cp /var/log/metricguard-benchmark.log Reports/ec2_run.log 2>/dev/null || true
-aws s3 cp Reports/ec2_run.log "s3://$BUCKET/$RUN_ID/ec2_run.log" || true
+aws s3 cp Reports/ec2_run.log "s3://$BUCKET/$RUN_ID/ec2_run.log"
+
+printf 'TRAP_COMPLETE trap_dir=%s elapsed=%s requested_engine=%s engine=%s ts_health=healthy\n' \
+  "$TRAP_DIR" "$ELAPSED" "$SCAN_REF" "$HEAD_SHA" > /tmp/trap_benchmark_done
+aws s3 cp /tmp/trap_benchmark_done "s3://$BUCKET/$RUN_ID/_DONE"
 
 echo ""
 echo "Done! Scan time: ${ELAPSED}s ($((ELAPSED / 60))m) — ${TRAP_DIR}"
@@ -327,6 +413,9 @@ echo "Results: s3://$BUCKET/$RUN_ID/"
 # stop+terminate sequence. Matches the active-findings launcher's
 # user-data trailer at line 591 of open_ec2_active_findings_scan.sh.
 echo "Shutting down — S3 upload is the durable handoff."
+kill "$WATCHDOG_PID" 2>/dev/null || true
+shutdown -c 2>/dev/null || true
+trap - EXIT
 shutdown -h now
 USERDATA_EOF
 )
@@ -346,6 +435,17 @@ for TRAP_DIR in "${TRAP_DIRS[@]}"; do
   USER_DATA="${USER_DATA_TEMPLATE//__TRAP_DIR__/$TRAP_DIR}"
   USER_DATA="${USER_DATA//__S3_SUBDIR__/$S3_SUBDIR}"
   USER_DATA="${USER_DATA//__BRANCH__/$BRANCH}"
+  USER_DATA="${USER_DATA//__MAX_MINUTES__/$INSTANCE_MAX_MINUTES}"
+
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
+  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
+  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
+    echo "ERROR: ${TRAP_DIR} user data exceeds EC2's 16384-byte limit." >&2
+    exit 2
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    continue
+  fi
 
   echo "Launching ${INSTANCE_TYPE} (spot) for ${TRAP_DIR}..."
 
@@ -373,6 +473,11 @@ for TRAP_DIR in "${TRAP_DIRS[@]}"; do
   # Stagger so we don't hammer the AMI lookup / IAM endpoint.
   sleep 3
 done
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All trap user-data payloads fit EC2's 16384-byte limit."
+  exit 0
+fi
 
 echo ""
 echo "Waiting 20s for public IPs to land on the spot instances..."
