@@ -83,6 +83,12 @@ INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
+# The corpus hosts are c7g.16xlarge (64 vCPU / 128 GiB), where Round1026's
+# four-way TS project fanout completed materially faster than the Round1027
+# two-way default. Keep developer machines on the scanner's conservative
+# default while restoring the proven corpus-host fanout. Callers may still
+# override this for customer-sized hardware lanes.
+TS_SSA_PROJECT_PARALLEL="${MG_TS_SSA_PROJECT_PARALLEL:-4}"
 # Render and byte-check every shard payload without creating instances. EC2
 # rejects user data above 16 KiB; use this preflight whenever bootstrap content
 # changes so a launch cannot fail shard-by-shard after capacity is requested.
@@ -840,6 +846,7 @@ if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
 echo "  MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING}"
+echo "  MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL}"
 echo "================================================================"
 echo ""
 
@@ -1160,7 +1167,7 @@ set -x
 
 # ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -qfc 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
