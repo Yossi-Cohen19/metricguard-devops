@@ -87,6 +87,10 @@ SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
 # so corpus hosts and customer machines use the same bounded policy. This is an
 # optional explicit override for controlled experiments and emergency rollback.
 TS_SSA_PROJECT_PARALLEL="${MG_TS_SSA_PROJECT_PARALLEL:-}"
+if [ -n "$TS_SSA_PROJECT_PARALLEL" ] && ! [[ "$TS_SSA_PROJECT_PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: MG_TS_SSA_PROJECT_PARALLEL must be empty or a positive decimal integer." >&2
+  exit 2
+fi
 # Render and byte-check every shard payload without creating instances. EC2
 # rejects user data above 16 KiB; use this preflight whenever bootstrap content
 # changes so a launch cannot fail shard-by-shard after capacity is requested.
@@ -866,24 +870,26 @@ VPC_ID=$(aws ec2 describe-subnets \
   --output text)
 echo "VPC: $VPC_ID"
 
+SECURITY_GROUP_NAME="metricguard-benchmark-no-ingress"
 SG_ID=$(aws ec2 describe-security-groups \
   --region "$REGION" \
-  --filters "Name=group-name,Values=metricguard-benchmark" "Name=vpc-id,Values=$VPC_ID" \
+  --filters "Name=group-name,Values=$SECURITY_GROUP_NAME" "Name=vpc-id,Values=$VPC_ID" \
   --query 'SecurityGroups[0].GroupId' \
   --output text 2>/dev/null)
 
 if [ "$SG_ID" = "None" ] || [ -z "$SG_ID" ]; then
-  echo "Creating security group in VPC $VPC_ID..."
-  SG_ID=$(aws ec2 create-security-group \
-    --group-name metricguard-benchmark \
-    --description "MetricGuard benchmark SSH access" \
-    --vpc-id "$VPC_ID" \
-    --region "$REGION" \
-    --query 'GroupId' --output text)
-  aws ec2 authorize-security-group-ingress \
-    --group-id "$SG_ID" \
-    --protocol tcp --port 22 --cidr 0.0.0.0/0 \
-    --region "$REGION"
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    SG_ID="validation-no-ingress"
+    echo "Security group preflight: would create $SECURITY_GROUP_NAME with no ingress"
+  else
+    echo "Creating no-ingress security group in VPC $VPC_ID..."
+    SG_ID=$(aws ec2 create-security-group \
+      --group-name "$SECURITY_GROUP_NAME" \
+      --description "MetricGuard benchmark egress only - no inbound access" \
+      --vpc-id "$VPC_ID" \
+      --region "$REGION" \
+      --query 'GroupId' --output text)
+  fi
 fi
 echo "Security Group: $SG_ID"
 
