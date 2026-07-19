@@ -52,6 +52,7 @@ REGION="us-east-1"
 NUM_SHARDS=28
 WORKERS="${MG_WORKERS:-62}"
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
+S3_BUCKET_NAME="${S3_BUCKET#s3://}"
 # Round name is MANDATORY. The previous silent default `round72` caused
 # repeated orphaned-instance incidents: a bare launch named every shard
 # `metricguard-round72-active-S*`, and when a shard hung past
@@ -1031,13 +1032,22 @@ shard_map_sha() {
 # remain available until a complete healthy replacement clears the prefix.
 if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   if [ -z "${ONLY_SHARDS}" ]; then
-    _round_objects=$(aws s3 ls "${S3_BUCKET}/${ROUND}/" --recursive --region "$REGION" 2>&1)
+    # `aws s3 ls` exits 1 for a valid, empty/non-existent prefix on current
+    # AWS CLI builds.  Use the low-level API so an empty fresh target is a
+    # successful zero while permission/network errors still fail closed.
+    _round_objects=$(aws s3api list-objects-v2 \
+      --bucket "$S3_BUCKET_NAME" \
+      --prefix "${ROUND}/" \
+      --max-keys 1 \
+      --region "$REGION" \
+      --query 'KeyCount' \
+      --output text 2>&1)
     _round_s3_rc=$?
-    if [ "$_round_s3_rc" -ne 0 ]; then
+    if [ "$_round_s3_rc" -ne 0 ] || ! [[ "$_round_objects" =~ ^[0-9]+$ ]]; then
       echo "ERROR: unable to verify fresh S3 target ${S3_BUCKET}/${ROUND}/: ${_round_objects}" >&2
       exit 2
     fi
-    if [ -n "${_round_objects}" ]; then
+    if [ "${_round_objects}" -ne 0 ]; then
       echo "ERROR: fresh-run round root is not empty: ${S3_BUCKET}/${ROUND}/" >&2
       echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
       exit 2
@@ -1058,13 +1068,19 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
       _expected_count=$(( _expected_count + 1 ))
     done
     if [ -z "${ONLY_SHARDS}" ]; then
-      _existing_objects=$(aws s3 ls "${_preflight_prefix}/" --recursive --region "$REGION" 2>&1)
+      _existing_objects=$(aws s3api list-objects-v2 \
+        --bucket "$S3_BUCKET_NAME" \
+        --prefix "${ROUND}/shard-S${_preflight_shard}/" \
+        --max-keys 1 \
+        --region "$REGION" \
+        --query 'KeyCount' \
+        --output text 2>&1)
       _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
+      if [ "$_s3_rc" -ne 0 ] || ! [[ "$_existing_objects" =~ ^[0-9]+$ ]]; then
         echo "ERROR: unable to verify fresh S3 target ${_preflight_prefix}/: ${_existing_objects}" >&2
         exit 2
       fi
-      if [ -n "${_existing_objects}" ]; then
+      if [ "${_existing_objects}" -ne 0 ]; then
         echo "ERROR: fresh-run target is not empty: ${_preflight_prefix}/" >&2
         echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
         exit 2
