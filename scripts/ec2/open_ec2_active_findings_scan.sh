@@ -83,12 +83,10 @@ INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
-# The corpus hosts are c7g.16xlarge (64 vCPU / 128 GiB), where Round1026's
-# four-way TS project fanout completed materially faster than the Round1027
-# two-way default. Keep developer machines on the scanner's conservative
-# default while restoring the proven corpus-host fanout. Callers may still
-# override this for customer-sized hardware lanes.
-TS_SSA_PROJECT_PARALLEL="${MG_TS_SSA_PROJECT_PARALLEL:-4}"
+# The scanner auto-tunes TS project fanout from process-visible CPU and memory,
+# so corpus hosts and customer machines use the same bounded policy. This is an
+# optional explicit override for controlled experiments and emergency rollback.
+TS_SSA_PROJECT_PARALLEL="${MG_TS_SSA_PROJECT_PARALLEL:-}"
 # Render and byte-check every shard payload without creating instances. EC2
 # rejects user data above 16 KiB; use this preflight whenever bootstrap content
 # changes so a launch cannot fail shard-by-shard after capacity is requested.
@@ -846,7 +844,7 @@ if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
 echo "  MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING}"
-echo "  MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL}"
+echo "  MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL:-auto}"
 echo "================================================================"
 echo ""
 
