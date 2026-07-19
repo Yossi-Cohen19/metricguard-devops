@@ -16,7 +16,7 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1019 and 1020
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1025 and 1026
 #   on c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -24,10 +24,10 @@
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28 (Round 1021 operator choice): the max-of-R1019/R1020 model totals
-#   42,073 scan-seconds across all 458 repositories. Kubernetes is the
-#   unsplittable 2,808s floor, so the timing model predicts no shorter makespan
-#   beyond 15 shards. Round 1021 nevertheless keeps the established 28-shard
+# WHY 28 (Round 1027 operator choice): the max-of-R1025/R1026 model totals
+#   59,061 scan-seconds across all 458 repositories. PostHog is the
+#   unsplittable 3,312s floor, so the timing model predicts no shorter makespan
+#   beyond 18 shards. Round 1027 nevertheless keeps the established 28-shard
 #   fleet shape for capacity hedge and repository isolation.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
@@ -597,17 +597,18 @@ REPOS=(
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
 # ONE integer per REPOS[] entry, SAME ORDER (458 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across Rounds 1021 and 1022
+# per-repo max SCAN_RESULT `elapsed=` across Rounds 1025 and 1026
 # (c7g.16xlarge, 62 workers). Drives the LPT balancer below: repos scan
 # sequentially within a shard, so shard wall == sum of its repos' scan times.
 # Keep in sync with REPOS — on count mismatch the balancer logs a warning and
 # falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-17 from complete 458/458 Round 1021 and Round 1022 timing
-# extracts (post classifier hot-path perf fixes). The max table sums to 45,502s;
-# its measured LPT floor is kubernetes at 2,269s. Digest of the
+# REGENERATED 2026-07-19 from Round 1025 (449/458; one terminated shard) and
+# complete Round 1026 (458/458) timing extracts. Missing Round 1025 rows use
+# their Round 1026 value; all others take the cross-round max. The table sums
+# to 59,061s; its measured LPT floor is posthog at 3,312s. Digest of the
 # single-space-joined values:
-# 1bd09927dcd2cb54a122d39ecfc4500846fe42b1e68b2e948d9e14304b957a7b.
+# e72dc3473d5c50750cb10aa992ca1dbb7be255858bee02b9879a54493e9cb91a.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -618,35 +619,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  896 107 32 10 15 30 34 85 140 51 38 14 26 10 54 126
-  16 64 397 17 23 70 69 15 21 48 75 42 14 74 35 46
-  47 9 18 20 40 80 197 70 202 21 60 52 27 69 26 7
-  50 223 8 194 479 28 106 101 218 58 52 185 17 39 36 19
-  25 31 103 24 173 25 596 138 86 44 80 40 28 286 34 43
-  24 15 11 68 6 97 35 52 543 83 7 18 20 25 49 34
-  9 99 9 22 12 93 194 54 65 39 20 78 34 110 55 22
-  13 13 27 128 35 42 407 41 23 14 31 84 98 24 159 44
-  136 27 188 13 177 61 34 49 24 28 51 48 58 15 554 40
-  178 24 160 37 32 677 168 50 10 84 21 43 45 31 37 13
-  42 48 84 113 63 68 32 26 51 19 24 20 13 735 26 7
-  293 57 60 9 41 95 44 78 396 29 14 29 242 24 24 16
-  61 1579 12 50 32 11 45 11 70 43 274 11 65 584 11 40
-  5 165 120 43 24 19 34 40 105 160 109 101 23 50 26 106
-  8 29 25 124 140 129 26 11 8 45 18 17 30 246 209 1209
-  75 59 28 11 24 17 52 95 121 155 16 53 91 16 52 57
-  370 371 40 92 74 105 39 55 18 58 57 22 81 13 236 113
-  35 43 7 40 887 46 21 174 30 50 13 29 68 28 43 1374
-  14 21 36 66 78 45 30 155 11 49 15 12 71 89 38 33
-  33 515 34 19 74 61 75 18 7 23 32 48 37 58 72 417
-  81 436 140 80 65 233 43 9 142 23 49 46 132 284 25 141
-  36 37 66 31 23 113 91 181 11 338 386 14 31 10 60 79
-  37 190 62 14 25 98 30 78 58 34 6 47 44 248 94 221
-  55 665 37 57 16 132 20 14 32 37 72 11 21 12 11 138
-  61 174 551 47 29 550 55 62 43 49 44 28 73 67 2269 20
-  33 38 47 24 61 58 228 613 55 33 119 34 66 165 112 28
-  25 84 11 37 11 181 49 29 111 62 11 78 57 156 296 46
-  44 40 83 43 47 18 10 55 20 304 43 27 13 72 21 37
-  142 33 186 198 233 65 22 13 30 100
+  1132 107 60 15 16 30 34 96 142 60 51 14 18 11 61 123
+  16 69 397 17 22 57 109 14 22 82 83 42 13 79 31 46
+  48 17 21 29 42 87 43 74 1413 32 58 87 29 66 33 6
+  43 217 8 486 451 119 165 97 218 59 65 187 16 36 39 19
+  25 29 175 60 177 27 179 153 331 89 87 63 31 247 33 43
+  45 14 12 66 5 104 35 56 853 65 8 25 20 26 196 35
+  9 71 9 23 10 93 192 50 121 40 21 70 39 106 37 21
+  16 12 52 236 31 43 184 41 23 15 71 61 105 25 163 43
+  133 41 247 14 134 58 42 135 50 28 49 45 73 76 548 40
+  174 25 151 38 38 660 72 46 10 388 21 46 50 31 49 13
+  34 56 301 159 60 80 30 27 49 22 25 20 13 458 25 8
+  280 70 61 10 44 110 52 79 355 29 15 30 214 36 63 16
+  60 246 21 45 31 9 28 24 78 42 270 11 65 289 10 40
+  5 188 218 43 33 25 40 37 96 162 108 145 23 56 16 108
+  8 25 26 122 143 79 26 12 8 59 23 17 49 358 375 1229
+  85 59 136 11 24 17 51 77 413 195 16 65 101 18 51 68
+  397 505 47 368 68 116 41 278 19 66 137 31 82 14 289 90
+  26 61 8 45 233 39 22 129 81 56 15 31 75 28 34 3312
+  15 21 34 63 83 44 30 157 12 61 17 12 83 78 36 178
+  33 544 40 20 69 66 256 12 7 23 29 51 48 60 170 421
+  122 468 141 86 286 241 371 9 142 22 39 46 152 1253 25 153
+  117 36 52 22 22 139 168 205 12 339 392 14 31 10 114 83
+  33 187 56 14 37 103 31 93 57 33 6 54 47 268 73 221
+  46 945 39 56 16 134 19 16 31 39 147 11 38 10 12 162
+  57 277 186 54 40 460 52 67 47 71 47 35 77 68 1876 28
+  42 36 275 29 124 59 235 568 341 33 104 34 99 97 189 28
+  26 165 12 39 10 354 97 44 120 73 14 117 54 164 331 43
+  194 41 428 43 47 20 10 60 20 290 270 27 13 79 21 36
+  162 33 394 2905 2679 60 22 14 32 301
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -816,7 +817,8 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
     # under the floor is deliberate — it absorbs repo growth between rounds — so
     # a WARN on every run would just get ignored.
     if [ "${_heavy_m}" -gt 0 ] && [ "${_ideal_m}" -lt "$(( _heavy_m * 9 / 10 ))" ]; then
-      _sweet=$(( _summ / _heavy_m ))
+      # Ceiling, not floor: a fractional shard cannot carry the residual load.
+      _sweet=$(( (_summ + _heavy_m - 1) / _heavy_m ))
       echo ">>> WARN: ideal load (~${_ideal_m}m) is well BELOW the floor (~${_heavy_m}m) — shards will idle."
       echo "          ~${_sweet} shards would hit the same makespan for less spot spend."
     fi
