@@ -8,6 +8,9 @@ set -uo pipefail
 
 SHARD="${1:?usage: tail_shard.sh <shard-number>}"
 SIDECAR="${HOME}/.metricguard/current_scan"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=scripts/ec2/tail_shard_s3_monitor.sh
+source "${SCRIPT_DIR}/tail_shard_s3_monitor.sh"
 
 if [ ! -f "$SIDECAR" ]; then
   echo "ERROR: $SIDECAR not found." >&2
@@ -20,6 +23,10 @@ source "$SIDECAR"
 : "${ROUND:?ROUND not set in $SIDECAR}"
 : "${REGION:?REGION not set in $SIDECAR}"
 : "${KEY_NAME:?KEY_NAME not set in $SIDECAR}"
+
+metricguard_terminal_shard_marker "${ROUND}" "${REGION}" "S${SHARD}"
+MARKER_STATUS=$?
+[ "${MARKER_STATUS}" -eq 3 ] || exit "${MARKER_STATUS}"
 
 # The launcher's Name-tag MIDDLE segment varies by launcher generation:
 # `-active-` (archived 263-repo launcher), `-combined-` (current canonical
@@ -44,15 +51,17 @@ for attempt in 1 2 3 4 5 6; do
 done
 
 if [ -z "$IP" ] || [ "$IP" = "None" ]; then
-  echo "ERROR: could not resolve a running IP for ${TAG}" >&2
-  exit 1
+  echo "No running IP resolved for ${TAG}; checking durable round status."
+  metricguard_monitor_shard_via_s3 "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
+  exit $?
 fi
 
 echo "S${SHARD} → ${IP}"
 echo "----"
 
-# Canonical corpus fleets use an egress-only security group. Avoid looking
-# hung after IP resolution when TCP/22 is intentionally unreachable.
+# Canonical corpus fleets use an egress-only security group. Monitor durable
+# EC2/S3 status instead of returning a synthetic task failure when TCP/22 is
+# intentionally unreachable.
 if ! ssh \
   -o BatchMode=yes \
   -o ConnectTimeout=5 \
@@ -60,11 +69,8 @@ if ! ssh \
   -o UserKnownHostsFile=/dev/null \
   -i "${HOME}/.ssh/${KEY_NAME}.pem" \
   "ec2-user@${IP}" true >/dev/null 2>&1; then
-  echo "EC2 state: running"
-  echo "Live SSH tail unavailable: this fleet's security group has zero ingress."
-  echo "The instance is working, but VS Code cannot read its private log over port 22."
-  echo "Round status: aws s3 ls s3://metricguard-mega-scans-REDACTED/${ROUND}/ --recursive --region ${REGION}"
-  exit 3
+  metricguard_monitor_shard_via_s3 "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
+  exit $?
 fi
 
 exec ssh \
