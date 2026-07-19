@@ -71,11 +71,26 @@ echo "S${SHARD} → ${IP}"
 echo "Out:   ${OUT_DIR}"
 echo "----"
 
+if ! ssh \
+  -o BatchMode=yes \
+  -o ConnectTimeout=5 \
+  -o StrictHostKeyChecking=no \
+  -o UserKnownHostsFile=/dev/null \
+  -i "${HOME}/.ssh/${KEY_NAME}.pem" \
+  "ec2-user@${IP}" true >/dev/null 2>&1; then
+  echo "EC2 state: running"
+  echo "Live SSH tail unavailable: this fleet's security group has zero ingress."
+  echo "The instance is working, but VS Code cannot read its private log over port 22."
+  echo "Round status: aws s3 ls s3://metricguard-mega-scans-REDACTED/${ROUND}/ --recursive --region ${REGION}"
+  exit 3
+fi
+
 # Remote loop: poll OUT_DIR every 3s for the most-recently-modified .scan_log,
 # tail it, and re-tail when a newer one appears. Reset terminal on switch so
 # the previous repo's Rich frames don't bleed into the new one.
 exec ssh \
   -t \
+  -o ConnectTimeout=8 \
   -o StrictHostKeyChecking=no \
   -o UserKnownHostsFile=/dev/null \
   -o ServerAliveInterval=60 \

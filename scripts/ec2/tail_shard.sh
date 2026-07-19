@@ -50,7 +50,25 @@ fi
 
 echo "S${SHARD} → ${IP}"
 echo "----"
+
+# Canonical corpus fleets use an egress-only security group. Avoid looking
+# hung after IP resolution when TCP/22 is intentionally unreachable.
+if ! ssh \
+  -o BatchMode=yes \
+  -o ConnectTimeout=5 \
+  -o StrictHostKeyChecking=no \
+  -o UserKnownHostsFile=/dev/null \
+  -i "${HOME}/.ssh/${KEY_NAME}.pem" \
+  "ec2-user@${IP}" true >/dev/null 2>&1; then
+  echo "EC2 state: running"
+  echo "Live SSH tail unavailable: this fleet's security group has zero ingress."
+  echo "The instance is working, but VS Code cannot read its private log over port 22."
+  echo "Round status: aws s3 ls s3://metricguard-mega-scans-REDACTED/${ROUND}/ --recursive --region ${REGION}"
+  exit 3
+fi
+
 exec ssh \
+  -o ConnectTimeout=8 \
   -o StrictHostKeyChecking=no \
   -o UserKnownHostsFile=/dev/null \
   -o ServerAliveInterval=60 \
