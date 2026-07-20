@@ -1,0 +1,66 @@
+# release-materialize-check.yml — G3 release-governance leak gate
+# ============================================================================
+# Enforces the private -> public repository split. The public tree is
+# GENERATED ONLY by scripts/factory/release/materialize.py from the
+# release_inventory.yml allowlist; it is never hand-edited. This job
+# materializes the public tree into a temporary directory (deny-by-default:
+# only PUBLISH / THIN_PUBLIC paths are copied) and then runs the release leak
+# scanner over it, FAILING the job on any leaked engine source, private report,
+# plaintext rule, secret, or build-path artifact.
+#
+# This workflow is DISABLED for automatic runs: it has NO push and NO
+# pull_request triggers and runs only via manual workflow_dispatch. It does NOT
+# flip repository visibility and must never be used to publish or make anything
+# public. Do NOT add automatic triggers or visibility changes here.
+name: release-materialize-check
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_dir:
+        description: >-
+          Prepared build/source tree to materialize the public tree from
+          (e.g. a built dist/ candidate). Deny-by-default fails on any
+          unclassified path, so point this at a curated build tree, not the
+          repository root.
+        required: false
+        default: dist/public-src
+
+permissions:
+  contents: read
+
+jobs:
+  leak-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install PyYAML
+        run: python -m pip install --quiet pyyaml
+
+      - name: Materialize public tree (deny-by-default allowlist)
+        env:
+          SOURCE_DIR: ${{ github.event.inputs.source_dir }}
+        run: |
+          # Fail-closed guard: a missing source tree must never read as PASS.
+          # Path.rglob on a nonexistent dir yields nothing, so without this
+          # check a dispatch before the R1/G1 build tree exists would
+          # "materialize" 0 files and report a misleading green.
+          if [ ! -d "${SOURCE_DIR}" ]; then
+            echo "::error::source_dir '${SOURCE_DIR}' does not exist in this checkout — the release build tree has not been produced yet; nothing was checked."
+            exit 1
+          fi
+          python -m scripts.factory.release.materialize \
+            "${SOURCE_DIR}" "${RUNNER_TEMP}/public-tree" \
+            --inventory Reports/audits/pre_launch_final/factory/release_inventory.yml
+
+      - name: Release leak scan of generated tree (defense in depth)
+        run: |
+          python -m scripts.factory.leak_scan \
+            "${RUNNER_TEMP}/public-tree" --mode release
