@@ -16,13 +16,31 @@ Key handling: the Ed25519 signing key is a raw 32-byte seed stored as a
 (mode 0600) + ``<prefix>.pub.hex`` pair; the public hex is what release
 artifacts configure as the pinned trust root.
 
+At-rest blob encryption (DEC-010(i)): every rule blob is AES-256-GCM
+encrypted, keyed from a separate raw 32-byte symmetric secret stored as a
+64-hex-char file (``--obfuscation-key``). ``gen-obfkey`` writes a fresh key
+file (mode 0600); the release pipeline embeds the same raw bytes as the
+pinned production obfuscation key (mirrors the Ed25519 trust-root pinning).
+This key is a build-time deterrence measure, not a secrecy guarantee against
+full binary reverse-engineering — see ``metricguard/core/rulepack.py``'s
+module docstring for the honest threat boundary.
+
+``build`` also emits an unsigned ``<out>.internal_record.json`` sidecar next
+to the pack, carrying internal provenance (``--round-reference`` and other
+build identifiers) that is deliberately kept OUT of the signed,
+customer-visible ``MANIFEST.json`` (the manifest wording split). That sidecar
+must never ship inside a customer artifact.
+
 Usage::
 
     python scripts/factory/rulepack/build_rulepack.py gen-key \\
         --out-prefix /secure/rulepack-key
+    python scripts/factory/rulepack/build_rulepack.py gen-obfkey \\
+        --out /secure/rulepack-obfkey.hex
     python scripts/factory/rulepack/build_rulepack.py build \\
         --rules-dir metricguard/rules \\
         --key /secure/rulepack-key.seed.hex \\
+        --obfuscation-key /secure/rulepack-obfkey.hex \\
         --engine-build-id 1.0.0+abc1234 \\
         --rulepack-version 1.0.0 \\
         --out dist/metricguard-rulepack-1.0.0.mgrules
@@ -43,7 +61,9 @@ from metricguard.core.rulepack import (  # noqa: E402
     DEFAULT_PROTECTION_PROFILE,
     DEFAULT_ROUND_REFERENCE,
     DEFAULT_SEMGREP_COMPAT,
+    _internal_record_path,
     build_rulepack,
+    generate_obfuscation_key,
     public_raw_from_seed,
     signer_key_id_for_pubkey,
     trust_root_digest_for_pubkey,
@@ -76,8 +96,25 @@ def _cmd_gen_key(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_gen_obfkey(args: argparse.Namespace) -> int:
+    """Generate the AES-256 at-rest obfuscation key (DEC-010(i))."""
+    import hashlib
+
+    key = generate_obfuscation_key()
+    out_path = Path(args.out)
+    fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(key.hex() + "\n")
+    # Never print the key itself — only a non-sensitive fingerprint, mirroring
+    # gen-key's never-print-the-seed convention.
+    print(f"wrote {out_path} (0600)")
+    print(f"obfuscation_key_fingerprint={hashlib.sha256(key).hexdigest()[:16]}")
+    return 0
+
+
 def _cmd_build(args: argparse.Namespace) -> int:
     seed = bytes.fromhex(Path(args.key).read_text().strip())
+    obfuscation_key = bytes.fromhex(Path(args.obfuscation_key).read_text().strip())
     out = build_rulepack(
         Path(args.rules_dir),
         Path(args.out),
@@ -89,9 +126,11 @@ def _cmd_build(args: argparse.Namespace) -> int:
         protection_profile=args.protection_profile,
         created_at=args.created_at,
         support_until=args.support_until,
+        obfuscation_key=obfuscation_key,
     )
     pub = public_raw_from_seed(seed)
     print(f"built {out} ({out.stat().st_size} bytes)")
+    print(f"internal build record: {_internal_record_path(out)} (NEVER ships)")
     print(f"trust_root_digest={trust_root_digest_for_pubkey(pub)}")
     print(f"signer_key_id={signer_key_id_for_pubkey(pub)}")
     return 0
@@ -105,12 +144,23 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--out-prefix", required=True)
     gen.set_defaults(func=_cmd_gen_key)
 
-    build = sub.add_parser("build", help="build + sign a .mgrules pack")
+    gen_obf = sub.add_parser(
+        "gen-obfkey", help="generate the AES-256 at-rest obfuscation key"
+    )
+    gen_obf.add_argument("--out", required=True, help="path to write the hex key to")
+    gen_obf.set_defaults(func=_cmd_gen_obfkey)
+
+    build = sub.add_parser("build", help="build + sign + encrypt a .mgrules pack")
     build.add_argument(
         "--rules-dir", default=str(_REPO_ROOT / "metricguard" / "rules")
     )
     build.add_argument("--out", required=True)
     build.add_argument("--key", required=True, help="path to 64-hex-char seed file")
+    build.add_argument(
+        "--obfuscation-key",
+        required=True,
+        help="path to 64-hex-char AES-256 at-rest obfuscation key file",
+    )
     build.add_argument("--rulepack-version", required=True)
     build.add_argument(
         "--engine-build-id",
@@ -118,7 +168,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="enforced engine build identifier (e.g. version+shortsha)",
     )
     build.add_argument("--semgrep-compat", default=DEFAULT_SEMGREP_COMPAT)
-    build.add_argument("--round-reference", default=DEFAULT_ROUND_REFERENCE)
+    build.add_argument(
+        "--round-reference",
+        default=DEFAULT_ROUND_REFERENCE,
+        help=(
+            "internal build-record provenance ONLY — never written into the "
+            "signed customer-visible MANIFEST.json (manifest wording split); "
+            "lands in the <out>.internal_record.json sidecar"
+        ),
+    )
     build.add_argument("--protection-profile", default=DEFAULT_PROTECTION_PROFILE)
     build.add_argument("--created-at", default=None)
     build.add_argument("--support-until", default=None)

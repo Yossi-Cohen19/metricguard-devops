@@ -43,6 +43,11 @@ Forbidden categories
                     scan of a binary.
 ``unverified_pack`` a ``.mgrules`` pack that does not match the pinned descriptor.
 ``trust_override``  an environment trust override present in release mode.
+``internal_build_record`` an unsigned ``*.internal_record.json`` sidecar (DEC-010
+                    manifest wording split — see ``metricguard.core.rulepack``)
+                    present in the artifact tree. It carries internal
+                    round/campaign provenance and must never ship next to a
+                    customer-visible ``.mgrules`` pack.
 
 The scanner is pure standard library, reads at most a bounded number of bytes
 per file, and produces stable output so it can gate a build pipeline.
@@ -118,13 +123,20 @@ _PRIVATE_REPORT_MARKERS = (
 )
 
 # Protection profiles a release-mode rulepack is permitted to declare.
-# "protected-local-rulepack" is the profile the R1 pack builder emits for the
-# locked rules tree; the pack itself (digest, key id, declared profile) is
-# pinned solely via the expected-pack descriptor regenerated at build time —
-# never hardcoded here. The DEC-010 encrypted/obfuscated-at-rest profile names
-# are accepted for forward compatibility once that profile graduates.
+# "protected-local-rulepack" was the pre-DEC-010(i) signed+plaintext-DEFLATE
+# profile (kept accepted for any already-built artifact still in flight).
+# "protected-local-rulepack-encrypted-v1" is the DEC-010(i)-graduated profile
+# the R1 pack builder now emits (AES-256-GCM at-rest blob encryption; see
+# metricguard.core.rulepack.DEFAULT_PROTECTION_PROFILE). The pack itself
+# (digest, key id, declared profile) is pinned solely via the expected-pack
+# descriptor regenerated at build time — never hardcoded here.
 _ACCEPTED_PROTECTION_PROFILES = frozenset(
-    {"protected-local-rulepack", "enterprise-strict", "enterprise-standard"}
+    {
+        "protected-local-rulepack",
+        "protected-local-rulepack-encrypted-v1",
+        "enterprise-strict",
+        "enterprise-standard",
+    }
 )
 
 # Environment variables that would override rulepack trust or the active
@@ -267,6 +279,14 @@ def _is_private_report(rel: str) -> bool:
     return False
 
 
+def _is_internal_build_record(rel: str) -> bool:
+    """True for the unsigned ``*.internal_record.json`` sidecar that
+    ``metricguard.core.rulepack.build_rulepack`` emits next to a ``.mgrules``
+    pack (manifest wording split, DEC-010). It carries internal round/
+    campaign provenance and must never ship inside a customer artifact."""
+    return rel.rsplit("/", 1)[-1].endswith(".internal_record.json")
+
+
 def _is_rules_path(rel: str) -> bool:
     ext = _split_ext(rel.rsplit("/", 1)[-1])
     if ext not in (".yml", ".yaml"):
@@ -405,6 +425,15 @@ def _scan_file(
     if _is_private_report(rel):
         out.append(
             Finding(rel, "private_report", "internal report/ledger/prompt present")
+        )
+    if _is_internal_build_record(rel):
+        out.append(
+            Finding(
+                rel,
+                "internal_build_record",
+                "unsigned internal build-record sidecar present "
+                "(round/campaign provenance; must never ship)",
+            )
         )
     if rel.endswith(".js.map"):
         out.append(Finding(rel, "build_path_leak", "source map present"))
