@@ -1,0 +1,21 @@
+# F0 Cython risk-gate toolchain pins (Pre-Launch Final, Phase 3).
+#
+# Throwaway build-only venv (.venv-f0) for the F0 semantic-compatibility
+# gate. NOT a runtime/wheel dependency set — setup_f0.py builds the manifest
+# proof slice IN PLACE ONLY (build_ext --inplace) and never ships.
+#
+# --require-hashes: the sha256 hashes below are INTENTIONALLY OMITTED here.
+# They are frozen (pinned with `pip hash` / a hashed lock) at final
+# ARTIFACT_INPUT_LOCK time, bound to LOCKED_ENGINE_SHA
+# 9a9da1965162b4d4ba73f4c784bb75aa2751c9db (Round1034 terminal; Yossi
+# 2026-07-20) — NOT now. Until then this file pins EXACT versions only;
+# install without --require-hashes for the uncounted F0 rehearsal, and
+# regenerate with hashes at lock time.
+#
+# Installed & verified in the working venv (re-verified 2026-07-20 on locked
+# main): Cython 3.1.8, setuptools 82.0.1, wheel 0.46.3, Python 3.12.13,
+# Apple clang 17.0.0 (arm64-apple-darwin24.6.0).
+
+cython==3.1.8
+setuptools==82.0.1
+wheel==0.46.3

@@ -1,0 +1,33 @@
+{
+  "_comment": "F0 Cython risk-gate compiled-module breakpoint set (Pre-Launch Final, Phase 3 FRESH EXECUTION). Re-derived 2026-07-20 against LOCKED_ENGINE_SHA 9a9da1965162b4d4ba73f4c784bb75aa2751c9db from the fresh compile-surface census (Reports/audits/pre_launch_final/factory/census_20260720/COMPILE_SURFACE_CENSUS.md: 149 tracked .py / 303,158 lines). Representative 5-module proof slice compiled with Cython to prove semantic compatibility before any counted F0 build. This is a PROOF manifest, not a packaging descriptor. Supersedes the stale 4-module slice from branch phase3/fable-execution-20260716 (@ bce764322), which predated the lock and missed fp_proof_layer.py (55,217 lines - now the largest module; the stale manifest's signal_classifier '~25k LoC' figure was also stale, actual 35,415).",
+  "locked_engine_sha": "9a9da1965162b4d4ba73f4c784bb75aa2751c9db",
+  "derived": "2026-07-20",
+  "census": "Reports/audits/pre_launch_final/factory/census_20260720/COMPILE_SURFACE_CENSUS.md",
+  "compiled_modules": [
+    {
+      "module": "metricguard.ux.fp_proof_layer",
+      "path": "metricguard/ux/fp_proof_layer.py",
+      "rationale": "NEW largest module on the locked tree (55,217 lines per census_20260720) and never Cython-compiled before. Worst case for compile-time / peak-RAM budget and C-gen scale; absent from the stale slice."
+    },
+    {
+      "module": "metricguard.ux.signal_classifier",
+      "path": "metricguard/ux/signal_classifier.py",
+      "rationale": "Second-largest hot-path module (35,415 lines) - THE classifier. Densest docstring/type-annotation surface and a known ET-001 hazard site (bare-name del statements failed the old lane's first compile)."
+    },
+    {
+      "module": "metricguard.cli",
+      "path": "metricguard/cli.py",
+      "rationale": "Orchestrator (14,581 lines). Defines WorkItem (frozen+slots dataclass, cli.py:948, shipped across the ProcessPoolExecutor boundary) and the module-level worker callables (_init_scan_worker cli.py:1309 / _scan_file_worker cli.py:1426) that spawn pickles by qualified reference - the pickle-by-reference and IPC-round-trip breakpoints. Known ET-001 hazard site (bare-name del)."
+    },
+    {
+      "module": "metricguard.scanners.deep_scan.python_dfa",
+      "path": "metricguard/scanners/deep_scan/python_dfa.py",
+      "rationale": "In-process Python SSA/DFA (13,698 lines). Exercises the orchestrator-side module-global injection contract (_precomputed_py_summaries installed by cli._init_scan_worker) that a compiled module must still accept."
+    },
+    {
+      "module": "metricguard.scanners.go_scanner",
+      "path": "metricguard/scanners/go_scanner.py",
+      "rationale": "Derives the mg-go-ssa binary location from Path(__file__).parent (go_scanner.py:1310 on the locked tree). A compiled module's __file__ points at the .so in the same package dir, so this is the __file__-relative-path resolution breakpoint."
+    }
+  ]
+}
