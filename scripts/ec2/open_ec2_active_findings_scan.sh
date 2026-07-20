@@ -16,7 +16,7 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1025 and 1026
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1028 and 1030
 #   on c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -24,14 +24,14 @@
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28 (Round 1027 operator choice): the max-of-R1025/R1026 model totals
-#   59,061 scan-seconds across all 458 repositories. PostHog is the
-#   unsplittable 3,312s floor, so the timing model predicts no shorter makespan
-#   beyond 18 shards. Round 1027 nevertheless keeps the established 28-shard
-#   fleet shape for capacity hedge and repository isolation.
+# WHY 28: the max-of-R1028/R1030 model totals 48,421 scan-seconds across all
+#   458 repositories. Quarkus is the unsplittable 2,092s floor, so the timing
+#   model predicts no shorter scan makespan beyond 24 shards. The established
+#   28-shard fleet shape remains a capacity hedge and preserves repository
+#   isolation while the new Java recovery is validated.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
-# Est. scan wall: ~51m plus clone/build/bootstrap time.
+# Est. scan wall: ~35m plus clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -635,18 +635,18 @@ REPOS=(
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
 # ONE integer per REPOS[] entry, SAME ORDER (458 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across Rounds 1025 and 1026
+# per-repo max SCAN_RESULT `elapsed=` across Rounds 1028 and 1030
 # (c7g.16xlarge, 62 workers). Drives the LPT balancer below: repos scan
 # sequentially within a shard, so shard wall == sum of its repos' scan times.
 # Keep in sync with REPOS — on count mismatch the balancer logs a warning and
 # falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-19 from Round 1025 (449/458; one terminated shard) and
-# complete Round 1026 (458/458) timing extracts. Missing Round 1025 rows use
-# their Round 1026 value; all others take the cross-round max. The table sums
-# to 59,061s; its measured LPT floor is posthog at 3,312s. Digest of the
+# REGENERATED 2026-07-20 from complete Round 1028 and Round 1030 timing
+# extracts (458/458 each). Every row takes the cross-round max so transient
+# speedups do not underweight a volatile repository. The table sums to 48,421s;
+# its measured LPT floor is quarkus at 2,092s. Digest of the
 # single-space-joined values:
-# e72dc3473d5c50750cb10aa992ca1dbb7be255858bee02b9879a54493e9cb91a.
+# ed00c582d963247f6e0d60e4ef9f82dcdad03311bdf2f19f8818339ecd63938c.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -657,35 +657,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  1132 107 60 15 16 30 34 96 142 60 51 14 18 11 61 123
-  16 69 397 17 22 57 109 14 22 82 83 42 13 79 31 46
-  48 17 21 29 42 87 43 74 1413 32 58 87 29 66 33 6
-  43 217 8 486 451 119 165 97 218 59 65 187 16 36 39 19
-  25 29 175 60 177 27 179 153 331 89 87 63 31 247 33 43
-  45 14 12 66 5 104 35 56 853 65 8 25 20 26 196 35
-  9 71 9 23 10 93 192 50 121 40 21 70 39 106 37 21
-  16 12 52 236 31 43 184 41 23 15 71 61 105 25 163 43
-  133 41 247 14 134 58 42 135 50 28 49 45 73 76 548 40
-  174 25 151 38 38 660 72 46 10 388 21 46 50 31 49 13
-  34 56 301 159 60 80 30 27 49 22 25 20 13 458 25 8
-  280 70 61 10 44 110 52 79 355 29 15 30 214 36 63 16
-  60 246 21 45 31 9 28 24 78 42 270 11 65 289 10 40
-  5 188 218 43 33 25 40 37 96 162 108 145 23 56 16 108
-  8 25 26 122 143 79 26 12 8 59 23 17 49 358 375 1229
-  85 59 136 11 24 17 51 77 413 195 16 65 101 18 51 68
-  397 505 47 368 68 116 41 278 19 66 137 31 82 14 289 90
-  26 61 8 45 233 39 22 129 81 56 15 31 75 28 34 3312
-  15 21 34 63 83 44 30 157 12 61 17 12 83 78 36 178
-  33 544 40 20 69 66 256 12 7 23 29 51 48 60 170 421
-  122 468 141 86 286 241 371 9 142 22 39 46 152 1253 25 153
-  117 36 52 22 22 139 168 205 12 339 392 14 31 10 114 83
-  33 187 56 14 37 103 31 93 57 33 6 54 47 268 73 221
-  46 945 39 56 16 134 19 16 31 39 147 11 38 10 12 162
-  57 277 186 54 40 460 52 67 47 71 47 35 77 68 1876 28
-  42 36 275 29 124 59 235 568 341 33 104 34 99 97 189 28
-  26 165 12 39 10 354 97 44 120 73 14 117 54 164 331 43
-  194 41 428 43 47 20 10 60 20 290 270 27 13 79 21 36
-  162 33 394 2905 2679 60 22 14 32 301
+  1211 106 27 10 19 29 35 91 244 50 52 15 26 11 60 114
+  17 66 408 18 27 60 93 14 21 65 81 39 16 79 31 45
+  53 9 23 26 41 85 45 77 389 29 59 49 35 80 27 8
+  44 202 8 131 419 123 153 97 255 59 62 188 18 38 50 25
+  24 94 175 53 174 25 255 133 225 53 96 41 29 236 35 41
+  43 14 13 65 6 102 46 60 590 61 8 17 22 29 113 34
+  9 83 9 24 11 87 247 55 129 51 21 68 37 102 34 23
+  14 12 50 219 31 43 231 43 23 14 41 76 106 24 169 44
+  133 42 214 12 206 62 49 99 49 25 48 46 56 75 538 40
+  198 25 141 40 37 558 83 54 9 71 20 47 43 32 48 10
+  41 49 217 108 62 73 33 29 49 21 26 24 14 440 25 8
+  210 67 63 10 43 95 51 81 344 31 15 30 233 28 30 16
+  60 2092 20 49 32 9 32 24 79 53 194 11 65 296 10 53
+  6 181 193 47 33 25 45 38 84 175 107 111 23 52 28 111
+  8 27 26 123 139 69 28 12 9 63 21 17 49 322 254 1159
+  77 71 45 11 24 19 43 90 165 152 21 53 97 17 52 60
+  376 367 39 132 62 109 41 130 23 66 139 24 108 13 244 115
+  24 59 8 46 224 37 21 142 78 56 13 27 75 29 42 776
+  14 21 45 61 74 46 30 167 12 54 17 12 79 80 44 179
+  34 479 33 20 70 68 203 11 9 18 26 47 39 60 181 415
+  82 439 142 94 292 254 322 9 154 22 70 47 105 380 24 154
+  52 50 54 32 18 111 101 186 10 383 392 15 31 11 51 87
+  35 177 59 14 36 93 29 78 60 27 6 48 49 300 92 248
+  49 605 35 73 17 135 19 16 31 36 93 11 40 12 12 172
+  58 172 208 49 39 460 54 74 47 64 44 35 100 64 1585 22
+  42 35 270 29 59 56 239 535 294 30 103 37 99 98 124 28
+  25 109 11 38 10 283 95 27 112 56 13 79 56 154 310 43
+  178 39 382 41 58 18 10 61 21 300 93 36 17 79 21 42
+  745 26 164 1117 410 62 21 13 31 222
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
