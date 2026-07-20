@@ -6,6 +6,14 @@ set -uo pipefail
 
 REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 
+# Full recursive submodule clones are both expensive and unnecessarily broad.
+# Initialize only missing Git submodules that parsed Go replacement directives
+# require as local source. A failure is shard-fatal because scanning without a
+# required production dependency would knowingly report partial SSA coverage.
+python3.11 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
+  "$REPOS_DIR" \
+  || { echo "ERROR: required Go local-replace submodule bootstrap failed"; exit 1; }
+
 # Maven is installed by the parent launcher. These resolvers are consulted only
 # when the corresponding project manifest exists. Optional resolver failures
 # remain visible in the Java SSA health envelope; a required system Gradle that
