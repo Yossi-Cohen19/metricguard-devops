@@ -1,0 +1,19 @@
+{
+  "_comment": "F0 compile-policy exclusions (DEC-F0-001). Modules matching a predicate are EXCLUDED from Cython compilation and ship INTERPRETED: the counted-F0 runner (scripts/factory/f0_counted_run.py --compile-policy) skips them at cythonize/compile, removes any stale compiled .so from the lib tree, and copies their SOURCE .py in instead. Revocation path: delete the predicate (or this file) and recompile — the runner's per-module cache self-heals (the excluded module's .so is absent, so it rebuilds). This file's sha256 joins the build evidence ONLY for excluded modules; compiled-module cache keys are untouched by design.",
+  "version": 1,
+  "date": "2026-07-20",
+  "decision_ref": "DEC-F0-001 — Reports/audits/pre_launch_final/phase3_execution/evidence_20260720_fable_f0_counted_v3/DEC_F0_001_COMPILE_POLICY.md (G5 ratification pending)",
+  "predicates": [
+    {
+      "id": "pydantic-basemodel-module",
+      "rationale": "pydantic _model_construction.inspect_namespace exempts only types.FunctionType (+property/classmethod/staticmethod/PydanticDescriptorProxy/ComputedFieldInfo/TypeAliasType); Cython-compiled model class bodies expose plain methods as cyfunction objects, which raise PydanticUserError 'A non-annotated attribute was detected' (proven: v2 counted run, model_post_init on compiled metricguard.models.finding, pydantic 2.13.4) and would silently capture single-underscore helper methods as ModelPrivateAttr, deleting them from the class namespace. Interpreted models keep pydantic semantics byte-identical to source.",
+      "derivation": "AST sweep tool scripts/factory/f0_pydantic_module_sweep.py (two-pass fixpoint over surface-internal bases/re-exports); command: python scripts/factory/f0_pydantic_module_sweep.py --manifest <evidence>/FULL_SURFACE_MANIFEST.json --worktree /Users/yossi/f0-counted/wt-d60e6bb83 --json <evidence_v3>/PYDANTIC_MODULE_SWEEP.json; manifest pinned_sha d60e6bb83867ae66e20b9403f54f49449bf721e4, 150 modules / 181 classes scanned, 4 modules resolved",
+      "resolved_modules": [
+        "metricguard.core.config",
+        "metricguard.core.customer_scoped_policy",
+        "metricguard.core.policy",
+        "metricguard.models.finding"
+      ]
+    }
+  ]
+}

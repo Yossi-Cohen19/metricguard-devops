@@ -96,6 +96,40 @@ v1.1.0 harness-defect fixes (2026-07-20, post-v1 counted run)
 3. ``--estimate-only`` is now fully read-only (manifest from git plumbing;
    no worktree/workdir/evidence writes) and ``--resume`` asserts prior
    matching build state (see the flag's help for exactly what re-runs).
+
+v1.2.0 compile-policy exclusions (2026-07-20, DEC-F0-001, post-v2 counted run)
+==============================================================================
+``--compile-policy <json>`` loads ``factory/compile_policy.json`` (schema:
+``{version, date, decision_ref, predicates: [{id, derivation,
+resolved_modules}]}``). Modules named by any predicate are EXCLUDED from
+cythonize/compile and ship INTERPRETED: the runner records them as status
+``interpreted-by-policy`` (never a failure), removes any stale compiled
+``.so`` for them from each version's lib tree (a leftover ``.so`` would
+shadow the ``.py`` — extension suffixes outrank source in FileFinder), and
+copies the pinned worktree SOURCE ``.py`` in instead (sha256-verified against
+the manifest). Import smoke accepts a policy-listed module resolving to that
+``.py`` under the lib; everything else must still be a compiled ``.so``.
+A policy-complete build CAN reach GO.
+
+Cache interaction (deliberate): the policy sha256 joins the report and each
+excluded module's records — it does NOT join ``_build_signature``, so the
+compiled modules' cache keys are untouched (excluding N modules never
+invalidates the other cached builds). Revocation self-heals: drop the policy
+(or a module from it) and the module's ``.so`` is absent from lib, so the
+cache check rebuilds it.
+
+Motivating defect (v2, proven): compiled ``metricguard/models/finding.py``
+fails pydantic 2.13 class construction — ``PydanticUserError: A non-annotated
+attribute was detected: model_post_init = <cyfunction ...>`` (pydantic's
+``inspect_namespace`` exempts only plain ``types.FunctionType``); the package
+``__init__`` imports it transitively, so ALL 148 smoke imports and the
+breakpoints (rc 5) cascaded from this ONE defect. Derivation sweep:
+``scripts/factory/f0_pydantic_module_sweep.py``.
+
+``--postflight-only`` skips the build pool entirely (every selected
+non-excluded module must already be cached — anything else is recorded as a
+failure) and re-runs only materialization, audits, smoke, breakpoints, the
+fixture hook, the hazard census and the report.
 """
 
 from __future__ import annotations
@@ -116,7 +150,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-RUNNER_VERSION = "f0-counted-runner/1.1.0 (harness-defect fixes 2026-07-20)"
+RUNNER_VERSION = "f0-counted-runner/1.2.0 (compile-policy exclusions 2026-07-20)"
 
 PY_LIMITED_API_HEX = "0x030B0000"  # CPython 3.11 stable-ABI floor
 _LIM = int(PY_LIMITED_API_HEX, 16)
@@ -309,7 +343,7 @@ if __name__ == "__main__":
 SMOKE_DRIVER_SRC = '''\
 """F0 import-smoke driver: import each module from a compiled lib tree.
 
-argv: <lib_dir> <dotted-import-name>...
+argv: <lib_dir> [--interpreted name1,name2] <dotted-import-name>...
 Protocol (JSON lines on stdout): {"_starting": name} before each import,
 then a result record; {"_done": true} at the end. The parent uses the
 _starting marker to attribute a hard interpreter crash (the abi3 failure
@@ -321,6 +355,11 @@ module execution) — it must resolve to a compiled .so under the lib dir.
 A wrong-origin resolution is a HARNESS misconfiguration (e.g. a source
 install shadowing from site-packages), reported ONCE as
 {"_harness_error": ...} + rc 5 — never as per-module artifact failures.
+
+Compile-policy contract (v1.2, DEC-F0-001): names listed via --interpreted
+are policy-excluded modules that ship INTERPRETED — they must resolve to a
+.py UNDER THE LIB TREE (the materialized source copy). Everything else must
+still resolve to a compiled .so under the lib.
 """
 import importlib
 import importlib.util
@@ -331,7 +370,12 @@ import sys
 
 def main():
     lib = os.path.realpath(sys.argv[1])
-    names = sys.argv[2:]
+    rest = sys.argv[2:]
+    interpreted = set()
+    if rest and rest[0] == "--interpreted":
+        interpreted = set(n for n in rest[1].split(",") if n)
+        rest = rest[2:]
+    names = rest
     sys.path.insert(0, lib)
 
     spec = importlib.util.find_spec("metricguard")
@@ -350,10 +394,18 @@ def main():
             m = importlib.import_module(name)
             f = getattr(m, "__file__", "") or ""
             rec["file"] = f
-            ok = f.endswith(".so") and os.path.realpath(f).startswith(lib)
+            in_lib = os.path.realpath(f).startswith(lib)
+            if name in interpreted:
+                ok = in_lib and f.endswith(".py")
+                rec["interpreted_by_policy"] = True
+                if not ok:
+                    rec["error"] = ("policy-excluded module did not resolve "
+                                    "to the materialized .py under the lib")
+            else:
+                ok = in_lib and f.endswith(".so")
+                if not ok:
+                    rec["error"] = "resolved outside compiled lib or not a .so"
             rec["ok"] = ok
-            if not ok:
-                rec["error"] = "resolved outside compiled lib or not a .so"
         except BaseException as exc:
             rec["ok"] = False
             rec["error"] = ("%s: %s" % (type(exc).__name__, exc))[:500]
@@ -577,6 +629,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "purge+absence probe) ALWAYS re-run. Resume is automatic "
                         "even without this flag; the flag only adds the assertion "
                         "and records intent in the report")
+    p.add_argument("--compile-policy", type=Path, default=None,
+                   help="compile-policy JSON (factory/compile_policy.json, "
+                        "DEC-F0-001): modules named by any predicate's "
+                        "resolved_modules are EXCLUDED from compilation and "
+                        "ship INTERPRETED — stale .so removed from lib, source "
+                        ".py copied in (sha256-verified), recorded as "
+                        "'interpreted-by-policy' (never a failure). The policy "
+                        "sha256 joins the report + excluded-module records "
+                        "ONLY; compiled-module cache keys are untouched")
+    p.add_argument("--postflight-only", action="store_true",
+                   help="skip the build pool: every selected non-excluded "
+                        "module must already be cached (source sha256 + build "
+                        "signature match, .so present) — anything else is a "
+                        "recorded failure. Re-runs materialization, audits, "
+                        "smoke, breakpoints, fixture hook, hazard census and "
+                        "the report")
     p.add_argument("--skip-abi3audit-install", action="store_true",
                    help="skip installing abi3audit; force the symbol-scan fallback")
     p.add_argument("--est-signal-classifier-min", type=float, default=20.0,
@@ -633,6 +701,110 @@ def _selected_modules(
     if unknown:
         _die(f"--modules not in the derived manifest: {unknown}")
     return [e for e in entries if e["module"] in wanted]
+
+
+# --------------------------------------------------------------------------- #
+# Compile policy (DEC-F0-001) — load + per-version lib materialization
+# --------------------------------------------------------------------------- #
+def load_compile_policy(
+    path: Path, manifest: dict[str, Any]
+) -> dict[str, Any]:
+    """Load and validate a compile-policy JSON. Fail-closed: unknown modules
+    (not in the derived manifest) or a malformed file abort the run — a policy
+    that silently excludes nothing would fake a GO."""
+    try:
+        raw_bytes = path.read_bytes()
+        policy = json.loads(raw_bytes)
+    except (OSError, ValueError) as exc:
+        _die(f"--compile-policy {path}: unreadable ({exc})")
+    predicates = policy.get("predicates")
+    if not isinstance(predicates, list) or not predicates:
+        _die(f"--compile-policy {path}: no predicates[]")
+    manifest_modules = {e["module"] for e in manifest["compiled_modules"]}
+    excluded: dict[str, str] = {}  # module -> predicate id
+    for pred in predicates:
+        pid = str(pred.get("id", "?"))
+        mods = pred.get("resolved_modules")
+        if not isinstance(mods, list) or not mods:
+            _die(f"--compile-policy predicate {pid!r}: empty resolved_modules")
+        for raw in mods:
+            mod = str(raw)
+            if mod.endswith(".py"):
+                mod = _module_from_path(mod)
+            if mod not in manifest_modules:
+                _die(
+                    f"--compile-policy predicate {pid!r}: module {mod!r} is "
+                    "not in the derived manifest (typo, or the surface moved "
+                    "under the policy — re-run the derivation sweep)"
+                )
+            excluded[mod] = pid
+    return {
+        "path": str(path),
+        "sha256": _sha256_bytes(raw_bytes),
+        "version": policy.get("version"),
+        "date": policy.get("date"),
+        "decision_ref": policy.get("decision_ref"),
+        "predicate_ids": [str(p.get("id", "?")) for p in predicates],
+        "excluded": excluded,  # module -> predicate id
+    }
+
+
+def materialize_policy_modules(
+    wt: Path,
+    policy: dict[str, Any],
+    manifest: dict[str, Any],
+    lib_dir: Path,
+) -> dict[str, Any]:
+    """Per-version lib materialization for policy-excluded modules: remove any
+    stale compiled .so (it would SHADOW the .py — FileFinder ranks extension
+    suffixes above source), copy the pinned worktree source .py into the lib
+    tree, and verify its sha256 against the manifest. Cache keys are NOT
+    touched: on policy revocation the absent .so makes the module rebuild."""
+    entries = {
+        e["module"]: e
+        for e in manifest["compiled_modules"]
+        if e["module"] in policy["excluded"]
+    }
+    records: list[dict[str, Any]] = []
+    ok = True
+    for module, entry in sorted(entries.items()):
+        rel = Path(entry["path"])
+        dst = lib_dir / rel
+        rec: dict[str, Any] = {
+            "module": module,
+            "path": entry["path"],
+            "predicate": policy["excluded"][module],
+            "policy_sha256": policy["sha256"],
+        }
+        removed: list[str] = []
+        stem = rel.stem
+        so_dir = lib_dir / rel.parent
+        if so_dir.is_dir():
+            for so in sorted(so_dir.glob(stem + ".*.so")) + sorted(
+                so_dir.glob(stem + ".so")
+            ):
+                so.unlink()
+                removed.append(so.name)
+        rec["removed_stale_so"] = removed
+        try:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            data = (wt / rel).read_bytes()
+            dst.write_bytes(data)
+            copied_sha = _sha256_bytes(data)
+            rec["lib_py"] = str(dst)
+            rec["source_sha256"] = copied_sha
+            rec["sha_matches_manifest"] = copied_sha == entry["sha256"]
+            if not rec["sha_matches_manifest"]:
+                rec["error"] = (
+                    f"materialized source sha {copied_sha[:12]} != manifest "
+                    f"{entry['sha256'][:12]} (worktree drifted under the run?)"
+                )
+                ok = False
+        except OSError as exc:
+            rec["error"] = f"materialization failed: {exc}"
+            ok = False
+        records.append(rec)
+    return {"ok": ok, "modules": records}
 
 
 # --------------------------------------------------------------------------- #
@@ -1104,6 +1276,7 @@ def build_version(
     drivers: dict[str, Path],
     args: argparse.Namespace,
     first_built_c_dir: Path | None,
+    policy: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], Path]:
     vroot = workdir / f"v{ver}"
     c_dir = vroot / "c"
@@ -1138,9 +1311,26 @@ def build_version(
         e["module"]: estimate_module_sec(e["module"], e["lines"], args)
         for e in selected
     }
+    excluded = policy["excluded"] if policy else {}
     results: list[dict[str, Any]] = []
     jobs: list[dict[str, Any]] = []
     for entry in selected:
+        if entry["module"] in excluded:
+            # DEC-F0-001: policy-excluded — never compiled, ships interpreted.
+            # Lib materialization (stale-.so removal + source copy) happens in
+            # materialize_policy_modules(); cache keys stay untouched.
+            results.append(
+                {
+                    "module": entry["module"],
+                    "path": entry["path"],
+                    "source_sha256": entry["sha256"],
+                    "status": "interpreted-by-policy",
+                    "policy_predicate": excluded[entry["module"]],
+                    "policy_sha256": policy["sha256"] if policy else None,
+                    "seconds": 0.0,
+                }
+            )
+            continue
         cached = state["modules"].get(entry["module"])
         if cached and cached.get("source_sha256") == entry["sha256"]:
             so = vroot / cached.get("so", "")
@@ -1159,6 +1349,24 @@ def build_version(
                 continue
         jobs.append(entry)
     jobs.sort(key=lambda e: est_map[e["module"]], reverse=True)
+
+    if args.postflight_only and jobs:
+        # --postflight-only forbids compiling: anything not cached (and not
+        # policy-excluded) is a recorded failure, never silently built.
+        for entry in jobs:
+            results.append(
+                {
+                    "module": entry["module"],
+                    "path": entry["path"],
+                    "source_sha256": entry["sha256"],
+                    "status": "failed",
+                    "error": "--postflight-only: module is not cached "
+                             "(source changed, prior build failed, or .so "
+                             "missing) and building is disabled",
+                    "seconds": 0.0,
+                }
+            )
+        jobs = []
 
     lock = threading.Lock()
 
@@ -1423,14 +1631,19 @@ def _smoke_batch(
     names: list[str],
     args: argparse.Namespace,
     log_path: Path,
+    interpreted: set[str] | None = None,
 ) -> dict[str, Any]:
+    interp_args: list[str] = (
+        ["--interpreted", ",".join(sorted(interpreted))] if interpreted else []
+    )
     remaining = list(names)
     records: dict[str, dict[str, Any]] = {}
     rounds = 0
     with log_path.open("w", encoding="utf-8") as log:
         while remaining and rounds <= len(names) + 2:
             rounds += 1
-            cmd = [str(smoke_py), str(smoke_driver), str(lib_dir), *remaining]
+            cmd = [str(smoke_py), str(smoke_driver), str(lib_dir),
+                   *interp_args, *remaining]
             stdout, rc = "", None
             try:
                 proc = subprocess.run(
@@ -1506,8 +1719,10 @@ def import_smoke(
     built_modules: list[str],
     args: argparse.Namespace,
     workdir: Path,
+    interpreted_modules: list[str] | None = None,
 ) -> dict[str, Any]:
     names = sorted({_import_name(m) for m in built_modules})
+    interpreted = {_import_name(m) for m in interpreted_modules or []}
     out: dict[str, Any] = {}
     for smoke_ver in ALL_VERSIONS:
         smoke_py = smoke_pythons.get(smoke_ver)
@@ -1516,7 +1731,8 @@ def import_smoke(
             continue
         log_path = workdir / f"v{build_ver}" / "logs" / f"smoke_under_{smoke_ver}.log"
         out[smoke_ver] = _smoke_batch(
-            smoke_py, drivers["smoke"], lib_dir, names, args, log_path
+            smoke_py, drivers["smoke"], lib_dir, names, args, log_path,
+            interpreted=interpreted,
         )
     return out
 
@@ -1685,10 +1901,18 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
             failures.append(f"{label}[{ver}]: {err}")
     for ver, results in report.get("builds", {}).items():
         for rec in results:
-            if rec.get("status") not in ("ok", "cached"):
+            # "interpreted-by-policy" (DEC-F0-001) is a sanctioned outcome,
+            # never a failure — a policy-complete build can reach GO.
+            if rec.get("status") not in ("ok", "cached", "interpreted-by-policy"):
                 failures.append(
                     f"BUILD[{ver}] {rec['module']}: {rec.get('status')} — "
                     f"{_tail(str(rec.get('error', '')), 300)} (log: {rec.get('log')})"
+                )
+    for ver, mat in report.get("policy_materialization", {}).items():
+        for rec in mat.get("modules", []):
+            if rec.get("error"):
+                failures.append(
+                    f"POLICY-MATERIALIZE[{ver}] {rec['module']}: {rec['error']}"
                 )
     for ver, audit in report.get("abi3_audit", {}).items():
         if not audit.get("ok"):
@@ -1761,6 +1985,16 @@ def render_markdown(report: dict[str, Any]) -> str:
     lines.append(f"- {m['file_count']} tracked .py / {m['total_lines']} lines "
                  f"(expected {m['expected_file_count']}); manifest: `{m['path']}`")
     lines.append("")
+    pol = report.get("compile_policy")
+    if pol:
+        lines.append("## Compile policy (DEC-F0-001 exclusions)")
+        lines.append("")
+        lines.append(f"- Policy: `{pol['path']}` (sha256 `{pol['sha256']}`, "
+                     f"version {pol['version']}, {pol['date']})")
+        lines.append(f"- Decision ref: {pol['decision_ref']}")
+        for mod, pid in sorted(pol["excluded"].items()):
+            lines.append(f"- `{mod}` → interpreted-by-policy (predicate `{pid}`)")
+        lines.append("")
     est = report.get("estimate", {})
     if est:
         lines.append("## Time budget (upfront estimate vs actual)")
@@ -1775,16 +2009,19 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append("")
     lines.append("## Builds")
     lines.append("")
-    lines.append("| Version | ok | cached | failed | timeout | wall (s) |")
-    lines.append("|---|---:|---:|---:|---:|---:|")
+    lines.append("| Version | ok | cached | interpreted-by-policy | failed "
+                 "| timeout | wall (s) |")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|")
     for ver, results in report.get("builds", {}).items():
-        counts = {"ok": 0, "cached": 0, "failed": 0, "timeout": 0}
+        counts = {"ok": 0, "cached": 0, "interpreted-by-policy": 0,
+                  "failed": 0, "timeout": 0}
         for rec in results:
             counts[rec.get("status", "failed")] = counts.get(
                 rec.get("status", "failed"), 0) + 1
         wall = report.get("build_walls", {}).get(ver, "?")
         lines.append(
-            f"| {ver} | {counts['ok']} | {counts['cached']} | {counts['failed']} "
+            f"| {ver} | {counts['ok']} | {counts['cached']} "
+            f"| {counts['interpreted-by-policy']} | {counts['failed']} "
             f"| {counts['timeout']} | {wall} |"
         )
     lines.append("")
@@ -1930,6 +2167,16 @@ def main(argv: list[str] | None = None) -> int:
         f"{manifest['total_lines']} lines @ {full_sha[:12]} → {manifest_path}"
     )
 
+    policy: dict[str, Any] | None = None
+    if args.compile_policy:
+        policy = load_compile_policy(args.compile_policy, manifest)
+        print(
+            f"[f0-counted] compile policy {policy['path']} "
+            f"(sha256 {policy['sha256'][:12]}): "
+            f"{len(policy['excluded'])} module(s) interpreted-by-policy: "
+            f"{sorted(policy['excluded'])}"
+        )
+
     est = build_estimate(selected, versions, args)
     print_estimate(est)
 
@@ -1959,6 +2206,9 @@ def main(argv: list[str] | None = None) -> int:
         "estimate": est,
         "filters_active": filters_active,
         "resume": bool(args.resume),
+        "postflight_only": bool(args.postflight_only),
+        "compile_policy": policy,
+        "policy_materialization": {},
         "toolchain": {},
         "builds": {},
         "build_walls": {},
@@ -1991,7 +2241,7 @@ def main(argv: list[str] | None = None) -> int:
         t_ver = time.perf_counter()
         results, c_dir = build_version(
             ver, Path(tc["venv_python"]), manifest, selected, workdir, wt,
-            drivers, args, first_c_dir,
+            drivers, args, first_c_dir, policy=policy,
         )
         if first_c_dir is None:
             first_c_dir = c_dir
@@ -2002,15 +2252,33 @@ def main(argv: list[str] | None = None) -> int:
         )
 
         lib_dir = workdir / f"v{ver}" / "lib"
+        if policy:
+            # DEC-F0-001: remove stale .so for excluded modules (a leftover
+            # .so would shadow the .py) and place the interpreted source —
+            # BEFORE the abi3 audit walks lib for .so files.
+            mat = materialize_policy_modules(wt, policy, manifest, lib_dir)
+            report["policy_materialization"][ver] = mat
+            print(
+                f"[f0-counted] [{ver}] policy materialization: "
+                f"{len(mat['modules'])} interpreted module(s), ok={mat['ok']}"
+            )
         linked = overlay_data_files(wt, tracked, lib_dir)
         print(f"[f0-counted] [{ver}] data overlay: {linked} non-.py files linked")
         report["abi3_audit"][ver] = abi3_audit(
             ver, lib_dir, audit_bin, evidence_dir, workdir
         )
 
-        built = [r["module"] for r in results if r.get("status") in ("ok", "cached")]
+        built = [
+            r["module"] for r in results
+            if r.get("status") in ("ok", "cached", "interpreted-by-policy")
+        ]
+        interpreted_mods = [
+            r["module"] for r in results
+            if r.get("status") == "interpreted-by-policy"
+        ]
         report["import_smoke"][ver] = import_smoke(
-            ver, lib_dir, smoke_pythons, drivers, built, args, workdir
+            ver, lib_dir, smoke_pythons, drivers, built, args, workdir,
+            interpreted_modules=interpreted_mods,
         )
 
     # Phase F — breakpoint tests against one compiled lib.
