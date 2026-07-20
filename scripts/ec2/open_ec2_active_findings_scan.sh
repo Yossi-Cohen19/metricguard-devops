@@ -16,7 +16,7 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1028 and 1030
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1031 and 1032
 #   on c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -641,12 +641,13 @@ REPOS=(
 # Keep in sync with REPOS — on count mismatch the balancer logs a warning and
 # falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-20 from complete Round 1028 and Round 1030 timing
-# extracts (458/458 each). Every row takes the cross-round max so transient
-# speedups do not underweight a volatile repository. The table sums to 48,421s;
-# its measured LPT floor is quarkus at 2,092s. Digest of the
-# single-space-joined values:
-# ed00c582d963247f6e0d60e4ef9f82dcdad03311bdf2f19f8818339ecd63938c.
+# REGENERATED 2026-07-20 (Round1033 prep) from complete Round 1031 and Round
+# 1032 timing extracts (458/458 each, per-repo max of SCAN_RESULT elapsed).
+# The cross-round max keeps stale-high values (quarkus 2,610s is its R1031
+# classpath-pathology wall; R1032 measured 829s) — over-provisioning their
+# shards is the safe direction. The table sums to 38,680s; its measured LPT
+# floor is quarkus at 2,610s. Digest of the single-space-joined values:
+# b27733dd4ac50ae5f0c45cc871675715de017878d4c856b6358b9ce4b4092c7a.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -657,35 +658,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  1211 106 27 10 19 29 35 91 244 50 52 15 26 11 60 114
-  17 66 408 18 27 60 93 14 21 65 81 39 16 79 31 45
-  53 9 23 26 41 85 45 77 389 29 59 49 35 80 27 8
-  44 202 8 131 419 123 153 97 255 59 62 188 18 38 50 25
-  24 94 175 53 174 25 255 133 225 53 96 41 29 236 35 41
-  43 14 13 65 6 102 46 60 590 61 8 17 22 29 113 34
-  9 83 9 24 11 87 247 55 129 51 21 68 37 102 34 23
-  14 12 50 219 31 43 231 43 23 14 41 76 106 24 169 44
-  133 42 214 12 206 62 49 99 49 25 48 46 56 75 538 40
-  198 25 141 40 37 558 83 54 9 71 20 47 43 32 48 10
-  41 49 217 108 62 73 33 29 49 21 26 24 14 440 25 8
-  210 67 63 10 43 95 51 81 344 31 15 30 233 28 30 16
-  60 2092 20 49 32 9 32 24 79 53 194 11 65 296 10 53
-  6 181 193 47 33 25 45 38 84 175 107 111 23 52 28 111
-  8 27 26 123 139 69 28 12 9 63 21 17 49 322 254 1159
-  77 71 45 11 24 19 43 90 165 152 21 53 97 17 52 60
-  376 367 39 132 62 109 41 130 23 66 139 24 108 13 244 115
-  24 59 8 46 224 37 21 142 78 56 13 27 75 29 42 776
-  14 21 45 61 74 46 30 167 12 54 17 12 79 80 44 179
-  34 479 33 20 70 68 203 11 9 18 26 47 39 60 181 415
-  82 439 142 94 292 254 322 9 154 22 70 47 105 380 24 154
-  52 50 54 32 18 111 101 186 10 383 392 15 31 11 51 87
-  35 177 59 14 36 93 29 78 60 27 6 48 49 300 92 248
-  49 605 35 73 17 135 19 16 31 36 93 11 40 12 12 172
-  58 172 208 49 39 460 54 74 47 64 44 35 100 64 1585 22
-  42 35 270 29 59 56 239 535 294 30 103 37 99 98 124 28
-  25 109 11 38 10 283 95 27 112 56 13 79 56 154 310 43
-  178 39 382 41 58 18 10 61 21 300 93 36 17 79 21 42
-  745 26 164 1117 410 62 21 13 31 222
+  1215 106 20 11 16 29 34 51 257 51 45 14 19 11 61 12
+  16 61 399 18 28 58 77 14 20 56 74 42 17 77 31 46
+  50 9 22 23 33 81 26 86 296 28 57 56 36 81 28 8
+  39 213 8 132 384 29 116 97 257 36 62 189 19 35 50 25
+  23 99 94 30 110 29 188 116 73 40 106 42 28 54 34 38
+  48 13 12 57 5 93 42 54 443 50 14 17 22 26 41 34
+  9 84 9 29 11 84 273 54 129 52 20 43 36 76 31 20
+  26 13 28 102 32 42 102 42 16 14 37 78 106 24 172 43
+  130 35 144 11 221 63 39 38 20 27 49 39 41 75 536 34
+  199 27 161 39 40 309 84 50 9 77 21 40 47 32 49 11
+  29 49 68 98 56 73 37 25 36 20 26 24 15 301 26 7
+  177 68 61 10 38 81 47 80 220 29 13 29 93 25 29 16
+  59 2610 20 46 32 10 38 24 80 53 178 19 59 279 10 43
+  5 19 52 47 25 23 35 37 73 175 105 110 23 51 124 67
+  8 37 18 122 131 70 27 12 8 53 21 17 31 288 256 281
+  69 52 36 11 24 27 47 10 167 134 21 60 82 17 52 38
+  138 67 39 132 65 102 41 55 23 57 71 21 108 14 232 118
+  22 50 8 39 46 44 20 134 31 57 14 28 58 27 41 680
+  15 21 29 44 71 34 28 172 12 39 17 12 78 103 44 179
+  38 479 32 20 54 67 89 11 9 25 28 38 41 62 184 412
+  76 463 130 95 272 257 50 9 145 22 51 45 105 381 25 131
+  26 50 54 32 18 59 82 94 10 395 188 15 30 11 50 87
+  30 182 48 14 17 93 28 71 48 32 6 45 49 297 93 263
+  49 488 39 73 20 82 21 16 32 36 101 11 39 12 12 180
+  59 178 168 72 30 384 45 75 43 42 48 35 102 57 736 21
+  42 28 83 33 53 56 241 416 79 32 74 28 77 90 120 29
+  25 42 12 40 10 257 52 26 91 67 12 80 52 155 246 41
+  44 35 92 42 42 18 10 53 20 288 52 35 12 64 21 43
+  47 34 126 257 413 58 22 14 33 97
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
