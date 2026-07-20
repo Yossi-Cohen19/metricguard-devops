@@ -195,6 +195,7 @@ def _counter_map(
 
 
 _TRUNCATED_SENTINEL_RE = re.compile(r"^\+(\d+) more truncated$")
+_TRUNCATION_LEVELS = {"error", "warning", "info"}
 
 
 def _truncated_count(entry: dict[str, Any], label: str, problems: list[str]) -> int:
@@ -231,6 +232,37 @@ def _truncated_count(entry: dict[str, Any], label: str, problems: list[str]) -> 
     return count
 
 
+def _truncated_level_counts(
+    entry: dict[str, Any], count: int, label: str, problems: list[str]
+) -> dict[str, int] | None:
+    """Validate which severities were lost and the sentinel's rendered level."""
+    raw = entry.get("truncated_level_counts")
+    if not isinstance(raw, dict):
+        problems.append(f"{label}:truncated_level_counts=missing_or_invalid")
+        return None
+    if set(raw) != _TRUNCATION_LEVELS:
+        problems.append(f"{label}:truncated_level_counts=invalid")
+        return None
+    if any(type(value) is not int or value < 0 for value in raw.values()):
+        problems.append(f"{label}:truncated_level_counts=invalid")
+        return None
+    if sum(raw.values()) != count:
+        problems.append(f"{label}:truncated_level_counts_mismatch")
+        return None
+    counts = {level: raw[level] for level in _TRUNCATION_LEVELS}
+    expected_level = (
+        "error"
+        if counts["error"] > 0
+        else "warning"
+        if counts["warning"] > 0
+        else "info"
+    )
+    if str(entry.get("level", "")).strip().lower() != expected_level:
+        problems.append(f"{label}:truncated_level_mismatch")
+        return None
+    return counts
+
+
 def _coverage_degrading_error_count(
     value: Any,
     field: str,
@@ -238,6 +270,7 @@ def _coverage_degrading_error_count(
     problems: list[str],
     *,
     warning_markers: tuple[str, ...] = ("degraded",),
+    allowed_warning_indexes: set[int] | None = None,
 ) -> int:
     if not isinstance(value, list):
         problems.append(f"{label}:{field}=invalid")
@@ -257,11 +290,24 @@ def _coverage_degrading_error_count(
             problems.append(f"{label}:{field}[{index}]=invalid")
             continue
         normalized_level = level.strip().lower()
+        entry_label = f"{label}:{field}[{index}]"
+        truncated = _truncated_count(entry, entry_label, problems)
+        if truncated > 0:
+            level_counts = _truncated_level_counts(
+                entry, truncated, entry_label, problems
+            )
+            if (
+                level_counts is None
+                or level_counts["warning"] > 0
+                or level_counts["error"] > 0
+            ):
+                degraded += 1
+            continue
         if (
-            _truncated_count(entry, f"{label}:{field}[{index}]", problems) > 0
-            or normalized_level == "error"
+            normalized_level == "error"
             or (
                 normalized_level == "warning"
+                and index not in (allowed_warning_indexes or set())
                 and any(marker in message.lower() for marker in warning_markers)
             )
         ):
@@ -288,9 +334,21 @@ def _go_degraded_error_count(value: Any, label: str, problems: list[str]) -> int
             problems.append(f"{label}:errors[{index}]=invalid")
             continue
         lowered = message.lower()
+        entry_label = f"{label}:errors[{index}]"
+        truncated = _truncated_count(entry, entry_label, problems)
+        if truncated > 0:
+            level_counts = _truncated_level_counts(
+                entry, truncated, entry_label, problems
+            )
+            if (
+                level_counts is None
+                or level_counts["warning"] > 0
+                or level_counts["error"] > 0
+            ):
+                degraded += 1
+            continue
         if (
-            _truncated_count(entry, f"{label}:errors[{index}]", problems) > 0
-            or level.strip().lower() == "error"
+            level.strip().lower() == "error"
             or (
                 level.strip().lower() == "warning"
                 and (
@@ -522,6 +580,29 @@ def _validate_java(
     if fully_recovered_jdt:
         allowed_error_classes.update(_RECOVERABLE_JAVA_ERROR_CLASSES)
     if error_classes is not None:
+        no_metric_import_count = error_classes.get("no_metric_import", 0)
+        java_errors = block["errors"]
+        no_metric_import_receipts = (
+            sum(
+                1
+                for entry in java_errors
+                if isinstance(entry, dict)
+                and str(entry.get("level", "")).strip().lower() == "info"
+                and entry.get("error_class") == "no_metric_import"
+            )
+            if isinstance(java_errors, list)
+            else -1
+        )
+        if no_metric_import_count:
+            exact_loose_root_receipts = (
+                set(error_classes) == {"no_metric_import"}
+                and no_metric_import_receipts == no_metric_import_count
+                and no_metric_import_count == not_applicable
+            )
+            if exact_loose_root_receipts:
+                allowed_error_classes.add("no_metric_import")
+            else:
+                problems.append(f"{label}:no_metric_import_receipt_mismatch")
         invalid_classes = {
             error_class
             for error_class in error_classes
@@ -600,6 +681,7 @@ def _validate_csharp(
     error_classes = _counter_map(
         block["error_classes"], "error_classes", label, problems
     )
+    allowed_template_warning_indexes: set[int] = set()
     if error_classes is not None:
         invalid_classes = {
             error_class
@@ -617,11 +699,35 @@ def _validate_csharp(
         )
         if bool(nonproduction_error_count) != bool(warning_projects):
             problems.append(f"{label}:warning_error_class_mismatch")
+        template_warning_budget = min(
+            statuses.get("template_coverage_warning", 0) if statuses else 0,
+            error_classes.get("template_placeholder", 0),
+        )
+        csharp_errors = block["errors"]
+        for index, entry in enumerate(
+            csharp_errors if isinstance(csharp_errors, list) else []
+        ):
+            if template_warning_budget <= 0 or not isinstance(entry, dict):
+                continue
+            scope = str(entry.get("scope", "")).replace("\\", "/").lower()
+            message = str(entry.get("message", "")).lower()
+            level = str(entry.get("level", "")).strip().lower()
+            if (
+                level == "warning"
+                and "c# ssa degraded (adhocworkspace fallback)" in message
+                and any("template" in part for part in scope.split("/") if part)
+            ):
+                allowed_template_warning_indexes.add(index)
+                template_warning_budget -= 1
     _require_empty_string_list(
         block["degraded_classes"], "degraded_classes", label, problems
     )
     degrading_errors = _coverage_degrading_error_count(
-        block["errors"], "errors", label, problems
+        block["errors"],
+        "errors",
+        label,
+        problems,
+        allowed_warning_indexes=allowed_template_warning_indexes,
     )
     if degrading_errors != 0:
         problems.append(f"{label}:coverage_degrading_errors={degrading_errors}")
@@ -807,7 +913,7 @@ def _validate_ts(
 def _validate_ssa_payload(payload: dict[str, Any], label: str, problems: list[str]) -> int:
     summary = payload.get("summary")
     engines = payload.get("ssa_engines")
-    if not isinstance(summary, dict) or not isinstance(engines, dict):
+    if not isinstance(summary, dict):
         problems.append(f"{label}:ssa_structure_invalid")
         return 0
     languages = summary.get("files_by_language")
@@ -820,6 +926,16 @@ def _validate_ssa_payload(payload: dict[str, Any], label: str, problems: list[st
         "csharp": _language_count(languages, ("csharp", "c#"), label, problems),
         "typescript": _language_count(languages, _TS_LANGUAGES, label, problems),
     }
+    if engines is None:
+        if "ssa_engines" not in payload:
+            problems.append(f"{label}:ssa_structure_invalid")
+        for engine, count in required_counts.items():
+            if count > 0:
+                problems.append(f"{label}:{engine}_summary_missing")
+        return 0
+    if not isinstance(engines, dict):
+        problems.append(f"{label}:ssa_structure_invalid")
+        return 0
     validated = 0
     for engine, count in required_counts.items():
         block = engines.get(engine)
