@@ -74,6 +74,28 @@ Usage (see the RUNBOOK for the counted launch)::
 
 This is a proof/evidence harness — never wired into packaging
 (P6-SEC-010: ``MANIFEST.in`` prunes ``tests/``; nothing here ships).
+
+v1.1.0 harness-defect fixes (2026-07-20, post-v1 counted run)
+=============================================================
+1. IMPORT-SMOKE SHADOWING: v1 pip-installed the WORKTREE PACKAGE into each
+   smoke venv (for its deps), so ``site-packages/metricguard/*.py`` shadowed
+   the compiled lib — and the smoke driver never put the lib on ``sys.path``
+   at all. All 147 modules "failed" with "resolved outside compiled lib or
+   not a .so". Now: deps-only install (from pyproject ``[project.
+   dependencies]``; fallback install-then-``pip uninstall -y metricguard``),
+   an absence probe in the venv, lib at ``sys.path[0]`` in the smoke driver,
+   and a find_spec origin probe that fails the run with a DISTINCT
+   ``SMOKE-HARNESS`` / ``TOOLCHAIN-HARNESS`` class instead of 147
+   per-module artifact failures.
+2. ABI3AUDIT BARE-SO CONTEXT: a bare ``.so`` carries no wheel tag, so
+   abi3audit assumed the OLDEST abi3 spec (3.2) and reported every
+   cp311-level stable-ABI member as a "version mismatch" (rc=1, 0 actual
+   violations). Now: ``--assume-minimum-abi3 3.11`` when the installed
+   abi3audit supports it (probed via ``--help``), else a minimal
+   ``cp311-abi3``-tagged temp wheel is audited. Real violations still fail.
+3. ``--estimate-only`` is now fully read-only (manifest from git plumbing;
+   no worktree/workdir/evidence writes) and ``--resume`` asserts prior
+   matching build state (see the flag's help for exactly what re-runs).
 """
 
 from __future__ import annotations
@@ -83,6 +105,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -93,9 +116,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-RUNNER_VERSION = "f0-counted-runner/1.0.0 (authored 2026-07-20)"
+RUNNER_VERSION = "f0-counted-runner/1.1.0 (harness-defect fixes 2026-07-20)"
 
 PY_LIMITED_API_HEX = "0x030B0000"  # CPython 3.11 stable-ABI floor
+_LIM = int(PY_LIMITED_API_HEX, 16)
+LIMITED_API_DOTTED = f"{(_LIM >> 24) & 0xFF}.{(_LIM >> 16) & 0xFF}"  # "3.11"
+LIMITED_API_CP_TAG = f"cp{(_LIM >> 24) & 0xFF}{(_LIM >> 16) & 0xFF}"  # "cp311"
 
 DEFAULT_INTERPRETERS: dict[str, str] = {
     "3.11": "/opt/homebrew/bin/python3.11",
@@ -288,8 +314,16 @@ Protocol (JSON lines on stdout): {"_starting": name} before each import,
 then a result record; {"_done": true} at the end. The parent uses the
 _starting marker to attribute a hard interpreter crash (the abi3 failure
 mode this hunts) to the exact module, and resumes after it.
+
+Resolution contract (v1.1 harness-defect fix): the compiled lib dir is
+inserted at sys.path[0], then `metricguard` is probed via find_spec (NO
+module execution) — it must resolve to a compiled .so under the lib dir.
+A wrong-origin resolution is a HARNESS misconfiguration (e.g. a source
+install shadowing from site-packages), reported ONCE as
+{"_harness_error": ...} + rc 5 — never as per-module artifact failures.
 """
 import importlib
+import importlib.util
 import json
 import os
 import sys
@@ -298,6 +332,17 @@ import sys
 def main():
     lib = os.path.realpath(sys.argv[1])
     names = sys.argv[2:]
+    sys.path.insert(0, lib)
+
+    spec = importlib.util.find_spec("metricguard")
+    origin = os.path.realpath(spec.origin) if spec and spec.origin else None
+    if origin is None or not (origin.endswith(".so") and origin.startswith(lib)):
+        print(json.dumps({"_harness_error":
+                          "metricguard resolves to %r, not a compiled .so under "
+                          "%s (site-packages shadow, wrong lib dir, or missing "
+                          "compiled __init__)" % (origin, lib)}), flush=True)
+        sys.exit(5)
+
     for name in names:
         print(json.dumps({"_starting": name}), flush=True)
         rec = {"module": name}
@@ -329,6 +374,13 @@ memory/reference_worktree_test_runner.md), purges metricguard from
 sys.modules, prepends the compiled lib then the worktree, chdirs to the
 worktree, and runs pytest in-process so `import metricguard.*` resolves to
 the compiled .abi3.so tree.
+
+Exit-code classes (v1.1): rc 4 = HARNESS (metricguard resolved outside the
+compiled lib — sys.path/shadow misconfiguration); rc 5 = ARTIFACT (the
+resolution was verified compiled-lib-first, but importing the compiled
+package raised — a genuine compiled-artifact incompatibility, e.g. the v1
+run's pydantic `cyfunction model_post_init` rejection in compiled
+metricguard.models.finding). Other rc = pytest's own result.
 """
 import os
 import sys
@@ -347,11 +399,31 @@ def main():
     sys.path.insert(0, lib)
     os.chdir(wt)
 
-    import metricguard
+    # HARNESS probe first (find_spec executes nothing): wrong-origin
+    # resolution must surface as rc 4, never as an import traceback.
+    import importlib.util
+    spec = importlib.util.find_spec("metricguard")
+    probe_origin = spec.origin if spec and spec.origin else None
+    if probe_origin is None or not (probe_origin.endswith(".so")
+                                    and probe_origin.startswith(lib)):
+        print("[f0-bp] HARNESS-ERROR: metricguard resolves to %s (not a "
+              "compiled .so under %s)" % (probe_origin, lib), flush=True)
+        sys.exit(4)
+
+    try:
+        import metricguard
+    except BaseException:
+        import traceback
+        print("[f0-bp] ARTIFACT-IMPORT-FAILURE: importing the compiled "
+              "metricguard package raised (resolution order was verified "
+              "compiled-lib-first above — this is NOT a sys.path/shadow "
+              "harness issue):", flush=True)
+        traceback.print_exc()
+        sys.exit(5)
     origin = metricguard.__file__ or ""
     if not origin.startswith(lib):
-        print("[f0-bp] FATAL: metricguard resolves to %s (not the compiled "
-              "lib %s)" % (origin, lib), flush=True)
+        print("[f0-bp] HARNESS-ERROR: metricguard imported from %s (not the "
+              "compiled lib %s)" % (origin, lib), flush=True)
         sys.exit(4)
     print("[f0-bp] metricguard origin: %s" % origin, flush=True)
 
@@ -475,9 +547,36 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "portable across supported Python versions'); default OFF for "
                         "per-version evidence self-containment")
     p.add_argument("--skip-dep-install", action="store_true",
-                   help="do not pip-install the worktree package (runtime deps) into "
-                        "the per-version venvs (import smoke will then fail on any "
-                        "module importing third-party deps — recorded, fail-closed)")
+                   help="do not install runtime dependencies into the per-version "
+                        "smoke venvs (import smoke will then fail on any module "
+                        "importing third-party deps — recorded, fail-closed). The "
+                        "metricguard package itself is NEVER installed into the "
+                        "smoke venvs (v1 harness defect: a source install shadowed "
+                        "the compiled lib)")
+    p.add_argument("--smoke-deps-extra", action="append", default=None,
+                   metavar="EXTRA",
+                   help="pyproject [project.optional-dependencies] extra to ALSO "
+                        "install into the smoke venvs (repeatable). Default: none — "
+                        "base [project.dependencies] only, matching the v1 dep "
+                        "surface (engine rich/tree-sitter-grammar imports are "
+                        "lazy/guarded). Self-referential extras (pro → "
+                        "metricguard[...]) are expanded, never installed from an "
+                        "index")
+    p.add_argument("--resume", action="store_true",
+                   help="explicit resume of a prior counted run in the same "
+                        "--workdir. Asserts a v*/state.json with the CURRENT build "
+                        "signature exists (wrong-workdir / changed-build-input "
+                        "guard), then relies on the state-driven cache: a module is "
+                        "'cached' (skipped) iff its recorded source sha256 matches "
+                        "the manifest, the build signature (build-driver source + "
+                        "Limited-API hex + --extra-cflag + --reuse-c + toolchain "
+                        "pins) is unchanged, and its .so still exists — so ONLY "
+                        "previously-failed or source-changed modules rebuild. "
+                        "Audits, import smoke, breakpoints, the fixture hook, the "
+                        "hazard census and venv dep-priming (now with a metricguard "
+                        "purge+absence probe) ALWAYS re-run. Resume is automatic "
+                        "even without this flag; the flag only adds the assertion "
+                        "and records intent in the report")
     p.add_argument("--skip-abi3audit-install", action="store_true",
                    help="skip installing abi3audit; force the symbol-scan fallback")
     p.add_argument("--est-signal-classifier-min", type=float, default=20.0,
@@ -491,7 +590,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="expected tracked-.py count (census_20260720); mismatch is a "
                         "recorded failure")
     p.add_argument("--estimate-only", action="store_true",
-                   help="print the time-budget estimate and exit without building")
+                   help="print the time-budget estimate and exit without building. "
+                        "READ-ONLY: derives the manifest from git plumbing at "
+                        "--sha and creates NO worktree, NO workdir and NO "
+                        "evidence files")
     return p.parse_args(argv)
 
 
@@ -536,12 +638,16 @@ def _selected_modules(
 # --------------------------------------------------------------------------- #
 # Phase A — worktree preflight (isolation + pin + cleanliness proofs)
 # --------------------------------------------------------------------------- #
+def _resolve_sha(repo_root: Path, sha: str) -> str:
+    resolved = _run(["git", "-C", repo_root, "rev-parse", f"{sha}^{{commit}}"])
+    if resolved.returncode != 0:
+        _die(f"cannot resolve --sha {sha!r} in {repo_root}: {resolved.stderr.strip()}")
+    return resolved.stdout.strip()
+
+
 def preflight_worktree(args: argparse.Namespace, repo_root: Path) -> dict[str, Any]:
     wt: Path = args.worktree
-    resolved = _run(["git", "-C", repo_root, "rev-parse", f"{args.sha}^{{commit}}"])
-    if resolved.returncode != 0:
-        _die(f"cannot resolve --sha {args.sha!r} in {repo_root}: {resolved.stderr.strip()}")
-    full_sha = resolved.stdout.strip()
+    full_sha = _resolve_sha(repo_root, args.sha)
 
     if wt.resolve() == repo_root.resolve():
         _die("refusing to run on the main checkout — pass a scratch worktree path")
@@ -641,6 +747,59 @@ def derive_manifest(
     return manifest, tracked, problems
 
 
+def derive_manifest_from_git(
+    repo_root: Path, full_sha: str, args: argparse.Namespace
+) -> tuple[dict[str, Any], list[str]]:
+    """--estimate-only manifest derivation via git plumbing (ls-tree + show)
+    against the pinned SHA — requires NO worktree and writes NOTHING (the
+    estimate path must be fully read-only; v1 created the worktree, the
+    workdir and the evidence manifest even under --estimate-only)."""
+    ls = _run(
+        ["git", "-C", repo_root, "ls-tree", "-r", "--name-only", full_sha,
+         "--", "metricguard"]
+    )
+    if ls.returncode != 0:
+        _die(f"git ls-tree failed: {ls.stderr.strip()}")
+    py_files = sorted(
+        p.strip() for p in ls.stdout.splitlines()
+        if p.strip().endswith(".py")
+    )
+    entries: list[dict[str, Any]] = []
+    total_lines = 0
+    for rel in py_files:
+        show = subprocess.run(  # bytes-exact (no text decode) for sha256
+            ["git", "-C", str(repo_root), "show", f"{full_sha}:{rel}"],
+            capture_output=True,
+            check=False,
+        )
+        if show.returncode != 0:
+            _die(f"git show {full_sha}:{rel} failed")
+        data = show.stdout
+        lines = data.count(b"\n") + (1 if data and not data.endswith(b"\n") else 0)
+        total_lines += lines
+        entries.append(
+            {
+                "module": _module_from_path(rel),
+                "path": rel,
+                "lines": lines,
+                "sha256": _sha256_bytes(data),
+            }
+        )
+    manifest = {
+        "pinned_sha": full_sha,
+        "file_count": len(entries),
+        "total_lines": total_lines,
+        "compiled_modules": entries,
+    }
+    problems: list[str] = []
+    if len(entries) != args.expect_file_count:
+        problems.append(
+            f"MANIFEST: derived {len(entries)} tracked .py files at {full_sha[:12]}, "
+            f"expected {args.expect_file_count}"
+        )
+    return manifest, problems
+
+
 # --------------------------------------------------------------------------- #
 # Phase B2 — time-budget estimate (printed upfront; --estimate-only exits)
 # --------------------------------------------------------------------------- #
@@ -723,6 +882,68 @@ def _pip_install(
     return _run(cmd, env=_scrubbed_env(), timeout=timeout)
 
 
+def _pip_uninstall(
+    uv: str | None, venv_py: Path, names: list[str], timeout: float = 600.0
+) -> subprocess.CompletedProcess[str]:
+    if uv:
+        cmd = [uv, "pip", "uninstall", "--python", str(venv_py), *names]
+    else:
+        cmd = [str(venv_py), "-m", "pip", "uninstall", "-y", "-q", *names]
+    return _run(cmd, env=_scrubbed_env(), timeout=timeout)
+
+
+def _project_dependencies(
+    wt: Path, args: argparse.Namespace
+) -> list[str] | None:
+    """Statically derive the smoke-venv dependency set from the worktree's
+    pyproject.toml: [project.dependencies] plus any --smoke-deps-extra extras.
+    Self-referential extra specs (e.g. pro = ["metricguard[semgrep,...]"])
+    are expanded recursively — the package itself must NEVER be installed
+    (neither from the worktree nor from an index). Returns None when not
+    statically derivable (dynamic metadata / parse failure); the caller then
+    falls back to install-worktree-then-uninstall, which yields the identical
+    dependency closure."""
+    try:
+        import tomllib
+        data = tomllib.loads((wt / "pyproject.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    project = data.get("project") or {}
+    if "dependencies" in (project.get("dynamic") or []):
+        return None
+    deps = project.get("dependencies")
+    if not isinstance(deps, list) or not all(isinstance(d, str) for d in deps):
+        return None
+    extras_map = project.get("optional-dependencies") or {}
+    self_name = str(project.get("name") or "").lower().replace("_", "-")
+
+    def _expand(extra: str, seen: set[str]) -> list[str]:
+        if extra in seen:
+            return []
+        seen.add(extra)
+        specs = extras_map.get(extra)
+        if specs is None:
+            _die(f"--smoke-deps-extra {extra!r} not in pyproject "
+                 f"[project.optional-dependencies] {sorted(extras_map)}")
+        acc: list[str] = []
+        for spec in specs:
+            if not isinstance(spec, str):
+                continue  # unexpected shape — skip defensively
+            m = re.match(r"\s*([A-Za-z0-9._-]+)\s*\[([^\]]+)\]", spec)
+            if m and m.group(1).lower().replace("_", "-") == self_name:
+                for sub in m.group(2).split(","):
+                    acc.extend(_expand(sub.strip(), seen))
+            else:
+                acc.append(spec)
+        return acc
+
+    out = list(deps)
+    seen: set[str] = set()
+    for extra in args.smoke_deps_extra or []:
+        out.extend(_expand(extra, seen))
+    return out
+
+
 def ensure_venv(
     ver: str,
     interp: str,
@@ -764,11 +985,54 @@ def ensure_venv(
     if args.skip_dep_install:
         info["deps_install"] = "skipped (--skip-dep-install)"
     else:
-        deps = _pip_install(uv, venv_py, [str(wt)], timeout=2400)
+        # DEFECT-1 FIX (v1 import-smoke shadowing): install ONLY the runtime
+        # dependencies — never the metricguard package itself. v1 pip-installed
+        # the worktree, which put the SOURCE .py tree into site-packages; it
+        # shadowed the compiled-lib sys.path entry and all 147 smoke imports
+        # "failed" with "resolved outside compiled lib or not a .so".
+        dep_specs = _project_dependencies(wt, args)
+        if dep_specs is not None:
+            deps = _pip_install(uv, venv_py, dep_specs, timeout=2400)
+            info["deps_mode"] = (
+                f"deps-only: {len(dep_specs)} specs from pyproject "
+                f"[project.dependencies]"
+                + (f" + extras {sorted(set(args.smoke_deps_extra))}"
+                   if args.smoke_deps_extra else "")
+            )
+        else:
+            deps = _pip_install(uv, venv_py, [str(wt)], timeout=2400)
+            info["deps_mode"] = (
+                "fallback: pip install <worktree> then uninstall metricguard "
+                "(pyproject deps not statically derivable)"
+            )
         info["deps_install"] = (
             "ok" if deps.returncode == 0
             else f"FAILED: {_tail(deps.stderr, 1500)}"
         )
+        # Belt-and-braces: purge ANY metricguard dist from the venv (also
+        # cleans v1-contaminated venvs on --resume), then PROVE absence with
+        # a find_spec probe (-I: no cwd/env sys.path entries). A harness
+        # misconfiguration must fail the run as a DISTINCT HARNESS-ERROR
+        # class — never masquerade as 147 per-module artifact failures.
+        un = _pip_uninstall(uv, venv_py, ["metricguard"])
+        info["pkg_uninstall_rc"] = un.returncode
+        shadow = _run(
+            [venv_py, "-I", "-c",
+             "import importlib.util, sys; "
+             "spec = importlib.util.find_spec('metricguard'); "
+             "print(spec.origin if spec else 'ABSENT'); "
+             "sys.exit(0 if spec is None else 1)"],
+            env=_scrubbed_env(),
+        )
+        if shadow.returncode != 0:
+            info["error"] = (
+                "HARNESS-ERROR: metricguard still importable in the smoke venv "
+                f"(origin: {shadow.stdout.strip() or shadow.stderr.strip()}) "
+                "after uninstall — smoke would resolve a site-packages shadow, "
+                "not the compiled lib"
+            )
+            return info
+        info["metricguard_absent_in_venv"] = True
 
     versions = _run(
         [venv_py, "-c",
@@ -796,6 +1060,14 @@ def ensure_venv(
 # Phase C — per-version build loop (pool capped at --jobs, resumable)
 # --------------------------------------------------------------------------- #
 def _build_signature(args: argparse.Namespace) -> str:
+    # CACHE-KEY INVARIANT (--resume contract): the signature covers BUILD
+    # inputs ONLY — build-driver source, Limited-API hex, --extra-cflag,
+    # --reuse-c, toolchain pins. Smoke/audit/breakpoint HARNESS changes (e.g.
+    # the v1.1 defect fixes) deliberately do NOT invalidate built modules:
+    # combined with the per-module source sha256 + .so-exists check in
+    # build_version(), a v2 re-run keeps every good .so cached and rebuilds
+    # only failed/source-changed modules, while audits, smoke, breakpoints,
+    # the fixture hook and the hazard census always re-run fresh.
     payload = json.dumps(
         {
             "driver_sha": _sha256_bytes(BUILD_DRIVER_SRC.encode()),
@@ -1010,6 +1282,47 @@ def ensure_abi3audit(
     return audit_bin if audit_bin.exists() else None
 
 
+def _abi3audit_supports_assume(audit_bin: Path) -> bool:
+    """Probe the INSTALLED abi3audit for --assume-minimum-abi3 (present in
+    recent releases, e.g. 0.0.26) instead of pinning a version."""
+    proc = _run([audit_bin, "--help"], timeout=60)
+    return "--assume-minimum-abi3" in (proc.stdout + proc.stderr)
+
+
+def _build_context_wheel(lib_dir: Path, dest_dir: Path) -> Path:
+    """DEFECT-2 fallback: zip the built .so set into a minimal
+    ``metricguard-0-cp311-abi3-<platform>.whl`` (WHEEL/METADATA/RECORD stubs)
+    so abi3audit reads the spec-version context from the wheel tag. The wheel
+    is audit-input ONLY — it is never installed and never ships."""
+    import sysconfig
+    import zipfile
+
+    plat = sysconfig.get_platform().replace("-", "_").replace(".", "_")
+    tag = f"{LIMITED_API_CP_TAG}-abi3-{plat}"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    whl = dest_dir / f"metricguard-0-{tag}.whl"
+    dist_info = "metricguard-0.dist-info"
+    records: list[str] = []
+    with zipfile.ZipFile(whl, "w", zipfile.ZIP_DEFLATED) as zf:
+        for so in sorted(lib_dir.rglob("*.so")):
+            arc = so.relative_to(lib_dir).as_posix()
+            zf.write(so, arc)
+            records.append(f"{arc},,")
+        zf.writestr(
+            f"{dist_info}/METADATA",
+            "Metadata-Version: 2.1\nName: metricguard\nVersion: 0\n",
+        )
+        zf.writestr(
+            f"{dist_info}/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: f0_counted_run\n"
+            f"Root-Is-Purelib: false\nTag: {tag}\n",
+        )
+        records += [f"{dist_info}/METADATA,,", f"{dist_info}/WHEEL,,",
+                    f"{dist_info}/RECORD,,"]
+        zf.writestr(f"{dist_info}/RECORD", "\n".join(records) + "\n")
+    return whl
+
+
 def _symbol_scan_fallback(so_paths: list[Path]) -> list[dict[str, Any]]:
     """Degraded audit: undefined-symbol scan via nm. Darwin prefixes one `_`
     to C symbols; after stripping it, any remaining `_Py*` (private C-API)
@@ -1037,6 +1350,7 @@ def abi3_audit(
     lib_dir: Path,
     audit_bin: Path | None,
     evidence_dir: Path,
+    workdir: Path,
 ) -> dict[str, Any]:
     so_paths = sorted(lib_dir.rglob("*.so"))
     out: dict[str, Any] = {"version": ver, "so_count": len(so_paths)}
@@ -1045,10 +1359,31 @@ def abi3_audit(
         out["misnamed_not_abi3"] = misnamed
 
     if audit_bin is not None and so_paths:
-        proc = _run([audit_bin, *[str(p) for p in so_paths]], timeout=1800)
+        # DEFECT-2 FIX (v1 abi3audit bare-.so context): a bare .so carries no
+        # wheel tag, so abi3audit assumed the OLDEST abi3 spec (3.2) and
+        # reported every cp311-level stable-ABI member as a "version
+        # mismatch" (v1: rc=1 with "1 ABI version mismatches and 0 ABI
+        # violations" per file). Supply the cp311 context —
+        # --assume-minimum-abi3 3.11 when the installed abi3audit has it,
+        # else audit a minimal cp311-abi3-tagged temp wheel. A REAL ABI
+        # violation still fails either way.
+        if _abi3audit_supports_assume(audit_bin):
+            cmd = [str(audit_bin), "--assume-minimum-abi3", LIMITED_API_DOTTED,
+                   *[str(p) for p in so_paths]]
+            out["context"] = f"--assume-minimum-abi3 {LIMITED_API_DOTTED}"
+        else:
+            wheel = _build_context_wheel(lib_dir, workdir / f"v{ver}" / "audit")
+            cmd = [str(audit_bin), str(wheel)]
+            out["context"] = f"temp wheel {wheel.name} (tag supplies context)"
+        proc = _run(cmd, timeout=1800)
         report_file = evidence_dir / f"abi3_audit_{ver}.txt"
-        report_file.write_text(proc.stdout + "\n--- stderr ---\n" + proc.stderr,
-                               encoding="utf-8")
+        report_file.write_text(
+            f"CMD: {' '.join(cmd)}\n"
+            f"CONTEXT: {out['context']} — bare .so files default to an "
+            "assumed abi3 3.2 baseline (v1 harness defect)\n\n"
+            + proc.stdout + "\n--- stderr ---\n" + proc.stderr,
+            encoding="utf-8",
+        )
         out.update(
             {
                 "mode": "abi3audit",
@@ -1113,6 +1448,7 @@ def _smoke_batch(
                 rc = "timeout"
             log.write(stdout)
             starting: str | None = None
+            harness_error: str | None = None
             done = False
             for line in stdout.splitlines():
                 try:
@@ -1121,10 +1457,24 @@ def _smoke_batch(
                     continue
                 if "_starting" in obj:
                     starting = obj["_starting"]
+                elif "_harness_error" in obj:
+                    harness_error = str(obj["_harness_error"])
                 elif obj.get("_done"):
                     done = True
                 elif "module" in obj:
                     records[obj["module"]] = obj
+            if harness_error is not None:
+                # Distinct HARNESS-ERROR class (v1.1): a resolution
+                # misconfiguration is reported ONCE, never as per-module
+                # artifact failures (v1 logged 147 bogus module failures).
+                return {
+                    "harness_error": harness_error,
+                    "pass": 0,
+                    "fail": 0,
+                    "missing": [],
+                    "failures": [],
+                    "log": str(log_path),
+                }
             if done:
                 break
             crash_mod = starting or remaining[0]
@@ -1210,6 +1560,11 @@ def run_breakpoints(
         "lib_version": lib_version,
         "test_path": str(test_path),
         "rc": rc,
+        "rc_semantics": {
+            "4": "HARNESS (metricguard resolved outside the compiled lib)",
+            "5": "ARTIFACT (compiled package import raised — see log)",
+            "other": "pytest result",
+        },
         "ok": rc == 0,
         "output_tail": _tail(output),
         "log": str(log_path),
@@ -1324,7 +1679,10 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = list(report.get("manifest_problems", []))
     for ver, info in report.get("toolchain", {}).items():
         if isinstance(info, dict) and not info.get("ok"):
-            failures.append(f"TOOLCHAIN[{ver}]: {info.get('error', 'venv setup failed')}")
+            err = str(info.get("error", "venv setup failed"))
+            label = ("TOOLCHAIN-HARNESS" if err.startswith("HARNESS-ERROR")
+                     else "TOOLCHAIN")
+            failures.append(f"{label}[{ver}]: {err}")
     for ver, results in report.get("builds", {}).items():
         for rec in results:
             if rec.get("status") not in ("ok", "cached"):
@@ -1344,6 +1702,14 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
         for smoke_ver, res in per_smoke.items():
             if res.get("skipped"):
                 continue
+            if res.get("harness_error"):
+                # Distinct class (v1.1): harness misconfiguration, module
+                # verdicts withheld — NOT 147 artifact failures.
+                failures.append(
+                    f"SMOKE-HARNESS[build {build_ver} under {smoke_ver}]: "
+                    f"{res['harness_error']} (log: {res.get('log')})"
+                )
+                continue
             if res.get("fail") or res.get("missing"):
                 mods = [f["module"] for f in res.get("failures", [])][:20]
                 failures.append(
@@ -1353,7 +1719,8 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
                 )
     bp = report.get("breakpoints", {})
     if bp and not bp.get("ok"):
-        failures.append(f"BREAKPOINTS: rc={bp.get('rc')} (log: {bp.get('log')})")
+        bp_label = "BREAKPOINTS-HARNESS" if bp.get("rc") == 4 else "BREAKPOINTS"
+        failures.append(f"{bp_label}: rc={bp.get('rc')} (log: {bp.get('log')})")
     fixture = report.get("fixture_scan", {})
     if fixture.get("status") == "RAN" and not fixture.get("ok"):
         failures.append(f"FIXTURE-SCAN: rc={fixture.get('rc')}")
@@ -1485,6 +1852,13 @@ def render_markdown(report: dict[str, Any]) -> str:
 # --------------------------------------------------------------------------- #
 # main
 # --------------------------------------------------------------------------- #
+def _state_sig(state_path: Path) -> str | None:
+    try:
+        return json.loads(state_path.read_text(encoding="utf-8")).get("build_sig")
+    except (OSError, ValueError):
+        return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     repo_root = Path(__file__).resolve().parents[2]
@@ -1493,6 +1867,27 @@ def main(argv: list[str] | None = None) -> int:
     started = _utc_now()
     t_start = time.perf_counter()
 
+    if args.estimate_only:
+        # READ-ONLY estimate path (v1.1): derive the manifest from git
+        # plumbing at --sha. Creates NO worktree, NO workdir and NO evidence
+        # files (v1 created all three even under --estimate-only).
+        full_sha = _resolve_sha(repo_root, args.sha)
+        est_manifest, est_problems = derive_manifest_from_git(
+            repo_root, full_sha, args
+        )
+        selected = _selected_modules(est_manifest, args)
+        print(
+            f"[f0-counted] manifest (from git plumbing — no worktree): "
+            f"{est_manifest['file_count']} files / "
+            f"{est_manifest['total_lines']} lines @ {full_sha[:12]}"
+        )
+        for prob in est_problems:
+            print(f"[f0-counted] WARNING: {prob}")
+        print_estimate(build_estimate(selected, versions, args))
+        print("[f0-counted] --estimate-only: exiting before any build "
+              "(no worktree/workdir/evidence files were created).")
+        return 0
+
     git_proof = preflight_worktree(args, repo_root)
     wt: Path = args.worktree
     full_sha = git_proof["full_sha"]
@@ -1500,6 +1895,27 @@ def main(argv: list[str] | None = None) -> int:
     workdir: Path = args.workdir or wt.parent / (wt.name + "-work")
     if str(workdir.resolve()).startswith(str(wt.resolve()) + os.sep):
         _die("--workdir must live OUTSIDE the worktree (source-edit-free invariant)")
+    if args.resume:
+        sig = _build_signature(args)
+        matched = [
+            v for v in ALL_VERSIONS
+            if _state_sig(workdir / f"v{v}" / "state.json") == sig
+        ]
+        if not matched:
+            _die(
+                f"--resume: no v*/state.json under {workdir} matches the "
+                "current build signature — wrong --workdir/--worktree, or a "
+                "build-input change (--extra-cflag / --reuse-c / build-driver "
+                "edit) invalidated the cache. Re-run WITHOUT --resume if a "
+                "full rebuild is intended."
+            )
+        print(
+            f"[f0-counted] --resume: prior build state matches for versions "
+            f"{matched}; unchanged-source modules with an existing .so stay "
+            "cached — only failed/changed modules rebuild. Audits, import "
+            "smoke, breakpoints, fixture hook and hazard census re-run fresh.",
+            flush=True,
+        )
     workdir.mkdir(parents=True, exist_ok=True)
     evidence_dir: Path = args.evidence_dir
     evidence_dir.mkdir(parents=True, exist_ok=True)
@@ -1516,10 +1932,8 @@ def main(argv: list[str] | None = None) -> int:
 
     est = build_estimate(selected, versions, args)
     print_estimate(est)
-    if args.estimate_only:
-        print("[f0-counted] --estimate-only: exiting before any build.")
-        return 0
 
+    # (--estimate-only exited before preflight — this path always builds.)
     drivers = write_drivers(workdir / "drivers")
     uv = shutil.which("uv")
     cc_version = _run(["cc", "--version"]).stdout.splitlines()
@@ -1544,6 +1958,7 @@ def main(argv: list[str] | None = None) -> int:
         "manifest_problems": manifest_problems,
         "estimate": est,
         "filters_active": filters_active,
+        "resume": bool(args.resume),
         "toolchain": {},
         "builds": {},
         "build_walls": {},
@@ -1589,7 +2004,9 @@ def main(argv: list[str] | None = None) -> int:
         lib_dir = workdir / f"v{ver}" / "lib"
         linked = overlay_data_files(wt, tracked, lib_dir)
         print(f"[f0-counted] [{ver}] data overlay: {linked} non-.py files linked")
-        report["abi3_audit"][ver] = abi3_audit(ver, lib_dir, audit_bin, evidence_dir)
+        report["abi3_audit"][ver] = abi3_audit(
+            ver, lib_dir, audit_bin, evidence_dir, workdir
+        )
 
         built = [r["module"] for r in results if r.get("status") in ("ok", "cached")]
         report["import_smoke"][ver] = import_smoke(
