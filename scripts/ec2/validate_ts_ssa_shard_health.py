@@ -42,6 +42,25 @@ _HEALTHY_JAVA_STATUSES = {
     "no_sink_candidates",
     "sink_candidates_no_flows",
 }
+# Round1033 allowed-class contract (C# precedent extended to Go/Java):
+# a proof-bound structured degradation stays VISIBLE (raw counters and named
+# status keep counting it) but validates healthy when — and only when — every
+# claimed unit carries a coherent proof entry. Near-miss (missing/invalid
+# proof field, count mismatch, duplicate unit) stays unhealthy.
+_ALLOWED_GO_DEGRADED_STATUSES = {"upstream_type_broken"}
+_GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
+# The analyzer's production-type-error warning is the EVIDENCE the
+# `upstream_type_broken` class is built on, and the class's eligibility check
+# requires the module to carry it — so an accepted module can never exist
+# without it. It carries the bare word "degraded", so the generic degraded
+# detector would otherwise veto the very class it evidences. Discount it
+# against the positive proof, one entry per accepted module and never more.
+_GO_UPSTREAM_EVIDENCE_MARKER = "production package(s) carry type-check errors"
+_ALLOWED_JAVA_DEGRADED_STATUSES = {
+    "reactor_unresolvable_cold_host",
+    "build_toolchain_unavailable",
+}
+_JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel", "ant", "sbt", "android"}
 _HEALTHY_CSHARP_STATUSES = {
     "healthy",
     "not_applicable_no_project_root",
@@ -383,6 +402,101 @@ def _language_count(
     return total
 
 
+def _coherent_upstream_type_broken_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int:
+    """Count coherent ``upstream_type_broken_modules`` proof entries.
+
+    Every incoherent entry records a problem (fail-closed): a near-miss proof
+    can never silently reduce to "fewer allowed units".
+    """
+    raw = block.get("upstream_type_broken_modules")
+    if raw is None:
+        return 0
+    if not isinstance(raw, list):
+        problems.append(f"{label}:upstream_type_broken_modules=invalid")
+        return 0
+    coherent = 0
+    seen_roots: set[str] = set()
+    for index, entry in enumerate(raw):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("module_root"), str)
+            and entry["module_root"].strip()
+            and entry["module_root"] not in seen_roots
+            and entry.get("download_all_ok") is True
+            and type(entry.get("production_type_error_packages")) is int
+            and entry["production_type_error_packages"] > 0
+            and isinstance(entry.get("exemplar"), str)
+            and entry["exemplar"].strip()
+        ):
+            seen_roots.add(entry["module_root"])
+            coherent += 1
+        else:
+            problems.append(
+                f"{label}:upstream_type_broken_modules[{index}]=incoherent"
+            )
+    return coherent
+
+
+def _coherent_java_allowed_counts(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> dict[str, int]:
+    """Count coherent ``allowed_degraded_projects`` proof entries per class.
+
+    Incoherent entries record a problem (fail-closed near-miss handling).
+    """
+    counts = {status: 0 for status in _ALLOWED_JAVA_DEGRADED_STATUSES}
+    raw = block.get("allowed_degraded_projects")
+    if raw is None:
+        return counts
+    if not isinstance(raw, list):
+        problems.append(f"{label}:allowed_degraded_projects=invalid")
+        return counts
+    seen: set[tuple[str, str]] = set()
+    for index, entry in enumerate(raw):
+        entry_label = f"{label}:allowed_degraded_projects[{index}]"
+        if not isinstance(entry, dict):
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        project = entry.get("project")
+        status_class = entry.get("class")
+        if (
+            not isinstance(project, str)
+            or not project.strip()
+            or status_class not in _ALLOWED_JAVA_DEGRADED_STATUSES
+            or (status_class, project) in seen
+        ):
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        if status_class == "reactor_unresolvable_cold_host":
+            failed_time = entry.get("failed_time_s")
+            proof_ok = (
+                type(entry.get("resolver_attempts")) is int
+                and entry["resolver_attempts"] > 0
+                and isinstance(failed_time, (int, float))
+                and not isinstance(failed_time, bool)
+                and failed_time > 0
+                and entry.get("caps_hit") is True
+                and type(entry.get("partial_entries")) is int
+                and entry["partial_entries"] >= 0
+            )
+        else:
+            proof_ok = (
+                entry.get("build_system") in _JAVA_TOOLCHAIN_BUILD_SYSTEMS
+                and isinstance(entry.get("requirement_evidence"), str)
+                and entry["requirement_evidence"].strip()
+                and isinstance(entry.get("host_jdk"), str)
+                and entry["host_jdk"].strip()
+            )
+        if not proof_ok:
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        seen.add((status_class, project))
+        counts[status_class] += 1
+    return counts
+
+
 def _validate_go(
     block: dict[str, Any], label: str, required: bool, problems: list[str]
 ) -> None:
@@ -398,19 +512,23 @@ def _validate_go(
         key: _count(block, key, label, problems)
         for key in (
             "modules_with_errors",
-            "modules_degraded",
             "type_check_failures",
             "trace_timeouts",
             "caller_fanout_incomplete",
             "wrapper_proof_panics",
-            "degraded_coverage_diagnostics",
         )
     }
+    modules_degraded = _count(block, "modules_degraded", label, problems)
+    degraded_diagnostics = _count(
+        block, "degraded_coverage_diagnostics", label, problems
+    )
+    upstream_coherent = _coherent_upstream_type_broken_count(block, label, problems)
     health = block["health_status"]
     health_counts = _counter_map(health, "health_status", label, problems)
     health_total = 0
     healthy_modules = 0
     benign_skips = 0
+    upstream_claims = 0
     if not health_counts:
         problems.append(f"{label}:health_status=invalid")
     else:
@@ -420,13 +538,43 @@ def _validate_go(
                 healthy_modules += raw_count
             elif status in _BENIGN_GO_SKIP_STATUSES:
                 benign_skips += raw_count
-            if status not in _HEALTHY_GO_STATUSES:
+            elif status in _ALLOWED_GO_DEGRADED_STATUSES:
+                upstream_claims += raw_count
+            if status not in (_HEALTHY_GO_STATUSES | _ALLOWED_GO_DEGRADED_STATUSES):
                 problems.append(f"{label}:health_status={status}")
+    # Allowed-class coherence: every claimed upstream_type_broken module needs
+    # exactly one coherent proof entry AND its structured warning receipt; a
+    # claim/proof/warning count mismatch in any direction is unhealthy.
+    if upstream_claims != upstream_coherent:
+        problems.append(
+            f"{label}:upstream_type_broken_proof_mismatch="
+            f"claims:{upstream_claims},proofs:{upstream_coherent}"
+        )
+    if isinstance(block.get("errors"), list):
+        upstream_warnings = sum(
+            1
+            for entry in block["errors"]
+            if isinstance(entry, dict)
+            and str(entry.get("level", "")).strip().lower() == "warning"
+            and isinstance(entry.get("message"), str)
+            and entry["message"].startswith(_GO_UPSTREAM_WARNING_PREFIX)
+        )
+        if upstream_warnings != upstream_claims:
+            problems.append(
+                f"{label}:upstream_type_broken_warning_mismatch="
+                f"claims:{upstream_claims},warnings:{upstream_warnings}"
+            )
+    upstream_accepted = (
+        upstream_claims if upstream_claims == upstream_coherent else -1
+    )
     analysis = block["analysis_status"]
     statuses = [] if analysis in (None, "") else analysis if isinstance(analysis, list) else [analysis]
+    allowed_analysis = _HEALTHY_GO_STATUSES | {"ok"}
+    if upstream_accepted > 0:
+        allowed_analysis = allowed_analysis | _ALLOWED_GO_DEGRADED_STATUSES
     if any(
         not isinstance(status, str)
-        or status.strip().lower() not in (_HEALTHY_GO_STATUSES | {"ok"})
+        or status.strip().lower() not in allowed_analysis
         for status in statuses
     ):
         problems.append(f"{label}:analysis_status=unhealthy")
@@ -446,19 +594,32 @@ def _validate_go(
         and not_applicable == 0
         and completed == healthy_modules
         and skipped == benign_skips
-        and completed + skipped == analyzed
+        and completed + skipped + max(upstream_accepted, 0) == analyzed
         and health_total == analyzed
     )
     degraded_errors = _go_degraded_error_count(block["errors"], label, problems)
+    if degraded_errors > 0 and upstream_accepted > 0:
+        evidence_entries = sum(
+            1
+            for entry in block["errors"]
+            if isinstance(entry, dict)
+            and str(entry.get("level", "")).strip().lower() == "warning"
+            and _GO_UPSTREAM_EVIDENCE_MARKER in str(entry.get("message", ""))
+        )
+        # Never discount more than the proven population, and never let a
+        # discount turn a genuine surplus of degraded diagnostics into zero.
+        degraded_errors -= min(evidence_entries, upstream_accepted, degraded_errors)
     if (
         (required and not (no_module or normal_complete))
         or (not required and analyzed > 0 and not normal_complete)
         or any(value != 0 for value in counters.values())
+        or modules_degraded != max(upstream_accepted, 0)
+        or (degraded_diagnostics != 0 and upstream_accepted <= 0)
         or block["timed_out_at_phase"] not in (None, "")
         or bool(block["panic_recovered"])
         or degraded_errors != 0
-        or (completed > 0 and packages_loaded <= 0)
-        or (completed == 0 and packages_loaded != 0)
+        or ((completed > 0 or upstream_accepted > 0) and packages_loaded <= 0)
+        or (completed == 0 and upstream_accepted <= 0 and packages_loaded != 0)
     ):
         problems.append(
             f"{label}:discovered={discovered},analyzed={analyzed},"
@@ -504,8 +665,34 @@ def _validate_java(
 ) -> None:
     if not _require_keys(block, _REQUIRED_JAVA_KEYS, label, problems):
         return
+    # Allowed-class proofs must be established BEFORE the generic project
+    # validation: a repo whose only degradations are coherent proof-bound
+    # allowed classes may carry that class as its repo-level health_status.
+    allowed_counts = _coherent_java_allowed_counts(block, label, problems)
+    pre_statuses = (
+        block["status_breakdown"]
+        if isinstance(block.get("status_breakdown"), dict)
+        else {}
+    )
+    accepted_statuses = {
+        status
+        for status, coherent in allowed_counts.items()
+        if coherent > 0 and pre_statuses.get(status) == coherent
+    }
+    allowed_accepted_total = sum(
+        allowed_counts[status] for status in accepted_statuses
+    )
     analyzed, _ = _validate_project_engine(
-        block, label, False, _HEALTHY_JAVA_STATUSES, problems
+        block,
+        label,
+        False,
+        _HEALTHY_JAVA_STATUSES | accepted_statuses,
+        problems,
+        # projects_with_errors keeps counting allowed-class projects (raw
+        # visibility); its exactness is enforced below by
+        # degraded_accounting_mismatch (== degraded statuses) and
+        # java_degraded_counters (== coherent proof entries).
+        allow_project_errors=bool(accepted_statuses),
     )
     project_errors = _count(block, "projects_with_errors", label, problems)
     projects_degraded = _count(block, "projects_degraded", label, problems)
@@ -535,6 +722,7 @@ def _validate_java(
         )
         unknown_statuses = set(statuses) - (
             _HEALTHY_JAVA_STATUSES
+            | _ALLOWED_JAVA_DEGRADED_STATUSES
             | {
                 "analysis_timeout",
                 "degraded_build",
@@ -551,7 +739,18 @@ def _validate_java(
             problems.append(
                 f"{label}:status_breakdown_unknown={','.join(sorted(unknown_statuses))}"
             )
-        if degraded_status_count:
+        # Claim/proof symmetry per allowed class: a status claim without the
+        # exact coherent-proof count — or proof entries without the matching
+        # status claim — is unhealthy in either direction.
+        for status in sorted(_ALLOWED_JAVA_DEGRADED_STATUSES):
+            claimed = statuses.get(status, 0)
+            if claimed != allowed_counts[status]:
+                problems.append(
+                    f"{label}:{status}_proof_mismatch="
+                    f"claims:{claimed},proofs:{allowed_counts[status]}"
+                )
+        unproven_degraded = degraded_status_count - allowed_accepted_total
+        if unproven_degraded:
             problems.append(f"{label}:status_breakdown_degraded")
         if (
             degraded_status_count != project_errors
@@ -604,6 +803,18 @@ def _validate_java(
                 allowed_error_classes.add("no_metric_import")
             else:
                 problems.append(f"{label}:no_metric_import_receipt_mismatch")
+        # Raw error-class counters for allowed-class projects stay VISIBLE
+        # (never zeroed); the validator accepts the classpath counter only
+        # when it matches the coherent allowed population exactly.
+        partial_classpath_count = error_classes.get("partial_classpath", 0)
+        if partial_classpath_count:
+            if partial_classpath_count == allowed_accepted_total:
+                allowed_error_classes.add("partial_classpath")
+            else:
+                problems.append(
+                    f"{label}:partial_classpath_receipt_mismatch="
+                    f"count:{partial_classpath_count},allowed:{allowed_accepted_total}"
+                )
         invalid_classes = {
             error_class
             for error_class in error_classes
@@ -622,7 +833,9 @@ def _validate_java(
         problems.append(f"{label}:projects_discovered={discovered}")
     if analyzed > 0 and source_files <= 0:
         problems.append(f"{label}:source_files={source_files}")
-    if projects_degraded != 0 or any(value != 0 for value in counters.values()):
+    if projects_degraded != allowed_accepted_total or any(
+        value != 0 for value in counters.values()
+    ):
         problems.append(f"{label}:java_degraded_counters")
     if batch_crashes > 0 and recovered_bindings <= 0:
         problems.append(f"{label}:jdt_crash_unrecovered")
@@ -1026,7 +1239,11 @@ def validate(report_dir: Path, expected: int) -> tuple[bool, str]:
         problems.append("unexpected_json=" + ",".join(path.name for path in extra_json[:20]))
 
     if problems:
-        return False, "unhealthy " + ";".join(problems[:20])
+        # Round1032 lesson: the former [:20] cap silently dropped 7 degraded
+        # repos from the shard receipt (verdict unaffected, census misled).
+        # Keep a bound against pathological blowups, but far above any real
+        # per-shard problem population.
+        return False, "unhealthy " + ";".join(problems[:200])
     return True, f"healthy reports={len(executives)} ssa_blocks={ssa_blocks}"
 
 
