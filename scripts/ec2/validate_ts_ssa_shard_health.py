@@ -36,6 +36,7 @@ _BENIGN_GO_SKIP_STATUSES = {
 }
 _HEALTHY_JAVA_STATUSES = {
     "not_applicable_no_project_root",
+    "not_applicable_no_metric_import",
     "healthy",
     "no_metric_import",
     "no_sink_candidates",
