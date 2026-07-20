@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""F4 — COMPILED-WHEEL ASSEMBLY (Phase 3, Pre-Launch Final campaign).
+
+Packages an ALREADY-COMPILED full-surface component tree into a real PEP 427
+platform wheel. Performs **zero compilation** — it only stages files that a
+prior ``scripts/factory/f0_counted_run.py`` run produced and writes the wheel
+metadata (``METADATA`` / ``WHEEL`` / ``RECORD`` / ``entry_points.txt``).
+
+Context (see
+``Reports/audits/pre_launch_final/PRE_LAUNCH_FINAL_PHASE_3_COMPILER_BUILD_FACTORY_PLAN.md``
+§ Phase F4): today's ``pyproject.toml`` build produces a universal
+``py3-none-any`` wheel with the Go/C# compiled binaries deliberately absent
+(D3.3). F4 is a SEPARATE, private-index "protected payload" wheel: a
+platform-tagged (``cp311-abi3-<platform>``) wheel carrying the compiled
+``.abi3.so`` tree (THIN_PUBLIC — no ``.py`` source for compiled modules,
+except the DEC-F0-001 interpreted-by-policy modules which ship as plain
+``.py``) plus the per-RID native helper binaries (``mg-go-ssa``,
+``mg-cs-ssa``). This tool builds THAT wheel from components that already
+exist on disk — it never invokes Cython/clang/dotnet itself.
+
+Usage (darwin-arm64 example, using an f0_counted_run.py output tree)::
+
+    python scripts/factory/wheel_assemble.py \\
+        --lib-dir /Users/yossi/f4-wheel/wt-4801ac2fe-work/v3.12/lib \\
+        --go-ssa-binary metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa \\
+        --cs-ssa-binary metricguard/scanners/deep_scan/csharp/bin/Release/net10.0/osx-arm64/publish/mg-cs-ssa \\
+        --platform-tag macosx_15_0_arm64 \\
+        --engine-sha 4801ac2fe7a7c9ab1fa784021068b1314f677845 \\
+        --out-dir dist/f4
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import json
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import tomllib
+import zipfile
+from base64 import urlsafe_b64encode
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Modules that DEC-F0-001 ships INTERPRETED (plain .py, never compiled) —
+# used only as an informational cross-check against factory/compile_policy.json;
+# the real source of truth is whatever the lib-dir actually contains.
+_DEC_F0_001_INTERPRETED = {
+    "metricguard/core/config.py",
+    "metricguard/core/customer_scoped_policy.py",
+    "metricguard/core/policy.py",
+    "metricguard/models/finding.py",
+}
+
+
+def _die(msg: str) -> None:
+    print(f"[wheel-assemble] FATAL: {msg}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def _sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _record_hash(data: bytes) -> str:
+    digest = hashlib.sha256(data).digest()
+    return "sha256=" + urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _wheel_component(value: str) -> str:
+    # PEP 427 wheel-filename escaping: any run of -_. becomes a single "_".
+    return re.sub(r"[-_.]+", "_", value)
+
+
+def _load_project_metadata() -> dict:
+    with open(REPO_ROOT / "pyproject.toml", "rb") as fh:
+        return tomllib.load(fh)["project"]
+
+
+def _metadata_text(meta: dict) -> str:
+    lines = [
+        "Metadata-Version: 2.1",
+        f"Name: {meta['name']}",
+        f"Version: {meta['version']}",
+    ]
+    if meta.get("description"):
+        lines.append(f"Summary: {meta['description']}")
+    lines.append(f"Requires-Python: {meta['requires-python']}")
+    license_text = (meta.get("license") or {}).get("text")
+    if license_text:
+        lines.append(f"License: {license_text}")
+    for kw in meta.get("keywords", []):
+        lines.append(f"Keywords: {kw}")
+    for cls in meta.get("classifiers", []):
+        lines.append(f"Classifier: {cls}")
+    for k, v in meta.get("urls", {}).items():
+        lines.append(f"Project-URL: {k}, {v}")
+    for dep in meta.get("dependencies", []):
+        lines.append(f"Requires-Dist: {dep}")
+    for extra, deps in meta.get("optional-dependencies", {}).items():
+        lines.append(f"Provides-Extra: {extra}")
+        for dep in deps:
+            lines.append(f'Requires-Dist: {dep}; extra == "{extra}"')
+    lines.append("Description-Content-Type: text/markdown")
+    readme = REPO_ROOT / meta.get("readme", "README.md")
+    body = readme.read_text(encoding="utf-8") if readme.exists() else ""
+    return "\n".join(lines) + "\n\n" + body
+
+
+@dataclass
+class AssemblyPlan:
+    lib_dir: Path
+    out_dir: Path
+    python_tag: str
+    abi_tag: str
+    platform_tag: str
+    go_ssa_binary: Path | None
+    cs_ssa_binary: Path | None
+    engine_sha: str
+    name: str
+    version: str
+    expect_module_count: int
+
+
+def _validate_lib_dir(lib_dir: Path) -> tuple[int, int]:
+    pkg = lib_dir / "metricguard"
+    if not pkg.is_dir():
+        _die(f"--lib-dir does not contain a metricguard/ package: {lib_dir}")
+    if not (pkg / "__init__.abi3.so").is_file() and not (pkg / "__init__.py").is_file():
+        _die(f"metricguard/__init__.{{abi3.so,py}} missing under {pkg} — not a valid component tree")
+    so_files = list(pkg.rglob("*.abi3.so"))
+    py_files = [
+        p for p in pkg.rglob("*.py")
+        if "__pycache__" not in p.parts
+    ]
+    stray_py = [
+        p for p in py_files
+        if p.relative_to(lib_dir).as_posix() not in _DEC_F0_001_INTERPRETED
+    ]
+    if stray_py:
+        _die(
+            "lib-dir has .py source outside the DEC-F0-001 interpreted-by-policy "
+            f"allowlist (THIN_PUBLIC violation): {[str(p) for p in stray_py[:10]]}"
+        )
+    return len(so_files), len(py_files)
+
+
+def stage_tree(plan: AssemblyPlan, staging: Path) -> None:
+    pkg_src = plan.lib_dir / "metricguard"
+    pkg_dst = staging / "metricguard"
+    # __pycache__/.pyc are build-time-local artifacts from the f0_counted_run.py
+    # import smoke / breakpoint steps (tied to one interpreter's bytecode magic
+    # number) — never part of the shipped package; .DS_Store is Finder litter;
+    # node_modules is the ~80 MB TS runtime the D3.3 contract deliberately
+    # excludes from every wheel shape (installed via npm / shipped in the
+    # Docker image instead) — the worktree's local npm install must not leak
+    # into the assembled wheel even if the lib-dir's data overlay picked it up.
+    shutil.copytree(
+        pkg_src,
+        pkg_dst,
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".DS_Store", "node_modules"),
+    )
+
+    def _stage_binary(src: Path, rel_dest: str) -> None:
+        dest = pkg_dst / rel_dest
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest)
+        mode = dest.stat().st_mode
+        dest.chmod(mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+    if plan.go_ssa_binary is not None:
+        _stage_binary(plan.go_ssa_binary, "scanners/deep_scan/go/analyzer/mg-go-ssa")
+    if plan.cs_ssa_binary is not None:
+        _stage_binary(plan.cs_ssa_binary, "scanners/deep_scan/csharp/mg-cs-ssa")
+
+
+def write_dist_info(plan: AssemblyPlan, staging: Path, meta: dict) -> Path:
+    # PEP 427 escaping (runs of -_. -> _) applies to the distribution NAME
+    # component only; the VERSION is used in its PEP 440 canonical form
+    # (dots preserved — "1.9.1", not "1_9_1", or `packaging.utils.
+    # parse_wheel_filename` / abi3audit reject it as an invalid version).
+    dist_info_name = f"{_wheel_component(plan.name)}-{plan.version}.dist-info"
+    dist_info = staging / dist_info_name
+    dist_info.mkdir(parents=True)
+
+    (dist_info / "METADATA").write_text(_metadata_text(meta), encoding="utf-8")
+    (dist_info / "WHEEL").write_text(
+        "Wheel-Version: 1.0\n"
+        "Generator: metricguard-wheel-assemble (F4 rehearsal)\n"
+        "Root-Is-Purelib: false\n"
+        f"Tag: {plan.python_tag}-{plan.abi_tag}-{plan.platform_tag}\n",
+        encoding="utf-8",
+    )
+    scripts = meta.get("scripts", {})
+    ep_lines = ["[console_scripts]"]
+    for k, v in scripts.items():
+        ep_lines.append(f"{k} = {v}")
+    (dist_info / "entry_points.txt").write_text("\n".join(ep_lines) + "\n", encoding="utf-8")
+    (dist_info / "top_level.txt").write_text("metricguard\n", encoding="utf-8")
+    return dist_info
+
+
+def write_record(staging: Path, dist_info: Path) -> None:
+    record_path = dist_info / "RECORD"
+    rows: list[tuple[str, str, str]] = []
+    all_files = sorted(
+        p for p in staging.rglob("*") if p.is_file() and p != record_path
+    )
+    for p in all_files:
+        rel = p.relative_to(staging).as_posix()
+        data = p.read_bytes()
+        rows.append((rel, _record_hash(data), str(len(data))))
+    rows.append((record_path.relative_to(staging).as_posix(), "", ""))
+    with open(record_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh, lineterminator="\n")
+        writer.writerows(rows)
+
+
+def build_wheel_zip(plan: AssemblyPlan, staging: Path) -> Path:
+    wheel_name = (
+        "-".join(
+            [
+                _wheel_component(plan.name),
+                plan.version,  # PEP 440 canonical form — dots preserved
+                plan.python_tag,
+                plan.abi_tag,
+                plan.platform_tag,
+            ]
+        )
+        + ".whl"
+    )
+    plan.out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = plan.out_dir / wheel_name
+    files = sorted(p for p in staging.rglob("*") if p.is_file())
+    with zipfile.ZipFile(out_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in files:
+            arcname = p.relative_to(staging).as_posix()
+            zi = zipfile.ZipInfo(arcname, date_time=(1980, 1, 1, 0, 0, 0))
+            zi.external_attr = (p.stat().st_mode & 0xFFFF) << 16
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(zi, p.read_bytes())
+    return out_path
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--lib-dir", type=Path, required=True, help="f0_counted_run.py v<ver>/lib output tree")
+    p.add_argument("--go-ssa-binary", type=Path, default=None)
+    p.add_argument("--cs-ssa-binary", type=Path, default=None)
+    p.add_argument("--python-tag", default="cp311")
+    p.add_argument("--abi-tag", default="abi3")
+    p.add_argument("--platform-tag", required=True, help="e.g. macosx_15_0_arm64, manylinux_2_28_x86_64")
+    p.add_argument("--engine-sha", required=True, help="pinned engine commit the lib-dir was compiled from")
+    p.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist" / "f4")
+    p.add_argument("--expect-module-count", type=int, default=150)
+    p.add_argument("--evidence-json", type=Path, default=None, help="path to write the assembly evidence record")
+    args = p.parse_args()
+
+    lib_dir = args.lib_dir.resolve()
+    so_count, py_count = _validate_lib_dir(lib_dir)
+    total = so_count + py_count
+    if total != args.expect_module_count:
+        _die(
+            f"lib-dir module count {total} (so={so_count} py={py_count}) != "
+            f"--expect-module-count {args.expect_module_count}"
+        )
+
+    for label, path in (("--go-ssa-binary", args.go_ssa_binary), ("--cs-ssa-binary", args.cs_ssa_binary)):
+        if path is not None and not path.resolve().is_file():
+            _die(f"{label} does not exist: {path}")
+
+    meta = _load_project_metadata()
+    plan = AssemblyPlan(
+        lib_dir=lib_dir,
+        out_dir=args.out_dir.resolve(),
+        python_tag=args.python_tag,
+        abi_tag=args.abi_tag,
+        platform_tag=args.platform_tag,
+        go_ssa_binary=args.go_ssa_binary.resolve() if args.go_ssa_binary else None,
+        cs_ssa_binary=args.cs_ssa_binary.resolve() if args.cs_ssa_binary else None,
+        engine_sha=args.engine_sha,
+        name=meta["name"],
+        version=meta["version"],
+        expect_module_count=args.expect_module_count,
+    )
+
+    with tempfile.TemporaryDirectory(prefix="mg-wheel-assemble-") as tmp:
+        staging = Path(tmp) / "staging"
+        staging.mkdir()
+        stage_tree(plan, staging)
+        dist_info = write_dist_info(plan, staging, meta)
+        write_record(staging, dist_info)
+        wheel_path = build_wheel_zip(plan, staging)
+
+    wheel_bytes = wheel_path.read_bytes()
+    record = {
+        "wheel": str(wheel_path),
+        "wheel_sha256": _sha256_hex(wheel_bytes),
+        "wheel_size_bytes": len(wheel_bytes),
+        "engine_sha": plan.engine_sha,
+        "lib_dir": str(lib_dir),
+        "so_count": so_count,
+        "interpreted_py_count": py_count,
+        "go_ssa_binary": str(plan.go_ssa_binary) if plan.go_ssa_binary else None,
+        "cs_ssa_binary": str(plan.cs_ssa_binary) if plan.cs_ssa_binary else None,
+        "tag": f"{plan.python_tag}-{plan.abi_tag}-{plan.platform_tag}",
+        "name": plan.name,
+        "version": plan.version,
+    }
+    print(json.dumps(record, indent=1))
+    if args.evidence_json:
+        args.evidence_json.parent.mkdir(parents=True, exist_ok=True)
+        args.evidence_json.write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
