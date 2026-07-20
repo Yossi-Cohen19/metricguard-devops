@@ -47,7 +47,7 @@ _HEALTHY_JAVA_STATUSES = {
 # status keep counting it) but validates healthy when — and only when — every
 # claimed unit carries a coherent proof entry. Near-miss (missing/invalid
 # proof field, count mismatch, duplicate unit) stays unhealthy.
-_ALLOWED_GO_DEGRADED_STATUSES = {"upstream_type_broken"}
+_ALLOWED_GO_DEGRADED_STATUSES = {"upstream_type_broken", "generated_sources_absent"}
 _GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
 # The analyzer's production-type-error warning is the EVIDENCE the
 # `upstream_type_broken` class is built on, and the class's eligibility check
@@ -56,6 +56,7 @@ _GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
 # detector would otherwise veto the very class it evidences. Discount it
 # against the positive proof, one entry per accepted module and never more.
 _GO_UPSTREAM_EVIDENCE_MARKER = "production package(s) carry type-check errors"
+_GO_GENERATED_WARNING_PREFIX = "Go SSA module generated sources absent ("
 _ALLOWED_JAVA_DEGRADED_STATUSES = {
     "reactor_unresolvable_cold_host",
     "build_toolchain_unavailable",
@@ -439,6 +440,45 @@ def _coherent_upstream_type_broken_count(
     return coherent
 
 
+def _coherent_generated_sources_absent_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int:
+    """Count coherent ``generated_sources_absent_modules`` proof entries.
+
+    Same near-miss discipline as the upstream counter, plus the class's
+    ``proof_kind`` field (which positive rule fired) must be nonempty.
+    """
+    raw = block.get("generated_sources_absent_modules")
+    if raw is None:
+        return 0
+    if not isinstance(raw, list):
+        problems.append(f"{label}:generated_sources_absent_modules=invalid")
+        return 0
+    coherent = 0
+    seen_roots: set[str] = set()
+    for index, entry in enumerate(raw):
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("module_root"), str)
+            and entry["module_root"].strip()
+            and entry["module_root"] not in seen_roots
+            and entry.get("download_all_ok") is True
+            and type(entry.get("production_type_error_packages")) is int
+            and entry["production_type_error_packages"] > 0
+            and isinstance(entry.get("exemplar"), str)
+            and entry["exemplar"].strip()
+            and isinstance(entry.get("proof_kind"), str)
+            and entry["proof_kind"].strip()
+        ):
+            seen_roots.add(entry["module_root"])
+            coherent += 1
+        else:
+            problems.append(
+                f"{label}:generated_sources_absent_modules[{index}]=incoherent"
+            )
+    return coherent
+
+
 def _coherent_java_allowed_counts(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> dict[str, int]:
@@ -523,12 +563,16 @@ def _validate_go(
         block, "degraded_coverage_diagnostics", label, problems
     )
     upstream_coherent = _coherent_upstream_type_broken_count(block, label, problems)
+    generated_coherent = _coherent_generated_sources_absent_count(
+        block, label, problems
+    )
     health = block["health_status"]
     health_counts = _counter_map(health, "health_status", label, problems)
     health_total = 0
     healthy_modules = 0
     benign_skips = 0
     upstream_claims = 0
+    generated_claims = 0
     if not health_counts:
         problems.append(f"{label}:health_status=invalid")
     else:
@@ -538,40 +582,65 @@ def _validate_go(
                 healthy_modules += raw_count
             elif status in _BENIGN_GO_SKIP_STATUSES:
                 benign_skips += raw_count
-            elif status in _ALLOWED_GO_DEGRADED_STATUSES:
+            elif status == "upstream_type_broken":
                 upstream_claims += raw_count
+            elif status == "generated_sources_absent":
+                generated_claims += raw_count
             if status not in (_HEALTHY_GO_STATUSES | _ALLOWED_GO_DEGRADED_STATUSES):
                 problems.append(f"{label}:health_status={status}")
-    # Allowed-class coherence: every claimed upstream_type_broken module needs
-    # exactly one coherent proof entry AND its structured warning receipt; a
+    # Allowed-class coherence, PER CLASS: every claimed module needs exactly
+    # one coherent proof entry AND its structured warning receipt; a
     # claim/proof/warning count mismatch in any direction is unhealthy.
     if upstream_claims != upstream_coherent:
         problems.append(
             f"{label}:upstream_type_broken_proof_mismatch="
             f"claims:{upstream_claims},proofs:{upstream_coherent}"
         )
-    if isinstance(block.get("errors"), list):
-        upstream_warnings = sum(
-            1
-            for entry in block["errors"]
-            if isinstance(entry, dict)
-            and str(entry.get("level", "")).strip().lower() == "warning"
-            and isinstance(entry.get("message"), str)
-            and entry["message"].startswith(_GO_UPSTREAM_WARNING_PREFIX)
+    if generated_claims != generated_coherent:
+        problems.append(
+            f"{label}:generated_sources_absent_proof_mismatch="
+            f"claims:{generated_claims},proofs:{generated_coherent}"
         )
+    if isinstance(block.get("errors"), list):
+        def _warning_count(prefix: str) -> int:
+            return sum(
+                1
+                for entry in block["errors"]
+                if isinstance(entry, dict)
+                and str(entry.get("level", "")).strip().lower() == "warning"
+                and isinstance(entry.get("message"), str)
+                and entry["message"].startswith(prefix)
+            )
+        upstream_warnings = _warning_count(_GO_UPSTREAM_WARNING_PREFIX)
         if upstream_warnings != upstream_claims:
             problems.append(
                 f"{label}:upstream_type_broken_warning_mismatch="
                 f"claims:{upstream_claims},warnings:{upstream_warnings}"
             )
+        generated_warnings = _warning_count(_GO_GENERATED_WARNING_PREFIX)
+        if generated_warnings != generated_claims:
+            problems.append(
+                f"{label}:generated_sources_absent_warning_mismatch="
+                f"claims:{generated_claims},warnings:{generated_warnings}"
+            )
     upstream_accepted = (
         upstream_claims if upstream_claims == upstream_coherent else -1
+    )
+    generated_accepted = (
+        generated_claims if generated_claims == generated_coherent else -1
+    )
+    allowed_accepted = (
+        upstream_accepted + generated_accepted
+        if upstream_accepted >= 0 and generated_accepted >= 0
+        else -1
     )
     analysis = block["analysis_status"]
     statuses = [] if analysis in (None, "") else analysis if isinstance(analysis, list) else [analysis]
     allowed_analysis = _HEALTHY_GO_STATUSES | {"ok"}
     if upstream_accepted > 0:
-        allowed_analysis = allowed_analysis | _ALLOWED_GO_DEGRADED_STATUSES
+        allowed_analysis = allowed_analysis | {"upstream_type_broken"}
+    if generated_accepted > 0:
+        allowed_analysis = allowed_analysis | {"generated_sources_absent"}
     if any(
         not isinstance(status, str)
         or status.strip().lower() not in allowed_analysis
@@ -594,11 +663,11 @@ def _validate_go(
         and not_applicable == 0
         and completed == healthy_modules
         and skipped == benign_skips
-        and completed + skipped + max(upstream_accepted, 0) == analyzed
+        and completed + skipped + max(allowed_accepted, 0) == analyzed
         and health_total == analyzed
     )
     degraded_errors = _go_degraded_error_count(block["errors"], label, problems)
-    if degraded_errors > 0 and upstream_accepted > 0:
+    if degraded_errors > 0 and allowed_accepted > 0:
         evidence_entries = sum(
             1
             for entry in block["errors"]
@@ -608,18 +677,24 @@ def _validate_go(
         )
         # Never discount more than the proven population, and never let a
         # discount turn a genuine surplus of degraded diagnostics into zero.
-        degraded_errors -= min(evidence_entries, upstream_accepted, degraded_errors)
+        degraded_errors -= min(evidence_entries, allowed_accepted, degraded_errors)
     if (
         (required and not (no_module or normal_complete))
         or (not required and analyzed > 0 and not normal_complete)
         or any(value != 0 for value in counters.values())
-        or modules_degraded != max(upstream_accepted, 0)
-        or (degraded_diagnostics != 0 and upstream_accepted <= 0)
+        or modules_degraded != max(allowed_accepted, 0)
+        # Must be exactly zero. The producer already discounts an accepted
+        # module's REQUIRED evidence warning from this counter (cli.py), so a
+        # non-zero value now means a genuine surplus of unproven degraded
+        # coverage. The former `!= 0 and upstream_accepted <= 0` form left it
+        # UNBOUNDED once a single upstream module was accepted: one proven
+        # module licensed any number of unproven degradations.
+        or degraded_diagnostics != 0
         or block["timed_out_at_phase"] not in (None, "")
         or bool(block["panic_recovered"])
         or degraded_errors != 0
-        or ((completed > 0 or upstream_accepted > 0) and packages_loaded <= 0)
-        or (completed == 0 and upstream_accepted <= 0 and packages_loaded != 0)
+        or ((completed > 0 or allowed_accepted > 0) and packages_loaded <= 0)
+        or (completed == 0 and allowed_accepted <= 0 and packages_loaded != 0)
     ):
         problems.append(
             f"{label}:discovered={discovered},analyzed={analyzed},"
