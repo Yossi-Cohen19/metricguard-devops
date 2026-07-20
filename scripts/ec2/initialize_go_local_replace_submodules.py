@@ -18,9 +18,14 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 _PRUNED_DIRS = {".git", "node_modules", "vendor"}
+_GITHUB_HTTPS_REWRITES = (
+    "url.https://github.com/.insteadOf=git@github.com:",
+    "url.https://github.com/.insteadOf=ssh://git@github.com/",
+)
 
 
 def _run(
@@ -87,13 +92,21 @@ def _go_mod_files(repo: Path) -> list[Path]:
     return sorted(result)
 
 
-def _local_replacements(go_mod: Path) -> list[Path]:
+def _go_mod_environment() -> dict[str, str]:
     go_env = {**os.environ, "GOWORK": "off"}
+    if not go_env.get("GOMODCACHE") and not go_env.get("GOPATH"):
+        cache = Path(tempfile.gettempdir()) / "metricguard-go-submodule-modcache"
+        cache.mkdir(parents=True, exist_ok=True)
+        go_env["GOMODCACHE"] = str(cache)
+    return go_env
+
+
+def _local_replacements(go_mod: Path) -> list[Path]:
     parsed = _run(
         ["go", "mod", "edit", "-json"],
         cwd=go_mod.parent,
         check=False,
-        env=go_env,
+        env=_go_mod_environment(),
     )
     if parsed.returncode != 0:
         print(
@@ -145,6 +158,25 @@ def _required_submodules(repo: Path, declared: list[Path]) -> tuple[set[Path], l
     return required, required_targets
 
 
+def _submodule_update_command(required: set[Path]) -> list[str]:
+    command = ["git"]
+    for rewrite in _GITHUB_HTTPS_REWRITES:
+        command.extend(("-c", rewrite))
+    command.extend(
+        (
+            "submodule",
+            "update",
+            "--init",
+            "--recursive",
+            "--depth",
+            "1",
+            "--",
+            *(path.as_posix() for path in sorted(required)),
+        )
+    )
+    return command
+
+
 def initialize_required_submodules(repos_dir: Path) -> int:
     initialized = 0
     for repo in sorted(path for path in repos_dir.iterdir() if (path / ".git").exists()):
@@ -157,17 +189,7 @@ def initialize_required_submodules(repos_dir: Path) -> int:
 
         rendered = " ".join(path.as_posix() for path in sorted(required))
         print(f"Initializing Go local-replace submodules for {repo.name}: {rendered}")
-        command = [
-            "git",
-            "submodule",
-            "update",
-            "--init",
-            "--recursive",
-            "--depth",
-            "1",
-            "--",
-            *(path.as_posix() for path in sorted(required)),
-        ]
+        command = _submodule_update_command(required)
         completed = _run(command, cwd=repo, check=False)
         if completed.returncode != 0:
             detail = completed.stderr.strip() or completed.stdout.strip()
