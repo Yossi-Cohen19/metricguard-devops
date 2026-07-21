@@ -38,12 +38,14 @@ pass. Any other outcome exits 1 with an explicit failure list.
 from __future__ import annotations
 
 import argparse
+import gzip
 import hashlib
 import json
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from collections import Counter
 from pathlib import Path
@@ -235,7 +237,11 @@ def main(argv: list[str]) -> int:
                     help="pinned v5 worktree (source for BOTH sides)")
     ap.add_argument("--evidence-dir", required=True)
     ap.add_argument("--scratch", default=None,
-                    help="scratch dir (default: <evidence-dir>/_scratch)")
+                    help="scratch dir; MUST live under an allowlisted "
+                         "absolute-output root — the scanner's --output "
+                         "check (METRICGUARD_ALLOW_ABSOLUTE_OUTPUT=1) only "
+                         "permits $TMPDIR//tmp//var/tmp/CI roots, NOT the "
+                         "repo tree (default: mkdtemp under /tmp)")
     ap.add_argument("--budget-min", type=float, default=50.0,
                     help="hard wall budget; must be < the runner's 60-min "
                          "hook timeout so the cache restore always runs")
@@ -251,8 +257,12 @@ def main(argv: list[str]) -> int:
     wt = Path(a.worktree).resolve()
     ev = Path(a.evidence_dir).resolve()
     ev.mkdir(parents=True, exist_ok=True)
-    scratch = Path(a.scratch).resolve() if a.scratch else ev / "_scratch"
-    scratch.mkdir(parents=True, exist_ok=True)
+    auto_scratch = a.scratch is None
+    if auto_scratch:
+        scratch = Path(tempfile.mkdtemp(prefix="mg-f0-fixture-gate-", dir="/tmp"))
+    else:
+        scratch = Path(a.scratch).resolve()
+        scratch.mkdir(parents=True, exist_ok=True)
     report: list[str] = ["# F0 WIDENED COMPILED-FIXTURE GATE", ""]
     failures: list[str] = []
 
@@ -393,6 +403,16 @@ def main(argv: list[str]) -> int:
             saved.rename(cache)
             report.append("- user prescan cache restored")
 
+    # ---- raw-evidence copy (scan logs + gzipped envelopes) ---------------- #
+    raw_ev = ev / "raw"
+    raw_ev.mkdir(exist_ok=True)
+    for f in sorted(out.glob("*")):
+        if f.suffix == ".json":
+            with open(f, "rb") as src, gzip.open(raw_ev / (f.name + ".gz"), "wb") as dst:
+                shutil.copyfileobj(src, dst)
+        else:
+            shutil.copy2(f, raw_ev / f.name)
+
     # ---- comparisons ----------------------------------------------------- #
     # Comparator imported from the PINNED WORKTREE (not the main checkout,
     # which may be mid-edit during the multi-hour counted run).
@@ -420,6 +440,8 @@ def main(argv: list[str]) -> int:
         json.dumps({"verdict": verdict, "failures": failures,
                     "results": results}, indent=1))
     print("\n".join(report[-12:]))
+    if auto_scratch:
+        shutil.rmtree(scratch, ignore_errors=True)
     return 0 if not failures else 1
 
 
