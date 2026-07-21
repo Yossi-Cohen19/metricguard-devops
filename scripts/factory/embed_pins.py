@@ -141,13 +141,55 @@ def cmd_embed(args: argparse.Namespace) -> int:
 
     rp = _load_engine(tree)
 
-    lock = rp.compute_locked_expectations(
-        rules_dir,
-        engine_build_id=args.engine_build_id,
-        rulepack_version=args.rulepack_version,
-        signer_key_id=rp.signer_key_id_for_pubkey(pubkey),
-        trust_root_digest=rp.trust_root_digest_for_pubkey(pubkey),
-    )
+    if args.rulepack:
+        # Derive the lock from the PACK THE ARTIFACT WILL SHIP, not from a
+        # rules directory.
+        #
+        # `build_rulepack` injects a generated `code_emitted_ids.yml` (the R3
+        # rules-explain index) into the pack, so a lock computed over the plain
+        # rules dir describes 22 files / 2004 rule ids while the pack it is
+        # meant to authorize contains 23 / 2079. `rules_content_root` therefore
+        # could NEVER match, and the R4a fail-closed barrier refused the
+        # artifact's own pack:
+        #
+        #   rulepack rules_content_root '17607b4c…' does not match the locked
+        #   engine inventory '9b90a503…' — refusing (anti-rollback barrier)
+        #
+        # Deriving from the verified manifest makes pin and pack agree BY
+        # CONSTRUCTION. It does not weaken anti-rollback: the build legitimately
+        # knows which pack it ships, and the barrier exists to refuse a
+        # DIFFERENT (older) pack presented later.
+        pack = Path(args.rulepack)
+        if not pack.is_file():
+            _die(f"--rulepack not found: {pack}")
+        try:
+            manifest = rp.verify_rulepack(pack, pubkey, obfuscation_key=obfkey)
+        except Exception as exc:
+            _die(f"--rulepack failed verification with the supplied keys: {exc}")
+        lock = rp.locked_expectations_from_manifest(manifest)
+        # The pack must be the one this build was asked to produce; a silent
+        # version/build-id divergence here would ship a correct-looking pin for
+        # the wrong artifact.
+        for field, want in (
+            ("rulepack_version", args.rulepack_version),
+            ("engine_build_id", args.engine_build_id),
+        ):
+            got = getattr(lock, field)
+            if got != want:
+                _die(f"--rulepack {field}={got!r} but --{field.replace('_','-')}"
+                     f"={want!r}; refusing to pin a mismatched pack")
+        if lock.signer_key_id != rp.signer_key_id_for_pubkey(pubkey):
+            _die("--rulepack was signed by a different key than --pubkey-file")
+    else:
+        # Directory mode: only correct when the pack is built from exactly this
+        # tree with no generated members. Kept for tests and rehearsals.
+        lock = rp.compute_locked_expectations(
+            rules_dir,
+            engine_build_id=args.engine_build_id,
+            rulepack_version=args.rulepack_version,
+            signer_key_id=rp.signer_key_id_for_pubkey(pubkey),
+            trust_root_digest=rp.trust_root_digest_for_pubkey(pubkey),
+        )
     lock_json = rp.lock_to_json(lock)           # canonical: sort_keys, no time
     lock_digest = rp.canonical_lock_digest(lock)
 
@@ -235,7 +277,14 @@ def cmd_self_check(args: argparse.Namespace) -> int:
     # A compiled abi3 lib must be probed by an interpreter that (a) can load it
     # and (b) has the engine's runtime dependencies. In the factory that is the
     # build's own venv, not whatever interpreter is running this script.
-    python = Path(args.python).resolve() if args.python else Path(sys.executable)
+    #
+    # Do NOT resolve() this path. A venv's ``bin/python`` is a SYMLINK to the
+    # base interpreter, and a venv is identified by the path used to INVOKE it
+    # (``pyvenv.cfg`` is located relative to it) — resolving the symlink yields
+    # the base interpreter and silently drops the venv's site-packages, so the
+    # probe fails with ModuleNotFoundError on the engine's own dependencies
+    # rather than on anything to do with pins.
+    python = Path(args.python) if args.python else Path(sys.executable)
     if not python.is_file():
         _die(f"--python not found: {python}")
     out = subprocess.run(
@@ -284,6 +333,13 @@ def main(argv: list[str] | None = None) -> int:
     e.add_argument("--tree", required=True)
     e.add_argument("--rules-dir", default=None,
                    help="defaults to <tree>/metricguard/rules")
+    e.add_argument("--rulepack", default=None,
+                   help="the .mgrules pack this artifact will ship. STRONGLY "
+                        "preferred over --rules-dir: the lock is derived from "
+                        "the pack's verified manifest, so pin and pack agree by "
+                        "construction (a directory-derived lock misses the "
+                        "generated code_emitted_ids.yml and is refused at "
+                        "runtime by the anti-rollback barrier)")
     e.add_argument("--pubkey-file", required=True)
     e.add_argument("--obfkey-file", required=True)
     e.add_argument("--rulepack-version", required=True)

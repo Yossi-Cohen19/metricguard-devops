@@ -677,6 +677,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--embed-pins-build-id", default=None,
                    help="engine build id recorded in the pinned lock, "
                         "e.g. 1.0.0+ff8beb1b0")
+    p.add_argument("--embed-pins-rulepack", type=Path, default=None,
+                   help="the .mgrules pack the artifact will ship; the lock is "
+                        "derived from its verified manifest so pin and pack "
+                        "agree by construction")
     return p.parse_args(argv)
 
 
@@ -943,6 +947,8 @@ def embed_build_pins(
         "--engine-build-id", args.embed_pins_build_id,
         "--record", str(record_path),
     ]
+    if args.embed_pins_rulepack:
+        cmd += ["--rulepack", str(args.embed_pins_rulepack)]
     print(f"[f0-counted] embedding build pins into {wt} (PRE-COMPILE) ...",
           flush=True)
     proc = _run(cmd, timeout=600)
