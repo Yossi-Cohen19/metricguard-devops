@@ -125,6 +125,7 @@ class AssemblyPlan:
     name: str
     version: str
     expect_module_count: int
+    rulepack: Path | None = None
 
 
 def _validate_lib_dir(lib_dir: Path) -> tuple[int, int]:
@@ -150,7 +151,48 @@ def _validate_lib_dir(lib_dir: Path) -> tuple[int, int]:
     return len(so_files), len(py_files)
 
 
-def stage_tree(plan: AssemblyPlan, staging: Path) -> None:
+def _stage_rulepack(plan: AssemblyPlan, staging: Path) -> dict[str, object]:
+    """R2a Step 3 — the protected wheel ships the encrypted `.mgrules` pack and
+    NO plaintext rule YAML.
+
+    Scope is deliberate (decision **P3-RP-003**, Yossi 2026-07-21): this gate
+    binds to the counted F4/F7 protected artifacts, which are compiled and can
+    therefore hold the at-rest obfuscation key inside a `.so`. The universal
+    `py3-none-any` wheel keeps plaintext rules under the D3.3 transition
+    contract — shipping it the pack would mean shipping the AES key beside it
+    as a plaintext literal, which is a strictly worse posture.
+
+    The lib tree arrives with `metricguard/rules/*.yml` symlinked in by
+    `f0_counted_run.overlay_data_files`, so the raw YAML is removed here rather
+    than merely "not added".
+    """
+    rules_dir = staging / "metricguard" / "rules"
+    removed: list[str] = []
+    if rules_dir.is_dir():
+        for raw in sorted(rules_dir.rglob("*.yml")) + sorted(rules_dir.rglob("*.yaml")):
+            raw.unlink()
+            removed.append(raw.relative_to(staging).as_posix())
+    if plan.rulepack is None:
+        return {"pack": None, "removed_plaintext_rules": removed}
+
+    # The builder writes an unsigned `<out>.internal_record.json` sidecar that
+    # carries internal provenance (round_reference) kept out of the customer
+    # manifest. Staging the pack must never sweep it in.
+    if plan.rulepack.name.endswith(".internal_record.json"):
+        _die(f"--rulepack points at the internal record sidecar: {plan.rulepack}")
+    rules_dir.mkdir(parents=True, exist_ok=True)
+    dest = rules_dir / plan.rulepack.name
+    shutil.copy2(plan.rulepack, dest)
+    data = dest.read_bytes()
+    return {
+        "pack": dest.relative_to(staging).as_posix(),
+        "pack_sha256": _sha256_hex(data),
+        "pack_size_bytes": len(data),
+        "removed_plaintext_rules": removed,
+    }
+
+
+def stage_tree(plan: AssemblyPlan, staging: Path) -> dict[str, object]:
     pkg_src = plan.lib_dir / "metricguard"
     pkg_dst = staging / "metricguard"
     # __pycache__/.pyc are build-time-local artifacts from the f0_counted_run.py
@@ -177,6 +219,8 @@ def stage_tree(plan: AssemblyPlan, staging: Path) -> None:
         _stage_binary(plan.go_ssa_binary, "scanners/deep_scan/go/analyzer/mg-go-ssa")
     if plan.cs_ssa_binary is not None:
         _stage_binary(plan.cs_ssa_binary, "scanners/deep_scan/csharp/mg-cs-ssa")
+
+    return _stage_rulepack(plan, staging)
 
 
 def write_dist_info(plan: AssemblyPlan, staging: Path, meta: dict) -> Path:
@@ -256,6 +300,11 @@ def main() -> int:
     p.add_argument("--abi-tag", default="abi3")
     p.add_argument("--platform-tag", required=True, help="e.g. macosx_15_0_arm64, manylinux_2_28_x86_64")
     p.add_argument("--engine-sha", required=True, help="pinned engine commit the lib-dir was compiled from")
+    p.add_argument("--rulepack", type=Path, default=None,
+                   help="encrypted .mgrules pack to ship in place of plaintext "
+                        "rules/*.yml (R2a Step 3 / P3-RP-003). Raw rule YAML is "
+                        "stripped from the staged tree either way; omit only for "
+                        "an explicitly non-RC rehearsal wheel")
     p.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist" / "f4")
     p.add_argument("--expect-module-count", type=int, default=150)
     p.add_argument("--evidence-json", type=Path, default=None, help="path to write the assembly evidence record")
@@ -287,12 +336,15 @@ def main() -> int:
         name=meta["name"],
         version=meta["version"],
         expect_module_count=args.expect_module_count,
+        rulepack=args.rulepack.resolve() if args.rulepack else None,
     )
+    if plan.rulepack is not None and not plan.rulepack.is_file():
+        _die(f"--rulepack does not exist: {plan.rulepack}")
 
     with tempfile.TemporaryDirectory(prefix="mg-wheel-assemble-") as tmp:
         staging = Path(tmp) / "staging"
         staging.mkdir()
-        stage_tree(plan, staging)
+        rulepack_record = stage_tree(plan, staging)
         dist_info = write_dist_info(plan, staging, meta)
         write_record(staging, dist_info)
         wheel_path = build_wheel_zip(plan, staging)
@@ -311,6 +363,7 @@ def main() -> int:
         "tag": f"{plan.python_tag}-{plan.abi_tag}-{plan.platform_tag}",
         "name": plan.name,
         "version": plan.version,
+        "rulepack": rulepack_record,
     }
     print(json.dumps(record, indent=1))
     if args.evidence_json:

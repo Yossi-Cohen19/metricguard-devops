@@ -662,6 +662,21 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         "READ-ONLY: derives the manifest from git plumbing at "
                         "--sha and creates NO worktree, NO workdir and NO "
                         "evidence files")
+    # ── Build-time pin embedding (R4a/F4). All-or-nothing; omit every flag to
+    # build an unpinned dev/rehearsal artifact with byte-identical behaviour to
+    # every counted run before pins existed.
+    p.add_argument("--embed-pins-pubkey", type=Path, default=None,
+                   help="trust-root PUBLIC key file (32 raw bytes or hex). "
+                        "Supplying it turns on PRE-COMPILE pin embedding, so "
+                        "the pins land inside the compiled .so")
+    p.add_argument("--embed-pins-obfkey", type=Path, default=None,
+                   help="at-rest obfuscation key file (32 raw bytes or hex, "
+                        "mode 0600 enforced; never printed or logged)")
+    p.add_argument("--embed-pins-rulepack-version", default=None,
+                   help="rulepack version the artifact is locked to")
+    p.add_argument("--embed-pins-build-id", default=None,
+                   help="engine build id recorded in the pinned lock, "
+                        "e.g. 1.0.0+ff8beb1b0")
     return p.parse_args(argv)
 
 
@@ -865,6 +880,165 @@ def postflight_worktree(wt: Path, full_sha: str) -> tuple[dict[str, Any], list[s
         "post_run_head": head,
         "post_run_status_porcelain_empty": not status.strip(),
     }, failures
+
+
+# --------------------------------------------------------------------------- #
+# Phase A3 — build-time pin embedding (R4a / F4)
+# --------------------------------------------------------------------------- #
+PIN_TARGET_REL = "metricguard/core/rulepack.py"
+EMBED_TOOL = Path(__file__).resolve().parent / "embed_pins.py"
+# The embedder rewrites exactly three one-line pin literals, so the only diff
+# git may ever report for a pin-embedding run is 3 insertions / 3 deletions in
+# the one target file. Anything else means the tool changed shape and the run
+# must abort rather than compile an unaudited tree.
+PIN_EXPECTED_NUMSTAT = ("3", "3", PIN_TARGET_REL)
+
+
+def pins_requested(args: argparse.Namespace) -> bool:
+    return args.embed_pins_pubkey is not None
+
+
+def validate_pin_args(args: argparse.Namespace) -> None:
+    """All-or-nothing: a half-specified pin set must never build silently
+    unpinned (the artifact would fail closed at the customer, not here)."""
+    supplied = {
+        "--embed-pins-pubkey": args.embed_pins_pubkey,
+        "--embed-pins-obfkey": args.embed_pins_obfkey,
+        "--embed-pins-rulepack-version": args.embed_pins_rulepack_version,
+        "--embed-pins-build-id": args.embed_pins_build_id,
+    }
+    missing = [k for k, v in supplied.items() if v is None]
+    if missing and len(missing) != len(supplied):
+        _die(
+            "pin embedding is all-or-nothing; missing "
+            f"{', '.join(sorted(missing))}. Pass every --embed-pins-* flag to "
+            "build a PINNED artifact, or none to build an unpinned dev artifact."
+        )
+
+
+def embed_build_pins(
+    wt: Path, args: argparse.Namespace, evidence_dir: Path
+) -> dict[str, Any]:
+    """Stamp the production pins into the counted worktree BEFORE compiling.
+
+    The "counted runs allow NO source edits" invariant is NARROWED here, never
+    dropped. For the duration of the compile exactly ONE tracked file may
+    differ, and only by the three anchored pin literals: the porcelain set and
+    the numstat are both asserted against a fixed expectation, the resulting
+    file digest is recorded, and :func:`restore_build_pins` puts the tree back
+    BEFORE `postflight_worktree` runs its unchanged cleanliness proof. So the
+    run still ends with a clean tree at the pinned SHA, and the artifact's
+    departure from that SHA is fully described by PIN_EMBED_RECORD.json.
+
+    The embed must precede `derive_manifest`, or the manifest's per-module
+    sha256 would describe source that is not what gets compiled.
+    """
+    record_path = evidence_dir / "PIN_EMBED_RECORD.json"
+    cmd = [
+        sys.executable, str(EMBED_TOOL), "embed",
+        "--tree", str(wt),
+        "--pubkey-file", str(args.embed_pins_pubkey),
+        "--obfkey-file", str(args.embed_pins_obfkey),
+        "--rulepack-version", args.embed_pins_rulepack_version,
+        "--engine-build-id", args.embed_pins_build_id,
+        "--record", str(record_path),
+    ]
+    print(f"[f0-counted] embedding build pins into {wt} (PRE-COMPILE) ...",
+          flush=True)
+    proc = _run(cmd, timeout=600)
+    if proc.returncode != 0:
+        _die(
+            "pin embedding failed — refusing to compile an artifact whose pins "
+            f"are unknown:\n{_tail(proc.stdout + proc.stderr)}"
+        )
+
+    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    dirty = [ln for ln in status.splitlines() if ln.strip()]
+    expected = f" M {PIN_TARGET_REL}"
+    if dirty != [expected]:
+        _die(
+            "after pin embedding the worktree must differ in EXACTLY "
+            f"{PIN_TARGET_REL!r}; git reports:\n" + "\n".join(dirty)
+        )
+    numstat = _run(
+        ["git", "-C", wt, "diff", "--numstat", "--", PIN_TARGET_REL]
+    ).stdout.strip()
+    if tuple(numstat.split("\t")) != PIN_EXPECTED_NUMSTAT:
+        _die(
+            f"pin embedding changed {numstat!r}, expected "
+            f"{'/'.join(PIN_EXPECTED_NUMSTAT[:2])} lines in {PIN_TARGET_REL} — "
+            "the embedder's blast radius moved; abort rather than compile it"
+        )
+
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    print(
+        f"[f0-counted] pins embedded: signer_key_id={record['signer_key_id']} "
+        f"lock_digest={record['pinned_lock_digest'][:12]} "
+        f"rulepack_version={record['rulepack_version']}"
+    )
+    return {
+        "embedded": True,
+        "record_path": str(record_path),
+        "porcelain": dirty,
+        "numstat": numstat,
+        # Public integrity material only — mirrors the embedder's own split
+        # (the obfuscation key is represented by its digest, never its value).
+        "signer_key_id": record["signer_key_id"],
+        "trust_root_digest": record["trust_root_digest"],
+        "pinned_lock_digest": record["pinned_lock_digest"],
+        "rulepack_version": record["rulepack_version"],
+        "engine_build_id": record["engine_build_id"],
+        "obfuscation_key_digest": record["obfuscation_key_digest"],
+        "embedded_target_sha256": record["embedded_target_sha256"],
+    }
+
+
+def restore_build_pins(wt: Path) -> dict[str, Any]:
+    """Undo the pin stamp so the postflight cleanliness proof is unmodified."""
+    res = _run(["git", "-C", wt, "checkout", "--", PIN_TARGET_REL])
+    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    out = {
+        "restored": res.returncode == 0,
+        "rc": res.returncode,
+        "clean_after_restore": not status.strip(),
+    }
+    if not out["restored"] or not out["clean_after_restore"]:
+        # Not fatal on its own — postflight_worktree turns a dirty tree into a
+        # recorded FAIL — but say it loudly, because a leftover stamp would
+        # make the NEXT run's preflight refuse.
+        print(
+            f"[f0-counted] WARNING: pin restore incomplete ({out}); "
+            f"run: git -C {wt} checkout -- {PIN_TARGET_REL}",
+            file=sys.stderr,
+        )
+    return out
+
+
+def pin_self_check(
+    lib_dir: Path, record_path: Path, python: Path
+) -> dict[str, Any]:
+    """Requirement (d): assert the BUILT artifact reports the pins we embedded.
+
+    Runs against the compiled lib with an interpreter that has the runtime
+    dependencies, so a pin that never reached the `.so` is caught here at the
+    factory instead of at a customer's fail-closed resolver.
+    """
+    cmd = [
+        sys.executable, str(EMBED_TOOL), "self-check",
+        "--lib", str(lib_dir),
+        "--expect-record", str(record_path),
+        "--python", str(python),
+    ]
+    proc = _run(cmd, timeout=900)
+    ok = proc.returncode == 0
+    print(f"[f0-counted] pin self-check: {'PASS' if ok else 'FAIL'}")
+    return {
+        "ok": ok,
+        "rc": proc.returncode,
+        "lib_dir": str(lib_dir),
+        "stdout_tail": _tail(proc.stdout, 2000),
+        "stderr_tail": _tail(proc.stderr, 2000),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1893,6 +2067,28 @@ def cross_version_c_comparison(
 
 def compute_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = list(report.get("manifest_problems", []))
+    # A pinned run that cannot prove its pins reached the compiled lib has
+    # produced an artifact that will fail closed at the customer's resolver.
+    # That is a NO-GO here, not a warning.
+    for ver, chk in report.get("pin_self_check", {}).items():
+        if not chk.get("ok"):
+            failures.append(
+                f"PIN-SELF-CHECK[{ver}]: rc={chk.get('rc')} — "
+                f"{_tail(str(chk.get('stderr_tail', '')), 400)}"
+            )
+    pin = report.get("pin_embed")
+    if pin is not None:
+        restore = pin.get("restore") or {}
+        if not restore.get("restored") or not restore.get("clean_after_restore"):
+            failures.append(
+                f"PIN-RESTORE: worktree not restored after the pin stamp "
+                f"({restore}) — the next counted run's preflight will refuse"
+            )
+        if not report.get("pin_self_check"):
+            failures.append(
+                "PIN-SELF-CHECK: pins were embedded but no version was "
+                "verified — refusing to call an unverified pinned build GO"
+            )
     for ver, info in report.get("toolchain", {}).items():
         if isinstance(info, dict) and not info.get("ok"):
             err = str(info.get("error", "venv setup failed"))
@@ -2098,6 +2294,7 @@ def _state_sig(state_path: Path) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    validate_pin_args(args)
     repo_root = Path(__file__).resolve().parents[2]
     interps = _interpreters(args)
     versions = _selected_versions(args)
@@ -2157,6 +2354,41 @@ def main(argv: list[str] | None = None) -> int:
     evidence_dir: Path = args.evidence_dir
     evidence_dir.mkdir(parents=True, exist_ok=True)
 
+    # Phase A3 — stamp build pins BEFORE the manifest is derived, so every
+    # recorded sha256 describes exactly the bytes that get compiled. Restored
+    # in the `finally` below, before the postflight cleanliness proof.
+    pin_embed: dict[str, Any] | None = None
+    if pins_requested(args):
+        pin_embed = embed_build_pins(wt, args, evidence_dir)
+    try:
+        return _run_build(
+            args, repo_root, wt, workdir, evidence_dir, full_sha, git_proof,
+            interps, versions, started, t_start, pin_embed, argv,
+        )
+    finally:
+        # Crash path only: a completed run restores inside _run_build so that
+        # postflight_worktree still proves a clean tree at the pinned SHA.
+        if pin_embed is not None and "restore" not in pin_embed:
+            pin_embed["restore"] = restore_build_pins(wt)
+
+
+def _run_build(
+    args: argparse.Namespace,
+    repo_root: Path,
+    wt: Path,
+    workdir: Path,
+    evidence_dir: Path,
+    full_sha: str,
+    git_proof: dict[str, Any],
+    interps: dict[str, str],
+    versions: list[str],
+    started: str,
+    t_start: float,
+    pin_embed: dict[str, Any] | None,
+    argv: list[str] | None,
+) -> int:
+    """The counted build itself. Split out of :func:`main` purely so the pin
+    stamp can be undone in a `finally` without indenting the whole body."""
     manifest, tracked, manifest_problems = derive_manifest(wt, full_sha, args)
     manifest_path = evidence_dir / "FULL_SURFACE_MANIFEST.json"
     manifest_path.write_text(json.dumps(manifest, indent=1) + "\n", encoding="utf-8")
@@ -2214,6 +2446,8 @@ def main(argv: list[str] | None = None) -> int:
         "build_walls": {},
         "abi3_audit": {},
         "import_smoke": {},
+        "pin_embed": pin_embed,
+        "pin_self_check": {},
     }
 
     # Phase A2 — venvs for the selected build versions.
@@ -2281,6 +2515,17 @@ def main(argv: list[str] | None = None) -> int:
             interpreted_modules=interpreted_mods,
         )
 
+        if pin_embed is not None:
+            # Requirement (d): prove the pins actually reached THIS compiled
+            # lib. A pin that stops at the source tree yields an artifact that
+            # fails closed at the customer, so the check belongs here — per
+            # version, against that version's own smoke interpreter.
+            probe_py = smoke_pythons.get(ver) or Path(
+                report["toolchain"][ver]["venv_python"])
+            report["pin_self_check"][ver] = pin_self_check(
+                lib_dir, Path(pin_embed["record_path"]), probe_py
+            )
+
     # Phase F — breakpoint tests against one compiled lib.
     bp_ver = args.breakpoints_lib_version
     if bp_ver not in report["builds"] or not report["builds"].get(bp_ver):
@@ -2302,6 +2547,13 @@ def main(argv: list[str] | None = None) -> int:
     report["hazard_census"] = run_hazard_census(
         wt, repo_root, manifest_path, evidence_dir
     )
+
+    # Undo the pin stamp BEFORE the postflight proof, so postflight remains the
+    # same unmodified "tree is clean at the pinned SHA" check it has always
+    # been. main()'s `finally` is the crash-path net; `git checkout --` on an
+    # already-restored file is a no-op, so running it twice is harmless.
+    if pin_embed is not None:
+        pin_embed["restore"] = restore_build_pins(wt)
 
     # Post-run integrity + verdict.
     post, post_failures = postflight_worktree(wt, full_sha)

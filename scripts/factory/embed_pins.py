@@ -77,12 +77,21 @@ def _die(msg: str) -> None:
     raise SystemExit(2)
 
 
-def _read_key_file(path: Path, expect_len: int, what: str) -> bytes:
-    """Read a raw-or-hex key file. Never echoes the contents."""
+def _read_key_file(path: Path, expect_len: int, what: str, *, secret: bool) -> bytes:
+    """Read a raw-or-hex key file. Never echoes the contents.
+
+    ``secret=True`` additionally demands 0600. That gate belongs ONLY on secret
+    material: the obfuscation key is a deterrence boundary and must never be
+    group/world readable. The trust-root PUBLIC key is the opposite — published
+    integrity material, recorded verbatim in ``factory/PRODUCTION_TRUST_ROOT.md``
+    and embedded in every shipped artifact — so it is legitimately 0644 on disk.
+    Applying the secret-file gate to it made this tool unable to read the real
+    ceremony output (`prod_20260721.pub.hex`, mode 0644).
+    """
     if not path.is_file():
         _die(f"{what} file not found: {path}")
     mode = path.stat().st_mode & 0o777
-    if mode & 0o077:
+    if secret and mode & 0o077:
         _die(f"{what} file {path} is mode {mode:04o}; refusing (expect 0600)")
     data = path.read_bytes()
     if len(data) == expect_len:
@@ -125,8 +134,10 @@ def cmd_embed(args: argparse.Namespace) -> int:
     if not rules_dir.is_dir():
         _die(f"rules dir not found: {rules_dir}")
 
-    pubkey = _read_key_file(Path(args.pubkey_file), 32, "trust-root public key")
-    obfkey = _read_key_file(Path(args.obfkey_file), 32, "obfuscation key")
+    pubkey = _read_key_file(
+        Path(args.pubkey_file), 32, "trust-root public key", secret=False)
+    obfkey = _read_key_file(
+        Path(args.obfkey_file), 32, "obfuscation key", secret=True)
 
     rp = _load_engine(tree)
 
@@ -221,8 +232,14 @@ def cmd_self_check(args: argparse.Namespace) -> int:
     env["PYTHONPATH"] = str(lib)
     env.pop("MG_RULEPACK_PATH", None)
     env.pop("MG_RULEPACK_REQUIRED", None)
+    # A compiled abi3 lib must be probed by an interpreter that (a) can load it
+    # and (b) has the engine's runtime dependencies. In the factory that is the
+    # build's own venv, not whatever interpreter is running this script.
+    python = Path(args.python).resolve() if args.python else Path(sys.executable)
+    if not python.is_file():
+        _die(f"--python not found: {python}")
     out = subprocess.run(
-        [sys.executable, "-c", probe], capture_output=True, text=True,
+        [str(python), "-c", probe], capture_output=True, text=True,
         env=env, cwd=str(lib), timeout=300,
     )
     if out.returncode != 0:
@@ -277,6 +294,10 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("self-check", help="assert a BUILT artifact's pins")
     s.add_argument("--lib", required=True)
     s.add_argument("--expect-record", required=True)
+    s.add_argument("--python", default=None,
+                   help="interpreter used to import the built lib (default: "
+                        "this one). Point it at the build venv so a compiled "
+                        "abi3 lib loads with its runtime dependencies present.")
     s.set_defaults(func=cmd_self_check)
 
     args = ap.parse_args(argv)
