@@ -167,7 +167,12 @@ def build_overlay(lib_src: Path, worktree: Path, scratch: Path,
     if lib.exists():
         shutil.rmtree(lib)
     shutil.copytree(lib_src, lib, symlinks=False)  # materialize stale links away
-    tracked = _git(worktree, "ls-files").splitlines()
+    # Scope: tracked non-.py files under metricguard/ ONLY (407 files — the
+    # proven prior-driver overlay scope). A repo-wide ls-files walk pulls in
+    # Reports/** which the lib never needs AND which contains tracked broken
+    # symlinks (Obsidian hub links whose targets were archived) that fail the
+    # follow-symlink existence check — the v5-r1 harness NO-GO.
+    tracked = _git(worktree, "ls-files", "--", "metricguard").splitlines()
     non_py = [t for t in tracked if not t.endswith(".py")]
     linked = collisions = 0
     for rel in non_py:
