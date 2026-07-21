@@ -49,8 +49,13 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import re
+import shutil
 import sys
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -68,6 +73,146 @@ from metricguard.core.rulepack import (  # noqa: E402
     signer_key_id_for_pubkey,
     trust_root_digest_for_pubkey,
 )
+
+# ─────────────────────────────────────────────────────────────────────
+# R3 Step 3 — generated "code-emitted YAML id" index member
+# ─────────────────────────────────────────────────────────────────────
+#
+# metricguard/scanners/yaml_scanner.py emits some MG-YAML-* rule ids
+# directly from Python (constant string literals used to build ``Finding``
+# rows), not via a dispatched Semgrep rule. metricguard/cli.py's
+# ``_load_yaml_rule_id_registry`` (the ``rules explain`` id validator)
+# normally recovers those ids by regex-scanning that module's SOURCE TEXT —
+# but a compiled (Cython) artifact ships no ``.py`` source, so every
+# code-emitted MG-YAML id silently vanishes from ``rules explain`` in a
+# protected/compiled build. Compiled artifacts always run in protected-
+# rulepack mode, so the fix lives here: the pack itself carries a generated
+# index member the registry can read like any other ``*.yml`` file.
+#
+# The generated member is NOT a Semgrep rule pack: it carries no top-level
+# ``rules:`` key, so it is invisible to semgrep dispatch
+# (metricguard/scanners/semgrep_scanner.py ``_EXT_TO_RULE`` /
+# ``_EXT_EXTRA_RULES`` reference explicit pack filenames only — this file is
+# never one of them) and to the severity/pricing metadata readers
+# (metricguard/cli.py ``_rule_pack_default_severities`` and
+# metricguard/engines/impact_calculator.py ``_load_rule_id_to_metadata`` both
+# require a ``"rules"`` key present in the parsed YAML and silently skip
+# files without one). Its sole consumer is
+# ``cli._load_yaml_rule_id_registry``, which globs every ``*.yml`` under the
+# active rules dir and regex-matches ``- id: MG-...`` lines regardless of the
+# enclosing top-level key.
+
+_CODE_EMITTED_MEMBER_NAME = "code_emitted_ids.yml"
+
+# The real repo checkout's yaml_scanner.py — the default source the index is
+# derived from. Tests building from throwaway ``tmp_path`` rule trees pass an
+# explicit ``code_emitted_source`` (or ``None`` to skip generation entirely).
+_DEFAULT_CODE_EMITTED_SOURCE = (
+    _REPO_ROOT / "metricguard" / "scanners" / "yaml_scanner.py"
+)
+
+# Mirrors metricguard/cli.py ``_load_yaml_rule_id_registry``'s exact
+# code-emitted-id extraction regex (cli.py's ``_id_re``-adjacent findall
+# call), so this generated index always matches what the compiled-artifact
+# reader would have recovered from source: quoted ``MG-YAML-<SUFFIX>`` or
+# ``MG-YAML-REGEX-FALLBACK`` string literals.
+_CODE_EMITTED_ID_RE = re.compile(r"""['"](MG-YAML-(?:[A-Z0-9-]+|REGEX-FALLBACK))['"]""")
+
+_CODE_EMITTED_HEADER = """\
+# GENERATED FILE — do not hand-edit (R3 Step 3, code-emitted YAML id index).
+#
+# This is an index, not a Semgrep rule pack: it carries no top-level
+# `rules:` key, so it is invisible to semgrep dispatch and to the
+# severity/pricing metadata readers, and is read only by
+# metricguard/cli.py `_load_yaml_rule_id_registry` (the `rules explain` id
+# validator) so code-emitted MG-YAML-* ids stay resolvable in compiled
+# (source-free) artifacts. See the comment above
+# scripts/factory/rulepack/build_rulepack.py's
+# `_CODE_EMITTED_MEMBER_NAME` for the full rationale.
+#
+# Regenerated at pack-build time from metricguard/scanners/yaml_scanner.py by
+# matching the same quoted MG-YAML-* string-literal pattern
+# `_load_yaml_rule_id_registry` uses. Deterministic: ids are deduplicated and
+# sorted, so a twice-build of the same yaml_scanner.py produces a
+# byte-identical member.
+ids:
+"""
+
+
+def generate_code_emitted_ids_yaml(source: Path) -> str:
+    """Deterministic ``code_emitted_ids.yml`` text derived from *source*
+    (``metricguard/scanners/yaml_scanner.py``).
+
+    Sorted + deduplicated ids, fixed header text, no timestamps — so two
+    builds from the same *source* produce byte-identical text.
+    """
+    text = Path(source).read_text(encoding="utf-8")
+    ids = sorted(set(_CODE_EMITTED_ID_RE.findall(text)))
+    body = "".join(f"  - id: {rule_id}\n" for rule_id in ids)
+    return _CODE_EMITTED_HEADER + body
+
+
+@contextlib.contextmanager
+def _prepared_rules_dir(
+    rules_dir: Path, *, code_emitted_source: Path | None
+) -> Iterator[Path]:
+    """Copy *rules_dir*'s rule YAML files into a fresh temp dir, adding the
+    generated ``code_emitted_ids.yml`` index member when *code_emitted_source*
+    resolves to a real file. Never mutates *rules_dir* itself — callers
+    (including tests building from a real, tracked rules directory) never
+    risk writing a generated artifact into a git-tracked tree.
+    """
+    rules_dir = Path(rules_dir)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="mg-rulepack-build-src-"))
+    try:
+        copied = 0
+        for f in sorted(rules_dir.iterdir()):
+            if f.is_file() and f.suffix in (".yml", ".yaml"):
+                shutil.copy2(f, tmp_dir / f.name)
+                copied += 1
+        if copied == 0:
+            raise ValueError(f"no rule YAML files found under {rules_dir}")
+        if code_emitted_source is not None and Path(code_emitted_source).is_file():
+            content = generate_code_emitted_ids_yaml(Path(code_emitted_source))
+            (tmp_dir / _CODE_EMITTED_MEMBER_NAME).write_text(
+                content, encoding="utf-8"
+            )
+            print(
+                f"generated {_CODE_EMITTED_MEMBER_NAME} from {code_emitted_source}"
+            )
+        else:
+            print(
+                "skipping code-emitted id index generation: yaml_scanner.py "
+                f"source not found at {code_emitted_source}"
+            )
+        yield tmp_dir
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+def build_rulepack_with_generated_index(
+    rules_dir: Path,
+    out_path: Path,
+    private_key_seed: bytes,
+    *,
+    code_emitted_source: Path | None = _DEFAULT_CODE_EMITTED_SOURCE,
+    **build_kwargs: object,
+) -> Path:
+    """Build a ``.mgrules`` pack from *rules_dir*, plus the generated R3
+    Step-3 ``code_emitted_ids.yml`` index member (see module comment above).
+
+    Thin wrapper over :func:`metricguard.core.rulepack.build_rulepack` — the
+    index is generated into a throwaway temp copy of *rules_dir*, never into
+    *rules_dir* itself. *code_emitted_source* is the
+    ``metricguard/scanners/yaml_scanner.py`` file the index is derived from
+    (defaults to the real repo checkout path); pass ``None`` to explicitly
+    skip index generation (e.g. building from a throwaway rules tree in a
+    test that doesn't need the index).
+    """
+    with _prepared_rules_dir(
+        rules_dir, code_emitted_source=code_emitted_source
+    ) as prepared_dir:
+        return build_rulepack(prepared_dir, out_path, private_key_seed, **build_kwargs)
 
 
 def _cmd_gen_key(args: argparse.Namespace) -> int:
@@ -115,10 +260,16 @@ def _cmd_gen_obfkey(args: argparse.Namespace) -> int:
 def _cmd_build(args: argparse.Namespace) -> int:
     seed = bytes.fromhex(Path(args.key).read_text().strip())
     obfuscation_key = bytes.fromhex(Path(args.obfuscation_key).read_text().strip())
-    out = build_rulepack(
+    code_emitted_source = (
+        Path(args.code_emitted_source)
+        if args.code_emitted_source
+        else _DEFAULT_CODE_EMITTED_SOURCE
+    )
+    out = build_rulepack_with_generated_index(
         Path(args.rules_dir),
         Path(args.out),
         seed,
+        code_emitted_source=code_emitted_source,
         rulepack_version=args.rulepack_version,
         engine_build_id=args.engine_build_id,
         semgrep_compat=args.semgrep_compat,
@@ -180,6 +331,16 @@ def build_parser() -> argparse.ArgumentParser:
     build.add_argument("--protection-profile", default=DEFAULT_PROTECTION_PROFILE)
     build.add_argument("--created-at", default=None)
     build.add_argument("--support-until", default=None)
+    build.add_argument(
+        "--code-emitted-source",
+        default=None,
+        help=(
+            "path to metricguard/scanners/yaml_scanner.py used to derive the "
+            "generated code_emitted_ids.yml rules-explain index member "
+            "(R3 Step 3; default: the real repo checkout path — override "
+            "only for non-standard checkouts)"
+        ),
+    )
     build.set_defaults(func=_cmd_build)
     return parser
 
