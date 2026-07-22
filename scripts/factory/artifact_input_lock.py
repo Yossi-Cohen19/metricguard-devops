@@ -153,6 +153,7 @@ CANDIDATE_PIPELINE_PATHS = {
     "f0_runner": "scripts/factory/f0_counted_run.py",
     "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
     "leak_scan": "scripts/factory/leak_scan.py",
+    "leak_scan_receipt": "scripts/factory/leak_scan_receipt.py",
     "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
     "project_metadata": "pyproject.toml",

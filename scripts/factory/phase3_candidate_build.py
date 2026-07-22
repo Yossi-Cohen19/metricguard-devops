@@ -110,6 +110,7 @@ CANDIDATE_PIPELINE_PATHS = {
     "f0_runner": "scripts/factory/f0_counted_run.py",
     "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
     "leak_scan": "scripts/factory/leak_scan.py",
+    "leak_scan_receipt": "scripts/factory/leak_scan_receipt.py",
     "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
     "project_metadata": "pyproject.toml",
@@ -139,8 +140,148 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
 _FAMILY_RE = re.compile(r"^mgaf-v1:([0-9a-f]{64})$")
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
+_DOCKER_ANONYMOUS_VOLUME_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 32 * 1024 * 1024
+_MAX_SMOKE_LICENSE_BYTES = 1024 * 1024
 _READ_SIZE = 1024 * 1024
+_SMOKE_LICENSE_BASENAME = "customer.mglicense"
+_REQUIRED_LICENSE_STATE_FILES = frozenset(
+    {
+        "license.jwt",
+        "offline_license_state.json",
+        "revocation_state.lock",
+        "revocation_watermark.json",
+        "revoked_jtis.json",
+    }
+)
+_WHEEL_SMOKE_COMMANDS = frozenset(
+    {
+        "helper_identity_probe",
+        "health",
+        "json_scan",
+        "license_install",
+        "rulepack_path_probe",
+        "rules_explain",
+        "version",
+    }
+)
+_OCI_SMOKE_COMMANDS = frozenset(
+    {
+        "health",
+        "image_history",
+        "json_scan",
+        "license_install",
+        "rulepack_path_probe",
+        "rules_explain",
+        "version",
+    }
+)
+_OCI_LICENSE_INSTALL_SCRIPT = r"""
+import os
+import pathlib
+import subprocess
+import sys
+
+maximum = 1024 * 1024
+payload = sys.stdin.buffer.read(maximum + 1)
+if not payload or len(payload) > maximum:
+    raise SystemExit(64)
+bundle = pathlib.Path("/var/lib/metricguard/customer.mglicense")
+flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0)
+flags |= getattr(os, "O_NOFOLLOW", 0)
+descriptor = os.open(bundle, flags, 0o600)
+try:
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    result = subprocess.run(
+        [
+            "/opt/metricguard/bin/metricguard",
+            "license",
+            "install",
+            str(bundle),
+        ],
+        check=False,
+        capture_output=True,
+    )
+finally:
+    bundle.unlink(missing_ok=True)
+sys.stdout.buffer.write(result.stdout)
+sys.stderr.buffer.write(result.stderr)
+raise SystemExit(result.returncode)
+""".strip()
+_OCI_STATE_CENSUS_SCRIPT = r"""
+import hashlib
+import json
+import os
+import pathlib
+import stat
+
+root = pathlib.Path("/var/lib/metricguard/.metricguard")
+root_info = root.lstat()
+if (
+    not stat.S_ISDIR(root_info.st_mode)
+    or stat.S_ISLNK(root_info.st_mode)
+    or stat.S_IMODE(root_info.st_mode) & 0o077
+    or root_info.st_uid != os.geteuid()
+):
+    raise SystemExit(65)
+records = []
+for current, directories, filenames in os.walk(root, followlinks=False):
+    directories.sort()
+    filenames.sort()
+    current_path = pathlib.Path(current)
+    for directory in directories:
+        info = (current_path / directory).lstat()
+        if (
+            not stat.S_ISDIR(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or stat.S_IMODE(info.st_mode) & 0o077
+            or info.st_uid != os.geteuid()
+        ):
+            raise SystemExit(66)
+    for filename in filenames:
+        path = current_path / filename
+        before = path.lstat()
+        if (
+            not stat.S_ISREG(before.st_mode)
+            or before.st_nlink != 1
+            or stat.S_IMODE(before.st_mode) & 0o077
+            or before.st_uid != os.geteuid()
+        ):
+            raise SystemExit(67)
+        raw = path.read_bytes()
+        after = path.lstat()
+        if (
+            (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
+            != (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
+            or len(raw) != before.st_size
+        ):
+            raise SystemExit(68)
+        records.append(
+            {
+                "name": path.relative_to(root).as_posix(),
+                "mode": f"{stat.S_IMODE(before.st_mode):04o}",
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+        )
+print(json.dumps(records, separators=(",", ":"), sort_keys=True))
+""".strip()
+_RULEPACK_PATH_PROBE_SCRIPT = r"""
+import pathlib
+import stat
+import metricguard
+
+root = pathlib.Path(metricguard.__file__).parent / "rules"
+packs = sorted(root.glob("*.mgrules"))
+if len(packs) != 1:
+    raise SystemExit(69)
+info = packs[0].lstat()
+if not stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode) or info.st_nlink != 1:
+    raise SystemExit(70)
+print(packs[0])
+""".strip()
 
 
 class CandidateBuildError(ValueError):
@@ -786,6 +927,236 @@ def _run(
             f"{Path(str(argv[0])).name}: stderr_sha256={stderr_sha}"
         )
     return completed
+
+
+def _run_with_secret_stdin(
+    argv: Sequence[str],
+    *,
+    cwd: Path,
+    input_bytes: bytes,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run a command with secret bytes on stdin without rendering either."""
+
+    if not argv or not input_bytes:
+        _fail("refusing empty secret-stdin command or payload")
+    print(f"[phase3-candidate] exec: {Path(str(argv[0])).name} argc={len(argv)} stdin=redacted")
+    completed = subprocess.run(
+        [str(item) for item in argv],
+        cwd=cwd,
+        env=env,
+        check=False,
+        capture_output=True,
+        input=input_bytes,
+    )
+    if completed.returncode != 0:
+        stderr_sha = hashlib.sha256(completed.stderr).hexdigest()
+        _fail(
+            f"candidate command failed rc={completed.returncode}: "
+            f"{Path(str(argv[0])).name}: stderr_sha256={stderr_sha}"
+        )
+    return completed
+
+
+def _run_cleanup(argv: Sequence[str], *, cwd: Path) -> str | None:
+    """Best-effort one scoped cleanup command, returning hash-only failure evidence."""
+
+    if not argv:
+        return "empty-cleanup-command"
+    completed = subprocess.run(
+        [str(item) for item in argv],
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode == 0:
+        return None
+    stderr_sha = hashlib.sha256(completed.stderr.encode()).hexdigest()
+    return f"rc={completed.returncode}:stderr_sha256={stderr_sha}"
+
+
+def _output_bytes(value: str | bytes) -> bytes:
+    return value if isinstance(value, bytes) else value.encode()
+
+
+def _command_output_sha256(completed: subprocess.CompletedProcess[str | bytes]) -> str:
+    digest = hashlib.sha256(b"metricguard-phase3-command-output-v1\x00")
+    digest.update(b"stdout\x00")
+    digest.update(_output_bytes(completed.stdout))
+    digest.update(b"\x00stderr\x00")
+    digest.update(_output_bytes(completed.stderr))
+    return digest.hexdigest()
+
+
+def _parse_json_document(raw: bytes, *, label: str) -> object:
+    if not raw or len(raw) > _MAX_JSON_BYTES:
+        _fail(f"{label} is empty or oversized")
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=_strict_object,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        _fail(f"{label} is not strict JSON: {exc}")
+    if not isinstance(value, (dict, list)):
+        _fail(f"{label} must be a JSON object or array")
+    return value
+
+
+def _validate_tiny_scan_json(raw: bytes, *, label: str) -> dict[str, object]:
+    """Prove the runtime scanned one file and emitted the expected real finding."""
+
+    value = _parse_json_document(raw, label=label)
+    if not isinstance(value, dict):
+        _fail(f"{label} must be a JSON object")
+    summary = value.get("summary")
+    findings = value.get("findings")
+    if not isinstance(summary, dict) or summary.get("files_scanned") != 1:
+        _fail(f"{label} did not scan exactly one file")
+    if not isinstance(findings, list) or not findings:
+        _fail(f"{label} contains no findings")
+    expected_hits = 0
+    for finding in findings:
+        if not isinstance(finding, dict):
+            _fail(f"{label} contains a malformed finding")
+        file_path = finding.get("file_path")
+        if (
+            finding.get("rule_id") == "MG-PY-001"
+            and isinstance(file_path, str)
+            and PurePosixPath(file_path.replace("\\", "/")).name == "tiny.py"
+        ):
+            expected_hits += 1
+    if expected_hits < 1:
+        _fail(f"{label} lacks the expected MG-PY-001 finding for tiny.py")
+    return {
+        "expected_rule_hits": expected_hits,
+        "expected_rule_id": "MG-PY-001",
+        "files_scanned": 1,
+        "fixture_basename": "tiny.py",
+    }
+
+
+def _load_smoke_license(path: Path) -> tuple[bytes, str]:
+    if path.name != _SMOKE_LICENSE_BASENAME:
+        _fail(f"smoke license input must be named {_SMOKE_LICENSE_BASENAME}")
+    raw = _read_regular(
+        path,
+        label="customer.mglicense smoke input",
+        maximum=_MAX_SMOKE_LICENSE_BYTES,
+    )
+    if not raw:
+        _fail("customer.mglicense smoke input is empty")
+    return raw, hashlib.sha256(raw).hexdigest()
+
+
+def _verify_smoke_license_unchanged(path: Path, expected_sha256: str) -> None:
+    actual, size = _sha256_regular(path)
+    if actual != expected_sha256 or size <= 0 or size > _MAX_SMOKE_LICENSE_BYTES:
+        _fail("customer.mglicense smoke input changed during the runtime gate")
+
+
+def _rulepack_path_from_probe(
+    completed: subprocess.CompletedProcess[str],
+    *,
+    expected_basename: str,
+    installed_prefix: Path | None = None,
+) -> str:
+    lines = completed.stdout.splitlines()
+    if len(lines) != 1 or not lines[0] or any(ord(char) < 32 for char in lines[0]):
+        _fail("installed rulepack path probe returned a malformed path")
+    path = Path(lines[0])
+    if not path.is_absolute() or path.name != expected_basename or path.suffix != ".mgrules":
+        _fail("installed rulepack path probe differs from the locked pack basename")
+    if installed_prefix is not None:
+        try:
+            path.relative_to(installed_prefix)
+        except ValueError:
+            _fail("installed rulepack path escapes the protected runtime prefix")
+    return str(path)
+
+
+def _state_file_records(root: Path) -> list[dict[str, str]]:
+    """Return only private state names, modes, and digests; reject links/special files."""
+
+    absolute = _lexical_absolute(root)
+    descriptor = _open_directory(absolute)
+    os.close(descriptor)
+    root_info = absolute.lstat()
+    if stat.S_IMODE(root_info.st_mode) & 0o077 or root_info.st_uid != os.geteuid():
+        _fail("smoke state directory is not private to the runtime user")
+    records: list[dict[str, str]] = []
+    for current, directories, filenames in os.walk(absolute, followlinks=False):
+        directories.sort()
+        filenames.sort()
+        current_path = Path(current)
+        for directory in directories:
+            info = (current_path / directory).lstat()
+            if (
+                not stat.S_ISDIR(info.st_mode)
+                or stat.S_ISLNK(info.st_mode)
+                or stat.S_IMODE(info.st_mode) & 0o077
+                or info.st_uid != os.geteuid()
+            ):
+                _fail("smoke state contains a linked, special, or non-private directory")
+        for filename in filenames:
+            path = current_path / filename
+            info = path.lstat()
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or info.st_nlink != 1
+                or stat.S_IMODE(info.st_mode) & 0o077
+                or info.st_uid != os.geteuid()
+            ):
+                _fail("smoke state contains a linked, special, or non-private file")
+            digest, _size = _sha256_regular(path)
+            records.append(
+                {
+                    "name": path.relative_to(absolute).as_posix(),
+                    "mode": f"{stat.S_IMODE(info.st_mode):04o}",
+                    "sha256": digest,
+                }
+            )
+    return _validate_state_file_records(records, label="smoke state")
+
+
+def _validate_state_file_records(value: object, *, label: str) -> list[dict[str, str]]:
+    if not isinstance(value, list) or not value or len(value) > 1024:
+        _fail(f"{label} file record list is empty, malformed, or oversized")
+    records: list[dict[str, str]] = []
+    names: set[str] = set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"name", "mode", "sha256"}:
+            _fail(f"{label} file record field set is noncanonical")
+        name = _safe_relpath(item.get("name"), label=f"{label} file name")
+        mode = item.get("mode")
+        digest = item.get("sha256")
+        if (
+            name in names
+            or not isinstance(mode, str)
+            or not re.fullmatch(r"[0-7]{4}", mode)
+            or int(mode, 8) & 0o077
+            or not isinstance(digest, str)
+            or not _SHA256_RE.fullmatch(digest)
+        ):
+            _fail(f"{label} contains a duplicate or unsafe state-file identity")
+        names.add(name)
+        records.append({"name": name, "mode": mode, "sha256": digest})
+    if not _REQUIRED_LICENSE_STATE_FILES.issubset(names):
+        _fail(f"{label} omits required installed-license state files")
+    if _SMOKE_LICENSE_BASENAME in names:
+        _fail(f"{label} retained the source customer.mglicense bundle")
+    if records != sorted(records, key=lambda item: item["name"]):
+        _fail(f"{label} state-file identities are not sorted")
+    return records
+
+
+def _validate_command_output_hashes(value: object, *, expected: frozenset[str], label: str) -> None:
+    if not isinstance(value, dict) or set(value) != expected:
+        _fail(f"{label} command-output hash field set is noncanonical")
+    if any(not isinstance(item, str) or not _SHA256_RE.fullmatch(item) for item in value.values()):
+        _fail(f"{label} contains an invalid command-output digest")
 
 
 def _require_lock_binding(value: object, lock: LockContext, *, label: str) -> None:
@@ -1890,11 +2261,36 @@ def _run_syft(
     return _validate_spdx(output, expected_tool=syft_identity)
 
 
-def _validate_leak_receipt(path: Path, *, artifact_sha256: str) -> dict[str, Any]:
+def _rulepack_verification_evidence_from_files(
+    public_key_file: Path,
+    obfuscation_key_file: Path,
+    *,
+    label: str,
+) -> dict[str, Any]:
+    try:
+        verification = leak_scan.load_rulepack_verification_material(
+            public_key_file,
+            obfuscation_key_file,
+        )
+        evidence = verification.evidence_record()
+        verification.verify_unchanged()
+    except ValueError as exc:
+        _fail(f"{label} inputs are invalid or changed: {exc}")
+    return _validate_rulepack_verification_evidence(evidence, label=label)
+
+
+def _validate_leak_receipt(
+    path: Path,
+    *,
+    artifact_sha256: str,
+    expected_rulepack_verification: dict[str, Any],
+) -> dict[str, Any]:
     receipt = _read_json(path, label="wheel leak gate receipt")
     artifact = receipt.get("artifact")
+    verification = receipt.get("rulepack_verification")
     if (
-        receipt.get("verdict") != "PASS"
+        receipt.get("schema_version") != 2
+        or receipt.get("verdict") != "PASS"
         or receipt.get("failure_class") is not None
         or receipt.get("findings") != []
         or not isinstance(artifact, dict)
@@ -1904,8 +2300,58 @@ def _validate_leak_receipt(path: Path, *, artifact_sha256: str) -> dict[str, Any
         or not _SHA256_RE.fullmatch(artifact["extracted_tree_sha256"])
     ):
         _fail("wheel leak/adversarial extraction gate did not produce exact PASS evidence")
+    observed_verification = _validate_rulepack_verification_evidence(
+        verification,
+        label="wheel leak rulepack verification",
+    )
+    if observed_verification != expected_rulepack_verification:
+        _fail("wheel leak receipt used different rulepack verification material")
     digest, size = _sha256_regular(path)
     return {"path": path.name, "sha256": digest, "size_bytes": size}
+
+
+def _validate_rulepack_verification_evidence(value: object, *, label: str) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != {"public_key", "obfuscation_key"}:
+        _fail(f"{label} field set is noncanonical")
+    public = value.get("public_key")
+    secret = value.get("obfuscation_key")
+    if (
+        not isinstance(public, dict)
+        or set(public)
+        != {
+            "source",
+            "file_sha256",
+            "material_sha256",
+            "size_bytes",
+            "signer_key_id",
+            "trust_root_digest",
+        }
+        or public.get("source") != "caller-supplied file"
+        or not isinstance(secret, dict)
+        or set(secret) != {"source", "file_sha256", "material_sha256", "size_bytes"}
+        or secret.get("source")
+        != "caller-supplied secret file (path and bytes redacted)"
+    ):
+        _fail(f"{label} key identity is noncanonical")
+    for name, record in (("public", public), ("obfuscation", secret)):
+        if (
+            not isinstance(record.get("file_sha256"), str)
+            or not _SHA256_RE.fullmatch(record["file_sha256"])
+            or not isinstance(record.get("material_sha256"), str)
+            or not _SHA256_RE.fullmatch(record["material_sha256"])
+            or isinstance(record.get("size_bytes"), bool)
+            or not isinstance(record.get("size_bytes"), int)
+            or not 0 < record["size_bytes"] <= 4096
+        ):
+            _fail(f"{label} {name} key digest/size is invalid")
+    if (
+        not isinstance(public.get("signer_key_id"), str)
+        or not re.fullmatch(r"[0-9a-f]{16}", public["signer_key_id"])
+        or not isinstance(public.get("trust_root_digest"), str)
+        or not _SHA256_RE.fullmatch(public["trust_root_digest"])
+    ):
+        _fail(f"{label} public trust identity is invalid")
+    return value
 
 
 def _authenticated_installed_helper_identities(
@@ -2090,11 +2536,16 @@ def _run_wheel_smoke(
     wheel: Path,
     python: Path,
     expected_helper_sha256: dict[str, str],
+    expected_rulepack_basename: str,
     lock: LockContext,
     license_file: Path,
     output: Path,
 ) -> dict[str, Any]:
-    with tempfile.TemporaryDirectory(prefix="mg-phase3-wheel-smoke-") as temporary:
+    license_bytes, license_sha256 = _load_smoke_license(license_file)
+    with tempfile.TemporaryDirectory(
+        prefix="mg-phase3-wheel-smoke-",
+        dir=_lexical_absolute(output).parent,
+    ) as temporary:
         temp = Path(temporary)
         venv = temp / "venv"
         _run([str(python), "-m", "venv", "--system-site-packages", str(venv)], cwd=temp)
@@ -2114,9 +2565,9 @@ def _run_wheel_smoke(
             cwd=temp,
         )
         home = temp / "home"
-        license_dir = home / ".metricguard"
-        license_dir.mkdir(mode=0o700, parents=True)
-        _copy_exclusive(license_file, license_dir / "license.jwt", mode=0o600)
+        home.mkdir(mode=0o700)
+        license_snapshot = temp / _SMOKE_LICENSE_BASENAME
+        _write_exclusive(license_snapshot, license_bytes, mode=0o400)
         env = {
             "PATH": os.environ.get("PATH", ""),
             "HOME": str(home),
@@ -2126,9 +2577,28 @@ def _run_wheel_smoke(
             "PYTHONNOUSERSITE": "1",
             "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
             "MG_LICENSE_OFFLINE": "1",
+            "MG_SCAN_CACHE": "0",
             "NO_PROXY": "*",
             "no_proxy": "*",
         }
+        rulepack_probe = _run(
+            [str(venv_python), "-I", "-c", _RULEPACK_PATH_PROBE_SCRIPT],
+            cwd=temp,
+            env=env,
+        )
+        rulepack_path = _rulepack_path_from_probe(
+            rulepack_probe,
+            expected_basename=expected_rulepack_basename,
+            installed_prefix=venv,
+        )
+        _sha256_regular(Path(rulepack_path))
+        env["MG_RULEPACK_PATH"] = rulepack_path
+        env["MG_RULEPACK_REQUIRED"] = "1"
+        install = _run(
+            [str(executable), "license", "install", str(license_snapshot)],
+            cwd=temp,
+            env=env,
+        )
         version = _run([str(executable), "--version"], cwd=temp, env=env)
         health = _run([str(executable), "health"], cwd=temp, env=env)
         rules = _run([str(executable), "rules", "explain", "MG-PY-001"], cwd=temp, env=env)
@@ -2147,6 +2617,7 @@ def _run_wheel_smoke(
                 str(fixture),
                 "--format",
                 "json",
+                "--raw",
                 "--output",
                 str(scan_output),
             ],
@@ -2155,6 +2626,15 @@ def _run_wheel_smoke(
         )
         if not scan_output.is_file() or scan_output.stat().st_size == 0:
             _fail("installed-wheel tiny scan did not produce a result")
+        scan_json = _read_regular(
+            scan_output,
+            label="installed-wheel tiny JSON scan",
+            maximum=_MAX_JSON_BYTES,
+        )
+        scan_proof = _validate_tiny_scan_json(
+            scan_json,
+            label="installed-wheel tiny JSON scan",
+        )
         identity_probe = (
             "import hashlib,json,pathlib,metricguard;"
             "r=pathlib.Path(metricguard.__file__).parent/'scanners'/'deep_scan';"
@@ -2171,20 +2651,27 @@ def _run_wheel_smoke(
             _fail(f"installed helper identity probe was not JSON: {exc}")
         if installed_helpers != expected_helper_sha256:
             _fail("installed wheel helper bytes differ from authenticated assembly outputs")
+        state_files = _state_file_records(home / ".metricguard")
         transcript = {
-            "version_rc": version.returncode,
-            "version_output_sha256": hashlib.sha256(version.stdout.encode()).hexdigest(),
-            "health_rc": health.returncode,
-            "health_output_sha256": hashlib.sha256(
-                (health.stdout + health.stderr).encode()
-            ).hexdigest(),
-            "rules_explain_rc": rules.returncode,
-            "tiny_scan_rc": scan.returncode,
-            "tiny_scan_sha256": _sha256_regular(scan_output)[0],
+            "runtime_constraints": {
+                "network_mode": "offline/no-proxy",
+                "state_home": "temporary",
+            },
+            "command_output_sha256": {
+                "helper_identity_probe": _command_output_sha256(probe),
+                "health": _command_output_sha256(health),
+                "json_scan": _command_output_sha256(scan),
+                "license_install": _command_output_sha256(install),
+                "rulepack_path_probe": _command_output_sha256(rulepack_probe),
+                "rules_explain": _command_output_sha256(rules),
+                "version": _command_output_sha256(version),
+            },
+            "json_scan_proof": scan_proof,
+            "json_scan_sha256": hashlib.sha256(scan_json).hexdigest(),
             "installed_helper_sha256": installed_helpers,
-            "network_mode": "offline/no-proxy",
-            "ephemeral_license_injected": True,
+            "state_files": state_files,
         }
+    _verify_smoke_license_unchanged(license_file, license_sha256)
     _write_exclusive(output, _canonical_json(transcript))
     digest, size = _sha256_regular(output)
     return {"path": output.name, "sha256": digest, "size_bytes": size}
@@ -2196,10 +2683,13 @@ def _run_wheel_gates(
     target_name: str,
     wheel: Path,
     expected_helper_sha256: dict[str, str],
+    expected_rulepack_basename: str,
     syft: Path,
     abi3audit: Path,
     smoke_python: Path,
     smoke_license_file: Path,
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
     output = _prepare_empty_dir(output_dir, must_not_exist=True)
@@ -2216,6 +2706,14 @@ def _run_wheel_gates(
     descriptor = _locked_repo_file(
         lock, lock.record["rulepack"]["descriptor"], label="rulepack descriptor"
     )
+    rulepack_basename = _read_json(descriptor, label="rulepack descriptor").get("pack_filename")
+    if (
+        not isinstance(rulepack_basename, str)
+        or Path(rulepack_basename).name != rulepack_basename
+        or not rulepack_basename.endswith(".mgrules")
+        or rulepack_basename != expected_rulepack_basename
+    ):
+        _fail("rulepack descriptor has no safe pack_filename")
     leak_receipt = output / "leak-scan-receipt.json"
     _run(
         [
@@ -2226,6 +2724,10 @@ def _run_wheel_gates(
             str(descriptor),
             "--compile-policy",
             str(compile_policy),
+            "--rulepack-public-key-file",
+            str(rulepack_public_key_file),
+            "--rulepack-obfuscation-key-file",
+            str(rulepack_obfuscation_key_file),
             "--mode",
             "release",
             "--evidence-json",
@@ -2240,7 +2742,16 @@ def _run_wheel_gates(
             "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
         },
     )
-    leak_identity = _validate_leak_receipt(leak_receipt, artifact_sha256=wheel_sha)
+    verification_evidence = _rulepack_verification_evidence_from_files(
+        rulepack_public_key_file,
+        rulepack_obfuscation_key_file,
+        label="wheel leak rulepack verification",
+    )
+    leak_identity = _validate_leak_receipt(
+        leak_receipt,
+        artifact_sha256=wheel_sha,
+        expected_rulepack_verification=verification_evidence,
+    )
     abi_report = output / "abi3audit.json"
     _run(
         [
@@ -2259,6 +2770,7 @@ def _run_wheel_gates(
         wheel=wheel,
         python=smoke_python,
         expected_helper_sha256=expected_helper_sha256,
+        expected_rulepack_basename=expected_rulepack_basename,
         lock=lock,
         license_file=smoke_license_file,
         output=output / "wheel-smoke.json",
@@ -2344,6 +2856,8 @@ def build_wheel(
     abi3audit: Path,
     smoke_python: Path,
     smoke_license_file: Path,
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
     if target_name not in WHEEL_PLATFORMS or replica not in REPLICAS:
@@ -2488,10 +3002,13 @@ def build_wheel(
         target_name=target_name,
         wheel=wheel,
         expected_helper_sha256=installed_helper_sha256,
+        expected_rulepack_basename=rulepack.name,
         syft=syft,
         abi3audit=abi3audit,
         smoke_python=smoke_python,
         smoke_license_file=smoke_license_file,
+        rulepack_public_key_file=rulepack_public_key_file,
+        rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
         output_dir=output / "gates",
     )
     provenance_dir = _prepare_empty_dir(output / "provenance", must_not_exist=True)
@@ -2898,7 +3415,9 @@ def _scan_added_oci_layers(
     base_oci: dict[str, Any],
     expected_pack: Path,
     compile_policy: Path,
-) -> list[dict[str, Any]]:
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
+) -> dict[str, Any]:
     base_layers = [item["digest"] for item in base_oci["layers"]]
     candidate_layers = [item["digest"] for item in candidate_oci["layers"]]
     if candidate_layers[: len(base_layers)] != base_layers:
@@ -2908,6 +3427,17 @@ def _scan_added_oci_layers(
         _fail("candidate OCI contains no application layer beyond the runtime base")
     expected = leak_scan.load_expected_pack(expected_pack)
     policy = load_compile_policy(compile_policy)
+    try:
+        verification = leak_scan.load_rulepack_verification_material(
+            rulepack_public_key_file,
+            rulepack_obfuscation_key_file,
+        )
+    except ValueError as exc:
+        _fail(f"OCI layer rulepack verification inputs are invalid: {exc}")
+    verification_evidence = _validate_rulepack_verification_evidence(
+        verification.evidence_record(),
+        label="OCI layer rulepack verification",
+    )
     results: list[dict[str, Any]] = []
     with tarfile.open(candidate_archive, mode="r:") as outer:
         outer_members = _tar_members(outer, label="candidate OCI archive")
@@ -2944,6 +3474,7 @@ def _scan_added_oci_layers(
                     mode="release",
                     expected_pack=expected,
                     interpreted_allowlist=policy.interpreted_paths,
+                    rulepack_verification=verification,
                 )
                 if findings:
                     preview = "; ".join(str(item) for item in findings[:5])
@@ -2956,7 +3487,15 @@ def _scan_added_oci_layers(
                         "file_count": _tree_manifest(root)["file_count"],
                     }
                 )
-    return results
+    try:
+        verification.verify_unchanged()
+    except ValueError as exc:
+        _fail(f"OCI layer rulepack verification inputs changed: {exc}")
+    return {
+        "status": "PASS",
+        "rulepack_verification": verification_evidence,
+        "layers": results,
+    }
 
 
 def _find_candidate_receipt(
@@ -3122,52 +3661,212 @@ def _run_oci_smoke(
     skopeo: Path,
     docker: Path,
     license_file: Path,
+    expected_rulepack_basename: str,
     output: Path,
 ) -> dict[str, Any]:
-    _sha256_regular(license_file)
-    tag = f"metricguard-phase3-candidate:{target_name.rsplit('-', 1)[-1]}-{invocation_id}"
-    _run(
-        [str(skopeo), "copy", f"oci-archive:{archive}", f"docker-daemon:{tag}"],
-        cwd=output.parent,
-        env={"PATH": os.environ.get("PATH", ""), "HOME": tempfile.gettempdir()},
-    )
-    history = _run(
-        [str(docker), "image", "history", "--no-trunc", "--format", "{{json .}}", tag],
-        cwd=output.parent,
-    )
-    common = [
-        str(docker),
-        "run",
-        "--rm",
-        "--network=none",
-        "--read-only",
-        "--tmpfs",
-        "/tmp:rw,noexec,nosuid,size=64m",  # noqa: S108 - container tmpfs mount
-        "--env",
-        "MG_LICENSE_OFFLINE=1",
-        "--env",
-        "HOME=/var/lib/metricguard",
-        "--mount",
-        (
-            f"type=bind,src={_lexical_absolute(license_file)},"
-            "dst=/var/lib/metricguard/.metricguard/license.jwt,readonly"
-        ),
-        tag,
-    ]
-    version = _run([*common, "--version"], cwd=output.parent)
-    health = _run([*common, "health"], cwd=output.parent)
-    rules = _run([*common, "rules", "explain", "MG-PY-001"], cwd=output.parent)
-    transcript = {
-        "image_tag_is_ephemeral": True,
-        "network_mode": "none",
-        "root_filesystem": "read-only",
-        "ephemeral_license_injected": True,
-        "history_sha256": hashlib.sha256(history.stdout.encode()).hexdigest(),
-        "history_line_count": len(history.stdout.splitlines()),
-        "version_sha256": hashlib.sha256(version.stdout.encode()).hexdigest(),
-        "health_sha256": hashlib.sha256((health.stdout + health.stderr).encode()).hexdigest(),
-        "rules_explain_sha256": hashlib.sha256(rules.stdout.encode()).hexdigest(),
-    }
+    license_bytes, license_sha256 = _load_smoke_license(license_file)
+    identity = hashlib.sha256(f"{target_name}\x00{invocation_id}".encode()).hexdigest()[:20]
+    tag = f"metricguard-phase3-candidate:smoke-{target_name.rsplit('-', 1)[-1]}-{identity}"
+    volume: str | None = None
+    tag_loaded = False
+    volume_created = False
+    failure: Exception | None = None
+    cleanup_failures: list[str] = []
+    transcript: dict[str, Any] | None = None
+    try:
+        _run(
+            [str(skopeo), "copy", f"oci-archive:{archive}", f"docker-daemon:{tag}"],
+            cwd=output.parent,
+            env={"PATH": os.environ.get("PATH", ""), "HOME": tempfile.gettempdir()},
+        )
+        tag_loaded = True
+        volume_result = _run([str(docker), "volume", "create"], cwd=output.parent)
+        volume_lines = volume_result.stdout.strip().splitlines()
+        if len(volume_lines) == 1 and _SAFE_NAME_RE.fullmatch(volume_lines[0]):
+            volume = volume_lines[0]
+            volume_created = True
+        if len(volume_lines) != 1 or not _DOCKER_ANONYMOUS_VOLUME_RE.fullmatch(
+            volume_lines[0]
+        ):
+            _fail("Docker did not return a fresh daemon-generated anonymous volume ID")
+        volume = volume_lines[0]
+        history = _run(
+            [str(docker), "image", "history", "--no-trunc", "--format", "{{json .}}", tag],
+            cwd=output.parent,
+        )
+        if not history.stdout.strip():
+            _fail("candidate OCI image history is empty")
+        common = [
+            str(docker),
+            "run",
+            "--rm",
+            "--pull=never",
+            "--network=none",
+            "--read-only",
+            "--user",
+            "65532:65532",
+            "--cap-drop=ALL",
+            "--security-opt=no-new-privileges",
+            "--tmpfs",
+            (
+                "/tmp:rw,noexec,nosuid,nodev,size=64m,uid=65532,gid=65532,mode=0700"  # noqa: S108 - isolated container scratch space
+            ),
+            "--env",
+            "MG_LICENSE_OFFLINE=1",
+            "--env",
+            "MG_SCAN_CACHE=0",
+            "--env",
+            "HOME=/var/lib/metricguard",
+            "--mount",
+            f"type=volume,src={volume},dst=/var/lib/metricguard",
+        ]
+
+        def container_command(
+            command: Sequence[str],
+            *,
+            entrypoint: str | None = None,
+            interactive: bool = False,
+            mounts: Sequence[str] = (),
+        ) -> list[str]:
+            argv = [*common]
+            if interactive:
+                argv.append("--interactive")
+            for mount in mounts:
+                argv.extend(("--mount", mount))
+            if entrypoint is not None:
+                argv.extend(("--entrypoint", entrypoint))
+            argv.append(tag)
+            argv.extend(command)
+            return argv
+
+        rulepack_probe = _run(
+            container_command(
+                ("-I", "-c", _RULEPACK_PATH_PROBE_SCRIPT),
+                entrypoint="/opt/metricguard/bin/python",
+            ),
+            cwd=output.parent,
+        )
+        rulepack_path = _rulepack_path_from_probe(
+            rulepack_probe,
+            expected_basename=expected_rulepack_basename,
+            installed_prefix=Path("/opt/metricguard"),
+        )
+        common.extend(
+            (
+                "--env",
+                f"MG_RULEPACK_PATH={rulepack_path}",
+                "--env",
+                "MG_RULEPACK_REQUIRED=1",
+            )
+        )
+        install = _run_with_secret_stdin(
+            container_command(
+                ("-I", "-c", _OCI_LICENSE_INSTALL_SCRIPT),
+                entrypoint="/opt/metricguard/bin/python",
+                interactive=True,
+            ),
+            cwd=output.parent,
+            input_bytes=license_bytes,
+        )
+        version = _run(container_command(("--version",)), cwd=output.parent)
+        health = _run(container_command(("health",)), cwd=output.parent)
+        rules = _run(
+            container_command(("rules", "explain", "MG-PY-001")),
+            cwd=output.parent,
+        )
+        with tempfile.TemporaryDirectory(
+            prefix="mg-phase3-oci-smoke-input-",
+            dir=_lexical_absolute(output).parent,
+        ) as temporary:
+            fixture_dir = Path(temporary) / "input"
+            fixture_dir.mkdir(mode=0o755)
+            fixture = fixture_dir / "tiny.py"
+            _write_exclusive(
+                fixture,
+                (
+                    b"from prometheus_client import Counter\n"
+                    b"c=Counter('candidate_total','candidate',['user'])\n"
+                    b"c.labels(user=input()).inc()\n"
+                ),
+                mode=0o444,
+            )
+            scan = _run(
+                container_command(
+                    ("scan", "/scan-input/tiny.py", "--format", "json", "--raw"),
+                    mounts=(
+                        f"type=bind,src={_lexical_absolute(fixture_dir)},"
+                        "dst=/scan-input,readonly",
+                    ),
+                ),
+                cwd=output.parent,
+            )
+        scan_json = scan.stdout.encode()
+        scan_proof = _validate_tiny_scan_json(
+            scan_json,
+            label="OCI tiny JSON scan stdout",
+        )
+        state = _run(
+            container_command(
+                ("-I", "-c", _OCI_STATE_CENSUS_SCRIPT),
+                entrypoint="/opt/metricguard/bin/python",
+            ),
+            cwd=output.parent,
+        )
+        try:
+            state_value = json.loads(
+                state.stdout,
+                object_pairs_hook=_strict_object,
+                parse_constant=_reject_constant,
+            )
+        except json.JSONDecodeError as exc:
+            _fail(f"OCI state census is not strict JSON: {exc}")
+        state_files = _validate_state_file_records(state_value, label="OCI smoke state")
+        transcript = {
+            "container_constraints": {
+                "image_tag": "ephemeral",
+                "network_mode": "none",
+                "root_filesystem": "read-only",
+                "runtime_user": "65532:65532",
+                "state_volume": "ephemeral-reused",
+            },
+            "command_output_sha256": {
+                "health": _command_output_sha256(health),
+                "image_history": _command_output_sha256(history),
+                "json_scan": _command_output_sha256(scan),
+                "license_install": _command_output_sha256(install),
+                "rulepack_path_probe": _command_output_sha256(rulepack_probe),
+                "rules_explain": _command_output_sha256(rules),
+                "version": _command_output_sha256(version),
+            },
+            "json_scan_proof": scan_proof,
+            "json_scan_sha256": hashlib.sha256(scan_json).hexdigest(),
+            "state_files": state_files,
+            "cleanup": "image-tag-and-state-volume-removed",
+        }
+    except Exception as exc:  # cleanup must run before propagating a controlled gate failure
+        failure = exc
+    finally:
+        if tag_loaded:
+            cleanup_error = _run_cleanup(
+                [str(docker), "image", "rm", "--force", tag],
+                cwd=output.parent,
+            )
+            if cleanup_error is not None:
+                cleanup_failures.append(f"image:{cleanup_error}")
+        if volume_created and volume is not None:
+            cleanup_error = _run_cleanup(
+                [str(docker), "volume", "rm", "--force", volume],
+                cwd=output.parent,
+            )
+            if cleanup_error is not None:
+                cleanup_failures.append(f"volume:{cleanup_error}")
+    if cleanup_failures:
+        _fail("OCI smoke cleanup failed: " + ";".join(cleanup_failures))
+    if failure is not None:
+        raise failure
+    if transcript is None:
+        _fail("OCI smoke did not produce a transcript")
+    _verify_smoke_license_unchanged(license_file, license_sha256)
     _write_exclusive(output, _canonical_json(transcript))
     digest, size = _sha256_regular(output)
     return {"path": output.name, "sha256": digest, "size_bytes": size}
@@ -3192,6 +3891,8 @@ def build_oci(
     skopeo: Path,
     docker: Path,
     smoke_license_file: Path,
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
     if target_name not in OCI_PLATFORMS or replica not in REPLICAS:
@@ -3392,6 +4093,13 @@ def build_oci(
     descriptor = _locked_repo_file(
         lock, lock.record["rulepack"]["descriptor"], label="rulepack descriptor"
     )
+    rulepack_basename = _read_json(descriptor, label="rulepack descriptor").get("pack_filename")
+    if (
+        not isinstance(rulepack_basename, str)
+        or Path(rulepack_basename).name != rulepack_basename
+        or not rulepack_basename.endswith(".mgrules")
+    ):
+        _fail("rulepack descriptor has no safe pack_filename")
     compile_policy = _locked_repo_file(
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
     )
@@ -3401,6 +4109,8 @@ def build_oci(
         base_oci=base_oci,
         expected_pack=descriptor,
         compile_policy=compile_policy,
+        rulepack_public_key_file=rulepack_public_key_file,
+        rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
     )
     gates_dir = _prepare_empty_dir(output / "gates", must_not_exist=True)
     sbom = _run_syft(
@@ -3418,6 +4128,7 @@ def build_oci(
         skopeo=skopeo,
         docker=docker,
         license_file=smoke_license_file,
+        expected_rulepack_basename=rulepack_basename,
         output=gates_dir / "oci-smoke.json",
     )
     gates = {
@@ -3763,6 +4474,86 @@ def _validate_candidate_input_provenance(
     return result
 
 
+def _validate_wheel_smoke_record(
+    value: object,
+    *,
+    expected_helpers: object,
+) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != {
+        "runtime_constraints",
+        "command_output_sha256",
+        "json_scan_proof",
+        "json_scan_sha256",
+        "installed_helper_sha256",
+        "state_files",
+    }:
+        _fail("wheel smoke receipt field set is noncanonical")
+    if value.get("runtime_constraints") != {
+        "network_mode": "offline/no-proxy",
+        "state_home": "temporary",
+    }:
+        _fail("wheel smoke receipt does not prove a temporary offline state home")
+    _validate_command_output_hashes(
+        value.get("command_output_sha256"),
+        expected=_WHEEL_SMOKE_COMMANDS,
+        label="wheel smoke",
+    )
+    if (
+        not isinstance(value.get("json_scan_sha256"), str)
+        or not _SHA256_RE.fullmatch(value["json_scan_sha256"])
+        or value.get("json_scan_proof")
+        != {
+            "expected_rule_hits": 1,
+            "expected_rule_id": "MG-PY-001",
+            "files_scanned": 1,
+            "fixture_basename": "tiny.py",
+        }
+        or value.get("installed_helper_sha256") != expected_helpers
+    ):
+        _fail("wheel smoke receipt does not prove the installed protected wheel")
+    _validate_state_file_records(value.get("state_files"), label="wheel smoke state")
+    return value
+
+
+def _validate_oci_smoke_record(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict) or set(value) != {
+        "container_constraints",
+        "command_output_sha256",
+        "json_scan_proof",
+        "json_scan_sha256",
+        "state_files",
+        "cleanup",
+    }:
+        _fail("OCI runtime smoke receipt field set is noncanonical")
+    if value.get("container_constraints") != {
+        "image_tag": "ephemeral",
+        "network_mode": "none",
+        "root_filesystem": "read-only",
+        "runtime_user": "65532:65532",
+        "state_volume": "ephemeral-reused",
+    } or value.get("cleanup") != "image-tag-and-state-volume-removed":
+        _fail("OCI runtime smoke receipt lacks the exact isolated container lifecycle")
+    _validate_command_output_hashes(
+        value.get("command_output_sha256"),
+        expected=_OCI_SMOKE_COMMANDS,
+        label="OCI smoke",
+    )
+    if (
+        not isinstance(value.get("json_scan_sha256"), str)
+        or not _SHA256_RE.fullmatch(value["json_scan_sha256"])
+        or value.get("json_scan_proof")
+        != {
+            "expected_rule_hits": 1,
+            "expected_rule_id": "MG-PY-001",
+            "files_scanned": 1,
+            "fixture_basename": "tiny.py",
+        }
+    ):
+        _fail("OCI runtime smoke receipt lacks a JSON scan output digest")
+    _validate_state_file_records(value.get("state_files"), label="OCI smoke state")
+    return value
+
+
 def _validate_candidate_gate_evidence(
     receipt_path: Path,
     receipt: dict[str, Any],
@@ -3770,6 +4561,8 @@ def _validate_candidate_gate_evidence(
     lock: LockContext,
     target_name: str,
     provenance: dict[str, Any],
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
 ) -> dict[str, Any]:
     gates = receipt["gates"]
     artifact_sha = receipt["artifact"]["sha256"]
@@ -3829,7 +4622,16 @@ def _validate_candidate_gate_evidence(
             leak,
             label="wheel leak receipt",
         )
-        _validate_leak_receipt(leak_path, artifact_sha256=artifact_sha)
+        verification_evidence = _rulepack_verification_evidence_from_files(
+            rulepack_public_key_file,
+            rulepack_obfuscation_key_file,
+            label="final wheel rulepack verification",
+        )
+        _validate_leak_receipt(
+            leak_path,
+            artifact_sha256=artifact_sha,
+            expected_rulepack_verification=verification_evidence,
+        )
         smoke = gates.get("offline_install_smoke")
         _require_exact_file_identity(smoke, label="wheel smoke receipt")
         smoke_path, _, _ = _validate_receipt_file_identity(
@@ -3838,45 +4640,8 @@ def _validate_candidate_gate_evidence(
             label="wheel smoke receipt",
         )
         smoke_record = _read_json(smoke_path, label="wheel smoke receipt")
-        if set(smoke_record) != {
-            "version_rc",
-            "version_output_sha256",
-            "health_rc",
-            "health_output_sha256",
-            "rules_explain_rc",
-            "tiny_scan_rc",
-            "tiny_scan_sha256",
-            "installed_helper_sha256",
-            "network_mode",
-            "ephemeral_license_injected",
-        }:
-            _fail("wheel smoke receipt field set is noncanonical")
         expected_helpers = provenance.get("installed_helper_sha256")
-        digest_fields = (
-            "version_output_sha256",
-            "health_output_sha256",
-            "tiny_scan_sha256",
-        )
-        if (
-            any(
-                smoke_record.get(name) != 0
-                for name in (
-                    "version_rc",
-                    "health_rc",
-                    "rules_explain_rc",
-                    "tiny_scan_rc",
-                )
-            )
-            or any(
-                not isinstance(smoke_record.get(name), str)
-                or not _SHA256_RE.fullmatch(smoke_record[name])
-                for name in digest_fields
-            )
-            or smoke_record.get("installed_helper_sha256") != expected_helpers
-            or smoke_record.get("network_mode") != "offline/no-proxy"
-            or smoke_record.get("ephemeral_license_injected") is not True
-        ):
-            _fail("wheel smoke receipt does not prove the installed protected wheel")
+        _validate_wheel_smoke_record(smoke_record, expected_helpers=expected_helpers)
         abi = gates.get("abi3audit")
         if (
             not isinstance(abi, dict)
@@ -3902,10 +4667,36 @@ def _validate_candidate_gate_evidence(
         if (
             gates.get("oci_layout_index_manifest_config_layers") != "PASS"
             or gates.get("history_secret_path_scan") != "PASS"
-            or not isinstance(gates.get("application_layer_leak_scan"), list)
-            or not gates["application_layer_leak_scan"]
+            or not isinstance(gates.get("application_layer_leak_scan"), dict)
         ):
             _fail("final OCI archive lacks layer/history/leak PASS evidence")
+        layer_gate = gates["application_layer_leak_scan"]
+        if (
+            set(layer_gate) != {"status", "rulepack_verification", "layers"}
+            or layer_gate.get("status") != "PASS"
+            or not isinstance(layer_gate.get("layers"), list)
+            or not layer_gate["layers"]
+        ):
+            _fail("final OCI archive has noncanonical application-layer leak evidence")
+        _validate_rulepack_verification_evidence(
+            layer_gate.get("rulepack_verification"),
+            label="OCI application-layer rulepack verification",
+        )
+        for layer in layer_gate["layers"]:
+            if (
+                not isinstance(layer, dict)
+                or set(layer) != {"index_after_base", "digest", "leak_scan", "file_count"}
+                or isinstance(layer.get("index_after_base"), bool)
+                or not isinstance(layer.get("index_after_base"), int)
+                or layer["index_after_base"] < 0
+                or not isinstance(layer.get("digest"), str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", layer["digest"])
+                or layer.get("leak_scan") != "PASS"
+                or isinstance(layer.get("file_count"), bool)
+                or not isinstance(layer.get("file_count"), int)
+                or layer["file_count"] <= 0
+            ):
+                _fail("final OCI archive has malformed application-layer leak evidence")
         smoke = gates.get("runtime_smoke")
         _require_exact_file_identity(smoke, label="OCI runtime smoke receipt")
         smoke_path, _, _ = _validate_receipt_file_identity(
@@ -3914,37 +4705,7 @@ def _validate_candidate_gate_evidence(
             label="OCI runtime smoke receipt",
         )
         smoke_record = _read_json(smoke_path, label="OCI runtime smoke receipt")
-        if set(smoke_record) != {
-            "image_tag_is_ephemeral",
-            "network_mode",
-            "root_filesystem",
-            "ephemeral_license_injected",
-            "history_sha256",
-            "history_line_count",
-            "version_sha256",
-            "health_sha256",
-            "rules_explain_sha256",
-        }:
-            _fail("OCI runtime smoke receipt field set is noncanonical")
-        if (
-            smoke_record.get("image_tag_is_ephemeral") is not True
-            or smoke_record.get("network_mode") != "none"
-            or smoke_record.get("root_filesystem") != "read-only"
-            or smoke_record.get("ephemeral_license_injected") is not True
-            or not isinstance(smoke_record.get("history_line_count"), int)
-            or smoke_record["history_line_count"] <= 0
-            or any(
-                not isinstance(smoke_record.get(name), str)
-                or not _SHA256_RE.fullmatch(smoke_record[name])
-                for name in (
-                    "history_sha256",
-                    "version_sha256",
-                    "health_sha256",
-                    "rules_explain_sha256",
-                )
-            )
-        ):
-            _fail("OCI runtime smoke receipt is not an exact offline/read-only PASS")
+        _validate_oci_smoke_record(smoke_record)
         artifact_path = receipt_path.parent / receipt["artifact"]["basename"]
         _platform, architecture = OCI_PLATFORMS[target_name]
         candidate_oci = _validate_oci_archive(
@@ -3964,6 +4725,8 @@ def _validate_candidate_gate_evidence(
             base_oci=provenance["base_oci"],
             expected_pack=descriptor,
             compile_policy=compile_policy,
+            rulepack_public_key_file=rulepack_public_key_file,
+            rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
         )
         if observed_layers != gates["application_layer_leak_scan"]:
             _fail("OCI application-layer leak evidence differs on final replay")
@@ -3974,6 +4737,8 @@ def finalize(
     *,
     lock: LockContext,
     build_root: Path,
+    rulepack_public_key_file: Path,
+    rulepack_obfuscation_key_file: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
     build_root = _lexical_absolute(build_root)
@@ -4006,6 +4771,8 @@ def finalize(
                 lock=lock,
                 target_name=target_name,
                 provenance=provenance,
+                rulepack_public_key_file=rulepack_public_key_file,
+                rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
             )
             invocation_id = receipt.get("invocation_id")
             if not isinstance(invocation_id, str) or not _SAFE_NAME_RE.fullmatch(invocation_id):
@@ -4330,6 +5097,8 @@ def _parser() -> argparse.ArgumentParser:
     wheel.add_argument("--abi3audit", type=Path, required=True)
     wheel.add_argument("--smoke-python", type=Path, required=True)
     wheel.add_argument("--smoke-license-file", type=Path, required=True)
+    wheel.add_argument("--rulepack-public-key-file", type=Path, required=True)
+    wheel.add_argument("--rulepack-obfuscation-key-file", type=Path, required=True)
     wheel.add_argument("--output-dir", type=Path, required=True)
 
     oci = commands.add_parser("oci", help="build, canonicalize, and gate one OCI archive")
@@ -4349,10 +5118,14 @@ def _parser() -> argparse.ArgumentParser:
     oci.add_argument("--skopeo", type=Path, required=True)
     oci.add_argument("--docker", type=Path, required=True)
     oci.add_argument("--smoke-license-file", type=Path, required=True)
+    oci.add_argument("--rulepack-public-key-file", type=Path, required=True)
+    oci.add_argument("--rulepack-obfuscation-key-file", type=Path, required=True)
     oci.add_argument("--output-dir", type=Path, required=True)
 
     finish = commands.add_parser("finalize", help="compare and designate the six candidates")
     finish.add_argument("--build-root", type=Path, required=True)
+    finish.add_argument("--rulepack-public-key-file", type=Path, required=True)
+    finish.add_argument("--rulepack-obfuscation-key-file", type=Path, required=True)
     finish.add_argument("--output-dir", type=Path, required=True)
     return parser
 
@@ -4426,6 +5199,8 @@ def main(argv: list[str] | None = None) -> int:
                 abi3audit=args.abi3audit,
                 smoke_python=args.smoke_python,
                 smoke_license_file=args.smoke_license_file,
+                rulepack_public_key_file=args.rulepack_public_key_file,
+                rulepack_obfuscation_key_file=args.rulepack_obfuscation_key_file,
                 output_dir=args.output_dir,
             )
         elif args.command == "oci":
@@ -4447,12 +5222,16 @@ def main(argv: list[str] | None = None) -> int:
                 skopeo=args.skopeo,
                 docker=args.docker,
                 smoke_license_file=args.smoke_license_file,
+                rulepack_public_key_file=args.rulepack_public_key_file,
+                rulepack_obfuscation_key_file=args.rulepack_obfuscation_key_file,
                 output_dir=args.output_dir,
             )
         else:
             result = finalize(
                 lock=lock,
                 build_root=args.build_root,
+                rulepack_public_key_file=args.rulepack_public_key_file,
+                rulepack_obfuscation_key_file=args.rulepack_obfuscation_key_file,
                 output_dir=args.output_dir,
             )
         if args.command in counted_commands:
