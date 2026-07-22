@@ -65,7 +65,11 @@ function applySecurityHeaders(response: NextResponse, nonce: string, csp: string
 // public surface behind Clerk.
 export const PUBLIC_ROUTE_PATTERNS: string[] = [
   "/",
-  "/docs",
+  // /docs is a section root with nested pages (/docs/rules). An exact
+  // "/docs" entry left every nested doc page falling through to Clerk,
+  // which fail-closed to an anonymous 404 in production. Keep the prefix
+  // form so the whole public docs surface stays reachable signed-out.
+  "/docs(.*)",
   "/faq",
   "/pricing",
   "/privacy",
@@ -95,7 +99,6 @@ export const PUBLIC_ROUTE_PATTERNS: string[] = [
 
 const PUBLIC_EXACT_PATHS = new Set([
   "/",
-  "/docs",
   "/faq",
   "/pricing",
   "/privacy",
@@ -108,6 +111,9 @@ const PUBLIC_EXACT_PATHS = new Set([
 ]);
 
 const PUBLIC_PATH_PREFIXES = [
+  // Matches "/docs" itself and every nested page ("/docs/rules"); the
+  // boundary check below keeps unrelated paths like "/docsy" private.
+  "/docs",
   "/preview",
   "/sign-in",
   "/sign-up",

@@ -34,6 +34,11 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
     const expectedPublic = [
       '/',
       '/docs',
+      // /docs is a section, not a leaf. Nested doc pages must stay public:
+      // /docs/rules returned an anonymous 404 on staging AND production
+      // because /docs was pinned as an exact path only, so the nested route
+      // fell through to Clerk. Keep a nested sample pinned here.
+      '/docs/rules',
       '/faq',
       '/pricing',
       '/privacy',
@@ -75,7 +80,7 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
   });
 
   it('public fast-path prefixes require a path boundary', () => {
-    for (const p of ['/previewer', '/sign-internal', '/api/ography', '/api/shared']) {
+    for (const p of ['/previewer', '/sign-internal', '/api/ography', '/api/shared', '/docsy']) {
       expect(isPublicPathname(p), `${p} must remain private`).toBe(false);
     }
   });
@@ -87,7 +92,7 @@ describe('Clerk middleware: PUBLIC_ROUTE_PATTERNS', () => {
     const isPublic = await makeMatcher();
     const representative: Record<string, string> = {
       '/': '/',
-      '/docs': '/docs',
+      '/docs(.*)': '/docs/rules',
       '/faq': '/faq',
       '/pricing': '/pricing',
       '/privacy': '/privacy',
