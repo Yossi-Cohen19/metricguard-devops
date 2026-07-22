@@ -39,7 +39,7 @@ export async function PUT(
   { params }: { params: Promise<{ provider: string }> }
 ) {
   try {
-    const { orgRole } = await safeAuth();
+    const { orgRole, userId } = await safeAuth();
     if (!orgRole || !hasPermission(orgRole, "settings:manage")) {
       return NextResponse.json({ error: "forbidden" }, { status: 403 });
     }
@@ -65,6 +65,11 @@ export async function PUT(
         "Content-Type": "application/json",
         "X-License-Key": licenseKey,
         ...(internalToken ? { "X-Internal-Provision-Token": internalToken } : {}),
+        // integrationAuditActor (apps/api/.../integrations.go:704) reads this
+        // header and falls back to "dashboard" when it is absent, so without
+        // it every integration audit row loses the Clerk user who made the
+        // change. Same contract as proxy/org/settings/route.ts.
+        ...(userId ? { "X-MG-Actor-User-ID": userId } : {}),
       },
       body: parsedBody.bodyText,
       cache: "no-store",

@@ -76,6 +76,36 @@ describe("PUT /api/proxy/integrations/{provider}", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // SEC-014 audit lane: apps/api/.../integrations.go:698-706 documents that
+  // "the dashboard proxy forwards the Clerk user id as X-MG-Actor-User-ID"
+  // and falls back to "dashboard" when it is absent. Without the header every
+  // production integration audit row records actor="dashboard" instead of the
+  // Clerk user who made the change. Mirrors proxy/org/settings/route.ts:90.
+  it("forwards the Clerk user id as X-MG-Actor-User-ID so audit rows name the actor", async () => {
+    safeAuth.mockResolvedValue({ orgRole: "org:admin", orgId: "org_x", userId: "user_admin" });
+    getOrgLicenseKey.mockResolvedValue("mg_ent_test_123456789012");
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ provider: "prometheus", enabled: true }), { status: 200 }),
+    );
+
+    const res = await PUT(jsonRequest(JSON.stringify({ enabled: true })) as never, ctx);
+
+    expect(res.status).toBe(200);
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers["X-MG-Actor-User-ID"]).toBe("user_admin");
+  });
+
+  it("omits X-MG-Actor-User-ID entirely when no Clerk user id is resolved", async () => {
+    safeAuth.mockResolvedValue({ orgRole: "org:admin", orgId: "org_x", userId: null });
+    getOrgLicenseKey.mockResolvedValue("mg_ent_test_123456789012");
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+
+    await PUT(jsonRequest(JSON.stringify({ enabled: true })) as never, ctx);
+
+    const [, init] = fetchMock.mock.calls[0];
+    expect(init.headers).not.toHaveProperty("X-MG-Actor-User-ID");
+  });
+
   it("forwards admin JSON with the org license key", async () => {
     safeAuth.mockResolvedValue({ orgRole: "org:admin", orgId: "org_x" });
     getOrgLicenseKey.mockResolvedValue("mg_ent_test_123456789012");
