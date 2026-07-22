@@ -1931,6 +1931,24 @@ def main(argv: list[str]) -> int:
                         "XDG_CACHE_HOME": str(xdg_cache),
                     }
                 )
+                # D-27 (Yossi ruling 2026-07-23, as amended): the Go SSA scan
+                # runs `go` inside the tree under analysis, which writes
+                # missing sums into that tree's go.sum — so the export
+                # integrity check was unsatisfiable for Go fixtures.
+                # GOFLAGS=-mod=readonly is NOT a fix: go_scanner.py discards
+                # ambient GOFLAGS and asserts -mod=mod in offline mode, so the
+                # env var never reaches the scan. Gate-side fix with zero
+                # engine change: Go fixtures scan a DISPOSABLE COPY of the
+                # export (same basename — Finding identity includes
+                # scan_root_name), the copy is discarded with the side state,
+                # and the integrity snapshot stays on the ORIGINAL export,
+                # which nothing may touch.
+                scan_root = exports[side]
+                if fixture.language == "go":
+                    scan_copy_parent = side_state / "scan-copy"
+                    scan_copy_parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    scan_root = scan_copy_parent / exports[side].name
+                    shutil.copytree(exports[side], scan_root, symlinks=True)
                 out_json = out / f"{label}_{side}.json"
                 log = out / f"{label}_{side}.log"
                 t0 = time.monotonic()
@@ -1942,7 +1960,7 @@ def main(argv: list[str]) -> int:
                                 "-c",
                                 _SCAN_BOOTSTRAP,
                                 "scan",
-                                str(exports[side]),
+                                str(scan_root),
                                 "--workers",
                                 a.workers,
                                 "--format",
@@ -1964,6 +1982,8 @@ def main(argv: list[str]) -> int:
                     "rc": rc,
                     "wall_s": round(wall, 1),
                     "fixture_export": str(exports[side]),
+                    "scanned_tree": str(scan_root),
+                    "disposable_scan_copy": scan_root != exports[side],
                     "fixture_export_start": starts[side],
                     "go_build_cache_fresh": True,
                     "go_path_private": True,
