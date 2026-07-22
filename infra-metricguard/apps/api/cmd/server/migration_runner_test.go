@@ -201,6 +201,9 @@ func TestRevocationSnapshotMigrationProvidesMonotonicGeneration(t *testing.T) {
 		"ADD COLUMN IF NOT EXISTS sequence BIGINT",
 		"ALTER COLUMN sequence DROP DEFAULT",
 		"ADD CONSTRAINT revoked_jwts_jti_canonical_uuid",
+		"CREATE TABLE IF NOT EXISTS public.revoked_jwts_legacy_archive",
+		"REVOKE ALL ON TABLE public.revoked_jwts_legacy_archive FROM metricguard_app",
+		"legacy revocation archive differs from the live tombstone",
 		"^[0-9a-f]{8}-[0-9a-f]{4}",
 		"DROP CONSTRAINT IF EXISTS revoked_jwts_org_id_fkey",
 		"Immutable revocation-owner attribution retained after org/license deletion",
@@ -1216,9 +1219,140 @@ func TestRevocationCanonicalJTIConstraintCannotAbortDeploy(t *testing.T) {
 		"VALIDATE CONSTRAINT revoked_jwts_jti_canonical_uuid") {
 		t.Fatal("pending/043 must validate the canonical-UUID constraint")
 	}
+	validate := string(validateBytes)
+	for _, forbidden := range []string{"delete the legacy row", "re-derive its jti"} {
+		if strings.Contains(validate, forbidden) {
+			t.Fatalf("pending/043 contains unsafe legacy-tombstone advice %q", forbidden)
+		}
+	}
+	for _, required := range []string{
+		"revoked_jwts_legacy_archive",
+		"at least 38 days old",
+		"do not delete or rewrite it",
+		"legacy non-canonical revocation tombstones remain",
+	} {
+		if !strings.Contains(validate, required) {
+			t.Fatalf("pending/043 lacks safe legacy-tombstone procedure %q", required)
+		}
+	}
 	if _, err := os.Stat(
 		"../../migrations/043_validate_revoked_jwts_jti_canonical.sql"); err == nil {
 		t.Fatal("the VALIDATE step must NOT be an auto-applied migration")
+	}
+}
+
+func TestRevocationMigrationPreservesAndArchivesLegacyTombstone(t *testing.T) {
+	pool := ephemeralMigratedDBWithSkippedMigrations(t, map[string]bool{
+		"042_revocation_snapshot_sequence.sql": true,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const (
+		orgID  = "org_legacy_jti_archive"
+		jti    = "legacy:jti:must-remain-byte-exact"
+		reason = "pre-hardening revocation"
+	)
+	revokedAt := time.Date(2026, time.June, 1, 2, 3, 4, 5000, time.UTC)
+	seedRevocationOwners(t, pool, ctx, orgID)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, revoked_at, reason)
+		 VALUES ($1, $2, $3, $4)`, jti, orgID, revokedAt, reason,
+	); err != nil {
+		t.Fatalf("seed legacy revocation: %v", err)
+	}
+
+	upBytes, err := os.ReadFile("../../migrations/042_revocation_snapshot_sequence.sql")
+	if err != nil {
+		t.Fatalf("read migration 042: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(upBytes)); err != nil {
+		t.Fatalf("apply migration 042 with legacy JTI: %v", err)
+	}
+
+	var (
+		liveOrg, liveReason, archivedOrg, archivedReason string
+		liveRevokedAt, archivedRevokedAt, archivedAt     time.Time
+		liveSequence, archivedSequence                   int64
+	)
+	if err := pool.QueryRow(ctx,
+		`SELECT org_id, revoked_at, reason, sequence
+		 FROM revoked_jwts WHERE jti = $1`, jti,
+	).Scan(&liveOrg, &liveRevokedAt, &liveReason, &liveSequence); err != nil {
+		t.Fatalf("read preserved legacy tombstone: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT org_id, revoked_at, reason, sequence, archived_at
+		 FROM revoked_jwts_legacy_archive WHERE jti = $1`, jti,
+	).Scan(
+		&archivedOrg, &archivedRevokedAt, &archivedReason, &archivedSequence, &archivedAt,
+	); err != nil {
+		t.Fatalf("read archived legacy tombstone: %v", err)
+	}
+	if liveOrg != orgID || liveReason != reason || !liveRevokedAt.Equal(revokedAt) ||
+		liveSequence <= 0 || archivedOrg != liveOrg || archivedReason != liveReason ||
+		!archivedRevokedAt.Equal(liveRevokedAt) || archivedSequence != liveSequence ||
+		archivedAt.IsZero() {
+		t.Fatalf(
+			"legacy source/archive mismatch live=%q/%v/%q/%d archived=%q/%v/%q/%d/%v",
+			liveOrg, liveRevokedAt, liveReason, liveSequence,
+			archivedOrg, archivedRevokedAt, archivedReason, archivedSequence, archivedAt,
+		)
+	}
+
+	var validated bool
+	if err := pool.QueryRow(ctx,
+		`SELECT convalidated FROM pg_constraint
+		 WHERE conname = 'revoked_jwts_jti_canonical_uuid'
+		   AND conrelid = 'public.revoked_jwts'::regclass`,
+	).Scan(&validated); err != nil {
+		t.Fatalf("read canonical constraint status: %v", err)
+	}
+	if validated {
+		t.Fatal("canonical constraint unexpectedly validated with a legacy row present")
+	}
+
+	_, badInsertErr := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('another:legacy:jti', $1, 'must_fail')`, orgID,
+	)
+	var badInsertPG *pgconn.PgError
+	if !errors.As(badInsertErr, &badInsertPG) || badInsertPG.Code != "23514" {
+		t.Fatalf("new non-canonical JTI was not rejected with 23514: %v", badInsertErr)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('36000000-0000-4000-8000-000000000001', $1, 'canonical')`, orgID,
+	); err != nil {
+		t.Fatalf("new canonical JTI was rejected: %v", err)
+	}
+
+	validateBytes, err := os.ReadFile(
+		"../../migrations/pending/043_validate_revoked_jwts_jti_canonical.sql")
+	if err != nil {
+		t.Fatalf("read pending migration 043: %v", err)
+	}
+	_, validateErr := pool.Exec(ctx, string(validateBytes))
+	var validatePG *pgconn.PgError
+	if !errors.As(validateErr, &validatePG) || validatePG.Code != "23514" ||
+		!strings.Contains(validatePG.Message, "legacy non-canonical revocation tombstones remain") {
+		t.Fatalf("pending 043 did not fail closed on the preserved row: %v", validateErr)
+	}
+
+	restricted, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin archive privilege probe: %v", err)
+	}
+	defer func() { _ = restricted.Rollback(context.Background()) }()
+	if _, err := restricted.Exec(ctx, `SET LOCAL ROLE metricguard_app`); err != nil {
+		t.Fatalf("set tenant role for archive probe: %v", err)
+	}
+	var ignored string
+	archiveReadErr := restricted.QueryRow(ctx,
+		`SELECT jti FROM revoked_jwts_legacy_archive LIMIT 1`,
+	).Scan(&ignored)
+	var archiveReadPG *pgconn.PgError
+	if !errors.As(archiveReadErr, &archiveReadPG) || archiveReadPG.Code != "42501" {
+		t.Fatalf("tenant role could read master-only legacy archive: %v", archiveReadErr)
 	}
 }
 

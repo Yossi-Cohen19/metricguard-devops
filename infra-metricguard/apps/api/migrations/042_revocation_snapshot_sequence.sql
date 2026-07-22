@@ -10,7 +10,7 @@
 -- cannot allocate or publish a higher cursor before an earlier revocation
 -- commits or rolls back. Conflicts and rollbacks may consume gaps, but a
 -- complete cursor can never skip a committed row. Generation also remains
--- monotonic after the 34-day revoked-JTI retention job prunes old rows.
+-- monotonic after the 38-day revoked-JTI retention job prunes old rows.
 
 CREATE SEQUENCE IF NOT EXISTS public.revoked_jwts_sequence_seq
     AS BIGINT
@@ -187,6 +187,53 @@ AFTER INSERT ON public.revoked_jwts
 FOR EACH ROW
 EXECUTE FUNCTION public.advance_revocation_snapshot_generation();
 
+-- Preserve every pre-hardening non-canonical tombstone byte-for-byte before
+-- adding the forward-only CHECK. A tombstone cannot be made canonical by
+-- rewriting its JTI: that would change the identity being revoked. Deleting it
+-- can reactivate a still-usable legacy token. This master-only archive provides
+-- immutable source evidence for the later Phase-4 disposition without a
+-- parent FK that could cascade it away.
+CREATE TABLE IF NOT EXISTS public.revoked_jwts_legacy_archive (
+    jti         TEXT        PRIMARY KEY,
+    org_id      TEXT        NOT NULL,
+    revoked_at  TIMESTAMPTZ NOT NULL,
+    reason      TEXT        NOT NULL,
+    sequence    BIGINT      NOT NULL,
+    archived_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT revoked_jwts_legacy_archive_noncanonical
+        CHECK (jti !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+);
+
+REVOKE ALL ON TABLE public.revoked_jwts_legacy_archive FROM PUBLIC;
+REVOKE ALL ON TABLE public.revoked_jwts_legacy_archive FROM metricguard_app;
+
+INSERT INTO public.revoked_jwts_legacy_archive (
+    jti, org_id, revoked_at, reason, sequence
+)
+SELECT jti, org_id, revoked_at, reason, sequence
+FROM public.revoked_jwts
+WHERE jti !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+ON CONFLICT (jti) DO NOTHING;
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM public.revoked_jwts AS live
+        JOIN public.revoked_jwts_legacy_archive AS archived USING (jti)
+        WHERE live.jti !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          AND (
+              live.org_id IS DISTINCT FROM archived.org_id
+              OR live.revoked_at IS DISTINCT FROM archived.revoked_at
+              OR live.reason IS DISTINCT FROM archived.reason
+              OR live.sequence IS DISTINCT FROM archived.sequence
+          )
+    ) THEN
+        RAISE EXCEPTION 'legacy revocation archive differs from the live tombstone';
+    END IF;
+END
+$$;
+
 -- License and deep-scan JWTs are minted with uuid.NewString(), and revocation
 -- writers copy only the jti extracted from those signature-verified tokens.
 -- The bounded wire-size proof depends on that source invariant.
@@ -195,10 +242,13 @@ EXECUTE FUNCTION public.advance_revocation_snapshot_generation();
 -- PostgreSQL validate every pre-existing row inside this ALTER TABLE, so one
 -- legacy non-canonical jti would abort the whole transactional migration and
 -- take the deploy down with it. NOT VALID:
---   * applies instantly, with no full-table scan and no long lock, and
+--   * avoids this CHECK's full-table validation scan and legacy-row abort, and
 --   * still enforces the predicate on every subsequent INSERT/UPDATE, which is
 --     the property that actually matters -- no NEW row can ever be
 --     non-canonical.
+-- Other statements in 042 still backfill and alter the table; deploy it in the
+-- normal controlled migration window rather than treating the whole file as
+-- lock-free.
 -- Pre-existing rows are reported loudly below rather than aborting, and full
 -- validation of the historical rows is a deliberate, separately-applied step:
 --   migrations/pending/043_validate_revoked_jwts_jti_canonical.sql
@@ -233,7 +283,9 @@ BEGIN
     IF offending > 0 THEN
         RAISE WARNING
             'revoked_jwts holds % legacy non-canonical jti row(s). New rows are '
-            'already constrained. Remediate them, then apply '
+            'already constrained and exact rows are preserved in '
+            'revoked_jwts_legacy_archive. Do not delete or rewrite their JTIs; '
+            'follow the source-disposition and retirement procedure before applying '
             'migrations/pending/043_validate_revoked_jwts_jti_canonical.sql. '
             'Until then license/revocation.go refuses to sign snapshots '
             '(fail-closed).', offending;

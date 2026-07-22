@@ -3,10 +3,12 @@ package main
 import "testing"
 
 func TestPruneRevokedJWTsSQLCoversTokenAndGraceLifetime(t *testing.T) {
-	// 30-day connected JWT + 72-hour CLI grace + 1-day safety = 34 days.
+	// 30-day connected JWT + the longest shipped 7-day CLI grace + 1-day
+	// safety = 38 days. Current clients use 72 hours, but old clients remain a
+	// compatibility concern until their tokens and grace windows have expired.
 	// This is a joint client/server security invariant: shortening it can make
 	// a revoked but grace-valid token disappear from a full signed resync.
-	want := `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '34 days'`
+	want := `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '38 days'`
 	if pruneRevokedJWTsSQL != want {
 		t.Fatalf("prune SQL drifted:\n got: %q\nwant: %q", pruneRevokedJWTsSQL, want)
 	}

@@ -25,4 +25,8 @@ secret path, master-role `BYPASSRLS`, and two-pool deploy sequence were verified
   non-canonical `jti` would abort the transactional migration and the deploy
   with it. `NOT VALID` still constrains every new `INSERT`/`UPDATE`, so the
   forward invariant holds immediately; this file closes the historical gap.
-  Apply only after the audit query in its header returns zero rows.
+  Migration `042` archives any legacy tombstone byte-for-byte in the
+  master-only `revoked_jwts_legacy_archive`. Do not delete or rewrite a legacy
+  JTI merely to make validation pass; follow the source-disposition and
+  38-day-minimum retirement procedure in the file header. Apply only after the
+  audit query returns zero rows.

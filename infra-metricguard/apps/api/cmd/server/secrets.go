@@ -200,11 +200,11 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 }
 
 // pruneRevokedJWTs deletes revoked-JTI rows only after the maximum license-JWT
-// lifetime (30-day exp), the CLI's 72-hour offline grace ceiling, and one day
-// of safety have all elapsed. Pruning before the grace window closes could let
-// a valid full resync forget a still-usable revoked entitlement. B-2 / G4
-// Issue 10.
-const pruneRevokedJWTsSQL = `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '34 days'`
+// lifetime (30-day exp), the longest shipped CLI grace ceiling (legacy clients
+// allowed 7 days; current clients allow 72 hours), and one day of safety have
+// all elapsed. Pruning before that compatibility window closes could let a
+// valid full resync forget a still-usable revoked entitlement. B-2 / G4 Issue 10.
+const pruneRevokedJWTsSQL = `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '38 days'`
 
 func pruneRevokedJWTs(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
 	ct, err := pool.Exec(ctx, pruneRevokedJWTsSQL)
