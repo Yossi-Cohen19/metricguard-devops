@@ -153,9 +153,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NoReturn
 
+try:
+    from scripts.factory.artifact_input_lock import (
+        SCHEMA_VERSION as ARTIFACT_INPUT_LOCK_SCHEMA_VERSION,
+    )
+except ImportError:  # Direct execution with scripts/factory on sys.path.
+    from artifact_input_lock import (  # type: ignore[import-not-found]
+        SCHEMA_VERSION as ARTIFACT_INPUT_LOCK_SCHEMA_VERSION,
+    )
+
 RUNNER_VERSION = (
-    "f0-counted-runner/1.4.0 "
-    "(post-lock production artifact binding + compile-policy exclusions 2026-07-22)"
+    "f0-counted-runner/1.5.0 "
+    "(protected carrier + target build environment + post-lock binding 2026-07-22)"
 )
 
 PY_LIMITED_API_HEX = "0x030B0000"  # CPython 3.11 stable-ABI floor
@@ -748,6 +757,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="F0 Python-version lib tree designated by the production receipt",
     )
+    p.add_argument(
+        "--protected-carrier-sha",
+        default=None,
+        help="approval-protected exact 40-hex commit of the carrier executing F0",
+    )
+    p.add_argument(
+        "--macosx-deployment-target",
+        default=None,
+        help="locked macOS deployment target for wheel compilation; forbidden "
+        "for non-macOS targets",
+    )
     return p.parse_args(argv)
 
 
@@ -1139,6 +1159,17 @@ def _call_artifact_input_lock_verifier(
         _die(f"ARTIFACT_INPUT_LOCK verification failed: {exc}")
 
 
+def _require_canonical_artifact_input_lock(record: object) -> dict[str, Any]:
+    """Require the canonical producer's artifact and schema identity."""
+    if (
+        not isinstance(record, dict)
+        or record.get("artifact") != "ARTIFACT_INPUT_LOCK"
+        or record.get("schema_version") != ARTIFACT_INPUT_LOCK_SCHEMA_VERSION
+    ):
+        _die("ARTIFACT_INPUT_LOCK artifact/schema identity is invalid")
+    return record
+
+
 def _verified_artifact_input_lock_contract(
     path_value: object, expected_file_sha256_value: object
 ) -> dict[str, Any]:
@@ -1154,9 +1185,11 @@ def _verified_artifact_input_lock_contract(
             "ARTIFACT_INPUT_LOCK file sha256 differs from the externally frozen "
             f"digest ({observed_before} != {expected_file_sha256})"
         )
-    verified = _call_artifact_input_lock_verifier(
-        path_value,
-        expected_file_sha256=expected_file_sha256,
+    verified = _require_canonical_artifact_input_lock(
+        _call_artifact_input_lock_verifier(
+            path_value,
+            expected_file_sha256=expected_file_sha256,
+        )
     )
     after, after_identity = _read_bound_artifact_input_lock(path_value)
     if (
@@ -1165,8 +1198,6 @@ def _verified_artifact_input_lock_contract(
         or hashlib.sha256(after).hexdigest() != expected_file_sha256
     ):
         _die("ARTIFACT_INPUT_LOCK changed during canonical verification")
-    if not isinstance(verified, dict):
-        _die("ARTIFACT_INPUT_LOCK verifier returned a malformed record")
     return {
         "path": str(Path(os.path.abspath(path_value.expanduser()))),
         "file_sha256": expected_file_sha256,
@@ -1192,6 +1223,7 @@ def pins_requested(args: argparse.Namespace) -> bool:
             getattr(args, "production_replica", None),
             getattr(args, "production_invocation_id", None),
             getattr(args, "production_output_build_version", None),
+            getattr(args, "protected_carrier_sha", None),
         )
     )
 
@@ -1228,6 +1260,7 @@ def validate_pin_args(args: argparse.Namespace) -> None:
         "--production-output-build-version": getattr(
             args, "production_output_build_version", None
         ),
+        "--protected-carrier-sha": getattr(args, "protected_carrier_sha", None),
     }
     missing = [k for k, v in supplied.items() if v is None]
     if missing and len(missing) != len(supplied):
@@ -1238,6 +1271,37 @@ def validate_pin_args(args: argparse.Namespace) -> None:
             "artifact-input-lock and production-output receipt fields, or pass none for an unpinned "
             "development/rehearsal artifact."
         )
+
+
+def _verify_protected_carrier_sha(value: object) -> dict[str, Any]:
+    """Prove the executing repository is the exact clean approved carrier."""
+
+    if not isinstance(value, str) or not _COMMIT_RE.fullmatch(value):
+        _die("--protected-carrier-sha must be exactly 40 lowercase hex characters")
+    head_proc = _run(["git", "-C", _FACTORY_REPO_ROOT, "rev-parse", "HEAD"])
+    status_proc = _run(
+        [
+            "git",
+            "-C",
+            _FACTORY_REPO_ROOT,
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=all",
+        ]
+    )
+    head = head_proc.stdout.strip()
+    if head_proc.returncode != 0 or head != value:
+        _die(
+            "executing carrier commit differs from --protected-carrier-sha "
+            f"({head!r} != {value!r})"
+        )
+    if status_proc.returncode != 0 or status_proc.stdout.strip():
+        _die("executing protected carrier is not a provably clean checkout")
+    return {
+        "expected_sha": value,
+        "observed_sha": head,
+        "status_porcelain_empty": True,
+    }
 
 
 def validate_production_identity_contract(
@@ -1254,6 +1318,11 @@ def validate_production_identity_contract(
     validate_pin_args(args)
     if not pins_requested(args):
         return None
+    protected_carrier_sha = getattr(args, "protected_carrier_sha", None)
+    if not isinstance(protected_carrier_sha, str) or not _COMMIT_RE.fullmatch(
+        protected_carrier_sha
+    ):
+        _die("--protected-carrier-sha must be exactly 40 lowercase hex characters")
 
     protected_identities: set[tuple[int, int]] = set()
     for rel in (PIN_TARGET_REL, BUILD_IDENTITY_TARGET_REL):
@@ -1332,10 +1401,6 @@ def validate_production_identity_contract(
         getattr(args, "artifact_input_lock_file_sha256", None),
     )
     lock = lock_contract["record"]
-    if lock.get("artifact") != "ARTIFACT_INPUT_LOCK" or lock.get(
-        "schema_version"
-    ) != 1:
-        _die("ARTIFACT_INPUT_LOCK artifact/schema identity is invalid")
     if lock.get("artifact_version") != version:
         _die("ARTIFACT_INPUT_LOCK artifact_version differs from production version")
     if lock.get("artifact_source_commit") != full_sha:
@@ -1363,6 +1428,34 @@ def validate_production_identity_contract(
         lock_payload_sha256
     ):
         _die("ARTIFACT_INPUT_LOCK payload sha256 is malformed")
+    targets = lock.get("targets")
+    matches = [
+        target
+        for target in targets if isinstance(target, dict) and target.get("name") == args.production_target
+    ] if isinstance(targets, list) else []
+    if len(matches) != 1:
+        _die("ARTIFACT_INPUT_LOCK lacks the exact production target contract")
+    build_environment = matches[0].get("build_environment")
+    expected_deployment = {
+        "wheel-macosx_14_0_arm64": "14.0",
+        "wheel-macosx_15_0_x86_64": "15.0",
+    }.get(str(args.production_target))
+    expected_environment = (
+        {"MACOSX_DEPLOYMENT_TARGET": expected_deployment}
+        if expected_deployment is not None
+        else {}
+    )
+    if build_environment != expected_environment:
+        _die("ARTIFACT_INPUT_LOCK target build environment is noncanonical")
+    requested_deployment = getattr(args, "macosx_deployment_target", None)
+    ambient_deployment = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+    if requested_deployment != expected_deployment:
+        _die(
+            "--macosx-deployment-target must exactly match the locked target "
+            f"environment ({expected_deployment!r})"
+        )
+    if ambient_deployment is not None and ambient_deployment != expected_deployment:
+        _die("ambient MACOSX_DEPLOYMENT_TARGET conflicts with the locked target")
     return {
         "engine_version": version,
         "engine_commit": commit,
@@ -1378,7 +1471,34 @@ def validate_production_identity_contract(
         "production_invocation_id": invocation_id,
         "production_output_build_version": args.production_output_build_version,
         "artifact_input_lock_payload_sha256": lock_payload_sha256,
+        "build_environment": build_environment,
+        "protected_carrier_sha": protected_carrier_sha,
     }
+
+
+def _apply_locked_build_environment(
+    contract: dict[str, Any] | None,
+) -> tuple[bool, str | None]:
+    """Install the one target-specific compiler environment variable."""
+
+    existed = "MACOSX_DEPLOYMENT_TARGET" in os.environ
+    previous = os.environ.get("MACOSX_DEPLOYMENT_TARGET")
+    environment = contract.get("build_environment", {}) if contract else {}
+    deployment = environment.get("MACOSX_DEPLOYMENT_TARGET")
+    if deployment is None:
+        os.environ.pop("MACOSX_DEPLOYMENT_TARGET", None)
+    else:
+        os.environ["MACOSX_DEPLOYMENT_TARGET"] = deployment
+    return existed, previous
+
+
+def _restore_locked_build_environment(previous: tuple[bool, str | None]) -> None:
+    existed, value = previous
+    if existed:
+        assert value is not None
+        os.environ["MACOSX_DEPLOYMENT_TARGET"] = value
+    else:
+        os.environ.pop("MACOSX_DEPLOYMENT_TARGET", None)
 
 
 def _write_atomic_json_receipt(path: Path, value: dict[str, Any]) -> str:
@@ -2437,6 +2557,10 @@ def _build_signature(args: argparse.Namespace) -> str:
             "extra_cflags": sorted(args.extra_cflag),
             "reuse_c": bool(args.reuse_c),
             "pins": TOOLCHAIN_PINS,
+            "production_target": getattr(args, "production_target", None),
+            "macosx_deployment_target": getattr(
+                args, "macosx_deployment_target", None
+            ),
         },
         sort_keys=True,
     )
@@ -3490,6 +3614,11 @@ def _state_sig(state_path: Path) -> str | None:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     validate_pin_args(args)
+    protected_carrier_preflight = (
+        _verify_protected_carrier_sha(getattr(args, "protected_carrier_sha", None))
+        if pins_requested(args)
+        else None
+    )
     repo_root = Path(__file__).resolve().parents[2]
     interps = _interpreters(args)
     versions = _selected_versions(args)
@@ -3518,13 +3647,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     git_proof = preflight_worktree(args, repo_root)
+    if protected_carrier_preflight is not None:
+        git_proof["protected_carrier_preflight"] = protected_carrier_preflight
     wt: Path = args.worktree
     full_sha = git_proof["full_sha"]
 
     # Validate source version, resolved commit and build-id agreement while the
     # worktree is still pristine.  No temporary stamp may be applied before
     # this source-bound contract is proven.
-    validate_production_identity_contract(wt, args, full_sha)
+    production_contract = validate_production_identity_contract(wt, args, full_sha)
 
     workdir: Path = args.workdir or wt.parent / (wt.name + "-work")
     if str(workdir.resolve()).startswith(str(wt.resolve()) + os.sep):
@@ -3559,6 +3690,7 @@ def main(argv: list[str] | None = None) -> int:
     # in the `finally` below, before the postflight cleanliness proof.
     pin_embed: dict[str, Any] | None = None
     identity_embed: dict[str, Any] | None = None
+    previous_build_environment = _apply_locked_build_environment(production_contract)
     try:
         if pins_requested(args):
             # Deliberate ordering: rulepack pins first, production identity
@@ -3571,6 +3703,7 @@ def main(argv: list[str] | None = None) -> int:
         return _run_build(
             args, repo_root, wt, workdir, evidence_dir, full_sha, git_proof,
             interps, versions, started, t_start, pin_embed, identity_embed, argv,
+            production_contract,
         )
     finally:
         # Crash path only: a completed run restores inside _run_build so that
@@ -3588,12 +3721,15 @@ def main(argv: list[str] | None = None) -> int:
             and identity_restore.get("restored")
             and identity_restore.get("clean_after_restore")
         )
-        if protected_requested and not completed_restore:
-            restore = restore_protected_build_inputs(wt)
-            if pin_embed is not None:
-                pin_embed["restore"] = restore
-            if identity_embed is not None:
-                identity_embed["restore"] = restore
+        try:
+            if protected_requested and not completed_restore:
+                restore = restore_protected_build_inputs(wt)
+                if pin_embed is not None:
+                    pin_embed["restore"] = restore
+                if identity_embed is not None:
+                    identity_embed["restore"] = restore
+        finally:
+            _restore_locked_build_environment(previous_build_environment)
 
 
 def _run_build(
@@ -3611,6 +3747,7 @@ def _run_build(
     pin_embed: dict[str, Any] | None,
     identity_embed: dict[str, Any] | None,
     argv: list[str] | None,
+    production_contract: dict[str, Any] | None,
 ) -> int:
     """The counted build itself. Split out of :func:`main` purely so the pin
     stamp can be undone in a `finally` without indenting the whole body."""
@@ -3675,6 +3812,11 @@ def _run_build(
         "pin_self_check": {},
         "build_identity_embed": identity_embed,
         "production_identity_self_check": {},
+        "build_environment": dict(
+            production_contract.get("build_environment", {})
+            if production_contract is not None
+            else {}
+        ),
     }
 
     # Phase A2 — venvs for the selected build versions.
@@ -3797,6 +3939,13 @@ def _run_build(
             pin_embed["restore"] = restore
         if identity_embed is not None:
             identity_embed["restore"] = restore
+
+    if production_contract is not None:
+        report["git_proof"]["protected_carrier_postflight"] = (
+            _verify_protected_carrier_sha(
+                production_contract["protected_carrier_sha"]
+            )
+        )
 
     # Post-run integrity + verdict.
     post, post_failures = postflight_worktree(wt, full_sha)

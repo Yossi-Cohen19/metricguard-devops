@@ -26,14 +26,20 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NoReturn
 
 if __package__:
     from . import leak_scan
-    from .artifact_input_lock import ArtifactInputLockError, verify_lock
+    from .artifact_input_lock import (
+        ArtifactInputLockError,
+        verify_counted_builder_lock,
+        verify_lock,
+    )
     from .compile_policy import load_compile_policy
     from .native_artifact_identity import (
         SUPPORTED_PLATFORM_TARGETS,
@@ -42,7 +48,11 @@ if __package__:
     )
 else:
     import leak_scan
-    from artifact_input_lock import ArtifactInputLockError, verify_lock
+    from artifact_input_lock import (  # type: ignore[no-redef]
+        ArtifactInputLockError,
+        verify_counted_builder_lock,
+        verify_lock,
+    )
     from compile_policy import load_compile_policy
     from native_artifact_identity import (  # type: ignore[no-redef]
         SUPPORTED_PLATFORM_TARGETS,
@@ -84,9 +94,45 @@ HELPER_BASENAMES = {
     "java_ssa": "mg-java-ssa.jar",
     "typescript_ssa": "mg-ts-taint.js",
 }
+HELPER_OUTPUT_RECEIPT_BASENAME = "post-lock-helper-output-receipt.json"
 CANDIDATE_PIPELINE_PATHS = {
+    "artifact_input_lock": "scripts/factory/artifact_input_lock.py",
+    "build_identity_target": "metricguard/core/_build_info.py",
+    "candidate_workflow": ".github/workflows/phase3-candidate-build.yml",
+    "compile_policy_loader": "scripts/factory/compile_policy.py",
     "dockerfile": "factory/phase3_protected_image.Dockerfile",
+    "embed_build_identity": "scripts/factory/embed_build_identity.py",
+    "embed_pins": "scripts/factory/embed_pins.py",
+    "factory_package_init": "scripts/factory/__init__.py",
+    "f0_breakpoints": "tests/factory/test_cython_f0_breakpoints.py",
+    "f0_fixture_gate": "scripts/factory/f0_fixture_gate.py",
+    "f0_hazard_sweep": "scripts/factory/f0_hazard_sweep.py",
+    "f0_runner": "scripts/factory/f0_counted_run.py",
+    "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
+    "leak_scan": "scripts/factory/leak_scan.py",
+    "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
+    "project_metadata": "pyproject.toml",
+    "project_readme": "README.md",
+    "rulepack_pin_target": "metricguard/core/rulepack.py",
+    "sanitize_java_helper": "scripts/factory/sanitize_java_helper.py",
+    "sanitize_native_build_paths": "scripts/factory/sanitize_native_build_paths.py",
+    "wheel_assembler": "scripts/factory/wheel_assemble.py",
+}
+WHEEL_ASSEMBLER_CARRIER_PATHS = (
+    "pyproject.toml",
+    "scripts/factory/artifact_input_lock.py",
+    "scripts/factory/compile_policy.py",
+    "scripts/factory/native_artifact_identity.py",
+    "scripts/factory/sanitize_java_helper.py",
+    "scripts/factory/sanitize_native_build_paths.py",
+    "scripts/factory/wheel_assemble.py",
+)
+HELPER_INSTALL_PATHS = {
+    "go_ssa": "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa",
+    "csharp_ssa": "metricguard/scanners/deep_scan/csharp/mg-cs-ssa",
+    "java_ssa": "metricguard/scanners/deep_scan/java/mg-java-ssa.jar",
+    "typescript_ssa": "metricguard/scanners/deep_scan/typescript/mg-ts-taint.js",
 }
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -213,10 +259,9 @@ def _sha256_regular(path: Path) -> tuple[str, int]:
             digest.update(chunk)
         after_fd = os.fstat(descriptor)
         after_path = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-        if (
-            _file_identity(after_fd) != _file_identity(opened)
-            or _file_identity(after_path) != _file_identity(opened)
-        ):
+        if _file_identity(after_fd) != _file_identity(opened) or _file_identity(
+            after_path
+        ) != _file_identity(opened):
             _fail(f"file changed while hashing: {absolute}")
         return digest.hexdigest(), opened.st_size
     except OSError as exc:
@@ -342,7 +387,7 @@ def _write_stream_exclusive(
                 _fail(f"stream exceeded its declared size: {absolute}")
             view = memoryview(chunk)
             while view:
-                view = view[os.write(descriptor, view):]
+                view = view[os.write(descriptor, view) :]
         os.fsync(descriptor)
         info = os.fstat(descriptor)
         if observed != expected_size or info.st_size != expected_size or info.st_nlink != 1:
@@ -407,16 +452,13 @@ def _copy_exclusive(source: Path, destination: Path, *, mode: int = 0o600) -> tu
             size += len(chunk)
             view = memoryview(chunk)
             while view:
-                view = view[os.write(destination_fd, view):]
+                view = view[os.write(destination_fd, view) :]
         os.fsync(destination_fd)
         source_after = os.fstat(source_fd)
-        source_path_after = os.stat(
-            source_name, dir_fd=source_parent, follow_symlinks=False
-        )
-        if (
-            _file_identity(source_after) != _file_identity(source_before)
-            or _file_identity(source_path_after) != _file_identity(source_before)
-        ):
+        source_path_after = os.stat(source_name, dir_fd=source_parent, follow_symlinks=False)
+        if _file_identity(source_after) != _file_identity(source_before) or _file_identity(
+            source_path_after
+        ) != _file_identity(source_before):
             _fail(f"copy source changed while reading: {source_absolute}")
         destination_info = os.fstat(destination_fd)
         if (
@@ -473,8 +515,7 @@ def _tree_manifest(root: Path) -> dict[str, Any]:
     for entry in entries:
         digest.update(
             (
-                f"{entry['path']}\0{entry['mode']}\0{entry['size_bytes']}\0"
-                f"{entry['sha256']}\n"
+                f"{entry['path']}\0{entry['mode']}\0{entry['size_bytes']}\0{entry['sha256']}\n"
             ).encode()
         )
     return {
@@ -491,6 +532,21 @@ class LockContext:
     path: Path
     file_sha256: str
     record: dict[str, Any]
+    builder_repo_root: Path | None = None
+    builder_contract: dict[str, Any] | None = None
+
+    @property
+    def input_root(self) -> Path:
+        """Return the exact source checkout for counted build inputs.
+
+        Verification-only commands intentionally use the evidence carrier.
+        Every command that produces counted bytes first attaches a distinct,
+        clean checkout at ``artifact_source_commit``.
+        """
+
+        if self.builder_repo_root is None or self.builder_contract is None:
+            _fail("counted candidate command lacks an exact artifact-source builder checkout")
+        return self.builder_repo_root
 
     @property
     def payload_sha256(self) -> str:
@@ -540,7 +596,7 @@ def _load_verified_lock(
     lock_path: Path,
     *,
     expected_file_sha256: str,
-    expected_payload_sha256: str | None = None,
+    expected_payload_sha256: str,
 ) -> LockContext:
     if not _SHA256_RE.fullmatch(expected_file_sha256):
         _fail("expected lock-file sha256 must be exactly 64 lowercase hex characters")
@@ -567,23 +623,68 @@ def _load_verified_lock(
     return context
 
 
+def _bind_counted_builder(lock: LockContext, builder_repo_root: Path) -> LockContext:
+    """Attach a separately verified exact-source checkout to a carrier lock."""
+
+    try:
+        contract = verify_counted_builder_lock(
+            lock.repo_root,
+            lock.path,
+            builder_repo_root=builder_repo_root,
+            expected_file_sha256=lock.file_sha256,
+            expected_payload_sha256=lock.payload_sha256,
+        )
+    except (ArtifactInputLockError, TypeError) as exc:
+        _fail(f"counted builder verification failed: {exc}")
+    if (
+        contract.get("schema_version") != lock.record.get("schema_version")
+        or contract.get("candidate_pipeline") != lock.record.get("candidate_pipeline")
+        or contract.get("artifact_source_commit") != lock.source_commit
+        or contract.get("verified_builder_checkout_commit") != lock.source_commit
+        or contract.get("artifact_input_lock_sha256") != lock.file_sha256
+        or contract.get("artifact_input_lock_payload_sha256") != lock.payload_sha256
+        or [item.get("name") for item in contract.get("targets", [])] != list(TARGETS)
+    ):
+        _fail("counted builder contract differs from the verified schema-v2 input lock")
+    return replace(
+        lock,
+        builder_repo_root=_lexical_absolute(builder_repo_root),
+        builder_contract=contract,
+    )
+
+
 def _target(lock: LockContext, name: str) -> dict[str, Any]:
     if name not in TARGETS:
         _fail(f"unsupported Phase 3 target: {name}")
     matches = [
-        item for item in lock.record["targets"]
+        item
+        for item in lock.record["targets"]
         if isinstance(item, dict) and item.get("name") == name
     ]
     if len(matches) != 1:
         _fail(f"lock does not contain exactly one target {name}")
-    return matches[0]
+    target = matches[0]
+    build_environment = target.get("build_environment")
+    if name in WHEEL_PLATFORMS and WHEEL_PLATFORMS[name].startswith("macosx_"):
+        match = re.fullmatch(r"macosx_([0-9]+)_([0-9]+)_(?:arm64|x86_64)", WHEEL_PLATFORMS[name])
+        if match is None:
+            _fail(f"internal macOS platform contract is malformed: {name}")
+        expected_environment = {
+            "MACOSX_DEPLOYMENT_TARGET": f"{match.group(1)}.{match.group(2)}"
+        }
+    else:
+        expected_environment = {}
+    if build_environment != expected_environment:
+        _fail(f"lock target build environment differs from the canonical target: {name}")
+    return target
 
 
 def _locked_repo_file(lock: LockContext, value: object, *, label: str) -> Path:
     if not isinstance(value, dict) or value.get("kind") != "file":
         _fail(f"{label} is not a lock-bound repository file")
     relpath = _safe_relpath(value.get("path"), label=f"{label}.path")
-    path = lock.repo_root.joinpath(*PurePosixPath(relpath).parts)
+    root = lock.builder_repo_root if lock.builder_repo_root is not None else lock.repo_root
+    path = root.joinpath(*PurePosixPath(relpath).parts)
     digest, size = _sha256_regular(path)
     mode = f"{stat.S_IMODE(path.lstat().st_mode):04o}"
     if (
@@ -609,6 +710,49 @@ def _verify_candidate_pipeline_binding(lock: LockContext) -> None:
         if expected_path not in protected:
             _fail(f"candidate pipeline {name} is absent from source_protected_paths")
         _locked_repo_file(lock, identity, label=f"candidate pipeline {name}")
+
+
+def _carrier_file_equal_to_builder(lock: LockContext, relpath: str) -> Path:
+    """Prove a carrier-rooted consumer is byte-identical to exact source.
+
+    ``wheel_assemble.py`` intentionally verifies the schema-v2 lock relative
+    to its own ``REPO_ROOT``. It therefore has to execute from the evidence
+    carrier, not the older artifact-source checkout. This equality gate keeps
+    that lifecycle requirement from turning into post-source build-code drift.
+    """
+
+    normalized = _safe_relpath(relpath, label="carrier/source continuity path")
+    carrier = lock.repo_root.joinpath(*PurePosixPath(normalized).parts)
+    builder = lock.input_root.joinpath(*PurePosixPath(normalized).parts)
+    carrier_sha, carrier_size = _sha256_regular(carrier)
+    builder_sha, builder_size = _sha256_regular(builder)
+    carrier_mode = f"{stat.S_IMODE(carrier.lstat().st_mode):04o}"
+    builder_mode = f"{stat.S_IMODE(builder.lstat().st_mode):04o}"
+    if (carrier_sha, carrier_size, carrier_mode) != (
+        builder_sha,
+        builder_size,
+        builder_mode,
+    ):
+        _fail(f"evidence-carrier consumer differs from artifact source: {normalized}")
+    return carrier
+
+
+def _wheel_assembler_from_carrier(lock: LockContext) -> Path:
+    for relpath in WHEEL_ASSEMBLER_CARRIER_PATHS:
+        _carrier_file_equal_to_builder(lock, relpath)
+    pyproject = lock.input_root / "pyproject.toml"
+    try:
+        metadata = tomllib.loads(
+            _read_regular(pyproject, label="artifact-source pyproject.toml").decode("utf-8")
+        )
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        _fail(f"artifact-source pyproject.toml is invalid: {exc}")
+    project = metadata.get("project")
+    readme = project.get("readme", "README.md") if isinstance(project, dict) else None
+    if not isinstance(readme, str):
+        _fail("artifact-source project.readme must be one repository-relative path")
+    _carrier_file_equal_to_builder(lock, readme)
+    return lock.repo_root / "scripts/factory/wheel_assemble.py"
 
 
 def _run(
@@ -689,6 +833,8 @@ def _validate_post_lock_f0_report(
 
     if report.get("filters_active") is not False:
         _fail("post-lock F0 report used build filters")
+    if report.get("build_environment") != _target(lock, target_name)["build_environment"]:
+        _fail("post-lock F0 report build environment differs from the locked target")
     if report.get("verdict") != "GO":
         _fail(f"post-lock F0 verdict must be exact GO, got {report.get('verdict')!r}")
     if any(
@@ -702,6 +848,27 @@ def _validate_post_lock_f0_report(
         for field in ("full_sha", "head", "post_run_head", "pinned_sha_arg")
     ):
         _fail("post-lock F0 source commit differs from artifact_source_commit")
+    carrier_preflight = (
+        git_proof.get("protected_carrier_preflight")
+        if isinstance(git_proof, dict)
+        else None
+    )
+    carrier_postflight = (
+        git_proof.get("protected_carrier_postflight")
+        if isinstance(git_proof, dict)
+        else None
+    )
+    if (
+        not isinstance(carrier_preflight, dict)
+        or carrier_preflight != carrier_postflight
+        or set(carrier_preflight)
+        != {"expected_sha", "observed_sha", "status_porcelain_empty"}
+        or not isinstance(carrier_preflight.get("expected_sha"), str)
+        or not _COMMIT_RE.fullmatch(carrier_preflight["expected_sha"])
+        or carrier_preflight.get("observed_sha") != carrier_preflight["expected_sha"]
+        or carrier_preflight.get("status_porcelain_empty") is not True
+    ):
+        _fail("post-lock F0 report lacks exact pre/post protected-carrier proof")
     if (
         git_proof.get("pre_run_status_porcelain_empty") is not True
         or git_proof.get("post_run_status_porcelain_empty") is not True
@@ -714,8 +881,7 @@ def _validate_post_lock_f0_report(
         or identity.get("embedded") is not True
         or identity.get("record") != "BUILD_IDENTITY_EMBED_RECORD"
         or identity.get("schema_version") != 2
-        or identity.get("binding_kind")
-        != "EXACT_ARTIFACT_INPUT_LOCK_FILE_SHA256"
+        or identity.get("binding_kind") != "EXACT_ARTIFACT_INPUT_LOCK_FILE_SHA256"
         or identity.get("target") != "metricguard/core/_build_info.py"
         or not isinstance(identity.get("after_sha256"), str)
         or not _SHA256_RE.fullmatch(identity["after_sha256"])
@@ -799,8 +965,7 @@ def _validate_post_lock_f0_report(
     workdir = report.get("workdir")
     if (
         not isinstance(workdir, str)
-        or (Path(workdir) / f"v{payload['build_version']}" / "lib").resolve()
-        != lib_path.resolve()
+        or (Path(workdir) / f"v{payload['build_version']}" / "lib").resolve() != lib_path.resolve()
     ):
         _fail("post-lock F0 selected lib does not match the report workdir")
 
@@ -817,7 +982,9 @@ def _validate_post_lock_f0_report(
         checks = report.get(field)
         if not isinstance(checks, dict) or set(checks) != {"3.11", "3.12", "3.13"}:
             _fail(f"post-lock F0 {field} must cover Python 3.11/3.12/3.13")
-        if any(not isinstance(item, dict) or item.get("ok") is not True for item in checks.values()):
+        if any(
+            not isinstance(item, dict) or item.get("ok") is not True for item in checks.values()
+        ):
             _fail(f"post-lock F0 {field} contains a failed self-check")
     for field in ("abi3_audit", "import_smoke"):
         value = report.get(field)
@@ -1055,10 +1222,9 @@ def validate_f0_receipt(
         manifest_path=selected_manifest,
         lib_path=selected_lib,
     )
-    if (
-        receipt.get("payload") != embedded.get("payload")
-        or receipt.get("payload_sha256") != embedded.get("payload_sha256")
-    ):
+    if receipt.get("payload") != embedded.get("payload") or receipt.get(
+        "payload_sha256"
+    ) != embedded.get("payload_sha256"):
         _fail("standalone F0 receipt payload differs from the report-embedded payload")
     lib_identity = receipt["compiled_lib"]
     records = report.get("builds", {}).get(payload["build_version"])
@@ -1126,12 +1292,7 @@ def _target_tool_paths(
     result: dict[str, Path] = {}
     for value in values:
         name, separator, raw_path = value.partition("=")
-        if (
-            not separator
-            or name not in expected
-            or not raw_path
-            or name in result
-        ):
+        if not separator or name not in expected or not raw_path or name in result:
             _fail("--tool must bind every target toolchain exactly once as NAME=PATH")
         result[name] = _lexical_absolute(Path(raw_path))
     if set(result) != set(expected):
@@ -1166,9 +1327,7 @@ def execute_helper(
         _fail("counted helper execution requires MG_PHASE3_NETWORK_ISOLATED=1")
     target = _target(lock, target_name)
     expected_tool_names = target.get("toolchains")
-    if not isinstance(expected_tool_names, list) or set(tool_paths) != set(
-        expected_tool_names
-    ):
+    if not isinstance(expected_tool_names, list) or set(tool_paths) != set(expected_tool_names):
         _fail("helper executor lacks the exact target toolchain map")
     projection = target.get("helpers", {}).get(helper_name)
     command = projection.get("build_command") if isinstance(projection, dict) else None
@@ -1182,9 +1341,7 @@ def execute_helper(
         _fail(f"lock helper projection is malformed: {helper_name}")
 
     executable_matches = [
-        path
-        for name, path in tool_paths.items()
-        if command[0] in {name, path.name, str(path)}
+        path for name, path in tool_paths.items() if command[0] in {name, path.name, str(path)}
     ]
     if len(executable_matches) != 1:
         _fail(
@@ -1207,15 +1364,11 @@ def execute_helper(
         for directory in cache_dirs.values():
             directory.mkdir(mode=0o700, parents=True)
         preserved = {
-            name: os.environ[name]
-            for name in ("HOME", "USER", "LOGNAME")
-            if name in os.environ
+            name: os.environ[name] for name in ("HOME", "USER", "LOGNAME") if name in os.environ
         }
         env = {
             **preserved,
-            "PATH": os.pathsep.join(
-                sorted({str(path.parent) for path in tool_paths.values()})
-            ),
+            "PATH": os.pathsep.join(sorted({str(path.parent) for path in tool_paths.values()})),
             "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
             "PYTHONHASHSEED": "0",
             "TZ": "UTC",
@@ -1233,8 +1386,9 @@ def execute_helper(
             "DOTNET_NOLOGO": "1",
             "npm_config_offline": "true",
             **{name: str(path) for name, path in cache_dirs.items()},
+            **target["build_environment"],
         }
-        completed = _run(executed_argv, cwd=lock.repo_root, env=env)
+        completed = _run(executed_argv, cwd=lock.input_root, env=env)
     artifact_sha, artifact_size = _sha256_regular(artifact)
     if artifact_size <= 0:
         _fail(f"locked {helper_name} command produced an empty helper")
@@ -1250,6 +1404,7 @@ def execute_helper(
         "invocation_id": invocation_id,
         "build_id": build_id,
         "toolchains": expected_tool_names,
+        "build_environment": target["build_environment"],
         "network_mode": "offline",
         "argv": command,
         "input_projection": projection,
@@ -1313,6 +1468,7 @@ def record_helpers(
             "invocation_id",
             "build_id",
             "toolchains",
+            "build_environment",
             "network_mode",
             "argv",
             "input_projection",
@@ -1333,6 +1489,7 @@ def record_helpers(
             or item.get("invocation_id") != invocation_id
             or item.get("build_id") != build_id
             or item.get("toolchains") != toolchains
+            or item.get("build_environment") != target["build_environment"]
             or item.get("network_mode") != "offline"
             or item.get("exit_code") != 0
             or argv != helpers[helper_name].get("build_command")
@@ -1363,9 +1520,7 @@ def record_helpers(
         _fail("helper invocation ID differs from the production-stamp receipt")
 
     output = _prepare_empty_dir(output_dir)
-    build_records_dir = _prepare_empty_dir(
-        output / "build-records", must_not_exist=True
-    )
+    build_records_dir = _prepare_empty_dir(output / "build-records", must_not_exist=True)
     for helper_name in HELPERS:
         copied_record_sha, _ = _copy_exclusive(
             build_record_paths[helper_name],
@@ -1396,6 +1551,13 @@ def record_helpers(
                 _fail(f"{helper_name} native identity failed: {exc}")
             if native_identity["sha256"] != copied_sha:
                 _fail(f"{helper_name} native identity changed after copy")
+            _validate_native_helper_receipt_identity(
+                native_identity,
+                {"sha256": copied_sha, "size_bytes": copied_size},
+                target=target,
+                basename=filename,
+                helper_name=helper_name,
+            )
         else:
             native_identity = None
         output_helpers[helper_name] = {
@@ -1423,10 +1585,54 @@ def record_helpers(
         "artifact_version": lock.version,
         "production_stamp_receipt_sha256": stamp_receipt_sha,
         "toolchains": toolchains,
+        "build_environment": target["build_environment"],
         "helpers": output_helpers,
     }
-    _write_exclusive(output / "post-lock-helper-output-receipt.json", _canonical_json(receipt))
+    _write_exclusive(output / HELPER_OUTPUT_RECEIPT_BASENAME, _canonical_json(receipt))
     return receipt
+
+
+def _validate_native_helper_receipt_identity(
+    native: object,
+    artifact: dict[str, Any],
+    *,
+    target: dict[str, Any],
+    basename: str,
+    helper_name: str,
+) -> None:
+    identity = target.get("identity")
+    build_environment = target.get("build_environment")
+    if not isinstance(identity, dict) or not isinstance(build_environment, dict):
+        _fail(f"post-lock native target contract is malformed: {helper_name}")
+    macos = identity.get("os") == "macos"
+    base_keys = {"path", "format", "machine", "size_bytes", "sha256"}
+    expected_keys = (
+        base_keys | {"minimum_os_version", "minimum_os_load_command"}
+        if macos
+        else base_keys
+    )
+    if (
+        not isinstance(native, dict)
+        or set(native) != expected_keys
+        or native.get("path") != basename
+        or native.get("sha256") != artifact["sha256"]
+        or native.get("size_bytes") != artifact["size_bytes"]
+        or native.get("format") != ("Mach-O" if macos else "ELF")
+        or native.get("machine") != identity.get("architecture")
+    ):
+        _fail(f"post-lock native helper receipt is malformed: {helper_name}")
+    if macos:
+        deployment = build_environment.get("MACOSX_DEPLOYMENT_TARGET")
+        expected_version = f"{deployment}.0" if isinstance(deployment, str) else None
+        if (
+            native.get("minimum_os_version") != expected_version
+            or native.get("minimum_os_load_command")
+            not in {"LC_BUILD_VERSION", "LC_VERSION_MIN_MACOSX"}
+        ):
+            _fail(
+                "post-lock native helper minimum macOS version differs from "
+                f"the target contract: {helper_name}"
+            )
 
 
 def _validate_helper_receipt_document(
@@ -1451,6 +1657,7 @@ def _validate_helper_receipt_document(
         "artifact_version",
         "production_stamp_receipt_sha256",
         "toolchains",
+        "build_environment",
         "helpers",
     }
     if (
@@ -1480,6 +1687,8 @@ def _validate_helper_receipt_document(
     target = _target(lock, target_name)
     if receipt.get("toolchains") != target.get("toolchains"):
         _fail("post-lock helper toolchain binding differs from lock")
+    if receipt.get("build_environment") != target.get("build_environment"):
+        _fail("post-lock helper build environment differs from lock")
     locked_helpers = target.get("helpers")
     if not isinstance(locked_helpers, dict) or set(locked_helpers) != set(HELPERS):
         _fail("lock helper input projection is incomplete")
@@ -1517,14 +1726,13 @@ def _validate_helper_receipt_document(
             _fail(f"post-lock helper artifact basename is invalid: {helper_name}")
         native = identity.get("native_identity")
         if helper_name in NATIVE_HELPERS:
-            if (
-                not isinstance(native, dict)
-                or set(native) != {"path", "format", "machine", "size_bytes", "sha256"}
-                or native.get("path") != basename
-                or native.get("sha256") != artifact["sha256"]
-                or native.get("size_bytes") != artifact["size_bytes"]
-            ):
-                _fail(f"post-lock native helper receipt is malformed: {helper_name}")
+            _validate_native_helper_receipt_identity(
+                native,
+                artifact,
+                target=target,
+                basename=basename,
+                helper_name=helper_name,
+            )
         elif native is not None:
             _fail(f"non-native helper identity must be null: {helper_name}")
     return receipt
@@ -1542,9 +1750,7 @@ def validate_helper_receipt(
     f0_lib_path: Path | None = None,
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     receipt = _read_json(receipt_path, label="post-lock helper receipt")
-    _validate_helper_receipt_document(
-        receipt, lock=lock, target_name=target_name, replica=replica
-    )
+    _validate_helper_receipt_document(receipt, lock=lock, target_name=target_name, replica=replica)
     actual_stamp_sha, _ = _sha256_regular(production_stamp_receipt_path)
     if receipt["production_stamp_receipt_sha256"] != actual_stamp_sha:
         _fail("post-lock helper receipt binds a different production-stamp receipt")
@@ -1603,7 +1809,8 @@ def _locked_tool(
     if tool_name not in target.get("toolchains", []):
         _fail(f"target {target_name} does not bind required toolchain {tool_name!r}")
     matches = [
-        item for item in lock.record.get("toolchains", [])
+        item
+        for item in lock.record.get("toolchains", [])
         if isinstance(item, dict) and item.get("name") == tool_name
     ]
     if len(matches) != 1:
@@ -1701,12 +1908,188 @@ def _validate_leak_receipt(path: Path, *, artifact_sha256: str) -> dict[str, Any
     return {"path": path.name, "sha256": digest, "size_bytes": size}
 
 
+def _authenticated_installed_helper_identities(
+    assembly: dict[str, Any], helper_receipt: dict[str, Any]
+) -> dict[str, str]:
+    """Bind helper inputs through staged transforms to final wheel members.
+
+    C# and Java are intentionally transformed after their post-lock helper
+    receipt is emitted.  The install smoke must therefore compare against the
+    assembler-authenticated *outputs*, while this gate retains an explicit
+    input -> transform -> output chain for every helper.
+    """
+
+    component_tree = assembly.get("component_tree")
+    files = component_tree.get("files") if isinstance(component_tree, dict) else None
+    validation = assembly.get("wheel_archive_validation")
+    if not isinstance(files, list) or not isinstance(validation, dict):
+        _fail("wheel assembly lacks its authenticated component-tree output identities")
+    encoded_files = json.dumps(
+        files, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode()
+    tree_sha256 = hashlib.sha256(encoded_files).hexdigest()
+    if (
+        component_tree.get("algorithm")
+        != "sha256(canonical-json(sorted(path,sha256,size_bytes)))"
+        or component_tree.get("tree_sha256") != tree_sha256
+        or component_tree.get("file_count") != len(files)
+        or validation.get("verified") is not True
+        or validation.get("component_tree_sha256") != tree_sha256
+    ):
+        _fail("wheel component-tree identity is not bound to archive validation")
+
+    components: dict[str, dict[str, Any]] = {}
+    for item in files:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"path", "sha256", "size_bytes"}
+            or not isinstance(item.get("path"), str)
+            or not isinstance(item.get("sha256"), str)
+            or not _SHA256_RE.fullmatch(item["sha256"])
+            or isinstance(item.get("size_bytes"), bool)
+            or not isinstance(item.get("size_bytes"), int)
+            or item["size_bytes"] <= 0
+            or item["path"] in components
+        ):
+            _fail("wheel component-tree contains a malformed or duplicate identity")
+        components[item["path"]] = item
+
+    helpers = helper_receipt.get("helpers")
+    staging = assembly.get("staging")
+    native = staging.get("native_helpers") if isinstance(staging, dict) else None
+    if not isinstance(helpers, dict) or not isinstance(native, dict):
+        _fail("wheel assembly lacks receipt-bound helper staging evidence")
+
+    def input_identity(name: str) -> tuple[str, int]:
+        helper = helpers.get(name)
+        artifact = helper.get("artifact") if isinstance(helper, dict) else None
+        if (
+            not isinstance(artifact, dict)
+            or not isinstance(artifact.get("sha256"), str)
+            or not _SHA256_RE.fullmatch(artifact["sha256"])
+            or isinstance(artifact.get("size_bytes"), bool)
+            or not isinstance(artifact.get("size_bytes"), int)
+            or artifact["size_bytes"] <= 0
+        ):
+            _fail(f"post-lock helper input identity is malformed: {name}")
+        return artifact["sha256"], artifact["size_bytes"]
+
+    def output_identity(name: str) -> tuple[str, int, str]:
+        path = HELPER_INSTALL_PATHS[name]
+        component = components.get(path)
+        if component is None:
+            _fail(f"wheel component-tree omits installed helper: {name}")
+        return component["sha256"], component["size_bytes"], path
+
+    installed: dict[str, str] = {}
+    for name, staging_name in (("go_ssa", "go_ssa"), ("typescript_ssa", "typescript_ssa")):
+        input_sha, input_size = input_identity(name)
+        output_sha, output_size, path = output_identity(name)
+        record = native.get(staging_name)
+        if (
+            not isinstance(record, dict)
+            or record.get("expected_sha256") != input_sha
+            or record.get("source_sha256") != input_sha
+            or record.get("source_size_bytes") != input_size
+            or record.get("staged_path") != path
+            or record.get("staged_sha256_before_transform") != input_sha
+            or record.get("staged_size_bytes_before_transform") != input_size
+            or record.get("source_immutable_after_copy") is not True
+            or (output_sha, output_size) != (input_sha, input_size)
+        ):
+            _fail(f"{name} input-to-installed-output binding is invalid")
+        installed[name] = output_sha
+
+    input_sha, input_size = input_identity("csharp_ssa")
+    output_sha, output_size, path = output_identity("csharp_ssa")
+    csharp = native.get("cs_ssa")
+    sanitizer = staging.get("native_build_path_sanitizer")
+    if (
+        not isinstance(csharp, dict)
+        or not isinstance(sanitizer, dict)
+        or csharp.get("expected_sha256") != input_sha
+        or csharp.get("source_sha256") != input_sha
+        or csharp.get("source_size_bytes") != input_size
+        or csharp.get("staged_path") != path
+        or csharp.get("staged_sha256_before_transform") != input_sha
+        or csharp.get("staged_size_bytes_before_transform") != input_size
+        or csharp.get("source_immutable_after_copy") is not True
+        or csharp.get("source_immutable_after_transform") is not True
+        or csharp.get("staged_sha256_after_transform") != output_sha
+        or csharp.get("staged_size_bytes_after_transform") != output_size
+        or sanitizer.get("sha256_before") != input_sha
+        or sanitizer.get("size_bytes_before") != input_size
+        or sanitizer.get("sha256_after") != output_sha
+        or sanitizer.get("size_bytes_after") != output_size
+    ):
+        _fail("C# helper input-to-sanitized-output binding is invalid")
+    installed["csharp_ssa"] = output_sha
+
+    input_sha, input_size = input_identity("java_ssa")
+    output_sha, output_size, path = output_identity("java_ssa")
+    java = staging.get("java_helper_sanitizer")
+    receipt = java.get("sanitizer_receipt") if isinstance(java, dict) else None
+    independent = (
+        java.get("independent_output_verification") if isinstance(java, dict) else None
+    )
+    if not isinstance(receipt, dict) or not isinstance(independent, dict):
+        _fail("Java helper lacks authenticated sanitizer output evidence")
+    receipt_sha256 = receipt.get("receipt_sha256")
+    receipt_payload = {key: value for key, value in receipt.items() if key != "receipt_sha256"}
+    receipt_input = receipt.get("input")
+    receipt_output = receipt.get("output")
+    source_proof = receipt.get("source_untouched_proof")
+    jna_filter = receipt.get("jna_filter")
+    jna_licenses = receipt.get("jna_licenses")
+    if (
+        not isinstance(java, dict)
+        or java.get("expected_source_sha256") != input_sha
+        or java.get("source_sha256_before") != input_sha
+        or java.get("source_sha256_after") != input_sha
+        or java.get("source_size_bytes_before") != input_size
+        or java.get("source_size_bytes_after") != input_size
+        or java.get("source_immutable_after_transform") is not True
+        or java.get("staged_path") != path
+        or java.get("staged_sha256_before_transform") != input_sha
+        or java.get("staged_size_bytes_before_transform") != input_size
+        or java.get("staged_sha256_after_transform") != output_sha
+        or java.get("staged_size_bytes_after_transform") != output_size
+        or java.get("sanitizer_receipt_sha256") != receipt_sha256
+        or receipt.get("receipt_kind") != "JAVA_HELPER_JNA_SANITIZATION_RECEIPT"
+        or receipt.get("verdict") != "PASS"
+        or receipt.get("receipt_digest_algorithm")
+        != "sha256(canonical-json-without-receipt_sha256)"
+        or not isinstance(receipt_sha256, str)
+        or receipt_sha256 != _payload_digest(receipt_payload)
+        or not isinstance(receipt_input, dict)
+        or receipt_input.get("expected_sha256") != input_sha
+        or receipt_input.get("observed_sha256") != input_sha
+        or receipt_input.get("size_bytes") != input_size
+        or not isinstance(receipt_output, dict)
+        or receipt_output.get("sha256") != output_sha
+        or receipt_output.get("size_bytes") != output_size
+        or not isinstance(source_proof, dict)
+        or source_proof.get("expected_sha256") != input_sha
+        or source_proof.get("before_sha256") != input_sha
+        or source_proof.get("after_sha256") != input_sha
+        or source_proof.get("unchanged") is not True
+        or receipt.get("member_set_proof") != independent.get("member_set_proof")
+        or not isinstance(jna_filter, dict)
+        or jna_filter.get("retained") != independent.get("retained")
+        or jna_filter.get("removed") != independent.get("removed")
+        or not isinstance(jna_licenses, dict)
+        or jna_licenses.get("members") != independent.get("licenses")
+    ):
+        _fail("Java helper input-to-sanitized-output binding is invalid")
+    installed["java_ssa"] = output_sha
+    return installed
+
+
 def _run_wheel_smoke(
     *,
     wheel: Path,
     python: Path,
-    helpers: dict[str, Path],
-    helper_receipt: dict[str, Any],
+    expected_helper_sha256: dict[str, str],
     lock: LockContext,
     license_file: Path,
     output: Path,
@@ -1758,13 +2141,20 @@ def _run_wheel_smoke(
         )
         scan_output = temp / "scan.json"
         scan = _run(
-            [str(executable), "scan", str(fixture), "--format", "json", "--output", str(scan_output)],
+            [
+                str(executable),
+                "scan",
+                str(fixture),
+                "--format",
+                "json",
+                "--output",
+                str(scan_output),
+            ],
             cwd=temp,
             env=env,
         )
         if not scan_output.is_file() or scan_output.stat().st_size == 0:
             _fail("installed-wheel tiny scan did not produce a result")
-        helper_expected = helper_receipt["helpers"]
         identity_probe = (
             "import hashlib,json,pathlib,metricguard;"
             "r=pathlib.Path(metricguard.__file__).parent/'scanners'/'deep_scan';"
@@ -1779,11 +2169,8 @@ def _run_wheel_smoke(
             installed_helpers = json.loads(probe.stdout)
         except json.JSONDecodeError as exc:
             _fail(f"installed helper identity probe was not JSON: {exc}")
-        expected_helpers = {
-            name: helper_expected[name]["artifact"]["sha256"] for name in HELPERS
-        }
-        if installed_helpers != expected_helpers:
-            _fail("installed wheel helper bytes differ from the post-lock helper receipt")
+        if installed_helpers != expected_helper_sha256:
+            _fail("installed wheel helper bytes differ from authenticated assembly outputs")
         transcript = {
             "version_rc": version.returncode,
             "version_output_sha256": hashlib.sha256(version.stdout.encode()).hexdigest(),
@@ -1808,8 +2195,7 @@ def _run_wheel_gates(
     lock: LockContext,
     target_name: str,
     wheel: Path,
-    helper_paths: dict[str, Path],
-    helper_receipt: dict[str, Any],
+    expected_helper_sha256: dict[str, str],
     syft: Path,
     abi3audit: Path,
     smoke_python: Path,
@@ -1820,9 +2206,7 @@ def _run_wheel_gates(
     wheel_sha, _ = _sha256_regular(wheel)
     target = _target(lock, target_name)
     del target
-    syft_identity = _locked_tool(
-        lock, target_name=target_name, tool_name="syft", executable=syft
-    )
+    syft_identity = _locked_tool(lock, target_name=target_name, tool_name="syft", executable=syft)
     abi_identity = _locked_tool(
         lock, target_name=target_name, tool_name="abi3audit", executable=abi3audit
     )
@@ -1836,7 +2220,7 @@ def _run_wheel_gates(
     _run(
         [
             sys.executable,
-            str(lock.repo_root / "scripts/factory/leak_scan_receipt.py"),
+            str(lock.input_root / "scripts/factory/leak_scan_receipt.py"),
             str(wheel),
             "--expected-pack",
             str(descriptor),
@@ -1847,7 +2231,7 @@ def _run_wheel_gates(
             "--evidence-json",
             str(leak_receipt),
         ],
-        cwd=lock.repo_root,
+        cwd=lock.input_root,
         env={
             "PATH": os.environ.get("PATH", ""),
             "HOME": tempfile.gettempdir(),
@@ -1874,8 +2258,7 @@ def _run_wheel_gates(
     smoke = _run_wheel_smoke(
         wheel=wheel,
         python=smoke_python,
-        helpers=helper_paths,
-        helper_receipt=helper_receipt,
+        expected_helper_sha256=expected_helper_sha256,
         lock=lock,
         license_file=smoke_license_file,
         output=output / "wheel-smoke.json",
@@ -1967,9 +2350,8 @@ def build_wheel(
         _fail("wheel build requires an exact wheel target and replica")
     if not _SAFE_NAME_RE.fullmatch(invocation_id):
         _fail("wheel invocation ID is invalid")
-    if (
-        os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1"
-        or not _SAFE_NAME_RE.fullmatch(builder_id)
+    if os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1" or not _SAFE_NAME_RE.fullmatch(
+        builder_id
     ):
         _fail("counted wheel build requires an offline, safely identified builder")
     if csharp_runtime_build_paths < 0:
@@ -1999,7 +2381,7 @@ def build_wheel(
         _fail("wheel invocation ID differs from post-lock helper receipt")
 
     output = _prepare_empty_dir(output_dir)
-    assembler = lock.repo_root / "scripts/factory/wheel_assemble.py"
+    assembler = _wheel_assembler_from_carrier(lock)
     help_result = _run([sys.executable, str(assembler), "--help"], cwd=lock.repo_root)
     required_flags = {
         "--artifact-input-lock-file-sha256",
@@ -2015,9 +2397,7 @@ def build_wheel(
     compile_policy = _locked_repo_file(
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
     )
-    rulepack = _locked_repo_file(
-        lock, lock.record["rulepack"]["pack"], label="rulepack"
-    )
+    rulepack = _locked_repo_file(lock, lock.record["rulepack"]["pack"], label="rulepack")
     evidence = output / "wheel-assembly-receipt.json"
     helper_identities = helper_receipt["helpers"]
     argv = [
@@ -2066,7 +2446,11 @@ def build_wheel(
         "--out-dir",
         str(output),
         "--expect-module-count",
-        str(_read_json(f0["report_path"], label="post-lock F0 report")["manifest_summary"]["file_count"]),
+        str(
+            _read_json(f0["report_path"], label="post-lock F0 report")["manifest_summary"][
+                "file_count"
+            ]
+        ),
         "--evidence-json",
         str(evidence),
     ]
@@ -2079,6 +2463,8 @@ def build_wheel(
             "LC_ALL": "C",
         }
     )
+    if _wheel_assembler_from_carrier(lock) != assembler:
+        _fail("wheel assembler carrier path changed after capability preflight")
     _run(argv, cwd=lock.repo_root, env=env)
     wheels = sorted(output.glob("*.whl"))
     if len(wheels) != 1:
@@ -2093,13 +2479,15 @@ def build_wheel(
         or lock_binding.get("target") != target_name
     ):
         _fail("wheel assembly did not produce release-eligible exact-lock evidence")
+    installed_helper_sha256 = _authenticated_installed_helper_identities(
+        assembly, helper_receipt
+    )
     wheel = wheels[0]
     gates = _run_wheel_gates(
         lock=lock,
         target_name=target_name,
         wheel=wheel,
-        helper_paths=helper_paths,
-        helper_receipt=helper_receipt,
+        expected_helper_sha256=installed_helper_sha256,
         syft=syft,
         abi3audit=abi3audit,
         smoke_python=smoke_python,
@@ -2112,12 +2500,8 @@ def build_wheel(
     f0_sha, f0_size = _copy_exclusive(f0_receipt_path, f0_copy)
     f0_report_copy = f0_dir / f0["receipt"]["report"]["basename"]
     f0_manifest_copy = f0_dir / f0["receipt"]["manifest"]["basename"]
-    f0_report_sha, f0_report_size = _copy_exclusive(
-        f0["report_path"], f0_report_copy
-    )
-    f0_manifest_sha, f0_manifest_size = _copy_exclusive(
-        f0["manifest_path"], f0_manifest_copy
-    )
+    f0_report_sha, f0_report_size = _copy_exclusive(f0["report_path"], f0_report_copy)
+    f0_manifest_sha, f0_manifest_size = _copy_exclusive(f0["manifest_path"], f0_manifest_copy)
     helper_bundle = provenance_dir / "helper-output"
     _copy_tree(helper_receipt_path.parent, helper_bundle)
     helper_copy = helper_bundle / helper_receipt_path.name
@@ -2298,7 +2682,11 @@ def _validate_oci_archive(path: Path, *, expected_os: str, expected_arch: str) -
                 _fail(f"OCI content-addressed blob identity failed: {name}")
         index = _tar_json(archive, members, "index.json", label="OCI index")
         descriptors = index.get("manifests")
-        if index.get("schemaVersion") != 2 or not isinstance(descriptors, list) or len(descriptors) != 1:
+        if (
+            index.get("schemaVersion") != 2
+            or not isinstance(descriptors, list)
+            or len(descriptors) != 1
+        ):
             _fail("OCI index must contain exactly one image descriptor")
         descriptor = descriptors[0]
         for depth in range(3):
@@ -2360,14 +2748,9 @@ def _validate_oci_archive(path: Path, *, expected_os: str, expected_arch: str) -
             member = members.get(layer_name)
             if member is None or member.size != layer_size:
                 _fail(f"OCI layer {index_value} descriptor is invalid")
-            if not (
-                layer_media.endswith("tar+gzip")
-                or layer_media.endswith("tar")
-            ):
+            if not (layer_media.endswith("tar+gzip") or layer_media.endswith("tar")):
                 _fail(f"OCI layer compression is unsupported/fail-closed: {layer_media}")
-            uncompressed_sha = _uncompressed_layer_digest(
-                archive, member, media_type=layer_media
-            )
+            uncompressed_sha = _uncompressed_layer_digest(archive, member, media_type=layer_media)
             if diff_ids[index_value] != f"sha256:{uncompressed_sha}":
                 _fail(f"OCI layer {index_value} uncompressed diff_id is invalid")
             layer_records.append(
@@ -2383,9 +2766,7 @@ def _validate_oci_archive(path: Path, *, expected_os: str, expected_arch: str) -
         if not isinstance(history, list):
             _fail("OCI config history is missing")
         nonempty_history = sum(
-            1
-            for item in history
-            if isinstance(item, dict) and item.get("empty_layer") is not True
+            1 for item in history if isinstance(item, dict) and item.get("empty_layer") is not True
         )
         if nonempty_history != len(layers):
             _fail("OCI history nonempty-layer count differs from rootfs layers")
@@ -2404,7 +2785,9 @@ def _validate_oci_archive(path: Path, *, expected_os: str, expected_arch: str) -
         if not isinstance(runtime_config, dict):
             _fail("OCI runtime config is missing")
         env_values = runtime_config.get("Env", [])
-        if not isinstance(env_values, list) or any(not isinstance(item, str) for item in env_values):
+        if not isinstance(env_values, list) or any(
+            not isinstance(item, str) for item in env_values
+        ):
             _fail("OCI config environment is malformed")
         for item in env_values:
             name = item.partition("=")[0].upper()
@@ -2520,7 +2903,7 @@ def _scan_added_oci_layers(
     candidate_layers = [item["digest"] for item in candidate_oci["layers"]]
     if candidate_layers[: len(base_layers)] != base_layers:
         _fail("candidate OCI layers do not have the exact locked runtime-base prefix")
-    added = candidate_oci["layers"][len(base_layers):]
+    added = candidate_oci["layers"][len(base_layers) :]
     if not added:
         _fail("candidate OCI contains no application layer beyond the runtime base")
     expected = leak_scan.load_expected_pack(expected_pack)
@@ -2590,6 +2973,32 @@ def _find_candidate_receipt(
             f"found {len(matches)}"
         )
     return matches[0]
+
+
+def _census_candidate_receipts(
+    root: Path,
+) -> dict[tuple[str, str], tuple[Path, dict[str, Any]]]:
+    """Require exactly one global receipt for every target/replica pair."""
+
+    paths = sorted(_lexical_absolute(root).rglob("candidate-build-receipt.json"))
+    expected = Counter(
+        (target_name, replica) for target_name in TARGETS for replica in REPLICAS
+    )
+    observed: Counter[tuple[str, str]] = Counter()
+    receipts: dict[tuple[str, str], tuple[Path, dict[str, Any]]] = {}
+    for path in paths:
+        receipt = _read_json(path, label="candidate build receipt census")
+        target_name = receipt.get("target")
+        replica = receipt.get("replica")
+        if not isinstance(target_name, str) or not isinstance(replica, str):
+            _fail("candidate receipt census contains a malformed target/replica pair")
+        pair = (target_name, replica)
+        observed[pair] += 1
+        if pair in expected and pair not in receipts:
+            receipts[(target_name, replica)] = (path, receipt)
+    if observed != expected:
+        _fail("candidate receipt census is not the exact six-target/two-replica multiset")
+    return receipts
 
 
 def _validate_candidate_artifact(
@@ -2669,7 +3078,8 @@ def _select_runtime_base(lock: LockContext, target_name: str) -> dict[str, Any]:
     if not isinstance(names, list) or not isinstance(bases, list):
         _fail("OCI target has no immutable-base references")
     matches = [
-        item for item in bases
+        item
+        for item in bases
         if isinstance(item, dict)
         and item.get("name") in names
         and item.get("kind") == "container"
@@ -2695,7 +3105,8 @@ def _toolchain_version(lock: LockContext, target_name: str, name: str) -> str:
     if name not in target.get("toolchains", []):
         _fail(f"OCI target does not bind required runtime toolchain {name!r}")
     matches = [
-        item for item in lock.record.get("toolchains", [])
+        item
+        for item in lock.record.get("toolchains", [])
         if isinstance(item, dict) and item.get("name") == name
     ]
     if len(matches) != 1 or not isinstance(matches[0].get("version"), str):
@@ -2787,9 +3198,8 @@ def build_oci(
         _fail("OCI build requires an exact OCI target and replica")
     if not _SAFE_NAME_RE.fullmatch(invocation_id):
         _fail("OCI invocation ID is invalid")
-    if (
-        os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1"
-        or not _SAFE_NAME_RE.fullmatch(builder_id)
+    if os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1" or not _SAFE_NAME_RE.fullmatch(
+        builder_id
     ):
         _fail("counted OCI build requires an offline, safely identified builder")
     oci_f0 = validate_f0_receipt(
@@ -2867,9 +3277,7 @@ def build_oci(
             oci_helpers["helpers"][helper_name]["artifact"]
             != wheel_helpers["helpers"][helper_name]["artifact"]
         ):
-            _fail(
-                f"OCI-target fresh {helper_name} output differs from the wheel image input"
-            )
+            _fail(f"OCI-target fresh {helper_name} output differs from the wheel image input")
     platform_name, architecture = OCI_PLATFORMS[target_name]
     base = _select_runtime_base(lock, target_name)
     base_oci = _validate_oci_archive(
@@ -2881,9 +3289,7 @@ def build_oci(
     buildx_identity = _locked_tool(
         lock, target_name=target_name, tool_name="docker-buildx", executable=buildx
     )
-    syft_identity = _locked_tool(
-        lock, target_name=target_name, tool_name="syft", executable=syft
-    )
+    syft_identity = _locked_tool(lock, target_name=target_name, tool_name="syft", executable=syft)
     skopeo_identity = _locked_tool(
         lock, target_name=target_name, tool_name="skopeo", executable=skopeo
     )
@@ -2958,7 +3364,7 @@ def build_oci(
                 f"type=oci,dest={raw}",
                 str(context),
             ],
-            cwd=lock.repo_root,
+            cwd=lock.input_root,
             env={
                 **os.environ,
                 "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
@@ -2970,9 +3376,7 @@ def build_oci(
         artifact = output / f"metricguard-enterprise-{lock.version}-{architecture}.oci.tar"
         canonicalize_oci_archive(raw, artifact, source_date_epoch=lock.source_date_epoch)
     artifact_sha, _ = _sha256_regular(artifact)
-    candidate_oci = _validate_oci_archive(
-        artifact, expected_os="linux", expected_arch=architecture
-    )
+    candidate_oci = _validate_oci_archive(artifact, expected_os="linux", expected_arch=architecture)
     labels = candidate_oci.get("labels")
     if (
         candidate_oci.get("user") != "65532:65532"
@@ -3035,12 +3439,8 @@ def build_oci(
     f0_sha, f0_size = _copy_exclusive(f0_receipt_path, f0_copy)
     f0_report_copy = f0_dir / oci_f0["receipt"]["report"]["basename"]
     f0_manifest_copy = f0_dir / oci_f0["receipt"]["manifest"]["basename"]
-    f0_report_sha, f0_report_size = _copy_exclusive(
-        oci_f0["report_path"], f0_report_copy
-    )
-    f0_manifest_sha, f0_manifest_size = _copy_exclusive(
-        oci_f0["manifest_path"], f0_manifest_copy
-    )
+    f0_report_sha, f0_report_size = _copy_exclusive(oci_f0["report_path"], f0_report_copy)
+    f0_manifest_sha, f0_manifest_size = _copy_exclusive(oci_f0["manifest_path"], f0_manifest_copy)
     helper_bundle = provenance_dir / "helper-output"
     _copy_tree(helper_receipt_path.parent, helper_bundle)
     helper_copy = helper_bundle / helper_receipt_path.name
@@ -3117,10 +3517,12 @@ def _validate_receipt_file_identity(
 def _validate_receipt_tree_identity(
     receipt_path: Path, identity: object, *, label: str
 ) -> tuple[Path, dict[str, Any]]:
-    if (
-        not isinstance(identity, dict)
-        or set(identity) != {"path", "sha256", "file_count", "size_bytes"}
-    ):
+    if not isinstance(identity, dict) or set(identity) != {
+        "path",
+        "sha256",
+        "file_count",
+        "size_bytes",
+    }:
         _fail(f"{label} tree identity is missing or noncanonical")
     relpath = _safe_relpath(identity.get("path"), label=f"{label}.path")
     root = receipt_path.parent.joinpath(*PurePosixPath(relpath).parts)
@@ -3302,6 +3704,9 @@ def _validate_candidate_input_provenance(
         ):
             _fail("wheel assembly receipt does not bind the protected candidate")
         result["assembly_receipt"] = assembly
+        result["installed_helper_sha256"] = _authenticated_installed_helper_identities(
+            assembly, helper_receipt
+        )
     else:
         if (
             inputs.get("wheel_target") != OCI_WHEEL_TARGETS[target_name]
@@ -3413,9 +3818,7 @@ def _validate_candidate_gate_evidence(
         label="Syft SBOM",
     )
     del sbom_sha, sbom_size
-    observed_sbom = _validate_spdx(
-        sbom_path, expected_tool=sbom_identity.get("generator", {})
-    )
+    observed_sbom = _validate_spdx(sbom_path, expected_tool=sbom_identity.get("generator", {}))
     if observed_sbom.get("package_count") != sbom_identity.get("package_count"):
         _fail("Syft SBOM package count differs from gate receipt")
     if receipt["artifact"]["kind"] == "wheel":
@@ -3448,22 +3851,22 @@ def _validate_candidate_gate_evidence(
             "ephemeral_license_injected",
         }:
             _fail("wheel smoke receipt field set is noncanonical")
-        expected_helpers = {
-            name: provenance["helper_receipt"]["helpers"][name]["artifact"]["sha256"]
-            for name in HELPERS
-        }
+        expected_helpers = provenance.get("installed_helper_sha256")
         digest_fields = (
             "version_output_sha256",
             "health_output_sha256",
             "tiny_scan_sha256",
         )
         if (
-            any(smoke_record.get(name) != 0 for name in (
-                "version_rc",
-                "health_rc",
-                "rules_explain_rc",
-                "tiny_scan_rc",
-            ))
+            any(
+                smoke_record.get(name) != 0
+                for name in (
+                    "version_rc",
+                    "health_rc",
+                    "rules_explain_rc",
+                    "tiny_scan_rc",
+                )
+            )
             or any(
                 not isinstance(smoke_record.get(name), str)
                 or not _SHA256_RE.fullmatch(smoke_record[name])
@@ -3576,14 +3979,13 @@ def finalize(
     build_root = _lexical_absolute(build_root)
     root_fd = _open_directory(build_root)
     os.close(root_fd)
+    receipt_census = _census_candidate_receipts(build_root)
     receipts: dict[tuple[str, str], tuple[Path, dict[str, Any], Path, dict[str, Any]]] = {}
     invocation_ids: set[str] = set()
     builder_ids: set[str] = set()
     for replica in REPLICAS:
         for target_name in TARGETS:
-            receipt_path, receipt = _find_candidate_receipt(
-                build_root, target_name=target_name, replica=replica
-            )
+            receipt_path, receipt = receipt_census[(target_name, replica)]
             artifact_path, _digest, _size = _validate_candidate_artifact(
                 receipt_path,
                 receipt,
@@ -3699,9 +4101,7 @@ def finalize(
             )
             gate_destination = output / "evidence" / target_name / replica / "gates"
             _copy_tree(receipt_path.parent / "gates", gate_destination)
-            provenance_destination = (
-                output / "input-provenance" / target_name / replica
-            )
+            provenance_destination = output / "input-provenance" / target_name / replica
             copied_provenance = _copy_tree(
                 receipt_path.parent / "provenance", provenance_destination
             )
@@ -3723,13 +4123,7 @@ def finalize(
                 source, source_sha, source_size = _validate_receipt_file_identity(
                     receipt_path, receipt["inputs"].get(input_name), label=input_name
                 )
-                destination = (
-                    output
-                    / "input-receipts"
-                    / target_name
-                    / replica
-                    / source.name
-                )
+                destination = output / "input-receipts" / target_name / replica / source.name
                 _copy_exclusive(source, destination)
                 input_receipts.append(
                     {
@@ -3811,11 +4205,7 @@ def _named_paths(values: list[str], *, label: str) -> dict[str, Path]:
 
 
 def inspect_lock(lock: LockContext) -> dict[str, Any]:
-    required = {
-        name
-        for target in lock.record["targets"]
-        for name in target.get("toolchains", [])
-    }
+    required = {name for target in lock.record["targets"] for name in target.get("toolchains", [])}
     release_tools = {
         "abi3audit",
         "docker",
@@ -3838,9 +4228,7 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
     )
     descriptor = _read_json(descriptor_path, label="rulepack descriptor")
     rulepack_version = descriptor.get("rulepack_version")
-    if not isinstance(rulepack_version, str) or not _SAFE_NAME_RE.fullmatch(
-        rulepack_version
-    ):
+    if not isinstance(rulepack_version, str) or not _SAFE_NAME_RE.fullmatch(rulepack_version):
         _fail("locked rulepack descriptor has no safe rulepack_version")
     compile_policy = _locked_repo_file(
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
@@ -3849,8 +4237,10 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
     return {
         "record": "PHASE3_CANDIDATE_PREFLIGHT",
         "schema_version": SCHEMA_VERSION,
+        "artifact_input_lock_schema_version": lock.record["schema_version"],
         "status": "READY",
         "candidate_only": True,
+        "counted_build_contract": "post-freeze-exact-source-six-target-twice-build",
         "publication_authorized": False,
         "artifact_input_lock": lock.binding(),
         "artifact_version": lock.version,
@@ -3859,13 +4249,15 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
         "source_date_epoch": lock.source_date_epoch,
         "compile_policy_path": compile_policy.relative_to(lock.repo_root).as_posix(),
         "rulepack_pack_path": pack.relative_to(lock.repo_root).as_posix(),
-        "rulepack_descriptor_path": descriptor_path.relative_to(
-            lock.repo_root
-        ).as_posix(),
+        "rulepack_descriptor_path": descriptor_path.relative_to(lock.repo_root).as_posix(),
         "rulepack_version": rulepack_version,
         "rulepack_trust_root_sha256": lock.record["rulepack"]["trust_root_sha256"],
+        "helper_output_receipt_basename": HELPER_OUTPUT_RECEIPT_BASENAME,
         "target_toolchains": {
             target["name"]: target["toolchains"] for target in lock.record["targets"]
+        },
+        "target_build_environments": {
+            target["name"]: target["build_environment"] for target in lock.record["targets"]
         },
         "targets": list(TARGETS),
         "replicas": list(REPLICAS),
@@ -3882,7 +4274,16 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="externally frozen SHA-256; never derive this trust anchor from --lock",
     )
-    parser.add_argument("--expected-lock-payload-sha256")
+    parser.add_argument(
+        "--expected-lock-payload-sha256",
+        required=True,
+        help="independently frozen canonical payload SHA-256",
+    )
+    parser.add_argument(
+        "--builder-repo-root",
+        type=Path,
+        help="clean detached checkout exactly at artifact_source_commit (counted commands only)",
+    )
     parser.add_argument("--source-date-epoch", type=int, required=True)
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -3973,6 +4374,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if lock.source_date_epoch != args.source_date_epoch:
             _fail("external SOURCE_DATE_EPOCH differs from the verified lock")
+        counted_commands = {"execute-helper", "record-helpers", "wheel", "oci"}
+        if args.command in counted_commands:
+            if args.builder_repo_root is None:
+                _fail("counted candidate command requires --builder-repo-root")
+            lock = _bind_counted_builder(lock, args.builder_repo_root)
+        elif args.builder_repo_root is not None:
+            _fail("--builder-repo-root is only valid for counted candidate commands")
         if args.command == "inspect":
             result = inspect_lock(lock)
         elif args.command == "execute-helper":
@@ -3983,9 +4391,7 @@ def main(argv: list[str] | None = None) -> int:
                 helper_name=args.helper,
                 invocation_id=args.invocation_id,
                 build_id=args.build_id,
-                tool_paths=_target_tool_paths(
-                    args.tool, lock=lock, target_name=args.target
-                ),
+                tool_paths=_target_tool_paths(args.tool, lock=lock, target_name=args.target),
                 output_dir=args.output_dir,
             )
         elif args.command == "record-helpers":
@@ -4049,6 +4455,14 @@ def main(argv: list[str] | None = None) -> int:
                 build_root=args.build_root,
                 output_dir=args.output_dir,
             )
+        if args.command in counted_commands:
+            # A preflight-only checkout proof is insufficient: helper/build
+            # commands must not leave tracked or untracked material in the
+            # exact source checkout. Re-run the complete carrier + builder
+            # contract before any counted receipt is reported as successful.
+            final_lock = _bind_counted_builder(lock, args.builder_repo_root)
+            if final_lock.builder_contract != lock.builder_contract:
+                _fail("counted builder contract changed while producing candidate output")
     except (CandidateBuildError, OSError, KeyError, TypeError) as exc:
         print(f"PHASE3 CANDIDATE ERROR: {exc}", file=sys.stderr)
         return 2

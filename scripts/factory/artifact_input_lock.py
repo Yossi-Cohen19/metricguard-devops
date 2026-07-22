@@ -118,6 +118,15 @@ TARGET_IDENTITIES: dict[str, dict[str, str]] = {
     },
 }
 
+TARGET_BUILD_ENVIRONMENTS: dict[str, dict[str, str]] = {
+    "wheel-manylinux_2_28_x86_64": {},
+    "wheel-manylinux_2_28_aarch64": {},
+    "wheel-macosx_14_0_arm64": {"MACOSX_DEPLOYMENT_TARGET": "14.0"},
+    "wheel-macosx_15_0_x86_64": {"MACOSX_DEPLOYMENT_TARGET": "15.0"},
+    "oci-linux-amd64": {},
+    "oci-linux-arm64": {},
+}
+
 _TOOLCHAIN_PLATFORM_KEYS = ("os", "architecture", "rid", "native_platform")
 TARGET_PLATFORM_IDENTITIES = tuple(
     dict(zip(_TOOLCHAIN_PLATFORM_KEYS, values, strict=True))
@@ -130,8 +139,28 @@ TARGET_PLATFORM_IDENTITIES = tuple(
 )
 
 CANDIDATE_PIPELINE_PATHS = {
+    "artifact_input_lock": "scripts/factory/artifact_input_lock.py",
+    "build_identity_target": "metricguard/core/_build_info.py",
+    "candidate_workflow": ".github/workflows/phase3-candidate-build.yml",
+    "compile_policy_loader": "scripts/factory/compile_policy.py",
     "dockerfile": "factory/phase3_protected_image.Dockerfile",
+    "embed_build_identity": "scripts/factory/embed_build_identity.py",
+    "embed_pins": "scripts/factory/embed_pins.py",
+    "factory_package_init": "scripts/factory/__init__.py",
+    "f0_breakpoints": "tests/factory/test_cython_f0_breakpoints.py",
+    "f0_fixture_gate": "scripts/factory/f0_fixture_gate.py",
+    "f0_hazard_sweep": "scripts/factory/f0_hazard_sweep.py",
+    "f0_runner": "scripts/factory/f0_counted_run.py",
+    "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
+    "leak_scan": "scripts/factory/leak_scan.py",
+    "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
+    "project_metadata": "pyproject.toml",
+    "project_readme": "README.md",
+    "rulepack_pin_target": "metricguard/core/rulepack.py",
+    "sanitize_java_helper": "scripts/factory/sanitize_java_helper.py",
+    "sanitize_native_build_paths": "scripts/factory/sanitize_native_build_paths.py",
+    "wheel_assembler": "scripts/factory/wheel_assemble.py",
 }
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -444,9 +473,7 @@ def _assert_no_hidden_index_flags(repo_root: Path) -> None:
         )
 
 
-def _clean_head(
-    repo_root: Path, *, allowed_untracked_paths: tuple[Path, ...] = ()
-) -> str:
+def _clean_head(repo_root: Path, *, allowed_untracked_paths: tuple[Path, ...] = ()) -> str:
     # Check on both sides of status so a flag introduced during the cleanliness
     # query cannot silently hide a tracked mutation.
     _assert_no_hidden_index_flags(repo_root)
@@ -558,8 +585,7 @@ def _assert_clean_verifier_repo(
     refs = sorted(set(refs))
     if not refs:
         _fail(
-            "detached verifier HEAD must be contained in at least one named "
-            "remote-tracking branch"
+            "detached verifier HEAD must be contained in at least one named remote-tracking branch"
         )
     configured_remotes = sorted(
         _run_git(repo_root, "remote").splitlines(),
@@ -685,9 +711,7 @@ def _regular_file_fingerprint(path: Path, *, context: str) -> dict[str, Any]:
         _fail(f"{context} must not be a symlink: {path}")
     _require_single_regular_file(before, path=path, label=context)
     if before.st_size > MAX_BOUND_INPUT_BYTES:
-        _fail(
-            f"{context} exceeds the {MAX_BOUND_INPUT_BYTES}-byte bound-input limit: {path}"
-        )
+        _fail(f"{context} exceeds the {MAX_BOUND_INPUT_BYTES}-byte bound-input limit: {path}")
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         descriptor = os.open(path, flags)
@@ -1037,7 +1061,18 @@ def _git_python_source_identities(repo_root: Path, commit: str) -> dict[str, dic
 
     try:
         listed = subprocess.run(
-            ["git", "-C", str(repo_root), "ls-tree", "-r", "-z", "--name-only", commit, "--", "metricguard"],
+            [
+                "git",
+                "-C",
+                str(repo_root),
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                commit,
+                "--",
+                "metricguard",
+            ],
             check=False,
             capture_output=True,
             timeout=30,
@@ -1429,9 +1464,7 @@ def _materialize_toolchains(repo_root: Path, value: Any) -> list[dict[str, Any]]
             _fail(f"toolchains contains duplicate binary locator {locator!r}")
         names.add(name)
         locators.add(locator)
-        result.append(
-            {"name": name, "version": version, "platforms": platforms, "binary": binary}
-        )
+        result.append({"name": name, "version": version, "platforms": platforms, "binary": binary})
     return sorted(result, key=lambda item: str(item["name"]))
 
 
@@ -1643,6 +1676,7 @@ def _materialize_targets(
         by_name[name] = {
             "name": name,
             "identity": dict(TARGET_IDENTITIES[name]),
+            "build_environment": dict(TARGET_BUILD_ENVIRONMENTS[name]),
             "helpers": materialized_helpers,
             "dependency_locks": sorted(dependencies),
             "toolchains": sorted(tools),
@@ -1873,15 +1907,11 @@ def _materialize_candidate_pipeline(repo_root: Path) -> dict[str, dict[str, Any]
     }
 
 
-def _verify_candidate_pipeline(
-    repo_root: Path, value: Any
-) -> dict[str, dict[str, Any]]:
+def _verify_candidate_pipeline(repo_root: Path, value: Any) -> dict[str, dict[str, Any]]:
     obj = _exact_keys(value, set(CANDIDATE_PIPELINE_PATHS), context="candidate_pipeline")
     result: dict[str, dict[str, Any]] = {}
     for name, expected_path in sorted(CANDIDATE_PIPELINE_PATHS.items()):
-        identity = _verify_identity(
-            repo_root, obj[name], context=f"candidate_pipeline.{name}"
-        )
+        identity = _verify_identity(repo_root, obj[name], context=f"candidate_pipeline.{name}")
         if identity["kind"] != "file" or identity["path"] != expected_path:
             _fail(f"candidate_pipeline.{name} must bind exactly {expected_path!r}")
         result[name] = identity
@@ -2001,9 +2031,7 @@ def _build_record(
     )
     candidate_pipeline = _materialize_candidate_pipeline(repo_root)
     toolchain_platforms = {
-        str(item["name"]): {
-            _toolchain_platform_key(platform) for platform in item["platforms"]
-        }
+        str(item["name"]): {_toolchain_platform_key(platform) for platform in item["platforms"]}
         for item in toolchains
     }
     targets = _materialize_targets(
@@ -2394,9 +2422,7 @@ def _verify_rulepack(repo_root: Path, value: Any) -> None:
         _fail("rulepack pack/descriptor paths must differ")
 
 
-def _verify_toolchains(
-    repo_root: Path, value: Any
-) -> dict[str, set[tuple[str, str, str, str]]]:
+def _verify_toolchains(repo_root: Path, value: Any) -> dict[str, set[tuple[str, str, str, str]]]:
     if not isinstance(value, list) or not value:
         _fail("toolchains must be a nonempty list")
     names: set[str] = set()
@@ -2547,6 +2573,7 @@ def _verify_targets(
             {
                 "name",
                 "identity",
+                "build_environment",
                 "helpers",
                 "dependency_locks",
                 "toolchains",
@@ -2565,6 +2592,13 @@ def _verify_targets(
         )
         if identity != TARGET_IDENTITIES[name]:
             _fail(f"{context}.identity does not match the canonical target/RID contract")
+        build_environment = _exact_keys(
+            obj["build_environment"],
+            set(TARGET_BUILD_ENVIRONMENTS[name]),
+            context=f"{context}.build_environment",
+        )
+        if build_environment != TARGET_BUILD_ENVIRONMENTS[name]:
+            _fail(f"{context}.build_environment does not match the canonical target contract")
         helpers = _exact_keys(obj["helpers"], set(HELPER_NAMES), context=f"{context}.helpers")
         for helper_name in HELPER_NAMES:
             _verify_helper(
@@ -2832,13 +2866,12 @@ def verify_lock(
     return record
 
 
-def _counted_builder_contract(
-    record: dict[str, Any], *, lock_file_sha256: str
-) -> dict[str, Any]:
+def _counted_builder_contract(record: dict[str, Any], *, lock_file_sha256: str) -> dict[str, Any]:
     """Project one verified lock into the exact host-neutral builder contract."""
 
     return {
         "artifact": ARTIFACT_NAME,
+        "schema_version": record["schema_version"],
         "artifact_input_lock_sha256": lock_file_sha256,
         "artifact_input_lock_payload_sha256": record["lock_sha256"],
         "artifact_source_commit": record["artifact_source_commit"],
@@ -2847,6 +2880,7 @@ def _counted_builder_contract(
         "artifact_version": record["artifact_version"],
         "toolchains": record["toolchains"],
         "immutable_bases": record["immutable_bases"],
+        "candidate_pipeline": record["candidate_pipeline"],
         "targets": [
             {
                 "name": target["name"],
@@ -2855,6 +2889,7 @@ def _counted_builder_contract(
                 "architecture": target["identity"]["architecture"],
                 "rid": target["identity"]["rid"],
                 "native_platform": target["identity"]["native_platform"],
+                "build_environment": target["build_environment"],
                 "toolchains": target["toolchains"],
                 "immutable_bases": target["immutable_bases"],
             }

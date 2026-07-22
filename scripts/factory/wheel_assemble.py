@@ -66,6 +66,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NoReturn
 
 if __package__:
+    from .artifact_input_lock import (
+        SCHEMA_VERSION as ARTIFACT_INPUT_LOCK_SCHEMA_VERSION,
+    )
     from .artifact_input_lock import ArtifactInputLockError, verify_lock
     from .compile_policy import CompilePolicy, CompilePolicyError, load_compile_policy
     from .native_artifact_identity import (
@@ -86,7 +89,13 @@ if __package__:
         sanitize_native_build_paths,
     )
 else:  # Direct ``python scripts/factory/wheel_assemble.py`` execution.
-    from artifact_input_lock import ArtifactInputLockError, verify_lock
+    from artifact_input_lock import (  # type: ignore[import-not-found]
+        SCHEMA_VERSION as ARTIFACT_INPUT_LOCK_SCHEMA_VERSION,
+    )
+    from artifact_input_lock import (  # type: ignore[import-not-found]
+        ArtifactInputLockError,
+        verify_lock,
+    )
     from compile_policy import CompilePolicy, CompilePolicyError, load_compile_policy
     from native_artifact_identity import (
         SHA256_RE,
@@ -1309,6 +1318,17 @@ def _validate_post_lock_helper_output_receipt(
     }
 
 
+def _require_canonical_artifact_input_lock(record: object) -> dict[str, Any]:
+    """Require the canonical producer's artifact and schema identity."""
+    if (
+        not isinstance(record, dict)
+        or record.get("artifact") != "ARTIFACT_INPUT_LOCK"
+        or record.get("schema_version") != ARTIFACT_INPUT_LOCK_SCHEMA_VERSION
+    ):
+        _die("ARTIFACT_INPUT_LOCK artifact/schema identity is invalid")
+    return record
+
+
 def _validate_artifact_input_lock(
     plan: AssemblyPlan,
     *,
@@ -1345,16 +1365,16 @@ def _validate_artifact_input_lock(
                 "ARTIFACT_INPUT_LOCK bytes differ from the externally frozen "
                 "file sha256"
             )
-        lock = verify_lock(
-            REPO_ROOT,
-            plan.artifact_input_lock,
-            expected_file_sha256=expected_lock_file_sha256,
+        lock = _require_canonical_artifact_input_lock(
+            verify_lock(
+                REPO_ROOT,
+                plan.artifact_input_lock,
+                expected_file_sha256=expected_lock_file_sha256,
+            )
         )
     except (ArtifactInputLockError, NativeArtifactError, OSError) as exc:
         _die(f"ARTIFACT_INPUT_LOCK verification failed: {exc}")
 
-    if lock.get("artifact") != "ARTIFACT_INPUT_LOCK" or lock.get("schema_version") != 1:
-        _die("ARTIFACT_INPUT_LOCK artifact/schema identity is invalid")
     if lock.get("artifact_version") != plan.version:
         _die("ARTIFACT_INPUT_LOCK artifact_version differs from wheel version")
     if lock.get("source_date_epoch") != plan.source_date_epoch:

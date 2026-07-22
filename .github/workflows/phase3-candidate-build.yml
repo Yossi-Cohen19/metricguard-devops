@@ -5,48 +5,8 @@ name: Phase 3 nonpublishing candidate build
 on:
   workflow_dispatch:
     inputs:
-      artifact_input_lock:
-        description: Repository-relative path to the frozen ARTIFACT_INPUT_LOCK
-        required: true
-        type: string
-      expected_lock_file_sha256:
-        description: Externally frozen SHA-256 of the exact lock file bytes
-        required: true
-        type: string
-      expected_lock_payload_sha256:
-        description: Externally frozen canonical lock payload SHA-256
-        required: true
-        type: string
-      source_date_epoch:
-        description: Externally frozen SOURCE_DATE_EPOCH (must equal the lock)
-        required: true
-        type: string
       invocation_id:
         description: Stable non-secret counted-build invocation identifier
-        required: true
-        type: string
-      rulepack_public_key_path:
-        description: Immutable runner path to the public rulepack trust root
-        required: true
-        type: string
-      # The production obfuscation key never enters GitHub's secret store
-      # (custody ruling P3-BLD-001). It is mounted on the self-hosted runner by
-      # the operator and referenced here only by path, exactly like the public
-      # trust root above. The same applies to the smoke license.
-      rulepack_obfkey_path:
-        description: Immutable runner path to the mounted production rulepack obfuscation key (0600, never a GitHub secret)
-        required: true
-        type: string
-      smoke_license_path:
-        description: Immutable runner path to the mounted smoke-test license JWT (0600, never a GitHub secret)
-        required: true
-        type: string
-      expected_runner_image_id:
-        description: Externally approved immutable Phase 3 runner image identity
-        required: true
-        type: string
-      expected_bootstrap_python_sha256:
-        description: Externally approved SHA-256 of the bootstrap python executable
         required: true
         type: string
 
@@ -62,31 +22,22 @@ defaults:
     shell: bash
 
 env:
-  SOURCE_DATE_EPOCH: ${{ inputs.source_date_epoch }}
   PYTHONHASHSEED: "0"
+  PYTHONDONTWRITEBYTECODE: "1"
   TZ: UTC
   LC_ALL: C
   LANG: C
   PIP_NO_INDEX: "1"
-  PIP_FIND_LINKS: ${{ vars.PHASE3_WHEELHOUSE }}
   MG_PHASE3_NETWORK_ISOLATED: "1"
-  PHASE3_TOOL_ROOT: ${{ vars.PHASE3_TOOL_ROOT }}
-  PHASE3_RUNTIME_BASE_ARCHIVE_ROOT: ${{ vars.PHASE3_RUNTIME_BASE_ARCHIVE_ROOT }}
-  LOCK_PATH: ${{ inputs.artifact_input_lock }}
-  EXPECTED_LOCK_FILE_SHA256: ${{ inputs.expected_lock_file_sha256 }}
-  EXPECTED_LOCK_PAYLOAD_SHA256: ${{ inputs.expected_lock_payload_sha256 }}
+  LOCK_PATH: Reports/audits/pre_launch_final/factory/ARTIFACT_INPUT_LOCK.json
   INVOCATION_ID: ${{ inputs.invocation_id }}
-  RULEPACK_PUBLIC_KEY_INPUT: ${{ inputs.rulepack_public_key_path }}
-  RULEPACK_OBFKEY_INPUT: ${{ inputs.rulepack_obfkey_path }}
-  SMOKE_LICENSE_INPUT: ${{ inputs.smoke_license_path }}
-  EXPECTED_RUNNER_IMAGE_ID: ${{ inputs.expected_runner_image_id }}
-  EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ inputs.expected_bootstrap_python_sha256 }}
 
 jobs:
   # Each matrix entry requires an ephemeral clean runner. Replica pools have
   # disjoint labels, and reconciliation also rejects any repeated RUNNER_NAME.
   wheel:
     name: Wheel ${{ matrix.target }} replica-${{ matrix.replica }}
+    environment: phase3-candidate
     strategy:
       fail-fast: true
       matrix:
@@ -120,12 +71,46 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
       REPLICA: ${{ matrix.replica }}
+      EXPECTED_CARRIER_SHA: ${{ vars.PHASE3_CARRIER_SHA }}
+      EXPECTED_LOCK_FILE_SHA256: ${{ vars.PHASE3_LOCK_FILE_SHA256 }}
+      EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
+      SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
+      EXPECTED_RUNNER_IMAGE_ID: ${{ vars.PHASE3_RUNNER_IMAGE_ID }}
+      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
+      PHASE3_TOOL_ROOT: ${{ vars.PHASE3_TOOL_ROOT }}
+      PIP_FIND_LINKS: ${{ vars.PHASE3_WHEELHOUSE }}
+      RULEPACK_PUBLIC_KEY_INPUT: ${{ vars.PHASE3_RULEPACK_PUBLIC_KEY_PATH }}
+      PHASE3_RULEPACK_OBFKEY_B64: ${{ secrets.PHASE3_RULEPACK_OBFKEY_B64 }}
+      PHASE3_SMOKE_LICENSE_B64: ${{ secrets.PHASE3_SMOKE_LICENSE_B64 }}
     steps:
-      - name: Checkout the dispatched immutable source
+      - name: Validate approval-protected carrier and lock anchors
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CARRIER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$EXPECTED_RUNNER_IMAGE_ID"
+          test -n "$PHASE3_TOOL_ROOT"
+          test -n "$PIP_FIND_LINKS"
+          test -n "$RULEPACK_PUBLIC_KEY_INPUT"
+          case "$INVOCATION_ID" in (*[!A-Za-z0-9._+-]*|'') exit 64;; esac
+
+      - name: Checkout the frozen-lock evidence carrier
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ vars.PHASE3_CARRIER_SHA }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Prove the exact clean carrier before executing repository code
+        run: |
+          set -euo pipefail
+          test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CARRIER_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Verify lock, source, public key, and secret inputs
         run: |
@@ -161,6 +146,7 @@ jobs:
               "RULEPACK_PACK_PATH": "rulepack_pack_path",
               "RULEPACK_VERSION": "rulepack_version",
               "RULEPACK_TRUST_SHA256": "rulepack_trust_root_sha256",
+              "HELPER_OUTPUT_RECEIPT_BASENAME": "helper_output_receipt_basename",
           }
           safe = re.compile(r"^[A-Za-z0-9._/+:-]+$")
           values = {out: info[source] for out, source in keys.items()}
@@ -172,7 +158,6 @@ jobs:
               for name, value in values.items():
                   stream.write(f"{name}={value}\n")
           PY
-          test "$(git rev-parse HEAD)" = "$("$bootstrap_python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_source_commit"])' "$RUNNER_TEMP/phase3-lock-info.json")"
           "$bootstrap_python" - <<'PY'
           import hashlib, os, pathlib, stat
           root = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
@@ -247,6 +232,11 @@ jobs:
           f0_workdir="$f0_root/work"
           f0_evidence="$f0_root/evidence"
           fixture_command="$bootstrap_python scripts/factory/f0_fixture_gate.py --worktree . --evidence-dir $f0_evidence/fixture-gate"
+          deployment_args=()
+          case "$TARGET" in
+            wheel-macosx_14_0_arm64) deployment_args=(--macosx-deployment-target 14.0);;
+            wheel-macosx_15_0_x86_64) deployment_args=(--macosx-deployment-target 15.0);;
+          esac
           "$bootstrap_python" scripts/factory/f0_counted_run.py \
             --sha "$ARTIFACT_SOURCE_COMMIT" \
             --worktree "$f0_worktree" \
@@ -257,13 +247,13 @@ jobs:
             --interpreter "3.12=$PHASE3_TOOL_ROOT/python-3.12" \
             --interpreter "3.13=$PHASE3_TOOL_ROOT/python-3.13" \
             --breakpoints-python "$bootstrap_python" \
-            --compile-policy "$GITHUB_WORKSPACE/$COMPILE_POLICY_PATH" \
+            --compile-policy "$f0_worktree/$COMPILE_POLICY_PATH" \
             --fixture-scan-cmd "$fixture_command" \
             --embed-pins-pubkey "$RULEPACK_PUBLIC_KEY" \
             --embed-pins-obfkey "$RULEPACK_OBFKEY" \
             --embed-pins-rulepack-version "$RULEPACK_VERSION" \
             --embed-pins-build-id "$ENGINE_BUILD_ID" \
-            --embed-pins-rulepack "$GITHUB_WORKSPACE/$RULEPACK_PACK_PATH" \
+            --embed-pins-rulepack "$f0_worktree/$RULEPACK_PACK_PATH" \
             --production-engine-version "$ARTIFACT_VERSION" \
             --production-engine-commit "$ARTIFACT_SOURCE_COMMIT" \
             --artifact-input-lock "$LOCK_PATH" \
@@ -271,17 +261,22 @@ jobs:
             --production-target "$TARGET" \
             --production-replica "$REPLICA" \
             --production-invocation-id "$INVOCATION_ID" \
-            --production-output-build-version 3.12
+            --production-output-build-version 3.12 \
+            --protected-carrier-sha "$EXPECTED_CARRIER_SHA" \
+            "${deployment_args[@]}"
           f0_receipt="$f0_evidence/POST_LOCK_F0_PRODUCTION_OUTPUT.json"
           f0_report="$f0_evidence/F0_COUNTED_REPORT.json"
           f0_manifest="$f0_evidence/FULL_SURFACE_MANIFEST.json"
           f0_lib="$f0_workdir/v3.12/lib"
+          candidate_cli="$f0_worktree/scripts/factory/phase3_candidate_build.py"
+          test -f "$candidate_cli"
           common=(
             --repo-root "$GITHUB_WORKSPACE"
             --lock "$LOCK_PATH"
             --expected-lock-file-sha256 "$EXPECTED_LOCK_FILE_SHA256"
             --expected-lock-payload-sha256 "$EXPECTED_LOCK_PAYLOAD_SHA256"
             --source-date-epoch "$SOURCE_DATE_EPOCH"
+            --builder-repo-root "$f0_worktree"
           )
           tool_names=()
           while IFS= read -r tool_name; do
@@ -299,14 +294,14 @@ jobs:
           done
           helper_root="$RUNNER_TEMP/helper-build-$TARGET-$REPLICA"
           for helper in go_ssa csharp_ssa java_ssa typescript_ssa; do
-            "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" \
+            "$bootstrap_python" "$candidate_cli" "${common[@]}" \
               execute-helper --target "$TARGET" --replica "$REPLICA" \
               --helper "$helper" --invocation-id "$INVOCATION_ID" \
               --build-id "$ENGINE_BUILD_ID" "${tool_args[@]}" \
               --output-dir "$helper_root/$helper"
           done
           helper_output="$RUNNER_TEMP/helper-output-$TARGET-$REPLICA"
-          "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" \
+          "$bootstrap_python" "$candidate_cli" "${common[@]}" \
             record-helpers --target "$TARGET" --replica "$REPLICA" \
             --invocation-id "$INVOCATION_ID" --build-id "$ENGINE_BUILD_ID" \
             --artifact "go_ssa=$helper_root/go_ssa/mg-go-ssa" \
@@ -320,12 +315,12 @@ jobs:
             --f0-post-lock-receipt "$f0_receipt" --f0-report "$f0_report" \
             --f0-manifest "$f0_manifest" --f0-lib-dir "$f0_lib" \
             --output-dir "$helper_output"
-          "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" \
+          "$bootstrap_python" "$candidate_cli" "${common[@]}" \
             wheel --target "$TARGET" --replica "$REPLICA" \
             --invocation-id "$INVOCATION_ID" --builder-id "$RUNNER_NAME" \
             --f0-post-lock-receipt "$f0_receipt" --f0-report "$f0_report" \
             --f0-manifest "$f0_manifest" --f0-lib-dir "$f0_lib" \
-            --post-lock-helper-output-receipt "$helper_output/POST_LOCK_HELPER_OUTPUT.json" \
+            --post-lock-helper-output-receipt "$helper_output/$HELPER_OUTPUT_RECEIPT_BASENAME" \
             --csharp-runtime-build-paths 0 \
             --syft "$PHASE3_TOOL_ROOT/syft" \
             --abi3audit "$PHASE3_TOOL_ROOT/abi3audit" \
@@ -346,6 +341,7 @@ jobs:
   oci:
     name: OCI ${{ matrix.target }} replica-${{ matrix.replica }}
     needs: wheel
+    environment: phase3-candidate
     strategy:
       fail-fast: true
       matrix:
@@ -372,12 +368,48 @@ jobs:
       TARGET: ${{ matrix.target }}
       WHEEL_TARGET: ${{ matrix.wheel_target }}
       REPLICA: ${{ matrix.replica }}
+      EXPECTED_CARRIER_SHA: ${{ vars.PHASE3_CARRIER_SHA }}
+      EXPECTED_LOCK_FILE_SHA256: ${{ vars.PHASE3_LOCK_FILE_SHA256 }}
+      EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
+      SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
+      EXPECTED_RUNNER_IMAGE_ID: ${{ vars.PHASE3_RUNNER_IMAGE_ID }}
+      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
+      PHASE3_TOOL_ROOT: ${{ vars.PHASE3_TOOL_ROOT }}
+      PHASE3_RUNTIME_BASE_ARCHIVE_ROOT: ${{ vars.PHASE3_RUNTIME_BASE_ARCHIVE_ROOT }}
+      PIP_FIND_LINKS: ${{ vars.PHASE3_WHEELHOUSE }}
+      RULEPACK_PUBLIC_KEY_INPUT: ${{ vars.PHASE3_RULEPACK_PUBLIC_KEY_PATH }}
+      PHASE3_RULEPACK_OBFKEY_B64: ${{ secrets.PHASE3_RULEPACK_OBFKEY_B64 }}
+      PHASE3_SMOKE_LICENSE_B64: ${{ secrets.PHASE3_SMOKE_LICENSE_B64 }}
     steps:
-      - name: Checkout the dispatched immutable source
+      - name: Validate approval-protected carrier and lock anchors
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CARRIER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$EXPECTED_RUNNER_IMAGE_ID"
+          test -n "$PHASE3_TOOL_ROOT"
+          test -n "$PHASE3_RUNTIME_BASE_ARCHIVE_ROOT"
+          test -n "$PIP_FIND_LINKS"
+          test -n "$RULEPACK_PUBLIC_KEY_INPUT"
+          case "$INVOCATION_ID" in (*[!A-Za-z0-9._+-]*|'') exit 64;; esac
+
+      - name: Checkout the frozen-lock evidence carrier
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ vars.PHASE3_CARRIER_SHA }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Prove the exact clean carrier before using upstream artifacts
+        run: |
+          set -euo pipefail
+          test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CARRIER_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Download the protected wheel from the matching replica
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -407,7 +439,7 @@ jobs:
           "$bootstrap_python" - "$RUNNER_TEMP/phase3-lock-info.json" "$GITHUB_ENV" <<'PY'
           import json, os, pathlib, re, sys
           info = json.loads(pathlib.Path(sys.argv[1]).read_text())
-          keys = {"ARTIFACT_SOURCE_COMMIT":"artifact_source_commit", "ARTIFACT_VERSION":"artifact_version", "ENGINE_BUILD_ID":"engine_build_id", "COMPILE_POLICY_PATH":"compile_policy_path", "RULEPACK_PACK_PATH":"rulepack_pack_path", "RULEPACK_VERSION":"rulepack_version", "RULEPACK_TRUST_SHA256":"rulepack_trust_root_sha256"}
+          keys = {"ARTIFACT_SOURCE_COMMIT":"artifact_source_commit", "ARTIFACT_VERSION":"artifact_version", "ENGINE_BUILD_ID":"engine_build_id", "COMPILE_POLICY_PATH":"compile_policy_path", "RULEPACK_PACK_PATH":"rulepack_pack_path", "RULEPACK_VERSION":"rulepack_version", "RULEPACK_TRUST_SHA256":"rulepack_trust_root_sha256", "HELPER_OUTPUT_RECEIPT_BASENAME":"helper_output_receipt_basename"}
           safe = re.compile(r"^[A-Za-z0-9._/+:-]+$")
           values = {out: info[source] for out, source in keys.items()}
           if any(not isinstance(value, str) or not safe.fullmatch(value) for value in values.values()):
@@ -417,7 +449,6 @@ jobs:
           with pathlib.Path(sys.argv[2]).open("a") as stream:
               for name, value in values.items(): stream.write(f"{name}={value}\n")
           PY
-          test "$(git rev-parse HEAD)" = "$("$bootstrap_python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_source_commit"])' "$RUNNER_TEMP/phase3-lock-info.json")"
           "$bootstrap_python" - <<'PY'
           import hashlib, json, os, pathlib, stat
           root = pathlib.Path(os.environ["GITHUB_WORKSPACE"])
@@ -467,20 +498,23 @@ jobs:
             --interpreter "3.12=$PHASE3_TOOL_ROOT/python-3.12" \
             --interpreter "3.13=$PHASE3_TOOL_ROOT/python-3.13" \
             --breakpoints-python "$bootstrap_python" \
-            --compile-policy "$GITHUB_WORKSPACE/$COMPILE_POLICY_PATH" \
+            --compile-policy "$f0_worktree/$COMPILE_POLICY_PATH" \
             --fixture-scan-cmd "$fixture_command" \
             --embed-pins-pubkey "$RULEPACK_PUBLIC_KEY" --embed-pins-obfkey "$RULEPACK_OBFKEY" \
             --embed-pins-rulepack-version "$RULEPACK_VERSION" --embed-pins-build-id "$ENGINE_BUILD_ID" \
-            --embed-pins-rulepack "$GITHUB_WORKSPACE/$RULEPACK_PACK_PATH" \
+            --embed-pins-rulepack "$f0_worktree/$RULEPACK_PACK_PATH" \
             --production-engine-version "$ARTIFACT_VERSION" --production-engine-commit "$ARTIFACT_SOURCE_COMMIT" \
             --artifact-input-lock "$LOCK_PATH" --artifact-input-lock-file-sha256 "$EXPECTED_LOCK_FILE_SHA256" \
             --production-target "$TARGET" --production-replica "$REPLICA" \
-            --production-invocation-id "$INVOCATION_ID" --production-output-build-version 3.12
+            --production-invocation-id "$INVOCATION_ID" --production-output-build-version 3.12 \
+            --protected-carrier-sha "$EXPECTED_CARRIER_SHA"
           f0_receipt="$f0_evidence/POST_LOCK_F0_PRODUCTION_OUTPUT.json"
           f0_report="$f0_evidence/F0_COUNTED_REPORT.json"
           f0_manifest="$f0_evidence/FULL_SURFACE_MANIFEST.json"
           f0_lib="$f0_workdir/v3.12/lib"
-          common=(--repo-root "$GITHUB_WORKSPACE" --lock "$LOCK_PATH" --expected-lock-file-sha256 "$EXPECTED_LOCK_FILE_SHA256" --expected-lock-payload-sha256 "$EXPECTED_LOCK_PAYLOAD_SHA256" --source-date-epoch "$SOURCE_DATE_EPOCH")
+          candidate_cli="$f0_worktree/scripts/factory/phase3_candidate_build.py"
+          test -f "$candidate_cli"
+          common=(--repo-root "$GITHUB_WORKSPACE" --lock "$LOCK_PATH" --expected-lock-file-sha256 "$EXPECTED_LOCK_FILE_SHA256" --expected-lock-payload-sha256 "$EXPECTED_LOCK_PAYLOAD_SHA256" --source-date-epoch "$SOURCE_DATE_EPOCH" --builder-repo-root "$f0_worktree")
           tool_names=()
           while IFS= read -r tool_name; do
             tool_names+=("$tool_name")
@@ -493,13 +527,13 @@ jobs:
           for tool_name in "${tool_names[@]}"; do tool_args+=(--tool "$tool_name=$PHASE3_TOOL_ROOT/$tool_name"); done
           helper_root="$RUNNER_TEMP/helper-build-$TARGET-$REPLICA"
           for helper in go_ssa csharp_ssa java_ssa typescript_ssa; do
-            "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" execute-helper \
+            "$bootstrap_python" "$candidate_cli" "${common[@]}" execute-helper \
               --target "$TARGET" --replica "$REPLICA" --helper "$helper" \
               --invocation-id "$INVOCATION_ID" --build-id "$ENGINE_BUILD_ID" "${tool_args[@]}" \
               --output-dir "$helper_root/$helper"
           done
           helper_output="$RUNNER_TEMP/helper-output-$TARGET-$REPLICA"
-          "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" record-helpers \
+          "$bootstrap_python" "$candidate_cli" "${common[@]}" record-helpers \
             --target "$TARGET" --replica "$REPLICA" --invocation-id "$INVOCATION_ID" --build-id "$ENGINE_BUILD_ID" \
             --artifact "go_ssa=$helper_root/go_ssa/mg-go-ssa" --artifact "csharp_ssa=$helper_root/csharp_ssa/mg-cs-ssa" \
             --artifact "java_ssa=$helper_root/java_ssa/mg-java-ssa.jar" --artifact "typescript_ssa=$helper_root/typescript_ssa/mg-ts-taint.js" \
@@ -507,10 +541,10 @@ jobs:
             --build-record "java_ssa=$helper_root/java_ssa/helper-build-record.json" --build-record "typescript_ssa=$helper_root/typescript_ssa/helper-build-record.json" \
             --f0-post-lock-receipt "$f0_receipt" --f0-report "$f0_report" --f0-manifest "$f0_manifest" \
             --f0-lib-dir "$f0_lib" --output-dir "$helper_output"
-          "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" oci \
+          "$bootstrap_python" "$candidate_cli" "${common[@]}" oci \
             --target "$TARGET" --replica "$REPLICA" --invocation-id "$INVOCATION_ID" --builder-id "$RUNNER_NAME" \
             --f0-post-lock-receipt "$f0_receipt" --f0-report "$f0_report" --f0-manifest "$f0_manifest" \
-            --f0-lib-dir "$f0_lib" --post-lock-helper-output-receipt "$helper_output/POST_LOCK_HELPER_OUTPUT.json" \
+            --f0-lib-dir "$f0_lib" --post-lock-helper-output-receipt "$helper_output/$HELPER_OUTPUT_RECEIPT_BASENAME" \
             --wheel-build-root "$RUNNER_TEMP/wheel-input" \
             --runtime-base-archive "$PHASE3_RUNTIME_BASE_ARCHIVE_ROOT/$TARGET.oci.tar" \
             --buildx "$PHASE3_TOOL_ROOT/docker-buildx" --syft "$PHASE3_TOOL_ROOT/syft" \
@@ -531,14 +565,44 @@ jobs:
   reconcile:
     name: Exact six-target replica reconciliation
     needs: [wheel, oci]
+    environment: phase3-candidate
     runs-on: [self-hosted, phase3-candidate, phase3-clean, phase3-control]
     timeout-minutes: 60
+    env:
+      EXPECTED_CARRIER_SHA: ${{ vars.PHASE3_CARRIER_SHA }}
+      EXPECTED_LOCK_FILE_SHA256: ${{ vars.PHASE3_LOCK_FILE_SHA256 }}
+      EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
+      SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
+      EXPECTED_RUNNER_IMAGE_ID: ${{ vars.PHASE3_RUNNER_IMAGE_ID }}
+      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
+      PHASE3_TOOL_ROOT: ${{ vars.PHASE3_TOOL_ROOT }}
     steps:
-      - name: Checkout the dispatched immutable source
+      - name: Validate approval-protected carrier and lock anchors
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_CARRIER_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
+          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$EXPECTED_RUNNER_IMAGE_ID"
+          test -n "$PHASE3_TOOL_ROOT"
+          case "$INVOCATION_ID" in (*[!A-Za-z0-9._+-]*|'') exit 64;; esac
+
+      - name: Checkout the frozen-lock evidence carrier
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ vars.PHASE3_CARRIER_SHA }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Prove the exact clean carrier before using candidate artifacts
+        run: |
+          set -euo pipefail
+          test "$GITHUB_WORKFLOW_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$GITHUB_SHA" = "$EXPECTED_CARRIER_SHA"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_CARRIER_SHA"
+          test -z "$(git status --porcelain=v1 --untracked-files=all)"
 
       - name: Download all 12 candidate evidence bundles
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -566,8 +630,13 @@ jobs:
           )
           "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" inspect \
             > "$RUNNER_TEMP/phase3-lock-info.json"
-          test "$(git rev-parse HEAD)" = "$("$bootstrap_python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_source_commit"])' "$RUNNER_TEMP/phase3-lock-info.json")"
-          "$bootstrap_python" scripts/factory/phase3_candidate_build.py "${common[@]}" finalize \
+          artifact_source_commit="$("$bootstrap_python" -c 'import json,sys; print(json.load(open(sys.argv[1]))["artifact_source_commit"])' "$RUNNER_TEMP/phase3-lock-info.json")"
+          source_root="$RUNNER_TEMP/reconcile-artifact-source"
+          git worktree add --detach "$source_root" "$artifact_source_commit"
+          test "$(git -C "$source_root" rev-parse HEAD)" = "$artifact_source_commit"
+          candidate_cli="$source_root/scripts/factory/phase3_candidate_build.py"
+          test -f "$candidate_cli"
+          "$bootstrap_python" "$candidate_cli" "${common[@]}" finalize \
             --build-root "$RUNNER_TEMP/candidate-inputs" \
             --output-dir "$RUNNER_TEMP/nonpublishing-reproduced-candidate"
 
