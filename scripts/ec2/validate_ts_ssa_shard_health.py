@@ -143,6 +143,10 @@ _REQUIRED_JAVA_KEYS = _REQUIRED_PROJECT_KEYS | {
     "errors",
     "project_roles",
     "source_files",
+    "source_set_complete",
+    "source_walk_failures",
+    "source_header_read_failures",
+    "source_files_omitted",
 }
 _REQUIRED_GO_KEYS = {
     "modules_discovered",
@@ -779,6 +783,35 @@ def _validate_java(
     recovered_bindings = _count(block, "jdt_recovered_with_bindings", label, problems)
     discovered = _count(block, "projects_discovered", label, problems)
     source_files = _count(block, "source_files", label, problems)
+    source_set_complete = block["source_set_complete"]
+    if type(source_set_complete) is not bool:
+        problems.append(f"{label}:source_set_complete=invalid")
+    source_loss_counts = {
+        key: _count(block, key, label, problems)
+        for key in (
+            "source_walk_failures",
+            "source_header_read_failures",
+            "source_files_omitted",
+        )
+    }
+    source_loss_counts_valid = all(value >= 0 for value in source_loss_counts.values())
+    source_loss_total = (
+        sum(source_loss_counts.values()) if source_loss_counts_valid else -1
+    )
+    source_set_incomplete = bool(
+        type(source_set_complete) is bool
+        and (source_set_complete is not True or source_loss_total > 0)
+    )
+    if source_set_incomplete:
+        problems.append(
+            f"{label}:java_source_set_incomplete="
+            f"complete:{str(source_set_complete).lower()},"
+            f"walk:{source_loss_counts['source_walk_failures']},"
+            f"header:{source_loss_counts['source_header_read_failures']},"
+            f"omitted:{source_loss_counts['source_files_omitted']}"
+        )
+    if source_set_complete is True and source_loss_total > 0:
+        problems.append(f"{label}:source_completeness_mismatch")
     for key in ("projects_attempted", "projects_envelopes_received"):
         if _count(block, key, label, problems) != analyzed:
             problems.append(f"{label}:{key}_mismatch")
@@ -807,6 +840,7 @@ def _validate_java(
                 "no_build_manifest",
                 "partial_classpath",
                 "partial_recovered",
+                "partial_source_set",
                 "scanner_crash",
             }
         )
@@ -843,6 +877,33 @@ def _validate_java(
     error_classes = _counter_map(
         block["error_classes"], "error_classes", label, problems
     )
+    partial_source_status_count = (
+        statuses.get("partial_source_set", 0) if statuses is not None else -1
+    )
+    partial_source_error_count = (
+        error_classes.get("partial_source_set", 0)
+        if error_classes is not None
+        else -1
+    )
+    if statuses is not None and error_classes is not None:
+        # The aggregate source quartet proves only whether any source loss
+        # occurred, not the number of affected projects. Require existential
+        # agreement with the error-class receipt and safe project-count bounds.
+        # A source-incomplete project's status may be masked by a worse
+        # simultaneous failure (for example a scanner crash), so explicit
+        # partial-source status claims are a lower bound only.
+        if (
+            source_set_incomplete != (partial_source_error_count > 0)
+            or partial_source_status_count > partial_source_error_count
+            or partial_source_error_count > projects_degraded
+            or partial_source_error_count > discovered
+        ):
+            problems.append(
+                f"{label}:partial_source_set_receipt_mismatch="
+                f"incomplete:{str(source_set_incomplete).lower()},"
+                f"statuses:{partial_source_status_count},"
+                f"errors:{partial_source_error_count}"
+            )
     fully_recovered_jdt = (
         batch_crashes > 0
         and recovered_bindings > 0
@@ -900,7 +961,17 @@ def _validate_java(
                 f"{label}:error_classes_unhealthy={','.join(sorted(invalid_classes))}"
             )
     degrading_errors = _coverage_degrading_error_count(
-        block["errors"], "errors", label, problems
+        block["errors"],
+        "errors",
+        label,
+        problems,
+        warning_markers=(
+            "degraded",
+            "source set incomplete",
+            "source set completeness missing",
+            "source discovery incomplete",
+            "source files omitted",
+        ),
     )
     if degrading_errors != 0:
         problems.append(f"{label}:coverage_degrading_errors={degrading_errors}")
