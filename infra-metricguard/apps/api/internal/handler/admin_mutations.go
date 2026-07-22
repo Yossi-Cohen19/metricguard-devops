@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -115,8 +116,16 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback(ctx)
 
-	var curActive bool
-	err = tx.QueryRow(ctx, `SELECT active FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID).Scan(&curActive)
+	var (
+		curActive      bool
+		storedJWTEnc   []byte
+		predecessorJTI string
+		alreadyRevoked bool
+	)
+	err = tx.QueryRow(ctx,
+		`SELECT active, jwt_token_enc FROM licenses WHERE org_id = $1 FOR UPDATE`,
+		orgID,
+	).Scan(&curActive, &storedJWTEnc)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -125,7 +134,6 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
-
 	before := jsonState(map[string]any{"active": curActive})
 	after := jsonState(map[string]any{"active": req.Active})
 	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, orgID, "org.set_active", req.Reason, before, after)
@@ -140,9 +148,45 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, err := tx.Exec(ctx, `UPDATE licenses SET active = $1 WHERE org_id = $2`, req.Active, orgID); err != nil {
+	tag, err := tx.Exec(ctx, `UPDATE licenses SET active = $1 WHERE org_id = $2`, req.Active, orgID)
+	if err != nil || tag.RowsAffected() != 1 {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
+	}
+	if !req.Active && len(storedJWTEnc) > 0 {
+		storedJWT, err := decodeJWT(h.cr, storedJWTEnc)
+		if err != nil {
+			h.log.Error("admin set-active: decrypt stored jwt failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		claims, err := h.signer.VerifyStoredLicenseJWT(storedJWT, orgID)
+		if err != nil {
+			h.log.Error("admin set-active: verify stored jwt failed", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		predecessorJTI = claims.JTI
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
+			predecessorJTI,
+		).Scan(&alreadyRevoked); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+	}
+	if !req.Active && predecessorJTI != "" && !alreadyRevoked {
+		tag, err = tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'admin_deactivated')`,
+			predecessorJTI, orgID,
+		)
+		if err != nil || tag.RowsAffected() != 1 {
+			h.log.Error("admin set-active: revoke stored jwt failed", "error", err,
+				"rows_affected", tag.RowsAffected(), "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
@@ -342,7 +386,12 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	var previousClerkTier, previousClerkStripeCustomerID, previousClerkKey string
+	var (
+		previousClerkTier             string
+		previousClerkStripeCustomerID string
+		previousClerkKey              string
+		previousClerkRestorationKey   string
+	)
 
 	tx, err := h.db.Begin(ctx)
 	if err != nil {
@@ -354,14 +403,15 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 	var curTier string
 	var curActive bool
 	var oldJWTEnc []byte
+	var curKeyHash []byte
 	var stripeCustomerID string
 	err = tx.QueryRow(ctx, `
-		SELECT tier, active, jwt_token_enc, COALESCE(stripe_customer_id, '')
+		SELECT tier, active, jwt_token_enc, key_hash, COALESCE(stripe_customer_id, '')
 		FROM licenses
 		WHERE org_id = $1
 		FOR UPDATE`,
 		orgID,
-	).Scan(&curTier, &curActive, &oldJWTEnc, &stripeCustomerID)
+	).Scan(&curTier, &curActive, &oldJWTEnc, &curKeyHash, &stripeCustomerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -379,7 +429,26 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		}
 		previousClerkTier, _ = meta.PublicMetadata["tier"].(string)
 		previousClerkStripeCustomerID, _ = meta.PublicMetadata["stripe_customer_id"].(string)
-		previousClerkKey, _ = meta.PrivateMetadata["metricguard_license_key"].(string)
+		privateKey, _ := meta.PrivateMetadata["metricguard_license_key"].(string)
+		legacyPublicKey, _ := meta.PublicMetadata["metricguard_license_key"].(string)
+		// Only a raw key that matches the locked DB key_hash is authoritative.
+		// Prefer the private field, but accept the source-audited legacy public
+		// location so compensation cannot erase the customer's sole usable key.
+		if privateKey != "" && bytes.Equal(license.HashKey(privateKey), curKeyHash) {
+			previousClerkKey = privateKey
+		} else if legacyPublicKey != "" && bytes.Equal(license.HashKey(legacyPublicKey), curKeyHash) {
+			previousClerkKey = legacyPublicKey
+		}
+		previousClerkRestorationKey = previousClerkKey
+		if previousClerkRestorationKey == "" {
+			// If Clerk was already inconsistent with the DB, preserve its prior raw
+			// metadata value as a last-resort snapshot. A DB-bound key always wins,
+			// including a legacy public key over a stale private value.
+			previousClerkRestorationKey = privateKey
+			if previousClerkRestorationKey == "" {
+				previousClerkRestorationKey = legacyPublicKey
+			}
+		}
 	}
 
 	canRotateKey := h.signer != nil && h.cr != nil && h.clerk != nil
@@ -403,7 +472,11 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 	}
 
 	newKey := previousClerkKey
-	var jwtExp time.Time
+	var (
+		jwtExp                    time.Time
+		oldJTI                    string
+		predecessorAlreadyRevoked bool
+	)
 	if rotateKey {
 		newKey, err = generateLicenseKey(keyPrefix)
 		if err != nil {
@@ -425,17 +498,19 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 				return
 			}
-			if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
-				if _, err := tx.Exec(ctx,
-					`INSERT INTO revoked_jwts (jti, org_id, reason)
-					 VALUES ($1, $2, 'admin_tier_grant')
-					 ON CONFLICT (jti) DO NOTHING`,
-					oldJTI, orgID,
-				); err != nil {
-					h.log.Error("admin grant-license: revoke old jti failed", "error", err, "org_id", orgID)
-					writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-					return
-				}
+			claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
+			if verifyErr != nil {
+				h.log.Error("admin grant-license: verify old jwt failed", "error", verifyErr, "org_id", orgID)
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+				return
+			}
+			oldJTI = claims.JTI
+			if err := tx.QueryRow(ctx,
+				`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
+				oldJTI,
+			).Scan(&predecessorAlreadyRevoked); err != nil {
+				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+				return
 			}
 		} else {
 			h.log.Warn("admin grant-license: old jwt missing; skipped jti revoke", "org_id", orgID)
@@ -468,44 +543,83 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	clerkSynced := false
+	clerkPatchAttempted := false
+	rollbackBeforeClerk := func() {
+		rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = tx.Rollback(rollbackCtx)
+		rollbackCancel()
+	}
+	restoreClerk := func() {
+		if !clerkPatchAttempted {
+			return
+		}
+		if previousClerkRestorationKey != "" || previousClerkTier != "" || previousClerkStripeCustomerID != "" {
+			if restoreErr := h.clerk.UpdateOrgOnUpgrade(
+				orgID,
+				previousClerkTier,
+				previousClerkStripeCustomerID,
+				previousClerkRestorationKey,
+			); restoreErr != nil {
+				h.log.Error("admin grant-license: failed to restore Clerk metadata after DB failure", "error", restoreErr, "org_id", orgID)
+			}
+		} else if rotateKey {
+			if restoreErr := h.clerk.UpdateOrgLicenseKey(orgID, ""); restoreErr != nil {
+				h.log.Error("admin grant-license: failed to clear Clerk key after DB failure", "error", restoreErr, "org_id", orgID)
+			}
+		}
+	}
+	// Interim consistency seam: Clerk remains inside the transaction so a failed
+	// PATCH rolls the DB change back. It runs before the revocation INSERT,
+	// however, so its network latency holds only this org's license-row lock and
+	// never the global revocation-snapshot singleton. A durable outbox would
+	// remove the remaining external-call-in-transaction window.
 	if h.clerk != nil {
 		clerkStripeCustomerID := stripeCustomerID
 		if req.Tier == "credits" {
 			clerkStripeCustomerID = ""
 		}
+		// A transport error can be outcome-ambiguous: Clerk may have applied the
+		// PATCH before the response was lost. Mark the attempt before sending so
+		// every error path performs bounded restoration after releasing DB locks.
+		clerkPatchAttempted = true
 		if err := h.clerk.UpdateOrgOnUpgrade(orgID, req.Tier, clerkStripeCustomerID, newKey); err != nil {
 			h.log.Error("admin grant-license: clerk metadata update failed", "error", err, "org_id", orgID)
+			rollbackBeforeClerk()
+			restoreClerk()
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "clerk metadata update failed"})
 			return
 		}
-		clerkSynced = true
+	}
+	if rotateKey && oldJTI != "" && !predecessorAlreadyRevoked {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'admin_tier_grant')`,
+			oldJTI, orgID,
+		)
+		if err != nil || tag.RowsAffected() != 1 {
+			h.log.Error("admin grant-license: revoke old jti failed", "error", err,
+				"rows_affected", tag.RowsAffected(), "org_id", orgID)
+			// The trigger may already hold the singleton even when the INSERT
+			// fails. Release DB locks before making the compensating network call.
+			rollbackBeforeClerk()
+			restoreClerk()
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		if clerkSynced {
-			if previousClerkKey != "" || previousClerkTier != "" || previousClerkStripeCustomerID != "" {
-				if restoreErr := h.clerk.UpdateOrgOnUpgrade(
-					orgID,
-					previousClerkTier,
-					previousClerkStripeCustomerID,
-					previousClerkKey,
-				); restoreErr != nil {
-					h.log.Error("admin grant-license: failed to restore Clerk metadata after commit failure", "error", restoreErr, "org_id", orgID)
-				}
-			} else if rotateKey {
-				if restoreErr := h.clerk.UpdateOrgLicenseKey(orgID, ""); restoreErr != nil {
-					h.log.Error("admin grant-license: failed to clear Clerk key after commit failure", "error", restoreErr, "org_id", orgID)
-				}
-			}
-		}
+		// Commit errors normally close pgx transactions, but explicitly release
+		// any remaining transaction state before the compensating network call.
+		rollbackBeforeClerk()
+		restoreClerk()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
 		return
 	}
 	h.log.Info("admin mutation applied", "action", "org.grant_license", "org_id", orgID,
-		"tier", req.Tier, "license_key_rotated", rotateKey, "clerk_synced", clerkSynced)
+		"tier", req.Tier, "license_key_rotated", rotateKey, "clerk_synced", clerkPatchAttempted)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"applied": true, "tier": req.Tier,
-		"license_key_rotated": rotateKey, "clerk_synced": clerkSynced,
+		"license_key_rotated": rotateKey, "clerk_synced": clerkPatchAttempted,
 	})
 }
 

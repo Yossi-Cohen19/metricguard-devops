@@ -202,9 +202,9 @@ func TestB1_GraceCancelSpellingCommits(t *testing.T) {
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	defer pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active)
-		 VALUES ($1, $2, $3, 'enterprise', now() + interval '30 days', true)`,
-		"mg_ent_grace", license.HashKey("mg_ent_grace"), org,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true)`,
+		license.HashKey("mg_ent_grace"), org,
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}

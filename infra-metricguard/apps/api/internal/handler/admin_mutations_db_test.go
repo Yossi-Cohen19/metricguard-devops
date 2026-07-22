@@ -97,9 +97,9 @@ func TestAdminSetOrgActive_DB(t *testing.T) {
 	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active)
-		 VALUES ($1, $2, $3, 'enterprise', now() + interval '30 days', true)`,
-		key, license.HashKey(key), org,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true)`,
+		license.HashKey(key), org,
 	); err != nil {
 		t.Fatalf("seed license: %v", err)
 	}
@@ -218,9 +218,9 @@ func seedOrgLicense(t *testing.T, pool *pgxpool.Pool, org, key string) {
 	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active, credits)
-		 VALUES ($1, $2, $3, 'credits', now() + interval '30 days', true, 10)`,
-		key, license.HashKey(key), org,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, credits)
+		 VALUES ($1, $2, 'credits', now() + interval '30 days', true, 10)`,
+		license.HashKey(key), org,
 	); err != nil {
 		t.Fatalf("seed license: %v", err)
 	}
@@ -427,9 +427,9 @@ func TestAdminAdjustCredits_RespectsReserved_DB(t *testing.T) {
 	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key, key_hash, org_id, tier, expires_at, active, credits, reserved_credits)
-		 VALUES ($1, $2, $3, 'credits', now() + interval '30 days', true, 10, 5)`,
-		key, license.HashKey(key), org,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, credits, reserved_credits)
+		 VALUES ($1, $2, 'credits', now() + interval '30 days', true, 10, 5)`,
+		license.HashKey(key), org,
 	); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

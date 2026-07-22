@@ -44,6 +44,10 @@ func NewLicenseHandler(db DB, log *slog.Logger, signer *license.Signer, clerk *i
 // pre-auth routes from being a cheap memory/CPU DoS target.
 const (
 	maxLicenseBodyBytes = 4 << 10
+	// A connected token with more than this much signed lifetime remains the
+	// current token. Rotating on every refresh would turn an ordinary polling
+	// path into an unbounded revocation-snapshot writer.
+	licenseRefreshRenewBefore = 7 * 24 * time.Hour
 	// Canonical UUID JTIs let one 3,500-entry, max-int64 page remain below the
 	// CLI's 512 KiB pre-parse response cap. Together with the client's bounded
 	// 64-page walk this covers 224,000 retained revocations.
@@ -285,6 +289,14 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("license refresh: begin tx", "error", err)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	var (
 		orgID, tier   string
 		active        bool
@@ -293,12 +305,19 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		paymentStatus string
 		pastDueSince  *time.Time
 		graceUntil    *time.Time
+		storedJWTEnc  []byte
 	)
-	err := h.db.QueryRow(ctx,
-		`SELECT org_id, tier, active, expires_at, legacy_key, payment_status, past_due_since, grace_until
-		 FROM licenses WHERE key_hash = $1`,
+	err = tx.QueryRow(ctx,
+		`SELECT org_id, tier, active, expires_at, legacy_key, payment_status,
+		        past_due_since, grace_until, jwt_token_enc
+		 FROM licenses
+		 WHERE key_hash = $1
+		 FOR UPDATE`,
 		license.HashKey(req.LicenseKey),
-	).Scan(&orgID, &tier, &active, &expiresAt, &legacyKey, &paymentStatus, &pastDueSince, &graceUntil)
+	).Scan(
+		&orgID, &tier, &active, &expiresAt, &legacyKey, &paymentStatus,
+		&pastDueSince, &graceUntil, &storedJWTEnc,
+	)
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			h.log.Error("license refresh: db error", "error", err)
@@ -312,12 +331,16 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "license deactivated"})
 		return
 	}
-	if time.Now().After(expiresAt) {
+	now := time.Now().UTC()
+	if now.After(expiresAt) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "license expired"})
 		return
 	}
 
-	jwtTier := license.AccessTierForActiveLicense(license.Tier(tier))
+	storedAccessTier := license.AccessTierForActiveLicense(license.Tier(tier))
+	effectiveTier := license.EffectiveTier(
+		storedAccessTier, paymentStatus, pastDueSince, graceUntil, now,
+	)
 
 	// BILLING-002: honor the billing lifecycle via the shared EffectiveTier
 	// helper (same definition used by the upload gate + /license/info). It
@@ -326,13 +349,63 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	// the org until the next sweep) AND once a past-due sub passes the dunning
 	// window — closing the "failed Enterprise sub keeps refreshing Enterprise
 	// JWTs indefinitely" gap. In-window orgs keep Enterprise (paid-through).
-	if eff := license.EffectiveTier(jwtTier, paymentStatus, pastDueSince, graceUntil, time.Now()); eff != jwtTier {
+	if effectiveTier != storedAccessTier {
 		h.log.Info("license refresh: effective tier downgrade, issuing lower-tier token",
-			"org_id", orgID, "from", jwtTier, "to", eff, "payment_status", paymentStatus)
-		jwtTier = eff
+			"org_id", orgID, "from", storedAccessTier, "to", effectiveTier,
+			"payment_status", paymentStatus)
 	}
 
-	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
+	var (
+		storedJWT     string
+		storedClaims  *license.Claims
+		storedRevoked bool
+	)
+	if len(storedJWTEnc) > 0 {
+		storedJWT, err = decodeJWT(h.cr, storedJWTEnc)
+		if err != nil {
+			h.log.Error("license refresh: decrypt stored jwt", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
+		storedClaims, err = h.signer.VerifyStoredLicenseJWT(storedJWT, orgID)
+		if err != nil {
+			h.log.Error("license refresh: verify stored jwt", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
+			storedClaims.JTI,
+		).Scan(&storedRevoked); err != nil {
+			h.log.Error("license refresh: read predecessor revocation", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
+
+		storedExpiry := time.Unix(storedClaims.ExpiresAt, 0).UTC()
+		storedNotBeforeValid := storedClaims.NotBefore == 0 || now.Unix() >= storedClaims.NotBefore
+		if storedClaims.Tier == effectiveTier &&
+			!storedRevoked &&
+			storedNotBeforeValid &&
+			storedExpiry.After(now.Add(licenseRefreshRenewBefore)) {
+			if err := tx.Commit(ctx); err != nil {
+				h.log.Error("license refresh: commit token reuse", "error", err, "org_id", orgID)
+				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+				return
+			}
+			if legacyKey {
+				w.Header().Set("X-MG-Deprecated", "Please regenerate your key at metricguard.io/settings — mg_pro_* keys are deprecated")
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"token":      storedJWT,
+				"expires_at": storedClaims.ExpiresAt,
+				"tier":       string(effectiveTier),
+			})
+			return
+		}
+	}
+
+	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, effectiveTier, 30*24*time.Hour)
 	if err != nil {
 		h.log.Error("license refresh: signing failed", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
@@ -346,10 +419,48 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
 		return
 	}
-	_, _ = h.db.Exec(ctx,
-		`UPDATE licenses SET jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
+	tag, err := tx.Exec(ctx,
+		`UPDATE licenses
+		 SET jwt_token_enc = $1, jwt_expires_at = $2
+		 WHERE org_id = $3 AND active = true`,
 		jwtEnc, jwtExp, orgID,
 	)
+	if err != nil || tag.RowsAffected() != 1 {
+		h.log.Error("license refresh: persist rotated jwt", "error", err,
+			"rows_affected", tag.RowsAffected(), "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+		return
+	}
+
+	// The row update precedes the revocation INSERT to preserve the project-wide
+	// licenses -> revocation-singleton lock order. An already-revoked stored token
+	// (for example after deactivate -> re-enable) keeps its existing tombstone;
+	// rotating it must not allocate another snapshot entry.
+	if storedClaims != nil && !storedRevoked {
+		reason := "license_refresh_renewal"
+		if storedClaims.Tier != effectiveTier {
+			reason = "license_refresh_tier_change"
+			if storedAccessTier == license.TierEnterprise && effectiveTier == license.TierCredits {
+				reason = "license_refresh_effective_downgrade"
+			}
+		}
+		tag, err = tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason) VALUES ($1, $2, $3)`,
+			storedClaims.JTI, orgID, reason,
+		)
+		if err != nil || tag.RowsAffected() != 1 {
+			h.log.Error("license refresh: revoke predecessor", "error", err,
+				"rows_affected", tag.RowsAffected(), "org_id", orgID)
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+			return
+		}
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		h.log.Error("license refresh: commit rotation", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "service temporarily unavailable"})
+		return
+	}
 
 	if legacyKey {
 		w.Header().Set("X-MG-Deprecated", "Please regenerate your key at metricguard.io/settings — mg_pro_* keys are deprecated")
@@ -358,7 +469,7 @@ func (h *LicenseHandler) Refresh(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":      jwt,
 		"expires_at": jwtExp.Unix(),
-		"tier":       string(jwtTier),
+		"tier":       string(effectiveTier),
 	})
 }
 
@@ -427,6 +538,13 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "license rotation failed"})
 		return
 	}
+	oldClaims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
+	if verifyErr != nil {
+		h.log.Error("failed to verify existing license JWT", "error", verifyErr, "org_id", orgID)
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "license rotation failed"})
+		return
+	}
+	oldJTI := oldClaims.JTI
 
 	// G1-11: enforce the 24h cool-down. An attacker who briefly read
 	// the current key cannot weaponise the rotation endpoint to lock
@@ -499,7 +617,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+	if oldJTI != "" {
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO revoked_jwts (jti, org_id, reason)
 			 VALUES ($1, $2, 'license_rotation')

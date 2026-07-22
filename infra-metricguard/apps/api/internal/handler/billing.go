@@ -587,12 +587,19 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	if err := tx.QueryRow(ctx,
 		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
 		orgID,
-	).Scan(&oldJWTEnc); err == nil {
+	).Scan(&oldJWTEnc); err != nil {
+		return nil, fmt.Errorf("read old enterprise jwt on upgrade: %w", err)
+	}
+	if len(oldJWTEnc) > 0 {
 		oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
 		if decErr != nil {
 			return nil, fmt.Errorf("decrypt old enterprise jwt on upgrade: %w", decErr)
 		}
-		oldJTI, _ = license.ExtractJTI(oldJWT)
+		claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
+		if verifyErr != nil {
+			return nil, fmt.Errorf("verify old enterprise jwt on upgrade: %w", verifyErr)
+		}
+		oldJTI = claims.JTI
 	}
 
 	// B-1: write key_hash + sealed JWT.
@@ -997,7 +1004,11 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	if decErr != nil {
 		return nil, fmt.Errorf("decrypt old subscription jwt: %w", decErr)
 	}
-	oldJTI, _ = license.ExtractJTI(oldJWT)
+	claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
+	if verifyErr != nil {
+		return nil, fmt.Errorf("verify old subscription jwt: %w", verifyErr)
+	}
+	oldJTI = claims.JTI
 
 	// B-1: write key_hash + sealed JWT.
 	jwtEnc, err := encodeJWT(h.cr, jwt)

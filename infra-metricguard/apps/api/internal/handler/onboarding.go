@@ -464,22 +464,29 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		return false, "", 0, fmt.Errorf("encrypt recovery JWT: %w", err)
 	}
 
-	oldJWT, err := decodeJWT(h.cr, oldJWTEnc)
-	if err != nil {
-		return false, "", 0, fmt.Errorf("decrypt old recovery jwt: %w", err)
-	}
-	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'self_provision_recovery')
-			 ON CONFLICT (jti) DO NOTHING`,
-			oldJTI, orgID,
-		); err != nil {
-			return false, "", 0, fmt.Errorf("revoke old recovery jti: %w", err)
+	var (
+		oldJTI                    string
+		predecessorAlreadyRevoked bool
+	)
+	if len(oldJWTEnc) > 0 {
+		oldJWT, err := decodeJWT(h.cr, oldJWTEnc)
+		if err != nil {
+			return false, "", 0, fmt.Errorf("decrypt old recovery jwt: %w", err)
+		}
+		claims, err := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
+		if err != nil {
+			return false, "", 0, fmt.Errorf("verify old recovery jwt: %w", err)
+		}
+		oldJTI = claims.JTI
+		if err := tx.QueryRow(ctx,
+			`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
+			oldJTI,
+		).Scan(&predecessorAlreadyRevoked); err != nil {
+			return false, "", 0, fmt.Errorf("read old recovery revocation: %w", err)
 		}
 	}
 
-	if _, err := tx.Exec(ctx, `
+	tag, err := tx.Exec(ctx, `
 		UPDATE licenses
 		SET tier = $1,
 		    key_hash = $2,
@@ -487,17 +494,64 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		    jwt_expires_at = $4,
 		    legacy_key = false
 		WHERE org_id = $5 AND active = true
-	`, dbTier, license.HashKey(newKey), jwtEnc, jwtExp, orgID); err != nil {
+	`, dbTier, license.HashKey(newKey), jwtEnc, jwtExp, orgID)
+	if err != nil {
 		return false, "", 0, fmt.Errorf("update recovered license: %w", err)
 	}
+	if tag.RowsAffected() != 1 {
+		return false, "", 0, errors.New("update recovered license: unexpected row count")
+	}
 
+	// Keep the transaction for the existing rollback/key contract, but do the
+	// external PATCH before acquiring the global revocation singleton. A slow
+	// Clerk call therefore blocks only this org's locked license row. A durable
+	// outbox remains the longer-term way to remove the network call entirely.
+	clerkPatchAttempted := true
+	rollbackBeforeClerk := func() {
+		rollbackCtx, rollbackCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = tx.Rollback(rollbackCtx)
+		rollbackCancel()
+	}
+	clearClerkKey := func() {
+		if !clerkPatchAttempted {
+			return
+		}
+		if clearErr := h.clerk.UpdateOrgLicenseKey(orgID, ""); clearErr != nil {
+			h.log.Error("self-provision recovery: failed to clear Clerk key after DB failure",
+				"error", clearErr, "org_id", orgID)
+		}
+	}
 	if err := h.clerk.UpdateOrgOnUpgrade(orgID, dbTier, stripeCustomerID, newKey); err != nil {
+		// A transport failure can be post-apply. Release the license-row lock,
+		// then restore the known precondition (no usable Clerk key) before
+		// returning the DB error path.
+		rollbackBeforeClerk()
+		clearClerkKey()
 		return false, "", 0, fmt.Errorf("patch recovered key to Clerk: %w", err)
+	}
+	if oldJTI != "" && !predecessorAlreadyRevoked {
+		tag, err = tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'self_provision_recovery')`,
+			oldJTI, orgID,
+		)
+		if err != nil || tag.RowsAffected() != 1 {
+			// A failing trigger can still hold the revocation singleton. Release
+			// the transaction before the compensating Clerk request.
+			rollbackBeforeClerk()
+			clearClerkKey()
+			if err != nil {
+				return false, "", 0, fmt.Errorf("revoke old recovery jti: %w", err)
+			}
+			return false, "", 0, errors.New("revoke old recovery jti: unexpected row count")
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		// Best-effort cleanup: avoid leaving Clerk with a freshly displayed
-		// key that the DB did not commit. The old DB key remains authoritative.
-		_ = h.clerk.UpdateOrgLicenseKey(orgID, "")
+		// key that the DB did not commit. Explicitly close any transaction state
+		// before the network call so no row or singleton lock can remain held.
+		rollbackBeforeClerk()
+		clearClerkKey()
 		return false, "", 0, fmt.Errorf("commit recovery tx: %w", err)
 	}
 

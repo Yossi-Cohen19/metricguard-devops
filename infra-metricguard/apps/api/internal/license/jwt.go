@@ -333,13 +333,9 @@ func b64url(b []byte) string {
 }
 
 // ExtractJTI decodes the JWT payload (header.payload.signature) without
-// verifying the Ed25519 signature and returns the `jti` claim.
-//
-// Used for revocation bookkeeping when the API rotates a license: the
-// caller has the row that produced the token in hand, so signature
-// verification adds no new trust — we only need the jti string to
-// publish in the revocation list. Returns ("", nil) when the input is
-// empty or malformed; the caller treats that as "nothing to revoke".
+// verifying the Ed25519 signature and returns the `jti` claim. Production
+// revocation writers must use VerifyStoredLicenseJWT instead; this parser is
+// retained for diagnostics and tests that already hold a freshly signed token.
 func ExtractJTI(token string) (string, error) {
 	if token == "" {
 		return "", nil
@@ -359,16 +355,87 @@ func ExtractJTI(token string) (string, error) {
 	return c.JTI, nil
 }
 
+// VerifyStoredLicenseJWT verifies a signer-owned connected license token read
+// from jwt_token_enc for revocation bookkeeping. Unlike VerifyLicenseJWT, this
+// path deliberately permits an expired token: expiry is exactly when a renewal
+// writer most needs to recover and revoke the predecessor JTI.
+//
+// Connected license tokens have carried type="license" since the original
+// launch signer. Only iss/aud were added later, so missing issuer/audience are
+// the source-audited legacy compatibility seam; when either is present it must
+// match exactly. There is no legitimate connected-token generation that omits
+// type or JTI, and every issued JTI is uuid.NewString() canonical form.
+func (s *Signer) VerifyStoredLicenseJWT(token, expectedSubject string) (*Claims, error) {
+	if expectedSubject == "" {
+		return nil, errors.New("license/jwt: expected stored token subject is missing")
+	}
+	c, err := s.verifySignedClaims(token)
+	if err != nil {
+		return nil, err
+	}
+	if c.Subject == "" || c.Subject != expectedSubject {
+		return nil, errors.New("license/jwt: stored token subject mismatch")
+	}
+	if c.Type != TypeLicense {
+		return nil, errors.New("license/jwt: stored token is not a connected license token")
+	}
+	if c.IssuedAt <= 0 || c.ExpiresAt <= c.IssuedAt {
+		return nil, errors.New("license/jwt: stored token has an invalid signed lifetime")
+	}
+	legacyEnvelope := c.Issuer == "" && c.Audience == ""
+	currentEnvelope := c.Issuer == jwtIssuer && c.Audience == jwtAudienceCLI
+	if !legacyEnvelope && !currentEnvelope {
+		return nil, errors.New("license/jwt: stored token issuer or audience mismatch")
+	}
+	parsedJTI, err := uuid.Parse(c.JTI)
+	if err != nil || parsedJTI.String() != c.JTI {
+		return nil, errors.New("license/jwt: stored token jti is missing or noncanonical")
+	}
+	return c, nil
+}
+
 // VerifyLicenseJWT verifies the Ed25519 signature and the time claims of a
 // presented license JWT and returns its Claims. B-2: this is the server's
 // JWT-verify path so /license/validate can reject a presented token whose jti
 // has been revoked (or whose signature/exp is invalid). Distinct from
-// ExtractJTI, which intentionally does NOT verify (it is only used to record a
-// revocation for a token the server already trusts).
+// VerifyStoredLicenseJWT, whose separate policy intentionally accepts expired
+// signer-owned tokens for revocation bookkeeping.
 func (s *Signer) VerifyLicenseJWT(token string) (*Claims, error) {
+	c, err := s.verifySignedClaims(token)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC().Unix()
+	if c.ExpiresAt != 0 && now > c.ExpiresAt {
+		return nil, errors.New("license/jwt: token expired")
+	}
+	if c.NotBefore != 0 && now < c.NotBefore {
+		return nil, errors.New("license/jwt: token not yet valid")
+	}
+	return c, nil
+}
+
+func (s *Signer) verifySignedClaims(token string) (*Claims, error) {
+	if s == nil || len(s.priv) != ed25519.PrivateKeySize {
+		return nil, errors.New("license/jwt: signer is not initialized")
+	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("license/jwt: malformed token")
+	}
+	headerJSON, err := base64.RawURLEncoding.DecodeString(parts[0])
+	if err != nil {
+		return nil, fmt.Errorf("license/jwt: bad header encoding: %w", err)
+	}
+	var header struct {
+		Algorithm string `json:"alg"`
+		Type      string `json:"typ"`
+	}
+	if err := json.Unmarshal(headerJSON, &header); err != nil {
+		return nil, fmt.Errorf("license/jwt: bad header json: %w", err)
+	}
+	if header.Algorithm != "EdDSA" || header.Type != "JWT" {
+		return nil, errors.New("license/jwt: invalid token header")
 	}
 	signingInput := parts[0] + "." + parts[1]
 	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
@@ -386,13 +453,6 @@ func (s *Signer) VerifyLicenseJWT(token string) (*Claims, error) {
 	var c Claims
 	if err := json.Unmarshal(payload, &c); err != nil {
 		return nil, fmt.Errorf("license/jwt: bad payload json: %w", err)
-	}
-	now := time.Now().UTC().Unix()
-	if c.ExpiresAt != 0 && now > c.ExpiresAt {
-		return nil, errors.New("license/jwt: token expired")
-	}
-	if c.NotBefore != 0 && now < c.NotBefore {
-		return nil, errors.New("license/jwt: token not yet valid")
 	}
 	return &c, nil
 }

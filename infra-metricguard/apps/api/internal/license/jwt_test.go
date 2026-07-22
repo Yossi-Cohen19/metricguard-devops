@@ -72,6 +72,56 @@ func TestSignLicenseJWT_RoundTrip(t *testing.T) {
 	}
 }
 
+func TestFeaturesForTierPaidEngineAndUploadParity(t *testing.T) {
+	for _, tier := range []Tier{TierCredits, TierBasic, TierEnterprise} {
+		features := featuresForTier(tier)
+		for _, name := range []string{
+			"semgrep", "dfa", "python_ssa", "go_ssa", "ts_ssa", "cs_ssa",
+			"java_ssa", "signal_quality", "cloud_sdk_scanners", "upload",
+		} {
+			if got := features[name]; got != true {
+				t.Errorf("featuresForTier(%q)[%q]: want true, got %v", tier, name, got)
+			}
+		}
+	}
+}
+
+func TestSignCreditsJWTAdvertisesCloudScannersAndUpload(t *testing.T) {
+	s := devSigner(t)
+	tok, _, err := s.SignLicenseJWT("org_credits", TierCredits, 30*24*time.Hour)
+	if err != nil {
+		t.Fatalf("SignLicenseJWT: %v", err)
+	}
+	parts := strings.Split(tok, ".")
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	var claims Claims
+	if err := json.Unmarshal(payload, &claims); err != nil {
+		t.Fatalf("unmarshal claims: %v", err)
+	}
+	if claims.Tier != TierCredits {
+		t.Fatalf("tier: want credits, got %q", claims.Tier)
+	}
+	for _, name := range []string{"cloud_sdk_scanners", "upload"} {
+		if got := claims.Features[name]; got != true {
+			t.Errorf("signed Credits features[%q]: want true, got %v", name, got)
+		}
+	}
+}
+
+func TestFeaturesForTierDoesNotAdvertiseEnterpriseOnlyControls(t *testing.T) {
+	for _, tier := range []Tier{TierCredits, TierBasic, TierEnterprise} {
+		features := featuresForTier(tier)
+		for _, name := range []string{"lcfl", "offline", "on_prem", "staged_scan", "pr_comment"} {
+			if _, exists := features[name]; exists {
+				t.Errorf("featuresForTier(%q) unexpectedly advertises %q", tier, name)
+			}
+		}
+	}
+}
+
 func TestSignDeepScanToken_HasShortExpiry(t *testing.T) {
 	s := devSigner(t)
 	tok, exp, err := s.SignDeepScanToken("org_acme", 0) // default 24h
@@ -258,5 +308,146 @@ func TestSigner_RejectsTamperedToken(t *testing.T) {
 	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
 	if ed25519.Verify(pub, signingInput, sig) {
 		t.Fatal("tampered token verified — signature is not actually being checked")
+	}
+}
+
+func signStoredClaimsForTest(t *testing.T, signer *Signer, claims Claims) string {
+	t.Helper()
+	token, err := signer.sign(claims)
+	if err != nil {
+		t.Fatalf("sign stored claims: %v", err)
+	}
+	return token
+}
+
+func signStoredClaimsWithHeaderForTest(
+	t *testing.T, signer *Signer, claims Claims, algorithm, tokenType string,
+) string {
+	t.Helper()
+	headerJSON, err := json.Marshal(map[string]string{"alg": algorithm, "typ": tokenType})
+	if err != nil {
+		t.Fatalf("marshal test header: %v", err)
+	}
+	payloadJSON, err := json.Marshal(claims)
+	if err != nil {
+		t.Fatalf("marshal test claims: %v", err)
+	}
+	signingInput := b64url(headerJSON) + "." + b64url(payloadJSON)
+	signature := ed25519.Sign(signer.priv, []byte(signingInput))
+	return signingInput + "." + b64url(signature)
+}
+
+func validStoredClaimsForTest() Claims {
+	now := time.Now().UTC()
+	return Claims{
+		Subject:   "org_stored",
+		Issuer:    jwtIssuer,
+		Audience:  jwtAudienceCLI,
+		Tier:      TierEnterprise,
+		Type:      TypeLicense,
+		IssuedAt:  now.Add(-48 * time.Hour).Unix(),
+		NotBefore: now.Add(-48*time.Hour - jwtNotBeforeSkew).Unix(),
+		ExpiresAt: now.Add(-24 * time.Hour).Unix(),
+		JTI:       "123e4567-e89b-12d3-a456-426614174000",
+	}
+}
+
+func TestVerifyStoredLicenseJWT_AllowsExpiredAndExactLegacyEnvelope(t *testing.T) {
+	signer := devSigner(t)
+	claims := validStoredClaimsForTest()
+	token := signStoredClaimsForTest(t, signer, claims)
+
+	got, err := signer.VerifyStoredLicenseJWT(token, claims.Subject)
+	if err != nil {
+		t.Fatalf("expired signer-owned token rejected: %v", err)
+	}
+	if got.JTI != claims.JTI || got.ExpiresAt != claims.ExpiresAt {
+		t.Fatalf("verified claims = %+v, want jti=%q exp=%d", got, claims.JTI, claims.ExpiresAt)
+	}
+	if _, err := signer.VerifyLicenseJWT(token); err == nil {
+		t.Fatal("ordinary presented-token verification accepted expired token")
+	}
+
+	claims.Issuer = ""
+	claims.Audience = ""
+	legacy := signStoredClaimsForTest(t, signer, claims)
+	if _, err := signer.VerifyStoredLicenseJWT(legacy, claims.Subject); err != nil {
+		t.Fatalf("paired pre-issuer legacy envelope rejected: %v", err)
+	}
+}
+
+func TestVerifyStoredLicenseJWT_RejectsUntrustedOrNoncanonicalPredecessors(t *testing.T) {
+	signer := devSigner(t)
+	base := validStoredClaimsForTest()
+
+	tests := []struct {
+		name            string
+		mutate          func(*Claims)
+		expectedSubject string
+	}{
+		{name: "wrong subject", expectedSubject: "org_other"},
+		{name: "missing subject", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Subject = "" }},
+		{name: "deep scan type", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Type = TypeDeepScan }},
+		{name: "missing type", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Type = "" }},
+		{name: "wrong issuer", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Issuer = "foreign" }},
+		{name: "wrong audience", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Audience = "foreign" }},
+		{name: "partial legacy issuer", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Audience = "" }},
+		{name: "partial legacy audience", expectedSubject: base.Subject, mutate: func(c *Claims) { c.Issuer = "" }},
+		{name: "missing jti", expectedSubject: base.Subject, mutate: func(c *Claims) { c.JTI = "" }},
+		{name: "uppercase jti", expectedSubject: base.Subject, mutate: func(c *Claims) { c.JTI = strings.ToUpper(c.JTI) }},
+		{name: "compact jti", expectedSubject: base.Subject, mutate: func(c *Claims) { c.JTI = strings.ReplaceAll(c.JTI, "-", "") }},
+		{name: "missing issued at", expectedSubject: base.Subject, mutate: func(c *Claims) { c.IssuedAt = 0 }},
+		{name: "invalid lifetime", expectedSubject: base.Subject, mutate: func(c *Claims) { c.ExpiresAt = c.IssuedAt }},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			claims := base
+			if tc.mutate != nil {
+				tc.mutate(&claims)
+			}
+			token := signStoredClaimsForTest(t, signer, claims)
+			if _, err := signer.VerifyStoredLicenseJWT(token, tc.expectedSubject); err == nil {
+				t.Fatal("invalid stored predecessor was accepted")
+			}
+		})
+	}
+
+	foreign := devSigner(t)
+	foreignToken := signStoredClaimsForTest(t, foreign, base)
+	if _, err := signer.VerifyStoredLicenseJWT(foreignToken, base.Subject); err == nil {
+		t.Fatal("foreign signer token was accepted")
+	}
+
+	tamperedParts := strings.Split(signStoredClaimsForTest(t, signer, base), ".")
+	tamperedParts[1] = b64url([]byte(`{"sub":"org_stored"}`))
+	if _, err := signer.VerifyStoredLicenseJWT(strings.Join(tamperedParts, "."), base.Subject); err == nil {
+		t.Fatal("tampered stored token was accepted")
+	}
+}
+
+func TestVerifyStoredLicenseJWT_RejectsInvalidSignedHeaderAndNilSigner(t *testing.T) {
+	signer := devSigner(t)
+	claims := validStoredClaimsForTest()
+	for _, tc := range []struct {
+		name, algorithm, tokenType string
+	}{
+		{name: "wrong algorithm", algorithm: "HS256", tokenType: "JWT"},
+		{name: "wrong type", algorithm: "EdDSA", tokenType: "REVOCATION"},
+		{name: "missing header", algorithm: "", tokenType: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			token := signStoredClaimsWithHeaderForTest(
+				t, signer, claims, tc.algorithm, tc.tokenType,
+			)
+			if _, err := signer.VerifyStoredLicenseJWT(token, claims.Subject); err == nil {
+				t.Fatal("invalid signed header was accepted")
+			}
+		})
+	}
+
+	var nilSigner *Signer
+	if _, err := nilSigner.VerifyStoredLicenseJWT("x.y.z", claims.Subject); err == nil {
+		t.Fatal("nil signer did not fail closed")
 	}
 }
