@@ -10,7 +10,7 @@ const footerUtm = (path: string) => {
 export function SiteFooter() {
   return (
     <footer className="border-t border-border">
-      <div className="mx-auto flex max-w-6xl flex-col items-center gap-6 px-4 py-10 md:flex-row md:justify-between md:px-6">
+      <div className="mx-auto flex max-w-6xl flex-col items-center gap-6 px-4 pb-6 pt-10 md:flex-row md:justify-between md:px-6">
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Shield className="h-4 w-4 text-primary" />
           <span className="font-medium text-foreground">MetricGuard</span>
@@ -55,7 +55,7 @@ export function SiteFooter() {
             Refunds
           </Link>
           <a
-            href="mailto:security@metricguard.io"
+            href="mailto:support@metricguard.io?subject=Security%20report"
             className="hover:text-foreground transition-colors"
           >
             Security
@@ -69,6 +69,12 @@ export function SiteFooter() {
         </div>
 
         <p className="text-xs text-muted-foreground">Built for platform engineers.</p>
+      </div>
+
+      <div className="mx-auto max-w-6xl px-4 pb-10 md:px-6">
+        <p className="text-center text-xs text-muted-foreground md:text-left">
+          MetricGuard, Corp. &middot; 131 Continental Dr, Suite 305, Newark, DE 19713, USA
+        </p>
       </div>
     </footer>
   );

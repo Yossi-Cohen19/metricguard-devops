@@ -17,6 +17,11 @@ export default function RefundsPage() {
       </h1>
       <p className="mt-4 text-sm text-muted-foreground">Last updated June 29, 2026.</p>
 
+      <p className="mt-8 text-sm leading-7 text-muted-foreground">
+        This policy applies to purchases from MetricGuard, Corp., a Delaware corporation with its
+        business address at 131 Continental Dr, Suite 305, Newark, DE 19713, USA.
+      </p>
+
       <div className="mt-10 space-y-8 text-sm leading-7 text-muted-foreground">
         <section>
           <h2 className="text-xl font-semibold text-foreground">Credits</h2>

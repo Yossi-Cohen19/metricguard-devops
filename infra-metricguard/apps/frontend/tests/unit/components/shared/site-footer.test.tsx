@@ -9,6 +9,15 @@ describe('<SiteFooter />', () => {
     expect(screen.queryByText(/status\.metricguard\.io/)).toBeNull();
   });
 
+  // P8-LGL-010: the legal entity line is a compliance surface, not decoration.
+  // Pinned so a future footer edit cannot silently drop it.
+  it('renders the legal entity name and registered business address', () => {
+    render(<SiteFooter />);
+    const line = screen.getByText(/MetricGuard, Corp\./);
+    expect(line.textContent).toContain('MetricGuard, Corp.');
+    expect(line.textContent).toContain('131 Continental Dr, Suite 305, Newark, DE 19713, USA');
+  });
+
   it('renders legal policy links with footer UTM', () => {
     render(<SiteFooter />);
     for (const [name, path] of [
@@ -28,7 +37,7 @@ describe('<SiteFooter />', () => {
     render(<SiteFooter />);
     expect(screen.getByRole('link', { name: /^security$/i })).toHaveAttribute(
       'href',
-      'mailto:security@metricguard.io',
+      'mailto:support@metricguard.io?subject=Security%20report',
     );
     expect(screen.getByRole('link', { name: /^support$/i })).toHaveAttribute(
       'href',
