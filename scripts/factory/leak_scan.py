@@ -66,9 +66,11 @@ large files, and produces stable output so it can gate a build pipeline.
 
 from __future__ import annotations
 
+import bz2
 import hashlib
 import io
 import json
+import lzma
 import os
 import re
 import stat
@@ -76,16 +78,26 @@ import struct
 import subprocess
 import tempfile
 import zipfile
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
+
+from metricguard.core import rulepack as _rulepack
 
 try:
     from scripts.factory.compile_policy import load_compile_policy
 except ModuleNotFoundError:  # Direct ``python scripts/factory/leak_scan.py``.
     from compile_policy import load_compile_policy
 
-__all__ = ["Finding", "ExpectedPack", "load_expected_pack", "scan_artifact"]
+__all__ = [
+    "ExpectedPack",
+    "Finding",
+    "RulepackVerificationMaterial",
+    "load_expected_pack",
+    "load_rulepack_verification_material",
+    "scan_artifact",
+]
 
 # ── Byte budgets ────────────────────────────────────────────────────
 # Read at most this many bytes of any single file for a full text scan.
@@ -173,22 +185,9 @@ _PRIVATE_REPORT_MARKERS = (
     "agent_sync/",
 )
 
-# Protection profiles a release-mode rulepack is permitted to declare.
-# "protected-local-rulepack" was the pre-DEC-010(i) signed+plaintext-DEFLATE
-# profile (kept accepted for any already-built artifact still in flight).
-# "protected-local-rulepack-encrypted-v1" is the DEC-010(i)-graduated profile
-# the R1 pack builder now emits (AES-256-GCM at-rest blob encryption; see
-# metricguard.core.rulepack.DEFAULT_PROTECTION_PROFILE). The pack itself
-# (digest, key id, declared profile) is pinned solely via the expected-pack
-# descriptor regenerated at build time — never hardcoded here.
-_ACCEPTED_PROTECTION_PROFILES = frozenset(
-    {
-        "protected-local-rulepack",
-        "protected-local-rulepack-encrypted-v1",
-        "enterprise-strict",
-        "enterprise-standard",
-    }
-)
+# Release opacity has exactly one accepted construction. Historical plaintext
+# or merely self-declared profiles never receive the encrypted-pack exemption.
+_RELEASE_PROTECTION_PROFILE = "protected-local-rulepack-encrypted-v1"
 
 # Environment variables that would override rulepack trust or the active
 # rules directory. Their presence in release mode is a finding — release trust
@@ -210,8 +209,8 @@ _JWT_RE = re.compile(
     r"\.[A-Za-z0-9_\-]{8,}"
     r"(?![A-Za-z0-9_])"
 )
-_RULES_DECL_RE = re.compile(r"(?m)^rules:")
-_RULE_ID_RE = re.compile(r"(?m)^\s*-?\s*id:\s*MG-[A-Z]")
+_RULES_DECL_RE = re.compile(r"(?m)^\ufeff?rules[ \t]*:")
+_RULE_ID_RE = re.compile(r"(?m)^\s*-?\s*id[ \t]*:\s*MG-[A-Z]")
 _AWS_KEY_RE = re.compile(r"(?<![A-Z0-9])AKIA[0-9A-Z]{16}(?![0-9A-Z])")
 _STRIPE_LIVE_RE = re.compile(r"(?<![A-Za-z0-9_])sk_live_[A-Za-z0-9]{10,}")
 _MG_TOKEN_ASSIGN_RE = re.compile(
@@ -432,6 +431,155 @@ class ExpectedPack:
     sha256: str
     key_id: str
     protection_profile: str
+    trust_root_digest: str = ""
+    rulepack_version: str | None = None
+    engine_build_id: str | None = None
+
+
+@dataclass(frozen=True)
+class _StableFileIdentity:
+    device: int
+    inode: int
+    mode: int
+    size: int
+    mtime_ns: int
+    ctime_ns: int
+
+
+@dataclass(frozen=True)
+class _BoundKeyFile:
+    path: Path
+    material: bytes
+    file_sha256: str
+    material_sha256: str
+    identity: _StableFileIdentity
+    secret: bool
+
+
+@dataclass(frozen=True)
+class RulepackVerificationMaterial:
+    """Bound key-file inputs used for complete protected-pack verification.
+
+    Secret bytes stay in memory and are deliberately excluded from evidence;
+    :meth:`evidence_record` exposes only public identity and SHA-256 digests.
+    """
+
+    public_key: _BoundKeyFile
+    obfuscation_key: _BoundKeyFile
+
+    def evidence_record(self) -> dict[str, object]:
+        public = self.public_key.material
+        return {
+            "public_key": {
+                "source": "caller-supplied file",
+                "file_sha256": self.public_key.file_sha256,
+                "material_sha256": self.public_key.material_sha256,
+                "size_bytes": self.public_key.identity.size,
+                "signer_key_id": _rulepack.signer_key_id_for_pubkey(public),
+                "trust_root_digest": _rulepack.trust_root_digest_for_pubkey(public),
+            },
+            "obfuscation_key": {
+                "source": "caller-supplied secret file (path and bytes redacted)",
+                "file_sha256": self.obfuscation_key.file_sha256,
+                "material_sha256": self.obfuscation_key.material_sha256,
+                "size_bytes": self.obfuscation_key.identity.size,
+            },
+        }
+
+    def verify_unchanged(self) -> None:
+        _verify_bound_key_file(self.public_key, label="rulepack public key")
+        _verify_bound_key_file(
+            self.obfuscation_key,
+            label="rulepack obfuscation key",
+        )
+
+
+def _stable_identity(metadata: os.stat_result) -> _StableFileIdentity:
+    return _StableFileIdentity(
+        device=metadata.st_dev,
+        inode=metadata.st_ino,
+        mode=metadata.st_mode,
+        size=metadata.st_size,
+        mtime_ns=metadata.st_mtime_ns,
+        ctime_ns=metadata.st_ctime_ns,
+    )
+
+
+def _read_bound_key_file(path: Path | str, *, label: str, secret: bool) -> _BoundKeyFile:
+    key_path = Path(path).absolute()
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(key_path, flags)
+    except OSError as exc:
+        raise ValueError(f"{label} file is unavailable or is a link") from exc
+    try:
+        before = os.fstat(descriptor)
+        identity = _stable_identity(before)
+        if not stat.S_ISREG(before.st_mode):
+            raise ValueError(f"{label} file is not a regular file")
+        if secret and stat.S_IMODE(before.st_mode) & 0o077:
+            raise ValueError(f"{label} file must not be group/world accessible")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            raw_file = stream.read(4097)
+        after = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    if _stable_identity(after) != identity or len(raw_file) > 4096:
+        raise ValueError(f"{label} file changed while it was read or is oversized")
+    try:
+        encoded = raw_file.decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{label} file must contain a 64-hex-character key") from exc
+    stripped = encoded.strip()
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", stripped):
+        raise ValueError(f"{label} file must contain a 64-hex-character key")
+    material = bytes.fromhex(stripped)
+    return _BoundKeyFile(
+        path=key_path,
+        material=material,
+        file_sha256=hashlib.sha256(raw_file).hexdigest(),
+        material_sha256=hashlib.sha256(material).hexdigest(),
+        identity=identity,
+        secret=secret,
+    )
+
+
+def _verify_bound_key_file(bound: _BoundKeyFile, *, label: str) -> None:
+    current = _read_bound_key_file(bound.path, label=label, secret=bound.secret)
+    if (
+        current.identity != bound.identity
+        or current.file_sha256 != bound.file_sha256
+        or current.material_sha256 != bound.material_sha256
+    ):
+        raise ValueError(f"{label} file changed during artifact scanning")
+
+
+def load_rulepack_verification_material(
+    public_key_file: Path | str,
+    obfuscation_key_file: Path | str,
+) -> RulepackVerificationMaterial:
+    """Load stable public/secret key files without exposing secret content."""
+
+    public_key = _read_bound_key_file(
+        public_key_file,
+        label="rulepack public key",
+        secret=False,
+    )
+    obfuscation_key = _read_bound_key_file(
+        obfuscation_key_file,
+        label="rulepack obfuscation key",
+        secret=True,
+    )
+    if (
+        (public_key.identity.device, public_key.identity.inode)
+        == (obfuscation_key.identity.device, obfuscation_key.identity.inode)
+        or public_key.material_sha256 == obfuscation_key.material_sha256
+    ):
+        raise ValueError(
+            "rulepack obfuscation key must be secret material distinct from "
+            "the public signing key"
+        )
+    return RulepackVerificationMaterial(public_key, obfuscation_key)
 
 
 @dataclass
@@ -452,15 +600,19 @@ def load_expected_pack(path: Path | str) -> ExpectedPack:
     """Load the pinned pack descriptor from a JSON file.
 
     The descriptor file is regenerated by the pack build for the locked rules
-    tree (a JSON object with ``sha256``, ``key_id`` and ``protection_profile``
-    keys) and handed to the scanner — the scanner itself never pins a digest.
+    tree and handed to the scanner — the scanner itself never pins a digest.
     """
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
         raise ValueError(f"expected-pack descriptor {path} must be a JSON object")
     missing = [
         key
-        for key in ("sha256", "key_id", "protection_profile")
+        for key in (
+            "sha256",
+            "key_id",
+            "protection_profile",
+            "trust_root_digest",
+        )
         if not raw.get(key)
     ]
     if missing:
@@ -472,6 +624,17 @@ def load_expected_pack(path: Path | str) -> ExpectedPack:
         sha256=str(raw["sha256"]),
         key_id=str(raw["key_id"]),
         protection_profile=str(raw["protection_profile"]),
+        trust_root_digest=str(raw["trust_root_digest"]),
+        rulepack_version=(
+            str(raw["rulepack_version"])
+            if raw.get("rulepack_version") is not None
+            else None
+        ),
+        engine_build_id=(
+            str(raw["engine_build_id"])
+            if raw.get("engine_build_id") is not None
+            else None
+        ),
     )
 
 
@@ -485,10 +648,21 @@ def _normalize_expected(expected_pack: object) -> ExpectedPack | None:
             sha256=str(expected_pack.get("sha256", "")),
             key_id=str(expected_pack.get("key_id", "")),
             protection_profile=str(expected_pack.get("protection_profile", "")),
+            trust_root_digest=str(expected_pack.get("trust_root_digest", "")),
+            rulepack_version=(
+                str(expected_pack["rulepack_version"])
+                if expected_pack.get("rulepack_version") is not None
+                else None
+            ),
+            engine_build_id=(
+                str(expected_pack["engine_build_id"])
+                if expected_pack.get("engine_build_id") is not None
+                else None
+            ),
         )
     raise TypeError(
         "expected_pack must be None, an ExpectedPack, or a dict with "
-        "sha256/key_id/protection_profile keys"
+        "sha256/key_id/protection_profile/trust_root_digest keys"
     )
 
 
@@ -667,6 +841,71 @@ def _looks_like_semgrep_rules(text: str) -> bool:
     return bool(_RULES_DECL_RE.search(text) and _RULE_ID_RE.search(text))
 
 
+_RENAMED_SOURCE_SIGNATURES: tuple[
+    tuple[str, tuple[re.Pattern[str], ...], re.Pattern[str]], ...
+] = (
+    (
+        "Go",
+        (
+            re.compile(r"(?m)^\s*package\s+[A-Za-z_][A-Za-z0-9_]*\s*$"),
+            re.compile(r"(?m)^\s*import\s*(?:\(|\")"),
+            re.compile(
+                r"(?m)^\s*func\s+(?:\([^\n)]*\)\s*)?[A-Za-z_]"
+                r"[A-Za-z0-9_]*\s*\("
+            ),
+        ),
+        re.compile(r"(?i)(?:metricguard|opentelemetry|prometheus)"),
+    ),
+    (
+        "Java",
+        (
+            re.compile(r"(?m)^\s*package\s+[A-Za-z_][\w.]*\s*;"),
+            re.compile(r"(?m)^\s*import\s+[A-Za-z_][\w.*]*\s*;"),
+            re.compile(
+                r"(?m)^\s*(?:(?:public|protected|private|abstract|final|static)\s+)*"
+                r"(?:class|interface|enum|record)\s+[A-Za-z_]"
+            ),
+        ),
+        re.compile(r"(?i)(?:metricguard|opentelemetry|org\.eclipse\.jdt)"),
+    ),
+    (
+        "C#",
+        (
+            re.compile(r"(?m)^\s*using\s+(?:System|Microsoft|OpenTelemetry)[\w.]*\s*;"),
+            re.compile(r"(?m)^\s*namespace\s+[A-Za-z_][\w.]*"),
+            re.compile(
+                r"(?m)^\s*(?:(?:public|internal|private|sealed|static|abstract)\s+)*"
+                r"(?:class|struct|interface|record)\s+[A-Za-z_]"
+            ),
+        ),
+        re.compile(r"(?i)(?:metricguard|microsoft\.codeanalysis|opentelemetry)"),
+    ),
+    (
+        "TypeScript",
+        (
+            re.compile(r"(?m)^\s*(?:import|export)\s+.+(?:from\s+)?['\"][^'\"]+['\"]"),
+            re.compile(r"(?m)^\s*(?:export\s+)?(?:interface|type)\s+[A-Za-z_]"),
+            re.compile(
+                r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+[A-Za-z_]"
+                r"[A-Za-z0-9_]*\s*\([^\n)]*:[^\n)]*\)"
+            ),
+        ),
+        re.compile(r"(?i)(?:metricguard|@opentelemetry|typescript)"),
+    ),
+)
+
+
+def _renamed_engine_source_language(rel: str, text: str) -> str | None:
+    """Recognize narrow multi-signal engine source hidden behind another suffix."""
+
+    if _is_engine_source(rel):
+        return None
+    for language, syntax, engine_marker in _RENAMED_SOURCE_SIGNATURES:
+        if engine_marker.search(text) and all(pattern.search(text) for pattern in syntax):
+            return language
+    return None
+
+
 def _is_binary(data: bytes) -> bool:
     return b"\x00" in data
 
@@ -698,6 +937,13 @@ def _scan_large_file_content(
     tail = b""
     saw_rules_decl = False
     saw_rule_id = False
+    source_state = {
+        language: {
+            "syntax": [False] * len(syntax),
+            "engine_marker": False,
+        }
+        for language, syntax, _engine_marker in _RENAMED_SOURCE_SIGNATURES
+    }
     jwt = _StreamingJwtDetector()
 
     with fpath.open("rb") as fh:
@@ -710,6 +956,15 @@ def _scan_large_file_content(
             blob = _extract_strings(window)
             saw_rules_decl = saw_rules_decl or bool(_RULES_DECL_RE.search(blob))
             saw_rule_id = saw_rule_id or bool(_RULE_ID_RE.search(blob))
+            for language, syntax, engine_marker in _RENAMED_SOURCE_SIGNATURES:
+                state = source_state[language]
+                state["engine_marker"] = bool(state["engine_marker"]) or bool(
+                    engine_marker.search(blob)
+                )
+                observed = state["syntax"]
+                assert isinstance(observed, list)
+                for index, pattern in enumerate(syntax):
+                    observed[index] = observed[index] or bool(pattern.search(blob))
             out.extend(_scan_secrets(rel, blob))
             out.extend(
                 _scan_build_and_symbols(
@@ -725,6 +980,20 @@ def _scan_large_file_content(
         out.append(
             Finding(rel, "plaintext_rules", "Semgrep rule definitions present")
         )
+    if not _is_engine_source(rel):
+        for language, state in source_state.items():
+            syntax_state = state["syntax"]
+            if bool(state["engine_marker"]) and isinstance(syntax_state, list) and all(
+                syntax_state
+            ):
+                out.append(
+                    Finding(
+                        rel,
+                        "engine_source",
+                        f"renamed {language} engine source signature present",
+                    )
+                )
+                break
     if jwt.finish():
         out.append(Finding(rel, "secret", "JWT token present"))
     return out
@@ -1087,6 +1356,28 @@ def _read_pack_header_file(fpath: Path) -> dict:
     return {}
 
 
+def _is_rulepack_payload(fpath: Path, rel: str) -> bool:
+    """Detect protected-pack structure by content, never suffix alone."""
+
+    if rel.rsplit("/", 1)[-1].lower().endswith(".mgrules"):
+        return True
+    try:
+        with fpath.open("rb") as stream:
+            if not zipfile.is_zipfile(stream):
+                return False
+            _preflight_zip_stream(stream, os.fstat(stream.fileno()).st_size)
+            stream.seek(0)
+            with zipfile.ZipFile(stream) as archive:
+                names = {info.filename for info in archive.infolist()}
+    except (OSError, ValueError, zipfile.BadZipFile):
+        return False
+    return (
+        _rulepack.MANIFEST_NAME in names
+        and _rulepack.SIGNATURE_NAME in names
+        and any(name.startswith(_rulepack.RULES_PREFIX) for name in names)
+    )
+
+
 def _sha256_file(fpath: Path) -> str:
     digest = hashlib.sha256()
     with fpath.open("rb") as fh:
@@ -1096,15 +1387,17 @@ def _sha256_file(fpath: Path) -> str:
 
 
 def _scan_mgrules(
-    rel: str, fpath: Path, expected: ExpectedPack | None
+    rel: str,
+    fpath: Path,
+    expected: ExpectedPack | None,
+    verification: RulepackVerificationMaterial | None,
 ) -> list[Finding]:
-    """Verify a ``.mgrules`` protected pack against the pinned descriptor."""
+    """Cryptographically verify an encrypted pack against bound inputs."""
     try:
         actual_sha = _sha256_file(fpath)
         _is_zip, zip_error = _probe_zip(fpath)
         if zip_error is not None:
             return [Finding(rel, "archive_validation", zip_error)]
-        header = _read_pack_header_file(fpath)
     except OSError as exc:
         return [Finding(rel, "scan_error", f"unable to read pack: {exc}")]
 
@@ -1120,15 +1413,61 @@ def _scan_mgrules(
     reasons: list[str] = []
     if actual_sha != expected.sha256:
         reasons.append("sha256 digest mismatch")
-    if header.get("key_id") != expected.key_id:
-        reasons.append("signing key id mismatch")
-    if header.get("protection_profile") != expected.protection_profile:
-        reasons.append("protection profile mismatch")
-    if expected.protection_profile not in _ACCEPTED_PROTECTION_PROFILES:
-        reasons.append("protection profile not in the accepted set")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected.trust_root_digest):
+        reasons.append("descriptor trust-root digest is missing or invalid")
+    if expected.protection_profile != _RELEASE_PROTECTION_PROFILE:
+        reasons.append("descriptor does not require the encrypted release profile")
+    if verification is None:
+        reasons.append("bound public-key and obfuscation-key files were not supplied")
+    else:
+        public_key = verification.public_key.material
+        if _rulepack.signer_key_id_for_pubkey(public_key) != expected.key_id:
+            reasons.append("descriptor signing key id does not match the bound public key")
+        if (
+            _rulepack.trust_root_digest_for_pubkey(public_key)
+            != expected.trust_root_digest
+        ):
+            reasons.append("descriptor trust-root digest does not match the bound public key")
 
     if reasons:
         return [Finding(rel, "unverified_pack", "; ".join(reasons))]
+
+    assert verification is not None
+    try:
+        manifest = _rulepack.verify_rulepack(
+            fpath,
+            verification.public_key.material,
+            obfuscation_key=verification.obfuscation_key.material,
+        )
+    except Exception as exc:  # noqa: BLE001 -- cryptographic refusal is a finding.
+        return [
+            Finding(
+                rel,
+                "unverified_pack",
+                "cryptographic, structural, or encrypted-content verification failed "
+                f"({exc.__class__.__name__})",
+            )
+        ]
+
+    manifest_reasons: list[str] = []
+    expected_fields = {
+        "signer_key_id": expected.key_id,
+        "trust_root_digest": expected.trust_root_digest,
+        "protection_profile": expected.protection_profile,
+    }
+    if expected.rulepack_version is not None:
+        expected_fields["rulepack_version"] = expected.rulepack_version
+    if expected.engine_build_id is not None:
+        expected_fields["engine_build_id"] = expected.engine_build_id
+    for field, expected_value in expected_fields.items():
+        if manifest.get(field) != expected_value:
+            manifest_reasons.append(f"verified manifest {field} mismatch")
+    if manifest.get("schema_version") != _rulepack.RULEPACK_SCHEMA_VERSION:
+        manifest_reasons.append("verified manifest schema mismatch")
+    if manifest.get("blob_cipher") != _rulepack.BLOB_CIPHER_ID:
+        manifest_reasons.append("verified manifest cipher mismatch")
+    if manifest_reasons:
+        return [Finding(rel, "unverified_pack", "; ".join(manifest_reasons))]
     return []
 
 
@@ -1180,6 +1519,91 @@ def _probe_zip(fpath: Path) -> tuple[bool, str | None]:
             detail += f": {preflight_error}"
         return False, detail
     return False, None
+
+
+_TAR_BLOCK_BYTES = 512
+_TAR_COMPRESSED_PREFIX_CAP = 1024 * 1024
+_ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
+_LZIP_MAGIC = b"LZIP"
+
+
+def _tar_header_state(header: bytes) -> str | None:
+    """Return ``valid``, ``invalid`` or ``None`` for one bounded TAR header."""
+
+    if len(header) < _TAR_BLOCK_BYTES:
+        return None
+    block = header[:_TAR_BLOCK_BYTES]
+    magic = block[257:263]
+    has_ustar_magic = magic in (b"ustar\x00", b"ustar ")
+    try:
+        expected_checksum = int(block[148:156].strip(b"\x00 ") or b"0", 8)
+    except ValueError:
+        return "invalid" if has_ustar_magic else None
+    checksum_block = block[:148] + (b" " * 8) + block[156:]
+    checksum_matches = sum(checksum_block) == expected_checksum
+    if has_ustar_magic:
+        return "valid" if checksum_matches else "invalid"
+    # Recognize old V7 TAR without broadly matching random binaries.
+    name = block[:100].split(b"\x00", 1)[0]
+    typeflag = block[156:157]
+    if checksum_matches and name and typeflag in b"\x0001234567":
+        return "valid"
+    return None
+
+
+def _bounded_decompressed_prefix(data: bytes, prefix: bytes) -> bytes | None:
+    """Decompress at most one TAR header; never expand an attacker-sized blob."""
+
+    try:
+        if prefix.startswith(b"\x1f\x8b"):
+            return zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(
+                data, _TAR_BLOCK_BYTES
+            )
+        if prefix.startswith(b"BZh"):
+            return bz2.BZ2Decompressor().decompress(data, max_length=_TAR_BLOCK_BYTES)
+        if prefix.startswith(b"\xfd7zXZ\x00"):
+            return lzma.LZMADecompressor().decompress(
+                data, max_length=_TAR_BLOCK_BYTES
+            )
+    except (EOFError, OSError, ValueError, zlib.error, lzma.LZMAError):
+        return None
+    return None
+
+
+def _probe_tar(fpath: Path) -> str | None:
+    """Reject TAR payloads by content with a strictly bounded header probe."""
+
+    try:
+        with fpath.open("rb") as stream:
+            bounded = stream.read(_TAR_COMPRESSED_PREFIX_CAP)
+    except OSError as exc:
+        return f"unable to inspect possible TAR payload: {exc.__class__.__name__}"
+    prefix = bounded[:6]
+    if prefix.startswith((_ZSTD_MAGIC, _LZIP_MAGIC)):
+        # The standard library cannot safely inspect these formats. Release
+        # artifacts have no supported zstd/lzip payload, so fail closed.
+        return "unsupported compressed container signature is forbidden"
+    compressed = prefix.startswith((b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00"))
+    header = _bounded_decompressed_prefix(bounded, prefix) if compressed else bounded
+    if header is None:
+        return (
+            "compressed container could not be safely classified"
+            if compressed
+            else None
+        )
+    if compressed and len(header) < _TAR_BLOCK_BYTES:
+        return "compressed container could not be safely classified"
+    state = _tar_header_state(header)
+    if state == "valid":
+        qualifier = "compressed " if compressed else ""
+        return f"{qualifier}TAR container payload is forbidden in release artifacts"
+    if state == "invalid" and (
+        compressed or bounded[257:263] in (b"ustar\x00", b"ustar ")
+    ):
+        return "TAR signature present but archive header checksum is invalid"
+    if compressed:
+        return "compressed non-ZIP container is forbidden in release artifacts"
+    return None
 
 
 def _validate_zip_member(
@@ -1309,6 +1733,7 @@ def _scan_zip_archive(
     archive_rel: str,
     mode: str,
     expected: ExpectedPack | None,
+    verification: RulepackVerificationMaterial | None,
     interpreted_allowlist: frozenset[str],
     *,
     depth: int,
@@ -1460,6 +1885,7 @@ def _scan_zip_archive(
                     member_rel,
                     mode,
                     expected,
+                    verification,
                     interpreted_allowlist,
                 )
                 out.extend(_prefix_nested_findings(archive_rel, member_findings))
@@ -1469,7 +1895,7 @@ def _scan_zip_archive(
                 # not a customer archive, and must not be reclassified as raw
                 # release content. Every other ZIP is detected by content and
                 # recursively inspected regardless of suffix.
-                if not member_rel.lower().endswith(".mgrules"):
+                if not _is_rulepack_payload(temporary_path, member_rel):
                     is_zip, probe_error = _probe_zip(temporary_path)
                     if probe_error is not None:
                         out.append(
@@ -1486,12 +1912,23 @@ def _scan_zip_archive(
                                 nested_member_path,
                                 mode,
                                 expected,
+                                verification,
                                 interpreted_allowlist,
                                 depth=depth + 1,
                                 budget=budget,
                                 temporary_root=temporary_root,
                             )
                         )
+                    else:
+                        tar_probe = _probe_tar(temporary_path)
+                        if tar_probe is not None:
+                            out.append(
+                                Finding(
+                                    nested_member_path,
+                                    "archive_validation",
+                                    tar_probe,
+                                )
+                            )
             finally:
                 try:
                     temporary_path.unlink(missing_ok=True)
@@ -1501,14 +1938,14 @@ def _scan_zip_archive(
 
 
 def _scan_file(
-    fpath: Path, rel: str, mode: str, expected: ExpectedPack | None,
+    fpath: Path,
+    rel: str,
+    mode: str,
+    expected: ExpectedPack | None,
+    verification: RulepackVerificationMaterial | None,
     interpreted_allowlist: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     out: list[Finding] = []
-    # ``fpath`` may be a safe temporary file holding an archive member.  Path
-    # classification and suffix semantics must use the member's logical name,
-    # never that implementation-detail temporary filename.
-    name = rel.rsplit("/", 1)[-1]
 
     # ── Path-based classifiers ──
     if _is_engine_source(rel) and rel not in interpreted_allowlist:
@@ -1542,8 +1979,8 @@ def _scan_file(
         return _apply_mode(out, mode)
     read_full = 0 <= size <= MAX_TEXT_BYTES
 
-    if name.lower().endswith(".mgrules"):
-        out.extend(_scan_mgrules(rel, fpath, expected))
+    if _is_rulepack_payload(fpath, rel):
+        out.extend(_scan_mgrules(rel, fpath, expected, verification))
 
     if read_full:
         try:
@@ -1557,6 +1994,15 @@ def _scan_file(
         if is_rules_path or _looks_like_semgrep_rules(text):
             out.append(
                 Finding(rel, "plaintext_rules", "Semgrep rule definitions present")
+            )
+        renamed_language = _renamed_engine_source_language(rel, text)
+        if renamed_language is not None:
+            out.append(
+                Finding(
+                    rel,
+                    "engine_source",
+                    f"renamed {renamed_language} engine source signature present",
+                )
             )
         out.extend(_scan_secrets(rel, text))
         out.extend(
@@ -1596,43 +2042,196 @@ def _apply_mode(findings: list[Finding], mode: str) -> list[Finding]:
     return findings
 
 
-def _regular_file_identity_error(
-    fpath: Path,
+@dataclass(frozen=True)
+class _PrivateSnapshot:
+    path: Path
+    source_identity: _StableFileIdentity
+    sha256: str
+
+
+def _snapshot_regular_file(
+    source: Path,
+    destination: Path,
     expected_stat: os.stat_result,
+    *,
+    directory_fd: int | None = None,
+    entry_name: str | None = None,
+) -> _PrivateSnapshot:
+    """Copy one descriptor-bound source view into the private scan workspace."""
+
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = (
+        os.open(entry_name, flags, dir_fd=directory_fd)
+        if directory_fd is not None and entry_name is not None
+        else os.open(source, flags)
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination_descriptor = -1
+    try:
+        before = os.fstat(descriptor)
+        identity = _stable_identity(before)
+        if not stat.S_ISREG(before.st_mode) or identity != _stable_identity(expected_stat):
+            raise OSError("regular file identity changed before snapshot")
+        destination_descriptor = os.open(
+            destination,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0),
+            0o600,
+        )
+        digest = hashlib.sha256()
+        copied = 0
+        with os.fdopen(descriptor, "rb", closefd=False) as source_stream, os.fdopen(
+            destination_descriptor,
+            "wb",
+        ) as destination_stream:
+            destination_descriptor = -1
+            while chunk := source_stream.read(STREAM_CHUNK_BYTES):
+                copied += len(chunk)
+                destination_stream.write(chunk)
+                digest.update(chunk)
+        after = os.fstat(descriptor)
+        if _stable_identity(after) != identity or copied != identity.size:
+            raise OSError("regular file changed while its snapshot was created")
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+    finally:
+        if destination_descriptor >= 0:
+            os.close(destination_descriptor)
+        os.close(descriptor)
+    return _PrivateSnapshot(destination, identity, digest.hexdigest())
+
+
+def _verify_original_snapshot(
+    source: Path,
+    snapshot: _PrivateSnapshot,
+    *,
+    directory_fd: int | None = None,
+    entry_name: str | None = None,
 ) -> str | None:
-    """Securely reopen and identify a file before it satisfies non-vacuity.
+    """Rehash the original after scanning; metadata restoration cannot hide drift."""
 
-    Directory enumeration is not an open. Requiring ``O_NOFOLLOW`` where the
-    platform provides it, then checking the opened descriptor with ``fstat``,
-    prevents a symlink or special file swapped in after ``scandir`` from being
-    counted as a materialized artifact. The inode comparison also rejects a
-    different regular file atomically renamed over the enumerated entry.
-    """
-    flags = os.O_RDONLY
-    flags |= getattr(os, "O_CLOEXEC", 0)
-    flags |= getattr(os, "O_NONBLOCK", 0)
-    flags |= getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
-        descriptor = os.open(fpath, flags)
+        descriptor = (
+            os.open(entry_name, flags, dir_fd=directory_fd)
+            if directory_fd is not None and entry_name is not None
+            else os.open(source, flags)
+        )
     except OSError as exc:
-        return f"unable to securely reopen regular file: {exc}"
-
+        return f"unable to securely re-open original file: {exc}"
     try:
-        opened_stat = os.fstat(descriptor)
-        current_stat = os.lstat(fpath)
+        before = os.fstat(descriptor)
+        if not stat.S_ISREG(before.st_mode) or _stable_identity(before) != snapshot.source_identity:
+            return "regular file identity changed during scanning"
+        digest = hashlib.sha256()
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            while chunk := stream.read(STREAM_CHUNK_BYTES):
+                digest.update(chunk)
+        after = os.fstat(descriptor)
     except OSError as exc:
-        return f"unable to verify opened regular file: {exc}"
+        return f"unable to verify original file content: {exc}"
     finally:
         os.close(descriptor)
-
-    if not stat.S_ISREG(opened_stat.st_mode) or not stat.S_ISREG(current_stat.st_mode):
-        return "entry changed during scanning or is no longer a regular file"
-    expected_identity = (expected_stat.st_dev, expected_stat.st_ino)
-    if (
-        (opened_stat.st_dev, opened_stat.st_ino) != expected_identity
-        or (current_stat.st_dev, current_stat.st_ino) != expected_identity
-    ):
+    if _stable_identity(after) != snapshot.source_identity:
         return "regular file identity changed during scanning"
+    if digest.hexdigest() != snapshot.sha256:
+        return "regular file content changed during scanning"
+    return None
+
+
+def _reverify_artifact_tree(
+    root: Path,
+    root_identity: _StableFileIdentity,
+    expected_directories: dict[str, _StableFileIdentity],
+    expected_files: dict[str, _PrivateSnapshot],
+) -> str | None:
+    """Re-census and rehash the original tree after every private scan."""
+
+    directory_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+    )
+    file_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(
+        os, "O_NOFOLLOW", 0
+    )
+    try:
+        root_fd = os.open(root, directory_flags)
+    except OSError:
+        return "artifact root could not be securely reopened for final verification"
+    if _stable_identity(os.fstat(root_fd)) != root_identity:
+        os.close(root_fd)
+        return "artifact root identity changed during scanning"
+
+    pending = [(".", root_fd)]
+    seen_directories: set[str] = set()
+    seen_files: set[str] = set()
+    try:
+        while pending:
+            rel_dir, directory_fd = pending.pop()
+            seen_directories.add(rel_dir)
+            try:
+                with os.scandir(directory_fd) as iterator:
+                    entries = sorted(iterator, key=lambda entry: entry.name)
+                for entry in entries:
+                    rel = entry.name if rel_dir == "." else f"{rel_dir}/{entry.name}"
+                    metadata = entry.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(metadata.st_mode):
+                        expected_identity = expected_directories.get(rel)
+                        if expected_identity is None:
+                            return f"directory set changed after snapshot ({rel})"
+                        child_fd = os.open(
+                            entry.name,
+                            directory_flags,
+                            dir_fd=directory_fd,
+                        )
+                        if _stable_identity(os.fstat(child_fd)) != expected_identity:
+                            os.close(child_fd)
+                            return f"directory identity changed after snapshot ({rel})"
+                        pending.append((rel, child_fd))
+                        continue
+                    if not stat.S_ISREG(metadata.st_mode):
+                        return f"artifact entry type changed after snapshot ({rel})"
+                    expected_snapshot = expected_files.get(rel)
+                    if expected_snapshot is None:
+                        return f"regular-file set changed after snapshot ({rel})"
+                    descriptor = os.open(entry.name, file_flags, dir_fd=directory_fd)
+                    try:
+                        before = os.fstat(descriptor)
+                        if _stable_identity(before) != expected_snapshot.source_identity:
+                            return f"regular-file identity changed after snapshot ({rel})"
+                        digest = hashlib.sha256()
+                        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+                            while chunk := stream.read(STREAM_CHUNK_BYTES):
+                                digest.update(chunk)
+                        after = os.fstat(descriptor)
+                    finally:
+                        os.close(descriptor)
+                    if (
+                        _stable_identity(after) != expected_snapshot.source_identity
+                        or digest.hexdigest() != expected_snapshot.sha256
+                    ):
+                        return f"regular-file content changed after snapshot ({rel})"
+                    seen_files.add(rel)
+                expected_directory = expected_directories.get(rel_dir)
+                if (
+                    expected_directory is None
+                    or _stable_identity(os.fstat(directory_fd)) != expected_directory
+                ):
+                    return f"directory identity changed during final census ({rel_dir})"
+            except OSError as exc:
+                return f"artifact tree could not be reverified ({exc.__class__.__name__})"
+            finally:
+                os.close(directory_fd)
+    finally:
+        for _rel, pending_fd in pending:
+            os.close(pending_fd)
+
+    if seen_directories != set(expected_directories):
+        return "directory set changed after snapshot"
+    if seen_files != set(expected_files):
+        return "regular-file set changed after snapshot"
     return None
 
 
@@ -1642,6 +2241,9 @@ def scan_artifact(
     *,
     expected_pack: object = None,
     interpreted_allowlist: frozenset[str] | None = None,
+    rulepack_public_key_file: Path | str | None = None,
+    rulepack_obfuscation_key_file: Path | str | None = None,
+    rulepack_verification: RulepackVerificationMaterial | None = None,
 ) -> list[Finding]:
     """Scan a built artifact tree for forbidden content.
 
@@ -1659,12 +2261,27 @@ def scan_artifact(
     if not root.exists():
         raise ValueError(f"artifact root does not exist: {root}")
     try:
-        root_mode = root.lstat().st_mode
+        root_lstat = root.lstat()
     except OSError as exc:
         raise ValueError(f"unable to inspect artifact root {root}: {exc}") from exc
-    if not stat.S_ISDIR(root_mode):
+    if not stat.S_ISDIR(root_lstat.st_mode):
         raise ValueError(f"artifact root is not a directory: {root}")
     expected = _normalize_expected(expected_pack)
+    if rulepack_verification is not None and (
+        rulepack_public_key_file is not None or rulepack_obfuscation_key_file is not None
+    ):
+        raise ValueError(
+            "pass either rulepack_verification or the two rulepack key-file paths, not both"
+        )
+    if (rulepack_public_key_file is None) != (rulepack_obfuscation_key_file is None):
+        raise ValueError("both rulepack key-file paths are required together")
+    verification = rulepack_verification
+    if verification is None and rulepack_public_key_file is not None:
+        assert rulepack_obfuscation_key_file is not None
+        verification = load_rulepack_verification_material(
+            rulepack_public_key_file,
+            rulepack_obfuscation_key_file,
+        )
 
     findings: list[Finding] = []
 
@@ -1682,104 +2299,250 @@ def scan_artifact(
     allowlist = interpreted_allowlist or frozenset()
     archive_budget = _ArchiveBudget()
     readable_regular_files = 0
+    runtime_regular_files = 0
+    captured_files: dict[str, _PrivateSnapshot] = {}
+    captured_directories: dict[str, _StableFileIdentity] = {}
     with tempfile.TemporaryDirectory(prefix="metricguard-leak-scan-") as temp_dir:
         temporary_root = Path(temp_dir)
-        pending_directories = [root]
-        while pending_directories:
-            directory = pending_directories.pop()
-            try:
-                with os.scandir(directory) as iterator:
-                    entries = sorted(iterator, key=lambda entry: entry.name)
-            except OSError as exc:
-                rel_dir = (
-                    "."
-                    if directory == root
-                    else directory.relative_to(root).as_posix()
+        snapshot_root = temporary_root / "snapshots"
+        archive_root = temporary_root / "archives"
+        snapshot_root.mkdir()
+        archive_root.mkdir()
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_CLOEXEC", 0)
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+        )
+        try:
+            root_fd = os.open(root, directory_flags)
+            root_identity = _stable_identity(os.fstat(root_fd))
+        except OSError as exc:
+            raise ValueError(f"unable to securely open artifact root {root}: {exc}") from exc
+        if root_identity != _stable_identity(root_lstat):
+            os.close(root_fd)
+            raise ValueError("artifact root identity changed before secure traversal")
+        captured_directories["."] = root_identity
+        pending_directories = [(root, ".", root_fd, root_identity)]
+        try:
+            while pending_directories:
+                directory, rel_dir, directory_fd, directory_identity = (
+                    pending_directories.pop()
                 )
-                findings.append(
-                    Finding(
-                        rel_dir,
-                        "scan_error",
-                        f"unable to read directory: {exc}",
-                    )
-                )
-                continue
-
-            for entry in reversed(entries):
-                fpath = Path(entry.path)
                 try:
-                    rel = fpath.relative_to(root).as_posix()
-                except ValueError:  # pragma: no cover - defensive
-                    rel = fpath.as_posix()
-                try:
-                    entry_stat = entry.stat(follow_symlinks=False)
-                    entry_mode = entry_stat.st_mode
-                except OSError as exc:
-                    findings.append(
-                        Finding(rel, "scan_error", f"unable to stat entry: {exc}")
-                    )
-                    continue
-
-                if stat.S_ISLNK(entry_mode):
-                    findings.append(
-                        Finding(
-                            rel,
-                            "scan_error",
-                            "filesystem symlink is not permitted in an artifact",
+                    try:
+                        with os.scandir(directory_fd) as iterator:
+                            entries = sorted(iterator, key=lambda entry: entry.name)
+                    except OSError as exc:
+                        findings.append(
+                            Finding(
+                                rel_dir,
+                                "scan_error",
+                                f"unable to read directory: {exc}",
+                            )
                         )
-                    )
-                    continue
-                if stat.S_ISDIR(entry_mode):
-                    pending_directories.append(fpath)
-                    continue
-                if not stat.S_ISREG(entry_mode):
-                    findings.append(
-                        Finding(
-                            rel,
-                            "scan_error",
-                            "FIFO, socket, device, or other special file is not permitted",
-                        )
-                    )
-                    continue
+                        continue
 
-                file_findings = _scan_file(fpath, rel, mode, expected, allowlist)
-                findings.extend(file_findings)
-                if not any(
-                    finding.category == "scan_error" and finding.path == rel
-                    for finding in file_findings
-                ):
-                    identity_error = _regular_file_identity_error(fpath, entry_stat)
-                    if identity_error is None:
-                        readable_regular_files += 1
-                    else:
-                        findings.append(Finding(rel, "scan_error", identity_error))
-                if rel.lower().endswith(".mgrules"):
-                    continue
-                is_zip, probe_error = _probe_zip(fpath)
-                if probe_error is not None:
-                    findings.append(
-                        Finding(rel, "archive_validation", probe_error)
-                    )
-                elif is_zip:
-                    findings.extend(
-                        _scan_zip_archive(
-                            fpath,
+                    for entry in reversed(entries):
+                        fpath = directory / entry.name
+                        rel = entry.name if rel_dir == "." else f"{rel_dir}/{entry.name}"
+                        try:
+                            entry_stat = entry.stat(follow_symlinks=False)
+                            entry_mode = entry_stat.st_mode
+                        except OSError as exc:
+                            findings.append(
+                                Finding(rel, "scan_error", f"unable to stat entry: {exc}")
+                            )
+                            continue
+
+                        if stat.S_ISLNK(entry_mode):
+                            findings.append(
+                                Finding(
+                                    rel,
+                                    "scan_error",
+                                    "filesystem symlink is not permitted in an artifact",
+                                )
+                            )
+                            continue
+                        if stat.S_ISDIR(entry_mode):
+                            try:
+                                child_fd = os.open(
+                                    entry.name,
+                                    directory_flags,
+                                    dir_fd=directory_fd,
+                                )
+                                child_identity = _stable_identity(os.fstat(child_fd))
+                            except OSError as exc:
+                                findings.append(
+                                    Finding(
+                                        rel,
+                                        "scan_error",
+                                        f"unable to securely open directory: {exc}",
+                                    )
+                                )
+                                continue
+                            if child_identity != _stable_identity(entry_stat):
+                                os.close(child_fd)
+                                findings.append(
+                                    Finding(
+                                        rel,
+                                        "scan_error",
+                                        "directory identity changed before traversal",
+                                    )
+                                )
+                                continue
+                            pending_directories.append(
+                                (fpath, rel, child_fd, child_identity)
+                            )
+                            captured_directories[rel] = child_identity
+                            continue
+                        if not stat.S_ISREG(entry_mode):
+                            findings.append(
+                                Finding(
+                                    rel,
+                                    "scan_error",
+                                    "FIFO, socket, device, or other special file is not permitted",
+                                )
+                            )
+                            continue
+
+                        snapshot_path = snapshot_root.joinpath(*rel.split("/"))
+                        try:
+                            snapshot = _snapshot_regular_file(
+                                fpath,
+                                snapshot_path,
+                                entry_stat,
+                                directory_fd=directory_fd,
+                                entry_name=entry.name,
+                            )
+                        except OSError as exc:
+                            findings.append(
+                                Finding(
+                                    rel,
+                                    "scan_error",
+                                    f"unable to snapshot regular file: {exc}",
+                                )
+                            )
+                            continue
+
+                        captured_files[rel] = snapshot
+
+                        file_findings = _scan_file(
+                            snapshot.path,
                             rel,
                             mode,
                             expected,
+                            verification,
                             allowlist,
-                            depth=1,
-                            budget=archive_budget,
-                            temporary_root=temporary_root,
                         )
-                    )
+                        findings.extend(file_findings)
+                        is_rulepack_payload = _is_rulepack_payload(snapshot.path, rel)
+                        container_payload = is_rulepack_payload
+                        if not is_rulepack_payload:
+                            is_zip, probe_error = _probe_zip(snapshot.path)
+                            if probe_error is not None:
+                                container_payload = True
+                                findings.append(
+                                    Finding(rel, "archive_validation", probe_error)
+                                )
+                            elif is_zip:
+                                container_payload = True
+                                findings.extend(
+                                    _scan_zip_archive(
+                                        snapshot.path,
+                                        rel,
+                                        mode,
+                                        expected,
+                                        verification,
+                                        allowlist,
+                                        depth=1,
+                                        budget=archive_budget,
+                                        temporary_root=archive_root,
+                                    )
+                                )
+                            else:
+                                tar_probe = _probe_tar(snapshot.path)
+                                if tar_probe is not None:
+                                    container_payload = True
+                                    findings.append(
+                                        Finding(rel, "archive_validation", tar_probe)
+                                    )
 
+                        identity_error = _verify_original_snapshot(
+                            fpath,
+                            snapshot,
+                            directory_fd=directory_fd,
+                            entry_name=entry.name,
+                        )
+                        if identity_error is not None:
+                            findings.append(Finding(rel, "scan_error", identity_error))
+                        elif not any(
+                            finding.category == "scan_error" and finding.path == rel
+                            for finding in file_findings
+                        ):
+                            readable_regular_files += 1
+                            if snapshot.source_identity.size > 0 and not container_payload:
+                                runtime_regular_files += 1
+                finally:
+                    try:
+                        if _stable_identity(os.fstat(directory_fd)) != directory_identity:
+                            findings.append(
+                                Finding(
+                                    rel_dir,
+                                    "scan_error",
+                                    "directory identity changed during scanning",
+                                )
+                            )
+                    except OSError as exc:
+                        findings.append(
+                            Finding(
+                                rel_dir,
+                                "scan_error",
+                                f"unable to reverify directory identity: {exc}",
+                            )
+                        )
+                    os.close(directory_fd)
+        finally:
+            for _directory, _rel, pending_fd, _identity in pending_directories:
+                os.close(pending_fd)
+
+        for _final_census in range(2):
+            final_tree_error = _reverify_artifact_tree(
+                root,
+                root_identity,
+                captured_directories,
+                captured_files,
+            )
+            if final_tree_error is not None:
+                findings.append(Finding(".", "scan_error", final_tree_error))
+                break
+
+    if verification is not None:
+        try:
+            verification.verify_unchanged()
+        except ValueError as exc:
+            findings.append(
+                Finding(
+                    "<rulepack-key-files>",
+                    "input_changed",
+                    str(exc),
+                )
+            )
     if readable_regular_files == 0:
         findings.append(
             Finding(
                 ".",
                 "artifact_structure",
                 "artifact tree contains no readable non-symlink regular files",
+            )
+        )
+    elif runtime_regular_files == 0:
+        findings.append(
+            Finding(
+                ".",
+                "artifact_structure",
+                "artifact tree contains no nonempty materialized runtime file "
+                "outside protected/archive containers",
             )
         )
     return sorted(set(findings))
@@ -1812,6 +2575,18 @@ def _main(argv: list[str]) -> int:  # pragma: no cover - thin CLI wrapper
             "(DEC-F0-001) are exempt from the engine_source category"
         ),
     )
+    parser.add_argument(
+        "--rulepack-public-key-file",
+        default=None,
+        metavar="ED25519_PUBLIC_KEY_FILE",
+        help="caller-bound 64-hex-character Ed25519 public-key file",
+    )
+    parser.add_argument(
+        "--rulepack-obfuscation-key-file",
+        default=None,
+        metavar="AES256_KEY_FILE",
+        help="caller-bound mode-0600 64-hex-character AES key file",
+    )
     args = parser.parse_args(argv)
     try:
         allowlist = (
@@ -1826,6 +2601,8 @@ def _main(argv: list[str]) -> int:  # pragma: no cover - thin CLI wrapper
             mode=args.mode,
             expected_pack=expected,
             interpreted_allowlist=allowlist,
+            rulepack_public_key_file=args.rulepack_public_key_file,
+            rulepack_obfuscation_key_file=args.rulepack_obfuscation_key_file,
         )
     except (OSError, TypeError, ValueError) as exc:
         print(f"LEAK SCAN FAILED: invalid input: {exc}", file=sys.stderr)
