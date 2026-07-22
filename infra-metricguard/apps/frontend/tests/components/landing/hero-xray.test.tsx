@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { HeroXray } from '@/components/landing/hero-xray.client';
 
@@ -32,6 +32,17 @@ if (typeof Element.prototype.scrollIntoView === 'undefined') {
 }
 
 describe('HeroXray', () => {
+  // selectLang() persists the chosen tab to the URL (?lang=…) so the proof is
+  // shareable and reload-safe, and hero-xray.client.tsx:83-87 reads that param
+  // back on mount. jsdom keeps one Location for the whole file, so without
+  // this reset a tab click in one test leaks into every later render: after
+  // the "keeps a secondary language visibly selected" test clicks TypeScript,
+  // every subsequent `render(<HeroXray />)` mounted the TypeScript/OTel sample
+  // instead of the Go default, which is what made the two overlay tests red.
+  beforeEach(() => {
+    history.replaceState(null, '', '/');
+  });
+
   it('renders six primary tabs and all 16 remaining languages once in More languages', () => {
     render(<HeroXray />);
     const tabs = screen.getAllByRole('tab');
@@ -64,6 +75,21 @@ describe('HeroXray', () => {
     expect(screen.getByRole('tab', { name: /^Go$/ })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText(/startCheckoutSpan/)).toBeInTheDocument();
     expect(screen.getByText(/ResourceName\(rawPath\)/)).toBeInTheDocument();
+  });
+
+  it('restores the language from ?lang on mount and keeps each sample self-consistent', () => {
+    history.replaceState(null, '', '/?lang=ts');
+    render(<HeroXray />);
+
+    expect(screen.getByRole('tab', { name: /^TypeScript$/ })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    // The overlay content must follow the selected tab, not the Go default.
+    fireEvent.click(screen.getByTestId('xray-why-risky-toggle'));
+    expect(screen.getByTestId('xray-why-risky-body').textContent).toMatch(
+      /OTel counter attributes/,
+    );
   });
 
   it('clicking Python swaps the visible code surface', () => {
