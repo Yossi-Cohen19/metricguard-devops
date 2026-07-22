@@ -107,6 +107,11 @@ db:
   port: "5432"
   name: metricguard
   sslMode: disable
+  # How often ESO re-reads the RDS-managed master secret. This is the upper
+  # bound on API downtime when AWS auto-rotates the password (~every 7 days):
+  # rotation invalidates the old password immediately, and the pods cannot
+  # recover until ESO syncs the new one and Reloader restarts them.
+  refreshInterval: 1m
 
 # Integration secrets — managed via K8s secrets (ESO in prod)
 integrations:

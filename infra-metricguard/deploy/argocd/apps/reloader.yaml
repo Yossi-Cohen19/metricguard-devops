@@ -40,11 +40,22 @@ spec:
               limits:
                 cpu: 100m
                 memory: 256Mi
+            # Pod-level securityContext. Container-only fields
+            # (allowPrivilegeEscalation, readOnlyRootFilesystem, capabilities)
+            # must go under containerSecurityContext below — placing them here
+            # makes the Deployment fail server-side apply with
+            # "field not declared in schema".
             securityContext:
               runAsNonRoot: true
               runAsUser: 65532
-              readOnlyRootFilesystem: true
+              seccompProfile:
+                type: RuntimeDefault
+            containerSecurityContext:
               allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities:
+                drop:
+                  - ALL
           serviceMonitor:
             enabled: false
   destination:
