@@ -710,16 +710,19 @@ const adminRawReportMaxBytes = 50 << 20
 //
 // GET /api/v1/admin/reports/{report_id}/raw
 //
-// G1-05: an `admin.raw_report` audit log entry is BOTH the
-// AuditLog middleware allow-list match (audit.go) AND a per-access
-// h.log.Info line on the structured logger — the middleware fires
-// at response time so a mid-stream error still produces evidence
-// the access was attempted; the in-handler line records the
-// org_id / repository being viewed so the SOC-2 evidence chain
-// shows which customer's data was touched, not just which report
-// id. The blob is capped at 50 MB (the Enterprise SARIF upload
-// limit); larger reports return a 413 with a pointer to the
-// org-scoped /sarif/upload re-upload path.
+// G1-05 + P6-SEC-014 (D-18): access is recorded on THREE channels.
+// (1) the AuditLog middleware allow-list match (audit.go), which
+// fires at response time so a mid-stream error still produces
+// evidence the access was attempted; (2) a per-access h.log.Info
+// line recording the org_id / repository being viewed, so the
+// evidence shows which customer's data was touched and not just
+// which report id; and (3) — added by D-18 — a durable
+// `admin.raw_report.read` row in admin_audit_log, because the first
+// two are structured-log-only and live log forwarding is documented
+// absent in OPERATIONS_MANUAL. The SQL row is the one a SOC-2
+// reviewer can actually query. The blob is capped at 50 MB (the
+// Enterprise SARIF upload limit); larger reports return a 413 with a
+// pointer to the org-scoped /sarif/upload re-upload path.
 func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 	reportID := chi.URLParam(r, "report_id")
 	if reportID == "" {
@@ -757,7 +760,31 @@ func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 		"bytes", rawLen,
 	)
 
-	if rawLen > adminRawReportMaxBytes {
+	overCap := rawLen > adminRawReportMaxBytes
+
+	// P6-SEC-014 gap 2 — durable audit row for the read, not just the
+	// structured log line. The Phase 6 audit recorded raw-report access as
+	// "structured-log-only", and OPERATIONS_MANUAL documents live log
+	// forwarding as absent — so today the structured line is the only record
+	// and it is not queryable, not retained, and not what a SOC-2 reviewer is
+	// shown. This row puts founder access to a customer's raw SARIF in the
+	// same table as every other sensitive action.
+	//
+	// Written BEFORE any bytes leave the handler and BEFORE the size-cap
+	// branch, so both the served read and the 413-refused read (which still
+	// disclosed org / repository / size to the caller) leave evidence. A
+	// failed insert fails the request with 500 and streams nothing:
+	// unauditable access to customer scan data is refused, not silently
+	// served. The 404 path deliberately writes no row — nothing was
+	// disclosed and there is no org to attribute it to.
+	if err := h.recordRawReportAccess(ctx, reportID, orgID, repo, rawLen, overCap, r); err != nil {
+		h.log.Error("admin: raw SARIF audit insert failed",
+			"error", err, "report_id", reportID, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "audit write failed"})
+		return
+	}
+
+	if overCap {
 		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
 			"error":     "raw report exceeds admin-stream cap (50MB)",
 			"bytes":     rawLen,
@@ -782,6 +809,58 @@ func (h *AdminHandler) RawReport(w http.ResponseWriter, r *http.Request) {
 		"inline; filename=\""+strings.ReplaceAll(repo, "/", "_")+"-"+reportID[:8]+".sarif.json\"")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(raw)
+}
+
+// adminRawReportReadAction is the admin_audit_log action for a founder read
+// of a customer's stored raw SARIF blob.
+const adminRawReportReadAction = "admin.raw_report.read"
+
+// recordRawReportAccess writes the P6-SEC-014 audit row for a raw-report
+// read. Read-only access, so before_state is NULL — there is no prior state
+// to restore, only an access to attribute.
+//
+// REDACTION CONTRACT: the row carries the report id, the owning org, the
+// repository name, and the blob size — the metadata that answers "whose scan
+// data did the founder look at, and when". It carries NO SARIF content, no
+// license key, and no JWT. `repository` is customer metadata already recorded
+// on the adjacent structured line (and rendered in the admin console); the
+// 50 MB SARIF body is never copied here.
+//
+// actor_user_id is the AdminGuard-verified X-Admin-User-ID (the route is
+// mounted behind middleware.AdminGuard, so this header has already been
+// constant-time compared against ADMIN_USER_ID). It is bounded anyway so a
+// future re-mount cannot turn it into an unbounded write.
+func (h *AdminHandler) recordRawReportAccess(
+	ctx context.Context,
+	reportID, orgID, repo string,
+	rawLen int,
+	overCap bool,
+	r *http.Request,
+) error {
+	actor := strings.TrimSpace(r.Header.Get("X-Admin-User-ID"))
+	if actor == "" {
+		actor = "admin"
+	}
+	if len(actor) > 200 {
+		actor = actor[:200]
+	}
+	after := jsonState(map[string]any{
+		"report_id":  reportID,
+		"repository": repo,
+		"bytes":      rawLen,
+		// false when the blob exceeded adminRawReportMaxBytes and the caller
+		// got a 413 — the access was attempted and metadata disclosed, but no
+		// SARIF bytes were served.
+		"served": !overCap,
+	})
+	_, err := h.db.Exec(ctx,
+		`INSERT INTO admin_audit_log
+			(action_id, actor_user_id, org_id, action, reason, before_state, after_state)
+		 VALUES (gen_random_uuid()::text, $1, $2, $3, $4, NULL, $5)`,
+		actor, orgID, adminRawReportReadAction,
+		"founder read of stored raw SARIF report", after,
+	)
+	return err
 }
 
 // stripeActiveSubscriptionCount counts active subscriptions in Stripe via the

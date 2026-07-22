@@ -72,6 +72,9 @@ func TestAdminRawReport_DBJSONBSizeAndFetch(t *testing.T) {
 	_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1 OR org_id = $2`, reportID, orgID)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, orgID)
 	t.Cleanup(func() {
+		// P6-SEC-014 (D-18): RawReport now also writes an admin_audit_log
+		// row per access, so this fixture has to clean one up.
+		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1 OR org_id = $2`, reportID, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgID)
 	})

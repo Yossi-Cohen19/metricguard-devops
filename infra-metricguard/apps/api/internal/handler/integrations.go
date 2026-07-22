@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -359,13 +360,17 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 
 	// Load existing config so we can merge — caller only sends fields
 	// they want to change. B-1: read from the encrypted column only.
+	// `existingEnabled` is read purely for the P6-SEC-014 audit row's
+	// before_state: it is what distinguishes an enable from a disable
+	// (the removal-equivalent) in the lifecycle action below.
 	var existingEnc []byte
+	var existingEnabled bool
 	existingRow := false
 	if err := tx.QueryRow(ctx,
-		`SELECT config_enc FROM integration_configs WHERE org_id = $1 AND provider = $2
+		`SELECT config_enc, enabled FROM integration_configs WHERE org_id = $1 AND provider = $2
 		 FOR UPDATE`,
 		orgID, provider,
-	).Scan(&existingEnc); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+	).Scan(&existingEnc, &existingEnabled); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		// Transient DB error reading the existing row — surface as 503 so the
 		// caller can retry instead of silently overwriting with a blank merge
 		// blob (which would wipe Slack webhook URL / Jira API token).
@@ -392,6 +397,12 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+
+	// P6-SEC-014: snapshot the pre-merge shape for the audit row BEFORE the
+	// per-provider merge below mutates cfg in place. Field NAMES only — see
+	// configuredFieldNames.
+	beforeFields := configuredFieldNames(cfg)
+	beforeMinSeverity := cfg["min_severity"]
 
 	if req.MinSeverity != nil {
 		cfg["min_severity"] = normalizeMinSeverity(*req.MinSeverity)
@@ -579,6 +590,35 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// P6-SEC-014 gap 1 — integration lifecycle audit row, written in the SAME
+	// transaction as the upsert so the change and its evidence commit or roll
+	// back together (same envelope as policy.history.clear and
+	// org.scale_profile.update). A failed audit insert fails the request: a
+	// silently-unaudited integration mutation is exactly the hole this closes.
+	action, reason := integrationAuditAction(existingRow, existingEnabled, req.Enabled)
+	beforeState := jsonState(map[string]any{
+		"exists":            existingRow,
+		"enabled":           existingRow && existingEnabled,
+		"min_severity":      beforeMinSeverity,
+		"configured_fields": beforeFields,
+	})
+	afterState := jsonState(map[string]any{
+		"exists":            true,
+		"enabled":           req.Enabled,
+		"min_severity":      cfg["min_severity"],
+		"configured_fields": configuredFieldNames(cfg),
+	})
+	if _, err := tx.Exec(ctx,
+		`INSERT INTO admin_audit_log
+			(action_id, actor_user_id, org_id, action, reason, before_state, after_state)
+		 VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6)`,
+		integrationAuditActor(r), orgID, action, reason+" ("+provider+")", beforeState, afterState,
+	); err != nil {
+		h.log.Error("integrations toggle: audit insert failed", "error", err, "provider", provider, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "toggle failed"})
+		return
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		h.log.Error("integrations toggle: commit", "error", err, "provider", provider, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "toggle failed"})
@@ -605,6 +645,92 @@ func (h *IntegrationsHandler) Toggle(w http.ResponseWriter, r *http.Request) {
 		populateLcflResponse(&resp, provider, cfg)
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+// --- P6-SEC-014 gap 1: integration lifecycle audit (D-18) ---
+//
+// The Phase 6 audit recorded "integration create/delete has PUT/toggle live
+// coverage but no DELETE route in source". That is accurate and still true:
+// there is no route, handler, or query anywhere in apps/api that deletes an
+// `integration_configs` row (the only `DELETE FROM integration_configs`
+// statements in the tree are test fixtures and a commented-out rollback note
+// in migrations/down/024 + /030). An integration is therefore never hard-
+// deleted; it is created by the first PUT and *removed in effect* by a PUT
+// that sets enabled=false or clears its credentials — both of which land in
+// Toggle above.
+//
+// So rather than invent a DELETE route the dashboard has no affordance for,
+// the audit hook goes where the lifecycle actually happens: one
+// admin_audit_log row per Toggle, with the action naming the transition so
+// "who removed this integration and when" is answerable from the same table
+// that already answers it for org settings, policy history, and the founder
+// mutations. If a hard-delete route is ever added it must write a row here
+// too — enforced by the fail-closed audit insert in Toggle.
+
+const (
+	integrationAuditCreate  = "integration.config.create"
+	integrationAuditUpdate  = "integration.config.update"
+	integrationAuditEnable  = "integration.config.enable"
+	integrationAuditDisable = "integration.config.disable"
+)
+
+// integrationAuditAction maps the (had-row, was-enabled, will-be-enabled)
+// triple to the audit action and its reason string. Pure, so the transition
+// table is unit-testable without a database.
+//
+// `disable` is the removal-equivalent transition — the closest thing to a
+// delete this surface has — and is the row a reviewer looks for when asking
+// "when did this org's alerting stop?".
+func integrationAuditAction(existed, wasEnabled, willBeEnabled bool) (action string, reason string) {
+	switch {
+	case !existed:
+		return integrationAuditCreate, "integration configuration created via dashboard"
+	case !wasEnabled && willBeEnabled:
+		return integrationAuditEnable, "integration enabled via dashboard"
+	case wasEnabled && !willBeEnabled:
+		return integrationAuditDisable, "integration disabled via dashboard"
+	default:
+		return integrationAuditUpdate, "integration configuration updated via dashboard"
+	}
+}
+
+// integrationAuditActor resolves the acting user for an integration audit
+// row. The dashboard proxy forwards the Clerk user id as X-MG-Actor-User-ID
+// (same header org settings and policy history already use); the CLI and any
+// direct license-key caller do not, and fall back to "dashboard" rather than
+// fabricating an identity. Bounded at 200 chars so an attacker-supplied
+// header cannot write an unbounded value into the audit table.
+func integrationAuditActor(r *http.Request) string {
+	actor := strings.TrimSpace(r.Header.Get("X-MG-Actor-User-ID"))
+	if actor == "" {
+		return "dashboard"
+	}
+	if len(actor) > 200 {
+		return actor[:200]
+	}
+	return actor
+}
+
+// configuredFieldNames returns the sorted NAMES of the config keys that hold
+// a non-empty value.
+//
+// REDACTION CONTRACT: names only, never values. The decrypted cfg map holds
+// live secrets (slack webhook URLs, Jira API tokens, AWS secret access keys,
+// GCP service-account JSON, SigNoz API keys); admin_audit_log is not an
+// encrypted column, so putting any cfg VALUE in before_state/after_state
+// would move plaintext credentials into a table the founder admin console
+// renders. The field-name list is enough to answer "which credentials did
+// this change touch" without ever storing one.
+func configuredFieldNames(cfg map[string]string) []string {
+	names := make([]string, 0, len(cfg))
+	for k, v := range cfg {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // IntegrationLastResponse is the body returned by GET /api/v1/integrations/
