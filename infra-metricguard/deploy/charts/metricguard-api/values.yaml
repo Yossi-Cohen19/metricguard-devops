@@ -134,10 +134,11 @@ migrations:
 
 # D-24 — mandatory blocking pre-deploy gate for the fail-closed migration-044
 # license-JWT identity backfill (see templates/dek-preflight-hook-job.yaml for
-# the full rationale — the 2026-07-22 staging outage this closes). Default
-# true so disabling it is an explicit, reviewable `--set
-# dekPreflight.enabled=false` rather than a silent gap — the escape hatch for a
-# genuine emergency deploy, not a routine toggle. This flag is the ONLY gate:
+# the full rationale — the 2026-07-22 staging outage this closes). The TARGET
+# state is enabled in every environment, so disabling it stays an explicit,
+# reviewable per-env decision rather than a silent gap; the chart default is
+# `false` ONLY for the rollout-order reason below — ROLLOUT ORDER step 2 flips
+# each env's values file once its image carries the binary. This flag is the ONLY gate:
 # the template deliberately does not test .Release.IsUpgrade, which is always
 # false under ArgoCD's `helm template` rendering and would quietly disable the
 # hook in the GitOps path. A fresh, un-migrated database is handled inside the
