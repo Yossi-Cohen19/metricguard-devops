@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Bind every compiled SSA helper to the source tree it was built from.
+
+Phase 3, 2026-07-22.  The C# offline-source-health merge landed new
+``Program.cs`` behaviour while the locally built, gitignored ``mg-cs-ssa``
+still came from pre-merge source.  Two independent full-suite runs reported
+"green" for C# because every C# test executed that stale binary; the conflict
+only surfaced after a rebuild.  Nothing in the repository asserted that a
+compiled helper corresponds to the current source, so the failure mode was
+silent by construction.
+
+This module makes that correspondence checkable, with the check matched to how
+each helper is delivered:
+
+* **Tracked helpers** (``mg-go-ssa``, ``mg-java-ssa.jar``, ``mg-ts-taint.js``)
+  ship as committed bytes next to their committed source.  A commit that
+  changes the source without rebuilding the binary in the SAME commit, or an
+  uncommitted source edit with no matching binary edit, means the working
+  binary no longer implements the working source.  Git answers both exactly,
+  with no rebuild.
+* **Untracked helpers** (``mg-cs-ssa``, produced locally / by the release
+  factory) have no committed bytes to compare against, so the producer records
+  a receipt: the SHA-256 of the exact source set the publish consumed.  A
+  helper present without a matching receipt is unattested and fails.
+
+Test files are deliberately excluded from every source set: they are not
+compiled into the shipped helper, so requiring a rebuild after a test-only
+edit would produce false failures and train people to ignore this gate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RECEIPT_NAME = "helper_build_identity.json"
+_SCHEMA_VERSION = 1
+
+
+@dataclass(frozen=True)
+class HelperSpec:
+    """One compiled helper plus the source set it must correspond to."""
+
+    name: str
+    # Every binary path that ships or is executed for this helper. All present
+    # ones are checked; the helper is skipped when none exist (fresh clone, CI
+    # without a build stage).
+    binaries: tuple[str, ...]
+    # Directories/files whose content determines the compiled bytes.
+    source_roots: tuple[str, ...]
+    # Suffix/segment filters applied to files found under source_roots.
+    source_suffixes: tuple[str, ...]
+    tracked: bool
+    # Receipt location for untracked helpers (relative to REPO_ROOT).
+    receipt_path: str | None = None
+    exclude_segments: tuple[str, ...] = field(default=())
+    exclude_suffixes: tuple[str, ...] = field(default=())
+
+
+HELPERS: dict[str, HelperSpec] = {
+    "go_ssa": HelperSpec(
+        name="go_ssa",
+        binaries=(
+            "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa",
+            "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa-linux-amd64",
+        ),
+        source_roots=("metricguard/scanners/deep_scan/go",),
+        source_suffixes=(".go", ".mod", ".sum"),
+        exclude_suffixes=("_test.go",),
+        exclude_segments=("testdata",),
+        tracked=True,
+    ),
+    "java_ssa": HelperSpec(
+        name="java_ssa",
+        binaries=("metricguard/scanners/deep_scan/java/mg-java-ssa.jar",),
+        source_roots=(
+            "metricguard/scanners/deep_scan/java/src/main",
+            "metricguard/scanners/deep_scan/java/pom.xml",
+        ),
+        source_suffixes=(".java", ".xml", ".properties"),
+        tracked=True,
+    ),
+    "ts_ssa": HelperSpec(
+        name="ts_ssa",
+        binaries=("metricguard/scanners/deep_scan/typescript/mg-ts-taint.js",),
+        source_roots=("metricguard/scanners/deep_scan/typescript",),
+        source_suffixes=(".ts", "package.json", "package-lock.json", "tsconfig.json"),
+        exclude_suffixes=(".d.ts", ".test.ts"),
+        exclude_segments=("node_modules",),
+        tracked=True,
+    ),
+    "cs_ssa": HelperSpec(
+        name="cs_ssa",
+        binaries=(
+            "metricguard/scanners/deep_scan/csharp/mg-cs-ssa",
+            # The apphost the C# tests resolve first, the managed assembly that
+            # actually carries Program.cs, and the single-file publish output.
+            "metricguard/scanners/deep_scan/csharp/bin/Release/net10.0/"
+            "osx-arm64/mg-cs-ssa",
+            "metricguard/scanners/deep_scan/csharp/bin/Release/net10.0/"
+            "osx-arm64/mg-cs-ssa.dll",
+            "metricguard/scanners/deep_scan/csharp/bin/Release/net10.0/"
+            "osx-arm64/publish/mg-cs-ssa",
+        ),
+        source_roots=("metricguard/scanners/deep_scan/csharp",),
+        source_suffixes=(".cs", ".csproj"),
+        exclude_segments=("bin", "obj"),
+        tracked=False,
+        receipt_path=f"metricguard/scanners/deep_scan/csharp/{RECEIPT_NAME}",
+    ),
+}
+
+
+def _git(*args: str) -> str:
+    result = subprocess.run(
+        ("git", *args),
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"git {' '.join(args)} failed ({result.returncode}): {result.stderr.strip()}"
+        )
+    return result.stdout
+
+
+def git_available() -> bool:
+    try:
+        _git("rev-parse", "--git-dir")
+    except (RuntimeError, FileNotFoundError, OSError):
+        return False
+    return True
+
+
+def source_files(spec: HelperSpec) -> list[Path]:
+    """Deterministic, sorted source set that determines the compiled bytes."""
+    found: set[Path] = set()
+    for root in spec.source_roots:
+        root_path = REPO_ROOT / root
+        if root_path.is_file():
+            found.add(root_path)
+            continue
+        if not root_path.is_dir():
+            continue
+        for path in root_path.rglob("*"):
+            if not path.is_file():
+                continue
+            rel_parts = path.relative_to(REPO_ROOT).parts
+            if any(segment in rel_parts for segment in spec.exclude_segments):
+                continue
+            if any(path.name.endswith(suffix) for suffix in spec.exclude_suffixes):
+                continue
+            if not any(
+                path.name.endswith(suffix) or path.name == suffix
+                for suffix in spec.source_suffixes
+            ):
+                continue
+            found.add(path)
+    return sorted(found, key=lambda p: str(p.relative_to(REPO_ROOT)))
+
+
+def source_aggregate(spec: HelperSpec) -> tuple[str, dict[str, str]]:
+    """(aggregate sha256, {relative path: file sha256}) over the source set."""
+    per_file: dict[str, str] = {}
+    aggregate = hashlib.sha256()
+    for path in source_files(spec):
+        rel = str(path.relative_to(REPO_ROOT))
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        per_file[rel] = digest
+        aggregate.update(rel.encode("utf-8"))
+        aggregate.update(b"\0")
+        aggregate.update(digest.encode("ascii"))
+        aggregate.update(b"\n")
+    return aggregate.hexdigest(), per_file
+
+
+def present_binaries(spec: HelperSpec) -> list[Path]:
+    return [REPO_ROOT / rel for rel in spec.binaries if (REPO_ROOT / rel).is_file()]
+
+
+def record(spec: HelperSpec) -> Path:
+    """Write the build-identity receipt for an untracked helper."""
+    if spec.receipt_path is None:
+        raise ValueError(f"{spec.name} is a tracked helper and takes no receipt")
+    binaries = present_binaries(spec)
+    if not binaries:
+        raise FileNotFoundError(f"{spec.name}: no built binary to attest")
+    aggregate, per_file = source_aggregate(spec)
+    receipt = {
+        "schema_version": _SCHEMA_VERSION,
+        "helper": spec.name,
+        "source_aggregate_sha256": aggregate,
+        "source_files": per_file,
+        "binaries": {
+            str(path.relative_to(REPO_ROOT)): hashlib.sha256(
+                path.read_bytes()
+            ).hexdigest()
+            for path in binaries
+        },
+    }
+    out = REPO_ROOT / spec.receipt_path
+    out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return out
+
+
+def _verify_tracked(spec: HelperSpec, binaries: list[Path]) -> list[str]:
+    problems: list[str] = []
+    if not git_available():
+        return problems
+    bin_pathspecs = [str(p.relative_to(REPO_ROOT)) for p in binaries]
+    src_pathspecs = [
+        str(p.relative_to(REPO_ROOT)) for p in source_files(spec)
+    ]
+    if not src_pathspecs:
+        return problems
+
+    binary_commit = _git(
+        "log", "-1", "--format=%H", "--", *bin_pathspecs
+    ).strip()
+    if not binary_commit:
+        problems.append(
+            f"{spec.name}: tracked binaries {bin_pathspecs} have no commit history"
+        )
+        return problems
+
+    # Any source-touching commit AFTER the binary's last commit means the
+    # committed binary predates the committed source it is supposed to
+    # implement. `A..HEAD` excludes A itself, so a rebuild committed together
+    # with its source change is correctly accepted.
+    later = _git(
+        "rev-list", f"{binary_commit}..HEAD", "--", *src_pathspecs
+    ).split()
+    if later:
+        problems.append(
+            f"{spec.name}: source changed in {len(later)} commit(s) after the last "
+            f"binary commit {binary_commit[:9]} (newest {later[0][:9]}); the "
+            f"committed helper predates its source. Rebuild the helper and commit "
+            f"the new bytes."
+        )
+
+    # Uncommitted source edits with no matching uncommitted binary edit.
+    dirty_src = [
+        line[3:]
+        for line in _git("status", "--porcelain", "--", *src_pathspecs).splitlines()
+        if line.strip()
+    ]
+    dirty_bin = [
+        line[3:]
+        for line in _git("status", "--porcelain", "--", *bin_pathspecs).splitlines()
+        if line.strip()
+    ]
+    if dirty_src and not dirty_bin:
+        problems.append(
+            f"{spec.name}: uncommitted source changes ({', '.join(sorted(dirty_src))}) "
+            f"with an unmodified compiled helper. Rebuild before relying on any "
+            f"{spec.name} test result."
+        )
+    return problems
+
+
+def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
+    problems: list[str] = []
+    assert spec.receipt_path is not None
+    receipt_file = REPO_ROOT / spec.receipt_path
+    if not receipt_file.is_file():
+        problems.append(
+            f"{spec.name}: built helper present ("
+            f"{', '.join(str(p.relative_to(REPO_ROOT)) for p in binaries)}) but no "
+            f"build-identity receipt at {spec.receipt_path}. Run "
+            f"`python scripts/factory/helper_build_identity.py record {spec.name}` "
+            f"immediately after the build that produced it."
+        )
+        return problems
+    try:
+        receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        problems.append(f"{spec.name}: unreadable receipt {spec.receipt_path}: {exc}")
+        return problems
+    if receipt.get("schema_version") != _SCHEMA_VERSION:
+        problems.append(
+            f"{spec.name}: receipt schema_version={receipt.get('schema_version')!r} "
+            f"is not {_SCHEMA_VERSION}"
+        )
+        return problems
+
+    aggregate, per_file = source_aggregate(spec)
+    if receipt.get("source_aggregate_sha256") != aggregate:
+        recorded = receipt.get("source_files") or {}
+        changed = sorted(
+            set(recorded) ^ set(per_file)
+            | {name for name in set(recorded) & set(per_file)
+               if recorded[name] != per_file[name]}
+        )
+        problems.append(
+            f"{spec.name}: compiled helper was built from a different source set "
+            f"(receipt {str(receipt.get('source_aggregate_sha256'))[:12]} != current "
+            f"{aggregate[:12]}); differing files: {', '.join(changed) or 'unknown'}. "
+            f"Every {spec.name} test result is meaningless until the helper is "
+            f"rebuilt and re-recorded."
+        )
+
+    recorded_binaries = receipt.get("binaries") or {}
+    for path in binaries:
+        rel = str(path.relative_to(REPO_ROOT))
+        if rel not in recorded_binaries:
+            continue
+        actual = hashlib.sha256(path.read_bytes()).hexdigest()
+        if actual != recorded_binaries[rel]:
+            problems.append(
+                f"{spec.name}: {rel} sha256 {actual[:12]} does not match the "
+                f"receipted {str(recorded_binaries[rel])[:12]}; the binary changed "
+                f"without a re-recorded build identity."
+            )
+    return problems
+
+
+def verify(spec: HelperSpec) -> list[str]:
+    """Return human-readable problems; empty means the helper is attested."""
+    binaries = present_binaries(spec)
+    if not binaries:
+        return []
+    if spec.tracked:
+        return _verify_tracked(spec, binaries)
+    return _verify_receipt(spec, binaries)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    rec = sub.add_parser("record", help="write an untracked helper's receipt")
+    rec.add_argument("helper", choices=sorted(HELPERS))
+    ver = sub.add_parser("verify", help="verify helpers against the current source")
+    ver.add_argument("helper", nargs="*", choices=sorted(HELPERS), default=None)
+    args = parser.parse_args(argv)
+
+    if args.command == "record":
+        out = record(HELPERS[args.helper])
+        print(f"recorded {out.relative_to(REPO_ROOT)}")
+        return 0
+
+    names = args.helper or sorted(HELPERS)
+    failed = False
+    for name in names:
+        problems = verify(HELPERS[name])
+        if problems:
+            failed = True
+            for problem in problems:
+                print(f"FAIL {problem}", file=sys.stderr)
+        else:
+            state = "no binary present" if not present_binaries(HELPERS[name]) else "OK"
+            print(f"PASS {name}: {state}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
