@@ -37,9 +37,46 @@ prod_eks_code="$(find "$prod_eks" -name '*.hcl' -exec sed 's/#.*$//' {} + 2>/dev
 if grep -Eq 'cluster_endpoint_public_access_cidrs[[:space:]]*=[^]]*0\.0\.0\.0/0' <<<"$prod_eks_code"; then
   fail "0.0.0.0/0 found in production EKS public_access_cidrs"
 elif grep -Eq 'cluster_endpoint_public_access[[:space:]]*=[[:space:]]*true' <<<"$prod_eks_code"; then
-  fail "cluster_endpoint_public_access = true in production"
+  # Public access is A37-001's sanctioned fallback, but ONLY with an explicit
+  # narrow allowlist. Production currently needs it: there is no VPN, no
+  # bastion and no in-cluster ArgoCD, so operator kubectl is the only admin
+  # path. Require the allowlist to be real rather than accepting the flag.
+  if grep -Eq 'cluster_endpoint_public_access_cidrs[[:space:]]*=[[:space:]]*\[[[:space:]]*\]' <<<"$prod_eks_code"; then
+    fail "cluster_endpoint_public_access = true with an EMPTY cidr list (= internet-open)"
+  elif grep -Eq 'cluster_endpoint_public_access_cidrs[[:space:]]*=' <<<"$prod_eks_code"; then
+    pass "production EKS public endpoint is CIDR-restricted (A37-001 sanctioned fallback)"
+  else
+    fail "cluster_endpoint_public_access = true with NO cidr list (= internet-open)"
+  fi
 else
   pass "production EKS endpoint is private-only / no open CIDR"
+fi
+
+# 1b. …and the LIVE cluster matches the code. The static checks above passed
+# for 22 days while the real cluster had drifted to a different exposure than
+# the committed HCL declared (found 2026-07-22). Asserting the declaration is
+# not the same as asserting the system.
+if command -v aws >/dev/null 2>&1 && aws sts get-caller-identity >/dev/null 2>&1; then
+  live_json="$(aws eks describe-cluster --name metricguard-production-eks \
+      --region "${AWS_REGION:-us-east-1}" \
+      --query 'cluster.resourcesVpcConfig.{p:endpointPublicAccess,c:publicAccessCidrs}' \
+      --output json 2>/dev/null)"
+  if [ -z "$live_json" ]; then
+    skip "live EKS endpoint check (cluster not reachable / not authorized)"
+  elif grep -q '0\.0\.0\.0/0' <<<"$live_json"; then
+    fail "LIVE production EKS endpoint allows 0.0.0.0/0"
+  else
+    code_public=false
+    grep -Eq 'cluster_endpoint_public_access[[:space:]]*=[[:space:]]*true' <<<"$prod_eks_code" && code_public=true
+    live_public="$(grep -o '"p": *[a-z]*' <<<"$live_json" | awk '{print $2}')"
+    if [ "$live_public" = "$code_public" ]; then
+      pass "live EKS endpointPublicAccess ($live_public) matches committed HCL"
+    else
+      fail "DRIFT: live endpointPublicAccess=$live_public but committed HCL says $code_public"
+    fi
+  fi
+else
+  skip "live EKS endpoint check (no usable AWS credentials)"
 fi
 
 # 2. Helm production placeholders --------------------------------------------
@@ -136,6 +173,28 @@ if grep -q 'reloader.stakater.com/auto' "$fe_dep"; then
   pass "frontend Deployment has the Reloader annotation"
 else
   fail "frontend Deployment is missing reloader.stakater.com/auto"
+fi
+
+# 6b. …and a Reloader controller actually EXISTS to act on that annotation.
+# The annotation check alone reported PASS for 22 days while no controller was
+# installed in production. When the RDS master password rotated on 2026-07-14
+# nothing restarted the pods and the API stayed down for 8 days. An annotation
+# addressed to a controller that does not exist is inert.
+if command -v kubectl >/dev/null 2>&1; then
+  reloader_ctx="${PROD_KUBE_CONTEXT:-metricguard-production}"
+  if kubectl --context "$reloader_ctx" version >/dev/null 2>&1; then
+    if [ "$(kubectl --context "$reloader_ctx" get deploy -A \
+              -l app.kubernetes.io/name=reloader \
+              -o name 2>/dev/null | wc -l | tr -d ' ')" != "0" ]; then
+      pass "Reloader controller is installed in production"
+    else
+      fail "NO Reloader controller in production — the annotation is inert (2026-07-14 outage cause)"
+    fi
+  else
+    skip "Reloader controller check (production cluster not reachable)"
+  fi
+else
+  skip "Reloader controller check (kubectl not installed)"
 fi
 
 # 7. Production API ServiceAccount IRSA binding ------------------------------
