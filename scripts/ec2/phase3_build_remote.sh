@@ -12,8 +12,8 @@
 # Inputs: /opt/mg_build_env (written by the bootstrap):
 #   MG_ROUND, MG_ARCH (amd64|arm64), MG_ENGINE_SHA, MG_TOOLING_SHA,
 #   MG_S3_BUCKET (s3://...), MG_REGION, MG_ATTEMPT_ID, MG_BUILD_JOBS,
-#   MG_MODULE_TIMEOUT_MIN, MG_EXPECT_FILE_COUNT, MG_F0_EXTRA_ARGS,
-#   MG_ALLOW_VULN, MG_BUILD_OCI
+#   MG_MODULE_TIMEOUT_MIN, MG_EXPECT_FILE_COUNT, MG_COMPILE_POLICY_SHA256,
+#   MG_F0_EXTRA_ARGS, MG_ALLOW_VULN, MG_BUILD_OCI
 #
 # What it builds (two legs + one gated stub), all from the PINNED engine SHA:
 #   Leg 1 (cs):    mg-cs-ssa .NET publish for the native RID — csproj defaults
@@ -92,9 +92,9 @@ echo "=== Phase3 build ${MG_ROUND}/${MG_ARCH} (RID=${RID}) — $(nproc) vCPU, $(
 
 # ── Toolchain (dnf pattern: open_ec2_active_findings_scan.sh:1239-1248) ────
 FAILURE_REASON=toolchain_install
-dnf install -y -q git jq clang gcc gcc-c++ make binutils tar zip unzip libicu icu >/dev/null 2>&1 || \
-yum install -y -q git jq clang gcc gcc-c++ make binutils tar zip unzip libicu icu >/dev/null 2>&1 || true
-for tool in git jq make cc tar; do
+dnf install -y -q git jq curl clang gcc gcc-c++ make binutils tar gzip zip unzip libicu icu >/dev/null 2>&1 || \
+yum install -y -q git jq curl clang gcc gcc-c++ make binutils tar gzip zip unzip libicu icu >/dev/null 2>&1 || true
+for tool in git jq curl make cc tar sha256sum sha512sum; do
   command -v "$tool" >/dev/null || { FAILURE_REASON="missing_${tool}"; exit 2; }
 done
 # clang preferred (matches the M4 rehearsal compiler family — f0_counted_run.py
@@ -121,16 +121,39 @@ done
 PYBIN="$(command -v "python${PYVER}")"
 echo "=== Python: $("$PYBIN" --version) at ${PYBIN}; CC: ${CC_LINE} ==="
 
-# dotnet SDK 10 via the official install script (same pattern as
-# open_ec2_active_findings_scan.sh:1247-1249 / open_ec2_for_traps.sh:220-221;
-# AL2023 dnf does not carry SDK 10).
+# Pin the exact SDK archive and its Microsoft release-metadata SHA-512.  The
+# former `dotnet-install.sh --channel 10.0` resolved a moving SDK/runtime and
+# made both the native helper bytes and the fail-closed build-path sanitizer's
+# expected replacement count drift between nominally identical builds.
+# AL2023 dnf does not carry SDK 10.
 FAILURE_REASON=dotnet_install
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
+DOTNET_SDK_VERSION=10.0.302
+case "$MG_ARCH" in
+  amd64)
+    DOTNET_SDK_RID=linux-x64
+    DOTNET_SDK_SHA512=10069bec8783596484a610332f090d562802a41b9b40e3327a5a5688b572e10c296ae300f940d40461f23c157ed1b0843c2f8e6b3f20d8d8d9d83432d8143bac
+    ;;
+  arm64)
+    DOTNET_SDK_RID=linux-arm64
+    DOTNET_SDK_SHA512=9e409c14e00686d661c78fa4dd9ad0e4dcf695c328bd5ff777d05b4a9c34b42cf89b12573b92e9fb2f565dbe12016b4835f77c7d9a42b55a7494df21634cd5d6
+    ;;
+esac
+DOTNET_SDK_ARCHIVE="/tmp/dotnet-sdk-${DOTNET_SDK_VERSION}-${DOTNET_SDK_RID}.tar.gz"
+curl -fL --retry 5 --retry-all-errors \
+  "https://builds.dotnet.microsoft.com/dotnet/Sdk/${DOTNET_SDK_VERSION}/dotnet-sdk-${DOTNET_SDK_VERSION}-${DOTNET_SDK_RID}.tar.gz" \
+  -o "$DOTNET_SDK_ARCHIVE"
+printf '%s  %s\n' "$DOTNET_SDK_SHA512" "$DOTNET_SDK_ARCHIVE" | sha512sum -c -
+mkdir -p /usr/share/dotnet
+tar -xzf "$DOTNET_SDK_ARCHIVE" -C /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 export DOTNET_ROOT=/usr/share/dotnet
 export DOTNET_CLI_TELEMETRY_OPTOUT=1
 export DOTNET_NOLOGO=1
 DOTNET_VERSION=$(dotnet --version)
+[ "$DOTNET_VERSION" = "$DOTNET_SDK_VERSION" ] || {
+  echo "ERROR: dotnet SDK ${DOTNET_VERSION} != pinned ${DOTNET_SDK_VERSION}"
+  exit 2
+}
 echo "=== dotnet SDK: ${DOTNET_VERSION} ==="
 
 # ── Clone at TOOLING_SHA + engine worktree at ENGINE_SHA ───────────────────
@@ -163,8 +186,17 @@ git cat-file -e "${MG_ENGINE_SHA}^{commit}" || { FAILURE_REASON=engine_sha_missi
 git worktree add --detach /opt/f0-engine-wt "$MG_ENGINE_SHA"
 ENGINE_HEAD=$(git -C /opt/f0-engine-wt rev-parse HEAD | tr 'A-F' 'a-f')
 [ "$ENGINE_HEAD" = "$MG_ENGINE_SHA" ] || { FAILURE_REASON=engine_worktree_mismatch; exit 1; }
+COMPILE_POLICY=/opt/f0-engine-wt/factory/compile_policy.json
+[[ "$MG_COMPILE_POLICY_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
+  FAILURE_REASON=compile_policy_expected_digest_invalid; exit 2;
+}
+[ -f "$COMPILE_POLICY" ] || { FAILURE_REASON=compile_policy_missing; exit 1; }
+COMPILE_POLICY_SHA256=$(sha256sum "$COMPILE_POLICY" | awk '{print $1}')
+[ "$COMPILE_POLICY_SHA256" = "$MG_COMPILE_POLICY_SHA256" ] || {
+  FAILURE_REASON=compile_policy_digest_mismatch; exit 1;
+}
 MG_VERSION=$(grep -m1 '^version[[:space:]]*=' /opt/f0-engine-wt/pyproject.toml | sed -E 's/.*"([^"]+)".*/\1/')
-echo "=== engine worktree @ ${ENGINE_HEAD} (version ${MG_VERSION}), tooling @ ${HEAD_SHA} ==="
+echo "=== engine worktree @ ${ENGINE_HEAD} (version ${MG_VERSION}), tooling @ ${HEAD_SHA}, compile-policy ${COMPILE_POLICY_SHA256} ==="
 
 # ── Embedded python helpers (quoted heredocs — no expansion) ───────────────
 cat > /opt/mg_wheel_gate.py <<'PYGATE_EOF'
@@ -405,6 +437,7 @@ wheel_leg() {
     --breakpoints-lib-version "$PYVER" \
     --module-timeout-min "$MG_MODULE_TIMEOUT_MIN" \
     --expect-file-count "$MG_EXPECT_FILE_COUNT" \
+    --compile-policy "$COMPILE_POLICY" \
     ${MG_F0_EXTRA_ARGS}
   HARNESS_RC=$?
   set -e
@@ -456,11 +489,14 @@ WALL_TOTAL=$(( $(date +%s) - T_START ))
   --kv "wheel_platform=linux_${WHEEL_UNAME}" \
   --kv "engine_sha=${MG_ENGINE_SHA}" \
   --kv "tooling_sha=${MG_TOOLING_SHA}" \
+  --kv "compile_policy_sha256=${COMPILE_POLICY_SHA256}" \
   --kv "attempt=${MG_ATTEMPT_ID}" \
   --kv "mg_version=${MG_VERSION}" \
   --kv "python=${PYVER} (${PYBIN})" \
   --kv "cc=${CC_LINE}" \
   --kv "dotnet_sdk=${DOTNET_VERSION}" \
+  --kv "dotnet_sdk_rid=${DOTNET_SDK_RID}" \
+  --kv "dotnet_sdk_sha512=${DOTNET_SDK_SHA512}" \
   --kv "jobs=${MG_BUILD_JOBS}" \
   --kv "nproc=$(nproc)" \
   --kv "cs_status=${CS_STATUS}" \

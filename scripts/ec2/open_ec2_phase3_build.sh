@@ -27,7 +27,7 @@
 #     MG_MODULE_TIMEOUT_MIN  (default 180 — cli.py alone was 53.6 min on M4)
 #     MG_INSTANCE_MAX_MINUTES(default 360 — boot-armed hard watchdog, pattern
 #                             open_ec2_active_findings_scan.sh:92-99)
-#     MG_EXPECT_FILE_COUNT   (default 149 — census_20260720 compile surface)
+#     MG_EXPECT_FILE_COUNT   (default 150 — locked compile surface)
 #     MG_F0_EXTRA_ARGS       extra f0_counted_run.py args (e.g. "--extra-cflag -O1")
 #     MG_ALLOW_VULN=1        bypass the NU19xx / vulnerable-package gate (F32 §1
 #                             says ESCALATE — use only on explicit Yossi ruling)
@@ -119,7 +119,7 @@ INSTANCE_TYPE_ARM64="${MG_INSTANCE_TYPE_ARM64:-c7g.8xlarge}"
 BUILD_JOBS="${MG_BUILD_JOBS:-10}"
 MODULE_TIMEOUT_MIN="${MG_MODULE_TIMEOUT_MIN:-180}"
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-360}"
-EXPECT_FILE_COUNT="${MG_EXPECT_FILE_COUNT:-149}"
+EXPECT_FILE_COUNT="${MG_EXPECT_FILE_COUNT:-150}"
 F0_EXTRA_ARGS="${MG_F0_EXTRA_ARGS:-}"
 ALLOW_VULN="${MG_ALLOW_VULN:-0}"
 BUILD_OCI="${MG_BUILD_OCI:-0}"
@@ -155,6 +155,18 @@ git -C "$REPO_ROOT" cat-file -e "${TOOLING_SHA}:scripts/ec2/phase3_build_remote.
   echo "WARN: scripts/ec2/phase3_build_remote.sh is not committed at MG_TOOLING_SHA — the S3-shipped local copy (sha256 recorded in _LAUNCH) is what runs; commit it for clean provenance."
 git -C "$REPO_ROOT" cat-file -e "${ENGINE_SHA}:metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj" 2>/dev/null || {
   echo "ERROR: MgCsSsa.csproj absent at engine SHA ${ENGINE_SHA}." >&2; exit 2; }
+git -C "$REPO_ROOT" cat-file -e "${ENGINE_SHA}:factory/compile_policy.json" 2>/dev/null || {
+  echo "ERROR: factory/compile_policy.json absent at engine SHA ${ENGINE_SHA}." >&2; exit 2; }
+
+# Bind the exact policy blob that the remote F0 runner must consume. The remote
+# independently hashes the checked-out file before compiling anything.
+if command -v sha256sum >/dev/null 2>&1; then
+  COMPILE_POLICY_SHA256=$(git -C "$REPO_ROOT" cat-file blob "${ENGINE_SHA}:factory/compile_policy.json" | sha256sum | awk '{print $1}')
+else
+  COMPILE_POLICY_SHA256=$(git -C "$REPO_ROOT" cat-file blob "${ENGINE_SHA}:factory/compile_policy.json" | shasum -a 256 | awk '{print $1}')
+fi
+[[ "$COMPILE_POLICY_SHA256" =~ ^[0-9a-f]{64}$ ]] || {
+  echo "ERROR: unable to derive compile-policy SHA-256 at ${ENGINE_SHA}." >&2; exit 2; }
 
 # Both SHAs must be reachable on the remote — the instance clones from GitHub
 # (scan-script-pitfalls lesson: commit + push BEFORE any EC2 launch).
@@ -182,6 +194,7 @@ echo "  Tooling SHA: ${TOOLING_SHA}"
 echo "  Arches     : ${ARCHES[*]}  (amd64=${INSTANCE_TYPE_AMD64}, arm64=${INSTANCE_TYPE_ARM64})"
 echo "  S3 output  : ${S3_BUCKET}/${ROUND}/<arch>/"
 echo "  Remote script sha256: ${REMOTE_SHA256}"
+echo "  Compile policy sha256: ${COMPILE_POLICY_SHA256}"
 echo "  Watchdog   : ${INSTANCE_MAX_MINUTES} min hard deadline"
 echo "================================================================"
 
@@ -350,6 +363,7 @@ MG_ATTEMPT_ID=${ATTEMPT_ID}
 MG_BUILD_JOBS=${BUILD_JOBS}
 MG_MODULE_TIMEOUT_MIN=${MODULE_TIMEOUT_MIN}
 MG_EXPECT_FILE_COUNT=${EXPECT_FILE_COUNT}
+MG_COMPILE_POLICY_SHA256=${COMPILE_POLICY_SHA256}
 MG_F0_EXTRA_ARGS="${F0_EXTRA_ARGS}"
 MG_ALLOW_VULN=${ALLOW_VULN}
 MG_BUILD_OCI=${BUILD_OCI}

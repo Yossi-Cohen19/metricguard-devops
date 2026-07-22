@@ -97,8 +97,8 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 	// 0) key_hash catch-up + plaintext-key removal. 019 backfilled key_hash in
 	// SQL, but a row written by a pre-019 pod during a rolling deploy has a
 	// plaintext key and no key_hash — recompute it here (digest() == HashKey),
-		// then null every plaintext key so none remains at rest. Skipped once 036
-		// has dropped the column.
+	// then null every plaintext key so none remains at rest. Skipped once 036
+	// has dropped the column.
 	if keyCol {
 		if _, err := pool.Exec(ctx,
 			`UPDATE licenses SET key_hash = digest(key, 'sha256') WHERE key_hash IS NULL AND key IS NOT NULL`,
@@ -199,13 +199,15 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 	return errors.Join(errs...)
 }
 
-// pruneRevokedJWTs deletes revoked-JTI rows older than the maximum license-JWT
-// lifetime (30-day exp + 1-day slack). A revoked JTI is dead once the token it
-// names expires, so retaining it — and serving it on the public revoked-jtis
-// list — is pointless. B-2 / G4 Issue 10.
+// pruneRevokedJWTs deletes revoked-JTI rows only after the maximum license-JWT
+// lifetime (30-day exp), the CLI's 72-hour offline grace ceiling, and one day
+// of safety have all elapsed. Pruning before the grace window closes could let
+// a valid full resync forget a still-usable revoked entitlement. B-2 / G4
+// Issue 10.
+const pruneRevokedJWTsSQL = `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '34 days'`
+
 func pruneRevokedJWTs(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
-	ct, err := pool.Exec(ctx,
-		`DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '31 days'`)
+	ct, err := pool.Exec(ctx, pruneRevokedJWTsSQL)
 	if err != nil {
 		log.Error("revoked_jwts prune failed", "error", err)
 		return

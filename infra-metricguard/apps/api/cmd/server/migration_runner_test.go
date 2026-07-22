@@ -178,3 +178,66 @@ func TestDropPlaintextSecretsMigrationHasFailClosedPreconditions(t *testing.T) {
 		}
 	}
 }
+
+func TestRevocationSnapshotMigrationProvidesMonotonicGeneration(t *testing.T) {
+	upBytes, err := os.ReadFile("../../migrations/042_revocation_snapshot_sequence.sql")
+	if err != nil {
+		t.Fatalf("read revocation snapshot migration: %v", err)
+	}
+	downBytes, err := os.ReadFile("../../migrations/down/042_revocation_snapshot_sequence_down.sql")
+	if err != nil {
+		t.Fatalf("read revocation snapshot down migration: %v", err)
+	}
+	up := string(upBytes)
+	down := string(downBytes)
+	for _, want := range []string{
+		"ADD COLUMN IF NOT EXISTS sequence BIGINT",
+		"ADD CONSTRAINT revoked_jwts_jti_canonical_uuid",
+		"^[0-9a-f]{8}-[0-9a-f]{4}",
+		"row_number() OVER (ORDER BY revoked_at ASC, jti ASC)",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_revoked_jwts_sequence",
+		"CREATE TABLE IF NOT EXISTS public.revocation_snapshot_state",
+		"AFTER INSERT ON public.revoked_jwts",
+		"GREATEST(",
+		"SECURITY DEFINER",
+		"REVOKE INSERT, UPDATE, DELETE ON TABLE public.revoked_jwts FROM metricguard_app",
+		"REVOKE ALL ON TABLE public.revocation_snapshot_state FROM metricguard_app",
+	} {
+		if !strings.Contains(up, want) {
+			t.Fatalf("042 migration missing monotonic-generation contract %q", want)
+		}
+	}
+	for _, want := range []string{
+		"DROP TRIGGER IF EXISTS revoked_jwts_advance_snapshot_generation",
+		"DROP TABLE IF EXISTS public.revocation_snapshot_state",
+		"DROP COLUMN IF EXISTS sequence",
+		"DROP CONSTRAINT IF EXISTS revoked_jwts_jti_canonical_uuid",
+		"GRANT INSERT, UPDATE, DELETE ON TABLE public.revoked_jwts TO metricguard_app",
+		"DROP SEQUENCE IF EXISTS public.revoked_jwts_sequence_seq",
+	} {
+		if !strings.Contains(down, want) {
+			t.Fatalf("042 down migration missing rollback contract %q", want)
+		}
+	}
+}
+
+func TestRevocationSnapshotPublicRouteIsProbeRateLimitedWithoutLicenseAuth(t *testing.T) {
+	body, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatalf("read main.go: %v", err)
+	}
+	source := string(body)
+	limitedRoute := "r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).\n" +
+		"\t\t\tGet(\"/license/revoked-jtis\", licenseH.RevokedJTIs)"
+	if !strings.Contains(source, limitedRoute) {
+		t.Fatal("public revoked-jtis route must use its bounded resync-capable IP limiter")
+	}
+	if !strings.Contains(source,
+		"licenseRevocationLimiter := middleware.NewIPRateLimiter(128, time.Minute)") {
+		t.Fatal("revocation limiter must permit two complete 64-page resyncs per minute")
+	}
+	if strings.Contains(source,
+		"With(middleware.LicenseAuth(auth)).Get(\"/license/revoked-jtis\"") {
+		t.Fatal("revoked-jtis route must remain public; authenticity comes from its signed envelope")
+	}
+}

@@ -122,6 +122,10 @@ func main() {
 			os.Exit(1)
 		}
 	}
+	if err := signer.ConfigureRevocationEnvironment(cfg.Env); err != nil {
+		log.Error("failed to configure signed revocation issuer", "error", err)
+		os.Exit(1)
+	}
 
 	// Envelope crypto for recoverable secrets at rest (B-1): license JWTs and
 	// per-tenant integration secrets. Non-dev requires MG_CRYPTO_DEK (enforced
@@ -257,9 +261,15 @@ func main() {
 	// Audit batch rank=13 — pre-auth probing limiter for the license endpoints.
 	// 30 hits / minute / IP closes the surface against bulk key_hash / revoked_jwts
 	// probing without affecting legitimate CLI usage (one JWT refresh per scan,
-	// activate is one-shot, validate is rare). Shared instance across the three
-	// routes so a single attacker IP cannot rotate endpoints to bypass the cap.
+	// activate is one-shot, validate is rare).
+	// Shared instance across the three key-bearing routes so a single attacker
+	// IP cannot rotate endpoints to bypass the cap.
 	licenseProbeLimiter := middleware.NewIPRateLimiter(30, time.Minute)
+	// A first-run or repaired client may need up to 64 frozen-generation
+	// pages. Keep the public signing/database surface bounded without letting
+	// the lower shared probe budget interrupt one complete resync. Two maximum
+	// resyncs per IP per minute also leave headroom for NATed clients.
+	licenseRevocationLimiter := middleware.NewIPRateLimiter(128, time.Minute)
 
 	// Audit batch rank=13 — per-org sliding-window limiters for the read-heavy
 	// dashboard endpoints. 60/min covers a tab open + drill-down click pattern
@@ -293,8 +303,11 @@ func main() {
 		// "my cached JWT is near expiry"). Alias so both spellings work.
 		r.With(middleware.RateLimitByIP(licenseProbeLimiter)).Post("/license/activate", licenseH.Refresh)
 		// G4-14: published list of revoked license-JWT jtis. Public —
-		// CLI verifier pulls on each refresh, no license auth needed.
-		r.Get("/license/revoked-jtis", licenseH.RevokedJTIs)
+		// CLI verifier pulls on each refresh, no license auth needed. Its dedicated
+		// limiter is sized for bounded full resyncs while still closing an
+		// unbounded database/signing oracle.
+		r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).
+			Get("/license/revoked-jtis", licenseH.RevokedJTIs)
 
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
@@ -329,7 +342,7 @@ func main() {
 				With(middleware.RequireCreditOrPro(pool, log)).
 				Post("/sarif/upload", sarifH.Upload)
 
-			// Free + PRO: billing management
+			// Credits and Enterprise billing management
 			r.Post("/billing/checkout", billingH.CreateCheckout)
 			r.Post("/billing/portal", billingH.CreatePortal)
 			r.Post("/billing/credits/checkout", billingH.CreateCreditCheckout)
@@ -362,13 +375,14 @@ func main() {
 			// Audit batch rank=4 — pre-flight check for the CouponRedeemForm.
 			r.Post("/coupons/validate", couponsH.Validate)
 
-			// Free + PRO: basic findings access. Audit batch rank=13 — five
+			// Credits and Enterprise findings access. Audit batch rank=13. Five
 			// aggregation endpoints (overview/timeline/by-owner/by-repository/
 			// hotspots) and the bulk PATCH share per-org sliding-window limits
 			// so a runaway dashboard tab or scripted client cannot saturate
 			// the DB. The non-aggregated GETs (list, by id) stay uncapped to
 			// preserve existing pagination / detail-drawer UX.
 			r.Get("/findings", findingsH.List)
+			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/recent-reports", findingsH.RecentReports)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/overview", findingsH.Overview)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/timeline", findingsH.Timeline)
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).Get("/findings/by-owner", findingsH.ByOwner)
@@ -425,7 +439,7 @@ func main() {
 				With(middleware.RequirePro).
 				Get("/integrations/lcfl/env", integrationsH.LcflEnv)
 
-			// PRO-only: advanced analytics (deep scan, hotspots, DFA traces).
+			// Enterprise-only: advanced analytics (deep scan, hotspots, DFA traces).
 			// Audit batch rank=13 — same per-org dashboard read cap as the
 			// other aggregation endpoints.
 			r.With(middleware.RateLimitByOrg(dashboardReadLimiter)).
@@ -569,9 +583,9 @@ func main() {
 			select {
 			case <-ticker.C:
 				sweepSarifRetention(context.Background(), pool, log)
-				// B-2 / G4 Issue 10: a revoked JTI is dead once its JWT's
-				// 30-day exp passes; prune past a 31-day window so the table
-				// and the published list stay bounded.
+				// B-2 / G4 Issue 10: retain through the JWT's 30-day exp,
+				// the CLI's 72-hour offline grace, and one safety day before
+				// pruning, so signed resyncs cannot forget a usable token.
 				pruneRevokedJWTs(context.Background(), pool, log)
 				// G4 Issue 9: processed_stripe_events records one row per
 				// Stripe event for webhook idempotency; prune past a 30-day

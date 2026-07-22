@@ -2,7 +2,7 @@
 """F0 COUNTED full-surface Cython build runner (Pre-Launch Final, Phase 3).
 
 Compiles the FULL locked compile surface — every tracked ``.py`` under
-``metricguard/`` at a pinned SHA (149 files per
+``metricguard/`` at a pinned SHA (150 files per
 ``Reports/audits/pre_launch_final/factory/census_20260720/COMPILE_SURFACE_CENSUS.json``)
 — under Cython 3.1.8 with ``Py_LIMITED_API=0x030B0000`` (abi3), once per
 target interpreter (3.11 / 3.12 / 3.13), then runs the Limited-API/abi3
@@ -141,16 +141,22 @@ import os
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import tomllib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 
-RUNNER_VERSION = "f0-counted-runner/1.2.0 (compile-policy exclusions 2026-07-20)"
+RUNNER_VERSION = (
+    "f0-counted-runner/1.4.0 "
+    "(post-lock production artifact binding + compile-policy exclusions 2026-07-22)"
+)
 
 PY_LIMITED_API_HEX = "0x030B0000"  # CPython 3.11 stable-ABI floor
 _LIM = int(PY_LIMITED_API_HEX, 16)
@@ -163,6 +169,22 @@ DEFAULT_INTERPRETERS: dict[str, str] = {
     "3.13": "/opt/homebrew/bin/python3.13",
 }
 ALL_VERSIONS = ("3.11", "3.12", "3.13")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_COMMIT_RE = re.compile(r"^[0-9a-f]{40}$")
+_ARTIFACT_FAMILY_PREFIX = "mgaf-v1:"
+_MAX_ARTIFACT_INPUT_LOCK_BYTES = 16 * 1024 * 1024
+POST_LOCK_F0_OUTPUT_RECORD = "POST_LOCK_F0_PRODUCTION_OUTPUT"
+POST_LOCK_F0_OUTPUT_SCHEMA_VERSION = 1
+_FACTORY_REPO_ROOT = Path(__file__).resolve().parents[2]
+_PRODUCTION_TARGETS = (
+    "wheel-manylinux_2_28_x86_64",
+    "wheel-manylinux_2_28_aarch64",
+    "wheel-macosx_14_0_arm64",
+    "wheel-macosx_15_0_x86_64",
+    "oci-linux-amd64",
+    "oci-linux-arm64",
+)
+_SAFE_INVOCATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
 
 # Fallback pins if the worktree lacks factory/f0-toolchain-requirements.txt
 # (kept in lockstep with that file; re-verified 2026-07-20 on locked main).
@@ -525,7 +547,7 @@ def _scrubbed_env() -> dict[str, str]:
     return env
 
 
-def _die(msg: str) -> None:
+def _die(msg: str) -> NoReturn:
     print(f"[f0-counted] FATAL: {msg}", file=sys.stderr)
     sys.exit(2)
 
@@ -654,7 +676,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--est-sec-per-line", type=float, default=0.0042,
                    help="fallback cost rate (max observed non-pathological rate: "
                         "fp_proof_layer 228s / 55217 lines)")
-    p.add_argument("--expect-file-count", type=int, default=149,
+    p.add_argument("--expect-file-count", type=int, default=150,
                    help="expected tracked-.py count (census_20260720); mismatch is a "
                         "recorded failure")
     p.add_argument("--estimate-only", action="store_true",
@@ -678,9 +700,54 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                    help="engine build id recorded in the pinned lock, "
                         "e.g. 1.0.0+ff8beb1b0")
     p.add_argument("--embed-pins-rulepack", type=Path, default=None,
-                   help="the .mgrules pack the artifact will ship; the lock is "
+                   help="REQUIRED whenever pin embedding is requested: the "
+                        ".mgrules pack the artifact will ship; the lock is "
                         "derived from its verified manifest so pin and pack "
                         "agree by construction")
+    p.add_argument("--production-engine-version", default=None,
+                   help="production engine version stamped into compiled "
+                        "_build_info (must exactly equal pyproject.toml "
+                        "[project].version at --sha)")
+    p.add_argument("--production-engine-commit", default=None,
+                   help="full 40-hex production engine commit stamped into "
+                        "compiled _build_info (must exactly equal resolved "
+                        "--sha)")
+    p.add_argument(
+        "--artifact-input-lock",
+        type=Path,
+        default=None,
+        help="final canonical ARTIFACT_INPUT_LOCK used by this post-freeze "
+        "production build",
+    )
+    p.add_argument(
+        "--artifact-input-lock-file-sha256",
+        default=None,
+        help="externally frozen sha256 of the exact ARTIFACT_INPUT_LOCK file "
+        "bytes; never derived as its own trust anchor",
+    )
+    p.add_argument(
+        "--production-target",
+        choices=_PRODUCTION_TARGETS,
+        default=None,
+        help="exact counted output target bound into the post-lock receipt",
+    )
+    p.add_argument(
+        "--production-replica",
+        choices=("a", "b"),
+        default=None,
+        help="independent counted replica bound into the post-lock receipt",
+    )
+    p.add_argument(
+        "--production-invocation-id",
+        default=None,
+        help="stable non-secret counted-build invocation identifier",
+    )
+    p.add_argument(
+        "--production-output-build-version",
+        choices=ALL_VERSIONS,
+        default=None,
+        help="F0 Python-version lib tree designated by the production receipt",
+    )
     return p.parse_args(argv)
 
 
@@ -854,11 +921,24 @@ def preflight_worktree(args: argparse.Namespace, repo_root: Path) -> dict[str, A
     if not (wt / ".git").is_file():
         _die(f"{wt} is not a linked git worktree (.git file missing) — refusing")
 
-    head = _run(["git", "-C", wt, "rev-parse", "HEAD"]).stdout.strip()
+    head_proc = _run(["git", "-C", wt, "rev-parse", "HEAD"])
+    if head_proc.returncode != 0:
+        _die(
+            "cannot prove scratch worktree HEAD: "
+            f"git rc={head_proc.returncode} stderr={_tail(head_proc.stderr, 1000)!r}"
+        )
+    head = head_proc.stdout.strip()
     if head != full_sha:
         _die(f"worktree HEAD {head} != pinned {full_sha} — refusing (stale worktree?)")
 
-    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    status = status_proc.stdout
+    if status_proc.returncode != 0:
+        _die(
+            "cannot prove scratch worktree cleanliness: "
+            f"git status rc={status_proc.returncode} "
+            f"stderr={_tail(status_proc.stderr, 1000)!r}"
+        )
     if status.strip():
         _die(f"worktree not clean (counted runs allow NO source edits):\n{status}")
 
@@ -868,21 +948,45 @@ def preflight_worktree(args: argparse.Namespace, repo_root: Path) -> dict[str, A
         "full_sha": full_sha,
         "head": head,
         "pre_run_status_porcelain_empty": True,
+        "pre_run_status_rc": status_proc.returncode,
+        "pre_run_status_stderr_tail": _tail(status_proc.stderr, 1000),
+        "pre_run_head_rc": head_proc.returncode,
+        "pre_run_head_stderr_tail": _tail(head_proc.stderr, 1000),
         "linked_worktree": True,
     }
 
 
 def postflight_worktree(wt: Path, full_sha: str) -> tuple[dict[str, Any], list[str]]:
     failures: list[str] = []
-    head = _run(["git", "-C", wt, "rev-parse", "HEAD"]).stdout.strip()
-    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
-    if head != full_sha:
+    head_proc = _run(["git", "-C", wt, "rev-parse", "HEAD"])
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    head = head_proc.stdout.strip()
+    status = status_proc.stdout
+    if head_proc.returncode != 0:
+        failures.append(
+            "POST-RUN: HEAD proof unavailable: "
+            f"git rc={head_proc.returncode} "
+            f"stderr={_tail(head_proc.stderr, 1000)!r}"
+        )
+    elif head != full_sha:
         failures.append(f"POST-RUN: worktree HEAD moved to {head} (expected {full_sha})")
-    if status.strip():
+    if status_proc.returncode != 0:
+        failures.append(
+            "POST-RUN: cleanliness proof unavailable: "
+            f"git status rc={status_proc.returncode} "
+            f"stderr={_tail(status_proc.stderr, 1000)!r}"
+        )
+    elif status.strip():
         failures.append(f"POST-RUN: worktree dirty after run:\n{status.strip()}")
     return {
         "post_run_head": head,
-        "post_run_status_porcelain_empty": not status.strip(),
+        "post_run_head_rc": head_proc.returncode,
+        "post_run_head_stderr_tail": _tail(head_proc.stderr, 1000),
+        "post_run_status_porcelain_empty": (
+            status_proc.returncode == 0 and not status.strip()
+        ),
+        "post_run_status_rc": status_proc.returncode,
+        "post_run_status_stderr_tail": _tail(status_proc.stderr, 1000),
     }, failures
 
 
@@ -891,33 +995,626 @@ def postflight_worktree(wt: Path, full_sha: str) -> tuple[dict[str, Any], list[s
 # --------------------------------------------------------------------------- #
 PIN_TARGET_REL = "metricguard/core/rulepack.py"
 EMBED_TOOL = Path(__file__).resolve().parent / "embed_pins.py"
-# The embedder rewrites exactly three one-line pin literals, so the only diff
-# git may ever report for a pin-embedding run is 3 insertions / 3 deletions in
-# the one target file. Anything else means the tool changed shape and the run
-# must abort rather than compile an unaudited tree.
+BUILD_IDENTITY_TARGET_REL = "metricguard/core/_build_info.py"
+BUILD_IDENTITY_TOOL = Path(__file__).resolve().parent / "embed_build_identity.py"
+# The pin embedder rewrites three one-line literals and the build-identity
+# embedder rewrites five. Anything outside those exact windows means a tool
+# changed shape and the run must abort rather than compile an unaudited tree.
 PIN_EXPECTED_NUMSTAT = ("3", "3", PIN_TARGET_REL)
+IDENTITY_EXPECTED_NUMSTAT = ("5", "5", BUILD_IDENTITY_TARGET_REL)
+
+
+def _validate_frozen_lock_file_sha256(value: object) -> str:
+    if not isinstance(value, str) or not _SHA256_RE.fullmatch(value):
+        _die(
+            "--artifact-input-lock-file-sha256 must be exactly 64 lowercase "
+            "hex characters"
+        )
+    return value
+
+
+def _artifact_family_id(lock_file_sha256: str) -> str:
+    return _ARTIFACT_FAMILY_PREFIX + _validate_frozen_lock_file_sha256(
+        lock_file_sha256
+    )
+
+
+def _read_bound_artifact_input_lock(path: Path) -> tuple[bytes, tuple[int, int]]:
+    """Read one stable regular lock file through a no-follow descriptor."""
+    requested = Path(os.path.abspath(path.expanduser()))
+    try:
+        before = os.stat(requested, follow_symlinks=False)
+    except OSError as exc:
+        _die(f"cannot stat --artifact-input-lock {requested}: {exc}")
+    if (
+        not stat.S_ISREG(before.st_mode)
+        or requested.is_symlink()
+        or before.st_nlink != 1
+    ):
+        _die("--artifact-input-lock must be a single-link non-symlink regular file")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(requested, flags)
+    except OSError as exc:
+        _die(f"cannot open --artifact-input-lock {requested}: {exc}")
+    try:
+        opened = os.fstat(fd)
+        after_open = os.stat(requested, follow_symlinks=False)
+        identity = (int(opened.st_dev), int(opened.st_ino))
+        stable_before = (
+            before.st_dev,
+            before.st_ino,
+            before.st_mode,
+            before.st_nlink,
+            before.st_size,
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
+        stable_opened = (
+            opened.st_dev,
+            opened.st_ino,
+            opened.st_mode,
+            opened.st_nlink,
+            opened.st_size,
+            opened.st_mtime_ns,
+            opened.st_ctime_ns,
+        )
+        stable_after_open = (
+            after_open.st_dev,
+            after_open.st_ino,
+            after_open.st_mode,
+            after_open.st_nlink,
+            after_open.st_size,
+            after_open.st_mtime_ns,
+            after_open.st_ctime_ns,
+        )
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or stable_opened != stable_before
+            or stable_after_open != stable_before
+        ):
+            _die("--artifact-input-lock changed while it was being opened")
+        chunks: list[bytes] = []
+        size = 0
+        while True:
+            chunk = os.read(fd, 1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > _MAX_ARTIFACT_INPUT_LOCK_BYTES:
+                _die("--artifact-input-lock exceeds the 16 MiB release limit")
+            chunks.append(chunk)
+        final_fd = os.fstat(fd)
+        final = os.stat(requested, follow_symlinks=False)
+        stable_final_fd = (
+            final_fd.st_dev,
+            final_fd.st_ino,
+            final_fd.st_mode,
+            final_fd.st_nlink,
+            final_fd.st_size,
+            final_fd.st_mtime_ns,
+            final_fd.st_ctime_ns,
+        )
+        stable_final = (
+            final.st_dev,
+            final.st_ino,
+            final.st_mode,
+            final.st_nlink,
+            final.st_size,
+            final.st_mtime_ns,
+            final.st_ctime_ns,
+        )
+        if (
+            stable_final_fd != stable_before
+            or stable_final != stable_before
+            or size != before.st_size
+        ):
+            _die("--artifact-input-lock changed while it was being read")
+        return b"".join(chunks), identity
+    finally:
+        os.close(fd)
+
+
+def _call_artifact_input_lock_verifier(
+    path: Path, *, expected_file_sha256: str
+) -> dict[str, Any]:
+    """Invoke the canonical verifier without weakening its external anchor."""
+    try:
+        from scripts.factory.artifact_input_lock import (
+            ArtifactInputLockError,
+            verify_lock,
+        )
+    except ImportError:  # Direct execution with scripts/factory on sys.path.
+        from artifact_input_lock import (  # type: ignore[import-not-found,no-redef]
+            ArtifactInputLockError,
+            verify_lock,
+        )
+    try:
+        return verify_lock(
+            _FACTORY_REPO_ROOT,
+            path,
+            expected_file_sha256=expected_file_sha256,
+        )
+    except (ArtifactInputLockError, OSError) as exc:
+        _die(f"ARTIFACT_INPUT_LOCK verification failed: {exc}")
+
+
+def _verified_artifact_input_lock_contract(
+    path_value: object, expected_file_sha256_value: object
+) -> dict[str, Any]:
+    if not isinstance(path_value, Path):
+        _die("protected production stamping requires --artifact-input-lock")
+    expected_file_sha256 = _validate_frozen_lock_file_sha256(
+        expected_file_sha256_value
+    )
+    before, before_identity = _read_bound_artifact_input_lock(path_value)
+    observed_before = hashlib.sha256(before).hexdigest()
+    if observed_before != expected_file_sha256:
+        _die(
+            "ARTIFACT_INPUT_LOCK file sha256 differs from the externally frozen "
+            f"digest ({observed_before} != {expected_file_sha256})"
+        )
+    verified = _call_artifact_input_lock_verifier(
+        path_value,
+        expected_file_sha256=expected_file_sha256,
+    )
+    after, after_identity = _read_bound_artifact_input_lock(path_value)
+    if (
+        after_identity != before_identity
+        or after != before
+        or hashlib.sha256(after).hexdigest() != expected_file_sha256
+    ):
+        _die("ARTIFACT_INPUT_LOCK changed during canonical verification")
+    if not isinstance(verified, dict):
+        _die("ARTIFACT_INPUT_LOCK verifier returned a malformed record")
+    return {
+        "path": str(Path(os.path.abspath(path_value.expanduser()))),
+        "file_sha256": expected_file_sha256,
+        "artifact_family_id": _artifact_family_id(expected_file_sha256),
+        "record": verified,
+    }
 
 
 def pins_requested(args: argparse.Namespace) -> bool:
-    return args.embed_pins_pubkey is not None
+    return any(
+        value is not None
+        for value in (
+            args.embed_pins_pubkey,
+            args.embed_pins_obfkey,
+            args.embed_pins_rulepack_version,
+            args.embed_pins_build_id,
+            args.embed_pins_rulepack,
+            getattr(args, "production_engine_version", None),
+            getattr(args, "production_engine_commit", None),
+            getattr(args, "artifact_input_lock", None),
+            getattr(args, "artifact_input_lock_file_sha256", None),
+            getattr(args, "production_target", None),
+            getattr(args, "production_replica", None),
+            getattr(args, "production_invocation_id", None),
+            getattr(args, "production_output_build_version", None),
+        )
+    )
 
 
 def validate_pin_args(args: argparse.Namespace) -> None:
-    """All-or-nothing: a half-specified pin set must never build silently
-    unpinned (the artifact would fail closed at the customer, not here)."""
+    """Require the complete protected-production input set or no set at all.
+
+    Pin embedding and production identity are one release transaction.  A
+    pinned artifact that still reports a development identity (or a production
+    artifact whose rulepack lock was omitted) is not a valid intermediate
+    state, so the CLI deliberately has no way to request either half alone.
+    """
     supplied = {
         "--embed-pins-pubkey": args.embed_pins_pubkey,
         "--embed-pins-obfkey": args.embed_pins_obfkey,
         "--embed-pins-rulepack-version": args.embed_pins_rulepack_version,
         "--embed-pins-build-id": args.embed_pins_build_id,
+        "--embed-pins-rulepack": args.embed_pins_rulepack,
+        "--production-engine-version": getattr(
+            args, "production_engine_version", None
+        ),
+        "--production-engine-commit": getattr(
+            args, "production_engine_commit", None
+        ),
+        "--artifact-input-lock": getattr(args, "artifact_input_lock", None),
+        "--artifact-input-lock-file-sha256": getattr(
+            args, "artifact_input_lock_file_sha256", None
+        ),
+        "--production-target": getattr(args, "production_target", None),
+        "--production-replica": getattr(args, "production_replica", None),
+        "--production-invocation-id": getattr(
+            args, "production_invocation_id", None
+        ),
+        "--production-output-build-version": getattr(
+            args, "production_output_build_version", None
+        ),
     }
     missing = [k for k, v in supplied.items() if v is None]
     if missing and len(missing) != len(supplied):
         _die(
-            "pin embedding is all-or-nothing; missing "
-            f"{', '.join(sorted(missing))}. Pass every --embed-pins-* flag to "
-            "build a PINNED artifact, or none to build an unpinned dev artifact."
+            "protected production stamping is all-or-nothing; missing "
+            f"{', '.join(sorted(missing))}. Pass all five --embed-pins-* "
+            "flags plus both production-engine fields and both "
+            "artifact-input-lock and production-output receipt fields, or pass none for an unpinned "
+            "development/rehearsal artifact."
         )
+
+
+def validate_production_identity_contract(
+    wt: Path, args: argparse.Namespace, full_sha: str
+) -> dict[str, Any] | None:
+    """Bind the requested identity to the pinned source before any mutation.
+
+    The version is source-controlled in ``pyproject.toml`` and the commit is
+    the fully-resolved F0 input.  The rulepack build id uses the established
+    ``<version>+<sha9>`` convention.  All three must agree exactly; accepting a
+    caller-provided alternative would let packaging metadata, compiled runtime
+    identity, and the rulepack lock describe different products.
+    """
+    validate_pin_args(args)
+    if not pins_requested(args):
+        return None
+
+    protected_identities: set[tuple[int, int]] = set()
+    for rel in (PIN_TARGET_REL, BUILD_IDENTITY_TARGET_REL):
+        target = wt / rel
+        tracked = _run(["git", "-C", wt, "ls-files", "--error-unmatch", "--", rel])
+        try:
+            target_stat = target.lstat()
+        except OSError:
+            target_stat = None
+        if (
+            target_stat is None
+            or not stat.S_ISREG(target_stat.st_mode)
+            or target.is_symlink()
+            or target_stat.st_nlink != 1
+            or tracked.returncode != 0
+        ):
+            _die(
+                "protected production target must be a tracked, non-symlink, "
+                f"single-link regular file before any mutation: {rel}"
+            )
+        identity = (int(target_stat.st_dev), int(target_stat.st_ino))
+        if identity in protected_identities:
+            _die("protected production targets must not alias the same inode")
+        protected_identities.add(identity)
+
+    version = str(args.production_engine_version)
+    commit = str(args.production_engine_commit)
+    if commit != full_sha:
+        _die(
+            "--production-engine-commit must exactly equal the resolved F0 "
+            f"--sha {full_sha}; got {commit!r}"
+        )
+
+    pyproject_path = wt / "pyproject.toml"
+    try:
+        pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        project = pyproject["project"]
+        source_version = project["version"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        _die(
+            "cannot derive the pinned production version from "
+            f"{pyproject_path} [project].version: {exc}"
+        )
+    if not isinstance(source_version, str) or not source_version:
+        _die(
+            f"{pyproject_path} [project].version is not a non-empty string"
+        )
+    if version != source_version:
+        _die(
+            "--production-engine-version must exactly equal the pinned "
+            f"pyproject.toml [project].version {source_version!r}; got "
+            f"{version!r}"
+        )
+
+    expected_build_id = f"{version}+{full_sha[:9]}"
+    if args.embed_pins_build_id != expected_build_id:
+        _die(
+            "--embed-pins-build-id must use the production identity convention "
+            f"{expected_build_id!r}; got {args.embed_pins_build_id!r}"
+        )
+    invocation_id = args.production_invocation_id
+    if (
+        not isinstance(invocation_id, str)
+        or not _SAFE_INVOCATION_RE.fullmatch(invocation_id)
+    ):
+        _die("--production-invocation-id must be a stable non-secret identifier")
+    if args.production_target not in _PRODUCTION_TARGETS:
+        _die("--production-target is not a supported counted target")
+    if args.production_replica not in {"a", "b"}:
+        _die("--production-replica must be exactly 'a' or 'b'")
+    if args.production_output_build_version not in ALL_VERSIONS:
+        _die("--production-output-build-version must be 3.11, 3.12, or 3.13")
+
+    lock_contract = _verified_artifact_input_lock_contract(
+        getattr(args, "artifact_input_lock", None),
+        getattr(args, "artifact_input_lock_file_sha256", None),
+    )
+    lock = lock_contract["record"]
+    if lock.get("artifact") != "ARTIFACT_INPUT_LOCK" or lock.get(
+        "schema_version"
+    ) != 1:
+        _die("ARTIFACT_INPUT_LOCK artifact/schema identity is invalid")
+    if lock.get("artifact_version") != version:
+        _die("ARTIFACT_INPUT_LOCK artifact_version differs from production version")
+    if lock.get("artifact_source_commit") != full_sha:
+        _die("ARTIFACT_INPUT_LOCK artifact_source_commit differs from F0 --sha")
+    baseline = lock.get("baseline")
+    locked_engine_commit = (
+        baseline.get("locked_engine_commit") if isinstance(baseline, dict) else None
+    )
+    if not isinstance(locked_engine_commit, str) or not _COMMIT_RE.fullmatch(
+        locked_engine_commit
+    ):
+        _die("ARTIFACT_INPUT_LOCK locked engine commit is malformed")
+    # The terminal validation engine and the later artifact-source commit are
+    # deliberately distinct identities.  The canonical lock verifier proves
+    # their relationship; F0 must never collapse them into an equality check.
+    source_date_epoch = lock.get("source_date_epoch")
+    if (
+        isinstance(source_date_epoch, bool)
+        or not isinstance(source_date_epoch, int)
+        or source_date_epoch <= 0
+    ):
+        _die("ARTIFACT_INPUT_LOCK SOURCE_DATE_EPOCH is malformed")
+    lock_payload_sha256 = lock.get("lock_sha256")
+    if not isinstance(lock_payload_sha256, str) or not _SHA256_RE.fullmatch(
+        lock_payload_sha256
+    ):
+        _die("ARTIFACT_INPUT_LOCK payload sha256 is malformed")
+    return {
+        "engine_version": version,
+        "engine_commit": commit,
+        "pyproject_version": source_version,
+        "expected_engine_build_id": expected_build_id,
+        "artifact_input_lock_path": lock_contract["path"],
+        "artifact_input_lock_file_sha256": lock_contract["file_sha256"],
+        "artifact_family_id": lock_contract["artifact_family_id"],
+        "locked_engine_commit": locked_engine_commit,
+        "source_date_epoch": source_date_epoch,
+        "production_target": args.production_target,
+        "production_replica": args.production_replica,
+        "production_invocation_id": invocation_id,
+        "production_output_build_version": args.production_output_build_version,
+        "artifact_input_lock_payload_sha256": lock_payload_sha256,
+    }
+
+
+def _write_atomic_json_receipt(path: Path, value: dict[str, Any]) -> str:
+    """Atomically publish canonical JSON and return its exact file digest."""
+    data = (
+        json.dumps(value, sort_keys=True, indent=1, default=str) + "\n"
+    ).encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary = stream.name
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+        temporary = None
+        directory_fd = os.open(path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+    finally:
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+    return hashlib.sha256(data).hexdigest()
+
+
+def _canonical_payload_sha256(value: dict[str, Any]) -> str:
+    data = json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _stable_regular_file_bytes(path: Path, *, label: str) -> bytes:
+    """Read one immutable, single-link regular file through its bound inode."""
+    requested = Path(os.path.abspath(path))
+    try:
+        initial = os.stat(requested, follow_symlinks=False)
+    except OSError as exc:
+        _die(f"cannot inspect {label} {requested}: {exc}")
+    if (
+        not stat.S_ISREG(initial.st_mode)
+        or requested.is_symlink()
+        or initial.st_nlink != 1
+    ):
+        _die(f"{label} must be a single-link regular non-symlink file")
+    stable_initial = (
+        initial.st_dev,
+        initial.st_ino,
+        initial.st_mode,
+        initial.st_nlink,
+        initial.st_size,
+        initial.st_mtime_ns,
+        initial.st_ctime_ns,
+    )
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(requested, flags)
+    except OSError as exc:
+        _die(f"cannot open {label} {requested}: {exc}")
+    try:
+        opened = os.fstat(descriptor)
+        stable_opened = (
+            opened.st_dev,
+            opened.st_ino,
+            opened.st_mode,
+            opened.st_nlink,
+            opened.st_size,
+            opened.st_mtime_ns,
+            opened.st_ctime_ns,
+        )
+        if stable_opened != stable_initial:
+            _die(f"{label} changed while opening")
+        chunks: list[bytes] = []
+        while chunk := os.read(descriptor, 1024 * 1024):
+            chunks.append(chunk)
+        final_fd = os.fstat(descriptor)
+    finally:
+        os.close(descriptor)
+    final_path = os.stat(requested, follow_symlinks=False)
+    stable_final_fd = (
+        final_fd.st_dev,
+        final_fd.st_ino,
+        final_fd.st_mode,
+        final_fd.st_nlink,
+        final_fd.st_size,
+        final_fd.st_mtime_ns,
+        final_fd.st_ctime_ns,
+    )
+    stable_final_path = (
+        final_path.st_dev,
+        final_path.st_ino,
+        final_path.st_mode,
+        final_path.st_nlink,
+        final_path.st_size,
+        final_path.st_mtime_ns,
+        final_path.st_ctime_ns,
+    )
+    data = b"".join(chunks)
+    if (
+        stable_final_fd != stable_initial
+        or stable_final_path != stable_initial
+        or len(data) != initial.st_size
+    ):
+        _die(f"{label} changed while reading")
+    return data
+
+
+def _receipt_file_identity(path: Path, *, basename: str, label: str) -> dict[str, Any]:
+    data = _stable_regular_file_bytes(path, label=label)
+    return {
+        "basename": basename,
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size_bytes": len(data),
+    }
+
+
+def _compiled_lib_identity(
+    report: dict[str, Any], workdir: Path, build_version: str
+) -> dict[str, Any]:
+    lib_dir = workdir / f"v{build_version}" / "lib"
+    records = report.get("builds", {}).get(build_version)
+    if not isinstance(records, list) or not records:
+        _die(
+            "production output build version has no successful compiled-lib "
+            f"records: {build_version}"
+        )
+    entries: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+            _die("production compiled-lib receipt encountered a malformed build record")
+        source_path = str(record["path"])
+        if record.get("status") == "interpreted-by-policy":
+            artifact_path = lib_dir / source_path
+            relpath = source_path
+        elif record.get("status") in {"ok", "cached"}:
+            so_path = record.get("so_path")
+            if not isinstance(so_path, str):
+                _die(f"compiled-lib receipt lacks so_path for {source_path}")
+            artifact_path = Path(so_path)
+            try:
+                relpath = artifact_path.resolve().relative_to(lib_dir.resolve()).as_posix()
+            except (OSError, ValueError):
+                _die(f"compiled-lib receipt so_path escapes selected lib: {so_path}")
+        else:
+            _die(f"compiled-lib receipt has unsuccessful status for {source_path}")
+        if relpath in seen:
+            _die(f"compiled-lib receipt repeats output path {relpath}")
+        seen.add(relpath)
+        data = _stable_regular_file_bytes(
+            artifact_path, label=f"compiled-lib output {relpath}"
+        )
+        entries.append(
+            {
+                "path": relpath,
+                "sha256": hashlib.sha256(data).hexdigest(),
+                "size_bytes": len(data),
+            }
+        )
+    entries.sort(key=lambda item: str(item["path"]))
+    tree_sha256 = _canonical_payload_sha256({"entries": entries})
+    return {
+        "path": "lib",
+        "sha256": tree_sha256,
+        "file_count": len(entries),
+        "size_bytes": sum(int(item["size_bytes"]) for item in entries),
+    }
+
+
+def emit_post_lock_output_receipt(
+    *,
+    report: dict[str, Any],
+    identity_embed: dict[str, Any] | None,
+    verdict: str,
+    report_path: Path,
+    manifest_path: Path,
+    workdir: Path,
+    evidence_dir: Path,
+) -> dict[str, Any] | None:
+    """Publish the cycle-free standalone receipt after the final report."""
+    if identity_embed is None or verdict != "GO":
+        return None
+    post_lock_output = identity_embed.get("post_lock_output")
+    if (
+        not isinstance(post_lock_output, dict)
+        or set(post_lock_output) != {"payload", "payload_sha256"}
+        or not isinstance(post_lock_output.get("payload"), dict)
+        or post_lock_output.get("payload_sha256")
+        != _canonical_payload_sha256(post_lock_output["payload"])
+    ):
+        _die("cannot publish standalone F0 receipt from an invalid payload")
+    receipt_build_version = post_lock_output["payload"].get("build_version")
+    if not isinstance(receipt_build_version, str):
+        _die("post-lock F0 payload has no selected build version")
+    standalone_receipt = {
+        "record": POST_LOCK_F0_OUTPUT_RECORD,
+        "schema_version": POST_LOCK_F0_OUTPUT_SCHEMA_VERSION,
+        "payload": post_lock_output["payload"],
+        "payload_sha256": post_lock_output["payload_sha256"],
+        "report": _receipt_file_identity(
+            report_path,
+            basename=report_path.name,
+            label="final F0 report",
+        ),
+        "manifest": _receipt_file_identity(
+            manifest_path,
+            basename=manifest_path.name,
+            label="final F0 manifest",
+        ),
+        "compiled_lib": _compiled_lib_identity(
+            report, workdir, receipt_build_version
+        ),
+    }
+    receipt_path = evidence_dir / "POST_LOCK_F0_PRODUCTION_OUTPUT.json"
+    receipt_sha256 = _write_atomic_json_receipt(receipt_path, standalone_receipt)
+    return {
+        "path": str(receipt_path.resolve()),
+        "sha256": receipt_sha256,
+        "record": standalone_receipt,
+    }
 
 
 def embed_build_pins(
@@ -937,6 +1634,10 @@ def embed_build_pins(
     The embed must precede `derive_manifest`, or the manifest's per-module
     sha256 would describe source that is not what gets compiled.
     """
+    # Keep this guard at the mutation boundary as well as in ``main``. Tests
+    # and future callers may invoke this helper directly; none may revive the
+    # unsafe directory-derived lock path by omitting the exact shipped pack.
+    validate_pin_args(args)
     record_path = evidence_dir / "PIN_EMBED_RECORD.json"
     cmd = [
         sys.executable, str(EMBED_TOOL), "embed",
@@ -945,10 +1646,9 @@ def embed_build_pins(
         "--obfkey-file", str(args.embed_pins_obfkey),
         "--rulepack-version", args.embed_pins_rulepack_version,
         "--engine-build-id", args.embed_pins_build_id,
+        "--rulepack", str(args.embed_pins_rulepack),
         "--record", str(record_path),
     ]
-    if args.embed_pins_rulepack:
-        cmd += ["--rulepack", str(args.embed_pins_rulepack)]
     print(f"[f0-counted] embedding build pins into {wt} (PRE-COMPILE) ...",
           flush=True)
     proc = _run(cmd, timeout=600)
@@ -958,7 +1658,13 @@ def embed_build_pins(
             f"are unknown:\n{_tail(proc.stdout + proc.stderr)}"
         )
 
-    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    if status_proc.returncode != 0:
+        _die(
+            "git status failed after pin embedding; cleanliness is unproven: "
+            f"{_tail(status_proc.stderr, 1000)}"
+        )
+    status = status_proc.stdout
     dirty = [ln for ln in status.splitlines() if ln.strip()]
     expected = f" M {PIN_TARGET_REL}"
     if dirty != [expected]:
@@ -966,9 +1672,15 @@ def embed_build_pins(
             "after pin embedding the worktree must differ in EXACTLY "
             f"{PIN_TARGET_REL!r}; git reports:\n" + "\n".join(dirty)
         )
-    numstat = _run(
+    numstat_proc = _run(
         ["git", "-C", wt, "diff", "--numstat", "--", PIN_TARGET_REL]
-    ).stdout.strip()
+    )
+    if numstat_proc.returncode != 0:
+        _die(
+            "git diff --numstat failed after pin embedding; mutation scope is "
+            f"unproven: {_tail(numstat_proc.stderr, 1000)}"
+        )
+    numstat = numstat_proc.stdout.strip()
     if tuple(numstat.split("\t")) != PIN_EXPECTED_NUMSTAT:
         _die(
             f"pin embedding changed {numstat!r}, expected "
@@ -999,14 +1711,182 @@ def embed_build_pins(
     }
 
 
+def embed_production_identity(
+    wt: Path,
+    args: argparse.Namespace,
+    evidence_dir: Path,
+    full_sha: str,
+) -> dict[str, Any]:
+    """Stamp production identity after pins and assert the combined window."""
+    contract = validate_production_identity_contract(wt, args, full_sha)
+    if contract is None:  # Defensive: this helper is production-only.
+        _die("production identity embed requested without protected build inputs")
+
+    record_path = evidence_dir / "BUILD_IDENTITY_EMBED_RECORD.json"
+    cmd = [
+        sys.executable,
+        str(BUILD_IDENTITY_TOOL),
+        "embed",
+        "--tree",
+        str(wt),
+        "--engine-version",
+        contract["engine_version"],
+        "--engine-commit",
+        contract["engine_commit"],
+        "--artifact-input-lock-sha256",
+        contract["artifact_input_lock_file_sha256"],
+        "--record",
+        str(record_path),
+    ]
+    print(
+        f"[f0-counted] embedding production identity into {wt} "
+        "(PRE-COMPILE, after pins) ...",
+        flush=True,
+    )
+    proc = _run(cmd, timeout=600)
+    if proc.returncode != 0:
+        _die(
+            "production identity embedding failed — refusing to compile an "
+            f"unstamped artifact:\n{_tail(proc.stdout + proc.stderr)}"
+        )
+
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    if status_proc.returncode != 0:
+        _die(
+            "git status failed after production identity embedding; "
+            f"cleanliness is unproven: {_tail(status_proc.stderr, 1000)}"
+        )
+    status = status_proc.stdout
+    dirty = [ln for ln in status.splitlines() if ln.strip()]
+    expected_dirty = {
+        f" M {PIN_TARGET_REL}",
+        f" M {BUILD_IDENTITY_TARGET_REL}",
+    }
+    if len(dirty) != 2 or set(dirty) != expected_dirty:
+        _die(
+            "after protected production stamping the worktree must differ in "
+            f"EXACTLY {PIN_TARGET_REL!r} and {BUILD_IDENTITY_TARGET_REL!r}; "
+            "git reports:\n" + "\n".join(dirty)
+        )
+
+    numstat_proc = _run(
+        [
+            "git",
+            "-C",
+            wt,
+            "diff",
+            "--numstat",
+            "--",
+            PIN_TARGET_REL,
+            BUILD_IDENTITY_TARGET_REL,
+        ]
+    )
+    if numstat_proc.returncode != 0:
+        _die(
+            "git diff --numstat failed after production identity embedding; "
+            f"mutation scope is unproven: {_tail(numstat_proc.stderr, 1000)}"
+        )
+    numstat_out = numstat_proc.stdout.strip()
+    numstat_rows = {
+        tuple(line.split("\t")) for line in numstat_out.splitlines() if line
+    }
+    expected_numstat = {PIN_EXPECTED_NUMSTAT, IDENTITY_EXPECTED_NUMSTAT}
+    if numstat_rows != expected_numstat:
+        _die(
+            "protected production stamping changed an unexpected line window; "
+            f"got {sorted(numstat_rows)!r}, expected "
+            f"{sorted(expected_numstat)!r}"
+        )
+
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _die(f"production identity record is unreadable: {exc}")
+    expected_values = {
+        "IS_PRODUCTION_BUILD": True,
+        "ENGINE_VERSION": contract["engine_version"],
+        "ENGINE_COMMIT": contract["engine_commit"],
+        "ARTIFACT_FAMILY_ID": contract["artifact_family_id"],
+        "ARTIFACT_INPUT_LOCK_SHA256": contract[
+            "artifact_input_lock_file_sha256"
+        ],
+    }
+    if (
+        record.get("record") != "BUILD_IDENTITY_EMBED_RECORD"
+        or record.get("schema_version") != 2
+        or record.get("binding_kind")
+        != "EXACT_ARTIFACT_INPUT_LOCK_FILE_SHA256"
+        or record.get("target") != BUILD_IDENTITY_TARGET_REL
+        or record.get("values") != expected_values
+    ):
+        _die(
+            "production identity record is not the exact five-field post-lock "
+            "contract"
+        )
+
+    post_lock_payload = {
+        "candidate_only": True,
+        "counted": True,
+        "target": contract["production_target"],
+        "replica": contract["production_replica"],
+        "invocation_id": contract["production_invocation_id"],
+        "artifact_input_lock": {
+            "file_sha256": contract["artifact_input_lock_file_sha256"],
+            "payload_sha256": contract["artifact_input_lock_payload_sha256"],
+            "artifact_source_commit": contract["engine_commit"],
+        },
+        "artifact_family_id": contract["artifact_family_id"],
+        "source_date_epoch": contract["source_date_epoch"],
+        "artifact_version": contract["engine_version"],
+        "engine_build_id": contract["expected_engine_build_id"],
+        "build_version": contract["production_output_build_version"],
+        "values": expected_values,
+        "source": {
+            "path": BUILD_IDENTITY_TARGET_REL,
+            "sha256": record.get("after_sha256"),
+        },
+    }
+    post_lock_output = {
+        "payload": post_lock_payload,
+        "payload_sha256": _canonical_payload_sha256(post_lock_payload),
+    }
+
+    print(
+        "[f0-counted] production identity embedded: "
+        f"version={contract['engine_version']} "
+        f"commit={contract['engine_commit'][:12]} "
+        f"family={contract['artifact_family_id'][:20]}…"
+    )
+    return {
+        "embedded": True,
+        "record_path": str(record_path),
+        "porcelain": dirty,
+        "numstat": sorted("\t".join(row) for row in numstat_rows),
+        "target": record.get("target"),
+        "record": record.get("record"),
+        "schema_version": record.get("schema_version"),
+        "binding_kind": record.get("binding_kind"),
+        "before_sha256": record.get("before_sha256"),
+        "after_sha256": record.get("after_sha256"),
+        "values": expected_values,
+        "contract": contract,
+        "post_lock_output": post_lock_output,
+    }
+
+
 def restore_build_pins(wt: Path) -> dict[str, Any]:
     """Undo the pin stamp so the postflight cleanliness proof is unmodified."""
     res = _run(["git", "-C", wt, "checkout", "--", PIN_TARGET_REL])
-    status = _run(["git", "-C", wt, "status", "--porcelain"]).stdout
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    status = status_proc.stdout
     out = {
         "restored": res.returncode == 0,
         "rc": res.returncode,
-        "clean_after_restore": not status.strip(),
+        "restore_stderr_tail": _tail(res.stderr, 1000),
+        "clean_after_restore": status_proc.returncode == 0 and not status.strip(),
+        "status_rc": status_proc.returncode,
+        "status_stderr_tail": _tail(status_proc.stderr, 1000),
+        "status_tail": _tail(status, 1000),
     }
     if not out["restored"] or not out["clean_after_restore"]:
         # Not fatal on its own — postflight_worktree turns a dirty tree into a
@@ -1015,6 +1895,44 @@ def restore_build_pins(wt: Path) -> dict[str, Any]:
         print(
             f"[f0-counted] WARNING: pin restore incomplete ({out}); "
             f"run: git -C {wt} checkout -- {PIN_TARGET_REL}",
+            file=sys.stderr,
+        )
+    return out
+
+
+def restore_protected_build_inputs(wt: Path) -> dict[str, Any]:
+    """Restore both temporary production stamps before clean postflight."""
+    targets = [PIN_TARGET_REL, BUILD_IDENTITY_TARGET_REL]
+    # Restore independently: if a malformed/stale pinned worktree is missing
+    # one target, git rejects a combined pathspec without restoring the other.
+    # Per-target checkout still cleans every target that does exist.
+    restore_results = {
+        target: _run(["git", "-C", wt, "checkout", "--", target])
+        for target in targets
+    }
+    restore_rc = {
+        target: result.returncode for target, result in restore_results.items()
+    }
+    restore_stderr = {
+        target: _tail(result.stderr, 1000)
+        for target, result in restore_results.items()
+    }
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    status = status_proc.stdout
+    out = {
+        "restored": all(rc == 0 for rc in restore_rc.values()),
+        "rc_by_target": restore_rc,
+        "restore_stderr_tail_by_target": restore_stderr,
+        "targets": targets,
+        "clean_after_restore": status_proc.returncode == 0 and not status.strip(),
+        "status_rc": status_proc.returncode,
+        "status_stderr_tail": _tail(status_proc.stderr, 1000),
+        "status_tail": _tail(status, 1000),
+    }
+    if not out["restored"] or not out["clean_after_restore"]:
+        print(
+            f"[f0-counted] WARNING: protected input restore incomplete ({out}); "
+            f"run: git -C {wt} checkout -- {' '.join(targets)}",
             file=sys.stderr,
         )
     return out
@@ -1042,6 +1960,98 @@ def pin_self_check(
         "ok": ok,
         "rc": proc.returncode,
         "lib_dir": str(lib_dir),
+        "stdout_tail": _tail(proc.stdout, 2000),
+        "stderr_tail": _tail(proc.stderr, 2000),
+    }
+
+
+def production_identity_self_check(
+    lib_dir: Path,
+    python: Path,
+    engine_version: str,
+    engine_commit: str,
+    artifact_input_lock_file_sha256: str,
+) -> dict[str, Any]:
+    """Prove the compiled ``_build_info`` carries the production identity."""
+    lock_file_sha256 = _validate_frozen_lock_file_sha256(
+        artifact_input_lock_file_sha256
+    )
+    artifact_family_id = _artifact_family_id(lock_file_sha256)
+    probe = r'''\
+import importlib
+import json
+import os
+import sys
+
+lib = os.path.realpath(sys.argv[1])
+expected_version = sys.argv[2]
+expected_commit = sys.argv[3]
+expected_family = sys.argv[4]
+expected_lock_sha256 = sys.argv[5]
+sys.path.insert(0, lib)
+module = importlib.import_module("metricguard.core._build_info")
+origin = os.path.realpath(getattr(module, "__file__", "") or "")
+observed = {
+    "IS_PRODUCTION_BUILD": getattr(module, "IS_PRODUCTION_BUILD", None),
+    "ENGINE_VERSION": getattr(module, "ENGINE_VERSION", None),
+    "ENGINE_COMMIT": getattr(module, "ENGINE_COMMIT", None),
+    "ARTIFACT_FAMILY_ID": getattr(module, "ARTIFACT_FAMILY_ID", None),
+    "ARTIFACT_INPUT_LOCK_SHA256": getattr(
+        module, "ARTIFACT_INPUT_LOCK_SHA256", None
+    ),
+}
+problems = []
+if not (origin.startswith(lib + os.sep) and origin.endswith(".so")):
+    problems.append("_build_info did not resolve to a compiled .so under the lib")
+if observed["IS_PRODUCTION_BUILD"] is not True:
+    problems.append("IS_PRODUCTION_BUILD is not exactly true")
+if observed["ENGINE_VERSION"] != expected_version:
+    problems.append("ENGINE_VERSION mismatch")
+if observed["ENGINE_COMMIT"] != expected_commit:
+    problems.append("ENGINE_COMMIT mismatch")
+if observed["ARTIFACT_FAMILY_ID"] != expected_family:
+    problems.append("ARTIFACT_FAMILY_ID mismatch")
+if observed["ARTIFACT_INPUT_LOCK_SHA256"] != expected_lock_sha256:
+    problems.append("ARTIFACT_INPUT_LOCK_SHA256 mismatch")
+print(json.dumps({"ok": not problems, "origin": origin,
+                  "observed": observed, "problems": problems}, sort_keys=True))
+raise SystemExit(0 if not problems else 1)
+'''
+    cmd = [
+        str(python),
+        "-I",
+        "-c",
+        probe,
+        str(lib_dir),
+        engine_version,
+        engine_commit,
+        artifact_family_id,
+        lock_file_sha256,
+    ]
+    proc = _run(cmd, env=_scrubbed_env(), timeout=900)
+    observed: dict[str, Any] | None = None
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(candidate, dict) and "ok" in candidate:
+            observed = candidate
+            break
+    ok = proc.returncode == 0 and observed is not None and observed.get("ok") is True
+    print(f"[f0-counted] production identity self-check: {'PASS' if ok else 'FAIL'}")
+    return {
+        "ok": ok,
+        "rc": proc.returncode,
+        "lib_dir": str(lib_dir),
+        "expected": {
+            "IS_PRODUCTION_BUILD": True,
+            "ENGINE_VERSION": engine_version,
+            "ENGINE_COMMIT": engine_commit,
+            "ARTIFACT_FAMILY_ID": artifact_family_id,
+            "ARTIFACT_INPUT_LOCK_SHA256": lock_file_sha256,
+        },
+        "observed": observed,
         "stdout_tail": _tail(proc.stdout, 2000),
         "stderr_tail": _tail(proc.stderr, 2000),
     }
@@ -2090,10 +3100,158 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
                 f"PIN-RESTORE: worktree not restored after the pin stamp "
                 f"({restore}) — the next counted run's preflight will refuse"
             )
-        if not report.get("pin_self_check"):
+        checks = report.get("pin_self_check", {})
+        built_versions = {
+            ver for ver, records in report.get("builds", {}).items() if records
+        }
+        missing_checks = sorted(built_versions - set(checks))
+        if not checks:
             failures.append(
                 "PIN-SELF-CHECK: pins were embedded but no version was "
                 "verified — refusing to call an unverified pinned build GO"
+            )
+        elif missing_checks:
+            failures.append(
+                "PIN-SELF-CHECK: missing compiled-lib checks for built "
+                f"interpreters {missing_checks}"
+            )
+    for ver, chk in report.get("production_identity_self_check", {}).items():
+        if not chk.get("ok"):
+            problems = (chk.get("observed") or {}).get("problems", [])
+            failures.append(
+                f"PRODUCTION-IDENTITY-SELF-CHECK[{ver}]: rc={chk.get('rc')} "
+                f"problems={problems} — "
+                f"{_tail(str(chk.get('stderr_tail', '')), 400)}"
+            )
+    identity = report.get("build_identity_embed")
+    if (pin is None) != (identity is None):
+        failures.append(
+            "PROTECTED-STAMP-COUPLING: pin and production-identity receipts "
+            "must either both be present or both be absent"
+        )
+    if identity is not None:
+        values = identity.get("values")
+        post_lock_output = identity.get("post_lock_output")
+        payload = (
+            post_lock_output.get("payload")
+            if isinstance(post_lock_output, dict)
+            else None
+        )
+        lock_binding = (
+            payload.get("artifact_input_lock")
+            if isinstance(payload, dict)
+            else None
+        )
+        lock_sha256 = (
+            values.get("ARTIFACT_INPUT_LOCK_SHA256")
+            if isinstance(values, dict)
+            else None
+        )
+        family_id = (
+            values.get("ARTIFACT_FAMILY_ID")
+            if isinstance(values, dict)
+            else None
+        )
+        expected_family = (
+            _ARTIFACT_FAMILY_PREFIX + lock_sha256
+            if isinstance(lock_sha256, str) and _SHA256_RE.fullmatch(lock_sha256)
+            else None
+        )
+        contract = identity.get("contract")
+        expected_source_date_epoch = (
+            contract.get("source_date_epoch") if isinstance(contract, dict) else None
+        )
+        expected_payload_fields = {
+            "candidate_only",
+            "counted",
+            "target",
+            "replica",
+            "invocation_id",
+            "artifact_input_lock",
+            "artifact_family_id",
+            "source_date_epoch",
+            "artifact_version",
+            "engine_build_id",
+            "build_version",
+            "values",
+            "source",
+        }
+        post_lock_valid = (
+            identity.get("record") == "BUILD_IDENTITY_EMBED_RECORD"
+            and identity.get("schema_version") == 2
+            and identity.get("binding_kind")
+            == "EXACT_ARTIFACT_INPUT_LOCK_FILE_SHA256"
+            and identity.get("target") == BUILD_IDENTITY_TARGET_REL
+            and isinstance(values, dict)
+            and set(values)
+            == {
+                "IS_PRODUCTION_BUILD",
+                "ENGINE_VERSION",
+                "ENGINE_COMMIT",
+                "ARTIFACT_FAMILY_ID",
+                "ARTIFACT_INPUT_LOCK_SHA256",
+            }
+            and values.get("IS_PRODUCTION_BUILD") is True
+            and expected_family is not None
+            and family_id == expected_family
+            and isinstance(contract, dict)
+            and isinstance(post_lock_output, dict)
+            and set(post_lock_output) == {"payload", "payload_sha256"}
+            and isinstance(payload, dict)
+            and set(payload) == expected_payload_fields
+            and post_lock_output.get("payload_sha256")
+            == _canonical_payload_sha256(payload)
+            and payload.get("candidate_only") is True
+            and payload.get("counted") is True
+            and payload.get("target") == contract.get("production_target")
+            and payload.get("replica") == contract.get("production_replica")
+            and payload.get("invocation_id")
+            == contract.get("production_invocation_id")
+            and isinstance(lock_binding, dict)
+            and set(lock_binding)
+            == {"file_sha256", "payload_sha256", "artifact_source_commit"}
+            and lock_binding.get("file_sha256") == lock_sha256
+            and lock_binding.get("payload_sha256")
+            == contract.get("artifact_input_lock_payload_sha256")
+            and lock_binding.get("artifact_source_commit")
+            == values.get("ENGINE_COMMIT")
+            and payload.get("artifact_family_id") == family_id
+            and payload.get("source_date_epoch")
+            == expected_source_date_epoch
+            and payload.get("artifact_version") == values.get("ENGINE_VERSION")
+            and payload.get("build_version")
+            == contract.get("production_output_build_version")
+            and payload.get("values") == values
+            and payload.get("source")
+            == {"path": BUILD_IDENTITY_TARGET_REL, "sha256": identity.get("after_sha256")}
+            and payload.get("engine_build_id")
+            == f"{values.get('ENGINE_VERSION')}+{str(values.get('ENGINE_COMMIT'))[:9]}"
+        )
+        if not post_lock_valid:
+            failures.append(
+                "POST-LOCK-PRODUCTION-OUTPUT: build identity receipt is missing "
+                "or inconsistent; pre-lock F0 evidence is not a production output"
+            )
+        restore = identity.get("restore") or {}
+        if not restore.get("restored") or not restore.get("clean_after_restore"):
+            failures.append(
+                "PRODUCTION-IDENTITY-RESTORE: worktree not restored after "
+                f"the production stamp ({restore})"
+            )
+        checks = report.get("production_identity_self_check", {})
+        built_versions = {
+            ver for ver, records in report.get("builds", {}).items() if records
+        }
+        missing_checks = sorted(built_versions - set(checks))
+        if not checks:
+            failures.append(
+                "PRODUCTION-IDENTITY-SELF-CHECK: production identity was "
+                "embedded but no built interpreter verified it"
+            )
+        elif missing_checks:
+            failures.append(
+                "PRODUCTION-IDENTITY-SELF-CHECK: missing compiled-lib checks "
+                f"for built interpreters {missing_checks}"
             )
     for ver, info in report.get("toolchain", {}).items():
         if isinstance(info, dict) and not info.get("ok"):
@@ -2196,6 +3354,37 @@ def render_markdown(report: dict[str, Any]) -> str:
         lines.append(f"- Decision ref: {pol['decision_ref']}")
         for mod, pid in sorted(pol["excluded"].items()):
             lines.append(f"- `{mod}` → interpreted-by-policy (predicate `{pid}`)")
+        lines.append("")
+    identity = report.get("build_identity_embed")
+    pin = report.get("pin_embed")
+    if identity:
+        lines.append("## Protected production stamps")
+        lines.append("")
+        lines.append(
+            f"- Rulepack pins: record `{pin.get('record_path') if pin else '?'}`; "
+            f"build id `{pin.get('engine_build_id') if pin else '?'}`"
+        )
+        values = identity["values"]
+        lines.append(
+            f"- Build identity: production={values['IS_PRODUCTION_BUILD']} "
+            f"version `{values['ENGINE_VERSION']}` commit "
+            f"`{values['ENGINE_COMMIT']}` family "
+            f"`{values['ARTIFACT_FAMILY_ID']}` input-lock file sha256 "
+            f"`{values['ARTIFACT_INPUT_LOCK_SHA256']}`; record "
+            f"`{identity['record_path']}`"
+        )
+        lines.append(
+            f"- Temporary dirty window: `{PIN_TARGET_REL}` 3/3 + "
+            f"`{BUILD_IDENTITY_TARGET_REL}` 5/5; restored clean="
+            f"{(identity.get('restore') or {}).get('clean_after_restore')}"
+        )
+        for ver, check in sorted(
+            report.get("production_identity_self_check", {}).items()
+        ):
+            lines.append(
+                f"- Compiled identity self-check {ver}: "
+                f"{'PASS' if check.get('ok') else 'FAIL'}"
+            )
         lines.append("")
     est = report.get("estimate", {})
     if est:
@@ -2332,6 +3521,11 @@ def main(argv: list[str] | None = None) -> int:
     wt: Path = args.worktree
     full_sha = git_proof["full_sha"]
 
+    # Validate source version, resolved commit and build-id agreement while the
+    # worktree is still pristine.  No temporary stamp may be applied before
+    # this source-bound contract is proven.
+    validate_production_identity_contract(wt, args, full_sha)
+
     workdir: Path = args.workdir or wt.parent / (wt.name + "-work")
     if str(workdir.resolve()).startswith(str(wt.resolve()) + os.sep):
         _die("--workdir must live OUTSIDE the worktree (source-edit-free invariant)")
@@ -2364,18 +3558,42 @@ def main(argv: list[str] | None = None) -> int:
     # recorded sha256 describes exactly the bytes that get compiled. Restored
     # in the `finally` below, before the postflight cleanliness proof.
     pin_embed: dict[str, Any] | None = None
-    if pins_requested(args):
-        pin_embed = embed_build_pins(wt, args, evidence_dir)
+    identity_embed: dict[str, Any] | None = None
     try:
+        if pins_requested(args):
+            # Deliberate ordering: rulepack pins first, production identity
+            # second, then derive_manifest() sees the exact combined source
+            # bytes that will enter Cython.
+            pin_embed = embed_build_pins(wt, args, evidence_dir)
+            identity_embed = embed_production_identity(
+                wt, args, evidence_dir, full_sha
+            )
         return _run_build(
             args, repo_root, wt, workdir, evidence_dir, full_sha, git_proof,
-            interps, versions, started, t_start, pin_embed, argv,
+            interps, versions, started, t_start, pin_embed, identity_embed, argv,
         )
     finally:
         # Crash path only: a completed run restores inside _run_build so that
-        # postflight_worktree still proves a clean tree at the pinned SHA.
-        if pin_embed is not None and "restore" not in pin_embed:
-            pin_embed["restore"] = restore_build_pins(wt)
+        # postflight_worktree still proves a clean tree at the pinned SHA. This
+        # also catches a failure between the pin and identity stamp, when the
+        # second receipt has not yet been returned.
+        protected_requested = pins_requested(args)
+        pin_restore = (pin_embed or {}).get("restore") or {}
+        identity_restore = (identity_embed or {}).get("restore") or {}
+        completed_restore = bool(
+            pin_embed is not None
+            and identity_embed is not None
+            and pin_restore.get("restored")
+            and pin_restore.get("clean_after_restore")
+            and identity_restore.get("restored")
+            and identity_restore.get("clean_after_restore")
+        )
+        if protected_requested and not completed_restore:
+            restore = restore_protected_build_inputs(wt)
+            if pin_embed is not None:
+                pin_embed["restore"] = restore
+            if identity_embed is not None:
+                identity_embed["restore"] = restore
 
 
 def _run_build(
@@ -2391,6 +3609,7 @@ def _run_build(
     started: str,
     t_start: float,
     pin_embed: dict[str, Any] | None,
+    identity_embed: dict[str, Any] | None,
     argv: list[str] | None,
 ) -> int:
     """The counted build itself. Split out of :func:`main` purely so the pin
@@ -2454,6 +3673,8 @@ def _run_build(
         "import_smoke": {},
         "pin_embed": pin_embed,
         "pin_self_check": {},
+        "build_identity_embed": identity_embed,
+        "production_identity_self_check": {},
     }
 
     # Phase A2 — venvs for the selected build versions.
@@ -2531,6 +3752,19 @@ def _run_build(
             report["pin_self_check"][ver] = pin_self_check(
                 lib_dir, Path(pin_embed["record_path"]), probe_py
             )
+        if identity_embed is not None:
+            probe_py = smoke_pythons.get(ver) or Path(
+                report["toolchain"][ver]["venv_python"]
+            )
+            report["production_identity_self_check"][ver] = (
+                production_identity_self_check(
+                    lib_dir,
+                    probe_py,
+                    str(args.production_engine_version),
+                    str(args.production_engine_commit),
+                    str(args.artifact_input_lock_file_sha256),
+                )
+            )
 
     # Phase F — breakpoint tests against one compiled lib.
     bp_ver = args.breakpoints_lib_version
@@ -2554,12 +3788,15 @@ def _run_build(
         wt, repo_root, manifest_path, evidence_dir
     )
 
-    # Undo the pin stamp BEFORE the postflight proof, so postflight remains the
-    # same unmodified "tree is clean at the pinned SHA" check it has always
-    # been. main()'s `finally` is the crash-path net; `git checkout --` on an
-    # already-restored file is a no-op, so running it twice is harmless.
-    if pin_embed is not None:
-        pin_embed["restore"] = restore_build_pins(wt)
+    # Undo both protected stamps BEFORE the postflight proof, so postflight
+    # remains the same unmodified "tree is clean at the pinned SHA" check it
+    # has always been. main()'s ``finally`` is the crash-path net.
+    if pin_embed is not None or identity_embed is not None:
+        restore = restore_protected_build_inputs(wt)
+        if pin_embed is not None:
+            pin_embed["restore"] = restore
+        if identity_embed is not None:
+            identity_embed["restore"] = restore
 
     # Post-run integrity + verdict.
     post, post_failures = postflight_worktree(wt, full_sha)
@@ -2581,9 +3818,22 @@ def _run_build(
         verdict = "GO (fixture scan deferred to orchestrator)"
     report["verdict"] = verdict
 
-    (evidence_dir / "F0_COUNTED_REPORT.json").write_text(
-        json.dumps(report, indent=1, default=str) + "\n", encoding="utf-8"
+    report_path = evidence_dir / "F0_COUNTED_REPORT.json"
+    _write_atomic_json_receipt(report_path, report)
+    emitted_receipt = emit_post_lock_output_receipt(
+        report=report,
+        identity_embed=identity_embed,
+        verdict=verdict,
+        report_path=report_path,
+        manifest_path=manifest_path,
+        workdir=workdir,
+        evidence_dir=evidence_dir,
     )
+    if emitted_receipt is not None:
+        print(
+            "[f0-counted] post-lock production output: "
+            f"{emitted_receipt['path']} sha256={emitted_receipt['sha256']}"
+        )
     (evidence_dir / "F0_COUNTED_REPORT.md").write_text(
         render_markdown(report), encoding="utf-8"
     )

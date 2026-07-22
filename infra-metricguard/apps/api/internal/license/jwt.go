@@ -125,8 +125,10 @@ func AccessTierForActiveLicense(tier Tier) Tier {
 
 // Signer signs JWTs with an Ed25519 private key.
 type Signer struct {
-	priv      ed25519.PrivateKey
-	publicB64 string // base64-encoded public key for inclusion in JWT header (kid-equivalent)
+	priv             ed25519.PrivateKey
+	publicB64        string // base64-encoded public key for inclusion in JWT header (kid-equivalent)
+	keyID            string // first 16 lowercase hex chars of SHA-256(raw public key)
+	revocationIssuer string // allowlisted by deployment environment before serving
 }
 
 // LoadSignerFromPEM constructs a Signer from a PEM-encoded PKCS#8 Ed25519
@@ -150,7 +152,12 @@ func LoadSignerFromPEM(pemBytes []byte) (*Signer, error) {
 		return nil, fmt.Errorf("license/jwt: expected Ed25519 private key, got %T", keyAny)
 	}
 	pub := priv.Public().(ed25519.PublicKey)
-	return &Signer{priv: priv, publicB64: base64.StdEncoding.EncodeToString(pub)}, nil
+	return &Signer{
+		priv:             priv,
+		publicB64:        base64.StdEncoding.EncodeToString(pub),
+		keyID:            keyIDForPublicKey(pub),
+		revocationIssuer: revocationSnapshotProductionIssuer,
+	}, nil
 }
 
 // GenerateDevSigner produces an ephemeral Ed25519 signer for local development.
@@ -167,12 +174,23 @@ func GenerateDevSigner(log *slog.Logger) (*Signer, error) {
 	})
 	log.Warn("license/jwt: NO MG_JWT_PRIVATE_KEY_PEM configured — generated ephemeral dev keypair (tokens will not survive restart)",
 		"public_key_pem", string(pubPEM))
-	return &Signer{priv: priv, publicB64: base64.StdEncoding.EncodeToString(pub)}, nil
+	return &Signer{
+		priv:             priv,
+		publicB64:        base64.StdEncoding.EncodeToString(pub),
+		keyID:            keyIDForPublicKey(pub),
+		revocationIssuer: revocationSnapshotProductionIssuer,
+	}, nil
 }
 
 // PublicKeyBase64 returns the standard-base64 encoded raw 32-byte Ed25519
 // public key. Useful for surfacing in /api/v1/license/pubkey endpoints.
 func (s *Signer) PublicKeyBase64() string { return s.publicB64 }
+
+// PublicKeyID returns the deterministic identifier used in signed artifact
+// headers. It is deliberately derived from the raw Ed25519 public key rather
+// than configured independently, so the advertised kid cannot drift from the
+// key that actually produced a signature.
+func (s *Signer) PublicKeyID() string { return s.keyID }
 
 // PublicKeyPEM returns the PEM-encoded public key (PKIX SubjectPublicKeyInfo).
 func (s *Signer) PublicKeyPEM() string {
@@ -268,12 +286,22 @@ func (s *Signer) SignDeepScanToken(orgID string, validFor time.Duration) (string
 }
 
 func (s *Signer) sign(claims Claims) (string, error) {
+	return s.signPayload(claims, false)
+}
+
+// signPayload signs an arbitrary JSON payload. Existing connected license
+// JWTs intentionally retain their legacy two-field header; strict signed
+// artifacts opt into the deterministic kid through includeKeyID.
+func (s *Signer) signPayload(payload any, includeKeyID bool) (string, error) {
 	header := map[string]string{"alg": "EdDSA", "typ": "JWT"}
+	if includeKeyID {
+		header["kid"] = s.keyID
+	}
 	hb, err := json.Marshal(header)
 	if err != nil {
 		return "", err
 	}
-	pb, err := json.Marshal(claims)
+	pb, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
@@ -295,8 +323,8 @@ func featuresForTier(tier Tier) map[string]any {
 		"cs_ssa":             true,
 		"java_ssa":           true,
 		"signal_quality":     true,
-		"cloud_sdk_scanners": tier == TierEnterprise,
-		"upload":             tier == TierEnterprise,
+		"cloud_sdk_scanners": true,
+		"upload":             true,
 	}
 }
 

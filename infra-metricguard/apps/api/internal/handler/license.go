@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/license"
@@ -23,15 +22,19 @@ import (
 
 // LicenseHandler handles license validation requests from the CLI.
 type LicenseHandler struct {
-	db     *pgxpool.Pool
+	db     DB
 	log    *slog.Logger
 	signer *license.Signer
 	clerk  *integration.ClerkClient
 	cr     *crypto.Crypto // envelope crypto for jwt_token at rest (B-1)
+
+	// revocationPageSize is zero in production (the bounded default below) and
+	// narrowed only by focused unit tests that exercise multi-page behavior.
+	revocationPageSize int
 }
 
 // NewLicenseHandler creates a new LicenseHandler.
-func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signer, clerk *integration.ClerkClient, cr *crypto.Crypto) *LicenseHandler {
+func NewLicenseHandler(db DB, log *slog.Logger, signer *license.Signer, clerk *integration.ClerkClient, cr *crypto.Crypto) *LicenseHandler {
 	return &LicenseHandler{db: db, log: log, signer: signer, clerk: clerk, cr: cr}
 }
 
@@ -39,7 +42,13 @@ func NewLicenseHandler(db *pgxpool.Pool, log *slog.Logger, signer *license.Signe
 // license endpoints (validate/refresh/activate). The payload is a single key
 // plus a couple of short fields, so 4 KiB is generous; the cap keeps these
 // pre-auth routes from being a cheap memory/CPU DoS target.
-const maxLicenseBodyBytes = 4 << 10
+const (
+	maxLicenseBodyBytes = 4 << 10
+	// Canonical UUID JTIs let one 3,500-entry, max-int64 page remain below the
+	// CLI's 512 KiB pre-parse response cap. Together with the client's bounded
+	// 64-page walk this covers 224,000 retained revocations.
+	revocationSnapshotPageSize = 3500
+)
 
 // Validate checks a license key against the database.
 // POST /api/v1/license/validate
@@ -524,69 +533,161 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RevokedJTIs publishes the list of revoked license-JWT jtis that the
-// CLI verifier consults on each license refresh. G4 Issue 14.
+// RevokedJTIs publishes an Ed25519-authenticated, frozen-generation page of
+// revoked license-JWT JTIs. `since` is a monotonic sequence cursor. The first
+// request omits `generation`; the server captures the current successful-
+// insert ceiling. Continuation requests send that signed generation back so
+// concurrent revocations cannot move the page boundary or cause skips.
 //
-// Query string: `?since=<unix-ts>` returns rows with revoked_at >
-// since (defaults to 0 — full list). Result is capped at 10k entries
-// per call; CLI is expected to call repeatedly with the latest
-// returned timestamp until the page returns fewer than the cap.
-//
-// Public endpoint: no license auth required. The revocation list is
-// itself a signal — a customer rotating a key proves they intend to
-// invalidate the old one, and listing the jti has no value to an
-// attacker who doesn't already hold the matching token.
+// Public endpoint: no license auth required because a revoked JTI has no value
+// without the matching signed token. The route is IP-rate-limited alongside
+// the other public license probes; every response is signed with the existing
+// license key and marked no-store.
 func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
-	const maxPerCall = 10000
+	pageSize := h.revocationPageSize
+	if pageSize <= 0 || pageSize > revocationSnapshotPageSize {
+		pageSize = revocationSnapshotPageSize
+	}
 
-	var since int64
-	if s := r.URL.Query().Get("since"); s != "" {
-		// best-effort parse; invalid value falls back to 0
-		fmt.Sscanf(s, "%d", &since)
+	since, _, err := strictNonNegativeQuery(r, "since")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_revocation_cursor", err.Error())
+		return
+	}
+	requestedGeneration, hasGeneration, err := strictNonNegativeQuery(r, "generation")
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_revocation_generation", err.Error())
+		return
+	}
+	if hasGeneration && since == 0 {
+		writeError(w, http.StatusBadRequest, "invalid_revocation_generation",
+			"generation is only valid on a continuation page")
+		return
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
-	sinceTS := time.Unix(since, 0).UTC()
+	var currentGeneration int64
+	if err := h.db.QueryRow(ctx,
+		`SELECT generation
+		 FROM revocation_snapshot_state
+		 WHERE singleton = TRUE`,
+	).Scan(&currentGeneration); err != nil {
+		h.log.Error("revoked_jtis: generation query", "error", err)
+		writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+			"revocation snapshot unavailable")
+		return
+	}
+	if currentGeneration < 0 {
+		h.log.Error("revoked_jtis: negative stored generation", "generation", currentGeneration)
+		writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+			"revocation snapshot unavailable")
+		return
+	}
+	if since > currentGeneration {
+		writeError(w, http.StatusConflict, "revocation_cursor_ahead",
+			"revocation cursor is ahead of the current generation",
+			"current_generation", currentGeneration)
+		return
+	}
+
+	generation := currentGeneration
+	if hasGeneration {
+		if requestedGeneration < since {
+			writeError(w, http.StatusBadRequest, "invalid_revocation_generation",
+				"generation must be greater than or equal to since")
+			return
+		}
+		if requestedGeneration > currentGeneration {
+			writeError(w, http.StatusConflict, "revocation_generation_ahead",
+				"revocation generation is ahead of the current generation",
+				"current_generation", currentGeneration)
+			return
+		}
+		generation = requestedGeneration
+	}
+
 	rows, err := h.db.Query(ctx,
-		`SELECT jti, revoked_at FROM revoked_jwts
-		 WHERE revoked_at > $1
-		 ORDER BY revoked_at ASC
-		 LIMIT $2`,
-		sinceTS, maxPerCall,
+		`SELECT jti, sequence FROM revoked_jwts
+		 WHERE sequence > $1 AND sequence <= $2
+		 ORDER BY sequence ASC, jti ASC
+		 LIMIT $3`,
+		since, generation, pageSize+1,
 	)
 	if err != nil {
 		h.log.Error("revoked_jtis: query", "error", err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+			"revocation snapshot unavailable")
 		return
 	}
 	defer rows.Close()
 
-	type entry struct {
-		JTI       string `json:"jti"`
-		RevokedAt int64  `json:"revoked_at"`
-	}
-	out := make([]entry, 0, 256)
-	var newest int64 = since
+	entries := make([]license.RevocationEntry, 0, min(pageSize+1, 256))
+	lastSequence := since
 	for rows.Next() {
 		var jti string
-		var ts time.Time
-		if err := rows.Scan(&jti, &ts); err != nil {
-			continue
+		var sequence int64
+		if err := rows.Scan(&jti, &sequence); err != nil {
+			h.log.Error("revoked_jtis: row scan", "error", err)
+			writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+				"revocation snapshot unavailable")
+			return
 		}
-		out = append(out, entry{JTI: jti, RevokedAt: ts.Unix()})
-		if u := ts.Unix(); u > newest {
-			newest = u
+		if jti == "" || sequence <= lastSequence || sequence > generation {
+			h.log.Error("revoked_jtis: invalid ordered row", "sequence", sequence)
+			writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+				"revocation snapshot unavailable")
+			return
 		}
+		entries = append(entries, license.RevocationEntry{JTI: jti, Sequence: sequence})
+		lastSequence = sequence
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("revoked_jtis: rows iteration", "error", err)
+		writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+			"revocation snapshot unavailable")
+		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{
-		"revoked":   out,
-		"count":     len(out),
-		"newest":    newest,
-		"truncated": len(out) >= maxPerCall,
+	complete := len(entries) <= pageSize
+	cursor := generation
+	if !complete {
+		entries = entries[:pageSize]
+		cursor = entries[len(entries)-1].Sequence
+	}
+
+	snapshotJWT, err := h.signer.SignRevocationSnapshot(
+		since, generation, cursor, complete, entries, 0,
+	)
+	if err != nil {
+		h.log.Error("revoked_jtis: signing", "error", err)
+		writeError(w, http.StatusInternalServerError, "revocation_snapshot_unavailable",
+			"revocation snapshot unavailable")
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		SnapshotJWT string `json:"snapshot_jwt"`
+	}{
+		SnapshotJWT: snapshotJWT,
 	})
+}
+
+func strictNonNegativeQuery(r *http.Request, name string) (int64, bool, error) {
+	values, ok := r.URL.Query()[name]
+	if !ok {
+		return 0, false, nil
+	}
+	if len(values) != 1 || values[0] == "" {
+		return 0, true, fmt.Errorf("%s must be one non-negative integer", name)
+	}
+	value, err := strconv.ParseInt(values[0], 10, 64)
+	if err != nil || value < 0 {
+		return 0, true, fmt.Errorf("%s must be one non-negative integer", name)
+	}
+	return value, true, nil
 }
 
 // generateRandomKey returns prefix + 40 hex chars (20 random bytes).
