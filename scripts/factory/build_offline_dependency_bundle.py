@@ -211,21 +211,75 @@ def _write_deterministic_tar(
 
 # --------------------------------------------------------------------- closures
 
+# Sums the closure needed but the checkout's go.sum did not carry.  Recorded so
+# the caller can surface them; see _report_go_sum_drift.
+GO_SUM_DRIFT: list[str] = []
+
+
+def _report_go_sum_drift(locked: Path, resolved: Path) -> None:
+    """Surface sums the closure needed that the committed go.sum did not carry.
+
+    The closure policy is named ``go-mod-download-all-locked-sums``, so any
+    module Go had to add a sum for is content entering the offline bundle that
+    the repository's locked go.sum does not cover.  That is a supply-chain
+    question, not a build detail, and it must never pass silently -- but it is
+    also not the producer's call to edit a locked file, so this reports rather
+    than mutates.
+    """
+    GO_SUM_DRIFT.clear()
+    if not locked.is_file() or not resolved.is_file():
+        return
+    before = set(locked.read_text().splitlines())
+    added = sorted(line for line in resolved.read_text().splitlines() if line and line not in before)
+    if not added:
+        print("[bundle] go.sum drift: none — the closure is fully locked-sums", flush=True)
+        return
+    GO_SUM_DRIFT.extend(added)
+    modules = sorted({line.split()[0] for line in added if line.split()})
+    print(
+        f"[bundle] WARNING go.sum drift: `go mod download all` needed "
+        f"{len(added)} sum line(s) across {len(modules)} module(s) that the "
+        f"committed go.sum does not carry. The bundle therefore contains "
+        f"content outside the repository's locked sums:",
+        flush=True,
+    )
+    for module in modules:
+        print(f"[bundle]   + {module}", flush=True)
+    print(
+        "[bundle] The checkout was NOT modified. Resolve deliberately before the "
+        "freeze: either commit these sums or narrow the closure policy.",
+        flush=True,
+    )
+
+
 def _resolve_go(checkout: Path, destination: Path) -> None:
     """go-mod-download-all-locked-sums: populate GOMODCACHE from the locked sums."""
     analyzer = checkout / "metricguard/scanners/deep_scan/go/analyzer"
     destination.mkdir(parents=True, exist_ok=True)
-    _run(
-        ["go", "mod", "download", "all"],
-        cwd=analyzer,
-        env={
-            "GOMODCACHE": str(destination),
-            "GOFLAGS": "-mod=mod",
-            "GOTOOLCHAIN": "local",
-            "GONOSUMDB": "",
-        },
-        label="go mod download all",
-    )
+    # Resolve from a scratch COPY of the module, never the checkout itself.
+    # `go mod download all` walks the full module graph (including the tests of
+    # dependencies), and under `-mod=mod` Go writes any sum it did not already
+    # find straight back into go.sum.  Run in place, that mutates the pinned
+    # source tree: it added 8 lines to the analyzer's go.sum and left the F0
+    # worktree dirty, which the fixture gate correctly refuses ("worktree dirty
+    # at gate time").  A producer must be read-only with respect to its input.
+    # The copy carries the .go sources too, so `all` resolves exactly as it
+    # would in place.
+    with tempfile.TemporaryDirectory(prefix="mg-go-resolve-") as scratch:
+        module = Path(scratch).resolve() / "analyzer"
+        shutil.copytree(analyzer, module, symlinks=True)
+        _run(
+            ["go", "mod", "download", "all"],
+            cwd=module,
+            env={
+                "GOMODCACHE": str(destination),
+                "GOFLAGS": "-mod=mod",
+                "GOTOOLCHAIN": "local",
+                "GONOSUMDB": "",
+            },
+            label="go mod download all",
+        )
+        _report_go_sum_drift(analyzer / "go.sum", module / "go.sum")
     # `go mod download` writes the cache read-only; the tree walk and tar need
     # read access only, but the later rmtree in --keep-tree=false does not.
     for path in destination.rglob("*"):
@@ -501,6 +555,7 @@ def main(argv: list[str] | None = None) -> int:
         "source_date_epoch": args.source_date_epoch,
         "platforms": list(platforms),
         "checkout": str(checkout),
+        "go_sum_drift": list(GO_SUM_DRIFT),
         "elapsed_seconds": round(time.time() - started, 2),
         "bundles": [
             {
