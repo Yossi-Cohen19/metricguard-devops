@@ -659,7 +659,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// RevokedJTIs publishes an Ed25519-authenticated, frozen-generation page of
+// RevocationSnapshot publishes an Ed25519-authenticated, frozen-generation page of
 // revoked license-JWT JTIs. `since` is a monotonic sequence cursor. The first
 // request omits `generation`; the server captures the current successful-
 // insert ceiling. Continuation requests send that signed generation back so
@@ -669,7 +669,7 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 // without the matching signed token. The route is IP-rate-limited alongside
 // the other public license probes; every response is signed with the existing
 // license key and marked no-store.
-func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
+func (h *LicenseHandler) RevocationSnapshot(w http.ResponseWriter, r *http.Request) {
 	pageSize := h.revocationPageSize
 	if pageSize <= 0 || pageSize > revocationSnapshotPageSize {
 		pageSize = revocationSnapshotPageSize
@@ -798,6 +798,79 @@ func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
 		SnapshotJWT string `json:"snapshot_jwt"`
 	}{
 		SnapshotJWT: snapshotJWT,
+	})
+}
+
+// RevokedJTIs preserves the timestamp-cursor response consumed by released
+// clients. New clients use RevocationSnapshot: the two routes cannot share a
+// payload because `since` means Unix seconds here and a database sequence in
+// the authenticated snapshot protocol.
+func (h *LicenseHandler) RevokedJTIs(w http.ResponseWriter, r *http.Request) {
+	const maxPerCall = 10000
+
+	var since int64
+	if raw := r.URL.Query().Get("since"); raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil && parsed >= 0 {
+			since = parsed
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	rows, err := h.db.Query(ctx,
+		`SELECT jti, revoked_at FROM revoked_jwts
+		 WHERE revoked_at > $1
+		 ORDER BY revoked_at ASC
+		 LIMIT $2`,
+		time.Unix(since, 0).UTC(), maxPerCall,
+	)
+	if err != nil {
+		h.log.Error("revoked_jtis_legacy: query", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer rows.Close()
+
+	type entry struct {
+		JTI       string `json:"jti"`
+		RevokedAt int64  `json:"revoked_at"`
+	}
+	out := make([]entry, 0, 256)
+	newest := since
+	for rows.Next() {
+		var jti string
+		var revokedAt time.Time
+		if err := rows.Scan(&jti, &revokedAt); err != nil {
+			h.log.Error("revoked_jtis_legacy: row scan", "error", err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		if jti == "" {
+			h.log.Error("revoked_jtis_legacy: empty jti")
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
+		unix := revokedAt.Unix()
+		out = append(out, entry{JTI: jti, RevokedAt: unix})
+		if unix > newest {
+			newest = unix
+		}
+	}
+	if err := rows.Err(); err != nil {
+		h.log.Error("revoked_jtis_legacy: rows iteration", "error", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, struct {
+		Revoked   []entry `json:"revoked"`
+		Count     int     `json:"count"`
+		Newest    int64   `json:"newest"`
+		Truncated bool    `json:"truncated"`
+	}{
+		Revoked: out, Count: len(out), Newest: newest, Truncated: len(out) >= maxPerCall,
 	})
 }
 

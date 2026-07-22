@@ -1222,23 +1222,27 @@ func TestRevocationCanonicalJTIConstraintCannotAbortDeploy(t *testing.T) {
 	}
 }
 
-func TestRevocationSnapshotPublicRouteIsProbeRateLimitedWithoutLicenseAuth(t *testing.T) {
+func TestRevocationRoutesShareProbeLimiterWithoutLicenseAuth(t *testing.T) {
 	body, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
 	source := string(body)
-	limitedRoute := "r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).\n" +
+	legacyRoute := "r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).\n" +
 		"\t\t\tGet(\"/license/revoked-jtis\", licenseH.RevokedJTIs)"
-	if !strings.Contains(source, limitedRoute) {
-		t.Fatal("public revoked-jtis route must use its bounded resync-capable IP limiter")
+	signedRoute := "r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).\n" +
+		"\t\t\tGet(\"/license/revocation-snapshot\", licenseH.RevocationSnapshot)"
+	if !strings.Contains(source, legacyRoute) || !strings.Contains(source, signedRoute) {
+		t.Fatal("both public revocation routes must share the bounded IP limiter")
 	}
 	if !strings.Contains(source,
 		"licenseRevocationLimiter := middleware.NewIPRateLimiter(128, time.Minute)") {
 		t.Fatal("revocation limiter must permit two complete 64-page resyncs per minute")
 	}
-	if strings.Contains(source,
-		"With(middleware.LicenseAuth(auth)).Get(\"/license/revoked-jtis\"") {
-		t.Fatal("revoked-jtis route must remain public; authenticity comes from its signed envelope")
+	for _, path := range []string{"/license/revoked-jtis", "/license/revocation-snapshot"} {
+		if strings.Contains(source,
+			"With(middleware.LicenseAuth(auth)).Get(\""+path+"\"") {
+			t.Fatalf("%s must remain public", path)
+		}
 	}
 }

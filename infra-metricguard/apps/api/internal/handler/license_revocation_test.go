@@ -62,6 +62,29 @@ func (d *revocationTestDB) Query(
 	if d.queryErr != nil {
 		return nil, d.queryErr
 	}
+	if strings.Contains(sql, "revoked_at > $1") {
+		since := args[0].(time.Time)
+		limit := args[1].(int)
+		filtered := make([]revocationSeed, 0, len(d.seeds))
+		for _, seed := range d.seeds {
+			if seed.revokedAt.After(since) {
+				filtered = append(filtered, seed)
+			}
+		}
+		sort.Slice(filtered, func(i, j int) bool {
+			if filtered[i].revokedAt.Equal(filtered[j].revokedAt) {
+				return filtered[i].jti < filtered[j].jti
+			}
+			return filtered[i].revokedAt.Before(filtered[j].revokedAt)
+		})
+		if len(filtered) > limit {
+			filtered = filtered[:limit]
+		}
+		return &revocationRows{
+			seeds: filtered, scanErrAt: d.scanErrAt, rowsErr: d.rowsErr,
+			current: -1, legacy: true,
+		}, nil
+	}
 	from := args[0].(int64)
 	generation := args[1].(int64)
 	limit := args[2].(int)
@@ -111,6 +134,7 @@ type revocationRows struct {
 	current   int
 	scanErrAt int
 	rowsErr   error
+	legacy    bool
 }
 
 func (r *revocationRows) Close()                                       {}
@@ -139,7 +163,11 @@ func (r *revocationRows) Scan(dest ...any) error {
 	}
 	seed := r.seeds[r.current]
 	*(dest[0].(*string)) = seed.jti
-	*(dest[1].(*int64)) = seed.sequence
+	if r.legacy {
+		*(dest[1].(*time.Time)) = seed.revokedAt
+	} else {
+		*(dest[1].(*int64)) = seed.sequence
+	}
 	return nil
 }
 
@@ -166,7 +194,7 @@ func callRevocationSnapshot(
 	t.Helper()
 	req := httptest.NewRequest(http.MethodGet, path, nil)
 	rec := httptest.NewRecorder()
-	handler.RevokedJTIs(rec, req)
+	handler.RevocationSnapshot(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET %s: status=%d body=%s", path, rec.Code, rec.Body.String())
 	}
@@ -235,13 +263,13 @@ func TestRevokedJTIsPaginatesSameTimestampRowsWithoutSkipping(t *testing.T) {
 	handler, signer := revocationHandlerForTest(t, db, 2)
 
 	_, first := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=0",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=0",
 	)
 	_, second := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=2&generation=5",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=2&generation=5",
 	)
 	_, third := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=4&generation=5",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=4&generation=5",
 	)
 
 	pages := []license.RevocationSnapshot{first, second, third}
@@ -300,7 +328,7 @@ func TestRevokedJTIsWorstCasePageFitsClientWireLimit(t *testing.T) {
 	}
 	handler, signer := revocationHandlerForTest(t, db, 0)
 	rec, snapshot := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=0",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=0",
 	)
 	if got, safetyCeiling := rec.Body.Len(), clientResponseMaxBytes*3/4; got > safetyCeiling {
 		t.Fatalf("worst-case response size=%d, exceeds 75%% safety ceiling=%d (client cap=%d)",
@@ -328,7 +356,7 @@ func TestRevokedJTIsCompletePageAdvancesAcrossRetainedSequenceGaps(t *testing.T)
 	}
 	handler, signer := revocationHandlerForTest(t, db, 10)
 	_, snapshot := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=0",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=0",
 	)
 	if !snapshot.Complete || snapshot.Cursor != 7 || snapshot.Generation != 7 {
 		t.Fatalf("complete gap snapshot metadata = %+v", snapshot)
@@ -350,7 +378,7 @@ func TestRevokedJTIsFrozenGenerationExcludesConcurrentInsert(t *testing.T) {
 	}
 	handler, signer := revocationHandlerForTest(t, db, 2)
 	_, first := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=0",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=0",
 	)
 	if first.Complete || first.Generation != 3 || first.Cursor != 2 {
 		t.Fatalf("first page = %+v", first)
@@ -362,7 +390,7 @@ func TestRevokedJTIsFrozenGenerationExcludesConcurrentInsert(t *testing.T) {
 		revocationSeed{jti: canonicalRevocationTestJTI(4), sequence: 4})
 	db.generation = 4
 	_, continuation := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=2&generation=3",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=2&generation=3",
 	)
 	if !continuation.Complete || continuation.Generation != 3 ||
 		continuation.Cursor != 3 || len(continuation.RevokedJTIs) != 1 ||
@@ -371,7 +399,7 @@ func TestRevokedJTIsFrozenGenerationExcludesConcurrentInsert(t *testing.T) {
 	}
 
 	_, nextRefresh := callRevocationSnapshot(
-		t, handler, signer, "/api/v1/license/revoked-jtis?since=3",
+		t, handler, signer, "/api/v1/license/revocation-snapshot?since=3",
 	)
 	if !nextRefresh.Complete || nextRefresh.Generation != 4 ||
 		len(nextRefresh.RevokedJTIs) != 1 || nextRefresh.RevokedJTIs[0].Sequence != 4 {
@@ -387,12 +415,12 @@ func TestRevokedJTIsIssuerIgnoresCallerHostAndOrigin(t *testing.T) {
 	}
 	req := httptest.NewRequest(
 		http.MethodGet,
-		"https://attacker-controlled.example/api/v1/license/revoked-jtis?since=0",
+		"https://attacker-controlled.example/api/v1/license/revocation-snapshot?since=0",
 		nil,
 	)
 	req.Header.Set("Origin", "https://attacker-controlled.example")
 	rec := httptest.NewRecorder()
-	handler.RevokedJTIs(rec, req)
+	handler.RevocationSnapshot(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
@@ -468,10 +496,10 @@ func TestRevokedJTIsNeverSignsPartialDatabaseResults(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			handler, _ := revocationHandlerForTest(t, tc.db, 10)
 			req := httptest.NewRequest(
-				http.MethodGet, "/api/v1/license/revoked-jtis?since=0", nil,
+				http.MethodGet, "/api/v1/license/revocation-snapshot?since=0", nil,
 			)
 			rec := httptest.NewRecorder()
-			handler.RevokedJTIs(rec, req)
+			handler.RevocationSnapshot(rec, req)
 			if rec.Code != http.StatusInternalServerError {
 				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 			}
@@ -500,10 +528,10 @@ func TestRevokedJTIsRejectsRegressiveOrMalformedPagination(t *testing.T) {
 			db := &revocationTestDB{generation: 5, scanErrAt: -1}
 			handler, _ := revocationHandlerForTest(t, db, 2)
 			req := httptest.NewRequest(
-				http.MethodGet, "/api/v1/license/revoked-jtis"+tc.path, nil,
+				http.MethodGet, "/api/v1/license/revocation-snapshot"+tc.path, nil,
 			)
 			rec := httptest.NewRecorder()
-			handler.RevokedJTIs(rec, req)
+			handler.RevocationSnapshot(rec, req)
 			if rec.Code != tc.want {
 				t.Fatalf("status=%d want=%d body=%s", rec.Code, tc.want, rec.Body.String())
 			}
@@ -511,6 +539,152 @@ func TestRevokedJTIsRejectsRegressiveOrMalformedPagination(t *testing.T) {
 				t.Fatalf("invalid pagination was signed: %s", rec.Body.String())
 			}
 		})
+	}
+}
+
+func TestRevokedJTIsPreservesLegacyTimestampContract(t *testing.T) {
+	base := time.Unix(100, 0).UTC()
+	db := &revocationTestDB{
+		scanErrAt: -1,
+		seeds: []revocationSeed{
+			{jti: canonicalRevocationTestJTI(1), revokedAt: base},
+			{jti: canonicalRevocationTestJTI(2), revokedAt: base.Add(time.Second)},
+			{jti: canonicalRevocationTestJTI(3), revokedAt: base.Add(2 * time.Second)},
+		},
+	}
+	handler, _ := revocationHandlerForTest(t, db, 10)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/license/revoked-jtis?since=100", nil)
+	rec := httptest.NewRecorder()
+	handler.RevokedJTIs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control=%q", rec.Header().Get("Cache-Control"))
+	}
+	var body map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"revoked", "count", "newest", "truncated"} {
+		if body[key] == nil {
+			t.Fatalf("legacy response missing %q: %s", key, rec.Body.String())
+		}
+	}
+	if len(body) != 4 || body["snapshot_jwt"] != nil {
+		t.Fatalf("legacy response keys drifted: %s", rec.Body.String())
+	}
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(body["revoked"], &entries); err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("entries=%d body=%s", len(entries), rec.Body.String())
+	}
+	for _, entry := range entries {
+		if len(entry) != 2 || entry["jti"] == nil || entry["revoked_at"] == nil {
+			t.Fatalf("legacy entry schema drifted: %#v", entry)
+		}
+	}
+	var count int
+	var newest int64
+	var truncated bool
+	_ = json.Unmarshal(body["count"], &count)
+	_ = json.Unmarshal(body["newest"], &newest)
+	_ = json.Unmarshal(body["truncated"], &truncated)
+	if count != 2 || newest != 102 || truncated {
+		t.Fatalf("count=%d newest=%d truncated=%v", count, newest, truncated)
+	}
+	if len(db.queries) != 1 || !strings.Contains(db.queries[0], "revoked_at > $1") ||
+		!strings.Contains(db.queries[0], "ORDER BY revoked_at ASC") {
+		t.Fatalf("legacy query drifted: %#v", db.queries)
+	}
+	if got := db.queryArgs[0][0].(time.Time); !got.Equal(base) {
+		t.Fatalf("since arg=%s want=%s", got, base)
+	}
+	if got := db.queryArgs[0][1].(int); got != 10000 {
+		t.Fatalf("limit=%d want=10000", got)
+	}
+}
+
+func TestRevokedJTIsLegacyEmptyPageIsArrayAndPreservesCursor(t *testing.T) {
+	db := &revocationTestDB{scanErrAt: -1}
+	handler, _ := revocationHandlerForTest(t, db, 10)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/license/revoked-jtis?since=123", nil)
+	rec := httptest.NewRecorder()
+	handler.RevokedJTIs(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Revoked   []json.RawMessage `json:"revoked"`
+		Count     int               `json:"count"`
+		Newest    int64             `json:"newest"`
+		Truncated bool              `json:"truncated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Revoked == nil || len(body.Revoked) != 0 || body.Count != 0 ||
+		body.Newest != 123 || body.Truncated {
+		t.Fatalf("empty legacy page drifted: %s", rec.Body.String())
+	}
+}
+
+func TestRevokedJTIsLegacyNeverReturnsPartialDatabaseResults(t *testing.T) {
+	forced := errors.New("forced legacy database failure")
+	cases := map[string]*revocationTestDB{
+		"query": {queryErr: forced, scanErrAt: -1},
+		"scan": {
+			scanErrAt: 0,
+			seeds:     []revocationSeed{{jti: canonicalRevocationTestJTI(1), revokedAt: time.Unix(1, 0)}},
+		},
+		"rows": {
+			scanErrAt: -1, rowsErr: forced,
+			seeds: []revocationSeed{{jti: canonicalRevocationTestJTI(1), revokedAt: time.Unix(1, 0)}},
+		},
+	}
+	for name, db := range cases {
+		t.Run(name, func(t *testing.T) {
+			handler, _ := revocationHandlerForTest(t, db, 10)
+			rec := httptest.NewRecorder()
+			handler.RevokedJTIs(rec,
+				httptest.NewRequest(http.MethodGet, "/api/v1/license/revoked-jtis?since=0", nil))
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), `"revoked"`) {
+				t.Fatalf("partial legacy page escaped: %s", rec.Body.String())
+			}
+		})
+	}
+}
+
+func TestRevokedJTIsLegacyExactCapSetsTruncated(t *testing.T) {
+	seeds := make([]revocationSeed, 10000)
+	for i := range seeds {
+		seeds[i] = revocationSeed{
+			jti:       canonicalRevocationTestJTI(int64(i + 1)),
+			revokedAt: time.Unix(int64(i+1), 0).UTC(),
+		}
+	}
+	db := &revocationTestDB{scanErrAt: -1, seeds: seeds}
+	handler, _ := revocationHandlerForTest(t, db, 10)
+	rec := httptest.NewRecorder()
+	handler.RevokedJTIs(rec,
+		httptest.NewRequest(http.MethodGet, "/api/v1/license/revoked-jtis?since=0", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Count     int  `json:"count"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Count != 10000 || !body.Truncated {
+		t.Fatalf("count=%d truncated=%v", body.Count, body.Truncated)
 	}
 }
 

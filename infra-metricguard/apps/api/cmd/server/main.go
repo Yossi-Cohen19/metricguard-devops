@@ -302,12 +302,13 @@ func main() {
 		// distinction is purely client-side ("I have no cached JWT" vs.
 		// "my cached JWT is near expiry"). Alias so both spellings work.
 		r.With(middleware.RateLimitByIP(licenseProbeLimiter)).Post("/license/activate", licenseH.Refresh)
-		// G4-14: published list of revoked license-JWT jtis. Public —
-		// CLI verifier pulls on each refresh, no license auth needed. Its dedicated
-		// limiter is sized for bounded full resyncs while still closing an
-		// unbounded database/signing oracle.
+		// Keep the released timestamp contract and the authenticated sequence
+		// protocol on distinct routes: their `since` cursors are not interchangeable.
+		// Both are public and share one bounded database/signing budget.
 		r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).
 			Get("/license/revoked-jtis", licenseH.RevokedJTIs)
+		r.With(middleware.RateLimitByIP(licenseRevocationLimiter)).
+			Get("/license/revocation-snapshot", licenseH.RevocationSnapshot)
 
 		// Public: Stripe webhook (uses Stripe signature verification, not license auth)
 		r.Post("/webhooks/stripe", billingH.Webhook)
