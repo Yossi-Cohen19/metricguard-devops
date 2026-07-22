@@ -60,6 +60,7 @@ func cleanupLifecycleOrg(t *testing.T, pool *pgxpool.Pool, orgID string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_, _ = pool.Exec(ctx, `DELETE FROM admin_audit_log WHERE org_id = $1`, orgID)
+		_, _ = pool.Exec(ctx, `DELETE FROM license_revocation_gaps WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, orgID)
 		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgID)
@@ -90,7 +91,7 @@ func seedLifecycleLicense(
 	); err != nil {
 		t.Fatalf("seed org %s: %v", orgID, err)
 	}
-	token, tokenExpiry, err := signer.SignLicenseJWT(orgID, tier, validFor)
+	token, signedJTI, tokenExpiry, err := signer.SignLicenseJWTWithJTI(orgID, tier, validFor)
 	if err != nil {
 		t.Fatalf("sign seed token for %s: %v", orgID, err)
 	}
@@ -105,9 +106,9 @@ func seedLifecycleLicense(
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO licenses (
 			key_hash, org_id, tier, expires_at, active, payment_status,
-			grace_until, jwt_token_enc, jwt_expires_at
-		) VALUES ($1, $2, $3, NOW() + INTERVAL '30 days', TRUE, $4, $5, $6, $7)
-	`, license.HashKey(rawKey), orgID, string(tier), paymentStatus, graceUntil, encrypted, tokenExpiry); err != nil {
+			grace_until, jwt_token_enc, jwt_jti, jwt_expires_at
+		) VALUES ($1, $2, $3, NOW() + INTERVAL '30 days', TRUE, $4, $5, $6, $7, $8)
+	`, license.HashKey(rawKey), orgID, string(tier), paymentStatus, graceUntil, encrypted, signedJTI, tokenExpiry); err != nil {
 		t.Fatalf("seed license for %s: %v", orgID, err)
 	}
 	return token, claims.JTI, encrypted
@@ -426,7 +427,7 @@ func TestSetOrgActiveRevokesAtomicallyReplaysAndReenableRefreshes_DB(t *testing.
 	}
 }
 
-func TestMalformedStoredJWTMakesRefreshAndDeactivationRollBack_DB(t *testing.T) {
+func TestCorruptStoredJWTRefreshesAndDeactivatesFromPersistedJTI_DB(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	signer, cr, log := graceTestDeps(t)
@@ -440,7 +441,7 @@ func TestMalformedStoredJWTMakesRefreshAndDeactivationRollBack_DB(t *testing.T) 
 		orgID  = "org_malformed_stored_lifecycle"
 		rawKey = "mg_ent_malformed_stored_lifecycle"
 	)
-	_, _, originalEncrypted := seedLifecycleLicense(
+	_, oldJTI, originalEncrypted := seedLifecycleLicense(
 		t, pool, signer, cr, orgID, rawKey, license.TierEnterprise,
 		30*24*time.Hour, "active", nil,
 	)
@@ -457,19 +458,23 @@ func TestMalformedStoredJWTMakesRefreshAndDeactivationRollBack_DB(t *testing.T) 
 	beforeGeneration := lifecycleGeneration(t, pool)
 
 	refresh := callLifecycleRefresh(licenseHandler, rawKey)
-	if refresh.Status != http.StatusServiceUnavailable || refresh.Token != "" {
-		t.Fatalf("malformed refresh status=%d token_present=%v body=%s",
+	if refresh.Status != http.StatusOK || refresh.Token == "" {
+		t.Fatalf("corrupt predecessor refresh status=%d token_present=%v body=%s",
 			refresh.Status, refresh.Token != "", refresh.Body)
+	}
+	newClaims, err := signer.VerifyStoredLicenseJWT(refresh.Token, orgID)
+	if err != nil {
+		t.Fatalf("verify rotated refresh token: %v", err)
 	}
 	disable := callLifecycleAdmin(
 		router,
 		"/api/v1/admin/orgs/"+orgID+"/set-active",
 		map[string]any{
-			"action_id": "malformed-deactivate-action", "reason": "test rollback", "active": false,
+			"action_id": "corrupt-deactivate-action", "reason": "test monotonic reduction", "active": false,
 		},
 	)
-	if disable.Status != http.StatusInternalServerError {
-		t.Fatalf("malformed deactivation status=%d body=%s", disable.Status, disable.Body)
+	if disable.Status != http.StatusOK {
+		t.Fatalf("corrupt predecessor deactivation status=%d body=%s", disable.Status, disable.Body)
 	}
 
 	var (
@@ -485,7 +490,7 @@ func TestMalformedStoredJWTMakesRefreshAndDeactivationRollBack_DB(t *testing.T) 
 	}
 	if err := pool.QueryRow(context.Background(),
 		`SELECT COUNT(*) FROM admin_audit_log WHERE action_id = $1`,
-		"malformed-deactivate-action",
+		"corrupt-deactivate-action",
 	).Scan(&auditCount); err != nil {
 		t.Fatalf("count rolled-back audit: %v", err)
 	}
@@ -494,15 +499,169 @@ func TestMalformedStoredJWTMakesRefreshAndDeactivationRollBack_DB(t *testing.T) 
 	).Scan(&revocations); err != nil {
 		t.Fatalf("count malformed revocations: %v", err)
 	}
-	if !active || !bytes.Equal(storedEnc, malformedEncrypted) || auditCount != 0 || revocations != 0 {
-		t.Fatalf("malformed predecessor did not roll back: active=%v ciphertext_same=%v audit=%d revocations=%d",
-			active, bytes.Equal(storedEnc, malformedEncrypted), auditCount, revocations)
+	var gapCount int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM license_revocation_gaps WHERE org_id = $1`, orgID,
+	).Scan(&gapCount); err != nil {
+		t.Fatalf("count corrupt predecessor gaps: %v", err)
+	}
+	if active || bytes.Equal(storedEnc, malformedEncrypted) || auditCount != 1 || revocations != 2 || gapCount != 0 {
+		t.Fatalf("corrupt predecessor lifecycle mismatch: active=%v ciphertext_rotated=%v audit=%d revocations=%d gaps=%d",
+			active, !bytes.Equal(storedEnc, malformedEncrypted), auditCount, revocations, gapCount)
 	}
 	if bytes.Equal(storedEnc, originalEncrypted) {
-		t.Fatal("test did not retain the malformed ciphertext")
+		t.Fatal("refresh restored the original ciphertext instead of issuing a new JWT")
+	}
+	for jti, wantReason := range map[string]string{
+		oldJTI:        "license_refresh_renewal",
+		newClaims.JTI: "admin_deactivated",
+	} {
+		var reason string
+		var count int
+		if err := pool.QueryRow(context.Background(),
+			`SELECT MIN(reason), COUNT(*) FROM revoked_jwts WHERE jti = $1`, jti,
+		).Scan(&reason, &count); err != nil {
+			t.Fatalf("read exact predecessor tombstone %s: %v", jti, err)
+		}
+		if count != 1 || reason != wantReason {
+			t.Fatalf("predecessor %s tombstones=%d reason=%q, want 1/%q", jti, count, reason, wantReason)
+		}
+	}
+	if got := lifecycleGeneration(t, pool); got != beforeGeneration+2 {
+		t.Fatalf("corrupt predecessor operations generation=%d, want %d", got, beforeGeneration+2)
+	}
+}
+
+func TestLegacyMissingJWTJTIStillDeactivatesAndRecordsGap_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	signer, cr, log := graceTestDeps(t)
+	adminHandler := NewAdminHandler(pool, log)
+	adminHandler.signer = signer
+	adminHandler.cr = cr
+	router := adminMutationRouter(adminHandler)
+
+	const (
+		orgID  = "org_legacy_missing_jti_deactivate"
+		rawKey = "mg_ent_legacy_missing_jti_deactivate"
+	)
+	seedLifecycleLicense(
+		t, pool, signer, cr, orgID, rawKey, license.TierEnterprise,
+		30*24*time.Hour, "active", nil,
+	)
+	malformedEncrypted, err := encodeJWT(cr, "not.a.signed-license-token")
+	if err != nil {
+		t.Fatalf("encrypt malformed token: %v", err)
+	}
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE licenses SET jwt_token_enc = $1, jwt_jti = NULL WHERE org_id = $2`,
+		malformedEncrypted, orgID,
+	); err != nil {
+		t.Fatalf("seed pre-044 missing identity: %v", err)
+	}
+	beforeGeneration := lifecycleGeneration(t, pool)
+
+	disable := callLifecycleAdmin(
+		router,
+		"/api/v1/admin/orgs/"+orgID+"/set-active",
+		map[string]any{
+			"action_id": "legacy-gap-deactivate-action", "reason": "emergency reduction", "active": false,
+		},
+	)
+	if disable.Status != http.StatusOK {
+		t.Fatalf("legacy missing-jti deactivation status=%d body=%s", disable.Status, disable.Body)
+	}
+
+	var active bool
+	var auditCount, revocations, gapCount int
+	var occurrenceCount int64
+	var reasonCode string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT active FROM licenses WHERE org_id = $1`, orgID,
+	).Scan(&active); err != nil {
+		t.Fatalf("read deactivated legacy license: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM admin_audit_log WHERE action_id = 'legacy-gap-deactivate-action'`,
+	).Scan(&auditCount); err != nil {
+		t.Fatalf("count committed audit: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM revoked_jwts WHERE org_id = $1`, orgID,
+	).Scan(&revocations); err != nil {
+		t.Fatalf("count legacy revocations: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(), `
+		SELECT COUNT(*), MIN(reason_code), MIN(occurrence_count)
+		FROM license_revocation_gaps
+		WHERE org_id = $1 AND operation = 'admin_deactivated' AND resolved_at IS NULL`,
+		orgID,
+	).Scan(&gapCount, &reasonCode, &occurrenceCount); err != nil {
+		t.Fatalf("read operator-visible gap: %v", err)
+	}
+	if active || auditCount != 1 || revocations != 0 || gapCount != 1 ||
+		reasonCode != revocationGapMissingPersistedJTI || occurrenceCount != 1 {
+		t.Fatalf("legacy reduction state: active=%v audit=%d revocations=%d gaps=%d reason=%q occurrences=%d",
+			active, auditCount, revocations, gapCount, reasonCode, occurrenceCount)
 	}
 	if got := lifecycleGeneration(t, pool); got != beforeGeneration {
-		t.Fatalf("malformed operations advanced generation %d -> %d", beforeGeneration, got)
+		t.Fatalf("gap-only access reduction advanced generation %d -> %d", beforeGeneration, got)
+	}
+}
+
+func TestSignerRotationDoesNotBlockDeactivation_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	predecessorSigner, cr, log := graceTestDeps(t)
+	currentSigner, err := license.GenerateDevSigner(log)
+	if err != nil {
+		t.Fatalf("generate rotated signer: %v", err)
+	}
+	adminHandler := NewAdminHandler(pool, log)
+	adminHandler.signer = currentSigner
+	adminHandler.cr = cr
+	router := adminMutationRouter(adminHandler)
+
+	const (
+		orgID  = "org_signer_rotation_deactivate"
+		rawKey = "mg_ent_signer_rotation_deactivate"
+	)
+	_, predecessorJTI, _ := seedLifecycleLicense(
+		t, pool, predecessorSigner, cr, orgID, rawKey, license.TierEnterprise,
+		30*24*time.Hour, "active", nil,
+	)
+	disable := callLifecycleAdmin(
+		router,
+		"/api/v1/admin/orgs/"+orgID+"/set-active",
+		map[string]any{
+			"action_id": "signer-rotation-deactivate", "reason": "rotate signer safely", "active": false,
+		},
+	)
+	if disable.Status != http.StatusOK {
+		t.Fatalf("signer-rotation deactivation status=%d body=%s", disable.Status, disable.Body)
+	}
+
+	var active bool
+	var tombstones, gaps int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT active FROM licenses WHERE org_id = $1`, orgID,
+	).Scan(&active); err != nil {
+		t.Fatalf("read signer-rotation license: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM revoked_jwts
+		 WHERE org_id = $1 AND jti = $2 AND reason = 'admin_deactivated'`,
+		orgID, predecessorJTI,
+	).Scan(&tombstones); err != nil {
+		t.Fatalf("count signer-rotation tombstones: %v", err)
+	}
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM license_revocation_gaps WHERE org_id = $1`, orgID,
+	).Scan(&gaps); err != nil {
+		t.Fatalf("count signer-rotation gaps: %v", err)
+	}
+	if active || tombstones != 1 || gaps != 0 {
+		t.Fatalf("signer-rotation reduction: active=%v tombstones=%d gaps=%d", active, tombstones, gaps)
 	}
 }
 

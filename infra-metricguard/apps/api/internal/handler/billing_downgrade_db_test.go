@@ -30,7 +30,7 @@ func TestDowngradeToCredits_PreservesBalance(t *testing.T) {
 	const org = "org_downgrade_preserves_balance"
 	const seededCredits = 5
 
-	jwt, jwtExp, err := signer.SignLicenseJWT(org, license.TierEnterprise, 30*24*time.Hour)
+	jwt, jwtJTI, jwtExp, err := signer.SignLicenseJWTWithJTI(org, license.TierEnterprise, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -42,9 +42,9 @@ func TestDowngradeToCredits_PreservesBalance(t *testing.T) {
 	cleanupGrace(t, pool, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_expires_at, credits)
-		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4, $5)`,
-		"k_"+org, org, enc, jwtExp, seededCredits,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_jti, jwt_expires_at, credits)
+		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4, $5, $6)`,
+		"k_"+org, org, enc, jwtJTI, jwtExp, seededCredits,
 	); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
@@ -81,7 +81,7 @@ func TestDowngradeToCredits_ZeroBalanceStaysZero(t *testing.T) {
 	bh := NewBillingHandler(&config.Config{}, pool, log, nil, nil, signer, cr)
 
 	const org = "org_downgrade_zero_balance"
-	jwt, jwtExp, err := signer.SignLicenseJWT(org, license.TierEnterprise, 30*24*time.Hour)
+	jwt, jwtJTI, jwtExp, err := signer.SignLicenseJWTWithJTI(org, license.TierEnterprise, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
@@ -93,9 +93,9 @@ func TestDowngradeToCredits_ZeroBalanceStaysZero(t *testing.T) {
 	cleanupGrace(t, pool, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_expires_at, credits)
-		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4, 0)`,
-		"k_"+org, org, enc, jwtExp,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_jti, jwt_expires_at, credits)
+		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4, $5, 0)`,
+		"k_"+org, org, enc, jwtJTI, jwtExp,
 	); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

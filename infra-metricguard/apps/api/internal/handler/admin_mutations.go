@@ -117,15 +117,16 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback(ctx)
 
 	var (
-		curActive      bool
-		storedJWTEnc   []byte
-		predecessorJTI string
-		alreadyRevoked bool
+		curActive              bool
+		currentJWTJTI          string
+		currentJWTTokenPresent bool
+		revocationGapRecorded  bool
 	)
 	err = tx.QueryRow(ctx,
-		`SELECT active, jwt_token_enc FROM licenses WHERE org_id = $1 FOR UPDATE`,
+		`SELECT active, COALESCE(jwt_jti, ''), jwt_token_enc IS NOT NULL
+		 FROM licenses WHERE org_id = $1 FOR UPDATE`,
 		orgID,
-	).Scan(&curActive, &storedJWTEnc)
+	).Scan(&curActive, &currentJWTJTI, &currentJWTTokenPresent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -153,37 +154,12 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
 	}
-	if !req.Active && len(storedJWTEnc) > 0 {
-		storedJWT, err := decodeJWT(h.cr, storedJWTEnc)
-		if err != nil {
-			h.log.Error("admin set-active: decrypt stored jwt failed", "error", err, "org_id", orgID)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-			return
-		}
-		claims, err := h.signer.VerifyStoredLicenseJWT(storedJWT, orgID)
-		if err != nil {
-			h.log.Error("admin set-active: verify stored jwt failed", "error", err, "org_id", orgID)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-			return
-		}
-		predecessorJTI = claims.JTI
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
-			predecessorJTI,
-		).Scan(&alreadyRevoked); err != nil {
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-			return
-		}
-	}
-	if !req.Active && predecessorJTI != "" && !alreadyRevoked {
-		tag, err = tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'admin_deactivated')`,
-			predecessorJTI, orgID,
+	if !req.Active {
+		revocationGapRecorded, err = revokePersistedLicenseJWTOrRecordGap(
+			ctx, tx, orgID, currentJWTJTI, currentJWTTokenPresent, "admin_deactivated",
 		)
-		if err != nil || tag.RowsAffected() != 1 {
-			h.log.Error("admin set-active: revoke stored jwt failed", "error", err,
-				"rows_affected", tag.RowsAffected(), "org_id", orgID)
+		if err != nil {
+			h.log.Error("admin set-active: revoke stored jwt failed", "error", err, "org_id", orgID)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 			return
 		}
@@ -191,6 +167,10 @@ func (h *AdminHandler) SetOrgActive(w http.ResponseWriter, r *http.Request) {
 	if err := tx.Commit(ctx); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
 		return
+	}
+	if revocationGapRecorded {
+		h.log.Error("admin deactivation committed with unresolved predecessor revocation gap",
+			"org_id", orgID, "reason_code", revocationGapMissingPersistedJTI)
 	}
 	h.log.Info("admin mutation applied", "action", "org.set_active", "org_id", orgID, "active", req.Active)
 	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "active": req.Active})
@@ -402,16 +382,21 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 
 	var curTier string
 	var curActive bool
-	var oldJWTEnc []byte
+	var oldJWTJTI string
+	var oldJWTTokenPresent bool
 	var curKeyHash []byte
 	var stripeCustomerID string
 	err = tx.QueryRow(ctx, `
-		SELECT tier, active, jwt_token_enc, key_hash, COALESCE(stripe_customer_id, '')
+		SELECT tier, active, COALESCE(jwt_jti, ''), jwt_token_enc IS NOT NULL,
+		       key_hash, COALESCE(stripe_customer_id, '')
 		FROM licenses
 		WHERE org_id = $1
 		FOR UPDATE`,
 		orgID,
-	).Scan(&curTier, &curActive, &oldJWTEnc, &curKeyHash, &stripeCustomerID)
+	).Scan(
+		&curTier, &curActive, &oldJWTJTI, &oldJWTTokenPresent,
+		&curKeyHash, &stripeCustomerID,
+	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "org not found"})
 		return
@@ -473,9 +458,9 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 
 	newKey := previousClerkKey
 	var (
-		jwtExp                    time.Time
-		oldJTI                    string
-		predecessorAlreadyRevoked bool
+		jwtExp                time.Time
+		newJWTJTI             string
+		revocationGapRecorded bool
 	)
 	if rotateKey {
 		newKey, err = generateLicenseKey(keyPrefix)
@@ -484,37 +469,16 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "key generation failed"})
 			return
 		}
-		jwt, exp, err := h.signer.SignLicenseJWT(orgID, targetTier, 30*24*time.Hour)
+		jwt, signedJTI, exp, err := h.signer.SignLicenseJWTWithJTI(
+			orgID, targetTier, 30*24*time.Hour,
+		)
 		if err != nil {
 			h.log.Error("admin grant-license: signing failed", "error", err, "org_id", orgID)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "signing failed"})
 			return
 		}
 		jwtExp = exp
-		if len(oldJWTEnc) > 0 {
-			oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
-			if decErr != nil {
-				h.log.Error("admin grant-license: decrypt old jwt failed", "error", decErr, "org_id", orgID)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-				return
-			}
-			claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
-			if verifyErr != nil {
-				h.log.Error("admin grant-license: verify old jwt failed", "error", verifyErr, "org_id", orgID)
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-				return
-			}
-			oldJTI = claims.JTI
-			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
-				oldJTI,
-			).Scan(&predecessorAlreadyRevoked); err != nil {
-				writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-				return
-			}
-		} else {
-			h.log.Warn("admin grant-license: old jwt missing; skipped jti revoke", "org_id", orgID)
-		}
+		newJWTJTI = signedJTI
 		jwtEnc, err := encodeJWT(h.cr, jwt)
 		if err != nil {
 			h.log.Error("admin grant-license: encrypt jwt failed", "error", err, "org_id", orgID)
@@ -527,11 +491,12 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 			    active = true,
 			    key_hash = $2,
 			    jwt_token_enc = $3,
-			    jwt_expires_at = $4,
+			    jwt_jti = $4,
+			    jwt_expires_at = $5,
 			    legacy_key = false,
 			    last_rotated_at = NOW()
-			WHERE org_id = $5`,
-			req.Tier, license.HashKey(newKey), jwtEnc, jwtExp, orgID,
+			WHERE org_id = $6`,
+			req.Tier, license.HashKey(newKey), jwtEnc, newJWTJTI, jwtExp, orgID,
 		); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 			return
@@ -590,15 +555,12 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if rotateKey && oldJTI != "" && !predecessorAlreadyRevoked {
-		tag, err := tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'admin_tier_grant')`,
-			oldJTI, orgID,
+	if rotateKey {
+		revocationGapRecorded, err = revokePersistedLicenseJWTOrRecordGap(
+			ctx, tx, orgID, oldJWTJTI, oldJWTTokenPresent, "admin_tier_grant",
 		)
-		if err != nil || tag.RowsAffected() != 1 {
-			h.log.Error("admin grant-license: revoke old jti failed", "error", err,
-				"rows_affected", tag.RowsAffected(), "org_id", orgID)
+		if err != nil {
+			h.log.Error("admin grant-license: revoke old jti failed", "error", err, "org_id", orgID)
 			// The trigger may already hold the singleton even when the INSERT
 			// fails. Release DB locks before making the compensating network call.
 			rollbackBeforeClerk()
@@ -614,6 +576,10 @@ func (h *AdminHandler) GrantLicense(w http.ResponseWriter, r *http.Request) {
 		restoreClerk()
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
 		return
+	}
+	if revocationGapRecorded {
+		h.log.Error("admin tier rotation committed with unresolved predecessor revocation gap",
+			"org_id", orgID, "reason_code", revocationGapMissingPersistedJTI)
 	}
 	h.log.Info("admin mutation applied", "action", "org.grant_license", "org_id", orgID,
 		"tier", req.Tier, "license_key_rotated", rotateKey, "clerk_synced", clerkPatchAttempted)

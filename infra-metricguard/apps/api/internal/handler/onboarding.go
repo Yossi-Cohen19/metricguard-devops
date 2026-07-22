@@ -245,7 +245,9 @@ func (h *OnboardingHandler) provision(
 		return
 	}
 
-	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierCredits, 30*24*time.Hour)
+	jwt, jwtJTI, jwtExp, err := h.signer.SignLicenseJWTWithJTI(
+		orgID, license.TierCredits, 30*24*time.Hour,
+	)
 	if err != nil {
 		h.log.Error("failed to sign credits JWT", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "license signing failed"})
@@ -256,7 +258,8 @@ func (h *OnboardingHandler) provision(
 	// 2099-12-31 sentinel so the CLI's expiry check is a no-op.
 	// G4-12: scan_limit column dropped in migration 017 — middleware
 	// CheckScanLimit was retired in Sprint 29 (G1-06).
-	// B-1: seal the JWT before persisting; only jwt_token_enc is written.
+	// B-1: seal the JWT before persisting; write jwt_token_enc together with its
+	// signature-covered canonical JTI.
 	jwtEnc, encErr := encodeJWT(h.cr, jwt)
 	if encErr != nil {
 		h.log.Error("failed to encrypt provisioning JWT", "error", encErr, "org_id", orgID)
@@ -288,17 +291,18 @@ func (h *OnboardingHandler) provision(
 		return
 	}
 
-	// B-1: store ONLY key_hash (the lookup credential) + the encrypted JWT.
+	// B-1: store ONLY key_hash (the lookup credential) + the encrypted JWT and
+	// its signature-covered canonical identity.
 	insertSQL := `
 		INSERT INTO licenses (key_hash, org_id, org_name, tier, expires_at, active,
-		                      scan_count, credits, jwt_token_enc, jwt_expires_at)
-		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, $5, $6)
+		                      scan_count, credits, jwt_token_enc, jwt_jti, jwt_expires_at)
+		VALUES ($1, $2, $3, 'credits', $4, true, 0, 0, $5, $6, $7)
 		ON CONFLICT (org_id) DO NOTHING
 		RETURNING org_id
 	`
 	var insertedOrg string
 	err = tx.QueryRow(ctx, insertSQL,
-		license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtExp,
+		license.HashKey(licenseKey), orgID, orgName, neverExpiresAt, jwtEnc, jwtJTI, jwtExp,
 	).Scan(&insertedOrg)
 
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -405,7 +409,8 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 	defer tx.Rollback(ctx)
 
 	var (
-		oldJWTEnc        []byte
+		oldJWTJTI        string
+		oldJWTPresent    bool
 		keyHash          []byte
 		storedTier       string
 		stripeCustomerID string
@@ -413,13 +418,14 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		credits          int
 	)
 	if err := tx.QueryRow(ctx, `
-		SELECT jwt_token_enc, key_hash, tier,
+		SELECT COALESCE(jwt_jti, ''), jwt_token_enc IS NOT NULL, key_hash, tier,
 		       COALESCE(stripe_customer_id, ''), active, credits
 		FROM licenses
 		WHERE org_id = $1
 		FOR UPDATE
 	`, orgID).Scan(
-		&oldJWTEnc, &keyHash, &storedTier, &stripeCustomerID, &active, &credits,
+		&oldJWTJTI, &oldJWTPresent, &keyHash, &storedTier,
+		&stripeCustomerID, &active, &credits,
 	); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return false, "", 0, nil
@@ -455,7 +461,9 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 	if err != nil {
 		return false, "", 0, fmt.Errorf("generate recovery key: %w", err)
 	}
-	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, jwtTier, 30*24*time.Hour)
+	jwt, newJWTJTI, jwtExp, err := h.signer.SignLicenseJWTWithJTI(
+		orgID, jwtTier, 30*24*time.Hour,
+	)
 	if err != nil {
 		return false, "", 0, fmt.Errorf("sign recovery JWT: %w", err)
 	}
@@ -464,37 +472,16 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		return false, "", 0, fmt.Errorf("encrypt recovery JWT: %w", err)
 	}
 
-	var (
-		oldJTI                    string
-		predecessorAlreadyRevoked bool
-	)
-	if len(oldJWTEnc) > 0 {
-		oldJWT, err := decodeJWT(h.cr, oldJWTEnc)
-		if err != nil {
-			return false, "", 0, fmt.Errorf("decrypt old recovery jwt: %w", err)
-		}
-		claims, err := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
-		if err != nil {
-			return false, "", 0, fmt.Errorf("verify old recovery jwt: %w", err)
-		}
-		oldJTI = claims.JTI
-		if err := tx.QueryRow(ctx,
-			`SELECT EXISTS(SELECT 1 FROM revoked_jwts WHERE jti = $1)`,
-			oldJTI,
-		).Scan(&predecessorAlreadyRevoked); err != nil {
-			return false, "", 0, fmt.Errorf("read old recovery revocation: %w", err)
-		}
-	}
-
 	tag, err := tx.Exec(ctx, `
 		UPDATE licenses
 		SET tier = $1,
 		    key_hash = $2,
 		    jwt_token_enc = $3,
-		    jwt_expires_at = $4,
+		    jwt_jti = $4,
+		    jwt_expires_at = $5,
 		    legacy_key = false
-		WHERE org_id = $5 AND active = true
-	`, dbTier, license.HashKey(newKey), jwtEnc, jwtExp, orgID)
+		WHERE org_id = $6 AND active = true
+	`, dbTier, license.HashKey(newKey), jwtEnc, newJWTJTI, jwtExp, orgID)
 	if err != nil {
 		return false, "", 0, fmt.Errorf("update recovered license: %w", err)
 	}
@@ -529,22 +516,15 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		clearClerkKey()
 		return false, "", 0, fmt.Errorf("patch recovered key to Clerk: %w", err)
 	}
-	if oldJTI != "" && !predecessorAlreadyRevoked {
-		tag, err = tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'self_provision_recovery')`,
-			oldJTI, orgID,
-		)
-		if err != nil || tag.RowsAffected() != 1 {
-			// A failing trigger can still hold the revocation singleton. Release
-			// the transaction before the compensating Clerk request.
-			rollbackBeforeClerk()
-			clearClerkKey()
-			if err != nil {
-				return false, "", 0, fmt.Errorf("revoke old recovery jti: %w", err)
-			}
-			return false, "", 0, errors.New("revoke old recovery jti: unexpected row count")
-		}
+	revocationGapRecorded, err := revokePersistedLicenseJWTOrRecordGap(
+		ctx, tx, orgID, oldJWTJTI, oldJWTPresent, "self_provision_recovery",
+	)
+	if err != nil {
+		// A failing trigger can still hold the revocation singleton. Release
+		// the transaction before the compensating Clerk request.
+		rollbackBeforeClerk()
+		clearClerkKey()
+		return false, "", 0, fmt.Errorf("revoke old recovery jti: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		// Best-effort cleanup: avoid leaving Clerk with a freshly displayed
@@ -553,6 +533,10 @@ func (h *OnboardingHandler) recoverMissingClerkLicenseKey(
 		rollbackBeforeClerk()
 		clearClerkKey()
 		return false, "", 0, fmt.Errorf("commit recovery tx: %w", err)
+	}
+	if revocationGapRecorded {
+		h.log.Error("self-provision recovery committed with unresolved predecessor revocation gap",
+			"org_id", orgID, "reason_code", revocationGapMissingPersistedJTI)
 	}
 
 	h.log.Info("self-provision recovered missing Clerk license key", "org_id", orgID, "tier", dbTier)

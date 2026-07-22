@@ -14,6 +14,15 @@ func TestPruneRevokedJWTsSQLCoversTokenAndGraceLifetime(t *testing.T) {
 	}
 }
 
+func TestRevocationSnapshotCapacityAlertsAtFirstUnreachableEntry(t *testing.T) {
+	if revocationSnapshotCapacityExceeded(224_000) {
+		t.Fatal("224000 retained revocations must fit the bounded client resync")
+	}
+	if !revocationSnapshotCapacityExceeded(224_001) {
+		t.Fatal("224001 retained revocations must raise the operator overflow alert")
+	}
+}
+
 // TestPruneProcessedStripeEventsSQL covers G4 Issue 9: processed_stripe_events
 // must have a bounded retention DELETE. A live-DB integration test rides the
 // owed Sprint-3/13 DB-gated test work (same as pruneRevokedJWTs); this guards

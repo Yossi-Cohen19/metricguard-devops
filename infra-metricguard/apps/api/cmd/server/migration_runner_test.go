@@ -1356,6 +1356,177 @@ func TestRevocationMigrationPreservesAndArchivesLegacyTombstone(t *testing.T) {
 	}
 }
 
+func TestLicenseJWTIdentityMigrationRequiresExplicitClosure(t *testing.T) {
+	rolloutBytes, err := os.ReadFile("../../migrations/044_license_jwt_identity.sql")
+	if err != nil {
+		t.Fatalf("read migration 044: %v", err)
+	}
+	closureBytes, err := os.ReadFile(
+		"../../migrations/pending/045_validate_license_jwt_identity.sql",
+	)
+	if err != nil {
+		t.Fatalf("read pending migration 045: %v", err)
+	}
+	rollout := string(rolloutBytes)
+	closure := string(closureBytes)
+	for _, required := range []string{
+		"ADD COLUMN IF NOT EXISTS jwt_jti TEXT",
+		"licenses_jwt_jti_canonical_uuid",
+		"CREATE UNIQUE INDEX IF NOT EXISTS idx_licenses_jwt_jti",
+		"CREATE TABLE IF NOT EXISTS public.license_revocation_gaps",
+		"REVOKE ALL ON TABLE public.license_revocation_gaps FROM metricguard_app",
+	} {
+		if !strings.Contains(rollout, required) {
+			t.Fatalf("044 migration missing rollout contract %q", required)
+		}
+	}
+	if strings.Contains(rollout, "licenses_jwt_identity_pair") {
+		t.Fatal("044 must remain rolling-deploy compatible; pair enforcement belongs in pending/045")
+	}
+	for _, required := range []string{
+		"WHERE (jwt_token_enc IS NULL) <> (jwt_jti IS NULL)",
+		"license JWT ciphertext/JTI backfill is incomplete",
+		"ADD CONSTRAINT licenses_jwt_identity_pair",
+		"VALIDATE CONSTRAINT licenses_jwt_identity_pair",
+		"CREATE OR REPLACE FUNCTION public.enforce_license_jwt_identity_rotation()",
+		"CREATE TRIGGER licenses_jwt_identity_rotation_guard",
+		"license JWT ciphertext and canonical JTI must change together",
+		"verify its signature/subject with the issuing signer",
+		"Do not invent a JTI",
+	} {
+		if !strings.Contains(closure, required) {
+			t.Fatalf("pending/045 migration missing closure contract %q", required)
+		}
+	}
+	if _, err := os.Stat("../../migrations/045_validate_license_jwt_identity.sql"); err == nil {
+		t.Fatal("045 closure must NOT be auto-applied before the backfill preflight")
+	}
+}
+
+func TestLicenseJWTIdentityMigrationBackfillsBeforePairEnforcement_DB(t *testing.T) {
+	pool := ephemeralMigratedDBWithSkippedMigrations(t, map[string]bool{
+		"044_license_jwt_identity.sql": true,
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const (
+		legacyOrg = "org_jti_migration_legacy"
+		secondOrg = "org_jti_migration_second"
+		firstJTI  = "44000000-0000-4000-8000-000000000001"
+		secondJTI = "44000000-0000-4000-8000-000000000002"
+		thirdJTI  = "44000000-0000-4000-8000-000000000003"
+	)
+	for _, orgID := range []string{legacyOrg, secondOrg} {
+		if _, err := pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1)`, orgID); err != nil {
+			t.Fatalf("seed org %s: %v", orgID, err)
+		}
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO licenses (
+			key_hash, org_id, tier, expires_at, active, jwt_token_enc
+		) VALUES (digest('migration-legacy', 'sha256'), $1, 'enterprise',
+			NOW() + INTERVAL '30 days', TRUE, $2)`, legacyOrg, []byte("legacy-ciphertext"),
+	); err != nil {
+		t.Fatalf("seed pre-044 encrypted license: %v", err)
+	}
+
+	rolloutBytes, err := os.ReadFile("../../migrations/044_license_jwt_identity.sql")
+	if err != nil {
+		t.Fatalf("read migration 044: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(rolloutBytes)); err != nil {
+		t.Fatalf("044 must accept legacy ciphertext pending backfill: %v", err)
+	}
+
+	closureBytes, err := os.ReadFile(
+		"../../migrations/pending/045_validate_license_jwt_identity.sql",
+	)
+	if err != nil {
+		t.Fatalf("read pending migration 045: %v", err)
+	}
+	_, closureErr := pool.Exec(ctx, string(closureBytes))
+	var closurePG *pgconn.PgError
+	if !errors.As(closureErr, &closurePG) || closurePG.Code != "23514" ||
+		!strings.Contains(closurePG.Message, "backfill is incomplete") {
+		t.Fatalf("045 did not fail closed on legacy ciphertext without identity: %v", closureErr)
+	}
+
+	_, invalidErr := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_jti = 'NOT-A-CANONICAL-JTI' WHERE org_id = $1`, legacyOrg,
+	)
+	var invalidPG *pgconn.PgError
+	if !errors.As(invalidErr, &invalidPG) || invalidPG.Code != "23514" {
+		t.Fatalf("044 accepted non-canonical persisted JTI: %v", invalidErr)
+	}
+	if _, err := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_jti = $1 WHERE org_id = $2`, firstJTI, legacyOrg,
+	); err != nil {
+		t.Fatalf("persist verified legacy identity: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO licenses (
+			key_hash, org_id, tier, expires_at, active, jwt_token_enc, jwt_jti
+		) VALUES (digest('migration-second', 'sha256'), $1, 'enterprise',
+			NOW() + INTERVAL '30 days', TRUE, $2, $3)`,
+		secondOrg, []byte("second-ciphertext"), secondJTI,
+	); err != nil {
+		t.Fatalf("seed second identity: %v", err)
+	}
+	_, duplicateErr := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_jti = $1 WHERE org_id = $2`, firstJTI, secondOrg,
+	)
+	var duplicatePG *pgconn.PgError
+	if !errors.As(duplicateErr, &duplicatePG) || duplicatePG.Code != "23505" {
+		t.Fatalf("044 accepted duplicate persisted JTI: %v", duplicateErr)
+	}
+
+	if _, err := pool.Exec(ctx, string(closureBytes)); err != nil {
+		t.Fatalf("apply 045 after zero-row pair preflight: %v", err)
+	}
+	var validated bool
+	if err := pool.QueryRow(ctx, `
+		SELECT convalidated
+		FROM pg_constraint
+		WHERE conname = 'licenses_jwt_identity_pair'
+		  AND conrelid = 'public.licenses'::regclass`,
+	).Scan(&validated); err != nil {
+		t.Fatalf("read pair constraint state: %v", err)
+	}
+	if !validated {
+		t.Fatal("045 left licenses_jwt_identity_pair unvalidated")
+	}
+	_, mismatchedUpdateErr := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_token_enc = NULL WHERE org_id = $1`, legacyOrg,
+	)
+	var mismatchPG *pgconn.PgError
+	if !errors.As(mismatchedUpdateErr, &mismatchPG) || mismatchPG.Code != "23514" {
+		t.Fatalf("validated pair constraint accepted ciphertext/JTI mismatch: %v", mismatchedUpdateErr)
+	}
+	_, staleWriterErr := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_token_enc = $1 WHERE org_id = $2`,
+		[]byte("old-writer-replacement"), secondOrg,
+	)
+	var staleWriterPG *pgconn.PgError
+	if !errors.As(staleWriterErr, &staleWriterPG) || staleWriterPG.Code != "23514" ||
+		!strings.Contains(staleWriterPG.Message, "must change together") {
+		t.Fatalf("045 accepted ciphertext-only stale-writer rotation: %v", staleWriterErr)
+	}
+	_, identityOnlyErr := pool.Exec(ctx,
+		`UPDATE licenses SET jwt_jti = $1 WHERE org_id = $2`, thirdJTI, secondOrg,
+	)
+	var identityOnlyPG *pgconn.PgError
+	if !errors.As(identityOnlyErr, &identityOnlyPG) || identityOnlyPG.Code != "23514" {
+		t.Fatalf("045 accepted identity-only mutation: %v", identityOnlyErr)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE licenses
+		SET jwt_token_enc = $1, jwt_jti = $2
+		WHERE org_id = $3`, []byte("supported-joint-rotation"), thirdJTI, secondOrg,
+	); err != nil {
+		t.Fatalf("045 rejected supported joint ciphertext/JTI rotation: %v", err)
+	}
+}
+
 func TestRevocationRoutesShareProbeLimiterWithoutLicenseAuth(t *testing.T) {
 	body, err := os.ReadFile("main.go")
 	if err != nil {

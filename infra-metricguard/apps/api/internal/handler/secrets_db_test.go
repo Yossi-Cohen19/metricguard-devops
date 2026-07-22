@@ -97,19 +97,28 @@ func TestB1_EncryptedColumnsRoundTrip(t *testing.T) {
 	}
 
 	const org = "org_b1enctest"
-	const jwt = "header.payload.signature"
 	_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	defer pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 
+	signer, err := license.GenerateDevSigner(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatalf("GenerateDevSigner: %v", err)
+	}
+	jwt, jwtJTI, _, err := signer.SignLicenseJWTWithJTI(
+		org, license.TierEnterprise, 30*24*time.Hour,
+	)
+	if err != nil {
+		t.Fatalf("sign JWT: %v", err)
+	}
 	enc, err := encodeJWT(cr, jwt)
 	if err != nil {
 		t.Fatalf("encodeJWT: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, jwt_token_enc)
-		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true, $3)`,
-		license.HashKey("mg_ent_enc"), org, enc,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, jwt_token_enc, jwt_jti)
+		 VALUES ($1, $2, 'enterprise', now() + interval '30 days', true, $3, $4)`,
+		license.HashKey("mg_ent_enc"), org, enc, jwtJTI,
 	); err != nil {
 		t.Fatalf("insert: %v", err)
 	}

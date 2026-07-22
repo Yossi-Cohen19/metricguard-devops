@@ -568,7 +568,9 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		return nil, fmt.Errorf("generate enterprise license key: %w", err)
 	}
 
-	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierEnterprise, 30*24*time.Hour)
+	jwt, newJWTJTI, jwtExp, err := h.signer.SignLicenseJWTWithJTI(
+		orgID, license.TierEnterprise, 30*24*time.Hour,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("sign enterprise JWT: %w", err)
 	}
@@ -579,27 +581,17 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	// revocation, an org that was previously on
 	// a credits/legacy tier (or re-upgrading after a downgrade) carries an
 	// old JWT whose `jti` /license/validate would still echo as Valid:true
-	// until its 30-day exp — a stale token outlives the upgrade. Reading
-	// jwt_token_enc on the same tx and INSERT…ON CONFLICT DO NOTHING is
-	// idempotent and adds one round-trip per upgrade.
-	var oldJTI string
-	var oldJWTEnc []byte
+	// until its 30-day exp — a stale token outlives the upgrade. Reading the
+	// independently persisted jwt_jti on the same transaction avoids any
+	// dependency on decrypting or verifying predecessor ciphertext.
+	var oldJWTJTI string
+	var oldJWTPresent bool
 	if err := tx.QueryRow(ctx,
-		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
+		`SELECT COALESCE(jwt_jti, ''), jwt_token_enc IS NOT NULL
+		 FROM licenses WHERE org_id = $1`,
 		orgID,
-	).Scan(&oldJWTEnc); err != nil {
-		return nil, fmt.Errorf("read old enterprise jwt on upgrade: %w", err)
-	}
-	if len(oldJWTEnc) > 0 {
-		oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
-		if decErr != nil {
-			return nil, fmt.Errorf("decrypt old enterprise jwt on upgrade: %w", decErr)
-		}
-		claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
-		if verifyErr != nil {
-			return nil, fmt.Errorf("verify old enterprise jwt on upgrade: %w", verifyErr)
-		}
-		oldJTI = claims.JTI
+	).Scan(&oldJWTJTI, &oldJWTPresent); err != nil {
+		return nil, fmt.Errorf("read old license jwt identity on upgrade: %w", err)
 	}
 
 	// B-1: write key_hash + sealed JWT.
@@ -609,30 +601,30 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	}
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'enterprise', stripe_customer_id = $1, key_hash = $3,
-		     jwt_token_enc = $4, jwt_expires_at = $5, legacy_key = false,
-		     grace_until = NULL,
-		     payment_status = 'active', past_due_since = NULL
-		 WHERE org_id = $2`,
-		customerID, orgID, license.HashKey(entKey), jwtEnc, jwtExp,
+			 SET tier = 'enterprise', stripe_customer_id = $1, key_hash = $3,
+			     jwt_token_enc = $4, jwt_jti = $5, jwt_expires_at = $6, legacy_key = false,
+			     grace_until = NULL,
+			     payment_status = 'active', past_due_since = NULL
+			 WHERE org_id = $2`,
+		customerID, orgID, license.HashKey(entKey), jwtEnc, newJWTJTI, jwtExp,
 	); err != nil {
 		return nil, fmt.Errorf("update license tier in DB: %w", err)
 	}
-	if oldJTI != "" {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'reupgrade_rotation')
-			 ON CONFLICT (jti) DO NOTHING`,
-			oldJTI, orgID,
-		); err != nil {
-			return nil, fmt.Errorf("revoke old jti on upgrade: %w", err)
-		}
+	revocationGapRecorded, err := revokePersistedLicenseJWTOrRecordGap(
+		ctx, tx, orgID, oldJWTJTI, oldJWTPresent, "reupgrade_rotation",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("revoke old jti on upgrade: %w", err)
 	}
 
 	// Side effects run post-commit (the DB is the source of truth — the
 	// dashboard reads tier from /license/info). Clerk PATCH is best-effort;
 	// a failure is logged at ERROR for reconciliation.
 	postCommit := func() {
+		if revocationGapRecorded {
+			h.log.Error("subscription upgrade committed with unresolved predecessor revocation gap",
+				"org_id", orgID, "reason_code", revocationGapMissingPersistedJTI)
+		}
 		if h.clerk != nil {
 			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "enterprise", customerID, entKey); err != nil {
 				h.log.Error("failed to update org metadata in Clerk (DB committed; reconcile via admin)", "error", err, "org_id", orgID)
@@ -976,7 +968,9 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	if err != nil {
 		return nil, fmt.Errorf("generate credits license key: %w", err)
 	}
-	jwt, jwtExp, err := h.signer.SignLicenseJWT(orgID, license.TierCredits, 30*24*time.Hour)
+	jwt, newJWTJTI, jwtExp, err := h.signer.SignLicenseJWTWithJTI(
+		orgID, license.TierCredits, 30*24*time.Hour,
+	)
 	if err != nil {
 		return nil, fmt.Errorf("sign credits JWT on downgrade: %w", err)
 	}
@@ -992,23 +986,15 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	// Valid:true on a signature-valid, non-revoked, non-expired JWT
 	// regardless of the underlying license row's key_hash). Belt + suspenders;
 	// the key_hash rotation is the load-bearing half.
-	var oldJTI string
-	var oldJWTEnc []byte
+	var oldJWTJTI string
+	var oldJWTPresent bool
 	if err := tx.QueryRow(ctx,
-		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1 FOR UPDATE`,
+		`SELECT COALESCE(jwt_jti, ''), jwt_token_enc IS NOT NULL
+		 FROM licenses WHERE org_id = $1 FOR UPDATE`,
 		orgID,
-	).Scan(&oldJWTEnc); err != nil {
+	).Scan(&oldJWTJTI, &oldJWTPresent); err != nil {
 		return nil, fmt.Errorf("lock license row on downgrade: %w", err)
 	}
-	oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
-	if decErr != nil {
-		return nil, fmt.Errorf("decrypt old subscription jwt: %w", decErr)
-	}
-	claims, verifyErr := h.signer.VerifyStoredLicenseJWT(oldJWT, orgID)
-	if verifyErr != nil {
-		return nil, fmt.Errorf("verify old subscription jwt: %w", verifyErr)
-	}
-	oldJTI = claims.JTI
 
 	// B-1: write key_hash + sealed JWT.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
@@ -1023,26 +1009,26 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	// its coupons + bundles + grandfathered balance.
 	if _, err := tx.Exec(ctx,
 		`UPDATE licenses
-		 SET tier = 'credits', key_hash = $2,
-		     jwt_token_enc = $3, jwt_expires_at = $4, legacy_key = false,
-		     grace_until = NULL
-		 WHERE org_id = $1`,
-		orgID, license.HashKey(creditsKey), jwtEnc, jwtExp,
+			 SET tier = 'credits', key_hash = $2,
+			     jwt_token_enc = $3, jwt_jti = $4, jwt_expires_at = $5, legacy_key = false,
+			     grace_until = NULL
+			 WHERE org_id = $1`,
+		orgID, license.HashKey(creditsKey), jwtEnc, newJWTJTI, jwtExp,
 	); err != nil {
 		return nil, fmt.Errorf("downgrade license tier in DB: %w", err)
 	}
-	if oldJTI != "" {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'subscription_canceled')
-			 ON CONFLICT (jti) DO NOTHING`,
-			oldJTI, orgID,
-		); err != nil {
-			return nil, fmt.Errorf("revoke old jti on downgrade: %w", err)
-		}
+	revocationGapRecorded, err := revokePersistedLicenseJWTOrRecordGap(
+		ctx, tx, orgID, oldJWTJTI, oldJWTPresent, "subscription_canceled",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("revoke old jti on downgrade: %w", err)
 	}
 
 	postCommit := func() {
+		if revocationGapRecorded {
+			h.log.Error("subscription downgrade committed with unresolved predecessor revocation gap",
+				"org_id", orgID, "reason_code", revocationGapMissingPersistedJTI)
+		}
 		if h.clerk != nil {
 			if err := h.clerk.UpdateOrgOnUpgrade(orgID, "credits", "", creditsKey); err != nil {
 				h.log.Error("failed to update org metadata in Clerk on downgrade (DB committed)", "error", err, "org_id", orgID)

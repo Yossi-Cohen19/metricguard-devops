@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -516,7 +517,13 @@ func main() {
 	// before this image rolls out; 036 (plaintext-column drop) makes this a
 	// clean no-op via the column-existence guards.
 	bfCtx, bfCancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	bfErr := backfillEncryptedSecrets(bfCtx, pool, cryptoEngine, log)
+	secretBackfillErr := backfillEncryptedSecrets(
+		bfCtx, pool, cryptoEngine, signer, log,
+	)
+	identityBackfillErr := backfillLicenseJWTJTIs(
+		bfCtx, pool, cryptoEngine, signer, log,
+	)
+	bfErr := errors.Join(secretBackfillErr, identityBackfillErr)
 	bfCancel()
 	if bfErr != nil {
 		if cfg.Env != "dev" {

@@ -28,15 +28,11 @@ func TestLicenseRegenerateRevokesAfterAtomicLicenseRotation_DB(t *testing.T) {
 	); err != nil {
 		t.Fatalf("seed org: %v", err)
 	}
-	oldJWT, oldExpiry, err := signer.SignLicenseJWT(
+	oldJWT, oldJTI, oldExpiry, err := signer.SignLicenseJWTWithJTI(
 		orgID, license.TierEnterprise, 30*24*time.Hour,
 	)
 	if err != nil {
 		t.Fatalf("sign predecessor jwt: %v", err)
-	}
-	oldJTI, err := license.ExtractJTI(oldJWT)
-	if err != nil {
-		t.Fatalf("extract predecessor jti: %v", err)
 	}
 	oldJWTEnc, err := encodeJWT(cr, oldJWT)
 	if err != nil {
@@ -46,10 +42,10 @@ func TestLicenseRegenerateRevokesAfterAtomicLicenseRotation_DB(t *testing.T) {
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO licenses (
 		   key_hash, org_id, tier, expires_at, active,
-		   jwt_token_enc, jwt_expires_at, payment_status
+		   jwt_token_enc, jwt_jti, jwt_expires_at, payment_status
 		 ) VALUES ($1, $2, 'enterprise', NOW() + INTERVAL '30 days', TRUE,
-		           $3, $4, 'active')`,
-		oldKeyHash, orgID, oldJWTEnc, oldExpiry,
+		           $3, $4, $5, 'active')`,
+		oldKeyHash, orgID, oldJWTEnc, oldJTI, oldExpiry,
 	); err != nil {
 		t.Fatalf("seed license: %v", err)
 	}
@@ -125,15 +121,11 @@ func TestBillingUpgradeAndImmediateDowngradeRevokeInLicenseLockOrder_DB(t *testi
 	); err != nil {
 		t.Fatalf("seed org: %v", err)
 	}
-	creditsJWT, creditsExpiry, err := signer.SignLicenseJWT(
+	creditsJWT, creditsJTI, creditsExpiry, err := signer.SignLicenseJWTWithJTI(
 		orgID, license.TierCredits, 30*24*time.Hour,
 	)
 	if err != nil {
 		t.Fatalf("sign credits predecessor: %v", err)
-	}
-	creditsJTI, err := license.ExtractJTI(creditsJWT)
-	if err != nil {
-		t.Fatalf("extract credits predecessor jti: %v", err)
 	}
 	creditsJWTEnc, err := encodeJWT(cr, creditsJWT)
 	if err != nil {
@@ -142,10 +134,10 @@ func TestBillingUpgradeAndImmediateDowngradeRevokeInLicenseLockOrder_DB(t *testi
 	if _, err := pool.Exec(ctx,
 		`INSERT INTO licenses (
 		   key_hash, org_id, tier, expires_at, active,
-		   jwt_token_enc, jwt_expires_at, payment_status
+		   jwt_token_enc, jwt_jti, jwt_expires_at, payment_status
 		 ) VALUES (digest('credits-lock-order', 'sha256'), $1, 'credits',
-		           NOW() + INTERVAL '30 days', TRUE, $2, $3, 'active')`,
-		orgID, creditsJWTEnc, creditsExpiry,
+		           NOW() + INTERVAL '30 days', TRUE, $2, $3, $4, 'active')`,
+		orgID, creditsJWTEnc, creditsJTI, creditsExpiry,
 	); err != nil {
 		t.Fatalf("seed credits license: %v", err)
 	}
@@ -276,5 +268,109 @@ func TestBillingUpgradeAndImmediateDowngradeRevokeInLicenseLockOrder_DB(t *testi
 	}
 	if tier != "credits" {
 		t.Fatalf("tier after immediate downgrade=%q, want credits", tier)
+	}
+}
+
+func TestCorruptOldSignerJWTDoesNotBlockImmediateDowngrade_DB(t *testing.T) {
+	pool := b1TestPool(t)
+	t.Cleanup(pool.Close)
+	ctx := context.Background()
+	predecessorSigner, cr, log := graceTestDeps(t)
+	currentSigner, err := license.GenerateDevSigner(log)
+	if err != nil {
+		t.Fatalf("generate current signer: %v", err)
+	}
+	billing := NewBillingHandler(&config.Config{}, pool, log, nil, nil, currentSigner, cr)
+
+	const orgID = "org_billing_corrupt_old_signer"
+	cleanupGrace(t, pool, orgID)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, orgID,
+	); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	_, predecessorJTI, predecessorExpiry, err := predecessorSigner.SignLicenseJWTWithJTI(
+		orgID, license.TierEnterprise, 30*24*time.Hour,
+	)
+	if err != nil {
+		t.Fatalf("sign predecessor jwt: %v", err)
+	}
+	corruptCiphertext, err := encodeJWT(cr, "not.a.signed-license-token")
+	if err != nil {
+		t.Fatalf("encrypt corrupt predecessor bytes: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO licenses (
+			key_hash, org_id, tier, expires_at, active, payment_status,
+			jwt_token_enc, jwt_jti, jwt_expires_at
+		) VALUES (
+			digest('corrupt-old-signer', 'sha256'), $1, 'enterprise',
+			NOW() + INTERVAL '30 days', TRUE, 'active', $2, $3, $4
+		)`, orgID, corruptCiphertext, predecessorJTI, predecessorExpiry,
+	); err != nil {
+		t.Fatalf("seed corrupt old-signer license: %v", err)
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin immediate downgrade: %v", err)
+	}
+	postCommit, err := billing.downgradeToCredits(ctx, tx, orgID)
+	if err != nil {
+		_ = tx.Rollback(ctx)
+		t.Fatalf("immediate downgrade: %v", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatalf("commit immediate downgrade: %v", err)
+	}
+	if postCommit != nil {
+		postCommit()
+	}
+
+	var (
+		tier       string
+		currentJTI string
+		currentEnc []byte
+	)
+	if err := pool.QueryRow(ctx,
+		`SELECT tier, jwt_jti, jwt_token_enc FROM licenses WHERE org_id = $1`, orgID,
+	).Scan(&tier, &currentJTI, &currentEnc); err != nil {
+		t.Fatalf("read downgraded license: %v", err)
+	}
+	if tier != "credits" || currentJTI == "" || currentJTI == predecessorJTI ||
+		bytes.Equal(currentEnc, corruptCiphertext) {
+		t.Fatalf("downgrade state tier=%q current_jti=%q predecessor_jti=%q ciphertext_rotated=%v",
+			tier, currentJTI, predecessorJTI, !bytes.Equal(currentEnc, corruptCiphertext))
+	}
+	currentJWT, err := decodeJWT(cr, currentEnc)
+	if err != nil {
+		t.Fatalf("decrypt current jwt: %v", err)
+	}
+	currentClaims, err := currentSigner.VerifyStoredLicenseJWT(currentJWT, orgID)
+	if err != nil {
+		t.Fatalf("verify current-signer jwt: %v", err)
+	}
+	if currentClaims.JTI != currentJTI || currentClaims.Tier != license.TierCredits {
+		t.Fatalf("persisted/signed current identity mismatch claims=%+v stored_jti=%q",
+			currentClaims, currentJTI)
+	}
+
+	var tombstoneCount, gapCount int
+	var reason string
+	if err := pool.QueryRow(ctx, `
+		SELECT COUNT(*), MIN(reason)
+		FROM revoked_jwts
+		WHERE org_id = $1 AND jti = $2`, orgID, predecessorJTI,
+	).Scan(&tombstoneCount, &reason); err != nil {
+		t.Fatalf("read predecessor tombstone: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM license_revocation_gaps WHERE org_id = $1`, orgID,
+	).Scan(&gapCount); err != nil {
+		t.Fatalf("read downgrade gaps: %v", err)
+	}
+	if tombstoneCount != 1 || reason != "subscription_canceled" || gapCount != 0 {
+		t.Fatalf("downgrade predecessor tombstones=%d reason=%q gaps=%d, want 1/subscription_canceled/0",
+			tombstoneCount, reason, gapCount)
 	}
 }

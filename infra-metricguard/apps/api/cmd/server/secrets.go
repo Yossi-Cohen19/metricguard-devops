@@ -13,6 +13,7 @@ import (
 	"github.com/metricguard/api/internal/config"
 	"github.com/metricguard/api/internal/crypto"
 	"github.com/metricguard/api/internal/handler"
+	"github.com/metricguard/api/internal/license"
 )
 
 // buildCrypto constructs the envelope-encryption engine for secrets at rest
@@ -74,7 +75,13 @@ func columnExists(ctx context.Context, pool *pgxpool.Pool, table, column string)
 // `licenses.key`, `licenses.jwt_token`, and `integration_configs.config`
 // columns. This routine eliminates the plaintext *values*; 036 drops the empty
 // columns.
-func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypto.Crypto, log *slog.Logger) error {
+func backfillEncryptedSecrets(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	cr *crypto.Crypto,
+	signer *license.Signer,
+	log *slog.Logger,
+) error {
 	if cr == nil {
 		return nil
 	}
@@ -136,19 +143,41 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 			rows.Close()
 		}
 		for _, r := range jwts {
+			if signer == nil {
+				errs = append(errs, fmt.Errorf("verify jwt identity (org %s): signer unavailable", r.orgID))
+				continue
+			}
+			claims, err := signer.VerifyStoredLicenseJWT(r.jwt, r.orgID)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("verify jwt identity (org %s): %w", r.orgID, err))
+				continue
+			}
 			enc, err := cr.Encrypt([]byte(r.jwt), handler.LabelJWT)
 			if err != nil {
 				errs = append(errs, fmt.Errorf("encrypt jwt (org %s): %w", r.orgID, err))
 				continue
 			}
-			if _, err := pool.Exec(ctx,
-				`UPDATE licenses SET jwt_token_enc = $1, jwt_token = '' WHERE org_id = $2 AND jwt_token_enc IS NULL`,
-				enc, r.orgID,
-			); err != nil {
+			tag, err := pool.Exec(ctx,
+				`UPDATE licenses
+				 SET jwt_token_enc = $1, jwt_jti = $2, jwt_token = ''
+				 WHERE org_id = $3 AND jwt_token_enc IS NULL AND jwt_token = $4`,
+				enc, claims.JTI, r.orgID, r.jwt,
+			)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("update jwt (org %s): %w", r.orgID, err))
 				continue
 			}
-			jwtDone++
+			jwtDone += int(tag.RowsAffected())
+		}
+		var plaintextJWTs int64
+		if err := pool.QueryRow(ctx,
+			`SELECT COUNT(*) FROM licenses WHERE jwt_token <> ''`,
+		).Scan(&plaintextJWTs); err != nil {
+			errs = append(errs, fmt.Errorf("verify plaintext jwt backfill: %w", err))
+		} else if plaintextJWTs != 0 {
+			errs = append(errs, fmt.Errorf(
+				"plaintext jwt backfill incomplete: %d row(s) remain", plaintextJWTs,
+			))
 		}
 	}
 
@@ -199,12 +228,161 @@ func backfillEncryptedSecrets(ctx context.Context, pool *pgxpool.Pool, cr *crypt
 	return errors.Join(errs...)
 }
 
+// backfillLicenseJWTJTIs source-binds every pre-044 encrypted JWT to the
+// canonical JTI covered by its signature. Before pending migration 045 is
+// validated, it verifies every encrypted row, not only NULL identities: an old
+// rolling-deploy writer can replace ciphertext while leaving a previously
+// backfilled JTI untouched. A SHARE ROW EXCLUSIVE table lock gives this pass a
+// stable writer-free view; operators must drain old writers, run this pass, and
+// apply 045 before rotating/retiring predecessor signing or encryption keys.
+//
+// Once 045 is validated, the database enforces the ciphertext/JTI pair and all
+// supported writers persist both atomically. At that point startup deliberately
+// stops decrypting historical tokens, so later signer/key rotation cannot wedge
+// serving or access reduction.
+func backfillLicenseJWTJTIs(
+	ctx context.Context,
+	pool *pgxpool.Pool,
+	cr *crypto.Crypto,
+	signer *license.Signer,
+	log *slog.Logger,
+) error {
+	var identityPairClosed bool
+	if err := pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM pg_constraint
+			WHERE conname = 'licenses_jwt_identity_pair'
+			  AND conrelid = 'public.licenses'::regclass
+			  AND convalidated
+		)`).Scan(&identityPairClosed); err != nil {
+		return fmt.Errorf("probe license JWT identity closure: %w", err)
+	}
+	if identityPairClosed {
+		var incomplete int64
+		if err := pool.QueryRow(ctx, `
+			SELECT COUNT(*)
+			FROM licenses
+			WHERE (jwt_token_enc IS NULL) <> (jwt_jti IS NULL)`).Scan(&incomplete); err != nil {
+			return fmt.Errorf("verify closed license JWT identity pairs: %w", err)
+		}
+		if incomplete != 0 {
+			return fmt.Errorf(
+				"closed license JWT identity invariant violated: %d pair(s) are inconsistent",
+				incomplete,
+			)
+		}
+		return nil
+	}
+	if cr == nil || signer == nil {
+		return errors.New("license JWT identity backfill requires crypto and predecessor signer before closure")
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin license JWT identity backfill: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `LOCK TABLE licenses IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return fmt.Errorf("lock license JWT identity backfill: %w", err)
+	}
+
+	type jwtIdentityRow struct {
+		orgID     string
+		enc       []byte
+		storedJTI string
+	}
+	var pending []jwtIdentityRow
+	rows, err := tx.Query(ctx, `
+		SELECT org_id, jwt_token_enc, COALESCE(jwt_jti, '')
+		FROM licenses
+		WHERE jwt_token_enc IS NOT NULL
+		ORDER BY org_id`)
+	if err != nil {
+		return fmt.Errorf("query license JWT identity backfill: %w", err)
+	}
+	for rows.Next() {
+		var row jwtIdentityRow
+		if err := rows.Scan(&row.orgID, &row.enc, &row.storedJTI); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan license JWT identity backfill: %w", err)
+		}
+		pending = append(pending, row)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate license JWT identity backfill: %w", err)
+	}
+	rows.Close()
+
+	var errs []error
+	var backfilled int64
+	var verified int64
+	for _, row := range pending {
+		plaintext, err := cr.Decrypt(row.enc, handler.LabelJWT)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("decrypt JWT identity (org %s): %w", row.orgID, err))
+			continue
+		}
+		claims, err := signer.VerifyStoredLicenseJWT(string(plaintext), row.orgID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("verify JWT identity (org %s): %w", row.orgID, err))
+			continue
+		}
+		verified++
+		if claims.JTI == row.storedJTI {
+			continue
+		}
+		tag, err := tx.Exec(ctx, `
+			UPDATE licenses
+			SET jwt_jti = $1
+			WHERE org_id = $2 AND jwt_token_enc = $3`,
+			claims.JTI, row.orgID, row.enc,
+		)
+		if err != nil {
+			return fmt.Errorf("persist JWT identity (org %s): %w", row.orgID, err)
+		}
+		if tag.RowsAffected() != 1 {
+			return fmt.Errorf(
+				"persist JWT identity (org %s): unexpected row count %d",
+				row.orgID, tag.RowsAffected(),
+			)
+		}
+		backfilled += tag.RowsAffected()
+	}
+
+	var incomplete int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(*)
+		FROM licenses
+		WHERE (jwt_token_enc IS NULL) <> (jwt_jti IS NULL)`).Scan(&incomplete); err != nil {
+		errs = append(errs, fmt.Errorf("verify license JWT identity backfill: %w", err))
+	} else if incomplete != 0 {
+		errs = append(errs, fmt.Errorf(
+			"license JWT identity backfill incomplete: %d ciphertext/JTI pair(s) remain inconsistent",
+			incomplete,
+		))
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit license JWT identity backfill: %w", err)
+	}
+	if verified > 0 || backfilled > 0 {
+		log.Info("license JWT identity pre-closure verification complete",
+			"verified_rows", verified, "rebound_rows", backfilled)
+	}
+	return errors.Join(errs...)
+}
+
 // pruneRevokedJWTs deletes revoked-JTI rows only after the maximum license-JWT
 // lifetime (30-day exp), the longest shipped CLI grace ceiling (legacy clients
 // allowed 7 days; current clients allow 72 hours), and one day of safety have
 // all elapsed. Pruning before that compatibility window closes could let a
 // valid full resync forget a still-usable revoked entitlement. B-2 / G4 Issue 10.
 const pruneRevokedJWTsSQL = `DELETE FROM revoked_jwts WHERE revoked_at < NOW() - INTERVAL '38 days'`
+
+func revocationSnapshotCapacityExceeded(retained int64) bool {
+	return retained > handler.RevocationSnapshotRetainedCapacity
+}
 
 func pruneRevokedJWTs(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger) {
 	ct, err := pool.Exec(ctx, pruneRevokedJWTsSQL)
@@ -214,6 +392,17 @@ func pruneRevokedJWTs(ctx context.Context, pool *pgxpool.Pool, log *slog.Logger)
 	}
 	if n := ct.RowsAffected(); n > 0 {
 		log.Info("revoked_jwts prune", "rows_deleted", n)
+	}
+	var retained int64
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM revoked_jwts`).Scan(&retained); err != nil {
+		log.Error("revoked_jwts capacity probe failed", "error", err)
+		return
+	}
+	if revocationSnapshotCapacityExceeded(retained) {
+		log.Error("revocation snapshot exceeds bounded client resync capacity",
+			"retained", retained,
+			"capacity", handler.RevocationSnapshotRetainedCapacity,
+		)
 	}
 }
 

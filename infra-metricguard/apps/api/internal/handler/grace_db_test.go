@@ -39,6 +39,7 @@ func cleanupGrace(t *testing.T, pool *pgxpool.Pool, org string) {
 	t.Helper()
 	ctx := context.Background()
 	del := func() {
+		_, _ = pool.Exec(ctx, `DELETE FROM license_revocation_gaps WHERE org_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM licenses WHERE org_id = $1`, org)
 		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, org)
@@ -58,11 +59,10 @@ func TestGraceSweep_DemotesExpiredGrace(t *testing.T) {
 	bh := NewBillingHandler(&config.Config{}, pool, log, nil, nil, signer, cr)
 
 	const org = "org_gracesweep"
-	jwt, jwtExp, err := signer.SignLicenseJWT(org, license.TierEnterprise, 30*24*time.Hour)
+	jwt, jti, jwtExp, err := signer.SignLicenseJWTWithJTI(org, license.TierEnterprise, 30*24*time.Hour)
 	if err != nil {
 		t.Fatalf("sign: %v", err)
 	}
-	jti, _ := license.ExtractJTI(jwt)
 	enc, err := encodeJWT(cr, jwt)
 	if err != nil {
 		t.Fatalf("encodeJWT: %v", err)
@@ -71,9 +71,9 @@ func TestGraceSweep_DemotesExpiredGrace(t *testing.T) {
 	cleanupGrace(t, pool, org)
 	_, _ = pool.Exec(ctx, `INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org)
 	if _, err := pool.Exec(ctx,
-		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_expires_at)
-		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4)`,
-		"k_"+org, org, enc, jwtExp,
+		`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active, payment_status, grace_until, jwt_token_enc, jwt_jti, jwt_expires_at)
+		 VALUES (digest($1,'sha256'), $2, 'enterprise', now()+interval '30 days', true, 'canceled', now()-interval '1 day', $3, $4, $5)`,
+		"k_"+org, org, enc, jti, jwtExp,
 	); err != nil {
 		t.Fatalf("seed: %v", err)
 	}

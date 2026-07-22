@@ -285,18 +285,17 @@ func TestAdminGrantLicense_DB(t *testing.T) {
 	const org = "org_d_grant_test"
 	const oldKey = "mg_credits_d_grant_000000000000000000000000"
 	seedOrgLicense(t, pool, org, oldKey)
-	oldJWT, oldJWTExp, err := signer.SignLicenseJWT(org, license.TierCredits, time.Hour)
+	oldJWT, oldJTI, oldJWTExp, err := signer.SignLicenseJWTWithJTI(org, license.TierCredits, time.Hour)
 	if err != nil {
 		t.Fatalf("sign old jwt: %v", err)
 	}
-	oldJTI, _ := license.ExtractJTI(oldJWT)
 	oldJWTEnc, err := encodeJWT(cr, oldJWT)
 	if err != nil {
 		t.Fatalf("encode old jwt: %v", err)
 	}
 	if _, err := pool.Exec(ctx,
-		`UPDATE licenses SET jwt_token_enc = $1, jwt_expires_at = $2 WHERE org_id = $3`,
-		oldJWTEnc, oldJWTExp, org,
+		`UPDATE licenses SET jwt_token_enc = $1, jwt_jti = $2, jwt_expires_at = $3 WHERE org_id = $4`,
+		oldJWTEnc, oldJTI, oldJWTExp, org,
 	); err != nil {
 		t.Fatalf("seed old jwt: %v", err)
 	}

@@ -230,6 +230,21 @@ type Claims struct {
 // `validFor` for credits/basic and 30-day for enterprise too — the CLI
 // refreshes opportunistically and falls back to a 7-day grace.
 func (s *Signer) SignLicenseJWT(orgID string, tier Tier, validFor time.Duration) (string, time.Time, error) {
+	tok, _, exp, err := s.SignLicenseJWTWithJTI(orgID, tier, validFor)
+	return tok, exp, err
+}
+
+// SignLicenseJWTWithJTI signs a connected license token and returns the
+// canonical JTI that was covered by the signature. Lifecycle writers persist
+// this value beside jwt_token_enc in the same database statement. Keeping the
+// identity independently queryable means an emergency access reduction never
+// has to decrypt an old ciphertext or retain the predecessor signing key just
+// to publish its revocation tombstone.
+func (s *Signer) SignLicenseJWTWithJTI(
+	orgID string,
+	tier Tier,
+	validFor time.Duration,
+) (string, string, time.Time, error) {
 	now := time.Now().UTC()
 	exp := now.Add(validFor)
 	maxFiles := defaultBasicMaxFiles
@@ -252,9 +267,9 @@ func (s *Signer) SignLicenseJWT(orgID string, tier Tier, validFor time.Duration)
 	}
 	tok, err := s.sign(claims)
 	if err != nil {
-		return "", time.Time{}, err
+		return "", "", time.Time{}, err
 	}
-	return tok, exp, nil
+	return tok, claims.JTI, exp, nil
 }
 
 // SignDeepScanToken signs a 24h golden token usable by Basic/Credits tiers
@@ -356,9 +371,9 @@ func ExtractJTI(token string) (string, error) {
 }
 
 // VerifyStoredLicenseJWT verifies a signer-owned connected license token read
-// from jwt_token_enc for revocation bookkeeping. Unlike VerifyLicenseJWT, this
-// path deliberately permits an expired token: expiry is exactly when a renewal
-// writer most needs to recover and revoke the predecessor JTI.
+// from jwt_token_enc for safe reuse or legacy identity backfill. Unlike
+// VerifyLicenseJWT, this path deliberately permits an expired token: a deploy
+// backfill must source-bind old ciphertext even after its access lifetime ends.
 //
 // Connected license tokens have carried type="license" since the original
 // launch signer. Only iss/aud were added later, so missing issuer/audience are
@@ -399,7 +414,7 @@ func (s *Signer) VerifyStoredLicenseJWT(token, expectedSubject string) (*Claims,
 // JWT-verify path so /license/validate can reject a presented token whose jti
 // has been revoked (or whose signature/exp is invalid). Distinct from
 // VerifyStoredLicenseJWT, whose separate policy intentionally accepts expired
-// signer-owned tokens for revocation bookkeeping.
+// signer-owned tokens for safe reuse and source-bound migration.
 func (s *Signer) VerifyLicenseJWT(token string) (*Claims, error) {
 	c, err := s.verifySignedClaims(token)
 	if err != nil {
