@@ -42,7 +42,7 @@
       "relative_path": "P/prometheus-net",
       "language": "cs",
       "commit": "60e9106a83ff1274fec0022c37366f04822b1d1b",
-      "expected_rows": 40
+      "expected_rows": 25
     }
   ]
 }

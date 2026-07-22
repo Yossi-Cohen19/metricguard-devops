@@ -124,8 +124,10 @@ _EXPECTED_FIXTURES: dict[str, tuple[str, str, str, int | None]] = {
     "metrics": (
         "M/metrics", "java", "3d704a3b80b93815ad44a7b29601a65eaeb5c3bf", 142,
     ),
+    # 25 = the measured OFFLINE/adhoc row count (D-28/C1 re-pin, 2026-07-23);
+    # the 40-row CONNECTED-mode state is a separately-tracked owed proof.
     "prometheus-net": (
-        "P/prometheus-net", "cs", "60e9106a83ff1274fec0022c37366f04822b1d1b", 40,
+        "P/prometheus-net", "cs", "60e9106a83ff1274fec0022c37366f04822b1d1b", 25,
     ),
 }
 _EXPECTED_GO_SSA: dict[str, dict[str, int]] = {
@@ -150,34 +152,50 @@ _EXPECTED_GO_SSA: dict[str, dict[str, int]] = {
         "analyzer_raw_findings": 43,
     },
 }
+# D-28 / C1 (Yossi ruling, 2026-07-23, as amended): the gate forces
+# MG_LICENSE_OFFLINE=1 for every scan, and under that flag the C# analyzer
+# deliberately never registers MSBuild (Program.cs offline policy →
+# AdhocWorkspace present-source compilation over 242 files,
+# reason=offline_policy_adhoc). The previous pins demanded the CONNECTED
+# MSBuild-loaded state (110 source files / 40 rows) and were introduced in
+# the SAME commit (`53f045f7f`) that forced the offline flag — unreachable
+# from the moment they were written. These pins are the MEASURED
+# offline/adhoc state from gate_run4 (2026-07-23, worktree `970cc058f`,
+# compiled == interpreted byte-identical).
+#
+# EXPLICIT COVERAGE STATEMENT (do not delete): this re-pin attests the
+# OFFLINE/adhoc C# state only. The 40-row / 110-file CONNECTED-mode
+# scan-neutrality proof for prometheus-net is NOT closed by this re-pin —
+# it remains a separately-tracked owed item (one-off connected C#
+# measurement outside the counted offline gate).
 _EXPECTED_CSHARP_SSA: dict[str, object] = {
     "projects_analyzed": 1,
     "projects_completed": 1,
-    "projects_with_errors": 0,
+    "projects_with_errors": 1,
     "project_timeouts": 0,
     "project_crashes": 0,
-    "source_files": 110,
-    "call_index_symbols": 280,
-    "sink_sites": 10,
-    "raw_findings": 28,
-    "filtered_findings": 15,
+    "source_files": 242,
+    "call_index_symbols": 0,
+    "sink_sites": 0,
+    "raw_findings": 1,
+    "filtered_findings": 1,
     "degraded_classes": [],
-    "health_status": "nonproduction_coverage_warning",
-    "status_breakdown": {"nonproduction_coverage_warning": 1},
-    "error_classes": {"nonproduction_build_gap": 1},
+    "health_status": "partial_recovered",
+    "status_breakdown": {"partial_recovered": 1},
+    "error_classes": {"degraded_build": 1},
     "project_roles": {"production": 1},
-    "analyzer_raw_findings": 28,
+    "analyzer_raw_findings": 1,
     "output_only_findings": 0,
-    "recovered_orphan_findings": 28,
+    "recovered_orphan_findings": 1,
 }
 _EXPECTED_CSHARP_SSA_RULE_COUNTS = {
-    "MG-CS-SSA-AUTH": 13,
-    "MG-CS-SSA-ENTROPY": 2,
+    "MG-CS-SSA-ENTROPY": 1,
 }
 _PROMETHEUS_NET_FINDING_MULTISET_SHA256 = (
-    "97985eece0786202f8726e383bad3bc2948f312aac64e5b0e20e84d054cdb30e"
+    "02d4c7300da129e9517159707402f916d0354a77c1670481450a809c0d51da6f"
 )
-_PROMETHEUS_NET_FINDING_MULTISET_BYTES = 380_373
+_PROMETHEUS_NET_FINDING_MULTISET_BYTES = 222_577
+_PROMETHEUS_NET_FINDING_MULTISET_ROWS = 25
 
 # D-26 (Yossi ruling, 2026-07-23): fixture repos are chosen BECAUSE they carry
 # HIGH/CRITICAL findings, so the engine's severity exit gate (cli.py Step 7a)
@@ -1387,7 +1405,7 @@ def compare_pair(
     if require_csharp_ssa:
         csharp_health_ok = _csharp_ssa_is_expected(b) and _csharp_ssa_is_expected(a)
         lines.append(
-            "C# SSA health: EXPECTED_NONPRODUCTION_WARNING_EXACT"
+            "C# SSA health: EXPECTED_OFFLINE_ADHOC_EXACT"
             if csharp_health_ok else "C# SSA health: UNEXPECTED_OR_DEGRADED"
         )
         try:
@@ -1395,7 +1413,8 @@ def compare_pair(
             artifact_identity = _finding_multiset_identity(af)
             csharp_multiset_ok = (
                 source_identity == artifact_identity
-                and source_identity["row_count"] == 40
+                and source_identity["row_count"]
+                == _PROMETHEUS_NET_FINDING_MULTISET_ROWS
                 and source_identity["payload_size_bytes"]
                 == _PROMETHEUS_NET_FINDING_MULTISET_BYTES
                 and source_identity["sha256"]
@@ -1406,9 +1425,11 @@ def compare_pair(
             lines.append(f"C# canonical multiset: INVALID ({exc})")
         else:
             lines.append(
-                "C# canonical 40-row multiset: PINNED_MATCH"
+                f"C# canonical {_PROMETHEUS_NET_FINDING_MULTISET_ROWS}-row "
+                "multiset (offline/adhoc pin): PINNED_MATCH"
                 if csharp_multiset_ok
-                else "C# canonical 40-row multiset: MISMATCH"
+                else f"C# canonical {_PROMETHEUS_NET_FINDING_MULTISET_ROWS}-row "
+                "multiset (offline/adhoc pin): MISMATCH"
             )
     ok = (
         not drifts
@@ -1493,27 +1514,46 @@ def _csharp_ssa_is_expected(document: dict) -> bool:
     discovered = csharp.get("projects_discovered", sum(statuses.values()))
     if discovered != 1:
         return False
-    if csharp.get("confidence_breakdown") != {"HIGH": 15, "MEDIUM": 0, "LOW": 0}:
+    if csharp.get("confidence_breakdown") != {"HIGH": 1, "MEDIUM": 0, "LOW": 0}:
         return False
+    # Measured offline/adhoc diagnostic shape (D-28/C1): exactly three
+    # diagnostics — the offline-policy info, the offline_policy_adhoc
+    # coverage warning over the full 242-file present-source set, and the
+    # single-finding orphan-emission info.
     diagnostics = csharp.get("errors")
-    if not isinstance(diagnostics, list) or len(diagnostics) != 4:
+    if not isinstance(diagnostics, list) or len(diagnostics) != 3:
         return False
-    messages = [
+    info_messages = [
         diagnostic.get("message")
         for diagnostic in diagnostics
         if isinstance(diagnostic, dict) and diagnostic.get("level") == "info"
     ]
-    if len(messages) != 4 or not all(isinstance(message, str) for message in messages):
+    warning_messages = [
+        diagnostic.get("message")
+        for diagnostic in diagnostics
+        if isinstance(diagnostic, dict) and diagnostic.get("level") == "warning"
+    ]
+    if len(info_messages) != 2 or len(warning_messages) != 1:
         return False
-    missing_packages = sum(
-        "This project references NuGet package(s) that are missing" in message
-        for message in messages
+    if not all(
+        isinstance(message, str)
+        for message in [*info_messages, *warning_messages]
+    ):
+        return False
+    offline_policy = sum(
+        "C# SSA offline policy active" in message for message in info_messages
     )
     orphan = sum(
-        "C# SSA orphan emission: returned 28 finding(s)" in message
-        for message in messages
+        "C# SSA orphan emission: returned 1 finding(s)" in message
+        for message in info_messages
     )
-    if missing_packages != 3 or orphan != 1:
+    degraded_warning = sum(
+        "reason=offline_policy_adhoc" in message
+        and "source_total=242" in message
+        and "source_omitted=0" in message
+        for message in warning_messages
+    )
+    if offline_policy != 1 or orphan != 1 or degraded_warning != 1:
         return False
     findings = document.get("findings")
     if not isinstance(findings, list):
