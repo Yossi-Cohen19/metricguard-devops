@@ -400,7 +400,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--consumer", default="all",
                         choices=[*CONSUMERS, "all"])
     parser.add_argument("--platform", action="append", dest="platforms",
-                        help="target platform token (repeatable)")
+                        choices=sorted(odb.SUPPORTED_PLATFORM_TOKENS),
+                        help="target platform token (repeatable); "
+                             "GOOS/GOARCH form, e.g. linux/amd64")
     parser.add_argument("--source-date-epoch", type=int,
                         default=int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or None,
                         help="required deterministic tar timestamp (P3-RP-005)")
@@ -419,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
             "unpinned build clock makes the twice-build INVALID, not flaky "
             "(P3-RP-005)"
         )
-    platforms = tuple(args.platforms or ("linux-amd64",))
+    platforms = tuple(args.platforms or ("linux/amd64",))
     checkout = args.checkout.resolve()
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
