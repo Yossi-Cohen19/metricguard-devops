@@ -87,3 +87,12 @@ networkPolicy:
   enabled: true
   albIngressCidrs:
     - 10.0.0.0/16
+
+# D-24 Option C, phase 2. Staging runs an image built at/after 0de731503, which
+# carries /usr/local/bin/metricguard-dek-preflight (verified in the running pod),
+# so the blocking pre-deploy gate is switched on here. Production stays off until
+# it too runs an image carrying the binary — enabling it against an older image
+# produces a hook that fails with "executable file not found" and blocks every
+# sync. See OPERATIONS_MANUAL.md § Pre-Deploy DEK Preflight.
+dekPreflight:
+  enabled: true
