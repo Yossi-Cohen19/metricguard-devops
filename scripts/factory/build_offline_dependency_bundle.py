@@ -253,6 +253,13 @@ def _resolve_nuget(checkout: Path, destination: Path, *, rid: str, dotnet: str) 
     )
 
 
+# Maven Resolver bookkeeping written into the local repository.  Their own
+# header says "This is a Maven Resolver internal implementation file, its format
+# can be changed without prior notice" -- they are resolver state, not
+# dependencies, and each embeds a wall-clock timestamp comment.
+_MAVEN_RESOLVER_STATE_FILES = ("_remote.repositories", "resolver-status.properties")
+
+
 def _resolve_maven(checkout: Path, destination: Path) -> None:
     """maven-empty-repository-offline-package: populate a local Maven repository."""
     pom = checkout / "metricguard/scanners/deep_scan/java/pom.xml"
@@ -266,6 +273,23 @@ def _resolve_maven(checkout: Path, destination: Path) -> None:
         cwd=pom.parent,
         label="mvn go-offline resolve-dependencies",
     )
+    # Without this prune the Maven closure is NOT reproducible: two identical
+    # runs resolve byte-identical jars and poms but differ in 486 of 1948 files,
+    # solely because each carries a "#<wall clock>" comment line.  That alone
+    # changes tree_sha256 and archive_sha256 on every run, which would make the
+    # RC twice-build fail as "nondeterministic" for a reason having nothing to
+    # do with the artifacts (P3-RP-005).  Dropping them is also correct for the
+    # consumer: an offline build reads the artifacts, and a stale
+    # `_remote.repositories` whose repository id does not match the offline
+    # session is a known cause of spurious "not available in offline mode"
+    # resolution failures.
+    pruned = 0
+    for name in _MAVEN_RESOLVER_STATE_FILES:
+        for path in destination.rglob(name):
+            if path.is_file() and not path.is_symlink():
+                path.unlink()
+                pruned += 1
+    print(f"[bundle] pruned {pruned} Maven resolver state file(s)", flush=True)
 
 
 def _resolve_npm(checkout: Path, destination: Path) -> None:
@@ -378,7 +402,13 @@ def build_bundle(
     # producer that certifies its own output proves nothing.
     validated = odb.validate_bundle_manifest(manifest)
     manifest_path = bundle_root / "bundle-manifest.json"
-    manifest_path.write_bytes(odb.canonical_json_bytes(manifest) + b"\n")
+    # canonical_json_bytes already terminates with exactly one newline; adding a
+    # second made every emitted manifest non-canonical, so the verifier's own
+    # loader rejected it ("bytes are not canonical sorted, indented JSON with
+    # one final newline") and no bundle this producer wrote could ever be
+    # staged.  Validating the in-memory dict above did not catch it -- only
+    # re-reading the FILE does.
+    manifest_path.write_bytes(odb.canonical_json_bytes(manifest))
 
     with tempfile.TemporaryDirectory(prefix="mg-bundle-verify-") as scratch:
         # `.resolve()` is load-bearing, not cosmetic.  The verifier opens the
