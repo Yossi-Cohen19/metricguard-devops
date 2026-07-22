@@ -1,8 +1,10 @@
+import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
+
 type Layer = { n: 1 | 2 | 3 | 4 | 5; title: string; stat: string; body: string };
 
 const LAYERS: Layer[] = [
-  { n: 1, title: 'Semgrep pattern matching', stat: '2,063 rules',
-    body: 'Forward-scan candidate detection across 22 languages — ~245 AST patterns + ~1,818 generic-mode regex matchers. Intentionally broad; deeper layers prove or suppress.' },
+  { n: 1, title: 'Semgrep pattern matching', stat: `${S.rulesCount} rules`,
+    body: `Forward-scan candidate detection across ${S.languages} languages — ~243 AST patterns + ~1,761 generic-mode regex matchers. Intentionally broad; deeper layers prove or suppress.` },
   { n: 2, title: 'DFA backward tracing', stat: '22 engines',
     body: 'Per-language DFA walks each candidate backward through its file looking for proof of boundedness — enum, switch/case, const, ORM schema, known-bounded-name set. Eliminates most false positives.' },
   { n: 3, title: 'SSA inter-procedural taint', stat: '5 engines',

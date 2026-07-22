@@ -1,4 +1,5 @@
 import { ENTERPRISE_MONTHLY_USD } from '@/lib/pricing';
+import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 import { formatCurrency } from '@/lib/format/currency';
 import { SpotlightCard } from '@/components/landing/spotlight-card.client';
 
@@ -42,7 +43,7 @@ const COLUMNS: readonly BvBColumn[] = [
     title: 'Purpose-built for cardinality',
     cost: `${formatCurrency(ENTERPRISE_MONTHLY_USD)}/mo · unlimited scans`,
     bullets: [
-      '22 languages, 5 SSA engines, 2,063 rules',
+      `${S.languages} languages, ${S.ssaEngines} SSA engines, ${S.rulesCount} rules`,
       'Live cardinality feedback (LCFL)',
       'SARIF + JUnit + compliance evidence',
       'Private support terms · on-prem / air-gap by arrangement',

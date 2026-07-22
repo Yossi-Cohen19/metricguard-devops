@@ -8,6 +8,7 @@
 import Link from "next/link";
 import { ArrowRight, Shield } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 import { Button } from "@/components/ui/button";
 import { FindingsHeader } from "@/components/findings/findings-header";
 import { TopOfBacklogRail } from "@/components/findings/top-of-backlog-rail";
@@ -196,7 +197,8 @@ export default function PreviewFindingsPage() {
             <h2 className="text-2xl font-bold tracking-tight">Find your own cardinality bombs</h2>
             <p className="max-w-xl text-sm text-slate-700 dark:text-muted-foreground">
               Run <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:text-muted-foreground">metricguard scan . --upload</code>{" "}
-              and findings populate here in seconds. 22 languages, 5 SSA engines, 2,063 rules.
+              and findings populate here in seconds. {SHARED_TRUST_NUMBERS.languages} languages,{" "}
+              {SHARED_TRUST_NUMBERS.ssaEngines} SSA engines, {SHARED_TRUST_NUMBERS.rulesCount} rules.
             </p>
             <Button asChild size="lg" className="gap-2">
               <Link href="/sign-up">

@@ -1,3 +1,5 @@
+import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
+
 export function CliBanner() {
   return (
     <div className="rounded-lg border border-cyan-400/30 bg-[#0b0f16] px-4 py-3 font-mono">
@@ -9,7 +11,7 @@ export function CliBanner() {
         </div>
       </div>
       <div className="mt-2 text-[11px] text-muted-foreground">
-        22 DFA · 5 SSA · 22 languages · 2,063 rules
+        {S.dfaEngines} DFA · {S.ssaEngines} SSA · {S.languages} languages · {S.rulesCount} rules
       </div>
     </div>
   );

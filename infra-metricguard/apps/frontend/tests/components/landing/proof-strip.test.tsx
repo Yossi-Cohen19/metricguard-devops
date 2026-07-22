@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ProofStrip } from '@/components/landing/proof-strip';
+import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 
 describe('ProofStrip — 5-block premium metrics row with gradient + dividers + icons', () => {
   it('renders exactly 5 distinct metric blocks', () => {
@@ -49,7 +50,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     });
     expect(observed).toEqual([
       { value: '22',             label: 'Languages',          iconClass: expect.stringContaining('lucide-terminal') },
-      { value: '2,063',          label: 'Rules',              iconClass: expect.stringContaining('lucide-shield-check') },
+      { value: S.rulesCount,     label: 'Rules',              iconClass: expect.stringContaining('lucide-shield-check') },
       { value: '22 DFA + 5 SSA', label: 'Engines',            iconClass: expect.stringContaining('lucide-cpu') },
       { value: '94.82%',         label: 'Precision',          iconClass: expect.stringContaining('lucide-target') },
       { value: '1,500+',         label: 'Validated OSS Repos', iconClass: expect.stringContaining('lucide-circle-check') },

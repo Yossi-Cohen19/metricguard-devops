@@ -7,7 +7,7 @@
 export const SHARED_TRUST_NUMBERS = {
   languages: '22',
   platforms: '40+',
-  rulesCount: '2,063',
+  rulesCount: '2,004',
   dfaEngines: '22',
   ssaEngines: '5',
   ossRepos: '1,500+',
