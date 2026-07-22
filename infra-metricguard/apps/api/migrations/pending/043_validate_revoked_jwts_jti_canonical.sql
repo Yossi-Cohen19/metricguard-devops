@@ -1,0 +1,32 @@
+-- 043 — validate the historical rows behind revoked_jwts_jti_canonical_uuid.
+--
+-- NOT auto-applied. Lives in pending/ because it must run as a deliberate,
+-- separate step AFTER 042 has rolled out and any legacy rows are remediated.
+--
+-- Why it is separate: 042 adds the CHECK as NOT VALID so a single legacy
+-- non-canonical jti cannot abort the transactional deploy. NOT VALID already
+-- enforces the predicate on every new INSERT/UPDATE, so the forward-looking
+-- invariant holds from the moment 042 lands. This file closes the remaining
+-- gap by validating the pre-existing rows. Placing it in the normal applied
+-- sequence would defeat the purpose entirely: the runner applies migrations in
+-- filename order in a single pass, so it would execute immediately after 042
+-- and re-introduce exactly the deploy-abort this design removes.
+--
+-- Operator procedure:
+--   1. Confirm the audit query returns ZERO rows in the target environment:
+--        SELECT jti, org_id, revoked_at FROM revoked_jwts
+--         WHERE jti !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+--      Any row returned must be remediated first (delete the legacy row, or
+--      re-derive its jti from the signed token it came from). Do NOT rewrite a
+--      jti to an arbitrary UUID: the value must remain the one carried by the
+--      revoked token, or revocation silently stops matching that token.
+--   2. Apply this file.
+--   3. Record the result in the Phase-4 deploy log.
+--
+-- VALIDATE CONSTRAINT takes only SHARE UPDATE EXCLUSIVE, so concurrent reads
+-- and writes continue during the scan. It is idempotent: validating an
+-- already-validated constraint is a no-op. If it raises, a legacy row was
+-- missed in step 1 — remediate and re-run; nothing is left half-applied.
+
+ALTER TABLE public.revoked_jwts
+    VALIDATE CONSTRAINT revoked_jwts_jti_canonical_uuid;

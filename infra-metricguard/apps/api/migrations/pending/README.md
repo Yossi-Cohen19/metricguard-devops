@@ -16,4 +16,13 @@ The former `020d_rls.sql` was promoted into the normal applied sequence as
 `037_rls.sql` during the coordinated production-window rollout after the app-role
 secret path, master-role `BYPASSRLS`, and two-pool deploy sequence were verified.
 
-No pending migrations are queued at this time.
+## Queued
+
+- **`043_validate_revoked_jwts_jti_canonical.sql`** — validates the historical
+  rows behind the `revoked_jwts_jti_canonical_uuid` CHECK that `042` adds as
+  `NOT VALID`. `042` deliberately does not validate existing rows, because a
+  plain `ADD CONSTRAINT` scans the whole table inside the ALTER and one legacy
+  non-canonical `jti` would abort the transactional migration and the deploy
+  with it. `NOT VALID` still constrains every new `INSERT`/`UPDATE`, so the
+  forward invariant holds immediately; this file closes the historical gap.
+  Apply only after the audit query in its header returns zero rows.

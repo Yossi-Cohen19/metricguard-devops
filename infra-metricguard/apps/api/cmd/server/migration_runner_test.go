@@ -221,6 +221,70 @@ func TestRevocationSnapshotMigrationProvidesMonotonicGeneration(t *testing.T) {
 	}
 }
 
+// The canonical-UUID CHECK must not be able to abort a production deploy. Two
+// independent properties are required, and BOTH were violated at some point:
+//
+//  1. NOT VALID — a plain ADD CONSTRAINT validates every pre-existing row
+//     inside the ALTER, so one legacy non-canonical jti aborts the whole
+//     transactional migration.
+//  2. Ordering — NOT VALID constraints are still enforced on UPDATE, so if the
+//     constraint is added BEFORE the sequence backfill, the backfill's own
+//     UPDATE of the legacy row trips it and the deploy aborts anyway, just one
+//     statement later. Adding NOT VALID without moving the constraint after
+//     the backfill therefore fixes nothing. Verified empirically against
+//     PostgreSQL 16.14.
+func TestRevocationCanonicalJTIConstraintCannotAbortDeploy(t *testing.T) {
+	upBytes, err := os.ReadFile("../../migrations/042_revocation_snapshot_sequence.sql")
+	if err != nil {
+		t.Fatalf("read revocation snapshot migration: %v", err)
+	}
+	up := string(upBytes)
+
+	addConstraint := strings.Index(up, "ADD CONSTRAINT revoked_jwts_jti_canonical_uuid")
+	if addConstraint < 0 {
+		t.Fatal("042 must still add the canonical-UUID constraint")
+	}
+	// Search from the DDL onward: the prose above it also says "NOT VALID",
+	// and matching that would assert nothing about the statement itself.
+	ddl := up[addConstraint:]
+	terminator := strings.Index(ddl, ";")
+	if terminator < 0 {
+		t.Fatal("canonical-UUID ADD CONSTRAINT statement is unterminated")
+	}
+	if !strings.Contains(ddl[:terminator], "NOT VALID") {
+		t.Fatal("042 must add the canonical-UUID CHECK as NOT VALID so a legacy " +
+			"row cannot abort the transactional deploy")
+	}
+
+	backfill := strings.Index(up, "UPDATE public.revoked_jwts AS revoked")
+	if backfill < 0 {
+		t.Fatal("042 must still backfill the sequence column")
+	}
+	if addConstraint < backfill {
+		t.Fatal("the canonical-UUID constraint must be added AFTER the sequence " +
+			"backfill: NOT VALID is still enforced on UPDATE, so a constraint " +
+			"added first makes the backfill abort on a legacy row")
+	}
+
+	// The historical rows are validated by a deliberate, separately-applied
+	// step. It must live in pending/ — the runner globs migrations/*.sql in
+	// filename order in one pass, so a numbered 043 would execute immediately
+	// after 042 and reintroduce the very abort this design removes.
+	validateBytes, err := os.ReadFile(
+		"../../migrations/pending/043_validate_revoked_jwts_jti_canonical.sql")
+	if err != nil {
+		t.Fatalf("read pending validate migration: %v", err)
+	}
+	if !strings.Contains(string(validateBytes),
+		"VALIDATE CONSTRAINT revoked_jwts_jti_canonical_uuid") {
+		t.Fatal("pending/043 must validate the canonical-UUID constraint")
+	}
+	if _, err := os.Stat(
+		"../../migrations/043_validate_revoked_jwts_jti_canonical.sql"); err == nil {
+		t.Fatal("the VALIDATE step must NOT be an auto-applied migration")
+	}
+}
+
 func TestRevocationSnapshotPublicRouteIsProbeRateLimitedWithoutLicenseAuth(t *testing.T) {
 	body, err := os.ReadFile("main.go")
 	if err != nil {
