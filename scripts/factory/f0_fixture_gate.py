@@ -179,6 +179,31 @@ _PROMETHEUS_NET_FINDING_MULTISET_SHA256 = (
 )
 _PROMETHEUS_NET_FINDING_MULTISET_BYTES = 380_373
 
+# D-26 (Yossi ruling, 2026-07-23): fixture repos are chosen BECAUSE they carry
+# HIGH/CRITICAL findings, so the engine's severity exit gate (cli.py Step 7a)
+# and default-policy gate (Step 7b) make `metricguard scan` exit 1 on every
+# fixture forever — the gate could never see rc=0. The engine offers no
+# off-switch (`--fail-on` and policy `fail_on` are both Literal critical..info;
+# the default policy evaluates even with no policy file), so the gates are
+# disabled at the INVOCATION layer only: `_actionable_findings` — the single
+# seam BOTH exit gates consume — is rebound to return [] in the scan process.
+# Engine bytes are untouched and customer-default behavior is unchanged.
+#   * Valid ONLY for this gate's invocation shape (`--format json --output`,
+#     no --pr-comment-file / --export-patch / --policy, which also consume
+#     `_actionable_findings`). Do not reuse this bootstrap elsewhere.
+#   * The JSON envelope does not depend on `_actionable_findings` or on the
+#     exit-gate outcome (gate_run4 envelopes, produced under a FAILING policy
+#     gate, embed no gate state), so the compared artifact is unperturbed —
+#     the ZERO-DELTA verdict against the pre-D-26 pins is the proof.
+#   * Strict rc checking is KEPT (`_scan_outcome_failure`: any rc!=0 or
+#     missing output = gate failure), so a genuinely crashed scan still fails.
+_SCAN_BOOTSTRAP = (
+    "import sys\n"
+    "import metricguard.cli as _cli\n"
+    "_cli._actionable_findings = lambda findings: []  # D-26 invocation-side\n"
+    "sys.exit(_cli.main(sys.argv[1:]))\n"
+)
+
 
 class ConfigurationError(ValueError):
     """A fail-closed preflight/configuration error."""
@@ -1915,8 +1940,7 @@ def main(argv: list[str]) -> int:
                             [
                                 str(runtime.python),
                                 "-c",
-                                "import sys; from metricguard.cli import main; "
-                                "sys.exit(main(sys.argv[1:]))",
+                                _SCAN_BOOTSTRAP,
                                 "scan",
                                 str(exports[side]),
                                 "--workers",
