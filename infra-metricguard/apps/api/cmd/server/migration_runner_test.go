@@ -10,12 +10,19 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 func TestIsNoTransactionMigration(t *testing.T) {
@@ -192,11 +199,21 @@ func TestRevocationSnapshotMigrationProvidesMonotonicGeneration(t *testing.T) {
 	down := string(downBytes)
 	for _, want := range []string{
 		"ADD COLUMN IF NOT EXISTS sequence BIGINT",
+		"ALTER COLUMN sequence DROP DEFAULT",
 		"ADD CONSTRAINT revoked_jwts_jti_canonical_uuid",
 		"^[0-9a-f]{8}-[0-9a-f]{4}",
+		"DROP CONSTRAINT IF EXISTS revoked_jwts_org_id_fkey",
+		"Immutable revocation-owner attribution retained after org/license deletion",
 		"row_number() OVER (ORDER BY revoked_at ASC, jti ASC)",
 		"CREATE UNIQUE INDEX IF NOT EXISTS idx_revoked_jwts_sequence",
 		"CREATE TABLE IF NOT EXISTS public.revocation_snapshot_state",
+		"CREATE OR REPLACE FUNCTION public.assign_revocation_snapshot_sequence()",
+		"FROM public.licenses",
+		"WHERE org_id = NEW.org_id",
+		"MESSAGE = 'revocation owner license row is missing'",
+		"FOR UPDATE",
+		"NEW.sequence := nextval('public.revoked_jwts_sequence_seq')",
+		"BEFORE INSERT ON public.revoked_jwts",
 		"AFTER INSERT ON public.revoked_jwts",
 		"GREATEST(",
 		"SECURITY DEFINER",
@@ -208,16 +225,936 @@ func TestRevocationSnapshotMigrationProvidesMonotonicGeneration(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"DROP TRIGGER IF EXISTS revoked_jwts_advance_snapshot_generation",
-		"DROP TABLE IF EXISTS public.revocation_snapshot_state",
-		"DROP COLUMN IF EXISTS sequence",
-		"DROP CONSTRAINT IF EXISTS revoked_jwts_jti_canonical_uuid",
-		"GRANT INSERT, UPDATE, DELETE ON TABLE public.revoked_jwts TO metricguard_app",
-		"DROP SEQUENCE IF EXISTS public.revoked_jwts_sequence_seq",
+		"migration 042 is irreversible after activation",
+		"monotonic security floor",
+		"roll back the API binary only",
+		"leave schema migration 042 installed",
 	} {
 		if !strings.Contains(down, want) {
-			t.Fatalf("042 down migration missing rollback contract %q", want)
+			t.Fatalf("042 down migration missing fail-closed contract %q", want)
 		}
+	}
+	for _, forbidden := range []string{
+		"DROP TRIGGER",
+		"DROP FUNCTION",
+		"DROP TABLE",
+		"DROP COLUMN",
+		"DROP SEQUENCE",
+		"GRANT INSERT",
+	} {
+		if strings.Contains(down, forbidden) {
+			t.Fatalf("042 irreversible down migration contains destructive SQL %q", forbidden)
+		}
+	}
+}
+
+func seedRevocationOwners(
+	t *testing.T, pool *pgxpool.Pool, ctx context.Context, orgIDs ...string,
+) {
+	t.Helper()
+	for _, orgID := range orgIDs {
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO orgs (org_id) VALUES ($1)`, orgID,
+		); err != nil {
+			t.Fatalf("seed revocation-owner org %q: %v", orgID, err)
+		}
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO licenses (key_hash, org_id, tier, expires_at, active)
+			 VALUES (digest('revocation-owner:' || $1::text, 'sha256'), $1, 'credits',
+			         NOW() + INTERVAL '30 days', TRUE)`, orgID,
+		); err != nil {
+			t.Fatalf("seed revocation-owner license %q: %v", orgID, err)
+		}
+	}
+}
+
+func TestRevocationSnapshotDownRefusesWithoutChangingFloorAndLegacyInsertWorks(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seedRevocationOwners(t, pool, ctx, "org_irreversible_down")
+	for value := 1; value <= 3; value++ {
+		jti := "10000000-0000-4000-8000-" + fmt.Sprintf("%012x", value)
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, 'org_irreversible_down', 'pre_down')`, jti,
+		); err != nil {
+			t.Fatalf("seed revocation %d: %v", value, err)
+		}
+	}
+
+	var before int64
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&before); err != nil {
+		t.Fatalf("read generation before refused down: %v", err)
+	}
+	downBytes, err := os.ReadFile("../../migrations/down/042_revocation_snapshot_sequence_down.sql")
+	if err != nil {
+		t.Fatalf("read down migration: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(downBytes)); err == nil {
+		t.Fatal("irreversible migration 042 down unexpectedly succeeded")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "0A000" ||
+			!strings.Contains(pgErr.Message, "irreversible") ||
+			!strings.Contains(pgErr.Hint, "roll back the API binary only") {
+			t.Fatalf("down refusal was not actionable feature_not_supported: %v", err)
+		}
+	}
+
+	var after int64
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&after); err != nil {
+		t.Fatalf("read generation after refused down: %v", err)
+	}
+	if after != before {
+		t.Fatalf("refused down changed generation from %d to %d", before, after)
+	}
+
+	// A pre-042 binary omits the sequence column. The forward-compatible
+	// trigger must keep this insert shape working after a binary-only rollback.
+	var legacySequence int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('10000000-0000-4000-8000-000000000004', 'org_irreversible_down', 'legacy_binary')
+		 RETURNING sequence`,
+	).Scan(&legacySequence); err != nil {
+		t.Fatalf("old-style revocation insert through schema 042: %v", err)
+	}
+	if legacySequence <= before {
+		t.Fatalf("old-style insert sequence=%d did not advance floor=%d", legacySequence, before)
+	}
+}
+
+func TestRevocationSnapshotMigrationReapplyPreservesPrunedFloor(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seedRevocationOwners(t, pool, ctx, "org_reapply_floor")
+	for value := 1; value <= 3; value++ {
+		jti := "20000000-0000-4000-8000-" + fmt.Sprintf("%012x", value)
+		if _, err := pool.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, 'org_reapply_floor', 'pre_reapply')`, jti,
+		); err != nil {
+			t.Fatalf("seed revocation %d: %v", value, err)
+		}
+	}
+	var floor int64
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&floor); err != nil {
+		t.Fatalf("read floor before reapply: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`DELETE FROM revoked_jwts WHERE org_id = 'org_reapply_floor'`,
+	); err != nil {
+		t.Fatalf("simulate retained-row pruning: %v", err)
+	}
+	upBytes, err := os.ReadFile("../../migrations/042_revocation_snapshot_sequence.sql")
+	if err != nil {
+		t.Fatalf("read up migration: %v", err)
+	}
+	if _, err := pool.Exec(ctx, string(upBytes)); err != nil {
+		t.Fatalf("idempotent migration 042 reapply: %v", err)
+	}
+	var after int64
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&after); err != nil {
+		t.Fatalf("read floor after reapply: %v", err)
+	}
+	if after != floor {
+		t.Fatalf("idempotent reapply changed pruned floor from %d to %d", floor, after)
+	}
+	var nextSequence int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('20000000-0000-4000-8000-000000000004', 'org_reapply_floor', 'post_reapply')
+		 RETURNING sequence`,
+	).Scan(&nextSequence); err != nil {
+		t.Fatalf("insert after migration reapply: %v", err)
+	}
+	if nextSequence <= floor {
+		t.Fatalf("post-reapply sequence=%d did not preserve floor=%d", nextSequence, floor)
+	}
+}
+
+func TestRevocationSnapshotRejectsOwnerWithoutLicenseBeforeConsumingCursor(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO orgs (org_id) VALUES ('org_revocation_without_license')`,
+	); err != nil {
+		t.Fatalf("seed org without license: %v", err)
+	}
+
+	var beforeGeneration, beforeSequence int64
+	var beforeCalled bool
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&beforeGeneration); err != nil {
+		t.Fatalf("read generation before rejected revocation: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT last_value, is_called FROM revoked_jwts_sequence_seq`,
+	).Scan(&beforeSequence, &beforeCalled); err != nil {
+		t.Fatalf("read cursor before rejected revocation: %v", err)
+	}
+
+	_, err := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('21000000-0000-4000-8000-000000000001',
+		         'org_revocation_without_license', 'invalid_owner')`,
+	)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" ||
+		!strings.Contains(pgErr.Message, "license row is missing") ||
+		!strings.Contains(pgErr.Hint, "create or restore the license row") {
+		t.Fatalf("missing-license revocation did not fail closed with actionable 23503: %v", err)
+	}
+
+	var afterGeneration, afterSequence int64
+	var afterCalled bool
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&afterGeneration); err != nil {
+		t.Fatalf("read generation after rejected revocation: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT last_value, is_called FROM revoked_jwts_sequence_seq`,
+	).Scan(&afterSequence, &afterCalled); err != nil {
+		t.Fatalf("read cursor after rejected revocation: %v", err)
+	}
+	if afterGeneration != beforeGeneration || afterSequence != beforeSequence || afterCalled != beforeCalled {
+		t.Fatalf(
+			"rejected revocation changed floor/cursor: generation %d->%d sequence (%d,%v)->(%d,%v)",
+			beforeGeneration, afterGeneration,
+			beforeSequence, beforeCalled, afterSequence, afterCalled,
+		)
+	}
+}
+
+func TestRevocationSnapshotMigrationPreservesLeastPrivilegeBoundary(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	var (
+		canSelectLicense    bool
+		canInsertRevocation bool
+		canReadState        bool
+		canUseSequence      bool
+		canExecuteTrigger   bool
+		securityDefiner     bool
+		hasCascadingOrgFK   bool
+		orgAttributionNote  string
+	)
+	if err := pool.QueryRow(ctx, `
+		SELECT
+		  has_table_privilege('metricguard_app', 'public.licenses', 'SELECT'),
+		  has_table_privilege('metricguard_app', 'public.revoked_jwts', 'INSERT'),
+		  has_table_privilege('metricguard_app', 'public.revocation_snapshot_state', 'SELECT'),
+		  has_sequence_privilege('metricguard_app', 'public.revoked_jwts_sequence_seq', 'USAGE'),
+		  has_function_privilege(
+		    'metricguard_app', 'public.assign_revocation_snapshot_sequence()', 'EXECUTE'
+		  ),
+		  (SELECT prosecdef
+		   FROM pg_proc
+		   WHERE oid = 'public.assign_revocation_snapshot_sequence()'::regprocedure),
+		  EXISTS (
+		    SELECT 1 FROM pg_constraint
+		    WHERE conrelid = 'public.revoked_jwts'::regclass
+		      AND conname = 'revoked_jwts_org_id_fkey'
+		  ),
+		  COALESCE(
+		    col_description(
+		      'public.revoked_jwts'::regclass,
+		      (SELECT attnum FROM pg_attribute
+		       WHERE attrelid = 'public.revoked_jwts'::regclass AND attname = 'org_id')
+		    ),
+		    ''
+		  )
+	`).Scan(
+		&canSelectLicense,
+		&canInsertRevocation,
+		&canReadState,
+		&canUseSequence,
+		&canExecuteTrigger,
+		&securityDefiner,
+		&hasCascadingOrgFK,
+		&orgAttributionNote,
+	); err != nil {
+		t.Fatalf("read revocation privilege boundary: %v", err)
+	}
+	if !canSelectLicense || canInsertRevocation || canReadState || canUseSequence ||
+		canExecuteTrigger || !securityDefiner || hasCascadingOrgFK ||
+		!strings.Contains(orgAttributionNote, "retained after org/license deletion") {
+		t.Fatalf(
+			"unexpected revocation privileges: license_select=%v revoked_insert=%v state_select=%v "+
+				"sequence_usage=%v trigger_execute=%v security_definer=%v cascading_org_fk=%v note=%q",
+			canSelectLicense, canInsertRevocation, canReadState, canUseSequence,
+			canExecuteTrigger, securityDefiner, hasCascadingOrgFK, orgAttributionNote,
+		)
+	}
+}
+
+func waitForPostgresLock(
+	t *testing.T, pool *pgxpool.Pool, ctx context.Context, backendPID int32,
+) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var waitType string
+		if err := pool.QueryRow(ctx,
+			`SELECT COALESCE(wait_event_type, '')
+			 FROM pg_stat_activity
+			 WHERE pid = $1`, backendPID,
+		).Scan(&waitType); err != nil {
+			t.Fatalf("inspect backend %d wait state: %v", backendPID, err)
+		}
+		if waitType == "Lock" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("backend %d did not reach a lock wait; wait_type=%q", backendPID, waitType)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRevocationTriggerNormalizesLegacyWriterShapes(t *testing.T) {
+	type writerCase struct {
+		name            string
+		orgID           string
+		legacyJTI       string
+		forwardJTI      string
+		initialTier     string
+		legacyReason    string
+		legacyUpdateSQL string
+		wantTier        string
+		wantRotated     bool
+	}
+	cases := []writerCase{
+		{
+			name:         "old regenerate insert then license update",
+			orgID:        "org_legacy_regenerate_order",
+			legacyJTI:    "31000000-0000-4000-8000-000000000001",
+			forwardJTI:   "31000000-0000-4000-8000-000000000002",
+			initialTier:  "enterprise",
+			legacyReason: "license_rotation",
+			wantTier:     "enterprise",
+			wantRotated:  true,
+			legacyUpdateSQL: `UPDATE licenses
+				SET key_hash = digest('legacy-regenerate-new-key', 'sha256'),
+				    last_rotated_at = NOW()
+				WHERE org_id = $1 AND active = TRUE`,
+		},
+		{
+			name:         "old upgrade insert then tier update",
+			orgID:        "org_legacy_upgrade_order",
+			legacyJTI:    "32000000-0000-4000-8000-000000000001",
+			forwardJTI:   "32000000-0000-4000-8000-000000000002",
+			initialTier:  "credits",
+			legacyReason: "reupgrade_rotation",
+			wantTier:     "enterprise",
+			wantRotated:  false,
+			legacyUpdateSQL: `UPDATE licenses
+				SET tier = 'enterprise', payment_status = 'active'
+				WHERE org_id = $1`,
+		},
+		{
+			name:         "old downgrade insert then tier update",
+			orgID:        "org_legacy_downgrade_order",
+			legacyJTI:    "33000000-0000-4000-8000-000000000001",
+			forwardJTI:   "33000000-0000-4000-8000-000000000002",
+			initialTier:  "enterprise",
+			legacyReason: "subscription_canceled",
+			wantTier:     "credits",
+			wantRotated:  false,
+			legacyUpdateSQL: `UPDATE licenses
+				SET tier = 'credits', grace_until = NULL
+				WHERE org_id = $1`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := ephemeralMigratedDB(t)
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			seedRevocationOwners(t, pool, ctx, tc.orgID)
+			if _, err := pool.Exec(ctx,
+				`UPDATE licenses SET tier = $1 WHERE org_id = $2`, tc.initialTier, tc.orgID,
+			); err != nil {
+				t.Fatalf("set initial tier: %v", err)
+			}
+
+			// This is the pre-042 source order: INSERT the revocation first, then
+			// update the license. Migration 042 must acquire the license lock from
+			// inside the INSERT trigger before it touches the singleton.
+			legacy, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin legacy writer: %v", err)
+			}
+			defer func() { _ = legacy.Rollback(context.Background()) }()
+			var legacySequence int64
+			if err := legacy.QueryRow(ctx,
+				`INSERT INTO revoked_jwts (jti, org_id, reason)
+				 VALUES ($1, $2, $3)
+				 ON CONFLICT (jti) DO NOTHING
+				 RETURNING sequence`,
+				tc.legacyJTI, tc.orgID, tc.legacyReason,
+			).Scan(&legacySequence); err != nil {
+				t.Fatalf("legacy insert-first revocation: %v", err)
+			}
+
+			// A forward writer follows licenses -> singleton in source. It must
+			// wait on the license already acquired by the legacy INSERT trigger;
+			// if the trigger still acquired singleton first, the legacy UPDATE
+			// below would recreate the verifier's 40P01 cycle.
+			forward, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatalf("begin forward writer: %v", err)
+			}
+			defer func() { _ = forward.Rollback(context.Background()) }()
+			var forwardPID int32
+			if err := forward.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&forwardPID); err != nil {
+				t.Fatalf("read forward writer pid: %v", err)
+			}
+			type forwardResult struct {
+				sequence int64
+				err      error
+			}
+			result := make(chan forwardResult, 1)
+			go func() {
+				var lockedOrg string
+				opErr := forward.QueryRow(ctx,
+					`SELECT org_id FROM licenses WHERE org_id = $1 FOR UPDATE`, tc.orgID,
+				).Scan(&lockedOrg)
+				if opErr == nil {
+					_, opErr = forward.Exec(ctx,
+						`UPDATE licenses SET active = active WHERE org_id = $1`, tc.orgID,
+					)
+				}
+				var sequence int64
+				if opErr == nil {
+					opErr = forward.QueryRow(ctx,
+						`INSERT INTO revoked_jwts (jti, org_id, reason)
+						 VALUES ($1, $2, 'forward_lock_order_probe')
+						 RETURNING sequence`, tc.forwardJTI, tc.orgID,
+					).Scan(&sequence)
+				}
+				if opErr == nil {
+					opErr = forward.Commit(ctx)
+				} else {
+					_ = forward.Rollback(context.Background())
+				}
+				result <- forwardResult{sequence: sequence, err: opErr}
+			}()
+			waitForPostgresLock(t, pool, ctx, forwardPID)
+			select {
+			case early := <-result:
+				t.Fatalf("forward writer bypassed legacy trigger's license lock: %+v", early)
+			default:
+			}
+
+			if _, err := legacy.Exec(ctx, tc.legacyUpdateSQL, tc.orgID); err != nil {
+				t.Fatalf("legacy license update (40P01 is forbidden): %v", err)
+			}
+			if err := legacy.Commit(ctx); err != nil {
+				t.Fatalf("commit legacy writer: %v", err)
+			}
+			var committed forwardResult
+			select {
+			case committed = <-result:
+			case <-ctx.Done():
+				t.Fatalf("forward writer did not complete after legacy commit: %v", ctx.Err())
+			}
+			if committed.err != nil {
+				t.Fatalf("forward writer failed; zero 40P01 required: %v", committed.err)
+			}
+			if committed.sequence <= legacySequence {
+				t.Fatalf("legacy/forward cursors=%d/%d, want increasing commit order",
+					legacySequence, committed.sequence)
+			}
+
+			var gotTier string
+			var gotRotated bool
+			if err := pool.QueryRow(ctx,
+				`SELECT tier, last_rotated_at IS NOT NULL FROM licenses WHERE org_id = $1`,
+				tc.orgID,
+			).Scan(&gotTier, &gotRotated); err != nil {
+				t.Fatalf("read committed legacy update: %v", err)
+			}
+			if gotTier != tc.wantTier || gotRotated != tc.wantRotated {
+				t.Fatalf("legacy update tier/rotated=%q/%v, want %q/%v",
+					gotTier, gotRotated, tc.wantTier, tc.wantRotated)
+			}
+		})
+	}
+}
+
+func TestRevocationWritersUseOneCrossTableLockOrder(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const orgID = "org_revocation_lock_order"
+	seedRevocationOwners(t, pool, ctx, orgID)
+
+	// Both forward writers acquire/update licenses before inserting the old
+	// JTI. Transaction D waits at the first lock and cannot form a cycle.
+	orderedC, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin ordered transaction C: %v", err)
+	}
+	defer func() { _ = orderedC.Rollback(context.Background()) }()
+	orderedD, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin ordered transaction D: %v", err)
+	}
+	defer func() { _ = orderedD.Rollback(context.Background()) }()
+	var orderedDPID int32
+	if err := orderedD.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&orderedDPID); err != nil {
+		t.Fatalf("read ordered D pid: %v", err)
+	}
+	var lockedOrg string
+	if err := orderedC.QueryRow(ctx,
+		`SELECT org_id FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID,
+	).Scan(&lockedOrg); err != nil {
+		t.Fatalf("ordered C lock license: %v", err)
+	}
+	if _, err := orderedC.Exec(ctx,
+		`UPDATE licenses SET active = active WHERE org_id = $1`, orgID,
+	); err != nil {
+		t.Fatalf("ordered C update license: %v", err)
+	}
+	if _, err := orderedC.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('30000000-0000-4000-8000-000000000003', $1, 'ordered_c')`, orgID,
+	); err != nil {
+		t.Fatalf("ordered C insert revocation: %v", err)
+	}
+	orderedResult := make(chan error, 1)
+	go func() {
+		var locked string
+		opErr := orderedD.QueryRow(ctx,
+			`SELECT org_id FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID,
+		).Scan(&locked)
+		if opErr == nil {
+			_, opErr = orderedD.Exec(ctx,
+				`UPDATE licenses SET active = active WHERE org_id = $1`, orgID,
+			)
+		}
+		if opErr == nil {
+			_, opErr = orderedD.Exec(ctx,
+				`INSERT INTO revoked_jwts (jti, org_id, reason)
+				 VALUES ('30000000-0000-4000-8000-000000000004', $1, 'ordered_d')`, orgID,
+			)
+		}
+		if opErr == nil {
+			opErr = orderedD.Commit(ctx)
+		} else {
+			_ = orderedD.Rollback(context.Background())
+		}
+		orderedResult <- opErr
+	}()
+	waitForPostgresLock(t, pool, ctx, orderedDPID)
+	select {
+	case early := <-orderedResult:
+		t.Fatalf("ordered D bypassed C's license lock: %v", early)
+	default:
+	}
+	if err := orderedC.Commit(ctx); err != nil {
+		t.Fatalf("commit ordered C: %v", err)
+	}
+	select {
+	case err := <-orderedResult:
+		if err != nil {
+			t.Fatalf("same-order writer D failed after C committed: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("same-order writers did not complete: %v", ctx.Err())
+	}
+
+	rows, err := pool.Query(ctx,
+		`SELECT sequence FROM revoked_jwts
+		 WHERE jti IN (
+		   '30000000-0000-4000-8000-000000000003',
+		   '30000000-0000-4000-8000-000000000004'
+		 ) ORDER BY sequence`,
+	)
+	if err != nil {
+		t.Fatalf("read ordered revocations: %v", err)
+	}
+	defer rows.Close()
+	var sequences []int64
+	for rows.Next() {
+		var sequence int64
+		if err := rows.Scan(&sequence); err != nil {
+			t.Fatalf("scan ordered revocation: %v", err)
+		}
+		sequences = append(sequences, sequence)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate ordered revocations: %v", err)
+	}
+	if len(sequences) != 2 || sequences[0] >= sequences[1] {
+		t.Fatalf("same-order committed sequences=%v, want two increasing cursors", sequences)
+	}
+}
+
+func TestRevocationTombstonesSurviveConcurrentOwnerDeletionWithoutDeadlock(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	const orgID = "org_revocation_delete_race"
+	seedRevocationOwners(t, pool, ctx, orgID)
+
+	var priorSequence int64
+	if err := pool.QueryRow(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('34000000-0000-4000-8000-000000000001', $1, 'prior_tombstone')
+		 RETURNING sequence`, orgID,
+	).Scan(&priorSequence); err != nil {
+		t.Fatalf("insert prior revocation tombstone: %v", err)
+	}
+
+	// The writer takes the canonical first lock. A concurrent parent DELETE
+	// locks orgs and then waits while cascading to licenses. With the old child
+	// FK, the following revoked_jwts INSERT then waited back on orgs and formed
+	// a 40P01 cycle. Migration 042 deliberately detaches this security
+	// tombstone from the parent cascade, so the writer can commit first.
+	writer, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin revocation writer: %v", err)
+	}
+	defer func() { _ = writer.Rollback(context.Background()) }()
+	var lockedOrg string
+	if err := writer.QueryRow(ctx,
+		`SELECT org_id FROM licenses WHERE org_id = $1 FOR UPDATE`, orgID,
+	).Scan(&lockedOrg); err != nil {
+		t.Fatalf("lock license before revocation: %v", err)
+	}
+
+	deleter, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin org deleter: %v", err)
+	}
+	defer func() { _ = deleter.Rollback(context.Background()) }()
+	var deleterPID int32
+	if err := deleter.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&deleterPID); err != nil {
+		t.Fatalf("read org deleter pid: %v", err)
+	}
+	deleteResult := make(chan error, 1)
+	go func() {
+		_, deleteErr := deleter.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgID)
+		if deleteErr == nil {
+			deleteErr = deleter.Commit(ctx)
+		} else {
+			_ = deleter.Rollback(context.Background())
+		}
+		deleteResult <- deleteErr
+	}()
+	waitForPostgresLock(t, pool, ctx, deleterPID)
+
+	var concurrentSequence int64
+	if err := writer.QueryRow(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('34000000-0000-4000-8000-000000000002', $1, 'concurrent_tombstone')
+		 RETURNING sequence`, orgID,
+	).Scan(&concurrentSequence); err != nil {
+		t.Fatalf("insert during owner deletion; 40P01 is forbidden: %v", err)
+	}
+	if err := writer.Commit(ctx); err != nil {
+		t.Fatalf("commit revocation writer: %v", err)
+	}
+	select {
+	case err := <-deleteResult:
+		if err != nil {
+			t.Fatalf("owner deletion failed after revocation commit: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatalf("owner deletion did not finish after writer commit: %v", ctx.Err())
+	}
+	if concurrentSequence <= priorSequence {
+		t.Fatalf("tombstone cursors prior/concurrent=%d/%d, want increasing order",
+			priorSequence, concurrentSequence)
+	}
+
+	var orgCount, licenseCount, tombstoneCount int
+	var generation int64
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM orgs WHERE org_id = $1`, orgID).Scan(&orgCount); err != nil {
+		t.Fatalf("count deleted org: %v", err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT COUNT(*) FROM licenses WHERE org_id = $1`, orgID).Scan(&licenseCount); err != nil {
+		t.Fatalf("count deleted license: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM revoked_jwts WHERE org_id = $1`, orgID,
+	).Scan(&tombstoneCount); err != nil {
+		t.Fatalf("count retained revocation tombstones: %v", err)
+	}
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&generation); err != nil {
+		t.Fatalf("read generation after owner deletion: %v", err)
+	}
+	if orgCount != 0 || licenseCount != 0 || tombstoneCount != 2 || generation != concurrentSequence {
+		t.Fatalf(
+			"post-delete org/license/tombstones/generation=%d/%d/%d/%d, want 0/0/2/%d",
+			orgCount, licenseCount, tombstoneCount, generation, concurrentSequence,
+		)
+	}
+
+	// The public endpoint uses the master pool, and tenant RLS remains a simple
+	// immutable org_id comparison. Both read paths must still see retained rows
+	// after the mutable parent record is gone.
+	var publicSnapshotCount int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM revoked_jwts
+		 WHERE org_id = $1 AND sequence <= $2`, orgID, generation,
+	).Scan(&publicSnapshotCount); err != nil {
+		t.Fatalf("read retained rows through public snapshot query shape: %v", err)
+	}
+	rlsRead, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tenant RLS read: %v", err)
+	}
+	defer func() { _ = rlsRead.Rollback(context.Background()) }()
+	if _, err := rlsRead.Exec(ctx, `SET LOCAL ROLE metricguard_app`); err != nil {
+		t.Fatalf("set tenant role: %v", err)
+	}
+	if _, err := rlsRead.Exec(ctx,
+		`SELECT set_config('app.org_id', $1, true)`, orgID,
+	); err != nil {
+		t.Fatalf("set tenant RLS org: %v", err)
+	}
+	var rlsSnapshotCount int
+	if err := rlsRead.QueryRow(ctx,
+		`SELECT COUNT(*) FROM revoked_jwts WHERE sequence <= $1`, generation,
+	).Scan(&rlsSnapshotCount); err != nil {
+		t.Fatalf("read retained rows through tenant RLS: %v", err)
+	}
+	if publicSnapshotCount != 2 || rlsSnapshotCount != 2 {
+		t.Fatalf("post-delete snapshot counts public/RLS=%d/%d, want 2/2",
+			publicSnapshotCount, rlsSnapshotCount)
+	}
+}
+
+func TestRevocationTombstoneCannotBeDirectlyOrCascadeDeletedByTenantRole(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	const orgID = "org_tenant_revocation_delete"
+	seedRevocationOwners(t, pool, ctx, orgID)
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('35000000-0000-4000-8000-000000000001', $1, 'tenant_delete_probe')`,
+		orgID,
+	); err != nil {
+		t.Fatalf("seed protected tombstone: %v", err)
+	}
+
+	// Direct child DELETE remains denied by migration 042.
+	direct, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin direct-delete probe: %v", err)
+	}
+	if _, err := direct.Exec(ctx, `SET LOCAL ROLE metricguard_app`); err != nil {
+		_ = direct.Rollback(context.Background())
+		t.Fatalf("set tenant role for direct-delete probe: %v", err)
+	}
+	if _, err := direct.Exec(ctx,
+		`SELECT set_config('app.org_id', $1, true)`, orgID,
+	); err != nil {
+		_ = direct.Rollback(context.Background())
+		t.Fatalf("set tenant org for direct-delete probe: %v", err)
+	}
+	_, directErr := direct.Exec(ctx, `DELETE FROM revoked_jwts WHERE org_id = $1`, orgID)
+	var directPGErr *pgconn.PgError
+	if !errors.As(directErr, &directPGErr) || directPGErr.Code != "42501" {
+		_ = direct.Rollback(context.Background())
+		t.Fatalf("tenant direct tombstone DELETE was not denied with 42501: %v", directErr)
+	}
+	_ = direct.Rollback(context.Background())
+
+	// 037 intentionally lets a tenant delete its RLS-visible org row. That
+	// parent delete may cascade ordinary tenant data, but migration 042 must no
+	// longer let it bypass the revoked_jwts DELETE denial.
+	parent, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin parent-delete probe: %v", err)
+	}
+	defer func() { _ = parent.Rollback(context.Background()) }()
+	if _, err := parent.Exec(ctx, `SET LOCAL ROLE metricguard_app`); err != nil {
+		t.Fatalf("set tenant role for parent-delete probe: %v", err)
+	}
+	if _, err := parent.Exec(ctx,
+		`SELECT set_config('app.org_id', $1, true)`, orgID,
+	); err != nil {
+		t.Fatalf("set tenant org for parent-delete probe: %v", err)
+	}
+	if _, err := parent.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, orgID); err != nil {
+		t.Fatalf("delete tenant-visible parent org: %v", err)
+	}
+	if err := parent.Commit(ctx); err != nil {
+		t.Fatalf("commit tenant parent deletion: %v", err)
+	}
+
+	var tombstones int
+	if err := pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM revoked_jwts WHERE org_id = $1`, orgID,
+	).Scan(&tombstones); err != nil {
+		t.Fatalf("count tombstone after tenant parent deletion: %v", err)
+	}
+	if tombstones != 1 {
+		t.Fatalf("tenant parent deletion retained %d tombstones, want 1", tombstones)
+	}
+}
+
+func TestRevocationSnapshotSequenceIsAllocatedInCommitOrder(t *testing.T) {
+	pool := ephemeralMigratedDB(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	seedRevocationOwners(t, pool, ctx, "org_commit_a", "org_commit_b")
+
+	txA, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin transaction A: %v", err)
+	}
+	defer func() { _ = txA.Rollback(context.Background()) }()
+
+	var sequenceA int64
+	if err := txA.QueryRow(ctx,
+		`INSERT INTO revoked_jwts (jti, org_id, reason)
+		 VALUES ('00000000-0000-4000-8000-000000000001', 'org_commit_a', 'test')
+		 RETURNING sequence`,
+	).Scan(&sequenceA); err != nil {
+		t.Fatalf("insert transaction A revocation: %v", err)
+	}
+
+	txB, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin transaction B: %v", err)
+	}
+	defer func() { _ = txB.Rollback(context.Background()) }()
+	var backendB int32
+	if err := txB.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&backendB); err != nil {
+		t.Fatalf("read transaction B backend pid: %v", err)
+	}
+
+	type insertResult struct {
+		sequence int64
+		err      error
+	}
+	started := make(chan struct{})
+	result := make(chan insertResult, 1)
+	go func() {
+		close(started)
+		var sequence int64
+		err := txB.QueryRow(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ('00000000-0000-4000-8000-000000000002', 'org_commit_b', 'test')
+			 RETURNING sequence`,
+		).Scan(&sequence)
+		if err == nil {
+			err = txB.Commit(ctx)
+		}
+		result <- insertResult{sequence: sequence, err: err}
+	}()
+	<-started
+
+	// These are different orgs, so transaction B can lock its own license row
+	// while A remains open. It must then block on the global singleton before
+	// consuming nextval(), preserving cross-org commit order.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		select {
+		case early := <-result:
+			t.Fatalf("transaction B completed before A committed: %+v", early)
+		default:
+		}
+		var waitType string
+		if err := pool.QueryRow(ctx,
+			`SELECT COALESCE(wait_event_type, '')
+			 FROM pg_stat_activity
+			 WHERE pid = $1`, backendB,
+		).Scan(&waitType); err != nil {
+			t.Fatalf("inspect transaction B wait state: %v", err)
+		}
+		if waitType == "Lock" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("transaction B did not reach the singleton lock; wait_type=%q", waitType)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	var lastAllocated int64
+	if err := pool.QueryRow(ctx,
+		`SELECT last_value FROM revoked_jwts_sequence_seq`,
+	).Scan(&lastAllocated); err != nil {
+		t.Fatalf("read sequence while transaction B waits: %v", err)
+	}
+	if lastAllocated != sequenceA {
+		t.Fatalf("transaction B consumed sequence before lock: last=%d sequenceA=%d",
+			lastAllocated, sequenceA)
+	}
+
+	if err := txA.Commit(ctx); err != nil {
+		t.Fatalf("commit transaction A: %v", err)
+	}
+	var committedB insertResult
+	select {
+	case committedB = <-result:
+	case <-ctx.Done():
+		t.Fatalf("transaction B did not complete after A committed: %v", ctx.Err())
+	}
+	if committedB.err != nil {
+		t.Fatalf("insert/commit transaction B: %v", committedB.err)
+	}
+	if committedB.sequence <= sequenceA {
+		t.Fatalf("commit-ordered sequences A=%d B=%d", sequenceA, committedB.sequence)
+	}
+
+	var generation int64
+	if err := pool.QueryRow(ctx,
+		`SELECT generation FROM revocation_snapshot_state WHERE singleton = TRUE`,
+	).Scan(&generation); err != nil {
+		t.Fatalf("read committed generation: %v", err)
+	}
+	if generation != committedB.sequence {
+		t.Fatalf("generation=%d, want latest committed sequence=%d",
+			generation, committedB.sequence)
+	}
+
+	rows, err := pool.Query(ctx,
+		`SELECT sequence FROM revoked_jwts
+		 WHERE sequence <= $1 ORDER BY sequence`, generation,
+	)
+	if err != nil {
+		t.Fatalf("read committed snapshot rows: %v", err)
+	}
+	defer rows.Close()
+	var got []int64
+	for rows.Next() {
+		var sequence int64
+		if err := rows.Scan(&sequence); err != nil {
+			t.Fatalf("scan committed snapshot row: %v", err)
+		}
+		got = append(got, sequence)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate committed snapshot rows: %v", err)
+	}
+	if len(got) != 2 || got[0] != sequenceA || got[1] != committedB.sequence {
+		t.Fatalf("complete generation %d contains sequences %v", generation, got)
 	}
 }
 

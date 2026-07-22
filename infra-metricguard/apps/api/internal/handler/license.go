@@ -399,10 +399,23 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		tier          string
 		lastRotatedAt *time.Time
 	)
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		h.log.Error("regenerate: begin tx", "error", err, "org_id", orgID)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
 	// B-1: neither the raw key nor the plaintext JWT is read. The JWT is read
-	// from the encrypted column only so its JTI can be revoked.
-	if err := h.db.QueryRow(ctx,
-		`SELECT jwt_token_enc, tier, last_rotated_at FROM licenses WHERE org_id = $1 AND active = true`,
+	// from the encrypted column only so its JTI can be revoked. Lock the license
+	// row before touching the revocation singleton; every writer follows the
+	// same licenses -> singleton order to prevent a cross-table deadlock.
+	if err := tx.QueryRow(ctx,
+		`SELECT jwt_token_enc, tier, last_rotated_at
+		 FROM licenses
+		 WHERE org_id = $1 AND active = true
+		 FOR UPDATE`,
 		orgID,
 	).Scan(&oldJWTEnc, &tier, &lastRotatedAt); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "no active license for org"})
@@ -450,32 +463,14 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// G4-14: revoke the old JWT's JTI before swapping keys. Without
+	// G4-14: revoke the old JWT's JTI in the same transaction as the key swap.
+	// The license row is locked and updated first; the revocation insert then
+	// acquires the singleton cursor lock in the project-wide lock order. Without
 	// this the old token remained cryptographically valid for up to 30
 	// days post-rotation — a stolen CI runner kept access for a month.
 	// The CLI's license refresh pulls /api/v1/license/revoked-jtis
 	// lazily and rejects any cached token whose JTI is on the list.
-	// Single transaction so the rotation + revocation cannot tear.
-	tx, err := h.db.Begin(ctx)
-	if err != nil {
-		h.log.Error("regenerate: begin tx", "error", err, "org_id", orgID)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-		return
-	}
-	defer tx.Rollback(ctx)
-
-	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
-		if _, err := tx.Exec(ctx,
-			`INSERT INTO revoked_jwts (jti, org_id, reason)
-			 VALUES ($1, $2, 'license_rotation')
-			 ON CONFLICT (jti) DO NOTHING`,
-			oldJTI, orgID,
-		); err != nil {
-			h.log.Error("regenerate: revoke old jti", "error", err, "org_id", orgID)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
-			return
-		}
-	}
+	// Single transaction means the rotation + revocation cannot tear.
 
 	// B-1: seal the new JWT.
 	jwtEnc, encErr := encodeJWT(h.cr, jwt)
@@ -502,6 +497,19 @@ func (h *LicenseHandler) Regenerate(w http.ResponseWriter, r *http.Request) {
 		h.log.Error("regenerate: update license", "error", err, "org_id", orgID)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
 		return
+	}
+
+	if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'license_rotation')
+			 ON CONFLICT (jti) DO NOTHING`,
+			oldJTI, orgID,
+		); err != nil {
+			h.log.Error("regenerate: revoke old jti", "error", err, "org_id", orgID)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+			return
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {

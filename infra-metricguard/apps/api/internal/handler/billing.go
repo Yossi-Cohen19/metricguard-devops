@@ -521,9 +521,15 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 	var currentTier, paymentStatus string
 	var graceUntil *time.Time
 	if err := tx.QueryRow(ctx,
-		`SELECT tier, payment_status, grace_until FROM licenses WHERE org_id = $1 AND active = true`,
+		`SELECT tier, payment_status, grace_until
+		 FROM licenses
+		 WHERE org_id = $1 AND active = true
+		 FOR UPDATE`,
 		orgID,
-	).Scan(&currentTier, &paymentStatus, &graceUntil); err == nil && currentTier == "enterprise" {
+	).Scan(&currentTier, &paymentStatus, &graceUntil); err != nil {
+		return nil, fmt.Errorf("lock license row on upgrade: %w", err)
+	}
+	if currentTier == "enterprise" {
 		if paymentStatus == "canceled" || graceUntil != nil {
 			if _, err := tx.Exec(ctx,
 				`UPDATE licenses
@@ -567,13 +573,16 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		return nil, fmt.Errorf("sign enterprise JWT: %w", err)
 	}
 
-	// G4-14 / rank=39: revoke the old JTI before the swap, mirroring the
-	// downgradeToCredits pattern. Without this, an org that was previously on
+	// G4-14 / rank=39: capture the old JTI while holding the license row lock.
+	// The tier/key update below happens before the revocation INSERT so all
+	// writers acquire locks in licenses -> revocation singleton order. Without
+	// revocation, an org that was previously on
 	// a credits/legacy tier (or re-upgrading after a downgrade) carries an
 	// old JWT whose `jti` /license/validate would still echo as Valid:true
 	// until its 30-day exp — a stale token outlives the upgrade. Reading
 	// jwt_token_enc on the same tx and INSERT…ON CONFLICT DO NOTHING is
 	// idempotent and adds one round-trip per upgrade.
+	var oldJTI string
 	var oldJWTEnc []byte
 	if err := tx.QueryRow(ctx,
 		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
@@ -583,16 +592,7 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		if decErr != nil {
 			return nil, fmt.Errorf("decrypt old enterprise jwt on upgrade: %w", decErr)
 		}
-		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO revoked_jwts (jti, org_id, reason)
-				 VALUES ($1, $2, 'reupgrade_rotation')
-				 ON CONFLICT (jti) DO NOTHING`,
-				oldJTI, orgID,
-			); err != nil {
-				return nil, fmt.Errorf("revoke old jti on upgrade: %w", err)
-			}
-		}
+		oldJTI, _ = license.ExtractJTI(oldJWT)
 	}
 
 	// B-1: write key_hash + sealed JWT.
@@ -610,6 +610,16 @@ func (h *BillingHandler) handleSubscriptionUpgrade(ctx context.Context, tx pgx.T
 		customerID, orgID, license.HashKey(entKey), jwtEnc, jwtExp,
 	); err != nil {
 		return nil, fmt.Errorf("update license tier in DB: %w", err)
+	}
+	if oldJTI != "" {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'reupgrade_rotation')
+			 ON CONFLICT (jti) DO NOTHING`,
+			oldJTI, orgID,
+		); err != nil {
+			return nil, fmt.Errorf("revoke old jti on upgrade: %w", err)
+		}
 	}
 
 	// Side effects run post-commit (the DB is the source of truth — the
@@ -964,7 +974,8 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		return nil, fmt.Errorf("sign credits JWT on downgrade: %w", err)
 	}
 
-	// G4-14 (rank=41 corrected): rotating key_hash a few lines below is
+	// G4-14 (rank=41 corrected): lock and read the license before touching the
+	// revocation singleton. Rotating key_hash a few lines below is
 	// the binding revocation for the paid surface (LicenseAuth on
 	// /sarif/upload, /credits/*, /findings/* looks up by SHA256(key) →
 	// the old key cannot reach those routes once key_hash flips).
@@ -974,26 +985,19 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 	// Valid:true on a signature-valid, non-revoked, non-expired JWT
 	// regardless of the underlying license row's key_hash). Belt + suspenders;
 	// the key_hash rotation is the load-bearing half.
+	var oldJTI string
 	var oldJWTEnc []byte
 	if err := tx.QueryRow(ctx,
-		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1`,
+		`SELECT jwt_token_enc FROM licenses WHERE org_id = $1 FOR UPDATE`,
 		orgID,
-	).Scan(&oldJWTEnc); err == nil {
-		oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
-		if decErr != nil {
-			return nil, fmt.Errorf("decrypt old subscription jwt: %w", decErr)
-		}
-		if oldJTI, _ := license.ExtractJTI(oldJWT); oldJTI != "" {
-			if _, err := tx.Exec(ctx,
-				`INSERT INTO revoked_jwts (jti, org_id, reason)
-				 VALUES ($1, $2, 'subscription_canceled')
-				 ON CONFLICT (jti) DO NOTHING`,
-				oldJTI, orgID,
-			); err != nil {
-				return nil, fmt.Errorf("revoke old jti on downgrade: %w", err)
-			}
-		}
+	).Scan(&oldJWTEnc); err != nil {
+		return nil, fmt.Errorf("lock license row on downgrade: %w", err)
 	}
+	oldJWT, decErr := decodeJWT(h.cr, oldJWTEnc)
+	if decErr != nil {
+		return nil, fmt.Errorf("decrypt old subscription jwt: %w", decErr)
+	}
+	oldJTI, _ = license.ExtractJTI(oldJWT)
 
 	// B-1: write key_hash + sealed JWT.
 	jwtEnc, err := encodeJWT(h.cr, jwt)
@@ -1015,6 +1019,16 @@ func (h *BillingHandler) downgradeToCredits(ctx context.Context, tx pgx.Tx, orgI
 		orgID, license.HashKey(creditsKey), jwtEnc, jwtExp,
 	); err != nil {
 		return nil, fmt.Errorf("downgrade license tier in DB: %w", err)
+	}
+	if oldJTI != "" {
+		if _, err := tx.Exec(ctx,
+			`INSERT INTO revoked_jwts (jti, org_id, reason)
+			 VALUES ($1, $2, 'subscription_canceled')
+			 ON CONFLICT (jti) DO NOTHING`,
+			oldJTI, orgID,
+		); err != nil {
+			return nil, fmt.Errorf("revoke old jti on downgrade: %w", err)
+		}
 	}
 
 	postCommit := func() {
