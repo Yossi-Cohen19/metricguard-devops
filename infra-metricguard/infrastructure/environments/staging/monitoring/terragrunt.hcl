@@ -35,7 +35,17 @@ inputs = {
     }
   }
 
-  enable_alb_alarms = false
-  alb_name          = ""
+  # Staging carries the same ALB alarm set as production so an availability
+  # regression is caught here first, and so the alarm behaviour itself can be
+  # exercised against staging rather than by breaking production.
+  enable_alb_alarms = true
+  alb_name          = "k8s-metricguardstagin-ed46c48318"
   alb_arn_suffix    = ""
+
+  # See the production monitoring terragrunt for why these are hand-captured:
+  # the AWS Load Balancer Controller owns these target groups, not Terraform.
+  alb_target_groups = {
+    api      = "targetgroup/k8s-metricgu-metricgu-4ebd6888a6/a5f2c2aa8f89dbe7"
+    frontend = "targetgroup/k8s-metricgu-metricgu-86c7876d23/c916344ab61cc5a3"
+  }
 }

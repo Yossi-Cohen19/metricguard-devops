@@ -42,6 +42,17 @@ inputs = {
   }
 
   enable_alb_alarms = true
+
+  # Target-group ARN suffixes for the healthy-host-floor alarms. These target
+  # groups are created by the AWS Load Balancer Controller, not Terraform, so
+  # the suffixes are captured here rather than derived. Re-check them if the
+  # Ingress is ever recreated (`aws elbv2 describe-target-groups
+  # --load-balancer-arn <alb>`); a stale suffix makes the alarm report missing
+  # data, which is configured to alarm rather than pass silently.
+  alb_target_groups = {
+    api      = "targetgroup/k8s-metricgu-metricgu-3838a34e21/2afb2857a9775d6a"
+    frontend = "targetgroup/k8s-metricgu-metricgu-cfbeb52497/cfc2e8e84d2839bb"
+  }
   alb_name          = "k8s-metricguardproduc-64ad58b361"
   alb_arn_suffix    = ""
 }

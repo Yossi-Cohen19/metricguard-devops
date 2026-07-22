@@ -87,6 +87,46 @@ variable "alb_p99_latency_seconds" {
   default     = 2
 }
 
+variable "alb_elb_5xx_threshold" {
+  description = <<-EOT
+    ALB HTTPCode_ELB_5XX_Count alarm threshold per 5-minute period. This is the
+    LOAD-BALANCER-generated 5xx count, which is a different metric from
+    HTTPCode_Target_5XX_Count: when every target is deregistered the ALB answers
+    requests itself and nothing reaches a target, so Target_5XX stays flat while
+    ELB_5XX carries the entire failure.
+
+    Measured during the 2026-07-14 production outage, on a single mid-outage
+    day: Target_5XX = 2 (the alarm threshold of 25 was never approached) while
+    ELB_5XX = 45,303 (~31/min). The default of 10 per 5 minutes fires within
+    ~10 minutes of a total outage while staying well clear of incidental noise.
+  EOT
+  type        = number
+  default     = 10
+}
+
+variable "alb_target_groups" {
+  description = <<-EOT
+    Map of logical name => ALB target-group ARN suffix
+    ("targetgroup/<name>/<id>"), used for per-target-group HealthyHostCount
+    alarms.
+
+    Why this is needed: CloudWatch only publishes HealthyHostCount with the
+    TargetGroup dimension present, so a LoadBalancer-only alarm cannot see it —
+    querying by LoadBalancer alone returns no data, which is exactly why the
+    existing UnHealthyHostCount alarm stayed OK through an 8-day total outage.
+    UnHealthyHostCount is also the wrong signal: targets that are *deregistered*
+    are not "unhealthy", they are simply absent, so the count is 0 (or absent)
+    precisely when the service is gone.
+
+    These suffixes belong to target groups created by the AWS Load Balancer
+    Controller, not by Terraform. If the Ingress is recreated the suffixes
+    change and these alarms must be updated; they are deliberately configured to
+    alarm rather than silently pass when the metric disappears.
+  EOT
+  type        = map(string)
+  default     = {}
+}
+
 # --- Synthetic uptime (Route53 health checks) -------------------------------
 variable "synthetic_endpoints" {
   description = <<-EOT

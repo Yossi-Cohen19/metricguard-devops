@@ -161,6 +161,71 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_hosts" {
 }
 
 # ----------------------------------------------------------------------------
+# ALB availability alarms — the gap that let the 2026-07-14 outage run 8 days
+# ----------------------------------------------------------------------------
+# Every alarm above watches a TARGET-side signal. A total outage deregisters the
+# targets, so there is no target left to report a 5xx and none to report itself
+# unhealthy. All three sat in OK for eight days while the production API served
+# nothing but 503s. These two watch signals a total outage actually moves.
+
+resource "aws_cloudwatch_metric_alarm" "alb_elb_5xx" {
+  count               = var.enable_alb_alarms ? 1 : 0
+  alarm_name          = "${local.name_prefix}-alb-elb-5xx-high"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HTTPCode_ELB_5XX_Count"
+  comparison_operator = "GreaterThanThreshold"
+  threshold           = var.alb_elb_5xx_threshold
+  evaluation_periods  = 2
+  period              = 300
+  statistic           = "Sum"
+  dimensions          = { LoadBalancer = local.resolved_alb_arn_suffix }
+  alarm_description   = "ALB is generating 5xx itself (no healthy target to route to, or the LB is rejecting). Distinct from target 5xx: during the 2026-07-14 outage this metric carried 45,303/day while target 5xx showed 2."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "notBreaching"
+
+  lifecycle {
+    precondition {
+      condition     = local.resolved_alb_arn_suffix != ""
+      error_message = "enable_alb_alarms=true requires either alb_arn_suffix or alb_name so CloudWatch can target the ALB LoadBalancer dimension."
+    }
+  }
+}
+
+# Per-target-group healthy-host floor. HealthyHostCount is only published with
+# the TargetGroup dimension, so this cannot be expressed as a LoadBalancer-only
+# alarm. treat_missing_data is "breaching" on purpose: when a target group has
+# no members at all the metric stops reporting entirely, and "no data about
+# whether anything is serving" is precisely the state this alarm exists to
+# catch — it is the condition that went unnoticed for eight days.
+resource "aws_cloudwatch_metric_alarm" "alb_no_healthy_hosts" {
+  for_each            = var.enable_alb_alarms ? var.alb_target_groups : {}
+  alarm_name          = "${local.name_prefix}-alb-${each.key}-no-healthy-hosts"
+  namespace           = "AWS/ApplicationELB"
+  metric_name         = "HealthyHostCount"
+  comparison_operator = "LessThanThreshold"
+  threshold           = 1
+  evaluation_periods  = 2
+  period              = 60
+  statistic           = "Maximum"
+  dimensions = {
+    LoadBalancer = local.resolved_alb_arn_suffix
+    TargetGroup  = each.value
+  }
+  alarm_description  = "Target group ${each.key} has no healthy hosts (or has stopped reporting). Deregistered targets do NOT raise UnHealthyHostCount, so that alarm cannot see this."
+  alarm_actions      = [aws_sns_topic.alerts.arn]
+  ok_actions         = [aws_sns_topic.alerts.arn]
+  treat_missing_data = "breaching"
+
+  lifecycle {
+    precondition {
+      condition     = local.resolved_alb_arn_suffix != ""
+      error_message = "alb_target_groups requires alb_arn_suffix or alb_name so the alarm can pin both the LoadBalancer and TargetGroup dimensions."
+    }
+  }
+}
+
+# ----------------------------------------------------------------------------
 # Synthetic uptime — Route53 health checks + alarms (no ALB ARN needed)
 # ----------------------------------------------------------------------------
 resource "aws_route53_health_check" "endpoint" {
