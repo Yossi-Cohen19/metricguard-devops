@@ -149,6 +149,7 @@ CANDIDATE_PIPELINE_PATHS = {
     "factory_package_init": "scripts/factory/__init__.py",
     "f0_breakpoints": "tests/factory/test_cython_f0_breakpoints.py",
     "f0_fixture_gate": "scripts/factory/f0_fixture_gate.py",
+    "f0_fixture_manifest": "factory/f0-fixture-repos.json",
     "f0_hazard_sweep": "scripts/factory/f0_hazard_sweep.py",
     "f0_runner": "scripts/factory/f0_counted_run.py",
     "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
@@ -2867,8 +2868,73 @@ def verify_lock(
     return record
 
 
+def _counted_dependency_projection(
+    record: dict[str, Any],
+) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """Return the exact global locks and per-target selections for counted builds."""
+
+    value = record.get("dependency_locks")
+    if not isinstance(value, list) or not value:
+        _fail("counted builder dependency_locks must be a nonempty list")
+    projected: list[dict[str, Any]] = []
+    ordered_names: list[str] = []
+    for index, item in enumerate(value):
+        context = f"counted_builder.dependency_locks[{index}]"
+        obj = _exact_keys(item, {"name", "asset"}, context=context)
+        name = _safe_name(obj["name"], context=f"{context}.name")
+        asset = _exact_keys(
+            obj["asset"],
+            {"kind", "path", "mode", "size_bytes", "sha256"},
+            context=f"{context}.asset",
+        )
+        if asset["kind"] != "file":
+            _fail(f"{context}.asset must be a file identity")
+        _normalize_relpath(asset["path"], context=f"{context}.asset.path")
+        if not isinstance(asset["mode"], str) or re.fullmatch(r"[0-7]{4}", asset["mode"]) is None:
+            _fail(f"{context}.asset.mode must be a four-digit octal string")
+        _positive_int(asset["size_bytes"], context=f"{context}.asset.size_bytes", allow_zero=True)
+        _sha256(asset["sha256"], context=f"{context}.asset.sha256")
+        ordered_names.append(name)
+        projected.append({"name": name, "asset": dict(asset)})
+    if ordered_names != sorted(ordered_names) or len(ordered_names) != len(set(ordered_names)):
+        _fail("counted builder dependency_locks must be unique and canonically sorted")
+
+    targets = record.get("targets")
+    if not isinstance(targets, list):
+        _fail("counted builder targets must be a list")
+    declared = set(ordered_names)
+    used: set[str] = set()
+    target_names: list[str] = []
+    target_dependencies: dict[str, list[str]] = {}
+    for index, target in enumerate(targets):
+        context = f"counted_builder.targets[{index}]"
+        if not isinstance(target, dict):
+            _fail(f"{context} must be a JSON object")
+        name = _safe_name(target.get("name"), context=f"{context}.name")
+        dependencies = _unique_strings(
+            target.get("dependency_locks"), context=f"{context}.dependency_locks"
+        )
+        if dependencies != sorted(dependencies):
+            _fail(f"{context}.dependency_locks must be canonically sorted")
+        unknown = set(dependencies) - declared
+        if unknown:
+            _fail(f"{context}.dependency_locks references undeclared locks: {sorted(unknown)}")
+        if name in target_dependencies:
+            _fail(f"counted builder targets contains duplicate target {name!r}")
+        target_names.append(name)
+        target_dependencies[name] = list(dependencies)
+        used.update(dependencies)
+    if target_names != list(TARGET_MATRIX):
+        _fail("counted builder targets do not match the canonical exact six-target matrix")
+    if used != declared:
+        _fail(f"counted builder dependency locks are unreferenced: {sorted(declared - used)}")
+    return projected, target_dependencies
+
+
 def _counted_builder_contract(record: dict[str, Any], *, lock_file_sha256: str) -> dict[str, Any]:
     """Project one verified lock into the exact host-neutral builder contract."""
+
+    dependency_locks, target_dependencies = _counted_dependency_projection(record)
 
     return {
         "artifact": ARTIFACT_NAME,
@@ -2879,6 +2945,7 @@ def _counted_builder_contract(record: dict[str, Any], *, lock_file_sha256: str) 
         "evidence_commit": record["evidence_commit"],
         "source_date_epoch": record["source_date_epoch"],
         "artifact_version": record["artifact_version"],
+        "dependency_locks": dependency_locks,
         "toolchains": record["toolchains"],
         "immutable_bases": record["immutable_bases"],
         "candidate_pipeline": record["candidate_pipeline"],
@@ -2891,6 +2958,7 @@ def _counted_builder_contract(record: dict[str, Any], *, lock_file_sha256: str) 
                 "rid": target["identity"]["rid"],
                 "native_platform": target["identity"]["native_platform"],
                 "build_environment": target["build_environment"],
+                "dependency_locks": target_dependencies[str(target["name"])],
                 "toolchains": target["toolchains"],
                 "immutable_bases": target["immutable_bases"],
             }
