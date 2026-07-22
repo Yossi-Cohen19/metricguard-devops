@@ -453,6 +453,102 @@ aws secretsmanager get-secret-value \
   --query SecretString --output text | jq .
 ```
 
+### Pre-Deploy DEK Preflight (mandatory)
+
+No API deploy proceeds without a green preflight. `apps/api/cmd/dek-preflight`
+is a read-only binary that answers, before any deploy, the question that took
+staging down on 2026-07-22: will the fail-closed migration-044 startup gate
+(`cmd/server/secrets.go:backfillLicenseJWTJTIs`) be able to decrypt and verify
+every `licenses` row's `jwt_token_enc` under the DEK the target environment
+currently holds. That gate runs synchronously before the HTTP listener and
+`os.Exit(1)`s if any row fails, so by the time a pod reports the failure the
+API is already down. The failure is a property of data at rest, so it is
+knowable before the deploy — the preflight is what checks it first.
+
+**Automated gate.** The chart renders `templates/dek-preflight-hook-job.yaml`
+as a `pre-install,pre-upgrade` Helm hook (weight `-10`, ahead of the migrate
+Job's weight `0`) whenever `dekPreflight.enabled` is `true`. That values flag
+is the only gate. The template deliberately does not test `.Release.IsUpgrade`:
+ArgoCD renders this chart with `helm template`, where that variable is always
+false, so gating on it would produce a hook that reads as present in the
+repository and renders never in the GitOps path that actually deploys this
+service. The fresh-install case is handled inside the binary instead — against
+a database with no `licenses` table it reports `schema_not_initialized` and
+exits 0, which is correct under every renderer and for a hand-run as well.
+`backoffLimit: 0` and `restartPolicy: Never` mean a non-zero exit aborts the
+release outright instead of being retried into a pass; a failed Job is kept
+(`hook-delete-policy: before-hook-creation,hook-succeeded`, not `hook-failed`)
+so its log stays readable. Read the automated hook's output with:
+
+```bash
+kubectl logs job/<hook job name> -n metricguard
+# e.g. kubectl logs job/metricguard-api-metricguard-api-dek-preflight-<revision> -n metricguard
+```
+
+**Manual run.** Run the same check by hand before any deploy that was not
+gated by the Helm hook (e.g. a manual `kubectl apply`, or to check ahead of a
+scheduled release window):
+
+```bash
+scripts/preflight/run_dek_preflight.sh staging
+scripts/preflight/run_dek_preflight.sh production [-o report.json]
+```
+
+The script builds the binary for the cluster architecture, runs it inside an
+ephemeral pod wired to the same `metricguard-db-credentials` and
+`metricguard-integrations` secrets the API pod uses, and never lets the data
+key, JWT signing key, or any decrypted secret leave the pod.
+
+**Exit codes** (identical for both the manual script and the Helm hook Job):
+
+| Code | Meaning | Action |
+|------|---------|--------|
+| `0` | The startup gate would pass. | Safe to deploy. |
+| `1` | The startup gate would fail closed. | DO NOT DEPLOY. Resolve the failing `licenses` rows first. |
+| `2` | The preflight itself could not run (misconfiguration — bad DSN, missing DEK, etc.). | Treat as DO NOT DEPLOY. Fix the preflight's own configuration before retrying. |
+
+**Enablement state.** `dekPreflight.enabled` ships as `false` in the base
+values and must be set to `true` per environment once that environment runs an
+API image built at or after the commit that added the binary to
+`apps/api/Dockerfile`. Enabling it against an older image produces a hook that
+fails with `executable file not found` and blocks every sync, so the order is
+load-bearing. Until an environment sets the flag, that environment has no
+automated gate and the manual run above is the only protection.
+
+### Repairing an Orphaned Encrypted License Row
+
+When the preflight reports a row in class `key_mismatch_or_corrupt`, its
+ciphertext was sealed under key material the environment no longer holds and
+its plaintext is unrecoverable. `apps/api/cmd/dek-repair` clears such a row so
+the startup gate can boot, and refuses to do anything else:
+
+```bash
+scripts/preflight/run_dek_repair.sh staging <org_id>            # dry run
+scripts/preflight/run_dek_repair.sh staging <org_id> --confirm  # writes
+```
+
+The binary re-proves undecryptability under the live DEK at the instant of the
+write and aborts if the row still decrypts, so it cannot destroy recoverable
+plaintext. It clears `jwt_token_enc` and `jwt_jti` together — the state the
+application's own `/license/refresh` path produces on a decrypt failure —
+records the access-reduction gap in `license_revocation_gaps`, and emits an
+auditable before/after record carrying ciphertext digests rather than
+ciphertext. Every check runs on both paths; without `--confirm` the
+transaction is rolled back, so a dry run is a genuine rehearsal.
+
+Drain the writers first. The startup backfill takes
+`LOCK TABLE licenses IN SHARE ROW EXCLUSIVE MODE` on every boot, so a
+crash-looping API deployment contends with the repair. Suspend the ArgoCD
+`automated` sync policy for the window, scale the API deployment to zero, run
+the repair, then scale back and restore the sync policy. The repair holds that
+same lock for its entire read-verify-write-verify sequence and sets a 15-second
+`lock_timeout`, so draining is an operational convenience rather than a
+correctness precondition.
+
+Restore the affected organization's entitlement afterwards through the normal
+`admin grant-license` path, which re-signs and re-encrypts under the current
+DEK.
+
 ### Run Migrations
 
 Migrations are baked into the API image under `/migrations/`. The runner globs

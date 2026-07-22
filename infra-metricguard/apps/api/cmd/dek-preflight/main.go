@@ -17,10 +17,13 @@
 //
 // Safety properties, in priority order:
 //
-//  1. ZERO WRITES. The pool forces `default_transaction_read_only = on` on every
-//     connection and every statement runs inside an explicit pgx.ReadOnly
-//     transaction. Running under a read-only database role is supported and
-//     recommended; the tool needs no write grant of any kind.
+//  1. ZERO WRITES. Enforcement is Postgres session/transaction read-only on
+//     whatever credentials the tool is handed — normally the API's own: the pool
+//     forces `default_transaction_read_only = on` on every connection and every
+//     statement runs inside an explicit pgx.ReadOnly transaction. That is a
+//     server-side refusal, not a grant check. The tool additionally needs no
+//     write grant of any kind, so pointing MG_PREFLIGHT_DSN at a read-only role
+//     is supported and adds a third, independent layer.
 //  2. NO SECRET EGRESS. Decrypted JWTs, ciphertext, and key material never reach
 //     stdout, stderr, or the exit status. Per row the report carries the org id,
 //     a pass/fail status, a failure class, and non-secret envelope metadata
@@ -96,12 +99,28 @@ type rowReport struct {
 	Detail string `json:"detail,omitempty"`
 }
 
+// intCfgReport names one integration_configs row that cannot be opened under
+// the current DEK. org id and provider are ownership routing information, not
+// secrets; the encrypted config payload itself is never read out.
+type intCfgReport struct {
+	OrgID     string `json:"org_id"`
+	Provider  string `json:"provider"`
+	Enabled   bool   `json:"enabled"`
+	UpdatedAt string `json:"updated_at_utc"`
+	Class     string `json:"class"`
+	CTBytes   int    `json:"ciphertext_bytes,omitempty"`
+}
+
 type report struct {
 	GeneratedAtUTC string `json:"generated_at_utc"`
 	Environment    string `json:"environment"`
 	DBHost         string `json:"db_host"`
 	CurrentDEKID   string `json:"current_dek_id"`
 	SignerLoaded   bool   `json:"signer_loaded"`
+
+	// SchemaInitialized is false on a database that has never been migrated —
+	// a legitimate fresh install, which the preflight passes rather than blocks.
+	SchemaInitialized bool `json:"schema_initialized"`
 
 	IdentityPairClosed bool `json:"identity_pair_constraint_validated"`
 	// JTIColumnPresent is false before migration 044 is applied — the normal
@@ -125,9 +144,12 @@ type report struct {
 
 	// Advisory only — integration_configs.config_enc is not decrypted by the
 	// startup gate, so an orphaned row here degrades LCFL/integrations
-	// silently at runtime instead of failing the boot.
-	IntegrationConfigsChecked int `json:"integration_configs_checked"`
-	IntegrationConfigsFailed  int `json:"integration_configs_failed"`
+	// silently at runtime instead of failing the boot. Silent is the problem:
+	// the failing rows are enumerated so the affected owners are knowable
+	// rather than rediscovered when an integration mysteriously does nothing.
+	IntegrationConfigsChecked int            `json:"integration_configs_checked"`
+	IntegrationConfigsFailed  int            `json:"integration_configs_failed"`
+	IntegrationConfigRows     []intCfgReport `json:"integration_config_failures,omitempty"`
 
 	Rows []rowReport `json:"rows"`
 
@@ -289,6 +311,23 @@ func collect(
 	signer *license.Signer,
 	rep *report,
 ) error {
+	// A database that has never been migrated has no licenses table, so it holds
+	// no encrypted rows and nothing can conflict with the DEK the new release
+	// will run under. Answer that honestly and pass, rather than erroring into
+	// exit 2 and blocking a legitimate first install. This lives here, not in
+	// the Helm template, because the template is rendered both by `helm upgrade`
+	// and by ArgoCD's `helm template` — and only the binary sees the truth.
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM information_schema.tables
+			WHERE table_schema='public' AND table_name='licenses'
+		)`).Scan(&rep.SchemaInitialized); err != nil {
+		return fmt.Errorf("probe licenses table: %w", err)
+	}
+	if !rep.SchemaInitialized {
+		return nil
+	}
+
 	// Mirror of backfillLicenseJWTJTIs' closure probe. Once 045 is validated the
 	// gate stops decrypting historical tokens entirely and only checks the pair
 	// invariant — the preflight must model the same branch.
@@ -528,23 +567,68 @@ func checkIntegrationConfigs(ctx context.Context, tx pgx.Tx, cr *crypto.Crypto, 
 	if !present {
 		return nil
 	}
-	rows, err := tx.Query(ctx,
-		`SELECT config_enc FROM integration_configs WHERE config_enc IS NOT NULL`)
+	rows, err := tx.Query(ctx, `
+		SELECT org_id, provider, enabled, updated_at, config_enc
+		FROM integration_configs
+		WHERE config_enc IS NOT NULL
+		ORDER BY org_id, provider`)
 	if err != nil {
 		return fmt.Errorf("query integration configs: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var enc []byte
-		if err := rows.Scan(&enc); err != nil {
+		var (
+			orgID, provider string
+			enabled         bool
+			updatedAt       time.Time
+			enc             []byte
+		)
+		if err := rows.Scan(&orgID, &provider, &enabled, &updatedAt, &enc); err != nil {
 			return fmt.Errorf("scan integration config: %w", err)
 		}
 		rep.IntegrationConfigsChecked++
 		if _, err := cr.Decrypt(enc, handler.LabelConfig); err != nil {
 			rep.IntegrationConfigsFailed++
+			rep.IntegrationConfigRows = append(rep.IntegrationConfigRows, intCfgReport{
+				OrgID:     orgID,
+				Provider:  provider,
+				Enabled:   enabled,
+				UpdatedAt: updatedAt.UTC().Format(time.RFC3339),
+				Class:     classifyConfigFailure(cr, enc),
+				CTBytes:   ciphertextLen(enc),
+			})
 		}
 	}
 	return rows.Err()
+}
+
+// classifyConfigFailure reuses the license-row reasoning for a config payload:
+// the column label is AES-GCM additional authenticated data, so an envelope
+// sealed under the sibling label fails identically to one sealed under a
+// replaced key. Any decrypted plaintext is discarded without being inspected.
+func classifyConfigFailure(cr *crypto.Crypto, enc []byte) string {
+	var meta envelopeMeta
+	if err := json.Unmarshal(enc, &meta); err != nil {
+		return classNotEnvelope
+	}
+	if _, err := cr.Decrypt(enc, handler.LabelJWT); err == nil {
+		return classAADMislabeled
+	}
+	return classKeyMismatch
+}
+
+// ciphertextLen reports the envelope's ciphertext size — a non-secret shape
+// signal that distinguishes an empty-ish payload from a substantial one.
+func ciphertextLen(enc []byte) int {
+	var meta envelopeMeta
+	if err := json.Unmarshal(enc, &meta); err != nil {
+		return 0
+	}
+	ct, err := base64.StdEncoding.DecodeString(meta.CT)
+	if err != nil {
+		return 0
+	}
+	return len(ct)
 }
 
 func emit(rep *report, jsonPath string) error {
@@ -562,6 +646,12 @@ func emit(rep *report, jsonPath string) error {
 	w := os.Stderr
 	fmt.Fprintf(w, "\n=== license DEK decrypt preflight — %s ===\n", rep.Environment)
 	fmt.Fprintf(w, "db host              : %s\n", rep.DBHost)
+	if !rep.SchemaInitialized {
+		fmt.Fprintf(w, "schema               : NOT INITIALIZED — no licenses table\n")
+		fmt.Fprintf(w, "\nPREFLIGHT PASS — nothing encrypted exists yet; a first install cannot\n")
+		fmt.Fprintf(w, "conflict with the current DEK.\n")
+		return nil
+	}
 	fmt.Fprintf(w, "current dek_id       : %s\n", rep.CurrentDEKID)
 	fmt.Fprintf(w, "signer loaded        : %t%s\n", rep.SignerLoaded,
 		map[bool]string{true: "", false: "   <-- verify leg NOT exercised"}[rep.SignerLoaded])
@@ -575,6 +665,14 @@ func emit(rep *report, jsonPath string) error {
 	fmt.Fprintf(w, "pair inconsistencies : %d\n", rep.PairInconsistent)
 	fmt.Fprintf(w, "integration configs  : %d checked, %d undecryptable (advisory, non-gating)\n",
 		rep.IntegrationConfigsChecked, rep.IntegrationConfigsFailed)
+	if len(rep.IntegrationConfigRows) > 0 {
+		fmt.Fprintf(w, "\nundecryptable integration configs (advisory — these fail SILENTLY at use time,\n")
+		fmt.Fprintf(w, "deserializing as empty rather than erroring; owners must re-save the config):\n")
+		for _, c := range rep.IntegrationConfigRows {
+			fmt.Fprintf(w, "  %-40s %-8s enabled=%-5t %-22s %-26s %d ct bytes\n",
+				c.OrgID, c.Provider, c.Enabled, c.UpdatedAt, c.Class, c.CTBytes)
+		}
+	}
 	if rep.RowsFailed > 0 {
 		fmt.Fprintf(w, "\nfailing rows:\n")
 		for _, r := range rep.Rows {

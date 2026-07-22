@@ -132,6 +132,37 @@ serviceAccount:
 migrations:
   enabled: false
 
+# D-24 — mandatory blocking pre-deploy gate for the fail-closed migration-044
+# license-JWT identity backfill (see templates/dek-preflight-hook-job.yaml for
+# the full rationale — the 2026-07-22 staging outage this closes). Default
+# true so disabling it is an explicit, reviewable `--set
+# dekPreflight.enabled=false` rather than a silent gap — the escape hatch for a
+# genuine emergency deploy, not a routine toggle. This flag is the ONLY gate:
+# the template deliberately does not test .Release.IsUpgrade, which is always
+# false under ArgoCD's `helm template` rendering and would quietly disable the
+# hook in the GitOps path. A fresh, un-migrated database is handled inside the
+# binary instead (it reports schema_not_initialized and exits 0).
+#
+# ROLLOUT ORDER — this is why the default is false, and it is temporary.
+# The hook runs /usr/local/bin/metricguard-dek-preflight out of the API image.
+# That binary is added to apps/api/Dockerfile in this same change, so NO image
+# built before it contains the binary. ArgoCD tracks `main` for the chart while
+# image.tag lags behind it, so enabling this by default would ship a PreSync
+# hook that fails with "executable file not found" against the currently
+# deployed image — blocking every sync in staging AND production. That is the
+# deploy path breaking itself, which is worse than the outage it prevents.
+# Two-phase, mirroring how migrations 044/045 stage their own invariant:
+#   1. merge this (enabled:false) + let CI build an image carrying the binary;
+#   2. once an env runs an image built at/after that commit, set
+#      dekPreflight.enabled: true in that env's values file.
+# Step 2 is REQUIRED, not optional — until it happens this gate is inert.
+dekPreflight:
+  enabled: false
+  # activeDeadlineSeconds ceiling for the preflight Job. The binary's own
+  # -timeout defaults to 2 minutes; 120s here keeps the Job wall-clock in
+  # line with that and with migration-job.yaml's own ceiling.
+  activeDeadlineSeconds: 120
+
 # Audit batch rank=35 — one-shot label_name backfill Job.
 # Disabled by default. To run on staging/prod:
 #   helm upgrade --reuse-values --set backfill.labelName.enabled=true

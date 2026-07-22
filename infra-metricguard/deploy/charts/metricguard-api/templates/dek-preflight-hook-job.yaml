@@ -1,0 +1,120 @@
+{{- /*
+D-24 — mandatory blocking pre-deploy gate for the fail-closed migration-044
+license-JWT identity backfill (cmd/server/secrets.go:backfillLicenseJWTJTIs).
+That backfill runs synchronously before the HTTP listener and os.Exit(1)s
+outside dev if any licenses row's jwt_token_enc cannot be decrypted/verified
+under the current DEK. Staging took a full outage on 2026-07-22 because that
+was discovered from a crash-looping pod instead of before the deploy. This
+Job runs cmd/dek-preflight (READ-ONLY — see that binary's package doc) as a
+blocking Helm hook so a failing gate aborts the release instead of shipping a
+pod that will crash-loop on the same data.
+
+Deliberately NOT gated on .Release.IsUpgrade. This chart is rendered by two
+different things: `helm upgrade` by hand, and ArgoCD, which renders with
+`helm template` — where .Release.IsUpgrade is ALWAYS false. Gating on it
+would silently make this hook render never in the GitOps path that actually
+deploys this service, i.e. a gate that reads as present and enforces
+nothing. The only gate is the values flag.
+
+The fresh-install case is handled where it can be handled honestly: inside
+the binary. On a database whose `licenses` table does not exist yet, the
+preflight reports schema_not_initialized and exits 0 — there are no
+encrypted rows, so there is nothing that can conflict with the DEK. That
+answer is correct under every renderer and every invocation path, including
+an operator running the binary by hand.
+*/ -}}
+{{- if .Values.dekPreflight.enabled }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "metricguard-api.fullname" . }}-dek-preflight-{{ .Release.Revision }}
+  labels:
+    {{- include "metricguard-api.labels" . | nindent 4 }}
+    app.kubernetes.io/component: dek-preflight
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    # Lower (earlier) than migration-job.yaml's weight "0" — the preflight
+    # must run against the PRE-migration schema/data, before 044 lands and
+    # before the migrate Job's own hook fires.
+    "helm.sh/hook-weight": "-10"
+    # NOT hook-failed: a failed preflight Job is kept so its logs
+    # (`kubectl logs job/<name> -n metricguard`) remain readable after the
+    # release aborts. hook-succeeded still cleans up on a passing run.
+    "helm.sh/hook-delete-policy": before-hook-creation,hook-succeeded
+spec:
+  # A non-zero exit must abort the release, never be silently retried into a
+  # pass — so no restarts and no backoff.
+  backoffLimit: 0
+  activeDeadlineSeconds: {{ .Values.dekPreflight.activeDeadlineSeconds | default 120 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: dek-preflight
+        {{- include "metricguard-api.selectorLabels" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ include "metricguard-api.fullname" . }}
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: dek-preflight
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - /usr/local/bin/metricguard-dek-preflight
+            - -env={{ .Values.environment | default .Release.Namespace }}
+          env:
+            - name: MG_DB_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: host
+            - name: MG_DB_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: port
+            - name: MG_DB_NAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: dbname
+            - name: MG_DB_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: username
+            - name: MG_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.db.externalSecretName }}
+                  key: password
+            - name: MG_DB_SSLMODE
+              value: {{ .Values.db.sslMode }}
+            - name: MG_CRYPTO_DEK
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: crypto-data-key
+            - name: MG_JWT_PRIVATE_KEY_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.integrations.secretName }}
+                  key: jwt-private-key-pem
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+{{- end }}

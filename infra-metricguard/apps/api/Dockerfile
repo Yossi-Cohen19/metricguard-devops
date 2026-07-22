@@ -31,6 +31,15 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -ldflags="-s -w" -o /bin/metricguard-backfill-label-name ./cmd/backfill-label-name
 
+# D-24 — the read-only migration-044 pre-deploy gate. Lives in the same image
+# for the same reason as the backfill binary above: the pre-upgrade Helm hook
+# Job (templates/dek-preflight-hook-job.yaml) reuses `image.repository:tag`
+# rather than needing a second ECR repo + tag bump, and shipping it here means
+# the gate is byte-identical to what a fresh `docker build` of this Dockerfile
+# would run at HEAD — there is no separate build path to drift out of sync.
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -ldflags="-s -w" -o /bin/metricguard-dek-preflight ./cmd/dek-preflight
+
 # --- Runtime stage ---
 FROM alpine:3.21
 
@@ -40,6 +49,7 @@ RUN apk add --no-cache ca-certificates tzdata && \
 
 COPY --from=builder /bin/metricguard-api /usr/local/bin/metricguard-api
 COPY --from=builder /bin/metricguard-backfill-label-name /usr/local/bin/metricguard-backfill-label-name
+COPY --from=builder /bin/metricguard-dek-preflight /usr/local/bin/metricguard-dek-preflight
 COPY migrations/ /migrations/
 
 USER mg:mg
