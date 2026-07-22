@@ -39,6 +39,31 @@ _MARKERS = (
 _MAX_PRINTABLE_PREFIX = 512
 _PINNED_DOTNET_SDK_VERSION = "10.0.302"
 _PINNED_DOTNET_RUNTIME_VERSION = "10.0.10"
+# A published self-contained .NET helper carries TWO distinct version strings,
+# not one: the three-component product version (``Version:      10.0.10``) and
+# the four-component native file version emitted by CoreCLR's native build
+# (``@(#)Version 10.0.1026.32716``).  Requiring the observed set to be exactly
+# ``[_PINNED_DOTNET_RUNTIME_VERSION]`` was therefore unsatisfiable for every
+# real helper: it rejected the 10.0.5 bytes as ``10.0.5,10.0.526.15411`` and
+# the 10.0.10 bytes as ``10.0.10,10.0.1026.32716``.  The guard only ever passed
+# against synthetic fixtures that injected the product string alone, so it had
+# never run green on a producer-shaped input.
+#
+# The correction is a scope fix, not a relaxation.  Both versions stay pinned;
+# drift in either is still a hard failure requiring a fresh source-bound
+# review.  The file version is recorded per reviewed (runtime, RID) pair
+# because it is a property of the CoreCLR build, not something derivable from
+# the product version.
+_PINNED_DOTNET_RUNTIME_FILE_VERSIONS = frozenset(
+    {
+        # Reviewed 2026-07-22 against the osx-arm64 self-contained publish of
+        # runtime 10.0.10 produced by SDK 10.0.302
+        # (mg-cs-ssa sha256 0ed30743e5c16615ade5bcb7433b50a6e589c7ae51c22180a43db1c27cd6d0fc).
+        # Additional RIDs must be measured and added here after review; an
+        # unreviewed file version fails closed by design.
+        "10.0.1026.32716",
+    }
+)
 _REDACTED_TARGET = "<staged-native-helper>"
 _SANITIZER_COMPONENT = "scripts/factory/sanitize_native_build_paths.py"
 _MACHO_MAGICS = frozenset(
@@ -525,11 +550,27 @@ def sanitize_native_build_paths(path: Path | str, *, expected_count: int) -> dic
         )
 
     runtime_versions = _runtime_versions(before)
-    if runtime_versions != [_PINNED_DOTNET_RUNTIME_VERSION]:
-        observed = ",".join(runtime_versions) if runtime_versions else "<absent>"
+    observed = ",".join(runtime_versions) if runtime_versions else "<absent>"
+    product_versions = [v for v in runtime_versions if v.count(".") == 2]
+    file_versions = [v for v in runtime_versions if v.count(".") == 3]
+    if product_versions != [_PINNED_DOTNET_RUNTIME_VERSION]:
         raise SanitizationError(
             ".NET runtime version context does not match the reviewed pin: "
             f"observed={observed} expected={_PINNED_DOTNET_RUNTIME_VERSION}"
+        )
+    unreviewed_file_versions = sorted(
+        set(file_versions) - _PINNED_DOTNET_RUNTIME_FILE_VERSIONS
+    )
+    if unreviewed_file_versions:
+        raise SanitizationError(
+            ".NET native file version is not a reviewed pin: "
+            f"observed={','.join(unreviewed_file_versions)} "
+            f"reviewed={','.join(sorted(_PINNED_DOTNET_RUNTIME_FILE_VERSIONS))}"
+        )
+    if len(runtime_versions) != len(product_versions) + len(file_versions):
+        raise SanitizationError(
+            ".NET runtime version context contains an unrecognized version shape: "
+            f"observed={observed}"
         )
 
     counts = Counter(candidate.mapping.identity_class for candidate in candidates)
@@ -597,6 +638,7 @@ def sanitize_native_build_paths(path: Path | str, *, expected_count: int) -> dic
         "reviewed_provenance": {
             "dotnet_sdk_version": _PINNED_DOTNET_SDK_VERSION,
             "dotnet_runtime_version": _PINNED_DOTNET_RUNTIME_VERSION,
+            "dotnet_runtime_file_versions": sorted(_PINNED_DOTNET_RUNTIME_FILE_VERSIONS),
         },
         "expected_count": expected_count,
         "observed_count": len(candidates),
