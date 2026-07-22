@@ -1,6 +1,6 @@
 import { Gift } from 'lucide-react';
-import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { CouponStatusToggle } from '@/components/admin/coupon-status-toggle.client';
 
 export interface CouponRow {
   code: string;
@@ -82,18 +82,14 @@ export function CouponTable({
                         {c.credits_granted}
                       </td>
                       <td className="py-3 pl-4">
-                        {c.expired ? (
-                          <Badge
-                            variant="outline"
-                            className="border-muted-foreground/30 text-muted-foreground"
-                          >
-                            Expired
-                          </Badge>
-                        ) : c.active ? (
-                          <Badge variant="success">Active</Badge>
-                        ) : (
-                          <Badge variant="outline">Disabled</Badge>
-                        )}
+                        {/* G1: the badge is now a control — see
+                            <CouponStatusToggle/> for why expired rows stay
+                            badge-only. */}
+                        <CouponStatusToggle
+                          code={c.code}
+                          active={c.active}
+                          expired={c.expired}
+                        />
                       </td>
                       <td className="py-3 pl-4 text-xs text-muted-foreground">
                         {new Date(c.expires_at).toLocaleDateString()}

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { Building2, UserPlus } from 'lucide-react';
 import { FinOpsDebtHero } from '@/components/admin/finops-debt-hero';
@@ -6,6 +6,14 @@ import { AdminKPI } from '@/components/admin/admin-kpi';
 import { CouponTable } from '@/components/admin/coupon-table';
 import { AdminHeader } from '@/components/admin/admin-header';
 import { ZeroStateChip } from '@/components/admin/zero-state-chip';
+
+// CouponTable now renders <CouponStatusToggle/> (a client component wiring the
+// G1 coupon-revocation route), which calls useRouter. Mocking the router lets
+// the existing assertions below keep testing exactly what they tested before.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }),
+}));
+
 
 /**
  * Inc 12 Task 12.9 — composite smoke pin.

@@ -31,6 +31,7 @@ func adminMutationRouter(h *AdminHandler) *chi.Mux {
 	r.Post("/api/v1/admin/orgs/{org_id}/adjust-credits", h.AdjustOrgCredits)
 	r.Post("/api/v1/admin/orgs/{org_id}/grant-license", h.GrantLicense)
 	r.Post("/api/v1/admin/coupons", h.CreateCoupon)
+	r.Post("/api/v1/admin/coupons/{code}/set-active", h.SetCouponActive)
 	r.Get("/api/v1/admin/audit-log", h.AuditLog)
 	return r
 }

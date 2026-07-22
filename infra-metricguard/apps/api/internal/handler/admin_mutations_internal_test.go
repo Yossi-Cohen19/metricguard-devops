@@ -125,3 +125,32 @@ func TestValidateCouponInput(t *testing.T) {
 		})
 	}
 }
+
+// The coupon revocation route takes its code from a URL segment, so the shared
+// shape check is what stops a path-ish or unbounded segment from reaching the
+// query. Pure — no DB needed.
+func TestValidateCouponCode_RejectsPathishSegments(t *testing.T) {
+	cases := []struct {
+		name    string
+		code    string
+		wantErr bool
+	}{
+		{"plain", "METRICGUARD-BETA", false},
+		{"underscore", "G1_REVOKE_PROBE", false},
+		{"lower case ok", "metricguard-beta", false},
+		{"empty", "", true},
+		{"traversal", "../admin", true},
+		{"nested path", "FOO/stats", true},
+		{"encoded slash remnant", "FOO%2Fstats", true},
+		{"sql-ish", "FOO' OR '1'='1", true},
+		{"too long", strings.Repeat("A", 65), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateCouponCode(tc.code)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("validateCouponCode(%q) err=%v, wantErr=%v", tc.code, err, tc.wantErr)
+			}
+		})
+	}
+}

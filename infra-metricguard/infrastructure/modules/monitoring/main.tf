@@ -201,21 +201,45 @@ resource "aws_cloudwatch_metric_alarm" "alb_elb_5xx" {
 resource "aws_cloudwatch_metric_alarm" "alb_no_healthy_hosts" {
   for_each            = var.enable_alb_alarms ? var.alb_target_groups : {}
   alarm_name          = "${local.name_prefix}-alb-${each.key}-no-healthy-hosts"
-  namespace           = "AWS/ApplicationELB"
-  metric_name         = "HealthyHostCount"
   comparison_operator = "LessThanThreshold"
   threshold           = 1
   evaluation_periods  = 2
-  period              = 60
-  statistic           = "Maximum"
-  dimensions = {
-    LoadBalancer = local.resolved_alb_arn_suffix
-    TargetGroup  = each.value
+  alarm_description   = "Target group ${each.key} has no healthy hosts, or has stopped reporting them entirely. Deregistered targets do NOT raise UnHealthyHostCount, so that alarm cannot see this state."
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+  treat_missing_data  = "breaching"
+
+  # FILL(m1, 0) rather than a bare metric. When a target group empties
+  # completely the ALB stops publishing HealthyHostCount at all, and a bare
+  # metric alarm then has nothing to evaluate: measured on staging 2026-07-22,
+  # a bare alarm with treat_missing_data="breaching" took 9m06s to reach ALARM
+  # after the targets were removed, because CloudWatch waits out a long
+  # absence window before concluding the data is really gone. FILL substitutes
+  # an explicit 0 for the missing datapoints, so the alarm evaluates on the
+  # normal 2x60s cadence instead. treat_missing_data stays "breaching" as a
+  # backstop for the case where FILL itself returns nothing.
+  metric_query {
+    id          = "healthy"
+    expression  = "FILL(m1, 0)"
+    label       = "HealthyHostCount (absent => 0)"
+    return_data = true
   }
-  alarm_description  = "Target group ${each.key} has no healthy hosts (or has stopped reporting). Deregistered targets do NOT raise UnHealthyHostCount, so that alarm cannot see this."
-  alarm_actions      = [aws_sns_topic.alerts.arn]
-  ok_actions         = [aws_sns_topic.alerts.arn]
-  treat_missing_data = "breaching"
+
+  metric_query {
+    id          = "m1"
+    return_data = false
+
+    metric {
+      namespace   = "AWS/ApplicationELB"
+      metric_name = "HealthyHostCount"
+      period      = 60
+      stat        = "Maximum"
+      dimensions = {
+        LoadBalancer = local.resolved_alb_arn_suffix
+        TargetGroup  = each.value
+      }
+    }
+  }
 
   lifecycle {
     precondition {

@@ -1,6 +1,14 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CouponTable } from '../coupon-table';
+
+// CouponTable now renders <CouponStatusToggle/> (a client component wiring the
+// G1 coupon-revocation route), which calls useRouter. Mocking the router lets
+// the existing assertions below keep testing exactly what they tested before.
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ refresh: vi.fn(), replace: vi.fn(), push: vi.fn() }),
+}));
+
 
 const makeRows = (n: number) =>
   Array.from({ length: n }, (_, i) => ({

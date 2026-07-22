@@ -462,6 +462,9 @@ func main() {
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/orgs/{org_id}/adjust-credits", adminH.AdjustOrgCredits)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/orgs/{org_id}/grant-license", adminH.GrantLicense)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/coupons", adminH.CreateCoupon)
+		// Coupon revocation (BETA_PLAN v2 §2.3 G1): the only writer of
+		// coupons.active. Both read paths (Redeem, Validate) already gate on it.
+		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Post("/admin/coupons/{code}/set-active", adminH.SetCouponActive)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs", adminH.ListOrgs)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/orgs/{org_id}", adminH.OrgDetail)
 		r.With(middleware.AdminGuard(cfg.AdminUserID, cfg.AdminAPISecret)).Get("/admin/reports/{report_id}/raw", adminH.RawReport)

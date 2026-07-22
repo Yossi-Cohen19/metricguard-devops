@@ -606,8 +606,11 @@ func isCouponCodeChar(rn rune) bool {
 		(rn >= '0' && rn <= '9') || rn == '-' || rn == '_'
 }
 
-// validateCouponInput checks the coupon fields. Pure (unit-tested).
-func validateCouponInput(code string, credits, expiresInDays int, maxRedemptions *int) error {
+// validateCouponCode bounds the coupon code shape. Shared by the create path
+// (body field) and the set-active path (URL segment), so the revocation route
+// can never be used to smuggle an unbounded or path-traversing segment into a
+// query. Pure (unit-tested).
+func validateCouponCode(code string) error {
 	code = strings.TrimSpace(code)
 	if n := len(code); n < 3 || n > 64 {
 		return errors.New("code must be 3-64 characters")
@@ -616,6 +619,14 @@ func validateCouponInput(code string, credits, expiresInDays int, maxRedemptions
 		if !isCouponCodeChar(rn) {
 			return errors.New("code may contain only letters, digits, '-' and '_'")
 		}
+	}
+	return nil
+}
+
+// validateCouponInput checks the coupon fields. Pure (unit-tested).
+func validateCouponInput(code string, credits, expiresInDays int, maxRedemptions *int) error {
+	if err := validateCouponCode(code); err != nil {
+		return err
 	}
 	if credits <= 0 || credits > 100000 {
 		return errors.New("credits must be 1-100000")
@@ -698,6 +709,112 @@ func (h *AdminHandler) CreateCoupon(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Info("admin mutation applied", "action", "coupon.create", "code", code, "credits", req.Credits)
 	writeJSON(w, http.StatusOK, map[string]any{"applied": true, "code": code, "credits": req.Credits})
+}
+
+// --- Disable / re-enable a coupon (P5-ADMIN-010) ---
+
+type setCouponActiveRequest struct {
+	ActionID string `json:"action_id"`
+	Reason   string `json:"reason"`
+	Active   bool   `json:"active"`
+}
+
+// SetCouponActive flips coupons.active — the revocation lever for a public
+// promo code. The column and both read paths already existed (Redeem returns
+// 410 coupon_inactive and Validate returns valid=false/coupon_inactive when
+// active is false); this is the only writer, so before it existed a published
+// code could be stopped only by waiting for its expiry or by an out-of-band
+// database UPDATE with no audit trail.
+//
+// Already-granted credits are NOT clawed back: redemption is a one-way wallet
+// top-up (no coupon-linked reversal exists), so disabling stops future
+// redemptions only.
+//
+// The lookup is case-insensitive and returns the stored code. Codes are stored
+// as supplied at creation while Redeem/Validate/AdminStats upper-case their
+// input, so an exact-match-only revocation route would 404 on a coupon created
+// in lower case — precisely when the lever is needed most.
+//
+// POST /api/v1/admin/coupons/{code}/set-active  {action_id, reason, active}
+func (h *AdminHandler) SetCouponActive(w http.ResponseWriter, r *http.Request) {
+	code := strings.TrimSpace(chi.URLParam(r, "code"))
+	if err := validateCouponCode(code); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	var req setCouponActiveRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAdminMutationBody)).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	if err := validateMutationCommon(req.ActionID, req.Reason); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	actor := r.Header.Get("X-Admin-User-ID")
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	tx, err := h.db.Begin(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	// FOR UPDATE holds the same row lock Redeem takes, so a flip cannot
+	// interleave with an in-flight redemption's active check.
+	var (
+		storedCode string
+		curActive  bool
+	)
+	err = tx.QueryRow(ctx,
+		`SELECT code, active FROM coupons WHERE UPPER(code) = UPPER($1) FOR UPDATE`,
+		code,
+	).Scan(&storedCode, &curActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "coupon not found"})
+		return
+	}
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+
+	// Coupons are global → org_id is "", matching coupon.create.
+	before := jsonState(map[string]any{"code": storedCode, "active": curActive})
+	after := jsonState(map[string]any{"code": storedCode, "active": req.Active})
+	claimed, err := claimAdminAction(ctx, tx, req.ActionID, actor, "", "coupon.set_active", req.Reason, before, after)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if !claimed {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"applied": false, "already_applied": true, "code": storedCode,
+		})
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE coupons SET active = $1 WHERE code = $2`,
+		req.Active, storedCode,
+	); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "db error"})
+		return
+	}
+	if err := tx.Commit(ctx); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "commit failed"})
+		return
+	}
+
+	h.log.Info("admin mutation applied", "action", "coupon.set_active",
+		"code", storedCode, "active", req.Active, "changed", curActive != req.Active)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"applied": true, "code": storedCode, "active": req.Active,
+		"changed": curActive != req.Active,
+	})
 }
 
 // --- Audit log read (P5-ADMIN-012) ---
