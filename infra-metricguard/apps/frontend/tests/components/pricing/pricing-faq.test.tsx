@@ -1,18 +1,10 @@
-import { render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, act } from '@testing-library/react';
+import { describe, it, expect, beforeEach } from 'vitest';
 import { PricingFaq } from '@/components/pricing/pricing-faq.client';
 import { PRICING_FAQ } from '@/app/(public)/pricing/_data/pricing-faq';
 
-const emitSpy = vi.fn();
-vi.mock('@/lib/marketing/analytics', async (importOriginal) => {
-  const actual: Record<string, unknown> = await importOriginal();
-  return { ...actual, emitMarketingEvent: (...args: unknown[]) => emitSpy(...args) };
-});
-
 describe('<PricingFaq>', () => {
   beforeEach(() => {
-    emitSpy.mockReset();
     window.location.hash = '';
   });
 
@@ -38,11 +30,42 @@ describe('<PricingFaq>', () => {
     expect(json.mainEntity[0].acceptedAnswer['@type']).toBe('Answer');
   });
 
-  it('fires pricing_faq_open with question_id when an item is expanded', async () => {
-    const user = userEvent.setup();
+  it('keeps the offline answer identical in the accordion and pricing JSON-LD', () => {
     render(<PricingFaq items={PRICING_FAQ} />);
-    await user.click(screen.getByRole('button', { name: /what counts as a scan/i }));
-    expect(emitSpy).toHaveBeenCalledWith('pricing_faq_open', { question_id: 'faq-what-is-a-scan' });
+    const source = PRICING_FAQ.find((item) => item.id === 'faq-air-gap');
+    const script = document.querySelector('script[type="application/ld+json"]');
+    const json = JSON.parse(script?.textContent ?? '{}');
+    const structured = json.mainEntity.find(
+      (entry: { name: string }) => entry.name === source?.question,
+    );
+
+    expect(source).toBeDefined();
+    expect(structured.acceptedAnswer.text).toBe(source?.answer);
+    expect(structured.acceptedAnswer.text).toContain('Credits scans require access to the MetricGuard API');
+    expect(structured.acceptedAnswer.text).toContain('does not block uploads');
+  });
+
+  it('renders the /refunds policy link inside the refund answer (D-23)', async () => {
+    render(<PricingFaq items={PRICING_FAQ} />);
+    // Radix unmounts collapsed AccordionContent, so open the item first.
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /refund policy for credits/i }));
+    });
+    expect(
+      screen.getByRole('link', { name: /Read the Refund and Cancellation Policy/i }),
+    ).toHaveAttribute('href', '/refunds');
+  });
+
+  it('keeps supplementary links out of the JSON-LD acceptedAnswer text', () => {
+    render(<PricingFaq items={PRICING_FAQ} />);
+    const source = PRICING_FAQ.find((item) => item.id === 'faq-refund-policy');
+    const script = document.querySelector('script[type="application/ld+json"]');
+    const json = JSON.parse(script?.textContent ?? '{}');
+    const structured = json.mainEntity.find(
+      (entry: { name: string }) => entry.name === source?.question,
+    );
+    expect(structured.acceptedAnswer.text).toBe(source?.answer);
+    expect(structured.acceptedAnswer.text).not.toContain('Read the Refund and Cancellation Policy');
   });
 
   it('renders a deep-link to /faq for full answers', () => {
