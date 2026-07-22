@@ -506,7 +506,8 @@ func (h *FindingsHandler) CreateJiraIssue(w http.ResponseWriter, r *http.Request
 	// Load the finding
 	var f model.Finding
 	err := h.db.QueryRow(ctx,
-		`SELECT id, rule_id, severity, message, repository, file_path, jira_issue_key
+		`SELECT id, rule_id, severity, message, repository, file_path,
+		        COALESCE(jira_issue_key, '') AS jira_issue_key
 		 FROM findings WHERE id = $1 AND org_id = $2`,
 		findingID, orgID,
 	).Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository, &f.FilePath, &f.JiraIssueKey)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -188,6 +189,15 @@ func TestFindingsJira_PreSeededKeyReturns409(t *testing.T) {
 	const org = "org_jira_preseeded"
 	id := seedFindingForJira(t, pool, org, "acme/payments", "PROJ-123")
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id=$1`, org) })
+	var seededKey string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT jira_issue_key FROM findings WHERE id = $1`, id,
+	).Scan(&seededKey); err != nil {
+		t.Fatalf("read seeded jira_issue_key: %v", err)
+	}
+	if seededKey != "PROJ-123" {
+		t.Fatalf("seeded jira_issue_key: got %q want PROJ-123", seededKey)
+	}
 
 	rec := postCreateJira(t, h, org, id)
 	if rec.Code != http.StatusConflict {
@@ -209,6 +219,15 @@ func TestFindingsJira_SuccessPersistsKey(t *testing.T) {
 	const org = "org_jira_success"
 	id := seedFindingForJira(t, pool, org, "acme/payments", "")
 	t.Cleanup(func() { _, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id=$1`, org) })
+	var seededNull bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT jira_issue_key IS NULL FROM findings WHERE id = $1`, id,
+	).Scan(&seededNull); err != nil {
+		t.Fatalf("read NULL jira_issue_key state: %v", err)
+	}
+	if !seededNull {
+		t.Fatal("success fixture must exercise a NULL jira_issue_key")
+	}
 
 	rec := postCreateJira(t, h, org, id)
 	if rec.Code != http.StatusCreated {
@@ -236,7 +255,7 @@ func TestFindingsJira_SuccessPersistsKey(t *testing.T) {
 // Pin for audit batch rank=10 (commit 2341e0992). Two concurrent
 // CreateJiraIssue calls against the same empty-keyed finding: BOTH hit
 // Jira (the empty-key check at handler L394 is non-atomic), but the
-// UPDATE's `AND (jira_issue_key IS NULL OR = '')` predicate lets exactly
+// UPDATE's NULL-or-empty jira_issue_key predicate lets exactly
 // one win. The loser returns 409 with orphan_jira_issue in the body
 // (the operator must reconcile the orphan ticket in Jira manually).
 func TestFindingsJira_ConcurrentRaceLetsOneWin(t *testing.T) {
@@ -247,11 +266,25 @@ func TestFindingsJira_ConcurrentRaceLetsOneWin(t *testing.T) {
 	// winner from the loser in the assertions.
 	keyCounter := 0
 	var keyMu sync.Mutex
+	bothRequestsArrived := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		keyMu.Lock()
 		keyCounter++
 		key := "RACE-" + uuid.NewString()[:8]
+		if keyCounter == 2 {
+			close(bothRequestsArrived)
+		}
 		keyMu.Unlock()
+		// Hold the first Jira response until both handlers have completed their
+		// empty-key SELECT and reached Jira. This deterministically exercises the
+		// guarded UPDATE race instead of sometimes taking the equally-valid early
+		// 409 path after the first request has already persisted its key.
+		select {
+		case <-bothRequestsArrived:
+		case <-time.After(3 * time.Second):
+			http.Error(w, "second Jira request did not arrive", http.StatusGatewayTimeout)
+			return
+		}
 		_ = r
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"key":"` + key + `"}`))
