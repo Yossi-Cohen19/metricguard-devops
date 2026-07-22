@@ -163,8 +163,8 @@ except ImportError:  # Direct execution with scripts/factory on sys.path.
     )
 
 RUNNER_VERSION = (
-    "f0-counted-runner/1.5.0 "
-    "(protected carrier + target build environment + post-lock binding 2026-07-22)"
+    "f0-counted-runner/1.6.0 "
+    "(replica-specific builder provenance + post-lock binding 2026-07-22)"
 )
 
 PY_LIMITED_API_HEX = "0x030B0000"  # CPython 3.11 stable-ABI floor
@@ -194,6 +194,7 @@ _PRODUCTION_TARGETS = (
     "oci-linux-arm64",
 )
 _SAFE_INVOCATION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
+_SAFE_BUILDER_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
 
 # Fallback pins if the worktree lacks factory/f0-toolchain-requirements.txt
 # (kept in lockstep with that file; re-verified 2026-07-20 on locked main).
@@ -752,6 +753,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="stable non-secret counted-build invocation identifier",
     )
     p.add_argument(
+        "--production-builder-id",
+        default=None,
+        help="stable non-secret protected builder identifier",
+    )
+    p.add_argument(
+        "--runner-attestation-sha256",
+        default=None,
+        help="sha256 of the protected runner attestation; must equal the "
+        "replica-specific AMI digest in ARTIFACT_INPUT_LOCK",
+    )
+    p.add_argument(
         "--production-output-build-version",
         choices=ALL_VERSIONS,
         default=None,
@@ -1206,6 +1218,43 @@ def _verified_artifact_input_lock_contract(
     }
 
 
+def _select_replica_runner_ami(
+    lock: dict[str, Any], target: dict[str, Any], replica: str
+) -> dict[str, Any]:
+    """Resolve one target-projected, replica-specific builder AMI."""
+
+    names = target.get("immutable_bases")
+    bases = lock.get("immutable_bases")
+    if (
+        not isinstance(names, list)
+        or not names
+        or any(not isinstance(name, str) for name in names)
+        or len(names) != len(set(names))
+        or not isinstance(bases, list)
+    ):
+        _die("ARTIFACT_INPUT_LOCK target immutable-base projection is malformed")
+    projected_names = set(names)
+    matches = [
+        base
+        for base in bases
+        if isinstance(base, dict)
+        and isinstance(base.get("name"), str)
+        and base.get("name") in projected_names
+        and base.get("kind") == "ami"
+        and base.get("replica") == replica
+    ]
+    if len(matches) != 1:
+        _die(
+            "ARTIFACT_INPUT_LOCK target must select exactly one builder AMI "
+            f"for production replica {replica}"
+        )
+    selected = dict(matches[0])
+    digest = selected.get("sha256")
+    if not isinstance(digest, str) or not _SHA256_RE.fullmatch(digest):
+        _die("ARTIFACT_INPUT_LOCK builder AMI lacks a valid attestation sha256")
+    return selected
+
+
 def pins_requested(args: argparse.Namespace) -> bool:
     return any(
         value is not None
@@ -1222,6 +1271,8 @@ def pins_requested(args: argparse.Namespace) -> bool:
             getattr(args, "production_target", None),
             getattr(args, "production_replica", None),
             getattr(args, "production_invocation_id", None),
+            getattr(args, "production_builder_id", None),
+            getattr(args, "runner_attestation_sha256", None),
             getattr(args, "production_output_build_version", None),
             getattr(args, "protected_carrier_sha", None),
         )
@@ -1257,6 +1308,10 @@ def validate_pin_args(args: argparse.Namespace) -> None:
         "--production-invocation-id": getattr(
             args, "production_invocation_id", None
         ),
+        "--production-builder-id": getattr(args, "production_builder_id", None),
+        "--runner-attestation-sha256": getattr(
+            args, "runner_attestation_sha256", None
+        ),
         "--production-output-build-version": getattr(
             args, "production_output_build_version", None
         ),
@@ -1267,8 +1322,8 @@ def validate_pin_args(args: argparse.Namespace) -> None:
         _die(
             "protected production stamping is all-or-nothing; missing "
             f"{', '.join(sorted(missing))}. Pass all five --embed-pins-* "
-            "flags plus both production-engine fields and both "
-            "artifact-input-lock and production-output receipt fields, or pass none for an unpinned "
+            "flags plus the complete production engine, input-lock, builder, "
+            "and output-receipt contract, or pass none for an unpinned "
             "development/rehearsal artifact."
         )
 
@@ -1389,6 +1444,21 @@ def validate_production_identity_contract(
         or not _SAFE_INVOCATION_RE.fullmatch(invocation_id)
     ):
         _die("--production-invocation-id must be a stable non-secret identifier")
+    builder_id = getattr(args, "production_builder_id", None)
+    if (
+        not isinstance(builder_id, str)
+        or not _SAFE_BUILDER_ID_RE.fullmatch(builder_id)
+    ):
+        _die("--production-builder-id must be a stable non-secret identifier")
+    runner_attestation_sha256 = getattr(args, "runner_attestation_sha256", None)
+    if (
+        not isinstance(runner_attestation_sha256, str)
+        or not _SHA256_RE.fullmatch(runner_attestation_sha256)
+    ):
+        _die(
+            "--runner-attestation-sha256 must be exactly 64 lowercase "
+            "hex characters"
+        )
     if args.production_target not in _PRODUCTION_TARGETS:
         _die("--production-target is not a supported counted target")
     if args.production_replica not in {"a", "b"}:
@@ -1435,7 +1505,16 @@ def validate_production_identity_contract(
     ] if isinstance(targets, list) else []
     if len(matches) != 1:
         _die("ARTIFACT_INPUT_LOCK lacks the exact production target contract")
-    build_environment = matches[0].get("build_environment")
+    target_contract = matches[0]
+    build_environment = target_contract.get("build_environment")
+    runner_ami = _select_replica_runner_ami(
+        lock, target_contract, str(args.production_replica)
+    )
+    if runner_ami["sha256"] != runner_attestation_sha256:
+        _die(
+            "--runner-attestation-sha256 differs from the exact "
+            "target/replica builder AMI in ARTIFACT_INPUT_LOCK"
+        )
     expected_deployment = {
         "wheel-macosx_14_0_arm64": "14.0",
         "wheel-macosx_15_0_x86_64": "15.0",
@@ -1469,6 +1548,9 @@ def validate_production_identity_contract(
         "production_target": args.production_target,
         "production_replica": args.production_replica,
         "production_invocation_id": invocation_id,
+        "production_builder_id": builder_id,
+        "runner_attestation_sha256": runner_attestation_sha256,
+        "runner_ami": runner_ami,
         "production_output_build_version": args.production_output_build_version,
         "artifact_input_lock_payload_sha256": lock_payload_sha256,
         "build_environment": build_environment,
@@ -1545,6 +1627,37 @@ def _canonical_payload_sha256(value: dict[str, Any]) -> str:
         ensure_ascii=False,
     ).encode("utf-8")
     return hashlib.sha256(data).hexdigest()
+
+
+def _post_lock_builder_provenance_is_valid(
+    identity_embed: object, payload: object
+) -> bool:
+    """Validate the runner provenance binding at every post-lock capstone."""
+
+    if not isinstance(identity_embed, dict) or not isinstance(payload, dict):
+        return False
+    contract = identity_embed.get("contract")
+    if not isinstance(contract, dict):
+        return False
+    builder_id = payload.get("builder_id")
+    attestation_sha256 = payload.get("runner_attestation_sha256")
+    runner_ami = contract.get("runner_ami")
+    return bool(
+        contract.get("production_target") in _PRODUCTION_TARGETS
+        and contract.get("production_replica") in {"a", "b"}
+        and payload.get("target") == contract.get("production_target")
+        and payload.get("replica") == contract.get("production_replica")
+        and isinstance(builder_id, str)
+        and _SAFE_BUILDER_ID_RE.fullmatch(builder_id)
+        and builder_id == contract.get("production_builder_id")
+        and isinstance(attestation_sha256, str)
+        and _SHA256_RE.fullmatch(attestation_sha256)
+        and attestation_sha256 == contract.get("runner_attestation_sha256")
+        and isinstance(runner_ami, dict)
+        and runner_ami.get("kind") == "ami"
+        and runner_ami.get("replica") == contract.get("production_replica")
+        and runner_ami.get("sha256") == attestation_sha256
+    )
 
 
 def _stable_regular_file_bytes(path: Path, *, label: str) -> bytes:
@@ -1704,6 +1817,9 @@ def emit_post_lock_output_receipt(
         or not isinstance(post_lock_output.get("payload"), dict)
         or post_lock_output.get("payload_sha256")
         != _canonical_payload_sha256(post_lock_output["payload"])
+        or not _post_lock_builder_provenance_is_valid(
+            identity_embed, post_lock_output["payload"]
+        )
     ):
         _die("cannot publish standalone F0 receipt from an invalid payload")
     receipt_build_version = post_lock_output["payload"].get("build_version")
@@ -1950,6 +2066,8 @@ def embed_production_identity(
         "target": contract["production_target"],
         "replica": contract["production_replica"],
         "invocation_id": contract["production_invocation_id"],
+        "builder_id": contract["production_builder_id"],
+        "runner_attestation_sha256": contract["runner_attestation_sha256"],
         "artifact_input_lock": {
             "file_sha256": contract["artifact_input_lock_file_sha256"],
             "payload_sha256": contract["artifact_input_lock_payload_sha256"],
@@ -2550,20 +2668,31 @@ def _build_signature(args: argparse.Namespace) -> str:
     # build_version(), a v2 re-run keeps every good .so cached and rebuilds
     # only failed/source-changed modules, while audits, smoke, breakpoints,
     # the fixture hook and the hazard census always re-run fresh.
-    payload = json.dumps(
-        {
-            "driver_sha": _sha256_bytes(BUILD_DRIVER_SRC.encode()),
-            "limited_api": PY_LIMITED_API_HEX,
-            "extra_cflags": sorted(args.extra_cflag),
-            "reuse_c": bool(args.reuse_c),
-            "pins": TOOLCHAIN_PINS,
-            "production_target": getattr(args, "production_target", None),
-            "macosx_deployment_target": getattr(
-                args, "macosx_deployment_target", None
-            ),
-        },
-        sort_keys=True,
-    )
+    signature_inputs: dict[str, Any] = {
+        "driver_sha": _sha256_bytes(BUILD_DRIVER_SRC.encode()),
+        "limited_api": PY_LIMITED_API_HEX,
+        "extra_cflags": sorted(args.extra_cflag),
+        "reuse_c": bool(args.reuse_c),
+        "pins": TOOLCHAIN_PINS,
+        "production_target": getattr(args, "production_target", None),
+        "macosx_deployment_target": getattr(
+            args, "macosx_deployment_target", None
+        ),
+    }
+    # Production provenance is also a cache boundary: replica B must never
+    # relabel replica A's cached .so outputs. Keep the historical generic /
+    # rehearsal signature byte-identical by omitting these keys when unset.
+    if getattr(args, "production_builder_id", None) is not None:
+        signature_inputs.update(
+            {
+                "production_replica": getattr(args, "production_replica", None),
+                "production_builder_id": args.production_builder_id,
+                "runner_attestation_sha256": getattr(
+                    args, "runner_attestation_sha256", None
+                ),
+            }
+        )
+    payload = json.dumps(signature_inputs, sort_keys=True)
     return _sha256_bytes(payload.encode())
 
 
@@ -3291,6 +3420,8 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
             "target",
             "replica",
             "invocation_id",
+            "builder_id",
+            "runner_attestation_sha256",
             "artifact_input_lock",
             "artifact_family_id",
             "source_date_epoch",
@@ -3331,6 +3462,7 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
             and payload.get("replica") == contract.get("production_replica")
             and payload.get("invocation_id")
             == contract.get("production_invocation_id")
+            and _post_lock_builder_provenance_is_valid(identity, payload)
             and isinstance(lock_binding, dict)
             and set(lock_binding)
             == {"file_sha256", "payload_sha256", "artifact_source_commit"}
@@ -3496,6 +3628,13 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"`{values['ARTIFACT_FAMILY_ID']}` input-lock file sha256 "
             f"`{values['ARTIFACT_INPUT_LOCK_SHA256']}`; record "
             f"`{identity['record_path']}`"
+        )
+        contract = identity.get("contract") or {}
+        lines.append(
+            f"- Protected builder: `{contract.get('production_builder_id', '?')}`; "
+            "runner attestation sha256 "
+            f"`{contract.get('runner_attestation_sha256', '?')}`; replica "
+            f"`{contract.get('production_replica', '?')}`"
         )
         lines.append(
             f"- Temporary dirty window: `{PIN_TARGET_REL}` 3/3 + "

@@ -153,9 +153,11 @@ CANDIDATE_PIPELINE_PATHS = {
     "f0_hazard_sweep": "scripts/factory/f0_hazard_sweep.py",
     "f0_runner": "scripts/factory/f0_counted_run.py",
     "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
+    "helper_build_driver": "scripts/factory/build_post_lock_helper.py",
     "leak_scan": "scripts/factory/leak_scan.py",
     "leak_scan_receipt": "scripts/factory/leak_scan_receipt.py",
     "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
+    "offline_dependency_bundle": "scripts/factory/offline_dependency_bundle.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
     "project_metadata": "pyproject.toml",
     "project_readme": "README.md",
@@ -1484,6 +1486,8 @@ def _materialize_bases(value: Any) -> list[dict[str, Any]]:
         expected_keys = {"name", "kind", "version", "reference", "sha256"}
         if kind == "ami":
             expected_keys.update({"owner_account_id", "region"})
+            if "replica" in item:
+                expected_keys.add("replica")
         obj = _exact_keys(
             item,
             expected_keys,
@@ -1525,7 +1529,18 @@ def _materialize_bases(value: Any) -> list[dict[str, Any]]:
             if not _AWS_REGION_RE.fullmatch(region):
                 _fail(f"{context}.region must be a canonical AWS region identifier")
             base.update({"owner_account_id": owner_account_id, "region": region})
-            identity_key = ("ami", owner_account_id, region, reference)
+            replica = obj.get("replica")
+            if "replica" in obj:
+                if not isinstance(replica, str) or replica not in {"a", "b"}:
+                    _fail(f"{context}.replica must be exactly 'a' or 'b'")
+                base["replica"] = replica
+            identity_key = (
+                "ami",
+                owner_account_id,
+                region,
+                reference,
+                replica if isinstance(replica, str) else "",
+            )
         else:
             _fail(f"{context}.kind must be 'container' or 'ami'")
         if identity_key in identities:
@@ -1865,37 +1880,51 @@ def _reject_self_reference(repo_root: Path, lock_path: Path | None, record: dict
 
 def _source_protected_paths(
     *,
-    baseline: dict[str, Any],
     rules: dict[str, Any],
-    compile_inputs: dict[str, Any],
     targets: list[dict[str, Any]],
     license_record: dict[str, Any],
-    rulepack: dict[str, Any],
-    dependency_locks: list[dict[str, Any]],
-    test_baselines: list[dict[str, Any]],
-    candidate_pipeline: dict[str, dict[str, Any]],
 ) -> list[str]:
-    """Return tracked inputs that must not change after the F0 source commit."""
+    """Return engine/source paths that must be continuous from the locked SHA."""
 
     paths = {
         "metricguard",
-        str(baseline["lock"]["path"]),
         str(rules["tree"]["path"]),
-        str(rulepack["pack"]["path"]),
-        str(rulepack["descriptor"]["path"]),
     }
-    paths.update(str(item["path"]) for item in baseline["base_sources"])
     paths.update(str(item["path"]) for item in rules["dispatch_readers"])
-    paths.add(str(compile_inputs["compile_policy"]["path"]))
     paths.add(str(license_record["schema"]["path"]))
-    paths.update(str(item["asset"]["path"]) for item in dependency_locks)
-    paths.update(str(item["asset"]["path"]) for item in test_baselines)
-    paths.update(str(identity["path"]) for identity in candidate_pipeline.values())
     for target in targets:
         for helper in target["helpers"].values():
             paths.update(str(item["path"]) for item in helper["sources"])
             paths.add(str(helper["build_config"]["path"]))
     return sorted(paths)
+
+
+def _evidence_bound_paths(record: dict[str, Any], *, source_paths: list[str]) -> list[str]:
+    """Return local inputs frozen at the evidence commit, excluding source continuity."""
+
+    protected = tuple(PurePosixPath(path) for path in source_paths)
+    identities = [
+        record["baseline"]["lock"],
+        *record["baseline"]["base_sources"],
+        *record["compile_inputs"].values(),
+        record["rulepack"]["pack"],
+        record["rulepack"]["descriptor"],
+        *(item["asset"] for item in record["dependency_locks"]),
+        *(item["asset"] for item in record["test_baselines"]),
+        *record["candidate_pipeline"].values(),
+    ]
+
+    def is_source_path(path: str) -> bool:
+        candidate = PurePosixPath(path)
+        return any(candidate == root or candidate.is_relative_to(root) for root in protected)
+
+    return sorted(
+        {
+            str(identity["path"])
+            for identity in identities
+            if not is_source_path(str(identity["path"]))
+        }
+    )
 
 
 def _materialize_candidate_pipeline(repo_root: Path) -> dict[str, dict[str, Any]]:
@@ -1937,10 +1966,65 @@ def _assert_source_paths_unchanged(
     )
     if paths != sorted(set(paths)) or not paths:
         _fail("source_protected_paths must be a nonempty canonical unique list")
+    _assert_bound_paths_unchanged(
+        repo_root,
+        older_commit=source_commit,
+        newer_commit=evidence_commit,
+        paths=paths,
+        context="source_protected_paths",
+        drift_message="build-relevant engine/source paths changed between source and evidence commits",
+    )
+    current_commit = _commit(
+        _run_git(repo_root, "rev-parse", "HEAD"),
+        context="current verifier commit",
+    )
+    if current_commit != evidence_commit:
+        _assert_bound_paths_unchanged(
+            repo_root,
+            older_commit=evidence_commit,
+            newer_commit=current_commit,
+            paths=paths,
+            context="source_protected_paths",
+            drift_message="build-relevant engine/source paths changed after evidence commit",
+        )
+
+
+def _assert_evidence_paths_unchanged(
+    repo_root: Path,
+    *,
+    evidence_commit: str,
+    paths: list[str],
+) -> None:
+    current_commit = _commit(
+        _run_git(repo_root, "rev-parse", "HEAD"),
+        context="current verifier commit",
+    )
+    _assert_bound_paths_unchanged(
+        repo_root,
+        older_commit=evidence_commit,
+        newer_commit=current_commit,
+        paths=paths,
+        context="evidence_bound_paths",
+        drift_message="evidence-bound control/input paths changed after evidence commit",
+    )
+
+
+def _assert_bound_paths_unchanged(
+    repo_root: Path,
+    *,
+    older_commit: str,
+    newer_commit: str,
+    paths: list[str],
+    context: str,
+    drift_message: str,
+) -> None:
+    if paths != sorted(set(paths)) or not paths:
+        _fail(f"{context} must be a nonempty canonical unique list")
+    _assert_ancestor(repo_root, older_commit, newer_commit, context=context)
     for index, path in enumerate(paths):
-        _normalize_relpath(path, context=f"source_protected_paths[{index}]")
-        _run_git(repo_root, "cat-file", "-e", f"{source_commit}:{path}")
-        _run_git(repo_root, "cat-file", "-e", f"{evidence_commit}:{path}")
+        _normalize_relpath(path, context=f"{context}[{index}]")
+        _run_git(repo_root, "cat-file", "-e", f"{older_commit}:{path}")
+        _run_git(repo_root, "cat-file", "-e", f"{newer_commit}:{path}")
     try:
         completed = subprocess.run(
             [
@@ -1949,8 +2033,8 @@ def _assert_source_paths_unchanged(
                 str(repo_root),
                 "diff",
                 "--quiet",
-                source_commit,
-                evidence_commit,
+                older_commit,
+                newer_commit,
                 "--",
                 *paths,
             ],
@@ -1961,12 +2045,12 @@ def _assert_source_paths_unchanged(
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        _fail(f"cannot compare source-protected paths: {exc}")
+        _fail(f"cannot compare {context}: {exc}")
     if completed.returncode == 1:
-        _fail("build-relevant source/input paths changed between source and evidence commits")
+        _fail(drift_message)
     if completed.returncode != 0:
         _fail(
-            "cannot compare source-protected paths: "
+            f"cannot compare {context}: "
             f"{completed.stderr.strip() or 'unknown git error'}"
         )
 
@@ -2044,15 +2128,9 @@ def _build_record(
         base_names={str(item["name"]) for item in immutable_bases},
     )
     source_protected_paths = _source_protected_paths(
-        baseline=baseline,
         rules=rules,
-        compile_inputs=compile_inputs,
         targets=targets,
         license_record=license_record,
-        rulepack=rulepack,
-        dependency_locks=dependency_locks,
-        test_baselines=test_baselines,
-        candidate_pipeline=candidate_pipeline,
     )
     _assert_source_paths_unchanged(
         repo_root,
@@ -2082,6 +2160,16 @@ def _build_record(
         "test_baselines": test_baselines,
         "candidate_pipeline": candidate_pipeline,
     }
+    evidence_protected_paths = _evidence_bound_paths(
+        record,
+        source_paths=source_protected_paths,
+    )
+    record["evidence_protected_paths"] = evidence_protected_paths
+    _assert_evidence_paths_unchanged(
+        repo_root,
+        evidence_commit=evidence_commit,
+        paths=evidence_protected_paths,
+    )
     _assert_no_cross_role_aliases(record)
     _reject_self_reference(repo_root, lock_path, record)
     _reject_volatile_or_secret_fields(record, context="lock")
@@ -2468,6 +2556,8 @@ def _verify_bases(value: Any) -> set[str]:
         expected_keys = {"name", "kind", "version", "reference", "sha256"}
         if kind == "ami":
             expected_keys.update({"owner_account_id", "region"})
+            if "replica" in item:
+                expected_keys.add("replica")
         obj = _exact_keys(
             item,
             expected_keys,
@@ -2497,7 +2587,18 @@ def _verify_bases(value: Any) -> set[str]:
             region = _nonempty_string(obj["region"], context=f"{context}.region", maximum=64)
             if not _AWS_REGION_RE.fullmatch(region):
                 _fail(f"{context}.region must be a canonical AWS region identifier")
-            identity_key = ("ami", owner_account_id, region, reference)
+            replica = obj.get("replica")
+            if "replica" in obj and (
+                not isinstance(replica, str) or replica not in {"a", "b"}
+            ):
+                _fail(f"{context}.replica must be exactly 'a' or 'b'")
+            identity_key = (
+                "ami",
+                owner_account_id,
+                region,
+                reference,
+                replica if isinstance(replica, str) else "",
+            )
         else:
             _fail(f"{context}.kind must be 'container' or 'ami'")
         if identity_key in identities:
@@ -2737,6 +2838,7 @@ def verify_lock(
             "artifact_source_commit",
             "evidence_commit",
             "source_protected_paths",
+            "evidence_protected_paths",
             "source_date_epoch",
             "source_date_epoch_source_commit",
             "artifact_version",
@@ -2816,7 +2918,7 @@ def verify_lock(
     toolchain_platforms = _verify_toolchains(root, record["toolchains"])
     base_names = _verify_bases(record["immutable_bases"])
     _verify_named_assets(root, record["test_baselines"], context="test_baselines")
-    candidate_pipeline = _verify_candidate_pipeline(root, record["candidate_pipeline"])
+    _verify_candidate_pipeline(root, record["candidate_pipeline"])
     _verify_targets(
         root,
         record["targets"],
@@ -2831,23 +2933,29 @@ def verify_lock(
     ):
         _fail("source_protected_paths must be a list of paths")
     expected_protected_paths = _source_protected_paths(
-        baseline=record["baseline"],
         rules=record["rules"],
-        compile_inputs=record["compile_inputs"],
         targets=record["targets"],
         license_record=record["license"],
-        rulepack=record["rulepack"],
-        dependency_locks=record["dependency_locks"],
-        test_baselines=record["test_baselines"],
-        candidate_pipeline=candidate_pipeline,
     )
     if protected_paths != expected_protected_paths:
-        _fail("source_protected_paths does not match the complete build-input graph")
+        _fail("source_protected_paths does not match the engine/source continuity graph")
+    evidence_paths = record["evidence_protected_paths"]
+    expected_evidence_paths = _evidence_bound_paths(
+        record,
+        source_paths=protected_paths,
+    )
+    if evidence_paths != expected_evidence_paths:
+        _fail("evidence_protected_paths does not match the tracked post-lock input graph")
     _assert_source_paths_unchanged(
         root,
         source_commit=artifact_commit,
         evidence_commit=evidence_commit,
         paths=protected_paths,
+    )
+    _assert_evidence_paths_unchanged(
+        root,
+        evidence_commit=evidence_commit,
+        paths=evidence_paths,
     )
     _reject_self_reference(root, path, record)
     for index, identity in enumerate(_all_identity_records(record)):
@@ -2943,6 +3051,7 @@ def _counted_builder_contract(record: dict[str, Any], *, lock_file_sha256: str) 
         "artifact_input_lock_payload_sha256": record["lock_sha256"],
         "artifact_source_commit": record["artifact_source_commit"],
         "evidence_commit": record["evidence_commit"],
+        "source_protected_paths": record["source_protected_paths"],
         "source_date_epoch": record["source_date_epoch"],
         "artifact_version": record["artifact_version"],
         "dependency_locks": dependency_locks,

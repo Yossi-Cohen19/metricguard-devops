@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "fixture_set": "phase3-f0-v1",
+  "repositories": [
+    {
+      "label": "node_exporter",
+      "relative_path": "N/node_exporter",
+      "language": "go",
+      "commit": "d6c236faac2f1887caf129b10555d5a38f9e41b0",
+      "expected_rows": 417
+    },
+    {
+      "label": "statsd_exporter",
+      "relative_path": "S/statsd_exporter",
+      "language": "go",
+      "commit": "ba1292d132497a8332e7d5f0652dfbd4bc2a5eca",
+      "expected_rows": 67
+    },
+    {
+      "label": "sentry-python",
+      "relative_path": "S/sentry-python",
+      "language": "py",
+      "commit": "9996734c9cf733ad92cb3bd1546a64da773eb4ad",
+      "expected_rows": 82
+    },
+    {
+      "label": "dd-trace-js",
+      "relative_path": "D/dd-trace-js",
+      "language": "ts",
+      "commit": "db015f6dc2fcd982a498c8f0022c234c412612e9",
+      "expected_rows": 388
+    },
+    {
+      "label": "metrics",
+      "relative_path": "M/metrics",
+      "language": "java",
+      "commit": "3d704a3b80b93815ad44a7b29601a65eaeb5c3bf",
+      "expected_rows": 142
+    },
+    {
+      "label": "prometheus-net",
+      "relative_path": "P/prometheus-net",
+      "language": "cs",
+      "commit": "60e9106a83ff1274fec0022c37366f04822b1d1b",
+      "expected_rows": 40
+    }
+  ]
+}

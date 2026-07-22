@@ -46,6 +46,20 @@ if __package__:
         NativeArtifactError,
         inspect_native_artifact,
     )
+    from .offline_dependency_bundle import (
+        SUPPORTED_CONSUMERS,
+        BundleIdentity,
+        BundleManifest,
+        NamedTreeIdentity,
+        OfflineBundleError,
+        RunnerAttestation,
+        TreeIdentity,
+        bundle_identity,
+        compute_tree_identity,
+        load_bundle_manifest,
+        load_runner_attestation,
+        verify_and_extract_bundle,
+    )
 else:
     import leak_scan
     from artifact_input_lock import (  # type: ignore[no-redef]
@@ -58,6 +72,20 @@ else:
         SUPPORTED_PLATFORM_TARGETS,
         NativeArtifactError,
         inspect_native_artifact,
+    )
+    from offline_dependency_bundle import (  # type: ignore[no-redef]
+        SUPPORTED_CONSUMERS,
+        BundleIdentity,
+        BundleManifest,
+        NamedTreeIdentity,
+        OfflineBundleError,
+        RunnerAttestation,
+        TreeIdentity,
+        bundle_identity,
+        compute_tree_identity,
+        load_bundle_manifest,
+        load_runner_attestation,
+        verify_and_extract_bundle,
     )
 
 
@@ -95,6 +123,92 @@ HELPER_BASENAMES = {
     "typescript_ssa": "mg-ts-taint.js",
 }
 HELPER_OUTPUT_RECEIPT_BASENAME = "post-lock-helper-output-receipt.json"
+OFFLINE_INPUT_RECEIPT_BASENAME = "offline-input-receipt.json"
+PROTECTED_TOOL_ROOT = Path("/opt/metricguard/phase3/toolchains")
+PROTECTED_DEPENDENCY_ARCHIVE_ROOT = Path("/opt/metricguard/phase3/dependency-bundles")
+PROTECTED_RUNNER_ATTESTATION = Path("/etc/metricguard/phase3/runner-attestation.json")
+PROTECTED_EGRESS_POLICY = Path("/etc/metricguard/phase3/egress-policy.json")
+PROTECTED_WHEELHOUSE_ROOT = Path("/opt/metricguard/phase3/wheelhouse")
+PROTECTED_FIXTURE_ROOT = Path("/opt/metricguard/phase3/fixtures")
+PROTECTED_BUNDLE_ARCHIVE_BASENAME = "bundle.tar"
+PROTECTED_BUNDLE_TREE_BASENAME = "tree"
+RUNNER_ATTESTATION_BASENAME = "runner-attestation.json"
+_F0_INTERPRETER_TREE_NAMES = frozenset({"python-3.11", "python-3.12", "python-3.13"})
+_TOOL_EXECUTABLE_RELPATHS = {
+    "abi3audit": "bin/abi3audit",
+    "docker": "bin/docker",
+    "docker-buildx": "bin/docker-buildx",
+    "dotnet": "bin/dotnet",
+    "go": "bin/go",
+    "java-runtime": "bin/java",
+    "maven": "bin/mvn",
+    "node-runtime": "bin/node",
+    "python-runtime": "bin/python3",
+    "semgrep": "bin/semgrep",
+    "skopeo": "bin/skopeo",
+    "syft": "bin/syft",
+}
+_HELPER_DEPENDENCY_CONSUMERS = {
+    "go_ssa": "go-modcache",
+    "csharp_ssa": "csharp-nuget-feed",
+    "java_ssa": "java-maven-repository",
+    "typescript_ssa": "typescript-node-modules",
+}
+_CONSUMER_OUTPUT_DIRECTORIES = {
+    "go-modcache": "go-modcache",
+    "csharp-nuget-feed": "nuget-feed",
+    "java-maven-repository": "maven-repository",
+    "typescript-node-modules": "typescript-node-modules",
+}
+_DEPENDENCY_SOURCE_BINDINGS = {
+    "go-modcache": {
+        "source_go_mod": "metricguard/scanners/deep_scan/go/analyzer/go.mod",
+        "source_go_sum": "metricguard/scanners/deep_scan/go/analyzer/go.sum",
+    },
+    "csharp-nuget-feed": {
+        "source_project": "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj",
+    },
+    "java-maven-repository": {
+        "source_project": "metricguard/scanners/deep_scan/java/pom.xml",
+    },
+    "typescript-node-modules": {
+        "source_package": "metricguard/scanners/deep_scan/typescript/package.json",
+        "source_lock": "metricguard/scanners/deep_scan/typescript/package-lock.json",
+    },
+}
+_DEPENDENCY_CLOSURE_POLICIES = {
+    "go-modcache": "go-mod-download-all-locked-sums",
+    "csharp-nuget-feed": "dotnet-locked-restore-self-contained-rid",
+    "java-maven-repository": "maven-empty-repository-offline-package",
+    "typescript-node-modules": "npm-ci-ignore-scripts-lockfile-complete",
+}
+_HELPER_TOOL_ENVIRONMENTS = {
+    "go_ssa": {"MG_PHASE3_GO_EXECUTABLE": "go"},
+    "csharp_ssa": {"MG_PHASE3_DOTNET_EXECUTABLE": "dotnet"},
+    "java_ssa": {
+        "MG_PHASE3_MAVEN_EXECUTABLE": "maven",
+        "MG_PHASE3_JAVA_EXECUTABLE": "java-runtime",
+    },
+    "typescript_ssa": {"MG_PHASE3_NODE_EXECUTABLE": "node-runtime"},
+}
+_HELPER_DEPENDENCY_ENVIRONMENTS = {
+    "go_ssa": "MG_PHASE3_GO_MODCACHE",
+    "csharp_ssa": "MG_PHASE3_NUGET_FEED",
+    "java_ssa": "MG_PHASE3_MAVEN_REPOSITORY",
+    "typescript_ssa": "MG_PHASE3_TYPESCRIPT_NODE_MODULES",
+}
+_PLATFORM_TOKENS = {
+    ("linux", "x86_64"): "linux/amd64",
+    ("linux", "arm64"): "linux/arm64",
+    ("macos", "x86_64"): "darwin/amd64",
+    ("macos", "arm64"): "darwin/arm64",
+}
+_PLATFORM_ALLOWED_TARGETS = {
+    "linux/amd64": ("oci-linux-amd64", "wheel-manylinux_2_28_x86_64"),
+    "linux/arm64": ("oci-linux-arm64", "wheel-manylinux_2_28_aarch64"),
+    "darwin/amd64": ("wheel-macosx_15_0_x86_64",),
+    "darwin/arm64": ("wheel-macosx_14_0_arm64",),
+}
 CANDIDATE_PIPELINE_PATHS = {
     "artifact_input_lock": "scripts/factory/artifact_input_lock.py",
     "build_identity_target": "metricguard/core/_build_info.py",
@@ -106,12 +220,15 @@ CANDIDATE_PIPELINE_PATHS = {
     "factory_package_init": "scripts/factory/__init__.py",
     "f0_breakpoints": "tests/factory/test_cython_f0_breakpoints.py",
     "f0_fixture_gate": "scripts/factory/f0_fixture_gate.py",
+    "f0_fixture_manifest": "factory/f0-fixture-repos.json",
     "f0_hazard_sweep": "scripts/factory/f0_hazard_sweep.py",
     "f0_runner": "scripts/factory/f0_counted_run.py",
     "f0_toolchain_requirements": "factory/f0-toolchain-requirements.txt",
+    "helper_build_driver": "scripts/factory/build_post_lock_helper.py",
     "leak_scan": "scripts/factory/leak_scan.py",
     "leak_scan_receipt": "scripts/factory/leak_scan_receipt.py",
     "native_artifact_identity": "scripts/factory/native_artifact_identity.py",
+    "offline_dependency_bundle": "scripts/factory/offline_dependency_bundle.py",
     "orchestrator": "scripts/factory/phase3_candidate_build.py",
     "project_metadata": "pyproject.toml",
     "project_readme": "README.md",
@@ -122,12 +239,6 @@ CANDIDATE_PIPELINE_PATHS = {
 }
 WHEEL_ASSEMBLER_CARRIER_PATHS = (
     "pyproject.toml",
-    "scripts/factory/artifact_input_lock.py",
-    "scripts/factory/compile_policy.py",
-    "scripts/factory/native_artifact_identity.py",
-    "scripts/factory/sanitize_java_helper.py",
-    "scripts/factory/sanitize_native_build_paths.py",
-    "scripts/factory/wheel_assemble.py",
 )
 HELPER_INSTALL_PATHS = {
     "go_ssa": "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa",
@@ -142,7 +253,7 @@ _FAMILY_RE = re.compile(r"^mgaf-v1:([0-9a-f]{64})$")
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,199}$")
 _DOCKER_ANONYMOUS_VOLUME_RE = re.compile(r"^[0-9a-f]{64}$")
 _MAX_JSON_BYTES = 32 * 1024 * 1024
-_MAX_SMOKE_LICENSE_BYTES = 1024 * 1024
+_MAX_SMOKE_LICENSE_BYTES = 32 * 1024 * 1024
 _READ_SIZE = 1024 * 1024
 _SMOKE_LICENSE_BASENAME = "customer.mglicense"
 _REQUIRED_LICENSE_STATE_FILES = frozenset(
@@ -176,13 +287,13 @@ _OCI_SMOKE_COMMANDS = frozenset(
         "version",
     }
 )
-_OCI_LICENSE_INSTALL_SCRIPT = r"""
+_OCI_LICENSE_INSTALL_SCRIPT = rf"""
 import os
 import pathlib
 import subprocess
 import sys
 
-maximum = 1024 * 1024
+maximum = {_MAX_SMOKE_LICENSE_BYTES}
 payload = sys.stdin.buffer.read(maximum + 1)
 if not payload or len(payload) > maximum:
     raise SystemExit(64)
@@ -821,11 +932,19 @@ def _target(lock: LockContext, name: str) -> dict[str, Any]:
 
 
 def _locked_repo_file(lock: LockContext, value: object, *, label: str) -> Path:
+    """Resolve a lock-bound evidence-carrier file.
+
+    Repository file identities in the schema-v2 lock are materialized and
+    reverified at ``evidence_commit``.  They are deliberately distinct from
+    the clean ``artifact_source_commit`` checkout used for engine/source
+    inputs.  In particular, post-lock factory controls and dependency
+    manifests need not exist in the older source checkout.
+    """
+
     if not isinstance(value, dict) or value.get("kind") != "file":
         _fail(f"{label} is not a lock-bound repository file")
     relpath = _safe_relpath(value.get("path"), label=f"{label}.path")
-    root = lock.builder_repo_root if lock.builder_repo_root is not None else lock.repo_root
-    path = root.joinpath(*PurePosixPath(relpath).parts)
+    path = lock.repo_root.joinpath(*PurePosixPath(relpath).parts)
     digest, size = _sha256_regular(path)
     mode = f"{stat.S_IMODE(path.lstat().st_mode):04o}"
     if (
@@ -837,19 +956,574 @@ def _locked_repo_file(lock: LockContext, value: object, *, label: str) -> Path:
     return path
 
 
+def _target_platform_token(target: dict[str, Any]) -> str:
+    identity = target.get("identity")
+    if not isinstance(identity, dict):
+        _fail("target has no exact platform identity")
+    token = _PLATFORM_TOKENS.get((identity.get("os"), identity.get("architecture")))
+    if token is None:
+        _fail("target does not map to a supported offline dependency platform")
+    return token
+
+
+def _protected_tool_executable(tool_name: str) -> Path:
+    if not _SAFE_NAME_RE.fullmatch(tool_name):
+        _fail(f"toolchain has no safe protected executable mapping: {tool_name}")
+    relpath = _TOOL_EXECUTABLE_RELPATHS.get(tool_name, f"bin/{tool_name}")
+    return PROTECTED_TOOL_ROOT.joinpath(*PurePosixPath(relpath).parts)
+
+
+def _target_builder_base(
+    lock: LockContext,
+    target: dict[str, Any],
+    *,
+    replica: str,
+) -> dict[str, Any]:
+    if replica not in REPLICAS:
+        _fail("builder AMI selection requires an exact replica")
+    names = target.get("immutable_bases")
+    if not isinstance(names, list):
+        _fail("target immutable-base projection is malformed")
+    builders = [
+        item
+        for item in lock.record.get("immutable_bases", [])
+        if isinstance(item, dict)
+        and item.get("name") in names
+        and item.get("kind") == "ami"
+    ]
+    if len(builders) != len(REPLICAS) or {
+        item.get("replica") for item in builders
+    } != set(REPLICAS):
+        _fail("target must bind exactly one attested immutable builder AMI per replica")
+    matches = [item for item in builders if item.get("replica") == replica]
+    if len(matches) != 1:
+        _fail(f"target must bind exactly one attested builder AMI for replica {replica}")
+    base = matches[0]
+    if not isinstance(base.get("sha256"), str) or not _SHA256_RE.fullmatch(base["sha256"]):
+        _fail("builder AMI lacks its runner-attestation SHA-256")
+    return base
+
+
+def _source_file_sha256(lock: LockContext, relpath: str, *, label: str) -> str:
+    normalized = _safe_relpath(relpath, label=label)
+    if lock.builder_repo_root is not None:
+        path = lock.builder_repo_root.joinpath(*PurePosixPath(normalized).parts)
+        digest, _ = _sha256_regular(path)
+        return digest
+    completed = subprocess.run(
+        ["git", "-C", str(lock.repo_root), "show", f"{lock.source_commit}:{normalized}"],
+        check=False,
+        capture_output=True,
+    )
+    if completed.returncode != 0 or not completed.stdout or len(completed.stdout) > _MAX_JSON_BYTES:
+        stderr_sha256 = hashlib.sha256(completed.stderr).hexdigest()
+        _fail(
+            f"cannot bind {label} from locked engine source: "
+            f"stderr_sha256={stderr_sha256}"
+        )
+    return hashlib.sha256(completed.stdout).hexdigest()
+
+
+def _tree_projection(value: TreeIdentity) -> dict[str, Any]:
+    return value.as_dict(include_entries=False)
+
+
+def _named_tree_projection(value: NamedTreeIdentity) -> dict[str, Any]:
+    return {
+        "tree_sha256": value.tree_sha256,
+        "tree_file_count": value.tree_file_count,
+        "tree_size": value.tree_size,
+    }
+
+
+def _bundle_tree_projection(value: BundleIdentity) -> dict[str, Any]:
+    return {
+        "tree_sha256": value.tree_sha256,
+        "tree_file_count": value.tree_file_count,
+        "tree_size": value.tree_size,
+    }
+
+
+def _verify_protected_bundle_material(
+    identity: BundleIdentity,
+    *,
+    expected_name: str,
+    root: Path,
+    expected_owner_uid: int,
+) -> None:
+    if identity.name != expected_name:
+        _fail(f"protected {expected_name} attestation uses a noncanonical name")
+    archive = root / PROTECTED_BUNDLE_ARCHIVE_BASENAME
+    tree_root = root / PROTECTED_BUNDLE_TREE_BASENAME
+    _require_protected_file_custody(archive, expected_owner_uid=expected_owner_uid)
+    archive_sha256, archive_size = _sha256_regular(archive)
+    if (archive_sha256, archive_size) != (identity.archive_sha256, identity.archive_size):
+        _fail(f"protected {expected_name} archive differs from the runner attestation")
+    try:
+        tree = compute_tree_identity(
+            tree_root,
+            require_nonwritable=True,
+            expected_owner_uid=expected_owner_uid,
+        )
+    except OfflineBundleError as exc:
+        _fail(f"protected {expected_name} tree failed custody/identity validation: {exc}")
+    if _tree_projection(tree) != _bundle_tree_projection(identity):
+        _fail(f"protected {expected_name} tree differs from the runner attestation")
+
+
+def _verify_protected_runner_materials(
+    attestation: RunnerAttestation,
+    *,
+    target: dict[str, Any],
+    expected_owner_uid: int,
+    tool_root: Path = PROTECTED_TOOL_ROOT,
+    wheelhouse_root: Path = PROTECTED_WHEELHOUSE_ROOT,
+    fixture_root: Path = PROTECTED_FIXTURE_ROOT,
+    egress_policy_path: Path = PROTECTED_EGRESS_POLICY,
+) -> None:
+    target_tools = target.get("toolchains")
+    if not isinstance(target_tools, list):
+        _fail("target toolchain projection is malformed")
+    expected_names = set(target_tools) | set(_F0_INTERPRETER_TREE_NAMES)
+    observed_names = [item.name for item in attestation.toolchain_trees]
+    if len(observed_names) != len(set(observed_names)) or set(observed_names) != expected_names:
+        _fail("runner attestation has an extra or missing protected toolchain tree")
+    for identity in attestation.toolchain_trees:
+        try:
+            actual = compute_tree_identity(
+                tool_root / identity.name,
+                require_nonwritable=True,
+                expected_owner_uid=expected_owner_uid,
+            )
+        except OfflineBundleError as exc:
+            _fail(f"protected toolchain tree {identity.name} failed validation: {exc}")
+        if _tree_projection(actual) != _named_tree_projection(identity):
+            _fail(f"protected toolchain tree differs from attestation: {identity.name}")
+    _verify_protected_bundle_material(
+        attestation.wheelhouse,
+        expected_name="wheelhouse",
+        root=wheelhouse_root,
+        expected_owner_uid=expected_owner_uid,
+    )
+    _verify_protected_bundle_material(
+        attestation.fixture_bundle,
+        expected_name="fixture-repositories",
+        root=fixture_root,
+        expected_owner_uid=expected_owner_uid,
+    )
+    _require_protected_file_custody(
+        egress_policy_path,
+        expected_owner_uid=expected_owner_uid,
+    )
+    egress_sha256, _ = _sha256_regular(egress_policy_path)
+    if egress_sha256 != attestation.egress_policy_sha256:
+        _fail("protected egress policy differs from the runner attestation")
+
+
+def _target_dependency_manifests(
+    lock: LockContext,
+    target: dict[str, Any],
+) -> dict[str, tuple[str, dict[str, Any], BundleManifest]]:
+    selected = target.get("dependency_locks")
+    if not isinstance(selected, list) or not selected:
+        _fail("target has no offline dependency-bundle manifests")
+    global_records = lock.record.get("dependency_locks")
+    if not isinstance(global_records, list):
+        _fail("ARTIFACT_INPUT_LOCK dependency_locks is malformed")
+    by_name = {
+        item.get("name"): item
+        for item in global_records
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    if len(by_name) != len(global_records):
+        _fail("ARTIFACT_INPUT_LOCK dependency_locks contains duplicate/malformed names")
+    platform = _target_platform_token(target)
+    manifests: dict[str, tuple[str, dict[str, Any], BundleManifest]] = {}
+    for name in selected:
+        record = by_name.get(name)
+        if not isinstance(name, str) or not isinstance(record, dict):
+            _fail("target references an undeclared offline dependency manifest")
+        asset = record.get("asset")
+        path = _locked_repo_file(lock, asset, label=f"offline dependency manifest {name}")
+        try:
+            manifest = load_bundle_manifest(path)
+        except OfflineBundleError as exc:
+            _fail(f"offline dependency manifest {name} is invalid: {exc}")
+        if manifest.name != name:
+            _fail(f"offline dependency manifest name differs from its lock key: {name}")
+        if platform not in manifest.platforms:
+            _fail(f"offline dependency manifest {name} does not support {platform}")
+        if manifest.consumer in manifests:
+            _fail(f"target has duplicate offline dependency consumer {manifest.consumer}")
+        provenance = dict(manifest.provenance)
+        required_sources = _DEPENDENCY_SOURCE_BINDINGS.get(manifest.consumer)
+        if required_sources is None:
+            _fail(f"offline dependency manifest has no source-binding policy: {name}")
+        expected_source_fields = {
+            f"{source_kind}_{suffix}"
+            for source_kind in required_sources
+            for suffix in ("path", "sha256")
+        }
+        observed_source_fields = {
+            key for key in provenance if key.startswith("source_")
+        }
+        if observed_source_fields != expected_source_fields:
+            _fail(f"offline dependency manifest {name} has the wrong source identity set")
+        if provenance.get("closure_policy") != _DEPENDENCY_CLOSURE_POLICIES[
+            manifest.consumer
+        ]:
+            _fail(f"offline dependency manifest {name} has the wrong closure policy")
+        for source_kind, expected_path in required_sources.items():
+            source_path = provenance.get(f"{source_kind}_path")
+            source_sha256 = provenance.get(f"{source_kind}_sha256")
+            if source_path != expected_path:
+                _fail(
+                    f"offline dependency manifest {name} binds the wrong "
+                    f"{source_kind} path"
+                )
+            actual_sha256 = _source_file_sha256(
+                lock,
+                source_path,
+                label=f"{name} {source_kind}",
+            )
+            if actual_sha256 != source_sha256:
+                _fail(f"offline dependency manifest {name} {source_kind} drifted")
+        manifests[manifest.consumer] = (name, record, manifest)
+    if set(manifests) != set(SUPPORTED_CONSUMERS):
+        _fail(
+            "target must bind exactly one offline bundle for each helper consumer: "
+            f"{sorted(SUPPORTED_CONSUMERS)}"
+        )
+    return manifests
+
+
+def _require_protected_file_custody(path: Path, *, expected_owner_uid: int) -> None:
+    absolute = _lexical_absolute(path)
+    for ancestor in reversed((absolute, *absolute.parents)):
+        try:
+            info = ancestor.lstat()
+        except OSError as exc:
+            _fail(f"protected runner input cannot be inspected: {exc}")
+        if stat.S_ISLNK(info.st_mode) or info.st_uid != expected_owner_uid:
+            _fail("protected runner input or ancestor has unsafe ownership/link identity")
+        if info.st_mode & 0o022:
+            _fail("protected runner input or ancestor is group/world writable")
+    info = absolute.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+        _fail("protected runner input must be a single-link regular file")
+
+
+def _runner_attestation_matches_target(
+    attestation: RunnerAttestation,
+    *,
+    lock: LockContext,
+    target_name: str,
+    target: dict[str, Any],
+    replica: str,
+    builder_id: str,
+    dependency_identities: tuple[BundleIdentity, ...],
+) -> None:
+    base = _target_builder_base(lock, target, replica=replica)
+    platform = _target_platform_token(target)
+    allowed_targets = _PLATFORM_ALLOWED_TARGETS[platform]
+    image = attestation.image
+    if (
+        attestation.runner_image_id != base["sha256"]
+        or attestation.builder_id != builder_id
+        or attestation.replica != replica
+        or attestation.platform.token != platform
+        or attestation.allowed_targets != allowed_targets
+        or target_name not in attestation.allowed_targets
+        or image.kind != "aws-ami"
+        or image.image_id != base.get("reference")
+        or image.owner_account_id != base.get("owner_account_id")
+        or image.region != base.get("region")
+        or attestation.dependency_bundles != dependency_identities
+    ):
+        _fail("runner attestation differs from the frozen target/builder contract")
+
+
+def materialize_offline_inputs(
+    *,
+    lock: LockContext,
+    target_name: str,
+    replica: str,
+    builder_id: str,
+    output_dir: Path,
+    archive_root: Path = PROTECTED_DEPENDENCY_ARCHIVE_ROOT,
+    attestation_path: Path = PROTECTED_RUNNER_ATTESTATION,
+    tool_root: Path = PROTECTED_TOOL_ROOT,
+    wheelhouse_root: Path = PROTECTED_WHEELHOUSE_ROOT,
+    fixture_root: Path = PROTECTED_FIXTURE_ROOT,
+    egress_policy_path: Path = PROTECTED_EGRESS_POLICY,
+    expected_owner_uid: int = 0,
+) -> dict[str, Any]:
+    """Verify the protected runner and extract every helper dependency offline."""
+
+    if (
+        target_name not in TARGETS
+        or replica not in REPLICAS
+        or not _SAFE_NAME_RE.fullmatch(builder_id)
+    ):
+        _fail("offline input materialization identity is invalid")
+    if os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1":
+        _fail("offline input materialization requires MG_PHASE3_NETWORK_ISOLATED=1")
+    target = _target(lock, target_name)
+    manifests = _target_dependency_manifests(lock, target)
+    identities = tuple(
+        sorted(
+            (bundle_identity(item[2]) for item in manifests.values()),
+            key=lambda item: item.name,
+        )
+    )
+    _require_protected_file_custody(
+        attestation_path,
+        expected_owner_uid=expected_owner_uid,
+    )
+    try:
+        attestation = load_runner_attestation(attestation_path)
+    except OfflineBundleError as exc:
+        _fail(f"runner attestation is invalid: {exc}")
+    _runner_attestation_matches_target(
+        attestation,
+        lock=lock,
+        target_name=target_name,
+        target=target,
+        replica=replica,
+        builder_id=builder_id,
+        dependency_identities=identities,
+    )
+    _verify_protected_runner_materials(
+        attestation,
+        target=target,
+        expected_owner_uid=expected_owner_uid,
+        tool_root=tool_root,
+        wheelhouse_root=wheelhouse_root,
+        fixture_root=fixture_root,
+        egress_policy_path=egress_policy_path,
+    )
+
+    output = _prepare_empty_dir(output_dir, must_not_exist=True)
+    trees = _prepare_empty_dir(output / "trees", must_not_exist=True)
+    dependencies: dict[str, dict[str, Any]] = {}
+    for consumer in sorted(manifests):
+        lock_name, lock_record, manifest = manifests[consumer]
+        try:
+            verified = verify_and_extract_bundle(
+                manifest,
+                archive_root=archive_root,
+                destination_parent=trees,
+                expected_owner_uid=expected_owner_uid,
+                require_nonwritable=True,
+            )
+        except OfflineBundleError as exc:
+            _fail(f"offline dependency bundle {lock_name} failed verification: {exc}")
+        relpath = f"trees/{_CONSUMER_OUTPUT_DIRECTORIES[consumer]}"
+        destination = output.joinpath(*PurePosixPath(relpath).parts)
+        if destination.exists() or destination.is_symlink():
+            _fail(f"offline dependency extraction destination already exists: {consumer}")
+        try:
+            os.rename(verified.extraction_root, destination)
+        except OSError as exc:
+            _fail(f"cannot bind offline dependency extraction for {consumer}: {exc}")
+        try:
+            tree = compute_tree_identity(destination, require_nonwritable=True)
+        except OfflineBundleError as exc:
+            _fail(f"sealed offline dependency tree {consumer} is invalid: {exc}")
+        if tree != verified.tree_identity:
+            _fail(f"offline dependency tree changed while binding {consumer}")
+        asset = lock_record["asset"]
+        dependencies[consumer] = {
+            "lock_name": lock_name,
+            "manifest": {
+                "path": asset["path"],
+                "sha256": asset["sha256"],
+                "size_bytes": asset["size_bytes"],
+            },
+            "bundle": bundle_identity(manifest).as_dict(),
+            "tree": tree.as_dict(include_entries=False),
+            "relative_path": relpath,
+        }
+    attestation_copy = output / RUNNER_ATTESTATION_BASENAME
+    attestation_sha256, attestation_size = _copy_exclusive(
+        attestation_path,
+        attestation_copy,
+        mode=0o400,
+    )
+    if attestation_sha256 != attestation.runner_image_id:
+        _fail("runner attestation changed while it was staged")
+    receipt = {
+        "record": "OFFLINE_INPUT_RECEIPT",
+        "schema_version": SCHEMA_VERSION,
+        "status": "VERIFIED_AND_MATERIALIZED",
+        "target": target_name,
+        "replica": replica,
+        "builder_id": builder_id,
+        "artifact_input_lock": lock.binding(),
+        "runner_attestation_sha256": attestation.runner_image_id,
+        "runner_attestation": {
+            "basename": RUNNER_ATTESTATION_BASENAME,
+            "sha256": attestation_sha256,
+            "size_bytes": attestation_size,
+        },
+        "platform": attestation.platform.token,
+        "allowed_targets": list(attestation.allowed_targets),
+        "dependencies": dependencies,
+    }
+    receipt_path = output / OFFLINE_INPUT_RECEIPT_BASENAME
+    _write_exclusive(receipt_path, _canonical_json(receipt), mode=0o400)
+    os.chmod(trees, 0o500)
+    os.chmod(output, 0o500)
+    return receipt
+
+
+def _validate_offline_input_receipt(
+    directory: Path,
+    *,
+    lock: LockContext,
+    target_name: str,
+    replica: str,
+) -> tuple[dict[str, Any], dict[str, Path], str]:
+    root = _lexical_absolute(directory)
+    receipt_path = root / OFFLINE_INPUT_RECEIPT_BASENAME
+    for protected_file in (receipt_path, root / RUNNER_ATTESTATION_BASENAME):
+        try:
+            info = protected_file.lstat()
+        except OSError as exc:
+            _fail(f"materialized offline provenance file is unavailable: {exc}")
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_ISLNK(info.st_mode)
+            or info.st_nlink != 1
+            or info.st_mode & 0o222
+        ):
+            _fail("materialized offline provenance file is writable or non-regular")
+    receipt = _read_json(receipt_path, label="offline input receipt")
+    expected_keys = {
+        "record",
+        "schema_version",
+        "status",
+        "target",
+        "replica",
+        "builder_id",
+        "artifact_input_lock",
+        "runner_attestation_sha256",
+        "runner_attestation",
+        "platform",
+        "allowed_targets",
+        "dependencies",
+    }
+    target = _target(lock, target_name)
+    manifests = _target_dependency_manifests(lock, target)
+    if (
+        set(receipt) != expected_keys
+        or receipt.get("record") != "OFFLINE_INPUT_RECEIPT"
+        or receipt.get("schema_version") != SCHEMA_VERSION
+        or receipt.get("status") != "VERIFIED_AND_MATERIALIZED"
+        or receipt.get("target") != target_name
+        or receipt.get("replica") != replica
+        or receipt.get("artifact_input_lock") != lock.binding()
+        or not isinstance(receipt.get("builder_id"), str)
+        or not _SAFE_NAME_RE.fullmatch(receipt["builder_id"])
+        or receipt.get("platform") != _target_platform_token(target)
+        or receipt.get("allowed_targets")
+        != list(_PLATFORM_ALLOWED_TARGETS[_target_platform_token(target)])
+    ):
+        _fail("offline input receipt differs from the frozen target contract")
+    base = _target_builder_base(lock, target, replica=replica)
+    if receipt.get("runner_attestation_sha256") != base["sha256"]:
+        _fail("offline input receipt binds the wrong runner attestation")
+    attestation_identity = receipt.get("runner_attestation")
+    attestation_path = root / RUNNER_ATTESTATION_BASENAME
+    attestation_sha256, attestation_size = _sha256_regular(attestation_path)
+    if (
+        not isinstance(attestation_identity, dict)
+        or set(attestation_identity) != {"basename", "sha256", "size_bytes"}
+        or attestation_identity.get("basename") != RUNNER_ATTESTATION_BASENAME
+        or attestation_identity.get("sha256") != attestation_sha256
+        or attestation_identity.get("size_bytes") != attestation_size
+        or attestation_sha256 != base["sha256"]
+    ):
+        _fail("offline input receipt runner-attestation file identity is invalid")
+    try:
+        staged_attestation = load_runner_attestation(attestation_path)
+    except OfflineBundleError as exc:
+        _fail(f"staged runner attestation is invalid: {exc}")
+    identities = tuple(
+        sorted(
+            (bundle_identity(item[2]) for item in manifests.values()),
+            key=lambda item: item.name,
+        )
+    )
+    _runner_attestation_matches_target(
+        staged_attestation,
+        lock=lock,
+        target_name=target_name,
+        target=target,
+        replica=replica,
+        builder_id=receipt["builder_id"],
+        dependency_identities=identities,
+    )
+    dependencies = receipt.get("dependencies")
+    if not isinstance(dependencies, dict) or set(dependencies) != set(SUPPORTED_CONSUMERS):
+        _fail("offline input receipt lacks the exact dependency consumer set")
+    paths: dict[str, Path] = {}
+    for consumer, (lock_name, lock_record, manifest) in manifests.items():
+        item = dependencies.get(consumer)
+        expected_item_keys = {"lock_name", "manifest", "bundle", "tree", "relative_path"}
+        expected_manifest = {
+            "path": lock_record["asset"]["path"],
+            "sha256": lock_record["asset"]["sha256"],
+            "size_bytes": lock_record["asset"]["size_bytes"],
+        }
+        if (
+            not isinstance(item, dict)
+            or set(item) != expected_item_keys
+            or item.get("lock_name") != lock_name
+            or item.get("manifest") != expected_manifest
+            or item.get("bundle") != bundle_identity(manifest).as_dict()
+        ):
+            _fail(f"offline input receipt identity is invalid: {consumer}")
+        expected_relpath = f"trees/{_CONSUMER_OUTPUT_DIRECTORIES[consumer]}"
+        if item.get("relative_path") != expected_relpath:
+            _fail(f"offline input receipt path is invalid: {consumer}")
+        path = root.joinpath(*PurePosixPath(expected_relpath).parts)
+        try:
+            tree = compute_tree_identity(path, require_nonwritable=True)
+        except OfflineBundleError as exc:
+            _fail(f"offline input tree failed revalidation: {consumer}: {exc}")
+        if item.get("tree") != tree.as_dict(include_entries=False) or tree != manifest.tree_identity:
+            _fail(f"offline input tree differs from its manifest: {consumer}")
+        paths[consumer] = path
+    receipt_sha256, _ = _sha256_regular(receipt_path)
+    return receipt, paths, receipt_sha256
+
+
 def _verify_candidate_pipeline_binding(lock: LockContext) -> None:
     value = lock.record.get("candidate_pipeline")
     if not isinstance(value, dict) or set(value) != set(CANDIDATE_PIPELINE_PATHS):
         _fail("ARTIFACT_INPUT_LOCK lacks the exact candidate-pipeline identity set")
-    protected = lock.record.get("source_protected_paths")
-    if not isinstance(protected, list):
-        _fail("ARTIFACT_INPUT_LOCK source_protected_paths is malformed")
+    source_protected = lock.record.get("source_protected_paths")
+    evidence_protected = lock.record.get("evidence_protected_paths")
+    if (
+        not isinstance(source_protected, list)
+        or not all(isinstance(item, str) for item in source_protected)
+        or not isinstance(evidence_protected, list)
+        or not all(isinstance(item, str) for item in evidence_protected)
+    ):
+        _fail("ARTIFACT_INPUT_LOCK protected-path projections are malformed")
+    source_roots = tuple(PurePosixPath(item) for item in source_protected)
+    evidence_paths = set(evidence_protected)
     for name, expected_path in CANDIDATE_PIPELINE_PATHS.items():
         identity = value.get(name)
         if not isinstance(identity, dict) or identity.get("path") != expected_path:
             _fail(f"candidate pipeline {name} does not bind {expected_path!r}")
-        if expected_path not in protected:
-            _fail(f"candidate pipeline {name} is absent from source_protected_paths")
+        candidate = PurePosixPath(expected_path)
+        source_bound = any(
+            candidate == root or candidate.is_relative_to(root) for root in source_roots
+        )
+        if not source_bound and expected_path not in evidence_paths:
+            _fail(f"candidate pipeline {name} is absent from both protected path classes")
         _locked_repo_file(lock, identity, label=f"candidate pipeline {name}")
 
 
@@ -1278,6 +1952,8 @@ def _validate_post_lock_f0_report(
         "target",
         "replica",
         "invocation_id",
+        "builder_id",
+        "runner_attestation_sha256",
         "artifact_input_lock",
         "artifact_family_id",
         "source_date_epoch",
@@ -1290,11 +1966,19 @@ def _validate_post_lock_f0_report(
         _fail("post-lock F0 embedded payload has a noncanonical field set")
     if output.get("payload_sha256") != _payload_digest(payload):
         _fail("post-lock F0 embedded payload digest is invalid")
+    builder_base = _target_builder_base(
+        lock,
+        _target(lock, target_name),
+        replica=replica,
+    )
     if (
         payload.get("candidate_only") is not True
         or payload.get("counted") is not True
         or payload.get("target") != target_name
         or payload.get("replica") != replica
+        or not isinstance(payload.get("builder_id"), str)
+        or not _SAFE_NAME_RE.fullmatch(payload["builder_id"])
+        or payload.get("runner_attestation_sha256") != builder_base["sha256"]
         or payload.get("artifact_input_lock") != _helper_lock_binding(lock)
         or payload.get("artifact_family_id") != lock.family_id
         or payload.get("source_date_epoch") != lock.source_date_epoch
@@ -1462,6 +2146,8 @@ def _validate_f0_receipt_document(
         "target",
         "replica",
         "invocation_id",
+        "builder_id",
+        "runner_attestation_sha256",
         "artifact_input_lock",
         "artifact_family_id",
         "source_date_epoch",
@@ -1478,6 +2164,8 @@ def _validate_f0_receipt_document(
         "ARTIFACT_FAMILY_ID": lock.family_id,
         "ARTIFACT_INPUT_LOCK_SHA256": lock.file_sha256,
     }
+    target = _target(lock, target_name)
+    builder_base = _target_builder_base(lock, target, replica=replica)
     source = payload.get("source") if isinstance(payload, dict) else None
     if (
         not isinstance(payload, dict)
@@ -1487,6 +2175,9 @@ def _validate_f0_receipt_document(
         or payload.get("counted") is not True
         or payload.get("target") != target_name
         or payload.get("replica") != replica
+        or not isinstance(payload.get("builder_id"), str)
+        or not _SAFE_NAME_RE.fullmatch(payload["builder_id"])
+        or payload.get("runner_attestation_sha256") != builder_base["sha256"]
         or payload.get("artifact_input_lock") != _helper_lock_binding(lock)
         or payload.get("artifact_family_id") != lock.family_id
         or payload.get("source_date_epoch") != lock.source_date_epoch
@@ -1682,6 +2373,7 @@ def execute_helper(
     invocation_id: str,
     build_id: str,
     tool_paths: dict[str, Path],
+    offline_inputs_dir: Path,
     output_dir: Path,
 ) -> dict[str, Any]:
     """Execute one exact lock command on an externally network-isolated runner."""
@@ -1697,19 +2389,43 @@ def execute_helper(
     if os.environ.get("MG_PHASE3_NETWORK_ISOLATED") != "1":
         _fail("counted helper execution requires MG_PHASE3_NETWORK_ISOLATED=1")
     target = _target(lock, target_name)
+    offline_receipt, dependency_paths, offline_receipt_sha256 = (
+        _validate_offline_input_receipt(
+            offline_inputs_dir,
+            lock=lock,
+            target_name=target_name,
+            replica=replica,
+        )
+    )
     expected_tool_names = target.get("toolchains")
     if not isinstance(expected_tool_names, list) or set(tool_paths) != set(expected_tool_names):
         _fail("helper executor lacks the exact target toolchain map")
     projection = target.get("helpers", {}).get(helper_name)
     command = projection.get("build_command") if isinstance(projection, dict) else None
+    identity = target.get("identity")
+    if not isinstance(identity, dict):
+        _fail("lock helper target identity is malformed")
+    expected_command = [
+        "python-runtime",
+        "scripts/factory/build_post_lock_helper.py",
+        "--helper",
+        helper_name,
+        "--os",
+        str(identity.get("os")),
+        "--architecture",
+        str(identity.get("architecture")),
+        "--rid",
+        str(identity.get("rid")),
+        "--output-name",
+        helper_name,
+    ]
     if (
         not isinstance(projection, dict)
         or set(projection) != {"sources", "build_config", "build_command", "output_name"}
         or not isinstance(command, list)
-        or not command
-        or not all(isinstance(item, str) and item for item in command)
+        or command != expected_command
     ):
-        _fail(f"lock helper projection is malformed: {helper_name}")
+        _fail(f"lock helper projection does not invoke the exact offline driver: {helper_name}")
 
     executable_matches = [
         path for name, path in tool_paths.items() if command[0] in {name, path.name, str(path)}
@@ -1719,50 +2435,109 @@ def execute_helper(
             f"locked {helper_name} build command must name exactly one locked "
             "toolchain executable as argv[0]"
         )
-    executed_argv = [str(executable_matches[0]), *command[1:]]
+    driver = _locked_repo_file(
+        lock,
+        lock.record["candidate_pipeline"]["helper_build_driver"],
+        label="post-lock helper build driver",
+    )
+    if command[1] != lock.record["candidate_pipeline"]["helper_build_driver"]["path"]:
+        _fail(f"locked {helper_name} command names a different helper build driver")
+    executed_argv = [str(executable_matches[0]), str(driver), *command[2:]]
     output = _prepare_empty_dir(output_dir, must_not_exist=True)
     artifact = output / HELPER_BASENAMES[helper_name]
-    with tempfile.TemporaryDirectory(prefix=f"mg-phase3-{helper_name}-") as temporary:
-        cache_root = Path(temporary)
-        cache_dirs = {
-            "TMPDIR": cache_root / "tmp",
-            "GOCACHE": cache_root / "go-build",
-            "GOMODCACHE": cache_root / "go-mod",
-            "DOTNET_CLI_HOME": cache_root / "dotnet-home",
-            "NUGET_PACKAGES": cache_root / "nuget",
-            "npm_config_cache": cache_root / "npm",
-        }
-        for directory in cache_dirs.values():
-            directory.mkdir(mode=0o700, parents=True)
-        preserved = {
-            name: os.environ[name] for name in ("HOME", "USER", "LOGNAME") if name in os.environ
-        }
-        env = {
-            **preserved,
-            "PATH": os.pathsep.join(sorted({str(path.parent) for path in tool_paths.values()})),
-            "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
-            "PYTHONHASHSEED": "0",
-            "TZ": "UTC",
-            "LC_ALL": "C",
-            "LANG": "C",
-            "MG_PHASE3_NETWORK_ISOLATED": "1",
-            "MG_PHASE3_HELPER": helper_name,
-            "MG_PHASE3_TARGET": target_name,
-            "MG_PHASE3_REPLICA": replica,
-            "MG_PHASE3_HELPER_OUTPUT_PATH": str(artifact),
-            "GOPROXY": "off",
-            "GOSUMDB": "off",
-            "GOTOOLCHAIN": "local",
-            "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
-            "DOTNET_NOLOGO": "1",
-            "npm_config_offline": "true",
-            **{name: str(path) for name, path in cache_dirs.items()},
-            **target["build_environment"],
-        }
-        completed = _run(executed_argv, cwd=lock.input_root, env=env)
+    tool_environment: dict[str, str] = {}
+    for env_name, tool_name in _HELPER_TOOL_ENVIRONMENTS[helper_name].items():
+        path = tool_paths.get(tool_name)
+        if path is None:
+            _fail(f"target lacks required {helper_name} toolchain {tool_name!r}")
+        tool_environment[env_name] = str(path)
+    consumer = _HELPER_DEPENDENCY_CONSUMERS[helper_name]
+    env = {
+        "PATH": os.pathsep.join(sorted({str(path.parent) for path in tool_paths.values()})),
+        "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
+        "PYTHONHASHSEED": "0",
+        "TZ": "UTC",
+        "LC_ALL": "C",
+        "LANG": "C",
+        "MG_PHASE3_NETWORK_ISOLATED": "1",
+        "MG_PHASE3_HELPER_OUTPUT_PATH": str(artifact),
+        "MG_PHASE3_SOURCE_ROOT": str(lock.input_root),
+        _HELPER_DEPENDENCY_ENVIRONMENTS[helper_name]: str(dependency_paths[consumer]),
+        **tool_environment,
+        **target["build_environment"],
+    }
+    if helper_name == "csharp_ssa":
+        packages_lock = dependency_paths[consumer] / "packages.lock.json"
+        _sha256_regular(packages_lock)
+        env["MG_PHASE3_CSHARP_PACKAGES_LOCK"] = str(packages_lock)
+    completed = _run(executed_argv, cwd=lock.input_root, env=env)
     artifact_sha, artifact_size = _sha256_regular(artifact)
     if artifact_size <= 0:
         _fail(f"locked {helper_name} command produced an empty helper")
+    try:
+        driver_summary = json.loads(
+            completed.stdout,
+            object_pairs_hook=_strict_object,
+            parse_constant=_reject_constant,
+        )
+    except json.JSONDecodeError as exc:
+        _fail(f"locked {helper_name} driver emitted invalid JSON: {exc}")
+    expected_summary_keys = {
+        "commands",
+        "dependency_root",
+        "executables",
+        "helper",
+        "output",
+        "source_date_epoch",
+        "source_tree_sha256",
+        "target",
+        "version",
+    }
+    if (
+        not isinstance(driver_summary, dict)
+        or set(driver_summary) != expected_summary_keys
+        or driver_summary.get("helper") != helper_name
+        or driver_summary.get("source_date_epoch") != lock.source_date_epoch
+        or driver_summary.get("version") != lock.version
+        or driver_summary.get("target")
+        != {
+            "architecture": identity["architecture"],
+            "build_environment": target["build_environment"],
+            "os": identity["os"],
+            "rid": identity["rid"],
+        }
+        or driver_summary.get("output")
+        != {
+            "basename": HELPER_BASENAMES[helper_name],
+            "sha256": artifact_sha,
+            "size_bytes": artifact_size,
+        }
+    ):
+        _fail(f"locked {helper_name} driver summary differs from the build contract")
+    expected_executables = {
+        tool_name: {
+            **_locked_tool(
+                lock,
+                target_name=target_name,
+                tool_name=tool_name,
+                executable=tool_paths[tool_name],
+            ),
+            "basename": tool_paths[tool_name].name,
+        }
+        for tool_name in _HELPER_TOOL_ENVIRONMENTS[helper_name].values()
+    }
+    # The driver names Java's runtime executable simply "java" while the
+    # input-lock toolchain is named "java-runtime".
+    normalized_executables = {
+        ({"java": "java-runtime", "node": "node-runtime"}.get(name, name)): value
+        for name, value in (driver_summary.get("executables") or {}).items()
+    }
+    for value in expected_executables.values():
+        value.pop("name", None)
+        value.pop("version", None)
+    if normalized_executables != expected_executables:
+        _fail(f"locked {helper_name} driver used a different toolchain executable")
+    dependency_entry = offline_receipt["dependencies"][consumer]
     record = {
         "record": "POST_LOCK_HELPER_BUILD",
         "schema_version": SCHEMA_VERSION,
@@ -1777,8 +2552,13 @@ def execute_helper(
         "toolchains": expected_tool_names,
         "build_environment": target["build_environment"],
         "network_mode": "offline",
+        "builder_id": offline_receipt["builder_id"],
+        "runner_attestation_sha256": offline_receipt["runner_attestation_sha256"],
+        "offline_input_receipt_sha256": offline_receipt_sha256,
+        "dependency_bundle": dependency_entry["bundle"],
         "argv": command,
         "input_projection": projection,
+        "driver_summary": driver_summary,
         "output": {
             "basename": HELPER_BASENAMES[helper_name],
             "sha256": artifact_sha,
@@ -1797,6 +2577,7 @@ def record_helpers(
     replica: str,
     artifacts: dict[str, Path],
     build_record_paths: dict[str, Path],
+    offline_input_receipt_path: Path,
     production_stamp_receipt_path: Path,
     f0_report_path: Path,
     f0_manifest_path: Path,
@@ -1815,6 +2596,16 @@ def record_helpers(
     if not _SAFE_NAME_RE.fullmatch(invocation_id) or not _SAFE_NAME_RE.fullmatch(build_id):
         _fail("helper invocation/build ID must be a safe nonempty identifier")
     target = _target(lock, target_name)
+    if offline_input_receipt_path.name != OFFLINE_INPUT_RECEIPT_BASENAME:
+        _fail("helper producer requires the canonical offline input receipt basename")
+    offline_receipt, _dependency_paths, offline_receipt_sha256 = (
+        _validate_offline_input_receipt(
+            offline_input_receipt_path.parent,
+            lock=lock,
+            target_name=target_name,
+            replica=replica,
+        )
+    )
     helpers = target.get("helpers")
     if not isinstance(helpers, dict) or set(helpers) != set(HELPERS):
         _fail("lock target lacks the exact four-helper input projection")
@@ -1841,8 +2632,13 @@ def record_helpers(
             "toolchains",
             "build_environment",
             "network_mode",
+            "builder_id",
+            "runner_attestation_sha256",
+            "offline_input_receipt_sha256",
+            "dependency_bundle",
             "argv",
             "input_projection",
+            "driver_summary",
             "output",
             "exit_code",
         }
@@ -1862,6 +2658,15 @@ def record_helpers(
             or item.get("toolchains") != toolchains
             or item.get("build_environment") != target["build_environment"]
             or item.get("network_mode") != "offline"
+            or item.get("builder_id") != offline_receipt["builder_id"]
+            or item.get("runner_attestation_sha256")
+            != offline_receipt["runner_attestation_sha256"]
+            or item.get("offline_input_receipt_sha256") != offline_receipt_sha256
+            or item.get("dependency_bundle")
+            != offline_receipt["dependencies"][
+                _HELPER_DEPENDENCY_CONSUMERS[helper_name]
+            ]["bundle"]
+            or not isinstance(item.get("driver_summary"), dict)
             or item.get("exit_code") != 0
             or argv != helpers[helper_name].get("build_command")
             or item.get("input_projection") != helpers[helper_name]
@@ -1889,8 +2694,29 @@ def record_helpers(
         _fail("helper build ID differs from the production-stamp receipt build ID")
     if staged_f0["payload"].get("invocation_id") != invocation_id:
         _fail("helper invocation ID differs from the production-stamp receipt")
+    if (
+        staged_f0["payload"].get("builder_id") != offline_receipt["builder_id"]
+        or staged_f0["payload"].get("runner_attestation_sha256")
+        != offline_receipt["runner_attestation_sha256"]
+    ):
+        _fail("helper inputs differ from the production-stamp runner provenance")
 
     output = _prepare_empty_dir(output_dir)
+    copied_offline_sha, copied_offline_size = _copy_exclusive(
+        offline_input_receipt_path,
+        output / OFFLINE_INPUT_RECEIPT_BASENAME,
+        mode=0o400,
+    )
+    if copied_offline_sha != offline_receipt_sha256:
+        _fail("offline input receipt changed while staging helper provenance")
+    source_attestation = offline_input_receipt_path.parent / RUNNER_ATTESTATION_BASENAME
+    copied_attestation_sha, copied_attestation_size = _copy_exclusive(
+        source_attestation,
+        output / RUNNER_ATTESTATION_BASENAME,
+        mode=0o400,
+    )
+    if copied_attestation_sha != offline_receipt["runner_attestation_sha256"]:
+        _fail("runner attestation changed while staging helper provenance")
     build_records_dir = _prepare_empty_dir(output / "build-records", must_not_exist=True)
     for helper_name in HELPERS:
         copied_record_sha, _ = _copy_exclusive(
@@ -1950,11 +2776,28 @@ def record_helpers(
         "replica": replica,
         "invocation_id": invocation_id,
         "build_id": build_id,
+        "builder_id": offline_receipt["builder_id"],
         "artifact_input_lock": _helper_lock_binding(lock),
         "artifact_family_id": lock.family_id,
         "source_date_epoch": lock.source_date_epoch,
         "artifact_version": lock.version,
         "production_stamp_receipt_sha256": stamp_receipt_sha,
+        "runner_attestation_sha256": offline_receipt["runner_attestation_sha256"],
+        "runner_attestation": {
+            "basename": RUNNER_ATTESTATION_BASENAME,
+            "sha256": copied_attestation_sha,
+            "size_bytes": copied_attestation_size,
+        },
+        "offline_input_receipt_sha256": offline_receipt_sha256,
+        "offline_input_receipt": {
+            "basename": OFFLINE_INPUT_RECEIPT_BASENAME,
+            "sha256": copied_offline_sha,
+            "size_bytes": copied_offline_size,
+        },
+        "dependency_bundles": {
+            consumer: offline_receipt["dependencies"][consumer]["bundle"]
+            for consumer in sorted(SUPPORTED_CONSUMERS)
+        },
         "toolchains": toolchains,
         "build_environment": target["build_environment"],
         "helpers": output_helpers,
@@ -2022,11 +2865,17 @@ def _validate_helper_receipt_document(
         "replica",
         "invocation_id",
         "build_id",
+        "builder_id",
         "artifact_input_lock",
         "artifact_family_id",
         "source_date_epoch",
         "artifact_version",
         "production_stamp_receipt_sha256",
+        "runner_attestation_sha256",
+        "runner_attestation",
+        "offline_input_receipt_sha256",
+        "offline_input_receipt",
+        "dependency_bundles",
         "toolchains",
         "build_environment",
         "helpers",
@@ -2052,10 +2901,50 @@ def _validate_helper_receipt_document(
     for field in ("invocation_id", "build_id"):
         if not isinstance(receipt.get(field), str) or not _SAFE_NAME_RE.fullmatch(receipt[field]):
             _fail(f"post-lock helper receipt {field} is invalid")
+    if (
+        not isinstance(receipt.get("builder_id"), str)
+        or not _SAFE_NAME_RE.fullmatch(receipt["builder_id"])
+    ):
+        _fail("post-lock helper receipt builder_id is invalid")
     stamp_sha = receipt.get("production_stamp_receipt_sha256")
     if not isinstance(stamp_sha, str) or not _SHA256_RE.fullmatch(stamp_sha):
         _fail("post-lock helper receipt production stamp digest is invalid")
     target = _target(lock, target_name)
+    base = _target_builder_base(lock, target, replica=replica)
+    if receipt.get("runner_attestation_sha256") != base["sha256"]:
+        _fail("post-lock helper receipt runner attestation differs from lock")
+    attestation_identity = receipt.get("runner_attestation")
+    if (
+        not isinstance(attestation_identity, dict)
+        or set(attestation_identity) != {"basename", "sha256", "size_bytes"}
+        or attestation_identity.get("basename") != RUNNER_ATTESTATION_BASENAME
+        or attestation_identity.get("sha256") != base["sha256"]
+        or isinstance(attestation_identity.get("size_bytes"), bool)
+        or not isinstance(attestation_identity.get("size_bytes"), int)
+        or attestation_identity["size_bytes"] <= 0
+    ):
+        _fail("post-lock helper receipt runner-attestation identity is invalid")
+    offline_sha = receipt.get("offline_input_receipt_sha256")
+    if not isinstance(offline_sha, str) or not _SHA256_RE.fullmatch(offline_sha):
+        _fail("post-lock helper receipt offline input digest is invalid")
+    offline_identity = receipt.get("offline_input_receipt")
+    if (
+        not isinstance(offline_identity, dict)
+        or set(offline_identity) != {"basename", "sha256", "size_bytes"}
+        or offline_identity.get("basename") != OFFLINE_INPUT_RECEIPT_BASENAME
+        or offline_identity.get("sha256") != offline_sha
+        or isinstance(offline_identity.get("size_bytes"), bool)
+        or not isinstance(offline_identity.get("size_bytes"), int)
+        or offline_identity["size_bytes"] <= 0
+    ):
+        _fail("post-lock helper receipt offline input file identity is invalid")
+    manifests = _target_dependency_manifests(lock, target)
+    expected_bundles = {
+        consumer: bundle_identity(item[2]).as_dict()
+        for consumer, item in sorted(manifests.items())
+    }
+    if receipt.get("dependency_bundles") != expected_bundles:
+        _fail("post-lock helper receipt dependency bundles differ from lock")
     if receipt.get("toolchains") != target.get("toolchains"):
         _fail("post-lock helper toolchain binding differs from lock")
     if receipt.get("build_environment") != target.get("build_environment"):
@@ -2109,6 +2998,55 @@ def _validate_helper_receipt_document(
     return receipt
 
 
+def _validate_helper_runner_attestation(
+    receipt_path: Path,
+    receipt: dict[str, Any],
+    *,
+    lock: LockContext,
+    target_name: str,
+    replica: str,
+    require_nonwritable: bool = True,
+) -> RunnerAttestation:
+    identity = receipt["runner_attestation"]
+    path = receipt_path.parent / RUNNER_ATTESTATION_BASENAME
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        _fail(f"post-lock helper runner attestation is unavailable: {exc}")
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or stat.S_ISLNK(info.st_mode)
+        or info.st_nlink != 1
+        or (require_nonwritable and info.st_mode & 0o222)
+    ):
+        _fail("post-lock helper runner attestation has an unsafe file identity")
+    digest, size = _sha256_regular(path)
+    if digest != identity["sha256"] or size != identity["size_bytes"]:
+        _fail("post-lock helper runner-attestation file drifted")
+    try:
+        attestation = load_runner_attestation(path)
+    except OfflineBundleError as exc:
+        _fail(f"post-lock helper runner attestation is invalid: {exc}")
+    target = _target(lock, target_name)
+    manifests = _target_dependency_manifests(lock, target)
+    dependency_identities = tuple(
+        sorted(
+            (bundle_identity(item[2]) for item in manifests.values()),
+            key=lambda item: item.name,
+        )
+    )
+    _runner_attestation_matches_target(
+        attestation,
+        lock=lock,
+        target_name=target_name,
+        target=target,
+        replica=replica,
+        builder_id=receipt["builder_id"],
+        dependency_identities=dependency_identities,
+    )
+    return attestation
+
+
 def validate_helper_receipt(
     receipt_path: Path,
     *,
@@ -2122,6 +3060,21 @@ def validate_helper_receipt(
 ) -> tuple[dict[str, Any], dict[str, Path]]:
     receipt = _read_json(receipt_path, label="post-lock helper receipt")
     _validate_helper_receipt_document(receipt, lock=lock, target_name=target_name, replica=replica)
+    _validate_helper_runner_attestation(
+        receipt_path,
+        receipt,
+        lock=lock,
+        target_name=target_name,
+        replica=replica,
+    )
+    offline_identity = receipt["offline_input_receipt"]
+    offline_path = receipt_path.parent / OFFLINE_INPUT_RECEIPT_BASENAME
+    offline_sha, offline_size = _sha256_regular(offline_path)
+    if (
+        offline_sha != offline_identity["sha256"]
+        or offline_size != offline_identity["size_bytes"]
+    ):
+        _fail("post-lock helper receipt offline input provenance file drifted")
     actual_stamp_sha, _ = _sha256_regular(production_stamp_receipt_path)
     if receipt["production_stamp_receipt_sha256"] != actual_stamp_sha:
         _fail("post-lock helper receipt binds a different production-stamp receipt")
@@ -2191,6 +3144,8 @@ def _locked_tool(
     if not isinstance(binary, dict):
         _fail(f"toolchain {tool_name!r} has no binary identity")
     path = _lexical_absolute(executable)
+    if path != _protected_tool_executable(tool_name):
+        _fail(f"locked toolchain executable is outside its attested tree: {tool_name}")
     digest, size = _sha256_regular(path)
     if digest != binary.get("sha256"):
         kind = binary.get("kind")
@@ -2668,6 +3623,10 @@ def _run_wheel_smoke(
             },
             "json_scan_proof": scan_proof,
             "json_scan_sha256": hashlib.sha256(scan_json).hexdigest(),
+            "smoke_license": {
+                "sha256": license_sha256,
+                "size_bytes": len(license_bytes),
+            },
             "installed_helper_sha256": installed_helpers,
             "state_files": state_files,
         }
@@ -2714,11 +3673,16 @@ def _run_wheel_gates(
         or rulepack_basename != expected_rulepack_basename
     ):
         _fail("rulepack descriptor has no safe pack_filename")
+    leak_receipt_driver = _locked_repo_file(
+        lock,
+        lock.record["candidate_pipeline"]["leak_scan_receipt"],
+        label="candidate pipeline leak-scan receipt driver",
+    )
     leak_receipt = output / "leak-scan-receipt.json"
     _run(
         [
             sys.executable,
-            str(lock.input_root / "scripts/factory/leak_scan_receipt.py"),
+            str(leak_receipt_driver),
             str(wheel),
             "--expected-pack",
             str(descriptor),
@@ -2733,7 +3697,7 @@ def _run_wheel_gates(
             "--evidence-json",
             str(leak_receipt),
         ],
-        cwd=lock.input_root,
+        cwd=lock.repo_root,
         env={
             "PATH": os.environ.get("PATH", ""),
             "HOME": tempfile.gettempdir(),
@@ -2891,8 +3855,14 @@ def build_wheel(
         f0_manifest_path=f0_manifest_path,
         f0_lib_path=f0_lib_path,
     )
-    if helper_receipt.get("invocation_id") != invocation_id:
-        _fail("wheel invocation ID differs from post-lock helper receipt")
+    if (
+        helper_receipt.get("invocation_id") != invocation_id
+        or helper_receipt.get("builder_id") != builder_id
+        or f0["payload"].get("builder_id") != builder_id
+        or f0["payload"].get("runner_attestation_sha256")
+        != helper_receipt.get("runner_attestation_sha256")
+    ):
+        _fail("wheel invocation/builder identity differs from post-lock helper receipt")
 
     output = _prepare_empty_dir(output_dir)
     assembler = _wheel_assembler_from_carrier(lock)
@@ -2912,7 +3882,8 @@ def build_wheel(
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
     )
     rulepack = _locked_repo_file(lock, lock.record["rulepack"]["pack"], label="rulepack")
-    evidence = output / "wheel-assembly-receipt.json"
+    provenance_dir = _prepare_empty_dir(output / "provenance", must_not_exist=True)
+    evidence = provenance_dir / "wheel-assembly-receipt.json"
     helper_identities = helper_receipt["helpers"]
     argv = [
         sys.executable,
@@ -3011,7 +3982,6 @@ def build_wheel(
         rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
         output_dir=output / "gates",
     )
-    provenance_dir = _prepare_empty_dir(output / "provenance", must_not_exist=True)
     f0_dir = _prepare_empty_dir(provenance_dir / "f0-output", must_not_exist=True)
     f0_copy = f0_dir / "f0-post-lock-receipt.json"
     f0_sha, f0_size = _copy_exclusive(f0_receipt_path, f0_copy)
@@ -3023,8 +3993,7 @@ def build_wheel(
     _copy_tree(helper_receipt_path.parent, helper_bundle)
     helper_copy = helper_bundle / helper_receipt_path.name
     helpers_sha, helpers_size = _sha256_regular(helper_copy)
-    assembly_copy = provenance_dir / "wheel-assembly-receipt.json"
-    assembly_sha, assembly_size = _copy_exclusive(evidence, assembly_copy)
+    assembly_sha, assembly_size = _sha256_regular(evidence)
     receipt = _base_candidate_receipt(
         lock=lock,
         target_name=target_name,
@@ -3085,6 +4054,42 @@ def _tar_members(archive: tarfile.TarFile, *, label: str) -> dict[str, tarfile.T
         result[normalized] = member
     if not result:
         _fail(f"{label} is empty")
+    return result
+
+
+def _oci_layer_members_for_scan(
+    archive: tarfile.TarFile,
+    *,
+    label: str,
+) -> dict[str, tarfile.TarInfo]:
+    """Enumerate a layer without materializing OCI link metadata.
+
+    Base-image layers commonly contain symlinks and hardlinks. They have no
+    file payload to scan, so retain them in the structural census while only
+    materializing regular-file bytes. Empty and link-only layers are valid and
+    therefore produce a zero regular-file count rather than a false gate error.
+    """
+
+    result: dict[str, tarfile.TarInfo] = {}
+    for member in archive.getmembers():
+        name = member.name.rstrip("/") if member.isdir() else member.name
+        normalized = _safe_relpath(name, label=f"{label} member")
+        if normalized in result:
+            _fail(f"{label} contains duplicate member {normalized!r}")
+        if member.size < 0 or member.size > 8 * 1024 * 1024 * 1024:
+            _fail(f"{label} member has an unsafe size: {normalized}")
+        if not (member.isdir() or member.isreg() or member.issym() or member.islnk()):
+            _fail(f"{label} contains an unsupported special member: {normalized}")
+        if member.issym() or member.islnk():
+            link = member.linkname
+            if (
+                not isinstance(link, str)
+                or not link
+                or len(link.encode("utf-8", "surrogateescape")) > 4096
+                or any(ord(char) < 32 or ord(char) == 127 for char in link)
+            ):
+                _fail(f"{label} contains unsafe link metadata: {normalized}")
+        result[normalized] = member
     return result
 
 
@@ -3408,7 +4413,7 @@ def _copy_oci_blob(source: Path, digest: str, destination: Path) -> tuple[str, i
     return observed
 
 
-def _scan_added_oci_layers(
+def _scan_all_oci_layers(
     *,
     candidate_archive: Path,
     candidate_oci: dict[str, Any],
@@ -3422,8 +4427,7 @@ def _scan_added_oci_layers(
     candidate_layers = [item["digest"] for item in candidate_oci["layers"]]
     if candidate_layers[: len(base_layers)] != base_layers:
         _fail("candidate OCI layers do not have the exact locked runtime-base prefix")
-    added = candidate_oci["layers"][len(base_layers) :]
-    if not added:
+    if len(candidate_layers) <= len(base_layers):
         _fail("candidate OCI contains no application layer beyond the runtime base")
     expected = leak_scan.load_expected_pack(expected_pack)
     policy = load_compile_policy(compile_policy)
@@ -3441,50 +4445,66 @@ def _scan_added_oci_layers(
     results: list[dict[str, Any]] = []
     with tarfile.open(candidate_archive, mode="r:") as outer:
         outer_members = _tar_members(outer, label="candidate OCI archive")
-        for index, layer in enumerate(added):
+        for absolute_index, layer in enumerate(candidate_oci["layers"]):
+            kind = "base" if absolute_index < len(base_layers) else "application"
             member = outer_members[layer["blob_name"]]
             stream = outer.extractfile(member)
             if stream is None:
-                _fail(f"cannot open candidate OCI application layer {index}")
+                _fail(f"cannot open candidate OCI {kind} layer {absolute_index}")
             try:
                 layer_tar = tarfile.open(fileobj=stream, mode="r:*")
             except tarfile.TarError as exc:
-                _fail(f"cannot parse candidate OCI application layer {index}: {exc}")
-            with tempfile.TemporaryDirectory(prefix=f"mg-phase3-layer-{index}-") as temporary:
+                _fail(f"cannot parse candidate OCI {kind} layer {absolute_index}: {exc}")
+            with tempfile.TemporaryDirectory(
+                prefix=f"mg-phase3-layer-{absolute_index}-"
+            ) as temporary:
                 root = Path(temporary)
                 with layer_tar:
-                    layer_members = _tar_members(layer_tar, label=f"OCI app layer {index}")
+                    layer_members = _oci_layer_members_for_scan(
+                        layer_tar,
+                        label=f"OCI {kind} layer {absolute_index}",
+                    )
                     for name, layer_member in layer_members.items():
                         path = root.joinpath(*PurePosixPath(name).parts)
                         if layer_member.isdir():
                             path.mkdir(parents=True, exist_ok=True)
                             continue
+                        if not layer_member.isreg():
+                            continue
                         path.parent.mkdir(parents=True, exist_ok=True)
                         data_stream = layer_tar.extractfile(layer_member)
                         if data_stream is None:
-                            _fail(f"cannot read OCI app layer member {name}")
+                            _fail(f"cannot read OCI {kind} layer member {name}")
                         _write_stream_exclusive(
                             path,
                             data_stream,
                             expected_size=layer_member.size,
                             mode=0o600,
                         )
-                findings = leak_scan.scan_artifact(
-                    root,
-                    mode="release",
-                    expected_pack=expected,
-                    interpreted_allowlist=policy.interpreted_paths,
-                    rulepack_verification=verification,
+                file_count = sum(member.isreg() for member in layer_members.values())
+                findings = (
+                    leak_scan.scan_artifact(
+                        root,
+                        mode="release",
+                        expected_pack=expected,
+                        interpreted_allowlist=policy.interpreted_paths,
+                        rulepack_verification=verification,
+                    )
+                    if file_count
+                    else []
                 )
                 if findings:
                     preview = "; ".join(str(item) for item in findings[:5])
-                    _fail(f"OCI application layer {index} leak scan failed: {preview}")
+                    _fail(
+                        f"OCI {kind} layer {absolute_index} leak scan failed: {preview}"
+                    )
                 results.append(
                     {
-                        "index_after_base": index,
+                        "index": absolute_index,
+                        "kind": kind,
                         "digest": layer["digest"],
                         "leak_scan": "PASS",
-                        "file_count": _tree_manifest(root)["file_count"],
+                        "file_count": file_count,
                     }
                 )
     try:
@@ -3496,6 +4516,68 @@ def _scan_added_oci_layers(
         "rulepack_verification": verification_evidence,
         "layers": results,
     }
+
+
+def _validate_all_oci_layer_evidence(
+    value: object,
+    *,
+    candidate_oci: dict[str, Any],
+    base_oci: dict[str, Any],
+) -> dict[str, Any]:
+    """Validate exact ordered EQ-008 evidence against the OCI manifest."""
+
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"status", "rulepack_verification", "layers"}
+        or value.get("status") != "PASS"
+        or not isinstance(value.get("layers"), list)
+    ):
+        _fail("OCI archive has noncanonical all-layer leak evidence")
+    _validate_rulepack_verification_evidence(
+        value.get("rulepack_verification"),
+        label="OCI all-layer rulepack verification",
+    )
+    base_layers = base_oci.get("layers")
+    candidate_layers = candidate_oci.get("layers")
+    recorded_layers = value["layers"]
+    if (
+        not isinstance(base_layers, list)
+        or not isinstance(candidate_layers, list)
+        or len(base_layers) >= len(candidate_layers)
+        or len(recorded_layers) != len(candidate_layers)
+        or [item.get("digest") for item in candidate_layers[: len(base_layers)]]
+        != [item.get("digest") for item in base_layers]
+    ):
+        _fail("OCI all-layer evidence does not match the base/application matrix")
+    for index, (layer, manifest_layer) in enumerate(
+        zip(recorded_layers, candidate_layers, strict=True)
+    ):
+        expected_kind = "base" if index < len(base_layers) else "application"
+        manifest_digest = manifest_layer.get("digest")
+        if (
+            not isinstance(layer, dict)
+            or set(layer) != {"index", "kind", "digest", "leak_scan", "file_count"}
+            or type(layer.get("index")) is not int
+            or layer.get("index") != index
+            or layer.get("kind") != expected_kind
+            or not isinstance(manifest_digest, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", manifest_digest) is None
+            or layer.get("digest") != manifest_digest
+            or layer.get("leak_scan") != "PASS"
+            or isinstance(layer.get("file_count"), bool)
+            or not isinstance(layer.get("file_count"), int)
+            or layer["file_count"] < 0
+        ):
+            _fail("OCI archive has malformed all-layer leak evidence")
+    return value
+
+
+def _reconcile_all_oci_layer_evidence(
+    recorded: dict[str, Any],
+    replayed: dict[str, Any],
+) -> None:
+    if replayed != recorded:
+        _fail("OCI all-layer leak evidence differs on final replay")
 
 
 def _find_candidate_receipt(
@@ -3538,6 +4620,78 @@ def _census_candidate_receipts(
     if observed != expected:
         _fail("candidate receipt census is not the exact six-target/two-replica multiset")
     return receipts
+
+
+def _validate_builder_fleet(
+    receipt_documents: dict[tuple[str, str], dict[str, Any]],
+) -> frozenset[str]:
+    """Enforce the ruled eight-builder wheel/OCI reuse topology."""
+
+    expected = {
+        (target_name, replica)
+        for target_name in TARGETS
+        for replica in REPLICAS
+    }
+    if set(receipt_documents) != expected:
+        _fail("builder fleet validation requires the exact twelve candidate receipts")
+    builder_by_pair: dict[tuple[str, str], str] = {}
+    for pair, receipt in receipt_documents.items():
+        builder_id = receipt.get("builder_id")
+        if not isinstance(builder_id, str) or not _SAFE_NAME_RE.fullmatch(builder_id):
+            _fail(f"candidate receipt has an invalid builder ID for {pair[0]}/{pair[1]}")
+        builder_by_pair[pair] = builder_id
+
+    for target_name in TARGETS:
+        if builder_by_pair[(target_name, "a")] == builder_by_pair[(target_name, "b")]:
+            _fail(f"replicas A and B require distinct builders for {target_name}")
+
+    wheel_ids = [
+        builder_by_pair[(target_name, replica)]
+        for target_name in WHEEL_PLATFORMS
+        for replica in REPLICAS
+    ]
+    if len(set(wheel_ids)) != 8:
+        _fail("the eight wheel target/replica builds require distinct builder identities")
+
+    for oci_target, wheel_target in OCI_WHEEL_TARGETS.items():
+        for replica in REPLICAS:
+            if (
+                builder_by_pair[(oci_target, replica)]
+                != builder_by_pair[(wheel_target, replica)]
+            ):
+                _fail(
+                    "each OCI build must reuse only its matching Linux wheel "
+                    f"builder: {oci_target}/{replica}"
+                )
+    unique_ids = frozenset(builder_by_pair.values())
+    if len(unique_ids) != 8:
+        _fail("the ruled candidate fleet must contain exactly eight unique builders")
+    return unique_ids
+
+
+def _validate_oci_wheel_receipt_bindings(
+    receipt_census: dict[tuple[str, str], tuple[Path, dict[str, Any]]],
+) -> None:
+    """Re-bind every OCI receipt to the matching census wheel receipt bytes."""
+
+    for oci_target, wheel_target in OCI_WHEEL_TARGETS.items():
+        for replica in REPLICAS:
+            _oci_path, oci_receipt = receipt_census[(oci_target, replica)]
+            wheel_path, wheel_receipt = receipt_census[(wheel_target, replica)]
+            inputs = oci_receipt.get("inputs")
+            wheel_artifact = wheel_receipt.get("artifact")
+            wheel_receipt_sha256, _ = _sha256_regular(wheel_path)
+            if (
+                not isinstance(inputs, dict)
+                or not isinstance(wheel_artifact, dict)
+                or inputs.get("wheel_target") != wheel_target
+                or inputs.get("wheel_receipt_sha256") != wheel_receipt_sha256
+                or inputs.get("wheel_sha256") != wheel_artifact.get("sha256")
+            ):
+                _fail(
+                    "OCI input provenance differs from the matching wheel census "
+                    f"receipt: {oci_target}/{replica}"
+                )
 
 
 def _validate_candidate_artifact(
@@ -3840,6 +4994,10 @@ def _run_oci_smoke(
             },
             "json_scan_proof": scan_proof,
             "json_scan_sha256": hashlib.sha256(scan_json).hexdigest(),
+            "smoke_license": {
+                "sha256": license_sha256,
+                "size_bytes": len(license_bytes),
+            },
             "state_files": state_files,
             "cleanup": "image-tag-and-state-volume-removed",
         }
@@ -3924,9 +5082,13 @@ def build_oci(
     )
     if (
         oci_f0["payload"].get("invocation_id") != invocation_id
+        or oci_f0["payload"].get("builder_id") != builder_id
         or oci_helpers.get("invocation_id") != invocation_id
+        or oci_helpers.get("builder_id") != builder_id
+        or oci_f0["payload"].get("runner_attestation_sha256")
+        != oci_helpers.get("runner_attestation_sha256")
     ):
-        _fail("OCI F0/helper receipts belong to a different invocation")
+        _fail("OCI F0/helper receipts belong to a different invocation/builder")
     wheel_target = OCI_WHEEL_TARGETS[target_name]
     wheel_receipt_path, wheel_receipt = _find_candidate_receipt(
         wheel_build_root, target_name=wheel_target, replica=replica
@@ -3940,6 +5102,8 @@ def build_oci(
     )
     if wheel_receipt.get("invocation_id") != invocation_id:
         _fail("OCI invocation ID differs from its protected-wheel input")
+    if wheel_receipt.get("builder_id") != builder_id:
+        _fail("OCI build must reuse its matching Linux wheel builder identity")
     wheel_f0_path, _, _ = _validate_receipt_file_identity(
         wheel_receipt_path,
         wheel_receipt.get("inputs", {}).get("post_lock_f0_output_receipt"),
@@ -3969,6 +5133,10 @@ def build_oci(
         wheel_helpers.get("production_stamp_receipt_sha256") != wheel_f0_sha
         or wheel_helpers.get("build_id") != wheel_f0_payload.get("engine_build_id")
         or wheel_helpers.get("invocation_id") != wheel_f0_payload.get("invocation_id")
+        or wheel_f0_payload.get("builder_id") != builder_id
+        or wheel_helpers.get("builder_id") != builder_id
+        or wheel_f0_payload.get("runner_attestation_sha256")
+        != wheel_helpers.get("runner_attestation_sha256")
     ):
         _fail("wheel helper provenance differs from its direct F0 receipt")
     if oci_f0["receipt"]["compiled_lib"] != wheel_f0["compiled_lib"]:
@@ -4065,7 +5233,7 @@ def build_oci(
                 f"type=oci,dest={raw}",
                 str(context),
             ],
-            cwd=lock.input_root,
+            cwd=context,
             env={
                 **os.environ,
                 "SOURCE_DATE_EPOCH": str(lock.source_date_epoch),
@@ -4103,7 +5271,7 @@ def build_oci(
     compile_policy = _locked_repo_file(
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
     )
-    layer_gate = _scan_added_oci_layers(
+    layer_gate = _scan_all_oci_layers(
         candidate_archive=artifact,
         candidate_oci=candidate_oci,
         base_oci=base_oci,
@@ -4136,7 +5304,7 @@ def build_oci(
         "artifact_sha256": artifact_sha,
         "oci_layout_index_manifest_config_layers": "PASS",
         "history_secret_path_scan": "PASS",
-        "application_layer_leak_scan": layer_gate,
+        "all_layer_leak_scan": layer_gate,
         "runtime_smoke": smoke,
         "sbom": sbom,
     }
@@ -4345,11 +5513,26 @@ def _validate_candidate_input_provenance(
     _validate_helper_receipt_document(
         helper_receipt, lock=lock, target_name=target_name, replica=replica
     )
+    _validate_helper_runner_attestation(
+        helper_path,
+        helper_receipt,
+        lock=lock,
+        target_name=target_name,
+        replica=replica,
+        # GitHub artifact transport normalizes file modes. Producer custody was
+        # already gated before upload; the transported copy is authenticated by
+        # its lock-pinned bytes, strict schema, builder, target, and replica.
+        require_nonwritable=False,
+    )
     if (
         helper_receipt.get("production_stamp_receipt_sha256") != f0_sha
         or helper_receipt.get("invocation_id") != f0_payload.get("invocation_id")
         or helper_receipt.get("build_id") != f0_payload.get("engine_build_id")
         or receipt.get("invocation_id") != f0_payload.get("invocation_id")
+        or receipt.get("builder_id") != helper_receipt.get("builder_id")
+        or receipt.get("builder_id") != f0_payload.get("builder_id")
+        or helper_receipt.get("runner_attestation_sha256")
+        != f0_payload.get("runner_attestation_sha256")
         or inputs.get("f0_compiled_lib") != f0_receipt.get("compiled_lib")
     ):
         _fail("candidate F0/helper/invocation provenance is not one atomic build")
@@ -4474,6 +5657,34 @@ def _validate_candidate_input_provenance(
     return result
 
 
+def _validate_smoke_license_identity(value: object, *, label: str) -> dict[str, Any]:
+    if (
+        not isinstance(value, dict)
+        or set(value) != {"sha256", "size_bytes"}
+        or not isinstance(value.get("sha256"), str)
+        or not _SHA256_RE.fullmatch(value["sha256"])
+        or isinstance(value.get("size_bytes"), bool)
+        or not isinstance(value.get("size_bytes"), int)
+        or value["size_bytes"] <= 0
+        or value["size_bytes"] > _MAX_SMOKE_LICENSE_BYTES
+    ):
+        _fail(f"{label} has a malformed hash-only smoke-license identity")
+    return value
+
+
+def _reconcile_smoke_license_identities(values: Sequence[object]) -> dict[str, Any]:
+    if len(values) != len(TARGETS) * len(REPLICAS):
+        _fail("smoke-license reconciliation requires all twelve candidate receipts")
+    identities = [
+        _validate_smoke_license_identity(value, label="candidate smoke")
+        for value in values
+    ]
+    first = identities[0]
+    if any(value != first for value in identities[1:]):
+        _fail("all twelve candidate builds must use one exact smoke-license identity")
+    return dict(first)
+
+
 def _validate_wheel_smoke_record(
     value: object,
     *,
@@ -4484,6 +5695,7 @@ def _validate_wheel_smoke_record(
         "command_output_sha256",
         "json_scan_proof",
         "json_scan_sha256",
+        "smoke_license",
         "installed_helper_sha256",
         "state_files",
     }:
@@ -4511,6 +5723,7 @@ def _validate_wheel_smoke_record(
         or value.get("installed_helper_sha256") != expected_helpers
     ):
         _fail("wheel smoke receipt does not prove the installed protected wheel")
+    _validate_smoke_license_identity(value.get("smoke_license"), label="wheel smoke")
     _validate_state_file_records(value.get("state_files"), label="wheel smoke state")
     return value
 
@@ -4521,6 +5734,7 @@ def _validate_oci_smoke_record(value: object) -> dict[str, Any]:
         "command_output_sha256",
         "json_scan_proof",
         "json_scan_sha256",
+        "smoke_license",
         "state_files",
         "cleanup",
     }:
@@ -4550,6 +5764,7 @@ def _validate_oci_smoke_record(value: object) -> dict[str, Any]:
         }
     ):
         _fail("OCI runtime smoke receipt lacks a JSON scan output digest")
+    _validate_smoke_license_identity(value.get("smoke_license"), label="OCI smoke")
     _validate_state_file_records(value.get("state_files"), label="OCI smoke state")
     return value
 
@@ -4579,7 +5794,7 @@ def _validate_candidate_gate_evidence(
         "artifact_sha256",
         "oci_layout_index_manifest_config_layers",
         "history_secret_path_scan",
-        "application_layer_leak_scan",
+        "all_layer_leak_scan",
         "runtime_smoke",
         "sbom",
     }
@@ -4667,36 +5882,19 @@ def _validate_candidate_gate_evidence(
         if (
             gates.get("oci_layout_index_manifest_config_layers") != "PASS"
             or gates.get("history_secret_path_scan") != "PASS"
-            or not isinstance(gates.get("application_layer_leak_scan"), dict)
+            or not isinstance(gates.get("all_layer_leak_scan"), dict)
         ):
             _fail("final OCI archive lacks layer/history/leak PASS evidence")
-        layer_gate = gates["application_layer_leak_scan"]
-        if (
-            set(layer_gate) != {"status", "rulepack_verification", "layers"}
-            or layer_gate.get("status") != "PASS"
-            or not isinstance(layer_gate.get("layers"), list)
-            or not layer_gate["layers"]
-        ):
-            _fail("final OCI archive has noncanonical application-layer leak evidence")
-        _validate_rulepack_verification_evidence(
-            layer_gate.get("rulepack_verification"),
-            label="OCI application-layer rulepack verification",
+        artifact_path = receipt_path.parent / receipt["artifact"]["basename"]
+        _platform, architecture = OCI_PLATFORMS[target_name]
+        candidate_oci = _validate_oci_archive(
+            artifact_path, expected_os="linux", expected_arch=architecture
         )
-        for layer in layer_gate["layers"]:
-            if (
-                not isinstance(layer, dict)
-                or set(layer) != {"index_after_base", "digest", "leak_scan", "file_count"}
-                or isinstance(layer.get("index_after_base"), bool)
-                or not isinstance(layer.get("index_after_base"), int)
-                or layer["index_after_base"] < 0
-                or not isinstance(layer.get("digest"), str)
-                or not re.fullmatch(r"sha256:[0-9a-f]{64}", layer["digest"])
-                or layer.get("leak_scan") != "PASS"
-                or isinstance(layer.get("file_count"), bool)
-                or not isinstance(layer.get("file_count"), int)
-                or layer["file_count"] <= 0
-            ):
-                _fail("final OCI archive has malformed application-layer leak evidence")
+        _validate_all_oci_layer_evidence(
+            gates["all_layer_leak_scan"],
+            candidate_oci=candidate_oci,
+            base_oci=provenance["base_oci"],
+        )
         smoke = gates.get("runtime_smoke")
         _require_exact_file_identity(smoke, label="OCI runtime smoke receipt")
         smoke_path, _, _ = _validate_receipt_file_identity(
@@ -4706,11 +5904,6 @@ def _validate_candidate_gate_evidence(
         )
         smoke_record = _read_json(smoke_path, label="OCI runtime smoke receipt")
         _validate_oci_smoke_record(smoke_record)
-        artifact_path = receipt_path.parent / receipt["artifact"]["basename"]
-        _platform, architecture = OCI_PLATFORMS[target_name]
-        candidate_oci = _validate_oci_archive(
-            artifact_path, expected_os="linux", expected_arch=architecture
-        )
         descriptor = _locked_repo_file(
             lock, lock.record["rulepack"]["descriptor"], label="rulepack descriptor"
         )
@@ -4719,7 +5912,7 @@ def _validate_candidate_gate_evidence(
             lock.record["compile_inputs"]["compile_policy"],
             label="compile policy",
         )
-        observed_layers = _scan_added_oci_layers(
+        observed_layers = _scan_all_oci_layers(
             candidate_archive=artifact_path,
             candidate_oci=candidate_oci,
             base_oci=provenance["base_oci"],
@@ -4728,9 +5921,14 @@ def _validate_candidate_gate_evidence(
             rulepack_public_key_file=rulepack_public_key_file,
             rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
         )
-        if observed_layers != gates["application_layer_leak_scan"]:
-            _fail("OCI application-layer leak evidence differs on final replay")
-    return {"sbom_path": sbom_path}
+        _reconcile_all_oci_layer_evidence(
+            gates["all_layer_leak_scan"],
+            observed_layers,
+        )
+    return {
+        "sbom_path": sbom_path,
+        "smoke_license": smoke_record["smoke_license"],
+    }
 
 
 def finalize(
@@ -4746,8 +5944,9 @@ def finalize(
     os.close(root_fd)
     receipt_census = _census_candidate_receipts(build_root)
     receipts: dict[tuple[str, str], tuple[Path, dict[str, Any], Path, dict[str, Any]]] = {}
+    receipt_documents: dict[tuple[str, str], dict[str, Any]] = {}
     invocation_ids: set[str] = set()
-    builder_ids: set[str] = set()
+    smoke_license_identities: list[dict[str, Any]] = []
     for replica in REPLICAS:
         for target_name in TARGETS:
             receipt_path, receipt = receipt_census[(target_name, replica)]
@@ -4774,17 +5973,16 @@ def finalize(
                 rulepack_public_key_file=rulepack_public_key_file,
                 rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
             )
+            smoke_identity = evidence["smoke_license"]
+            smoke_license_identities.append(smoke_identity)
             invocation_id = receipt.get("invocation_id")
             if not isinstance(invocation_id, str) or not _SAFE_NAME_RE.fullmatch(invocation_id):
                 _fail("candidate receipt invocation ID is invalid")
             invocation_ids.add(invocation_id)
-            builder_id = receipt["builder_id"]
-            if builder_id in builder_ids:
-                _fail("all twelve candidate builds require distinct builder instances")
-            builder_ids.add(builder_id)
             if target_name in OCI_PLATFORMS:
                 _platform, arch = OCI_PLATFORMS[target_name]
                 _validate_oci_archive(artifact_path, expected_os="linux", expected_arch=arch)
+            receipt_documents[(target_name, replica)] = receipt
             receipts[(replica, target_name)] = (
                 receipt_path,
                 receipt,
@@ -4793,6 +5991,11 @@ def finalize(
             )
     if len(invocation_ids) != 1:
         _fail("all twelve candidate builds must belong to one counted invocation")
+    builder_ids = _validate_builder_fleet(receipt_documents)
+    _validate_oci_wheel_receipt_bindings(receipt_census)
+    smoke_license_identity = _reconcile_smoke_license_identities(
+        smoke_license_identities
+    )
 
     output = _prepare_empty_dir(output_dir, must_not_exist=True)
     selected: list[dict[str, Any]] = []
@@ -4813,20 +6016,159 @@ def finalize(
         b_sha, b_size = _sha256_regular(b_artifact)
         if (a_sha, a_size) != (b_sha, b_size):
             _fail(f"EQ-009 byte equality failed for {target_name}")
-        artifact_destination = output / "artifacts" / target_name / a_artifact.name
-        copied_sha, copied_size = _copy_exclusive(a_artifact, artifact_destination)
-        artifact_rel = artifact_destination.relative_to(output).as_posix()
+        copied_candidates: dict[
+            str,
+            tuple[Path, Path, dict[str, Any], dict[str, Any]],
+        ] = {}
+        for replica, receipt_path, receipt, evidence in (
+            ("a", a_path, a_receipt, a_evidence),
+            ("b", b_path, b_receipt, b_evidence),
+        ):
+            source_root = receipt_path.parent
+            artifact_source = source_root / receipt["artifact"]["basename"]
+            observed_top_level = {path.name for path in source_root.iterdir()}
+            expected_top_level = {
+                "candidate-build-receipt.json",
+                receipt["artifact"]["basename"],
+                "gates",
+                "provenance",
+            }
+            if observed_top_level != expected_top_level:
+                _fail(
+                    "candidate output has an extra or missing top-level entry: "
+                    f"{target_name}/{replica}"
+                )
+
+            # Preserve the producer's receipt-relative layout. A copied receipt
+            # is only portable when its artifact, gates, and provenance remain
+            # siblings at the same paths authenticated by the original record.
+            candidate_destination = _prepare_empty_dir(
+                output / "candidates" / target_name / replica,
+                must_not_exist=True,
+            )
+            receipt_sha, receipt_size = _sha256_regular(receipt_path)
+            receipt_destination = candidate_destination / "candidate-build-receipt.json"
+            copied_receipt_sha, copied_receipt_size = _copy_exclusive(
+                receipt_path,
+                receipt_destination,
+            )
+            if (copied_receipt_sha, copied_receipt_size) != (receipt_sha, receipt_size):
+                _fail("candidate receipt changed while preserving its portable layout")
+            artifact_destination = candidate_destination / artifact_source.name
+            _copy_exclusive(artifact_source, artifact_destination)
+            _copy_tree(source_root / "gates", candidate_destination / "gates")
+            copied_provenance_tree = _copy_tree(
+                source_root / "provenance",
+                candidate_destination / "provenance",
+            )
+
+            copied_receipt = _read_json(
+                receipt_destination,
+                label="portable final candidate receipt",
+            )
+            if copied_receipt != receipt:
+                _fail("portable candidate receipt differs from its validated source")
+            copied_artifact, copied_artifact_sha, copied_artifact_size = (
+                _validate_candidate_artifact(
+                    receipt_destination,
+                    copied_receipt,
+                    lock=lock,
+                    target_name=target_name,
+                    replica=replica,
+                )
+            )
+            copied_provenance = _validate_candidate_input_provenance(
+                receipt_destination,
+                copied_receipt,
+                lock=lock,
+                target_name=target_name,
+                replica=replica,
+            )
+            copied_evidence = _validate_candidate_gate_evidence(
+                receipt_destination,
+                copied_receipt,
+                lock=lock,
+                target_name=target_name,
+                provenance=copied_provenance,
+                rulepack_public_key_file=rulepack_public_key_file,
+                rulepack_obfuscation_key_file=rulepack_obfuscation_key_file,
+            )
+            attestation_sha256 = copied_provenance["f0_receipt"]["payload"][
+                "runner_attestation_sha256"
+            ]
+            receipt_records.append(
+                {
+                    "target": target_name,
+                    "replica": replica,
+                    "path": receipt_destination.relative_to(output).as_posix(),
+                    "sha256": receipt_sha,
+                    "size_bytes": receipt_size,
+                    "builder_id": copied_receipt["builder_id"],
+                    "runner_attestation_sha256": attestation_sha256,
+                }
+            )
+            input_receipts.append(
+                {
+                    "target": target_name,
+                    "replica": replica,
+                    "kind": "candidate_input_provenance_tree",
+                    "path": (candidate_destination / "provenance")
+                    .relative_to(output)
+                    .as_posix(),
+                    "sha256": copied_provenance_tree["sha256"],
+                    "file_count": copied_provenance_tree["file_count"],
+                    "size_bytes": copied_provenance_tree["size_bytes"],
+                }
+            )
+            for input_name in (
+                "post_lock_f0_output_receipt",
+                "post_lock_helper_output_receipt",
+            ):
+                source, source_sha, source_size = _validate_receipt_file_identity(
+                    receipt_destination,
+                    copied_receipt["inputs"].get(input_name),
+                    label=input_name,
+                )
+                input_receipts.append(
+                    {
+                        "target": target_name,
+                        "replica": replica,
+                        "kind": input_name,
+                        "path": source.relative_to(output).as_posix(),
+                        "sha256": source_sha,
+                        "size_bytes": source_size,
+                    }
+                )
+            copied_candidates[replica] = (
+                copied_artifact,
+                receipt_destination,
+                copied_provenance,
+                copied_evidence,
+            )
+
+        designated_artifact, _designated_receipt, designated_provenance, designated_evidence = (
+            copied_candidates["a"]
+        )
+        designated_sha, designated_size = _sha256_regular(designated_artifact)
+        a_attestation = designated_provenance["f0_receipt"]["payload"][
+            "runner_attestation_sha256"
+        ]
+        b_attestation = copied_candidates["b"][2]["f0_receipt"]["payload"][
+            "runner_attestation_sha256"
+        ]
         selected.append(
             {
                 "target": target_name,
-                "path": artifact_rel,
+                "path": designated_artifact.relative_to(output).as_posix(),
                 "kind": a_identity["kind"],
-                "sha256": copied_sha,
-                "size_bytes": copied_size,
+                "sha256": designated_sha,
+                "size_bytes": designated_size,
                 "designated_replica": "a",
                 "reproducibility_replica": "b",
                 "designated_builder_id": a_receipt["builder_id"],
                 "reproducibility_builder_id": b_receipt["builder_id"],
+                "designated_runner_attestation_sha256": a_attestation,
+                "reproducibility_runner_attestation_sha256": b_attestation,
             }
         )
         comparisons.append(
@@ -4838,70 +6180,18 @@ def finalize(
                 "byte_identical": True,
                 "replica_a_builder_id": a_receipt["builder_id"],
                 "replica_b_builder_id": b_receipt["builder_id"],
+                "replica_a_runner_attestation_sha256": a_attestation,
+                "replica_b_runner_attestation_sha256": b_attestation,
             }
         )
-        sbom_destination = output / "sbom" / f"{target_name}.spdx.json"
-        sbom_sha, sbom_size = _copy_exclusive(a_evidence["sbom_path"], sbom_destination)
+        sbom_path = designated_evidence["sbom_path"]
+        sbom_sha, sbom_size = _sha256_regular(sbom_path)
         selected[-1]["sbom"] = {
-            "path": sbom_destination.relative_to(output).as_posix(),
+            "path": sbom_path.relative_to(output).as_posix(),
             "sha256": sbom_sha,
             "size_bytes": sbom_size,
             "generator": "syft",
         }
-        for replica, receipt_path, receipt, evidence in (
-            ("a", a_path, a_receipt, a_evidence),
-            ("b", b_path, b_receipt, b_evidence),
-        ):
-            receipt_sha, receipt_size = _sha256_regular(receipt_path)
-            receipt_destination = (
-                output / "receipts" / target_name / f"candidate-build-{replica}.json"
-            )
-            _copy_exclusive(receipt_path, receipt_destination)
-            receipt_records.append(
-                {
-                    "target": target_name,
-                    "replica": replica,
-                    "path": receipt_destination.relative_to(output).as_posix(),
-                    "sha256": receipt_sha,
-                    "size_bytes": receipt_size,
-                }
-            )
-            gate_destination = output / "evidence" / target_name / replica / "gates"
-            _copy_tree(receipt_path.parent / "gates", gate_destination)
-            provenance_destination = output / "input-provenance" / target_name / replica
-            copied_provenance = _copy_tree(
-                receipt_path.parent / "provenance", provenance_destination
-            )
-            input_receipts.append(
-                {
-                    "target": target_name,
-                    "replica": replica,
-                    "kind": "candidate_input_provenance_tree",
-                    "path": provenance_destination.relative_to(output).as_posix(),
-                    "sha256": copied_provenance["sha256"],
-                    "file_count": copied_provenance["file_count"],
-                    "size_bytes": copied_provenance["size_bytes"],
-                }
-            )
-            for input_name in (
-                "post_lock_f0_output_receipt",
-                "post_lock_helper_output_receipt",
-            ):
-                source, source_sha, source_size = _validate_receipt_file_identity(
-                    receipt_path, receipt["inputs"].get(input_name), label=input_name
-                )
-                destination = output / "input-receipts" / target_name / replica / source.name
-                _copy_exclusive(source, destination)
-                input_receipts.append(
-                    {
-                        "target": target_name,
-                        "replica": replica,
-                        "kind": input_name,
-                        "path": destination.relative_to(output).as_posix(),
-                        "sha256": source_sha,
-                        "size_bytes": source_size,
-                    }
-                )
 
     sums = "".join(f"{item['sha256']}  {item['path']}\n" for item in selected)
     _write_exclusive(output / "SHA256SUMS", sums.encode())
@@ -4924,6 +6214,7 @@ def finalize(
         "artifact_input_lock": lock.binding(),
         "invocation_id": next(iter(invocation_ids)),
         "distinct_builder_count": len(builder_ids),
+        "smoke_license": smoke_license_identity,
         "candidate_build_receipts": receipt_records,
         "post_lock_input_receipts": input_receipts,
         "publication_authorized": False,
@@ -4941,6 +6232,7 @@ def finalize(
         "artifact_input_lock": lock.binding(),
         "invocation_id": next(iter(invocation_ids)),
         "distinct_builder_count": len(builder_ids),
+        "smoke_license": smoke_license_identity,
         "artifact_version": lock.version,
         "target_matrix": list(TARGETS),
         "designated_output_set": "replica-a",
@@ -4977,7 +6269,10 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
         "abi3audit",
         "docker",
         "docker-buildx",
+        "dotnet",
+        "go",
         "java-runtime",
+        "maven",
         "node-runtime",
         "python-runtime",
         "semgrep",
@@ -5001,6 +6296,50 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
         lock, lock.record["compile_inputs"]["compile_policy"], label="compile policy"
     )
     pack = _locked_repo_file(lock, lock.record["rulepack"]["pack"], label="rulepack")
+    toolchain_records = {
+        item.get("name"): item
+        for item in lock.record.get("toolchains", [])
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    if len(toolchain_records) != len(lock.record.get("toolchains", [])):
+        _fail("ARTIFACT_INPUT_LOCK toolchains are malformed")
+    target_f0_runtime_inputs: dict[str, dict[str, Any]] = {}
+    for target in lock.record["targets"]:
+        target_name = str(target["name"])
+        manifests = _target_dependency_manifests(lock, target)
+        go_manifest = manifests["go-modcache"][2]
+        go_tool = toolchain_records.get("go")
+        if not isinstance(go_tool, dict) or "go" not in target.get("toolchains", []):
+            _fail(f"target lacks its exact Go toolchain: {target_name}")
+        binary = go_tool.get("binary")
+        version = go_tool.get("version")
+        identity = target.get("identity")
+        if (
+            not isinstance(binary, dict)
+            or not isinstance(binary.get("sha256"), str)
+            or not _SHA256_RE.fullmatch(binary["sha256"])
+            or not isinstance(version, str)
+            or not isinstance(identity, dict)
+        ):
+            _fail(f"target Go toolchain identity is malformed: {target_name}")
+        platform = _target_platform_token(target)
+        go_os, go_arch = platform.split("/", 1)
+        go_release = version if version.startswith("go") else f"go{version}"
+        target_f0_runtime_inputs[target_name] = {
+            "native_target": identity["native_platform"],
+            "python_version": _toolchain_version(lock, target_name, "python-runtime"),
+            "go_executable_path": str(_protected_tool_executable("go")),
+            "go_executable_sha256": binary["sha256"],
+            "go_version": f"go version {go_release} {go_os}/{go_arch}",
+            "go_mod_cache_relative_path": (
+                f"trees/{_CONSUMER_OUTPUT_DIRECTORIES['go-modcache']}"
+            ),
+            "go_mod_cache_tree_sha256": go_manifest.tree_sha256,
+            "runner_attestation_sha256_by_replica": {
+                replica: _target_builder_base(lock, target, replica=replica)["sha256"]
+                for replica in REPLICAS
+            },
+        }
     return {
         "record": "PHASE3_CANDIDATE_PREFLIGHT",
         "schema_version": SCHEMA_VERSION,
@@ -5019,13 +6358,22 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
         "rulepack_descriptor_path": descriptor_path.relative_to(lock.repo_root).as_posix(),
         "rulepack_version": rulepack_version,
         "rulepack_trust_root_sha256": lock.record["rulepack"]["trust_root_sha256"],
+        "smoke_license_max_bytes": _MAX_SMOKE_LICENSE_BYTES,
         "helper_output_receipt_basename": HELPER_OUTPUT_RECEIPT_BASENAME,
         "target_toolchains": {
             target["name"]: target["toolchains"] for target in lock.record["targets"]
         },
+        "target_tool_executables": {
+            target["name"]: {
+                name: str(_protected_tool_executable(name))
+                for name in target["toolchains"]
+            }
+            for target in lock.record["targets"]
+        },
         "target_build_environments": {
             target["name"]: target["build_environment"] for target in lock.record["targets"]
         },
+        "target_f0_runtime_inputs": target_f0_runtime_inputs,
         "targets": list(TARGETS),
         "replicas": list(REPLICAS),
         "required_toolchains": sorted(required),
@@ -5056,6 +6404,15 @@ def _parser() -> argparse.ArgumentParser:
 
     commands.add_parser("inspect", help="fail-closed lock/toolchain preflight")
 
+    offline = commands.add_parser(
+        "materialize-offline-inputs",
+        help="verify the protected runner and extract all lock-bound dependency bundles",
+    )
+    offline.add_argument("--target", choices=TARGETS, required=True)
+    offline.add_argument("--replica", choices=REPLICAS, required=True)
+    offline.add_argument("--builder-id", required=True)
+    offline.add_argument("--output-dir", type=Path, required=True)
+
     execute = commands.add_parser(
         "execute-helper", help="run one exact lock-bound helper command offline"
     )
@@ -5065,6 +6422,7 @@ def _parser() -> argparse.ArgumentParser:
     execute.add_argument("--invocation-id", required=True)
     execute.add_argument("--build-id", required=True)
     execute.add_argument("--tool", action="append", default=[], metavar="NAME=PATH")
+    execute.add_argument("--offline-inputs-dir", type=Path, required=True)
     execute.add_argument("--output-dir", type=Path, required=True)
 
     helpers = commands.add_parser(
@@ -5076,6 +6434,7 @@ def _parser() -> argparse.ArgumentParser:
     helpers.add_argument("--build-id", required=True)
     helpers.add_argument("--artifact", action="append", default=[], metavar="NAME=PATH")
     helpers.add_argument("--build-record", action="append", default=[], metavar="NAME=PATH")
+    helpers.add_argument("--offline-input-receipt", type=Path, required=True)
     helpers.add_argument("--f0-post-lock-receipt", type=Path, required=True)
     helpers.add_argument("--f0-report", type=Path, required=True)
     helpers.add_argument("--f0-manifest", type=Path, required=True)
@@ -5147,7 +6506,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         if lock.source_date_epoch != args.source_date_epoch:
             _fail("external SOURCE_DATE_EPOCH differs from the verified lock")
-        counted_commands = {"execute-helper", "record-helpers", "wheel", "oci"}
+        counted_commands = {
+            "materialize-offline-inputs",
+            "execute-helper",
+            "record-helpers",
+            "wheel",
+            "oci",
+        }
         if args.command in counted_commands:
             if args.builder_repo_root is None:
                 _fail("counted candidate command requires --builder-repo-root")
@@ -5156,6 +6521,14 @@ def main(argv: list[str] | None = None) -> int:
             _fail("--builder-repo-root is only valid for counted candidate commands")
         if args.command == "inspect":
             result = inspect_lock(lock)
+        elif args.command == "materialize-offline-inputs":
+            result = materialize_offline_inputs(
+                lock=lock,
+                target_name=args.target,
+                replica=args.replica,
+                builder_id=args.builder_id,
+                output_dir=args.output_dir,
+            )
         elif args.command == "execute-helper":
             result = execute_helper(
                 lock=lock,
@@ -5165,6 +6538,7 @@ def main(argv: list[str] | None = None) -> int:
                 invocation_id=args.invocation_id,
                 build_id=args.build_id,
                 tool_paths=_target_tool_paths(args.tool, lock=lock, target_name=args.target),
+                offline_inputs_dir=args.offline_inputs_dir,
                 output_dir=args.output_dir,
             )
         elif args.command == "record-helpers":
@@ -5174,6 +6548,7 @@ def main(argv: list[str] | None = None) -> int:
                 replica=args.replica,
                 artifacts=_named_paths(args.artifact, label="--artifact"),
                 build_record_paths=_named_paths(args.build_record, label="--build-record"),
+                offline_input_receipt_path=args.offline_input_receipt,
                 production_stamp_receipt_path=args.f0_post_lock_receipt,
                 f0_report_path=args.f0_report,
                 f0_manifest_path=args.f0_manifest,
