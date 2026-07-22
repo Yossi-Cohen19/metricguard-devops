@@ -23,6 +23,21 @@ Usage (all four consumers, into a staging root):
 
     python scripts/factory/build_offline_dependency_bundle.py \
         --checkout . --out ~/phase3-dependency-bundles --consumer all
+
+Matrix mode (the full RC bundle set — 6 targets / 4 RIDs per
+``artifact_input_lock.TARGET_IDENTITIES``): the NuGet closure is the only
+RID-dependent consumer (``dotnet-locked-restore-self-contained-rid``), so the
+matrix is 3 shared bundles + 4 per-RID NuGet bundles, each in its own out dir
+(``<out>/<bundle name>/``), with per-RID manifest names
+(``csharp-nuget-feed-<rid>``) sharing the one ``csharp-nuget-feed`` consumer:
+
+    python scripts/factory/build_offline_dependency_bundle.py \
+        --checkout . --out ~/phase3-dependency-bundles --matrix \
+        --dotnet ~/.dotnet-phase3/dotnet
+
+The emitted summary carries ``matrix.target_dependency_locks`` — the exact
+per-target ``dependency_locks`` name lists the ``ARTIFACT_INPUT_LOCK`` freeze
+binds.
 """
 
 from __future__ import annotations
@@ -94,6 +109,89 @@ CONSUMERS: dict[str, dict[str, object]] = {
 # producer must normalize rather than preserve source permissions.
 MODE_EXEC = "0755"
 MODE_FILE = "0644"
+
+# Only the self-contained dotnet restore resolves a RID-specific closure; the
+# Go/Maven/npm closures are source-level and platform-independent.
+RID_DEPENDENT_CONSUMERS = frozenset({"csharp-nuget-feed"})
+
+# artifact_input_lock.TARGET_IDENTITIES vocabulary -> odb platform tokens.
+_OS_TOKENS = {"linux": "linux", "macos": "darwin"}
+_ARCH_TOKENS = {"x86_64": "amd64", "arm64": "arm64"}
+
+
+@dataclass(frozen=True)
+class PlannedBundle:
+    """One bundle of the RC matrix: a named variant of a consumer closure."""
+
+    name: str
+    consumer: str
+    platforms: tuple[str, ...]
+    # RID the NuGet closure resolves; None for RID-independent consumers.
+    rid: str | None
+
+
+def matrix_plan() -> tuple[tuple[PlannedBundle, ...], dict[str, list[str]]]:
+    """The RC bundle set + per-target ``dependency_locks`` name bindings.
+
+    Derived from ``artifact_input_lock.TARGET_IDENTITIES`` at call time so a
+    target-matrix change is picked up (and cross-pinned by the regression
+    tests) rather than silently diverging in a second copy of the table.
+    """
+    try:
+        from scripts.factory.artifact_input_lock import TARGET_IDENTITIES
+    except ImportError:  # direct script execution outside the package context
+        from artifact_input_lock import (  # type: ignore[no-redef]
+            TARGET_IDENTITIES,
+        )
+
+    rid_tokens: dict[str, str] = {}
+    for target_name, identity in TARGET_IDENTITIES.items():
+        token = (
+            f"{_OS_TOKENS[identity['os']]}/{_ARCH_TOKENS[identity['architecture']]}"
+        )
+        if token not in odb.SUPPORTED_PLATFORM_TOKENS:
+            raise ProducerError(
+                f"target {target_name!r} maps to unsupported platform token {token!r}"
+            )
+        rid = identity["rid"]
+        if rid_tokens.setdefault(rid, token) != token:
+            raise ProducerError(
+                f"RID {rid!r} maps to conflicting platform tokens "
+                f"{rid_tokens[rid]!r} and {token!r}"
+            )
+    all_tokens = tuple(sorted(set(rid_tokens.values())))
+
+    bundles: list[PlannedBundle] = []
+    for consumer in CONSUMERS:
+        if consumer in RID_DEPENDENT_CONSUMERS:
+            for rid in sorted(rid_tokens):
+                bundles.append(
+                    PlannedBundle(
+                        name=f"{consumer}-{rid}",
+                        consumer=consumer,
+                        platforms=(rid_tokens[rid],),
+                        rid=rid,
+                    )
+                )
+        else:
+            bundles.append(
+                PlannedBundle(
+                    name=consumer,
+                    consumer=consumer,
+                    platforms=all_tokens,
+                    rid=None,
+                )
+            )
+
+    bindings = {
+        target_name: sorted(
+            planned.name
+            for planned in bundles
+            if planned.rid is None or planned.rid == identity["rid"]
+        )
+        for target_name, identity in sorted(TARGET_IDENTITIES.items())
+    }
+    return tuple(bundles), bindings
 
 
 class ProducerError(RuntimeError):
@@ -403,11 +501,16 @@ def build_bundle(
     rid: str,
     dotnet: str,
     keep_tree: bool,
+    bundle_name: str | None = None,
 ) -> BuiltBundle:
     if name not in CONSUMERS:
         raise ProducerError(f"unknown consumer {name!r}")
     spec = CONSUMERS[name]
-    bundle_root = out_root / name
+    # A named variant (e.g. the per-RID NuGet closures of matrix mode) gets its
+    # own out dir and manifest name while keeping the consumer identity the
+    # counted build's per-target selection dedupes on.
+    bundle_name = bundle_name or name
+    bundle_root = out_root / bundle_name
     bundle_root.mkdir(parents=True, exist_ok=True)
     tree = bundle_root / str(spec["output_directory"])
     if tree.exists():
@@ -436,7 +539,7 @@ def build_bundle(
     )
     manifest = {
         "schema_version": odb.SCHEMA_VERSION,
-        "name": name,
+        "name": bundle_name,
         "consumer": name,
         "platforms": list(platforms),
         "archive_relpath": archive.name,
@@ -479,7 +582,7 @@ def build_bundle(
             require_nonwritable=False,
         )
     print(
-        f"[bundle] {name}: VERIFIED {identity.tree_file_count} files, "
+        f"[bundle] {bundle_name}: VERIFIED {identity.tree_file_count} files, "
         f"{identity.tree_size} bytes, archive {archive_sha256[:16]}…",
         flush=True,
     )
@@ -487,7 +590,7 @@ def build_bundle(
     if not keep_tree:
         shutil.rmtree(tree, ignore_errors=True)
     return BuiltBundle(
-        name=name,
+        name=bundle_name,
         manifest_path=manifest_path,
         archive_path=archive,
         file_count=identity.tree_file_count,
@@ -507,6 +610,10 @@ def main(argv: list[str] | None = None) -> int:
                              "/opt/metricguard/phase3/dependency-bundles")
     parser.add_argument("--consumer", default="all",
                         choices=[*CONSUMERS, "all"])
+    parser.add_argument("--matrix", action="store_true",
+                        help="produce the full RC bundle set (3 shared + one "
+                             "NuGet closure per RID of the 6-target matrix), "
+                             "each bundle in its own out dir")
     parser.add_argument("--platform", action="append", dest="platforms",
                         choices=sorted(odb.SUPPORTED_PLATFORM_TOKENS),
                         help="target platform token (repeatable); "
@@ -514,8 +621,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--source-date-epoch", type=int,
                         default=int(os.environ.get("SOURCE_DATE_EPOCH", "0")) or None,
                         help="required deterministic tar timestamp (P3-RP-005)")
-    parser.add_argument("--rid", default="linux-x64",
-                        help="dotnet RuntimeIdentifier for the NuGet closure")
+    parser.add_argument("--rid", default=None,
+                        help="dotnet RuntimeIdentifier for the NuGet closure "
+                             "(default linux-x64; not valid with --matrix)")
     parser.add_argument("--dotnet", default="dotnet",
                         help="dotnet executable (pin SDK 10.0.302)")
     parser.add_argument("--keep-tree", action="store_true",
@@ -529,27 +637,56 @@ def main(argv: list[str] | None = None) -> int:
             "unpinned build clock makes the twice-build INVALID, not flaky "
             "(P3-RP-005)"
         )
-    platforms = tuple(args.platforms or ("linux/amd64",))
+    if args.matrix and (
+        args.consumer != "all" or args.platforms or args.rid is not None
+    ):
+        parser.error(
+            "--matrix derives consumers, platforms and RIDs from the RC "
+            "target matrix; it cannot be combined with --consumer, "
+            "--platform or --rid"
+        )
     checkout = args.checkout.resolve()
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
 
-    names = list(CONSUMERS) if args.consumer == "all" else [args.consumer]
     built: list[BuiltBundle] = []
     started = time.time()
-    for name in names:
-        built.append(
-            build_bundle(
-                name,
-                checkout=checkout,
-                out_root=out_root,
-                platforms=platforms,
-                epoch=args.source_date_epoch,
-                rid=args.rid,
-                dotnet=args.dotnet,
-                keep_tree=args.keep_tree,
-            )
+    bindings: dict[str, list[str]] | None = None
+    if args.matrix:
+        planned, bindings = matrix_plan()
+        platforms = tuple(
+            sorted({token for item in planned for token in item.platforms})
         )
+        for item in planned:
+            built.append(
+                build_bundle(
+                    item.consumer,
+                    checkout=checkout,
+                    out_root=out_root,
+                    platforms=item.platforms,
+                    epoch=args.source_date_epoch,
+                    rid=item.rid or "linux-x64",
+                    dotnet=args.dotnet,
+                    keep_tree=args.keep_tree,
+                    bundle_name=item.name,
+                )
+            )
+    else:
+        platforms = tuple(args.platforms or ("linux/amd64",))
+        names = list(CONSUMERS) if args.consumer == "all" else [args.consumer]
+        for name in names:
+            built.append(
+                build_bundle(
+                    name,
+                    checkout=checkout,
+                    out_root=out_root,
+                    platforms=platforms,
+                    epoch=args.source_date_epoch,
+                    rid=args.rid or "linux-x64",
+                    dotnet=args.dotnet,
+                    keep_tree=args.keep_tree,
+                )
+            )
 
     summary = {
         "source_date_epoch": args.source_date_epoch,
@@ -567,6 +704,8 @@ def main(argv: list[str] | None = None) -> int:
             for item in built
         ],
     }
+    if bindings is not None:
+        summary["matrix"] = {"target_dependency_locks": bindings}
     print(json.dumps(summary, indent=2))
     if args.summary_json:
         args.summary_json.write_text(json.dumps(summary, indent=2) + "\n")
