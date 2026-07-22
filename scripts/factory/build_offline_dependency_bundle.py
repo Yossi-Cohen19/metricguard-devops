@@ -41,9 +41,17 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import offline_dependency_bundle as odb  # noqa: E402
+try:
+    # Prefer the package path so the process holds exactly ONE verifier module
+    # object.  A second, flat copy would give `OfflineBundleError` two distinct
+    # identities (a caller's `except scripts.factory...OfflineBundleError` would
+    # not catch ours), and putting `scripts/factory/` on `sys.path[0]` shadows
+    # the sibling `release`/`equivalence`/`rulepack` packages for the whole
+    # interpreter.
+    from scripts.factory import offline_dependency_bundle as odb
+except ImportError:  # direct script execution outside the repo package context
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import offline_dependency_bundle as odb  # type: ignore[no-redef]  # noqa: E402
 
 # Mirrors phase3_candidate_build._DEPENDENCY_SOURCE_BINDINGS /
 # _DEPENDENCY_CLOSURE_POLICIES / _CONSUMER_OUTPUT_DIRECTORIES.  Kept as one
@@ -266,10 +274,19 @@ def _resolve_npm(checkout: Path, destination: Path) -> None:
     destination.mkdir(parents=True, exist_ok=True)
     for name in ("package.json", "package-lock.json"):
         shutil.copy2(source / name, destination / name)
+    # --no-bin-links is required, not cosmetic.  `npm ci` otherwise materializes
+    # node_modules/.bin/{tsc,tsserver} as symlinks, and BOTH ends of this
+    # contract refuse symlinks: the verifier rejects symlink tar members, and
+    # the consumer re-identifies the staged tree with
+    # `allow_safe_symlinks=False` (build_post_lock_helper.py:977).  Nothing
+    # needs the shims -- the helper build invokes the real
+    # node_modules/typescript/bin/tsc by path (build_post_lock_helper.py:981).
+    # The resolved package set is unchanged, so the closure policy
+    # "npm-ci-ignore-scripts-lockfile-complete" still holds.
     _run(
-        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund"],
+        ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--no-bin-links"],
         cwd=destination,
-        label="npm ci --ignore-scripts",
+        label="npm ci --ignore-scripts --no-bin-links",
     )
 
 
@@ -364,10 +381,17 @@ def build_bundle(
     manifest_path.write_bytes(odb.canonical_json_bytes(manifest) + b"\n")
 
     with tempfile.TemporaryDirectory(prefix="mg-bundle-verify-") as scratch:
+        # `.resolve()` is load-bearing, not cosmetic.  The verifier opens the
+        # destination one component at a time with O_NOFOLLOW and rejects any
+        # symlinked component -- deliberate path-custody hardening.  On macOS
+        # `tempfile` hands back `/var/folders/...` and `/var` is a symlink to
+        # `private/var`, so an unresolved temp path fails the verifier's own
+        # custody check ("directory path contains a link or non-directory") and
+        # NO bundle could ever self-verify on this platform.
         odb.verify_and_extract_bundle(
             validated,
             archive_root=bundle_root,
-            destination_parent=Path(scratch),
+            destination_parent=Path(scratch).resolve(),
             require_nonwritable=False,
         )
     print(
@@ -467,6 +491,8 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except ProducerError as error:
+    except (ProducerError, odb.OfflineBundleError) as error:
+        # A verifier rejection is a bundle failure like any other: report it as
+        # one rather than letting it escape as an unhandled traceback.
         print(f"[bundle] FAILED: {error}", file=sys.stderr)
         sys.exit(1)
