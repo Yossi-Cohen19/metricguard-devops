@@ -62,6 +62,7 @@ if __package__:
         IDENTITY_EXPECTED_NUMSTAT,
         PIN_EXPECTED_NUMSTAT,
         PIN_TARGET_REL,
+        PRE_FREEZE_IDENTITY_EXPECTED_NUMSTAT,
     )
     from scripts.factory.native_artifact_identity import (
         SUPPORTED_PLATFORM_TARGETS,
@@ -81,6 +82,7 @@ else:
         IDENTITY_EXPECTED_NUMSTAT,
         PIN_EXPECTED_NUMSTAT,
         PIN_TARGET_REL,
+        PRE_FREEZE_IDENTITY_EXPECTED_NUMSTAT,
     )
     from native_artifact_identity import (  # type: ignore[no-redef]
         SUPPORTED_PLATFORM_TARGETS,
@@ -1204,8 +1206,20 @@ def _worktree_state(
     worktree: Path,
     *,
     expect_protected_production_stamps: bool,
+    expect_pre_freeze_release_stamps: bool = False,
 ) -> dict[str, object]:
-    """Validate either a clean tree or the counted runner's exact stamp window."""
+    """Validate either a clean tree or the counted runner's exact stamp window.
+
+    Two mutually exclusive stamped modes exist: the post-freeze production
+    window (3/3 rulepack + 5/5 _build_info) and the D-30 pre-freeze release
+    window (3/3 rulepack + 3/3 _build_info — the lock-derived sentinels stay
+    dev anchors, so only three identity lines move).
+    """
+    if expect_protected_production_stamps and expect_pre_freeze_release_stamps:
+        raise ConfigurationError(
+            "the post-freeze production stamp window and the pre-freeze "
+            "release stamp window are mutually exclusive modes"
+        )
     try:
         head = _git(worktree, "rev-parse", "HEAD")
         status_proc = subprocess.run(
@@ -1225,7 +1239,7 @@ def _worktree_state(
     except (OSError, subprocess.CalledProcessError) as exc:
         raise ConfigurationError(f"worktree Git state cannot be proven: {exc}") from exc
     dirty = [line for line in status.splitlines() if line]
-    if not expect_protected_production_stamps:
+    if not expect_protected_production_stamps and not expect_pre_freeze_release_stamps:
         if dirty:
             raise ConfigurationError(
                 f"worktree dirty at gate time: {dirty[:20]!r}"
@@ -1236,6 +1250,51 @@ def _worktree_state(
             "state": "clean",
             "porcelain": [],
             "numstat": [],
+        }
+
+    if expect_pre_freeze_release_stamps:
+        expected_dirty = {
+            f" M {PIN_TARGET_REL}",
+            f" M {BUILD_IDENTITY_TARGET_REL}",
+        }
+        if len(dirty) != 2 or set(dirty) != expected_dirty:
+            raise ConfigurationError(
+                "pre-freeze release stamp mode requires exactly the two "
+                f"protected modified paths, got {dirty!r}"
+            )
+        try:
+            raw_numstat = _git(
+                worktree,
+                "diff",
+                "--numstat",
+                "--",
+                PIN_TARGET_REL,
+                BUILD_IDENTITY_TARGET_REL,
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            raise ConfigurationError(
+                f"pre-freeze release stamp numstat cannot be proven: {exc}"
+            ) from exc
+        rows = {
+            tuple(line.split("\t"))
+            for line in raw_numstat.splitlines()
+            if line
+        }
+        expected_rows = {
+            PIN_EXPECTED_NUMSTAT,
+            PRE_FREEZE_IDENTITY_EXPECTED_NUMSTAT,
+        }
+        if rows != expected_rows:
+            raise ConfigurationError(
+                "pre-freeze release stamp numstat mismatch: "
+                f"expected {sorted(expected_rows)!r}, got {sorted(rows)!r}"
+            )
+        return {
+            "path": str(worktree),
+            "head": head,
+            "state": "pre-freeze-release-stamps",
+            "porcelain": sorted(dirty),
+            "numstat": sorted("\t".join(row) for row in rows),
         }
 
     expected_dirty = {
@@ -1704,6 +1763,18 @@ def main(argv: list[str]) -> int:
             "(3/3 rulepack.py and 5/5 _build_info.py); all other dirt still fails"
         ),
     )
+    ap.add_argument(
+        "--expect-pre-freeze-release-stamps",
+        action="store_true",
+        default=os.environ.get("MG_F0_EXPECT_PRE_FREEZE_RELEASE_STAMPS") == "1",
+        help=(
+            "accept only the D-30 pre-freeze release stamp window "
+            "(3/3 rulepack.py and 3/3 _build_info.py — lock-derived sentinels "
+            "stay dev anchors); mutually exclusive with the production mode. "
+            "Also enabled by MG_F0_EXPECT_PRE_FREEZE_RELEASE_STAMPS=1 (the "
+            "counted runner exports it for its opaque --fixture-scan-cmd)."
+        ),
+    )
     ap.add_argument("--evidence-dir", required=True)
     ap.add_argument("--scratch", default=None,
                     help="scratch dir; MUST live under an allowlisted "
@@ -1814,6 +1885,7 @@ def main(argv: list[str]) -> int:
         worktree_preflight = _worktree_state(
             wt,
             expect_protected_production_stamps=a.expect_protected_production_stamps,
+            expect_pre_freeze_release_stamps=a.expect_pre_freeze_release_stamps,
         )
     except ConfigurationError as exc:
         return bail(str(exc))
@@ -2107,6 +2179,7 @@ def main(argv: list[str]) -> int:
         worktree_postflight = _worktree_state(
             wt,
             expect_protected_production_stamps=a.expect_protected_production_stamps,
+            expect_pre_freeze_release_stamps=a.expect_pre_freeze_release_stamps,
         )
         postflight["worktree"] = worktree_postflight
         if worktree_postflight != worktree_preflight:

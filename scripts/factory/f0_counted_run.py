@@ -3617,6 +3617,11 @@ def run_fixture_hook(
         }
     env = _scrubbed_env()
     env["MG_F0_LIB"] = str(lib_dir)
+    if pin_tier(args) == PRE_FREEZE_TIER:
+        # D-30: the gate runs while the two pre-freeze stamps are live in the
+        # worktree (3/3 rulepack + 3/3 _build_info). Tell it to accept EXACTLY
+        # that window — anything else still fails its integrity check.
+        env["MG_F0_EXPECT_PRE_FREEZE_RELEASE_STAMPS"] = "1"
     try:
         proc = subprocess.run(
             ["bash", "-c", args.fixture_scan_cmd],
