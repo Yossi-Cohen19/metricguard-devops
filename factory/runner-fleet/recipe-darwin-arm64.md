@@ -16,7 +16,7 @@ file).
 
 - darwin toolchain-tree archives + wheelhouse deterministic tar
   (per attestation identities); archive manifest sha256
-  `f50800f0055e0c0d40343770016bb54dd6c21908bad56b9cf123e8c1d2fe070d`.
+  `2942f375fc0b131715e4dcf90daa83df7eafe72a3234ff71a883da42dfb7bd7f`.
 - CPython source tarballs (build inputs, pinned):
   - Python 3.11.15: `https://www.python.org/ftp/python/3.11.15/Python-3.11.15.tgz` sha256 `f4de1b10bd6c70cbb9fa1cd71fc5038b832747a74ee59d599c69ce4846defb50`
   - Python 3.12.13: `https://www.python.org/ftp/python/3.12.13/Python-3.12.13.tgz` sha256 `0816c4761c97ecdb3f50a3924de0a93fd78cb63ee8e6c04201ddfaedca500b0b`

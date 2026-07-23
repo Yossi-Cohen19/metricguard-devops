@@ -61,8 +61,8 @@
       },
       "wheelhouse_tree": {
         "tree_file_count": 111,
-        "tree_sha256": "eeb5624043376f2816243db09a4a51fbd8f13868de5ab18ddf743b602a206661",
-        "tree_size": 87088692
+        "tree_sha256": "14b65e1b3adea33685844940a7a4ee253f2e4e747251ae7e53a76acb5061af90",
+        "tree_size": 87420661
       }
     },
     "darwin/arm64": {
@@ -126,8 +126,8 @@
       },
       "wheelhouse_tree": {
         "tree_file_count": 111,
-        "tree_sha256": "169049de5947abf046592dc6cbc939479ea82a3ba1b6e35c78b6c503d110c0dd",
-        "tree_size": 85709748
+        "tree_sha256": "29be6f620d6f554a594ad64e05635d0a06e5606fd36f96096b7e1d511c07c2d5",
+        "tree_size": 86063243
       }
     }
   },
