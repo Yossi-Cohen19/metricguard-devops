@@ -111,8 +111,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fixture-identity", type=Path, required=True)
     parser.add_argument("--mac-ami", action="append", default=[],
                         help="darwin AMI pin as arch=ami-id:owner:region (repeatable)")
-    parser.add_argument("--recipe-linux", type=Path, required=True)
-    parser.add_argument("--recipe-darwin", type=Path, required=True)
+    parser.add_argument(
+        "--recipe", action="append", default=[], required=True,
+        help="per-platform staging recipe as <platform>=<path>, e.g. "
+             "linux/amd64=factory/runner-fleet/recipe-linux-amd64.md "
+             "(one per counted-fleet platform; recipe_sha256 binds each "
+             "attestation to its own arch's rendered recipe)")
     parser.add_argument("--source-date-epoch", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
@@ -123,10 +127,15 @@ def main(argv: list[str] | None = None) -> int:
 
     egress = checkout / "factory" / "runner-fleet" / "egress-policy.json"
     egress_sha = hashlib.sha256(egress.read_bytes()).hexdigest()
-    recipe_sha = {
-        "linux": hashlib.sha256(args.recipe_linux.read_bytes()).hexdigest(),
-        "darwin": hashlib.sha256(args.recipe_darwin.read_bytes()).hexdigest(),
-    }
+    recipe_sha: dict[str, str] = {}
+    for spec in args.recipe:
+        platform, _, path = spec.partition("=")
+        if platform not in PLATFORMS:
+            parser.error(f"--recipe platform {platform!r} not in {PLATFORMS}")
+        recipe_sha[platform] = hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    missing = [p for p in PLATFORMS if p not in recipe_sha]
+    if missing:
+        parser.error(f"--recipe missing for platforms: {missing}")
 
     fixture_raw = json.loads(args.fixture_identity.read_bytes())["identity"]
     fixture = odb.BundleIdentity(**fixture_raw)
@@ -150,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
                 image_id=ami["ami_id"],
                 owner_account_id=ami["owner"],
                 region=ami["region"],
-                recipe_sha256=recipe_sha["linux"],
+                recipe_sha256=recipe_sha[platform],
             )
             wheelhouse = _wheelhouse_bundle_identity(
                 (leg / "wheelhouse" / "tree").resolve(),
@@ -167,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
                 image_id=pin["image_id"],
                 owner_account_id=pin["owner_account_id"],
                 region=pin["region"],
-                recipe_sha256=recipe_sha["darwin"],
+                recipe_sha256=recipe_sha[platform],
             )
             wheelhouse = _wheelhouse_bundle_identity(
                 (args.darwin_root / f"wheelhouse-{arch}" / "tree").resolve(),

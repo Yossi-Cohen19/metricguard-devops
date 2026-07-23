@@ -1,0 +1,135 @@
+{
+  "allowed_targets": [
+    "wheel-macosx_14_0_arm64"
+  ],
+  "builder_id": "mg-phase3-darwin-arm64-b",
+  "dependency_bundles": [
+    {
+      "archive_sha256": "055bbc55dc01ec6f59ce7271d3affd4317c30ef9a2ace182bdc7fe3f3dd65160",
+      "archive_size": 659589120,
+      "name": "csharp-nuget-feed-osx-arm64",
+      "tree_file_count": 2770,
+      "tree_sha256": "24577a1cbbfb8e89b6b2a035b95b3a832009986080b2ca3d5bd4ef9ea97fc8c4",
+      "tree_size": 655275117
+    },
+    {
+      "archive_sha256": "65823caf85d7372a4241951009eda4410b5546ff833d0be63ac51b6b911d5465",
+      "archive_size": 339353600,
+      "name": "go-modcache",
+      "tree_file_count": 17820,
+      "tree_sha256": "1b88e11ad7dc730b8a8e2286468895be5368fd19b841b489298817852fc7a410",
+      "tree_size": 322152714
+    },
+    {
+      "archive_sha256": "5136e5d4589a9c40448dba10ea186d9067d207b2b2cf6eed6d7e9c664d76234e",
+      "archive_size": 70656000,
+      "name": "java-maven-repository",
+      "tree_file_count": 1462,
+      "tree_sha256": "19953af353f0f249881386e1c026b2dd6424510bc514d8f34e7d1f7ea7ccbca0",
+      "tree_size": 68891322
+    },
+    {
+      "archive_sha256": "dd8d9059e41144ba23ec0e1a5aa13f53fe9327c5fc162462e37988edabfb44aa",
+      "archive_size": 26347520,
+      "name": "typescript-node-modules",
+      "tree_file_count": 249,
+      "tree_sha256": "d2b65af345d1a494ea1c25cafd6d6858c9bf49e0ea5c0960b2dd0c7fc0feb00c",
+      "tree_size": 26134687
+    }
+  ],
+  "egress_policy_sha256": "9b83f5065a5985c91b2cd53d89cfdf207effaf35bd4f8173772b159aefff061f",
+  "fixture_bundle": {
+    "archive_sha256": "c8e811b9ebe108b766813241191c31dc70583aa3f9448625c0828c7f7775e81f",
+    "archive_size": 71362560,
+    "name": "fixture-repositories",
+    "tree_file_count": 5707,
+    "tree_sha256": "3a406a41f8449fe78858ae73b99ead9d3518dec0bd79249336f5e574d8b56991",
+    "tree_size": 65348425
+  },
+  "image": {
+    "image_id": "ami-REDACTED00000000",
+    "kind": "aws-ami",
+    "owner_account_id": "628277914472",
+    "recipe_sha256": "4c2e0caefc4b4269d28bbf9a19f01f5462995cbf51929f37d8e41443ef71e854",
+    "region": "us-east-1"
+  },
+  "platform": "darwin/arm64",
+  "replica": "b",
+  "schema_version": 1,
+  "toolchain_trees": [
+    {
+      "name": "abi3audit",
+      "tree_file_count": 1,
+      "tree_sha256": "40e75f4742812edc5327e4b169634230d37ce03fc45333109cbf7e54dc08b8e3",
+      "tree_size": 309
+    },
+    {
+      "name": "dotnet",
+      "tree_file_count": 4911,
+      "tree_sha256": "94abe212121af01b054d88c89fac2468f2835a4fed9152d1fbb9b268f98e9b85",
+      "tree_size": 657251815
+    },
+    {
+      "name": "go",
+      "tree_file_count": 14991,
+      "tree_sha256": "3610bfddb7e2bdeb23cc7d103a31acebc22543da99ebf8e53fbaecc204ad0dec",
+      "tree_size": 228430429
+    },
+    {
+      "name": "java-runtime",
+      "tree_file_count": 400,
+      "tree_sha256": "d0a7b8f9e28dad77ddbae855fab7d01733d4639ecbbd789d331c0e575c1349e6",
+      "tree_size": 307798346
+    },
+    {
+      "name": "maven",
+      "tree_file_count": 96,
+      "tree_sha256": "995302ef1fcc3d6b601ed9deefdc4c034df57ca827dcb5f49e56122fd18ac469",
+      "tree_size": 10819616
+    },
+    {
+      "name": "node-runtime",
+      "tree_file_count": 4504,
+      "tree_sha256": "c3ad78ed471a1663e9762f8e7d755bdb693581872268d12cdc58c0d5c69423bb",
+      "tree_size": 202657396
+    },
+    {
+      "name": "python-3.11",
+      "tree_file_count": 1,
+      "tree_sha256": "940a62f150dae0105f455f01c40d70c8b3776b99285db9d1090cd41560a2a2c2",
+      "tree_size": 333
+    },
+    {
+      "name": "python-3.12",
+      "tree_file_count": 1,
+      "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+      "tree_size": 333
+    },
+    {
+      "name": "python-3.13",
+      "tree_file_count": 1,
+      "tree_sha256": "dcb24463aa69a2a27283ba1ba219ced39e2c97b53d8be9b4177f93697a61cf12",
+      "tree_size": 333
+    },
+    {
+      "name": "python-runtime",
+      "tree_file_count": 1,
+      "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+      "tree_size": 333
+    },
+    {
+      "name": "syft",
+      "tree_file_count": 1,
+      "tree_sha256": "31a26a2dad5bcbc79d423b966679e6071e342a239c9fff804a9340f7f473b6e7",
+      "tree_size": 83305591
+    }
+  ],
+  "wheelhouse": {
+    "archive_sha256": "f9d561056b9d2fcbb0d141f4136c64399eb85ddc33b18fa11b0eb09d36b3f325",
+    "archive_size": 86159360,
+    "name": "wheelhouse",
+    "tree_file_count": 111,
+    "tree_sha256": "29be6f620d6f554a594ad64e05635d0a06e5606fd36f96096b7e1d511c07c2d5",
+    "tree_size": 86063243
+  }
+}
