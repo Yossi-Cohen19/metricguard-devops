@@ -275,14 +275,14 @@ for extra in ("rich", "semgrep", "deep_scan"):
         print(spec)
 PYEOF
 for tree in python-3.11 python-3.12 python-3.13; do
-  "$ROOT/$tree/bin/pip" -q download --dest "$WHEELHOUSE" -r "$DEPS_SPEC"
-  "$ROOT/$tree/bin/pip" -q download --dest "$WHEELHOUSE" --require-hashes \
+  "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" -r "$DEPS_SPEC"
+  "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" --require-hashes \
     -r "$WORK/repo/factory/f0-toolchain-requirements.txt"
-  "$ROOT/$tree/bin/pip" -q download --dest "$WHEELHOUSE" pip setuptools wheel
+  "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" pip setuptools wheel
 done
 echo "== preinstall the engine dep closure into each interpreter tree (wheel smoke is --no-deps + system-site)"
 for tree in python-3.11 python-3.12 python-3.13 python-runtime; do
-  "$ROOT/$tree/bin/pip" -q install --no-index --find-links "$WHEELHOUSE" -r "$DEPS_SPEC"
+  "$ROOT/$tree/bin/python3" -m pip -q install --no-index --find-links "$WHEELHOUSE" -r "$DEPS_SPEC"
 done
 
 echo "== desymlink every tree (walker schema forbids symlinks) + re-smoke dispatchers"
