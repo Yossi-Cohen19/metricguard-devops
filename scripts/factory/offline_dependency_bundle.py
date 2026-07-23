@@ -124,7 +124,12 @@ def _fail(message: str) -> NoReturn:
 class BundleLimits:
     """Explicit resource limits for untrusted manifests, archives, and trees."""
 
-    max_manifest_bytes: int = 2 * 1024 * 1024
+    # Must stay coherent with max_entries: a manifest carries one entry per
+    # tree file (~150-250 B each), so 2 MiB silently capped bundles at ~12k
+    # files while max_entries allows 200k — the union go-modcache manifest
+    # (17,820 files, 3.9 MB) was committed but unloadable by this very
+    # module until the bound was widened (2026-07-23).
+    max_manifest_bytes: int = 64 * 1024 * 1024
     max_attestation_bytes: int = 2 * 1024 * 1024
     max_archive_bytes: int = 4 * 1024 * 1024 * 1024
     max_uncompressed_tar_bytes: int = 9 * 1024 * 1024 * 1024
