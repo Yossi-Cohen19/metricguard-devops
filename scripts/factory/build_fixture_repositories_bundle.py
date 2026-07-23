@@ -123,11 +123,13 @@ def _load_fixture_manifest(path: Path) -> list[dict[str, object]]:
         document = json.loads(raw)
     except ValueError as exc:
         raise ProducerError(f"fixture manifest {path} is not valid JSON: {exc}") from exc
-    if not isinstance(document, dict) or document.get("schema") != MANIFEST_SCHEMA:
-        raise ProducerError(f"fixture manifest {path} lacks schema {MANIFEST_SCHEMA!r}")
-    fixtures = document.get("fixtures")
+    if not isinstance(document, dict) or document.get("fixture_set") != MANIFEST_SCHEMA:
+        raise ProducerError(f"fixture manifest {path} lacks fixture_set {MANIFEST_SCHEMA!r}")
+    if document.get("schema_version") != 1:
+        raise ProducerError(f"fixture manifest {path} has unsupported schema_version")
+    fixtures = document.get("repositories")
     if not isinstance(fixtures, list) or not fixtures:
-        raise ProducerError(f"fixture manifest {path} has no fixtures list")
+        raise ProducerError(f"fixture manifest {path} has no repositories list")
     seen_paths: set[str] = set()
     for row in fixtures:
         if not isinstance(row, dict):
