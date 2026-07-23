@@ -24,6 +24,9 @@ exec > >(tee -a /var/log/mg-provision.log) 2>&1
 
 : "${MG_S3_BUCKET:?}" "${MG_PREFIX:?}" "${MG_ARCH:?}" "${MG_REGION:?}"
 S3="${MG_S3_BUCKET}/${MG_PREFIX}/${MG_ARCH}"
+# Userdata runs with no HOME — docker (~/.docker plugins), dotnet, maven and
+# the go toolchain all need one.
+export HOME=/root
 
 fail() { echo "PROVISION-FAIL: $*" >&2; aws s3 cp /var/log/mg-provision.log "$S3/_FAILED.log" --region "$MG_REGION" || true; exit 1; }
 trap 'fail "line $LINENO"' ERR
@@ -182,6 +185,7 @@ SKOPEO_SRC_HEAD=$(git -C "$WORK/skopeo-src" rev-parse HEAD)
 mkdir -p "$ROOT/skopeo/bin"
 ( cd "$WORK/skopeo-src" && \
   GOFLAGS=-mod=vendor GOTOOLCHAIN=local PATH="$ROOT/go/bin:$PATH" \
+  GOCACHE="$WORK/gocache" GOPATH="$WORK/gopath" \
   "$ROOT/go/bin/go" build \
     -tags "containers_image_openpgp exclude_graphdriver_btrfs exclude_graphdriver_devicemapper" \
     -o "$ROOT/skopeo/bin/skopeo" ./cmd/skopeo )
