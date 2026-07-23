@@ -39,13 +39,15 @@ PROFILE_ARN=$(aws iam get-instance-profile --instance-profile-name "$PROFILE_NAM
   --query 'InstanceProfile.Arn' --output text)
 echo "profile: $PROFILE_ARN"
 
-echo "== default VPC security group (egress-only)"
-VPC_ID=$(aws ec2 describe-vpcs --region "$REGION" --filters Name=is-default,Values=true \
-  --query 'Vpcs[0].VpcId' --output text)
+echo "== network (scan-fleet precedent: staging public subnet + no-ingress SG)"
+SUBNET_ID="${MG_SUBNET_ID:-subnet-REDACTED00000001}"   # metricguard-staging-public-us-east-1a
+VPC_ID=$(aws ec2 describe-subnets --region "$REGION" --subnet-ids "$SUBNET_ID" \
+  --query 'Subnets[0].VpcId' --output text)
 SG_ID=$(aws ec2 describe-security-groups --region "$REGION" \
   --filters Name=vpc-id,Values="$VPC_ID" Name=group-name,Values=metricguard-benchmark-no-ingress \
   --query 'SecurityGroups[0].GroupId' --output text)
-echo "sg: $SG_ID"
+[ -n "$SG_ID" ] && [ "$SG_ID" != "None" ] || { echo "no-ingress SG not found in $VPC_ID" >&2; exit 1; }
+echo "subnet: $SUBNET_ID  vpc: $VPC_ID  sg: $SG_ID"
 
 launch_one() { # arch instance-type ami-name-filter
   local ARCH="$1" ITYPE="$2" AMIFILTER="$3"
@@ -76,6 +78,7 @@ EOF
   local IID
   IID=$(aws ec2 run-instances --region "$REGION" \
     --image-id "$AMI_ID" --instance-type "$ITYPE" --key-name "$KEY_NAME" \
+    --subnet-id "$SUBNET_ID" \
     --security-group-ids "$SG_ID" \
     --iam-instance-profile "Arn=$PROFILE_ARN" \
     --associate-public-ip-address \
