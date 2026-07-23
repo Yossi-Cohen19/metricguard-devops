@@ -36,6 +36,11 @@ env:
   PHASE3_TOOL_ROOT: /opt/metricguard/phase3/toolchains
   PHASE3_FIXTURE_REPO_ROOT: /opt/metricguard/phase3/fixtures/tree
   PHASE3_CA_BUNDLE: /opt/metricguard/phase3/inputs/ca-bundle.pem
+  # v11's lesson: production-identity engines refuse MG_FORCE_ENTERPRISE; the
+  # fixture gate provisions this factory-gate license into each scan home.
+  # Operator-mounted fixed runner input (custody ruling P3-BLD-001 pattern) —
+  # never a GitHub secret.
+  PHASE3_F0_LICENSE_JWT: /opt/metricguard/phase3/inputs/factory-gate-license.jwt
   PIP_FIND_LINKS: /opt/metricguard/phase3/wheelhouse/tree
   PHASE3_RUNTIME_BASE_ARCHIVE_ROOT: /opt/metricguard/phase3/runtime-bases
 
@@ -503,6 +508,7 @@ jobs:
             --cs-ssa-binary "$f0_cs_ssa_binary"
             --expect-cs-ssa-sha256 "$f0_cs_ssa_sha256"
             --ca-bundle "$PHASE3_CA_BUNDLE"
+            --license-jwt-file "$PHASE3_F0_LICENSE_JWT"
             --expect-protected-production-stamps
             --evidence-dir "$f0_evidence/fixture-gate"
           )
@@ -982,6 +988,7 @@ jobs:
             --cs-ssa-binary "$f0_cs_ssa_binary"
             --expect-cs-ssa-sha256 "$f0_cs_ssa_sha256"
             --ca-bundle "$PHASE3_CA_BUNDLE"
+            --license-jwt-file "$PHASE3_F0_LICENSE_JWT"
             --expect-protected-production-stamps
             --evidence-dir "$f0_evidence/fixture-gate"
           )
