@@ -59,6 +59,13 @@ _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _ARTIFACT_FAMILY_PREFIX = "mgaf-v1:"
 _EMBED_RECORD_SCHEMA_VERSION = 2
 _ARTIFACT_BINDING_KIND = "EXACT_ARTIFACT_INPUT_LOCK_FILE_SHA256"
+# D-30 Option A (Yossi, 2026-07-23): the pre-freeze pinned-release tier stamps
+# ONLY the three release sentinels. ARTIFACT_FAMILY_ID and
+# ARTIFACT_INPUT_LOCK_SHA256 keep their dev anchors, because the lock this
+# report feeds does not exist yet — ARTIFACT_INPUT_LOCK's own validator
+# forbids those keys in its F0 input (`_reject_post_freeze_f0_fields`).
+_PRE_FREEZE_BINDING_KIND = "PRE_FREEZE_RELEASE_IDENTITY"
+_PRE_FREEZE_VALUE_NAMES = ("IS_PRODUCTION_BUILD", "ENGINE_VERSION", "ENGINE_COMMIT")
 _TXN_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _JOURNAL_NAME = ".build-identity-transaction.json"
 _JOURNAL_NEXT_NAME = ".build-identity-transaction.next"
@@ -1181,6 +1188,126 @@ def embed_build_identity(
         return record
 
 
+def _pre_freeze_values(engine_version: str, engine_commit: str) -> dict[str, str]:
+    return {
+        "IS_PRODUCTION_BUILD": "True",
+        "ENGINE_VERSION": json.dumps(engine_version),
+        "ENGINE_COMMIT": json.dumps(engine_commit),
+    }
+
+
+def embed_pre_freeze_identity(
+    root: str | Path,
+    *,
+    engine_version: str,
+    engine_commit: str,
+    record_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Stamp ONLY the three pre-freeze release sentinels into ``root``.
+
+    D-30 Option A: this is the dedicated PRE-freeze tier. It deliberately
+    duplicates :func:`embed_build_identity`'s transaction skeleton instead of
+    sharing code with it — the post-freeze five-sentinel path must stay
+    byte-unchanged, and a shared helper would couple their blast radii.
+    ``ARTIFACT_FAMILY_ID`` / ``ARTIFACT_INPUT_LOCK_SHA256`` keep their dev
+    anchors (``""``): the artifact input lock does not exist yet, and the lock
+    validator rejects any F0 report that carries those keys.
+    """
+    version = validate_engine_version(engine_version)
+    commit = validate_engine_commit(engine_commit)
+    with _pin_source(root) as source:
+        _recover_if_needed(source)
+        target_identity, mode, before = source.target_snapshot()
+        if _source_is_tool_checkout(source, target_identity):
+            raise BuildIdentityError(
+                "refusing to stamp the checkout containing this tool; "
+                "pass an explicit staged tree"
+            )
+        try:
+            text = before.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise BuildIdentityError(f"{REL_TARGET} is not UTF-8 source") from exc
+        _require_exact_state(text, _SOURCE_VALUES, "unstamped")
+
+        pre_freeze_values = _pre_freeze_values(version, commit)
+        rewritten = text
+        for name in _PRE_FREEZE_VALUE_NAMES:
+            old_line = f"{name} = {_SOURCE_VALUES[name]}"
+            new_line = f"{name} = {pre_freeze_values[name]}"
+            rewritten, count = re.subn(
+                rf"^{re.escape(old_line)}$", new_line, rewritten, flags=re.MULTILINE
+            )
+            if count != 1:
+                raise BuildIdentityError(
+                    f"internal substitution count for {name} was {count}, not 1"
+                )
+        expected_after_state = dict(pre_freeze_values)
+        for name in ("ARTIFACT_FAMILY_ID", "ARTIFACT_INPUT_LOCK_SHA256"):
+            expected_after_state[name] = _SOURCE_VALUES[name]
+        _require_exact_state(rewritten, expected_after_state, "pre-freeze release")
+        before_lines = text.splitlines()
+        after_lines = rewritten.splitlines()
+        changed = [
+            index
+            for index, pair in enumerate(zip(before_lines, after_lines, strict=True))
+            if pair[0] != pair[1]
+        ]
+        if len(changed) != 3:
+            raise BuildIdentityError(
+                f"rewrite blast radius was {len(changed)} lines, expected exactly 3"
+            )
+        compile(rewritten, str(source.root_path / REL_TARGET), "exec")
+        after = rewritten.encode("utf-8")
+        record: dict[str, Any] = {
+            "record": "BUILD_IDENTITY_EMBED_RECORD",
+            "schema_version": _EMBED_RECORD_SCHEMA_VERSION,
+            "binding_kind": _PRE_FREEZE_BINDING_KIND,
+            "target": REL_TARGET.as_posix(),
+            "before_sha256": _sha256(before),
+            "after_sha256": _sha256(after),
+            "values": {
+                "IS_PRODUCTION_BUILD": True,
+                "ENGINE_VERSION": version,
+                "ENGINE_COMMIT": commit,
+            },
+        }
+
+        if record_path is None:
+            source.assert_target(target_identity)
+            temp = f".build-identity-{secrets.token_hex(16)}-source.tmp"
+            _create_temp_at(source.parent_fd, temp, after, mode)
+            try:
+                source.assert_target(target_identity)
+                _replace_at(source.parent_fd, temp, source.parent_fd, source.target_name)
+                os.fsync(source.parent_fd)
+            except OSError as exc:
+                raise BuildIdentityError(f"cannot atomically stamp {REL_TARGET}: {exc}") from exc
+            finally:
+                _unlink_regular_at(source.parent_fd, temp)
+            return record
+
+        protected = {target_identity}
+        canonical = _canonical_target_identity()
+        if canonical is not None:
+            protected.add(canonical)
+        with _pin_destination(
+            record_path,
+            create_parents=True,
+            protected_root=source.root_identity,
+            protected_targets=protected,
+        ) as receipt:
+            _commit_identity_and_record(
+                source=source,
+                target_identity=target_identity,
+                before=before,
+                after=after,
+                target_mode=mode,
+                receipt=receipt,
+                record=record,
+            )
+        return record
+
+
 def verify_build_identity(
     root: str | Path,
     *,
@@ -1378,6 +1505,24 @@ def main(argv: list[str] | None = None) -> int:
     )
     embed.add_argument("--record", default=None, help="optional JSON record output path")
 
+    embed_pre_freeze = subparsers.add_parser(
+        "embed-pre-freeze",
+        help=(
+            "stamp ONLY the three pre-freeze release sentinels (D-30 Option A "
+            "pinned-release tier; no artifact input lock exists yet)"
+        ),
+    )
+    embed_pre_freeze.add_argument(
+        "--tree", required=True, help="explicit staged/scratch tree root"
+    )
+    embed_pre_freeze.add_argument("--engine-version", required=True)
+    embed_pre_freeze.add_argument(
+        "--engine-commit", required=True, help="explicit full 40-hex commit"
+    )
+    embed_pre_freeze.add_argument(
+        "--record", default=None, help="optional JSON record output path"
+    )
+
     verify = subparsers.add_parser("verify", help="verify an already stamped tree")
     verify.add_argument("--tree", required=True, help="explicit staged/scratch tree root")
     verify.add_argument("--engine-version", default=None)
@@ -1394,6 +1539,14 @@ def main(argv: list[str] | None = None) -> int:
                 engine_version=args.engine_version,
                 engine_commit=args.engine_commit,
                 artifact_input_lock_sha256=args.artifact_input_lock_sha256,
+                record_path=args.record,
+            )
+            _emit(result)
+        elif args.command == "embed-pre-freeze":
+            result = embed_pre_freeze_identity(
+                args.tree,
+                engine_version=args.engine_version,
+                engine_commit=args.engine_commit,
                 record_path=args.record,
             )
             _emit(result)

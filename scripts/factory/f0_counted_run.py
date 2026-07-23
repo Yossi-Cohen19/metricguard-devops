@@ -1034,6 +1034,14 @@ BUILD_IDENTITY_TOOL = Path(__file__).resolve().parent / "embed_build_identity.py
 # changed shape and the run must abort rather than compile an unaudited tree.
 PIN_EXPECTED_NUMSTAT = ("3", "3", PIN_TARGET_REL)
 IDENTITY_EXPECTED_NUMSTAT = ("5", "5", BUILD_IDENTITY_TARGET_REL)
+# D-30 Option A: the PRE-freeze pinned-release tier stamps only the three
+# release sentinels (IS_PRODUCTION_BUILD / ENGINE_VERSION / ENGINE_COMMIT);
+# the lock-derived pair keeps its dev anchors because the artifact input lock
+# does not exist yet.
+PRE_FREEZE_IDENTITY_EXPECTED_NUMSTAT = ("3", "3", BUILD_IDENTITY_TARGET_REL)
+PRE_FREEZE_TIER = "pre_freeze_release"
+POST_FREEZE_TIER = "post_freeze_production"
+PRE_FREEZE_BINDING_KIND = "PRE_FREEZE_RELEASE_IDENTITY"
 
 
 def _validate_frozen_lock_file_sha256(value: object) -> str:
@@ -1279,53 +1287,79 @@ def pins_requested(args: argparse.Namespace) -> bool:
     )
 
 
-def validate_pin_args(args: argparse.Namespace) -> None:
-    """Require the complete protected-production input set or no set at all.
+# D-30 Option A arg partition. The RELEASE set is shared by both pinned
+# tiers; the RECEIPT set exists only post-freeze (it names the lock and the
+# counted-fleet output receipt, which cannot exist before the freeze).
+_RELEASE_PIN_FLAGS: tuple[tuple[str, str], ...] = (
+    ("--embed-pins-pubkey", "embed_pins_pubkey"),
+    ("--embed-pins-obfkey", "embed_pins_obfkey"),
+    ("--embed-pins-rulepack-version", "embed_pins_rulepack_version"),
+    ("--embed-pins-build-id", "embed_pins_build_id"),
+    ("--embed-pins-rulepack", "embed_pins_rulepack"),
+    ("--production-engine-version", "production_engine_version"),
+    ("--production-engine-commit", "production_engine_commit"),
+)
+_POST_FREEZE_RECEIPT_FLAGS: tuple[tuple[str, str], ...] = (
+    ("--artifact-input-lock", "artifact_input_lock"),
+    ("--artifact-input-lock-file-sha256", "artifact_input_lock_file_sha256"),
+    ("--production-target", "production_target"),
+    ("--production-replica", "production_replica"),
+    ("--production-invocation-id", "production_invocation_id"),
+    ("--production-builder-id", "production_builder_id"),
+    ("--runner-attestation-sha256", "runner_attestation_sha256"),
+    ("--production-output-build-version", "production_output_build_version"),
+    ("--protected-carrier-sha", "protected_carrier_sha"),
+)
 
-    Pin embedding and production identity are one release transaction.  A
-    pinned artifact that still reports a development identity (or a production
-    artifact whose rulepack lock was omitted) is not a valid intermediate
-    state, so the CLI deliberately has no way to request either half alone.
+
+def pin_tier(args: argparse.Namespace) -> str | None:
+    """Partition the protected-stamping args into exactly three legal shapes.
+
+    * ``None`` — no protected flag at all: unpinned development/rehearsal.
+    * ``PRE_FREEZE_TIER`` — the complete 7-flag release set and NO receipt
+      flag (D-30 Option A): pins + the 3-sentinel identity, producing the
+      pinned pre-freeze F0 report that ``artifact_input_lock.py`` requires
+      as its input. The lock does not exist yet, so no receipt flag is
+      acceptable in this shape.
+    * ``POST_FREEZE_TIER`` — the complete 16-flag contract, exactly as
+      before: pins + the 5-sentinel identity + the counted-fleet output
+      receipt. This shape's behavior is deliberately byte-unchanged.
+
+    Any other combination dies: a pinned artifact that still reports a
+    development identity, or a production receipt whose pins were omitted,
+    is not a valid intermediate state.
     """
-    supplied = {
-        "--embed-pins-pubkey": args.embed_pins_pubkey,
-        "--embed-pins-obfkey": args.embed_pins_obfkey,
-        "--embed-pins-rulepack-version": args.embed_pins_rulepack_version,
-        "--embed-pins-build-id": args.embed_pins_build_id,
-        "--embed-pins-rulepack": args.embed_pins_rulepack,
-        "--production-engine-version": getattr(
-            args, "production_engine_version", None
-        ),
-        "--production-engine-commit": getattr(
-            args, "production_engine_commit", None
-        ),
-        "--artifact-input-lock": getattr(args, "artifact_input_lock", None),
-        "--artifact-input-lock-file-sha256": getattr(
-            args, "artifact_input_lock_file_sha256", None
-        ),
-        "--production-target": getattr(args, "production_target", None),
-        "--production-replica": getattr(args, "production_replica", None),
-        "--production-invocation-id": getattr(
-            args, "production_invocation_id", None
-        ),
-        "--production-builder-id": getattr(args, "production_builder_id", None),
-        "--runner-attestation-sha256": getattr(
-            args, "runner_attestation_sha256", None
-        ),
-        "--production-output-build-version": getattr(
-            args, "production_output_build_version", None
-        ),
-        "--protected-carrier-sha": getattr(args, "protected_carrier_sha", None),
+    release = {
+        flag: getattr(args, dest, None) for flag, dest in _RELEASE_PIN_FLAGS
     }
-    missing = [k for k, v in supplied.items() if v is None]
-    if missing and len(missing) != len(supplied):
-        _die(
-            "protected production stamping is all-or-nothing; missing "
-            f"{', '.join(sorted(missing))}. Pass all five --embed-pins-* "
-            "flags plus the complete production engine, input-lock, builder, "
-            "and output-receipt contract, or pass none for an unpinned "
-            "development/rehearsal artifact."
-        )
+    receipt = {
+        flag: getattr(args, dest, None)
+        for flag, dest in _POST_FREEZE_RECEIPT_FLAGS
+    }
+    release_missing = sorted(k for k, v in release.items() if v is None)
+    receipt_missing = sorted(k for k, v in receipt.items() if v is None)
+    if not release_missing and not receipt_missing:
+        return POST_FREEZE_TIER
+    if not release_missing and len(receipt_missing) == len(receipt):
+        return PRE_FREEZE_TIER
+    if len(release_missing) == len(release) and len(receipt_missing) == len(receipt):
+        return None
+    missing = release_missing + receipt_missing
+    _die(
+        "protected production stamping is all-or-nothing; missing "
+        f"{', '.join(sorted(missing))}. Pass all five --embed-pins-* "
+        "flags plus the complete production engine, input-lock, builder, "
+        "and output-receipt contract; or (pre-freeze pinned-release tier) "
+        "the five --embed-pins-* flags plus --production-engine-version and "
+        "--production-engine-commit ONLY; or pass none for an unpinned "
+        "development/rehearsal artifact."
+    )
+    raise AssertionError("unreachable")  # _die never returns
+
+
+def validate_pin_args(args: argparse.Namespace) -> None:
+    """Die unless the protected-stamping args form one of the legal tiers."""
+    pin_tier(args)
 
 
 def _verify_protected_carrier_sha(value: object) -> dict[str, Any]:
@@ -1373,6 +1407,15 @@ def validate_production_identity_contract(
     validate_pin_args(args)
     if not pins_requested(args):
         return None
+    if pin_tier(args) == PRE_FREEZE_TIER:
+        # Defensive: this helper is post-freeze-only. The pre-freeze release
+        # tier has its own contract validator and must never reach the
+        # receipt-shaped checks below.
+        _die(
+            "production identity contract requires the full post-freeze "
+            "receipt set; the pre-freeze release tier uses "
+            "validate_prefreeze_release_contract"
+        )
     protected_carrier_sha = getattr(args, "protected_carrier_sha", None)
     if not isinstance(protected_carrier_sha, str) or not _COMMIT_RE.fullmatch(
         protected_carrier_sha
@@ -1555,6 +1598,93 @@ def validate_production_identity_contract(
         "artifact_input_lock_payload_sha256": lock_payload_sha256,
         "build_environment": build_environment,
         "protected_carrier_sha": protected_carrier_sha,
+    }
+
+
+def validate_prefreeze_release_contract(
+    wt: Path, args: argparse.Namespace, full_sha: str
+) -> dict[str, Any]:
+    """Bind the D-30 pre-freeze release identity to the pinned source.
+
+    The same source-agreement rules as the post-freeze contract apply —
+    version from ``pyproject.toml``, commit == the resolved F0 input, build
+    id ``<version>+<sha9>`` — but no lock, target, replica, builder or
+    carrier exists yet, so none is accepted (``pin_tier`` already enforces
+    the arg shape; this validator proves the values).
+    """
+    if pin_tier(args) != PRE_FREEZE_TIER:
+        _die(
+            "pre-freeze release contract requires exactly the five "
+            "--embed-pins-* flags plus --production-engine-version and "
+            "--production-engine-commit"
+        )
+
+    protected_identities: set[tuple[int, int]] = set()
+    for rel in (PIN_TARGET_REL, BUILD_IDENTITY_TARGET_REL):
+        target = wt / rel
+        tracked = _run(["git", "-C", wt, "ls-files", "--error-unmatch", "--", rel])
+        try:
+            target_stat = target.lstat()
+        except OSError:
+            target_stat = None
+        if (
+            target_stat is None
+            or not stat.S_ISREG(target_stat.st_mode)
+            or target.is_symlink()
+            or target_stat.st_nlink != 1
+            or tracked.returncode != 0
+        ):
+            _die(
+                "protected production target must be a tracked, non-symlink, "
+                f"single-link regular file before any mutation: {rel}"
+            )
+        identity = (int(target_stat.st_dev), int(target_stat.st_ino))
+        if identity in protected_identities:
+            _die("protected production targets must not alias the same inode")
+        protected_identities.add(identity)
+
+    version = str(args.production_engine_version)
+    commit = str(args.production_engine_commit)
+    if commit != full_sha:
+        _die(
+            "--production-engine-commit must exactly equal the resolved F0 "
+            f"--sha {full_sha}; got {commit!r}"
+        )
+
+    pyproject_path = wt / "pyproject.toml"
+    try:
+        pyproject = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+        project = pyproject["project"]
+        source_version = project["version"]
+    except (OSError, tomllib.TOMLDecodeError, KeyError, TypeError) as exc:
+        _die(
+            "cannot derive the pinned production version from "
+            f"{pyproject_path} [project].version: {exc}"
+        )
+    if not isinstance(source_version, str) or not source_version:
+        _die(
+            f"{pyproject_path} [project].version is not a non-empty string"
+        )
+    if version != source_version:
+        _die(
+            "--production-engine-version must exactly equal the pinned "
+            f"pyproject.toml [project].version {source_version!r}; got "
+            f"{version!r}"
+        )
+
+    expected_build_id = f"{version}+{full_sha[:9]}"
+    if args.embed_pins_build_id != expected_build_id:
+        _die(
+            "--embed-pins-build-id must use the production identity convention "
+            f"{expected_build_id!r}; got {args.embed_pins_build_id!r}"
+        )
+    return {
+        "tier": PRE_FREEZE_TIER,
+        "engine_version": version,
+        "engine_commit": commit,
+        "pyproject_version": source_version,
+        "expected_engine_build_id": expected_build_id,
+        "build_environment": {},
     }
 
 
@@ -1809,6 +1939,11 @@ def emit_post_lock_output_receipt(
 ) -> dict[str, Any] | None:
     """Publish the cycle-free standalone receipt after the final report."""
     if identity_embed is None or verdict != "GO":
+        return None
+    if identity_embed.get("tier") == PRE_FREEZE_TIER:
+        # D-30: a pre-freeze release run must never publish a production
+        # output receipt — the receipt IS the post-freeze evidence the lock
+        # validator forbids in its own input graph.
         return None
     post_lock_output = identity_embed.get("post_lock_output")
     if (
@@ -2112,6 +2247,141 @@ def embed_production_identity(
     }
 
 
+def embed_prefreeze_identity(
+    wt: Path,
+    args: argparse.Namespace,
+    evidence_dir: Path,
+    full_sha: str,
+) -> dict[str, Any]:
+    """Stamp the D-30 pre-freeze 3-sentinel identity after pins.
+
+    Mirrors :func:`embed_production_identity`'s window discipline but calls
+    the embedder's dedicated ``embed-pre-freeze`` mode: only
+    ``IS_PRODUCTION_BUILD`` / ``ENGINE_VERSION`` / ``ENGINE_COMMIT`` change
+    (3 lines); the lock-derived sentinels keep their dev anchors, and the
+    returned receipt carries NO post-freeze key anywhere — the lock validator
+    rejects the whole F0 report otherwise.
+    """
+    contract = validate_prefreeze_release_contract(wt, args, full_sha)
+
+    record_path = evidence_dir / "BUILD_IDENTITY_EMBED_RECORD.json"
+    cmd = [
+        sys.executable,
+        str(BUILD_IDENTITY_TOOL),
+        "embed-pre-freeze",
+        "--tree",
+        str(wt),
+        "--engine-version",
+        contract["engine_version"],
+        "--engine-commit",
+        contract["engine_commit"],
+        "--record",
+        str(record_path),
+    ]
+    print(
+        f"[f0-counted] embedding PRE-FREEZE release identity into {wt} "
+        "(PRE-COMPILE, after pins; 3 sentinels only) ...",
+        flush=True,
+    )
+    proc = _run(cmd, timeout=600)
+    if proc.returncode != 0:
+        _die(
+            "pre-freeze identity embedding failed — refusing to compile an "
+            f"unstamped artifact:\n{_tail(proc.stdout + proc.stderr)}"
+        )
+
+    status_proc = _run(["git", "-C", wt, "status", "--porcelain"])
+    if status_proc.returncode != 0:
+        _die(
+            "git status failed after pre-freeze identity embedding; "
+            f"cleanliness is unproven: {_tail(status_proc.stderr, 1000)}"
+        )
+    dirty = [ln for ln in status_proc.stdout.splitlines() if ln.strip()]
+    expected_dirty = {
+        f" M {PIN_TARGET_REL}",
+        f" M {BUILD_IDENTITY_TARGET_REL}",
+    }
+    if len(dirty) != 2 or set(dirty) != expected_dirty:
+        _die(
+            "after pre-freeze release stamping the worktree must differ in "
+            f"EXACTLY {PIN_TARGET_REL!r} and {BUILD_IDENTITY_TARGET_REL!r}; "
+            "git reports:\n" + "\n".join(dirty)
+        )
+
+    numstat_proc = _run(
+        [
+            "git",
+            "-C",
+            wt,
+            "diff",
+            "--numstat",
+            "--",
+            PIN_TARGET_REL,
+            BUILD_IDENTITY_TARGET_REL,
+        ]
+    )
+    if numstat_proc.returncode != 0:
+        _die(
+            "git diff --numstat failed after pre-freeze identity embedding; "
+            f"mutation scope is unproven: {_tail(numstat_proc.stderr, 1000)}"
+        )
+    numstat_rows = {
+        tuple(line.split("\t"))
+        for line in numstat_proc.stdout.strip().splitlines()
+        if line
+    }
+    expected_numstat = {PIN_EXPECTED_NUMSTAT, PRE_FREEZE_IDENTITY_EXPECTED_NUMSTAT}
+    if numstat_rows != expected_numstat:
+        _die(
+            "pre-freeze release stamping changed an unexpected line window; "
+            f"got {sorted(numstat_rows)!r}, expected "
+            f"{sorted(expected_numstat)!r}"
+        )
+
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        _die(f"pre-freeze identity record is unreadable: {exc}")
+    expected_values = {
+        "IS_PRODUCTION_BUILD": True,
+        "ENGINE_VERSION": contract["engine_version"],
+        "ENGINE_COMMIT": contract["engine_commit"],
+    }
+    if (
+        record.get("record") != "BUILD_IDENTITY_EMBED_RECORD"
+        or record.get("schema_version") != 2
+        or record.get("binding_kind") != PRE_FREEZE_BINDING_KIND
+        or record.get("target") != BUILD_IDENTITY_TARGET_REL
+        or record.get("values") != expected_values
+    ):
+        _die(
+            "pre-freeze identity record is not the exact three-field "
+            "release contract"
+        )
+
+    print(
+        "[f0-counted] pre-freeze release identity embedded: "
+        f"version={contract['engine_version']} "
+        f"commit={contract['engine_commit'][:12]} (no lock binding — "
+        "pre-freeze by design)"
+    )
+    return {
+        "embedded": True,
+        "tier": PRE_FREEZE_TIER,
+        "record_path": str(record_path),
+        "porcelain": dirty,
+        "numstat": sorted("\t".join(row) for row in numstat_rows),
+        "target": record.get("target"),
+        "record": record.get("record"),
+        "schema_version": record.get("schema_version"),
+        "binding_kind": record.get("binding_kind"),
+        "before_sha256": record.get("before_sha256"),
+        "after_sha256": record.get("after_sha256"),
+        "values": expected_values,
+        "contract": contract,
+    }
+
+
 def restore_build_pins(wt: Path) -> dict[str, Any]:
     """Undo the pin stamp so the postflight cleanliness proof is unmodified."""
     res = _run(["git", "-C", wt, "checkout", "--", PIN_TARGET_REL])
@@ -2288,6 +2558,102 @@ raise SystemExit(0 if not problems else 1)
             "ENGINE_COMMIT": engine_commit,
             "ARTIFACT_FAMILY_ID": artifact_family_id,
             "ARTIFACT_INPUT_LOCK_SHA256": lock_file_sha256,
+        },
+        "observed": observed,
+        "stdout_tail": _tail(proc.stdout, 2000),
+        "stderr_tail": _tail(proc.stderr, 2000),
+    }
+
+
+def prefreeze_identity_self_check(
+    lib_dir: Path,
+    python: Path,
+    engine_version: str,
+    engine_commit: str,
+) -> dict[str, Any]:
+    """Prove the compiled ``_build_info`` carries the PRE-freeze identity.
+
+    D-30 audit condition: this is a NEW dedicated function — it never
+    branches or relaxes :func:`production_identity_self_check`, which stays
+    the post-freeze 5-sentinel check. Beyond the three release sentinels it
+    also proves the two lock-derived sentinels are still the dev anchors
+    (empty), i.e. that nothing post-freeze leaked into a pre-freeze build.
+    The probe deliberately never uses the post-freeze sentinel names as JSON
+    keys: the lock validator rejects any report containing those keys.
+    """
+    probe = r'''\
+import importlib
+import json
+import os
+import sys
+
+lib = os.path.realpath(sys.argv[1])
+expected_version = sys.argv[2]
+expected_commit = sys.argv[3]
+sys.path.insert(0, lib)
+module = importlib.import_module("metricguard.core._build_info")
+origin = os.path.realpath(getattr(module, "__file__", "") or "")
+observed = {
+    "IS_PRODUCTION_BUILD": getattr(module, "IS_PRODUCTION_BUILD", None),
+    "ENGINE_VERSION": getattr(module, "ENGINE_VERSION", None),
+    "ENGINE_COMMIT": getattr(module, "ENGINE_COMMIT", None),
+}
+lock_derived_family = getattr(module, "ARTIFACT_FAMILY_ID", None)
+lock_derived_sha = getattr(module, "ARTIFACT_INPUT_LOCK_SHA256", None)
+problems = []
+if not (origin.startswith(lib + os.sep) and origin.endswith(".so")):
+    problems.append("_build_info did not resolve to a compiled .so under the lib")
+if observed["IS_PRODUCTION_BUILD"] is not True:
+    problems.append("IS_PRODUCTION_BUILD is not exactly true")
+if observed["ENGINE_VERSION"] != expected_version:
+    problems.append("ENGINE_VERSION mismatch")
+if observed["ENGINE_COMMIT"] != expected_commit:
+    problems.append("ENGINE_COMMIT mismatch")
+if lock_derived_family != "" or lock_derived_sha != "":
+    problems.append(
+        "lock-derived sentinels are not dev anchors — a pre-freeze build "
+        "must not carry any post-freeze identity"
+    )
+observed["lock_derived_sentinels_are_dev_anchors"] = (
+    lock_derived_family == "" and lock_derived_sha == ""
+)
+print(json.dumps({"ok": not problems, "origin": origin,
+                  "observed": observed, "problems": problems}, sort_keys=True))
+raise SystemExit(0 if not problems else 1)
+'''
+    cmd = [
+        str(python),
+        "-I",
+        "-c",
+        probe,
+        str(lib_dir),
+        engine_version,
+        engine_commit,
+    ]
+    proc = _run(cmd, env=_scrubbed_env(), timeout=900)
+    observed: dict[str, Any] | None = None
+    for line in reversed(proc.stdout.splitlines()):
+        try:
+            candidate = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(candidate, dict) and "ok" in candidate:
+            observed = candidate
+            break
+    ok = proc.returncode == 0 and observed is not None and observed.get("ok") is True
+    print(
+        f"[f0-counted] pre-freeze identity self-check: {'PASS' if ok else 'FAIL'}"
+    )
+    return {
+        "ok": ok,
+        "rc": proc.returncode,
+        "tier": PRE_FREEZE_TIER,
+        "lib_dir": str(lib_dir),
+        "expected": {
+            "IS_PRODUCTION_BUILD": True,
+            "ENGINE_VERSION": engine_version,
+            "ENGINE_COMMIT": engine_commit,
+            "lock_derived_sentinels_are_dev_anchors": True,
         },
         "observed": observed,
         "stdout_tail": _tail(proc.stdout, 2000),
@@ -3334,6 +3700,112 @@ def cross_version_c_comparison(
     }
 
 
+# Keys that may appear ONLY in a post-freeze production report. The lock
+# validator (`artifact_input_lock.py:_reject_post_freeze_f0_fields`) rejects
+# an F0 report carrying any of these anywhere; the pre-freeze tier re-checks
+# the same invariant here so a NO-GO fires at the factory, not at lock build.
+_POST_FREEZE_ONLY_KEYS = frozenset(
+    {
+        "artifact_input_lock_sha256",
+        "ARTIFACT_INPUT_LOCK_SHA256",
+        "artifact_family_id",
+        "ARTIFACT_FAMILY_ID",
+        "production_stamp_receipt",
+        "post_lock_output",
+    }
+)
+
+
+def _find_post_freeze_keys(value: Any, context: str) -> list[str]:
+    found: list[str] = []
+    if isinstance(value, dict):
+        for key in sorted(set(value) & _POST_FREEZE_ONLY_KEYS):
+            found.append(f"{context}.{key}")
+        for key, child in value.items():
+            found.extend(_find_post_freeze_keys(child, f"{context}.{key}"))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            found.extend(_find_post_freeze_keys(child, f"{context}[{index}]"))
+    return found
+
+
+def _prefreeze_identity_failures(
+    report: dict[str, Any],
+    pin: dict[str, Any] | None,
+    identity: dict[str, Any],
+) -> list[str]:
+    """Dedicated D-30 pre-freeze receipt validation (never the post path)."""
+    failures: list[str] = []
+    values = identity.get("values")
+    contract = identity.get("contract")
+    prefreeze_valid = (
+        identity.get("record") == "BUILD_IDENTITY_EMBED_RECORD"
+        and identity.get("schema_version") == 2
+        and identity.get("binding_kind") == PRE_FREEZE_BINDING_KIND
+        and identity.get("target") == BUILD_IDENTITY_TARGET_REL
+        and isinstance(values, dict)
+        and set(values)
+        == {"IS_PRODUCTION_BUILD", "ENGINE_VERSION", "ENGINE_COMMIT"}
+        and values.get("IS_PRODUCTION_BUILD") is True
+        and isinstance(values.get("ENGINE_VERSION"), str)
+        and values.get("ENGINE_VERSION") != ""
+        and isinstance(values.get("ENGINE_COMMIT"), str)
+        and _COMMIT_RE.fullmatch(str(values.get("ENGINE_COMMIT"))) is not None
+        and isinstance(contract, dict)
+        and contract.get("tier") == PRE_FREEZE_TIER
+        and contract.get("engine_version") == values.get("ENGINE_VERSION")
+        and contract.get("engine_commit") == values.get("ENGINE_COMMIT")
+        and isinstance(pin, dict)
+        and pin.get("engine_build_id")
+        == f"{values.get('ENGINE_VERSION')}+{str(values.get('ENGINE_COMMIT'))[:9]}"
+    )
+    if not prefreeze_valid:
+        failures.append(
+            "PRE-FREEZE-RELEASE-IDENTITY: build identity receipt is missing "
+            "or inconsistent with the three-sentinel release contract"
+        )
+    leaked = _find_post_freeze_keys(identity, "build_identity_embed")
+    if leaked:
+        failures.append(
+            "PRE-FREEZE-RELEASE-IDENTITY: post-freeze key(s) leaked into a "
+            f"pre-freeze receipt: {leaked} — the lock validator would reject "
+            "this report"
+        )
+    restore = identity.get("restore") or {}
+    if not restore.get("restored") or not restore.get("clean_after_restore"):
+        failures.append(
+            "PRE-FREEZE-IDENTITY-RESTORE: worktree not restored after "
+            f"the pre-freeze stamp ({restore})"
+        )
+    checks = report.get("production_identity_self_check", {})
+    built_versions = {
+        ver for ver, records in report.get("builds", {}).items() if records
+    }
+    missing_checks = sorted(built_versions - set(checks))
+    if not checks:
+        failures.append(
+            "PRE-FREEZE-IDENTITY-SELF-CHECK: pre-freeze identity was "
+            "embedded but no built interpreter verified it"
+        )
+    elif missing_checks:
+        failures.append(
+            "PRE-FREEZE-IDENTITY-SELF-CHECK: missing compiled-lib checks "
+            f"for built interpreters {missing_checks}"
+        )
+    wrong_tier = sorted(
+        ver
+        for ver, chk in checks.items()
+        if not (isinstance(chk, dict) and chk.get("tier") == PRE_FREEZE_TIER)
+    )
+    if wrong_tier:
+        failures.append(
+            "PRE-FREEZE-IDENTITY-SELF-CHECK: non-pre-freeze check result for "
+            f"interpreters {wrong_tier} — the dedicated pre-freeze probe "
+            "must produce every entry in a pre-freeze report"
+        )
+    return failures
+
+
 def compute_failures(report: dict[str, Any]) -> list[str]:
     failures: list[str] = list(report.get("manifest_problems", []))
     # A pinned run that cannot prove its pins reached the compiled lib has
@@ -3382,7 +3854,9 @@ def compute_failures(report: dict[str, Any]) -> list[str]:
             "PROTECTED-STAMP-COUPLING: pin and production-identity receipts "
             "must either both be present or both be absent"
         )
-    if identity is not None:
+    if identity is not None and identity.get("tier") == PRE_FREEZE_TIER:
+        failures.extend(_prefreeze_identity_failures(report, pin, identity))
+    elif identity is not None:
         values = identity.get("values")
         post_lock_output = identity.get("post_lock_output")
         payload = (
@@ -3621,26 +4095,40 @@ def render_markdown(report: dict[str, Any]) -> str:
             f"build id `{pin.get('engine_build_id') if pin else '?'}`"
         )
         values = identity["values"]
-        lines.append(
-            f"- Build identity: production={values['IS_PRODUCTION_BUILD']} "
-            f"version `{values['ENGINE_VERSION']}` commit "
-            f"`{values['ENGINE_COMMIT']}` family "
-            f"`{values['ARTIFACT_FAMILY_ID']}` input-lock file sha256 "
-            f"`{values['ARTIFACT_INPUT_LOCK_SHA256']}`; record "
-            f"`{identity['record_path']}`"
-        )
-        contract = identity.get("contract") or {}
-        lines.append(
-            f"- Protected builder: `{contract.get('production_builder_id', '?')}`; "
-            "runner attestation sha256 "
-            f"`{contract.get('runner_attestation_sha256', '?')}`; replica "
-            f"`{contract.get('production_replica', '?')}`"
-        )
-        lines.append(
-            f"- Temporary dirty window: `{PIN_TARGET_REL}` 3/3 + "
-            f"`{BUILD_IDENTITY_TARGET_REL}` 5/5; restored clean="
-            f"{(identity.get('restore') or {}).get('clean_after_restore')}"
-        )
+        if identity.get("tier") == PRE_FREEZE_TIER:
+            lines.append(
+                f"- Build identity (PRE-FREEZE release tier, D-30): "
+                f"production={values['IS_PRODUCTION_BUILD']} "
+                f"version `{values['ENGINE_VERSION']}` commit "
+                f"`{values['ENGINE_COMMIT']}`; lock-derived sentinels remain "
+                f"dev anchors by design; record `{identity['record_path']}`"
+            )
+            lines.append(
+                f"- Temporary dirty window: `{PIN_TARGET_REL}` 3/3 + "
+                f"`{BUILD_IDENTITY_TARGET_REL}` 3/3; restored clean="
+                f"{(identity.get('restore') or {}).get('clean_after_restore')}"
+            )
+        else:
+            lines.append(
+                f"- Build identity: production={values['IS_PRODUCTION_BUILD']} "
+                f"version `{values['ENGINE_VERSION']}` commit "
+                f"`{values['ENGINE_COMMIT']}` family "
+                f"`{values['ARTIFACT_FAMILY_ID']}` input-lock file sha256 "
+                f"`{values['ARTIFACT_INPUT_LOCK_SHA256']}`; record "
+                f"`{identity['record_path']}`"
+            )
+            contract = identity.get("contract") or {}
+            lines.append(
+                f"- Protected builder: `{contract.get('production_builder_id', '?')}`; "
+                "runner attestation sha256 "
+                f"`{contract.get('runner_attestation_sha256', '?')}`; replica "
+                f"`{contract.get('production_replica', '?')}`"
+            )
+            lines.append(
+                f"- Temporary dirty window: `{PIN_TARGET_REL}` 3/3 + "
+                f"`{BUILD_IDENTITY_TARGET_REL}` 5/5; restored clean="
+                f"{(identity.get('restore') or {}).get('clean_after_restore')}"
+            )
         for ver, check in sorted(
             report.get("production_identity_self_check", {}).items()
         ):
@@ -3752,10 +4240,10 @@ def _state_sig(state_path: Path) -> str | None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    validate_pin_args(args)
+    tier = pin_tier(args)
     protected_carrier_preflight = (
         _verify_protected_carrier_sha(getattr(args, "protected_carrier_sha", None))
-        if pins_requested(args)
+        if tier == POST_FREEZE_TIER
         else None
     )
     repo_root = Path(__file__).resolve().parents[2]
@@ -3793,8 +4281,16 @@ def main(argv: list[str] | None = None) -> int:
 
     # Validate source version, resolved commit and build-id agreement while the
     # worktree is still pristine.  No temporary stamp may be applied before
-    # this source-bound contract is proven.
-    production_contract = validate_production_identity_contract(wt, args, full_sha)
+    # this source-bound contract is proven. The D-30 pre-freeze release tier
+    # has its own validator; the post-freeze contract path is unchanged.
+    if tier == PRE_FREEZE_TIER:
+        production_contract = validate_prefreeze_release_contract(
+            wt, args, full_sha
+        )
+    else:
+        production_contract = validate_production_identity_contract(
+            wt, args, full_sha
+        )
 
     workdir: Path = args.workdir or wt.parent / (wt.name + "-work")
     if str(workdir.resolve()).startswith(str(wt.resolve()) + os.sep):
@@ -3836,9 +4332,14 @@ def main(argv: list[str] | None = None) -> int:
             # second, then derive_manifest() sees the exact combined source
             # bytes that will enter Cython.
             pin_embed = embed_build_pins(wt, args, evidence_dir)
-            identity_embed = embed_production_identity(
-                wt, args, evidence_dir, full_sha
-            )
+            if tier == PRE_FREEZE_TIER:
+                identity_embed = embed_prefreeze_identity(
+                    wt, args, evidence_dir, full_sha
+                )
+            else:
+                identity_embed = embed_production_identity(
+                    wt, args, evidence_dir, full_sha
+                )
         return _run_build(
             args, repo_root, wt, workdir, evidence_dir, full_sha, git_proof,
             interps, versions, started, t_start, pin_embed, identity_embed, argv,
@@ -4037,15 +4538,27 @@ def _run_build(
             probe_py = smoke_pythons.get(ver) or Path(
                 report["toolchain"][ver]["venv_python"]
             )
-            report["production_identity_self_check"][ver] = (
-                production_identity_self_check(
-                    lib_dir,
-                    probe_py,
-                    str(args.production_engine_version),
-                    str(args.production_engine_commit),
-                    str(args.artifact_input_lock_file_sha256),
+            if identity_embed.get("tier") == PRE_FREEZE_TIER:
+                # D-30: the dedicated pre-freeze probe — 3 sentinels plus
+                # proof the lock-derived pair is still the dev anchors.
+                report["production_identity_self_check"][ver] = (
+                    prefreeze_identity_self_check(
+                        lib_dir,
+                        probe_py,
+                        str(args.production_engine_version),
+                        str(args.production_engine_commit),
+                    )
                 )
-            )
+            else:
+                report["production_identity_self_check"][ver] = (
+                    production_identity_self_check(
+                        lib_dir,
+                        probe_py,
+                        str(args.production_engine_version),
+                        str(args.production_engine_commit),
+                        str(args.artifact_input_lock_file_sha256),
+                    )
+                )
 
     # Phase F — breakpoint tests against one compiled lib.
     bp_ver = args.breakpoints_lib_version
@@ -4079,7 +4592,13 @@ def _run_build(
         if identity_embed is not None:
             identity_embed["restore"] = restore
 
-    if production_contract is not None:
+    if (
+        production_contract is not None
+        and production_contract.get("protected_carrier_sha") is not None
+    ):
+        # Post-freeze only: the pre-freeze release tier has no carrier
+        # contract (the executing repo is the developer checkout, proven
+        # separately by the worktree pre/postflight at the pinned SHA).
         report["git_proof"]["protected_carrier_postflight"] = (
             _verify_protected_carrier_sha(
                 production_contract["protected_carrier_sha"]
