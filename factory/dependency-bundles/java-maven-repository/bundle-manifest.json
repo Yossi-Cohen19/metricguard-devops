@@ -1,6 +1,6 @@
 {
   "archive_relpath": "bundle.tar",
-  "archive_sha256": "be606ed6c66959e4d4c35f4abac4628a2a3274e5242fa1e5d74b59e464516a43",
+  "archive_sha256": "5136e5d4589a9c40448dba10ea186d9067d207b2b2cf6eed6d7e9c664d76234e",
   "archive_size": 70656000,
   "consumer": "java-maven-repository",
   "entries": [
@@ -8787,10 +8787,8 @@
   "provenance": {
     "closure_policy": "maven-empty-repository-offline-package",
     "producer": "scripts/factory/build_offline_dependency_bundle.py",
-    "source_date_epoch": "1784730845",
-    "source_lock_path": "metricguard/scanners/deep_scan/java/pom.xml",
-    "source_lock_sha256": "6698a10e47f6f4587685c12d1864aa45cc448207e77726fc10c1db29841baa4b",
-    "source_project": "metricguard/scanners/deep_scan/java/pom.xml",
+    "source_date_epoch": "1784764787",
+    "source_project_path": "metricguard/scanners/deep_scan/java/pom.xml",
     "source_project_sha256": "6698a10e47f6f4587685c12d1864aa45cc448207e77726fc10c1db29841baa4b"
   },
   "schema_version": 1,

@@ -1,6 +1,6 @@
 {
   "archive_relpath": "bundle.tar",
-  "archive_sha256": "69d6c313b61dc8ad5ece7de8433528bcc747e95e1c862d2e8481809245cf6e1f",
+  "archive_sha256": "dd8d9059e41144ba23ec0e1a5aa13f53fe9327c5fc162462e37988edabfb44aa",
   "archive_size": 26347520,
   "consumer": "typescript-node-modules",
   "entries": [
@@ -1509,11 +1509,10 @@
   "provenance": {
     "closure_policy": "npm-ci-ignore-scripts-lockfile-complete",
     "producer": "scripts/factory/build_offline_dependency_bundle.py",
-    "source_date_epoch": "1784730845",
-    "source_lock": "metricguard/scanners/deep_scan/typescript/package-lock.json",
+    "source_date_epoch": "1784764787",
     "source_lock_path": "metricguard/scanners/deep_scan/typescript/package-lock.json",
     "source_lock_sha256": "ce8e07490f8414a9b9af54dd29c6ea42f8be22e47152b34c1e4367466bbc17fe",
-    "source_package": "metricguard/scanners/deep_scan/typescript/package.json",
+    "source_package_path": "metricguard/scanners/deep_scan/typescript/package.json",
     "source_package_sha256": "26d4170e4dfa741bae125ef31117ebd45d39a40a01213bfc6768cb983f1cb05d"
   },
   "schema_version": 1,

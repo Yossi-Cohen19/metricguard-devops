@@ -1,6 +1,6 @@
 {
   "archive_relpath": "bundle.tar",
-  "archive_sha256": "d7aadae7ad3cffe42fb463a9a477537d5d685114e72bfff13ebc9e15d7f6161c",
+  "archive_sha256": "27a9ef5c767e6e7c4c5879eeda155d4e01ff165a6a47abbb73f728a57ee5577c",
   "archive_size": 863713280,
   "consumer": "csharp-nuget-feed",
   "entries": [
@@ -18871,10 +18871,8 @@
     "closure_policy": "dotnet-locked-restore-self-contained-rid",
     "producer": "scripts/factory/build_offline_dependency_bundle.py",
     "resolved_rid": "linux-arm64",
-    "source_date_epoch": "1784730845",
-    "source_lock_path": "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj",
-    "source_lock_sha256": "e36078f54469bdcebe417a7793d5539a771aa4a1cc575af201e2a5a7ff476f2b",
-    "source_project": "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj",
+    "source_date_epoch": "1784764787",
+    "source_project_path": "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj",
     "source_project_sha256": "e36078f54469bdcebe417a7793d5539a771aa4a1cc575af201e2a5a7ff476f2b"
   },
   "schema_version": 1,
