@@ -238,6 +238,13 @@ for spec in project["dependencies"]:
     print(spec)
 for extra in ("rich", "semgrep", "deep_scan"):
     for spec in project.get("optional-dependencies", {}).get(extra, ()):
+        # The semgrep BINARY ships in its own pinned tree/wheel; the range
+        # spec here would drag an unpinned semgrep into every interpreter
+        # tree and shadow the pinned one on PATH (r7 lesson: image reported
+        # 1.156.0 against the 1.155.0 pin). Keep the extra's other deps
+        # (pyjwt is a real engine runtime import).
+        if spec.split(">=")[0].split("==")[0].strip().lower() == "semgrep":
+            continue
         print(spec)
 PYEOF
 PY311_BIN=/opt/homebrew/bin/python3.11
@@ -249,6 +256,9 @@ for py in "$PY311_BIN" "$PY312_BIN" "$PY313_BIN"; do
   "$py" -m pip -q download --dest "$WH_ARM" --require-hashes \
     -r "$REPO_ROOT/factory/f0-toolchain-requirements.txt"
   "$py" -m pip -q download --dest "$WH_ARM" pip setuptools wheel
+  # darwin runners have no semgrep toolchain tree — the scan venv installs
+  # the PINNED semgrep from the wheelhouse.
+  "$py" -m pip -q download --dest "$WH_ARM" "semgrep==1.155.0"
 done
 WH_X64="$OUT/wheelhouse-amd64/tree"; mkdir -p "$WH_X64"
 for pyver in 3.11 3.12 3.13; do
@@ -261,6 +271,9 @@ for pyver in 3.11 3.12 3.13; do
     --platform macosx_10_13_x86_64 --python-version "$pyver"
   "$PY312_BIN" -m pip -q download --dest "$WH_X64" pip setuptools wheel \
     --only-binary :all: --platform macosx_15_0_x86_64 --python-version "$pyver"
+  "$PY312_BIN" -m pip -q download --dest "$WH_X64" "semgrep==1.155.0" \
+    --only-binary :all: --platform macosx_15_0_x86_64 --platform macosx_11_0_x86_64 \
+    --platform macosx_10_13_x86_64 --python-version "$pyver"
 done
 find "$WH_ARM" "$WH_X64" -type l | grep -q . && { echo "wheelhouse symlinks" >&2; exit 1; }
 chmod -R a-w "$OUT/wheelhouse-arm64" "$OUT/wheelhouse-amd64"

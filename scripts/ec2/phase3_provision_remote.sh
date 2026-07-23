@@ -272,6 +272,13 @@ for spec in project["dependencies"]:
     print(spec)
 for extra in ("rich", "semgrep", "deep_scan"):
     for spec in project.get("optional-dependencies", {}).get(extra, ()):
+        # The semgrep BINARY ships in its own pinned tree/wheel; the range
+        # spec here would drag an unpinned semgrep into every interpreter
+        # tree and shadow the pinned one on PATH (r7 lesson: image reported
+        # 1.156.0 against the 1.155.0 pin). Keep the extra's other deps
+        # (pyjwt is a real engine runtime import).
+        if spec.split(">=")[0].split("==")[0].strip().lower() == "semgrep":
+            continue
         print(spec)
 PYEOF
 for tree in python-3.11 python-3.12 python-3.13; do
@@ -279,6 +286,9 @@ for tree in python-3.11 python-3.12 python-3.13; do
   "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" --require-hashes \
     -r "$WORK/repo/factory/f0-toolchain-requirements.txt"
   "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" pip setuptools wheel
+  # semgrep enters the wheelhouse PINNED (scan venvs install it from here);
+  # it deliberately never enters the interpreter trees (PATH shadowing).
+  "$ROOT/$tree/bin/python3" -m pip -q download --dest "$WHEELHOUSE" "semgrep==$SEMGREP_VERSION"
 done
 echo "== preinstall the engine dep closure into each interpreter tree (wheel smoke is --no-deps + system-site)"
 for tree in python-3.11 python-3.12 python-3.13 python-runtime; do
