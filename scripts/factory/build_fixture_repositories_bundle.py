@@ -239,6 +239,38 @@ def _clone_fixture(source: Path, destination: Path, *, commit: str, label: str) 
         env=_git_env(),
         label=f"{label}: loose pinned ref",
     )
+    # The clone's pack bytes are NOT deterministic: for a local --no-local
+    # clone the pack is produced by the SOURCE-side upload-pack/pack-objects,
+    # and git's local transport scrubs the client's `-c pack.threads=1` before
+    # spawning it, so large repositories get multi-threaded (scheduling-
+    # dependent) delta search.  Repack in the DESTINATION — where `-c` config
+    # genuinely applies — with a single thread and -F (--no-reuse-object), so
+    # the output pack is a pure function of the reachable object set, never of
+    # the source repository's pack structure or thread scheduling.
+    _run(
+        [
+            "git",
+            "-c",
+            "pack.threads=1",
+            "-c",
+            "repack.writeBitmaps=false",
+            # git >= 2.41 writes pack-*.rev by default; pin it off so the
+            # tree's file census does not depend on the host git version.
+            "-c",
+            "pack.writeReverseIndex=false",
+            "repack",
+            "-a",
+            "-d",
+            "-F",
+            # -n: skip update-server-info — .git/info/refs and
+            # .git/objects/info/packs are dumb-HTTP serving files that would
+            # widen the measured census for no consumer.
+            "-n",
+        ],
+        cwd=destination,
+        env=_git_env(),
+        label=f"{label}: deterministic repack",
+    )
     # Verify BEFORE the determinism normalization: `git status` refresh-WRITES
     # per-file stat data (nsec timestamps, inodes) back into .git/index, so any
     # git interrogation after the deterministic index rebuild would immediately
