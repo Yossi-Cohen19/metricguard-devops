@@ -63,6 +63,46 @@ record() { # name version url sha256 note
     "$1" "$2" "$3" "$4" "${5:-}" >> "$PROV"
 }
 
+# The identity walker (schema-v1) hard-fails on ANY symlink, and the runner
+# re-measures the staged tree with the same walker — so every tree must be
+# genuinely symlink-free.  Node's bin/{npm,npx,corepack} cannot be plainly
+# dereferenced (npm-cli.js resolves ../lib relative to its REAL location), so
+# they become relocatable wrapper scripts; every other symlink is replaced by
+# a dereferenced copy of its target (CPython make-install bin/lib symlinks,
+# etc.); venv lib64->lib is dropped (files live in lib/, sys.path keeps
+# resolving).  Ends with a zero-symlink assertion.
+desymlink_tree() { # tree-root
+  local tree="$1" link target
+  if [ -e "$tree/bin/node" ]; then
+    for name in npm npx corepack; do
+      [ -L "$tree/bin/$name" ] || continue
+      case "$name" in
+        npm)      target='../lib/node_modules/npm/bin/npm-cli.js' ;;
+        npx)      target='../lib/node_modules/npm/bin/npx-cli.js' ;;
+        corepack) target='../lib/node_modules/corepack/dist/corepack.js' ;;
+      esac
+      rm "$tree/bin/$name"
+      printf '#!/bin/sh\nhere="$(cd "$(dirname "$0")" && pwd)"\nexec "$here/node" "$here/%s" "$@"\n' \
+        "$target" > "$tree/bin/$name"
+      chmod 0755 "$tree/bin/$name"
+    done
+  fi
+  if [ -L "$tree/lib64" ]; then rm "$tree/lib64"; fi
+  while IFS= read -r -d '' link; do
+    target=$(readlink -f "$link") || fail "unresolvable symlink $link"
+    [ -e "$target" ] || fail "broken symlink $link -> $target"
+    rm "$link"
+    if [ -d "$target" ]; then
+      cp -R -L -p "$target" "$link"
+    else
+      cp -p "$target" "$link"
+    fi
+  done < <(find "$tree" -type l -print0)
+  local leftover
+  leftover=$(find "$tree" -type l | head -3)
+  [ -z "$leftover" ] || fail "symlinks remain in $tree: $leftover"
+}
+
 fetch() { # url out-file  -> echoes sha256
   curl -fsSL --retry 3 -o "$2" "$1"
   sha256sum "$2" | cut -d' ' -f1
@@ -244,6 +284,16 @@ echo "== preinstall the engine dep closure into each interpreter tree (wheel smo
 for tree in python-3.11 python-3.12 python-3.13 python-runtime; do
   "$ROOT/$tree/bin/pip" -q install --no-index --find-links "$WHEELHOUSE" -r "$DEPS_SPEC"
 done
+
+echo "== desymlink every tree (walker schema forbids symlinks) + re-smoke dispatchers"
+for t in "$ROOT"/*/; do desymlink_tree "${t%/}"; done
+find "$WHEELHOUSE" -type l | grep -q . && fail "wheelhouse contains symlinks"
+"$ROOT/node-runtime/bin/npm" --version >/dev/null
+"$ROOT/node-runtime/bin/node" --version >/dev/null
+for tree in python-3.11 python-3.12 python-3.13 python-runtime; do
+  "$ROOT/$tree/bin/python3" -c 'import sys; assert sys.version_info[0] == 3'
+done
+"$ROOT/semgrep/bin/semgrep" --version >/dev/null
 
 echo "== runtime-base OCI image"
 # The dnf docker engine ships without buildx and its default driver cannot
