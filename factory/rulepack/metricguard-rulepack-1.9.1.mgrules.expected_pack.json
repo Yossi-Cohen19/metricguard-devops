@@ -1,0 +1,9 @@
+{
+  "engine_build_id": "1.9.1+323cc8050",
+  "key_id": "148226058fb24d22",
+  "pack_filename": "metricguard-rulepack-1.9.1.mgrules",
+  "protection_profile": "protected-local-rulepack-encrypted-v1",
+  "rulepack_version": "1.9.1",
+  "sha256": "98c4d80f5e544041e64a0f6d3cc0746eb38ea3bdb0ac977e1fd422554e4752fb",
+  "trust_root_digest": "148226058fb24d2249dc9c95655ad8d9a11e288cd42abdfd16c87ed841b7bae9"
+}
