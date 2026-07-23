@@ -68,7 +68,7 @@ fetch() { # url out-file  -> echoes sha256
 echo "== deps"
 dnf -y install gcc gcc-c++ make tar xz bzip2 git \
   openssl-devel libffi-devel zlib-devel bzip2-devel xz-devel sqlite-devel \
-  readline-devel libuuid-devel gdbm-devel docker skopeo jq >/dev/null
+  readline-devel libuuid-devel docker jq >/dev/null
 systemctl start docker
 
 echo "== repo slice (measurement library + pyproject)"
@@ -175,11 +175,18 @@ BUILDX_SHA=$(fetch "$BUILDX_URL" "$ROOT/docker-buildx/bin/docker-buildx")
 chmod 0755 "$ROOT/docker-buildx/bin/docker-buildx"
 record docker-buildx "$BUILDX_VERSION" "$BUILDX_URL" "$BUILDX_SHA"
 
-echo "== skopeo (AL2023 dnf; dynamic — valid on the pinned stock AMI family only)"
+echo "== skopeo (not packaged in AL2023 — build from source with the staged go, pure-Go tags)"
+SKOPEO_VERSION=$(curl -fsSL https://api.github.com/repos/containers/skopeo/releases/latest | jq -r .tag_name)
+git clone --quiet --depth 1 -b "$SKOPEO_VERSION" https://github.com/containers/skopeo "$WORK/skopeo-src"
+SKOPEO_SRC_HEAD=$(git -C "$WORK/skopeo-src" rev-parse HEAD)
 mkdir -p "$ROOT/skopeo/bin"
-install -m 0755 /usr/bin/skopeo "$ROOT/skopeo/bin/skopeo"
-record skopeo "$(rpm -q skopeo)" "dnf:al2023" \
-  "$(sha256sum "$ROOT/skopeo/bin/skopeo" | cut -d' ' -f1)" "dynamic; runner recipe uses the same stock AMI"
+( cd "$WORK/skopeo-src" && \
+  GOFLAGS=-mod=vendor GOTOOLCHAIN=local PATH="$ROOT/go/bin:$PATH" \
+  "$ROOT/go/bin/go" build \
+    -tags "containers_image_openpgp exclude_graphdriver_btrfs exclude_graphdriver_devicemapper" \
+    -o "$ROOT/skopeo/bin/skopeo" ./cmd/skopeo )
+record skopeo "$SKOPEO_VERSION" "github.com/containers/skopeo@$SKOPEO_SRC_HEAD" \
+  "$(sha256sum "$ROOT/skopeo/bin/skopeo" | cut -d' ' -f1)" "source build, containers_image_openpgp"
 
 echo "== functional smokes"
 SMOKE="$WORK/smoke.json"
