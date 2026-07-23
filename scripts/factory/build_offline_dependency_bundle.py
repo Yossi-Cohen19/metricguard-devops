@@ -350,7 +350,55 @@ def _report_go_sum_drift(locked: Path, resolved: Path) -> None:
     )
 
 
-def _resolve_go(checkout: Path, destination: Path) -> None:
+def _fixture_scan_go_modules(
+    checkout: Path, fixture_scan_closure_root: Path | None
+) -> list[tuple[str, str, Path]]:
+    """(label, commit, module_root) for every Go fixture in the F0 manifest.
+
+    The counted build wires the fixture scan's GOMODCACHE to the SAME
+    ``go-modcache`` bundle the helper build consumes
+    (``inspect_lock``'s ``target_f0_runtime_inputs`` binds
+    ``go_mod_cache_tree_sha256`` to this bundle's tree hash), so the bundle
+    must be the UNION of the analyzer BUILD closure and the fixture SCAN
+    closure.  Staging only the build closure starves the Go fixture scans
+    (node_exporter collapsed to 144/417 rows — diagnosed 2026-07-23).
+    Fixture identity comes from ``factory/f0-fixture-repos.json`` — never a
+    hardcoded repo list.
+    """
+    if fixture_scan_closure_root is None:
+        return []
+    manifest_path = checkout / "factory" / "f0-fixture-repos.json"
+    try:
+        document = json.loads(manifest_path.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ProducerError(f"cannot read fixture manifest {manifest_path}: {exc}") from exc
+    rows = document.get("repositories")
+    if not isinstance(rows, list) or not rows:
+        raise ProducerError(f"fixture manifest {manifest_path} has no repositories")
+    modules: list[tuple[str, str, Path]] = []
+    for row in rows:
+        if not isinstance(row, dict) or row.get("language") != "go":
+            continue
+        label = str(row.get("label", ""))
+        commit = str(row.get("commit", ""))
+        relative = str(row.get("relative_path", ""))
+        module_root = fixture_scan_closure_root / relative
+        if not (module_root / "go.mod").is_file():
+            raise ProducerError(
+                f"fixture scan closure: {label} has no go.mod at {module_root}"
+            )
+        modules.append((label, commit, module_root))
+    if not modules:
+        raise ProducerError("fixture manifest names no Go fixtures")
+    return modules
+
+
+def _resolve_go(
+    checkout: Path,
+    destination: Path,
+    *,
+    fixture_scan_modules: list[tuple[str, str, Path]] | None = None,
+) -> None:
     """go-mod-download-all-locked-sums: populate GOMODCACHE from the locked sums."""
     analyzer = checkout / "metricguard/scanners/deep_scan/go/analyzer"
     destination.mkdir(parents=True, exist_ok=True)
@@ -378,6 +426,31 @@ def _resolve_go(checkout: Path, destination: Path) -> None:
             label="go mod download all",
         )
         _report_go_sum_drift(analyzer / "go.sum", module / "go.sum")
+    # Fixture SCAN closure union: resolve each Go fixture's module graph into
+    # the SAME cache, from a scratch copy so the pinned clone is never mutated
+    # (`go mod download all` writes missing sums back into go.sum — the exact
+    # Blocker-5 mutation class).  `.git` is skipped: module resolution needs
+    # go.mod/go.sum plus sources only.
+    for label, _commit, module_root in fixture_scan_modules or []:
+        with tempfile.TemporaryDirectory(prefix="mg-go-fixture-resolve-") as scratch:
+            module = Path(scratch).resolve() / module_root.name
+            shutil.copytree(
+                module_root,
+                module,
+                symlinks=True,
+                ignore=shutil.ignore_patterns(".git"),
+            )
+            _run(
+                ["go", "mod", "download", "all"],
+                cwd=module,
+                env={
+                    "GOMODCACHE": str(destination),
+                    "GOFLAGS": "-mod=mod",
+                    "GOTOOLCHAIN": "local",
+                    "GONOSUMDB": "",
+                },
+                label=f"go mod download all (fixture {label})",
+            )
     # `go mod download` writes the cache read-only; the tree walk and tar need
     # read access only, but the later rmtree in --keep-tree=false does not.
     for path in destination.rglob("*"):
@@ -479,16 +552,35 @@ def _provenance(
         "source_date_epoch": str(epoch),
         **extra,
     }
+    # The counted build's `_target_dependency_manifests` acceptance requires
+    # the source-identity keys to be EXACTLY `{kind}_path` + `{kind}_sha256`
+    # per binding kind (`_DEPENDENCY_SOURCE_BINDINGS`).  The first shipped
+    # scheme emitted bare `{kind}` path keys plus a duplicated
+    # `source_lock_path`/`source_lock_sha256` pair, which that exact-set check
+    # rejects ("wrong source identity set") — never co-executed until the
+    # freeze session wired producer output into the consumer.  odb's own
+    # `source_lock_*` rule is pair-consistency-if-present, not presence.
     for field, relative in source.items():
         path = checkout / relative
         digest, _ = _sha256_file(path)
-        provenance[field] = relative
+        provenance[f"{field}_path"] = relative
         provenance[f"{field}_sha256"] = digest
-    # The verifier requires source_lock_path and source_lock_sha256 as a pair.
-    lock_relative = source[str(spec["lock_field"])]
-    provenance["source_lock_path"] = lock_relative
-    provenance["source_lock_sha256"] = provenance[f"{spec['lock_field']}_sha256"]
     return provenance
+
+
+def _provenance_extra(
+    name: str, *, rid: str, fixture_modules: list[tuple[str, str, Path]]
+) -> dict[str, str]:
+    """Non-binding provenance extras (never `source_`-prefixed — the counted
+    build's source-identity exact-set check owns that namespace)."""
+    extra: dict[str, str] = {}
+    if name == "csharp-nuget-feed":
+        extra["resolved_rid"] = rid
+    if name == "go-modcache" and fixture_modules:
+        extra["fixture_scan_closure"] = ",".join(
+            f"{label}@{commit[:12]}" for label, commit, _root in fixture_modules
+        )
+    return extra
 
 
 def build_bundle(
@@ -502,6 +594,7 @@ def build_bundle(
     dotnet: str,
     keep_tree: bool,
     bundle_name: str | None = None,
+    fixture_scan_closure_root: Path | None = None,
 ) -> BuiltBundle:
     if name not in CONSUMERS:
         raise ProducerError(f"unknown consumer {name!r}")
@@ -516,8 +609,13 @@ def build_bundle(
     if tree.exists():
         shutil.rmtree(tree)
 
+    fixture_modules: list[tuple[str, str, Path]] = []
     if name == "go-modcache":
-        _resolve_go(checkout, tree)
+        fixture_modules = _fixture_scan_go_modules(checkout, fixture_scan_closure_root)
+        if fixture_modules:
+            _resolve_go(checkout, tree, fixture_scan_modules=fixture_modules)
+        else:
+            _resolve_go(checkout, tree)
     elif name == "csharp-nuget-feed":
         _resolve_nuget(checkout, tree, rid=rid, dotnet=dotnet)
     elif name == "java-maven-repository":
@@ -550,8 +648,9 @@ def build_bundle(
         "tree_size": identity.tree_size,
         "entries": [entry.as_dict() for entry in entries],
         "provenance": _provenance(
-            checkout, name, epoch=epoch, extra={"resolved_rid": rid}
-            if name == "csharp-nuget-feed" else {}
+            checkout, name, epoch=epoch, extra=_provenance_extra(
+                name, rid=rid, fixture_modules=fixture_modules
+            )
         ),
     }
 
@@ -628,6 +727,13 @@ def main(argv: list[str] | None = None) -> int:
                         help="dotnet executable (pin SDK 10.0.302)")
     parser.add_argument("--keep-tree", action="store_true",
                         help="retain the resolved tree next to the archive")
+    parser.add_argument("--fixture-scan-closure-root", type=Path, default=None,
+                        help="root holding the six pinned fixture checkouts "
+                             "(e.g. repos_with_active_findings). When given, "
+                             "the go-modcache bundle becomes the UNION of the "
+                             "analyzer build closure and every Go fixture's "
+                             "scan closure - required for the counted fleet, "
+                             "whose F0 gate consumes the SAME bundle")
     parser.add_argument("--summary-json", type=Path)
     args = parser.parse_args(argv)
 
@@ -669,6 +775,7 @@ def main(argv: list[str] | None = None) -> int:
                     dotnet=args.dotnet,
                     keep_tree=args.keep_tree,
                     bundle_name=item.name,
+                    fixture_scan_closure_root=args.fixture_scan_closure_root,
                 )
             )
     else:
@@ -685,6 +792,7 @@ def main(argv: list[str] | None = None) -> int:
                     rid=args.rid or "linux-x64",
                     dotnet=args.dotnet,
                     keep_tree=args.keep_tree,
+                    fixture_scan_closure_root=args.fixture_scan_closure_root,
                 )
             )
 

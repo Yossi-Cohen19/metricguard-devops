@@ -28,7 +28,7 @@ import tarfile
 import tempfile
 import tomllib
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, BinaryIO, NoReturn
@@ -176,6 +176,33 @@ _DEPENDENCY_SOURCE_BINDINGS = {
         "source_lock": "metricguard/scanners/deep_scan/typescript/package-lock.json",
     },
 }
+def _expected_source_identity_fields(consumer: str) -> set[str]:
+    """The exact `source_*` provenance keys a consumer's manifest must carry."""
+    return {
+        f"{source_kind}_{suffix}"
+        for source_kind in _DEPENDENCY_SOURCE_BINDINGS[consumer]
+        for suffix in ("path", "sha256")
+    }
+
+
+def _observed_source_identity_fields(provenance: Mapping[str, Any]) -> set[str]:
+    """Source-identity keys of a manifest's provenance.
+
+    `source_date_epoch` is P3-RP-005's deterministic-archive timestamp,
+    stamped into every manifest's provenance by the producer.  It shares the
+    `source_` prefix but is a reproducibility field, not a source-identity
+    binding — including it here made the exact-set acceptance unsatisfiable
+    for EVERY producible manifest (producer and consumer were authored apart
+    and never co-executed).  Exported as a named function so the producer's
+    tests exercise the REAL consumer logic instead of a hand-mirrored copy.
+    """
+    return {
+        key
+        for key in provenance
+        if key.startswith("source_") and key != "source_date_epoch"
+    }
+
+
 _DEPENDENCY_CLOSURE_POLICIES = {
     "go-modcache": "go-mod-download-all-locked-sums",
     "csharp-nuget-feed": "dotnet-locked-restore-self-contained-rid",
@@ -1159,14 +1186,8 @@ def _target_dependency_manifests(
         required_sources = _DEPENDENCY_SOURCE_BINDINGS.get(manifest.consumer)
         if required_sources is None:
             _fail(f"offline dependency manifest has no source-binding policy: {name}")
-        expected_source_fields = {
-            f"{source_kind}_{suffix}"
-            for source_kind in required_sources
-            for suffix in ("path", "sha256")
-        }
-        observed_source_fields = {
-            key for key in provenance if key.startswith("source_")
-        }
+        expected_source_fields = _expected_source_identity_fields(manifest.consumer)
+        observed_source_fields = _observed_source_identity_fields(provenance)
         if observed_source_fields != expected_source_fields:
             _fail(f"offline dependency manifest {name} has the wrong source identity set")
         if provenance.get("closure_policy") != _DEPENDENCY_CLOSURE_POLICIES[
