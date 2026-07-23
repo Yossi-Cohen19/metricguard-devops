@@ -451,11 +451,30 @@ def _resolve_go(
                 },
                 label=f"go mod download all (fixture {label})",
             )
+    _strip_sumdb_cache(destination)
     # `go mod download` writes the cache read-only; the tree walk and tar need
     # read access only, but the later rmtree in --keep-tree=false does not.
     for path in destination.rglob("*"):
         if path.is_dir():
             path.chmod(path.stat().st_mode | 0o700)
+
+
+def _strip_sumdb_cache(destination: Path) -> None:
+    """Drop the sumdb transparency-log tile cache from the bundle tree.
+
+    Which ``cache/download/sumdb/.../tile/...`` files exist depends on the
+    sum.golang.org checkpoint at download time — an A/B rebuild minutes apart
+    produced 19 differing tile files with ZERO module-content differences,
+    breaking byte-reproducibility.  Runners never read them: sums are
+    verified at download time into ``.ziphash`` files, and every offline
+    consumer exports ``GOSUMDB=off`` (``f0_fixture_gate.py:1100``).
+    """
+    sumdb = destination / "cache" / "download" / "sumdb"
+    if sumdb.exists():
+        for path in sumdb.rglob("*"):
+            if path.is_dir():
+                path.chmod(path.stat().st_mode | 0o700)
+        shutil.rmtree(sumdb)
 
 
 def _resolve_nuget(checkout: Path, destination: Path, *, rid: str, dotnet: str) -> None:
