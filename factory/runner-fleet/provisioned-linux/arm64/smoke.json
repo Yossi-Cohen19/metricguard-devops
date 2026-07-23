@@ -1,0 +1,18 @@
+{
+"go": "go version go1.26.1 linux/arm64",
+"dotnet_sdk": "10.0.302",
+"dotnet_runtimes": "Microsoft.AspNetCore.App 10.0.10 [/opt/metricguard/phase3/toolchains/dotnet/libexec/shared/Microsoft.AspNetCore.App];Microsoft.NETCore.App 10.0.10 [/opt/metricguard/phase3/toolchains/dotnet/libexec/shared/Microsoft.NETCore.App];",
+"java": "25.0.2",
+"maven": "Apache Maven 3.9.14 (996c630dbc656c76214ce58821dcc58be960875b)",
+"node": "v25.8.1",
+"python311": "3.11.15",
+"python312": "3.12.13",
+"python313": "3.13.12",
+"python_runtime": "3.12.13",
+"semgrep": "1.155.0",
+"abi3audit": "ok",
+"syft": "1.49.0",
+"docker": "Docker version 29.6.2, build dfc4efb",
+"docker_buildx": "github.com/docker/buildx v0.35.0 a319e5b15052cf6557ceb666eb8ff6e32380b782",
+"skopeo": "skopeo version 1.23.0 commit: 9645b282ca2d8792235db5a3e142ea9ae2f0c63b"
+}
