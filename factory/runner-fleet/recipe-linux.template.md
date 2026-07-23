@@ -23,7 +23,7 @@ procedure (`recipe_sha256` = sha256 of this rendered file).
 
 1. Launch the pinned stock AMI on the pinned instance family; no other
    software installs beyond steps below.
-2. `dnf -y install docker git jq` and enable docker (the engine the OCI
+2. `dnf -y install docker git jq libicu libatomic` and enable docker (the engine the OCI
    targets build with; buildx comes from the staged `docker-buildx` tree).
 3. Verify + extract every toolchain archive to
    `/opt/metricguard/phase3/toolchains/<name>` (layout `<name>/bin/<exe>`),

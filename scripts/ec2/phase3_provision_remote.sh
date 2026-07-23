@@ -111,7 +111,7 @@ fetch() { # url out-file  -> echoes sha256
 echo "== deps"
 dnf -y install gcc gcc-c++ make tar xz bzip2 git \
   openssl-devel libffi-devel zlib-devel bzip2-devel xz-devel sqlite-devel \
-  readline-devel libuuid-devel docker jq >/dev/null
+  readline-devel libuuid-devel docker jq libicu libatomic >/dev/null
 systemctl start docker
 
 echo "== repo slice (measurement library + pyproject)"
@@ -240,7 +240,7 @@ SMOKE="$WORK/smoke.json"
   echo "\"dotnet_sdk\": \"$("$ROOT/dotnet/bin/dotnet" --version)\","
   echo "\"dotnet_runtimes\": \"$("$ROOT/dotnet/bin/dotnet" --list-runtimes | tr '\n' ';')\","
   echo "\"java\": \"$("$ROOT/java-runtime/bin/java" -XshowSettings:properties -version 2>&1 | sed -n 's/^[[:space:]]*java.version = //p' | head -1)\","
-  echo "\"maven\": \"$("$ROOT/maven/bin/mvn" -version | head -1)\","
+  echo "\"maven\": \"$(JAVA_HOME="$ROOT/java-runtime" "$ROOT/maven/bin/mvn" -version | head -1)\","
   echo "\"node\": \"$("$ROOT/node-runtime/bin/node" --version)\","
   echo "\"python311\": \"$("$ROOT/python-3.11/bin/python3" -c 'import platform;print(platform.python_version())')\","
   echo "\"python312\": \"$("$ROOT/python-3.12/bin/python3" -c 'import platform;print(platform.python_version())')\","
@@ -309,7 +309,7 @@ AL_IMAGE_ID=$(docker inspect amazonlinux:2023 -f '{{.Id}}')
 record runtime-base-parent amazonlinux:2023 "docker.io/library/amazonlinux:2023" "${AL_DIGEST:-$AL_IMAGE_ID}" "pinned at fetch"
 cat > "$WORK/Dockerfile.runtime-base" <<DOCKEOF
 FROM amazonlinux:2023
-RUN dnf -y install openssl zlib bzip2 xz sqlite readline libuuid gdbm-libs shadow-utils tar gzip && dnf clean all
+RUN dnf -y install openssl zlib bzip2 xz sqlite readline libuuid gdbm-libs shadow-utils tar gzip libicu libatomic && dnf clean all
 COPY toolchains/python-runtime /opt/metricguard/phase3/toolchains/python-runtime
 COPY toolchains/python-3.12 /opt/metricguard/phase3/toolchains/python-3.12
 COPY toolchains/semgrep /opt/metricguard/phase3/toolchains/semgrep
