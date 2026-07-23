@@ -316,6 +316,10 @@ COPY toolchains/semgrep /opt/metricguard/phase3/toolchains/semgrep
 COPY toolchains/node-runtime /opt/metricguard/phase3/toolchains/node-runtime
 COPY toolchains/java-runtime /opt/metricguard/phase3/toolchains/java-runtime
 ENV PATH="/opt/metricguard/phase3/toolchains/python-runtime/bin:/opt/metricguard/phase3/toolchains/semgrep/bin:/opt/metricguard/phase3/toolchains/node-runtime/bin:/opt/metricguard/phase3/toolchains/java-runtime/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# Counted builds run egress-denied: semgrep must never phone home, and its
+# update notice would pollute the first stdout line the protected-image
+# contract parses (phase3_protected_image.Dockerfile:29).
+ENV SEMGREP_ENABLE_VERSION_CHECK=0 SEMGREP_SEND_METRICS=off
 RUN useradd --uid 65532 --user-group --no-create-home nonroot || true
 DOCKEOF
 ( cd /opt/metricguard/phase3 && \
@@ -325,15 +329,21 @@ docker buildx build -f "$WORK/Dockerfile.runtime-base" \
   --output "type=oci,dest=$RTBASE_DIR/runtime-base-$MG_ARCH.oci.tar" \
   /opt/metricguard/phase3
 # in-image contract checks mirror phase3_protected_image.Dockerfile:23-34
+# Self-identifying: every observed value prints BEFORE its assertion, so a
+# contract failure names its probe (mirrors phase3_protected_image.Dockerfile
+# :23-34 semantics — same commands, same first-line/sed parsing).
 docker run --rm "mg-runtime-base:$MG_ARCH" sh -c '
   set -eu
-  test "$(python3 -c "import platform; print(platform.python_version())")" = "'"$PY312"'"
-  test "$(semgrep --version | sed -n 1p | tr -d "\r")" = "'"$SEMGREP_VERSION"'"
-  test "$(node --version | sed "s/^v//")" = "'"$NODE_VERSION"'"
-  java_actual="$(java -XshowSettings:properties -version 2>&1 | sed -n "s/^[[:space:]]*java.version = //p" | sed -n 1p)"
-  test "$java_actual" = "'"$JAVA_VERSION_EXPECT"'"
-  python3 -c "import pydantic, yaml, cryptography, tree_sitter"
-  python3 -m venv --system-site-packages /tmp/vtest && /tmp/vtest/bin/python -c "import pydantic"
+  py="$(python3 -c "import platform; print(platform.python_version())")"; echo "IMG python3=$py"
+  sg="$(semgrep --version | sed -n 1p | tr -d "\r")"; echo "IMG semgrep=$sg"
+  nd="$(node --version | sed "s/^v//")"; echo "IMG node=$nd"
+  jv="$(java -XshowSettings:properties -version 2>&1 | sed -n "s/^[[:space:]]*java.version = //p" | sed -n 1p)"; echo "IMG java=$jv"
+  test "$py" = "'"$PY312"'"
+  test "$sg" = "'"$SEMGREP_VERSION"'"
+  test "$nd" = "'"$NODE_VERSION"'"
+  test "$jv" = "'"$JAVA_VERSION_EXPECT"'"
+  python3 -c "import pydantic, yaml, cryptography, tree_sitter"; echo "IMG deps-import=ok"
+  python3 -m venv --system-site-packages /tmp/vtest && /tmp/vtest/bin/python -c "import pydantic"; echo "IMG venv-system-site=ok"
 ' || fail "runtime-base in-image contract"
 RTBASE_MANIFEST_DIGEST=$("$ROOT/python-3.12/bin/python3" - "$RTBASE_DIR/runtime-base-$MG_ARCH.oci.tar" <<'PYEOF'
 import json, sys, tarfile
