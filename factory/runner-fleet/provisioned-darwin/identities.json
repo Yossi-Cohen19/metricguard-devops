@@ -1,0 +1,136 @@
+{
+  "platforms": {
+    "darwin/amd64": {
+      "execution_proof": "STAGED-NOT-VERIFIED (macOS runner leg owes the execution proof)",
+      "toolchain_trees": {
+        "abi3audit": {
+          "tree_file_count": 1,
+          "tree_sha256": "40e75f4742812edc5327e4b169634230d37ce03fc45333109cbf7e54dc08b8e3",
+          "tree_size": 309
+        },
+        "dotnet": {
+          "tree_file_count": 4911,
+          "tree_sha256": "90e9e81df06a22da30488f00cdb86fb1e12d9f4a621e57bd12bc0c1f7f87df9f",
+          "tree_size": 625260084
+        },
+        "go": {
+          "tree_file_count": 14991,
+          "tree_sha256": "d69f4ae5ae801bedef6898ed0420a9793bd7bc56dec6cef9b0a9be41cb95975a",
+          "tree_size": 233995117
+        },
+        "java-runtime": {
+          "tree_file_count": 395,
+          "tree_sha256": "875bc2bd4eefb66573ac9e636858ba0155cfbdd04d092ee3fe77a6006c93dbe9",
+          "tree_size": 245698521
+        },
+        "maven": {
+          "tree_file_count": 96,
+          "tree_sha256": "995302ef1fcc3d6b601ed9deefdc4c034df57ca827dcb5f49e56122fd18ac469",
+          "tree_size": 10819616
+        },
+        "node-runtime": {
+          "tree_file_count": 4504,
+          "tree_sha256": "ca8fe6bc31f08b16c835c711c530a1846032fbf84788b159045db3f230dc18f6",
+          "tree_size": 204684273
+        },
+        "python-3.11": {
+          "tree_file_count": 1,
+          "tree_sha256": "940a62f150dae0105f455f01c40d70c8b3776b99285db9d1090cd41560a2a2c2",
+          "tree_size": 333
+        },
+        "python-3.12": {
+          "tree_file_count": 1,
+          "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+          "tree_size": 333
+        },
+        "python-3.13": {
+          "tree_file_count": 1,
+          "tree_sha256": "dcb24463aa69a2a27283ba1ba219ced39e2c97b53d8be9b4177f93697a61cf12",
+          "tree_size": 333
+        },
+        "python-runtime": {
+          "tree_file_count": 1,
+          "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+          "tree_size": 333
+        },
+        "syft": {
+          "tree_file_count": 1,
+          "tree_sha256": "da70b2bfc70e7f970ec5a1c7dd28d600d8b54256c061cede21d70bd1e1e1d5ae",
+          "tree_size": 88918645
+        }
+      },
+      "wheelhouse_tree": {
+        "tree_file_count": 111,
+        "tree_sha256": "eeb5624043376f2816243db09a4a51fbd8f13868de5ab18ddf743b602a206661",
+        "tree_size": 87088692
+      }
+    },
+    "darwin/arm64": {
+      "execution_proof": "native-smoked",
+      "toolchain_trees": {
+        "abi3audit": {
+          "tree_file_count": 1,
+          "tree_sha256": "40e75f4742812edc5327e4b169634230d37ce03fc45333109cbf7e54dc08b8e3",
+          "tree_size": 309
+        },
+        "dotnet": {
+          "tree_file_count": 4911,
+          "tree_sha256": "94abe212121af01b054d88c89fac2468f2835a4fed9152d1fbb9b268f98e9b85",
+          "tree_size": 657251815
+        },
+        "go": {
+          "tree_file_count": 14991,
+          "tree_sha256": "3610bfddb7e2bdeb23cc7d103a31acebc22543da99ebf8e53fbaecc204ad0dec",
+          "tree_size": 228430429
+        },
+        "java-runtime": {
+          "tree_file_count": 400,
+          "tree_sha256": "d0a7b8f9e28dad77ddbae855fab7d01733d4639ecbbd789d331c0e575c1349e6",
+          "tree_size": 307798346
+        },
+        "maven": {
+          "tree_file_count": 96,
+          "tree_sha256": "995302ef1fcc3d6b601ed9deefdc4c034df57ca827dcb5f49e56122fd18ac469",
+          "tree_size": 10819616
+        },
+        "node-runtime": {
+          "tree_file_count": 4504,
+          "tree_sha256": "c3ad78ed471a1663e9762f8e7d755bdb693581872268d12cdc58c0d5c69423bb",
+          "tree_size": 202657396
+        },
+        "python-3.11": {
+          "tree_file_count": 1,
+          "tree_sha256": "940a62f150dae0105f455f01c40d70c8b3776b99285db9d1090cd41560a2a2c2",
+          "tree_size": 333
+        },
+        "python-3.12": {
+          "tree_file_count": 1,
+          "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+          "tree_size": 333
+        },
+        "python-3.13": {
+          "tree_file_count": 1,
+          "tree_sha256": "dcb24463aa69a2a27283ba1ba219ced39e2c97b53d8be9b4177f93697a61cf12",
+          "tree_size": 333
+        },
+        "python-runtime": {
+          "tree_file_count": 1,
+          "tree_sha256": "d4a5f3af32d019f5ddc2bc951981431c7c23889d5e004791290d048ba9fcec4f",
+          "tree_size": 333
+        },
+        "syft": {
+          "tree_file_count": 1,
+          "tree_sha256": "31a26a2dad5bcbc79d423b966679e6071e342a239c9fff804a9340f7f473b6e7",
+          "tree_size": 83305591
+        }
+      },
+      "wheelhouse_tree": {
+        "tree_file_count": 111,
+        "tree_sha256": "169049de5947abf046592dc6cbc939479ea82a3ba1b6e35c78b6c503d110c0dd",
+        "tree_size": 85709748
+      }
+    }
+  },
+  "record": "PHASE3_PROVISIONED_RUNNER_MATERIALS_DARWIN",
+  "schema_version": 1
+}

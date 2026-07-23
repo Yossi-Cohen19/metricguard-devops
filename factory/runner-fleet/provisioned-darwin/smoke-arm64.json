@@ -1,0 +1,9 @@
+{
+"go": "go version go1.26.1 darwin/arm64",
+"node": "v25.8.1",
+"java": "25.0.2",
+"maven": "Apache Maven 3.9.14 (996c630dbc656c76214ce58821dcc58be960875b)",
+"syft": "1.49.0",
+"dotnet": "10.0.302",
+"dotnet_runtimes": "Microsoft.AspNetCore.App 10.0.10 [/Users/yossi/phase3-darwin-toolchains/arm64/dotnet/libexec/shared/Microsoft.AspNetCore.App];Microsoft.NETCore.App 10.0.10 [/Users/yossi/phase3-darwin-toolchains/arm64/dotnet/libexec/shared/Microsoft.NETCore.App];"
+}
