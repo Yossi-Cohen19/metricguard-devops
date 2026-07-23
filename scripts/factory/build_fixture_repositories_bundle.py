@@ -68,7 +68,6 @@ try:
         _run,
         _sha256_file,
         _tree_entries,
-        _write_deterministic_tar,
     )
 except ImportError:  # direct script execution outside the repo package context
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -78,7 +77,6 @@ except ImportError:  # direct script execution outside the repo package context
         _run,
         _sha256_file,
         _tree_entries,
-        _write_deterministic_tar,
     )
 
 BUNDLE_NAME = "fixture-repositories"
@@ -266,6 +264,50 @@ def _clone_fixture(source: Path, destination: Path, *, commit: str, label: str) 
     )
 
 
+def _write_deterministic_tar_with_directories(
+    root: Path, entries: list, archive: Path, *, epoch: int
+) -> None:
+    """Deterministic tar that preserves EMPTY directories.
+
+    The shared ``_write_deterministic_tar`` derives directories from file
+    parents only, which silently drops empty directories.  Git repositories
+    need them: an UNinitialized submodule is a gitlink entry whose worktree
+    presence is exactly an empty directory — drop it and ``git status`` on the
+    extracted clone reports the submodule deleted (caught by self-verify on
+    sentry-python's ``checkouts/data-schemas``).  This writer walks the real
+    tree for the directory set instead; file members and stamping are
+    byte-compatible with the shared writer.  Local to this producer so the
+    dependency-bundle archives' committed bytes stay untouched.
+    """
+    directories: set[str] = set()
+    for current, dirnames, _filenames in os.walk(root):
+        for name in dirnames:
+            directories.add(
+                (Path(current) / name).relative_to(root).as_posix()
+            )
+    def _stamp(info: tarfile.TarInfo, mode: int) -> tarfile.TarInfo:
+        info.mtime = epoch
+        info.mode = mode
+        info.uid = info.gid = 0
+        info.uname = info.gname = ""
+        info.pax_headers = {}
+        return info
+
+    with archive.open("wb") as raw:
+        with tarfile.open(fileobj=raw, mode="w", format=tarfile.GNU_FORMAT) as bundle:
+            for name in sorted(directories):
+                info = tarfile.TarInfo(name)
+                info.type = tarfile.DIRTYPE
+                bundle.addfile(_stamp(info, 0o755))
+            for entry in entries:
+                info = tarfile.TarInfo(entry.path)
+                info.type = tarfile.REGTYPE
+                info.size = entry.size
+                mode = 0o755 if entry.mode == "0755" else 0o644
+                with (root / entry.path).open("rb") as handle:
+                    bundle.addfile(_stamp(info, mode), handle)
+
+
 def _reject_symlinks(root: Path, *, label: str) -> None:
     for path in root.rglob("*"):
         mode = path.lstat().st_mode
@@ -343,7 +385,7 @@ def build_fixture_bundle(
     _reject_symlinks(tree, label="fixture tree")
     entries = _tree_entries(tree)
     archive = out / "bundle.tar"
-    _write_deterministic_tar(tree, entries, archive, epoch=epoch)
+    _write_deterministic_tar_with_directories(tree, entries, archive, epoch=epoch)
     tree_sha256, tree_file_count, tree_size = _identity_from_entries(entries)
     archive_sha256, archive_size = _sha256_file(archive)
     _self_verify(
