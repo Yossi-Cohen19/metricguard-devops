@@ -1202,6 +1202,47 @@ def _git(repo: Path, *args: str) -> str:
     ).stdout.strip()
 
 
+def _load_license_jwt_input(path_value: str | None) -> tuple[bytes, str] | None:
+    """Validate the optional scan-home license JWT input.
+
+    Returns ``(file_bytes, sha256)`` or ``None`` when not configured. Shape
+    check only — signature verification belongs to the engine under test
+    (a tampered JWT simply yields the unlicensed refusal the gate already
+    fails on). Contents are never logged; only the digest reaches the report.
+    """
+    if not path_value:
+        return None
+    path = Path(path_value)
+    try:
+        info = path.lstat()
+    except OSError as exc:
+        raise ConfigurationError(f"license JWT file cannot be read: {exc}") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ConfigurationError("license JWT file must be a regular non-symlink file")
+    if info.st_size == 0 or info.st_size > 64 * 1024:
+        raise ConfigurationError("license JWT file size is not plausible for a JWT")
+    data = path.read_bytes()
+    token = data.strip()
+    if token.count(b".") != 2 or b"\n" in token:
+        raise ConfigurationError(
+            "license JWT file must contain exactly one dotted JWT token"
+        )
+    return token + b"\n", hashlib.sha256(token).hexdigest()
+
+
+def _provision_scan_home_license(
+    scan_home: Path, license_material: tuple[bytes, str] | None
+) -> None:
+    """Install the provided license JWT into one scan's private HOME."""
+    if license_material is None:
+        return
+    lic_dir = scan_home / ".metricguard"
+    lic_dir.mkdir(mode=0o700, exist_ok=True)
+    lic_path = lic_dir / "license.jwt"
+    lic_path.write_bytes(license_material[0])
+    lic_path.chmod(0o600)
+
+
 def _worktree_state(
     worktree: Path,
     *,
@@ -1775,6 +1816,20 @@ def main(argv: list[str]) -> int:
             "counted runner exports it for its opaque --fixture-scan-cmd)."
         ),
     )
+    ap.add_argument(
+        "--license-jwt-file",
+        default=os.environ.get("MG_F0_LICENSE_JWT_FILE"),
+        help=(
+            "license JWT provisioned into every scan's PRIVATE home "
+            "($HOME/.metricguard/license.jwt, 0600). Production-stamped "
+            "engines refuse MG_FORCE_ENTERPRISE, so pinned-tier gate runs "
+            "need a real signed license the scans can see despite the "
+            "gate's HOME isolation. The file's sha256 is recorded in the "
+            "gate report; its contents are never logged. Also via "
+            "MG_F0_LICENSE_JWT_FILE (for the counted runner's opaque "
+            "--fixture-scan-cmd path)."
+        ),
+    )
     ap.add_argument("--evidence-dir", required=True)
     ap.add_argument("--scratch", default=None,
                     help="scratch dir; MUST live under an allowlisted "
@@ -1981,6 +2036,12 @@ def main(argv: list[str]) -> int:
     scan_state_root = scratch / "scan-state"
     export_root.mkdir(mode=0o700)
     scan_state_root.mkdir(mode=0o700)
+    license_material = _load_license_jwt_input(a.license_jwt_file)
+    if license_material is not None:
+        report.append(
+            "- scan-home license JWT provisioned into each private HOME "
+            f"(sha256 `{license_material[1]}`)"
+        )
     results: dict[str, dict] = {}
     budget_hit = False
     for fixture in runtime.repositories:
@@ -2034,6 +2095,7 @@ def main(argv: list[str]) -> int:
                 xdg_cache = scan_home / ".cache"
                 for directory in (go_cache, go_path, scan_home, xdg_cache):
                     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                _provision_scan_home_license(scan_home, license_material)
                 scan_env = side_env(side)
                 scan_env.update(
                     {
