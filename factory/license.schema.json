@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://metricguard.io/schemas/mglicense/v2",
+  "title": "MetricGuard offline Enterprise license (.mglicense) payload — schema v2",
+  "description": "Canonical schema for the D-32 ARTIFACT_INPUT_LOCK license binding. Source-bound to metricguard/core/license.py at the locked engine tree: OFFLINE_LICENSE_SCHEMA_VERSION == 2, OFFLINE_LICENSE_ARTIFACT_TYPE == 'offline_enterprise_license', audience OFFLINE_LICENSE_AUDIENCE == 'metricguard-enterprise-offline', issuer == 'https://api.metricguard.io', and the field checks in _validate_offline_license_payload. The outer artifact is an Ed25519-signed JWT whose header MUST carry 'kid' (16 lowercase hex); the compiled trust keyring _OFFLINE_LICENSE_TRUSTED_KEYS maps kid 62e3accbd32fd63c to _PROD_PUBLIC_KEY_PEM. license.trust_root_sha256 in ARTIFACT_INPUT_LOCK is SHA-256 of the exact _PROD_PUBLIC_KEY_PEM string bytes: f5d2bfc44830aff02ff28d53857ac7ab927f99326e143563ffde42c3e52bd60b. Connected (non-offline) license JWTs are a separate, laxer profile validated by _decode_verified_license_jwt and are NOT bound by this schema.",
+  "type": "object",
+  "required": [
+    "artifact_type",
+    "type",
+    "schema_version",
+    "iss",
+    "aud",
+    "tier",
+    "license_id",
+    "sub",
+    "license_generation",
+    "jti",
+    "iat",
+    "nbf",
+    "exp",
+    "support_until",
+    "entitlements",
+    "signer_key_id",
+    "artifact_binding",
+    "revocation_snapshot"
+  ],
+  "properties": {
+    "artifact_type": { "const": "offline_enterprise_license" },
+    "type": { "const": "license" },
+    "schema_version": { "const": 2 },
+    "iss": { "const": "https://api.metricguard.io" },
+    "aud": {
+      "description": "Audience must allow 'metricguard-enterprise-offline' (string or array membership).",
+      "anyOf": [
+        { "const": "metricguard-enterprise-offline" },
+        {
+          "type": "array",
+          "contains": { "const": "metricguard-enterprise-offline" }
+        }
+      ]
+    },
+    "tier": { "const": "enterprise" },
+    "license_id": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "sub": {
+      "description": "Organization identity; org_id, when present, must equal sub.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "org_id": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "license_generation": { "type": "integer", "minimum": 1 },
+    "jti": {
+      "description": "Canonical lowercase hyphenated UUID.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "iat": { "type": "integer", "minimum": 1 },
+    "nbf": { "type": "integer", "minimum": 1 },
+    "exp": {
+      "description": "Must be strictly greater than iat and nbf; validated against wall clock at install/scan time.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "support_until": {
+      "description": "Must be at or after exp.",
+      "type": "integer",
+      "minimum": 1
+    },
+    "issued_at": { "type": "integer", "minimum": 1 },
+    "not_before": { "type": "integer", "minimum": 1 },
+    "expires_at": { "type": "integer", "minimum": 1 },
+    "entitlements": {
+      "type": "object",
+      "required": ["offline", "scan"],
+      "properties": {
+        "offline": { "const": true },
+        "scan": { "const": true }
+      }
+    },
+    "signer_key_id": {
+      "description": "Must equal the verified JWT header kid and sit inside the compiled trust-key validity window.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "artifact_binding": {
+      "description": "Exact build-embedded identity of the production artifact this license is bound to. Compared byte-canonically against _runtime_offline_artifact_binding(): artifact_family_id ('mgaf-v1:' + artifact_input_lock_sha256), artifact_input_lock_sha256, engine_commit, engine_version, engine_build_id, and the pinned-rulepack identity fields (engine_build_id, rules_content_root, rule_id_count, semgrep_compat, rulepack_version, signer_key_id, trust_root_digest, protection_profile, lock_sha256). Values are release-specific; membership and equality are enforced by the engine, not this schema.",
+      "type": "object"
+    },
+    "revocation_snapshot": {
+      "description": "Explicit signed complete revocation snapshot from cursor zero (generation == cursor, complete == true), signed by the same kid as the outer JWT. Implicit empty revocation state is rejected.",
+      "type": "object"
+    }
+  },
+  "additionalProperties": true,
+  "x-metricguard": {
+    "authored_for": "ARTIFACT_INPUT_LOCK license.schema (D-32 delegated item 1, Yossi ruling 2026-07-23)",
+    "schema_name": "mglicense",
+    "schema_version": 2,
+    "trust_root": {
+      "public_key_id": "62e3accbd32fd63c",
+      "pem_sha256": "f5d2bfc44830aff02ff28d53857ac7ab927f99326e143563ffde42c3e52bd60b",
+      "derivation": "SHA-256 over the exact _PROD_PUBLIC_KEY_PEM string bytes in metricguard/core/license.py; the same Ed25519 root signs connected license JWTs and signed revocation snapshots"
+    },
+    "forbidden_fields_note": "The payload must not contain raw secret material; _find_forbidden_offline_bundle_key rejects raw license keys / private signing material anywhere in the bundle.",
+    "source_bindings": [
+      "metricguard/core/license.py:_validate_offline_license_payload",
+      "metricguard/core/license.py:_runtime_offline_artifact_binding",
+      "metricguard/core/license.py:_parse_signed_revocation_snapshot",
+      "metricguard/core/license.py:_OFFLINE_LICENSE_TRUSTED_KEYS"
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "default": "deny",
+  "egress_allowed": [],
+  "enforcement": {
+    "build_tools": "BuildKit network mode 'none'; pip --no-index; GOPROXY=off; GOSUMDB=off; npm_config_offline=true; mvn --offline; NuGet local feed only",
+    "inputs": "all dependency closures, toolchain trees, wheelhouse, and fixture repositories are pre-staged and verified against the runner attestation before any build step runs",
+    "network": "no outbound network permitted during counted builds; security-group with no egress rules (EC2) / pf deny-out profile (macOS dedicated hosts)"
+  },
+  "record": "PHASE3_RUNNER_EGRESS_POLICY",
+  "role": "counted-build runner egress contract (D-31 commitment input; sha256 of this exact canonical file is pinned in every runner attestation as egress_policy_sha256 and staged at /etc/metricguard/phase3/egress-policy.json)",
+  "schema_version": 1,
+  "verification": "phase3_candidate_build verifies sha256(/etc/metricguard/phase3/egress-policy.json) == attestation.egress_policy_sha256 before any counted step"
+}

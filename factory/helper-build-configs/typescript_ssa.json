@@ -1,0 +1,13 @@
+{
+  "build_config_role": "ARTIFACT_INPUT_LOCK targets[].helpers.typescript_ssa.build_config (D-32 delegated item 4)",
+  "dependency_bundle": "typescript-node-modules",
+  "helper": "typescript_ssa",
+  "install_path": "metricguard/scanners/deep_scan/typescript/mg-ts-taint.js",
+  "lock_file": "metricguard/scanners/deep_scan/typescript/package-lock.json",
+  "native": false,
+  "offline_policy": "npm_config_offline=true; node_modules staged from the typescript-node-modules bundle",
+  "output_name": "mg-ts-taint.js",
+  "project_file": "metricguard/scanners/deep_scan/typescript/package.json",
+  "project_path": "metricguard/scanners/deep_scan/typescript",
+  "toolchain_environment": {}
+}

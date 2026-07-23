@@ -1,0 +1,15 @@
+{
+  "build_config_role": "ARTIFACT_INPUT_LOCK targets[].helpers.java_ssa.build_config (D-32 delegated item 4)",
+  "dependency_bundle": "java-maven-repository",
+  "helper": "java_ssa",
+  "install_path": "metricguard/scanners/deep_scan/java/mg-java-ssa.jar",
+  "native": false,
+  "offline_policy": "-Dmaven.repo.local staged from the java-maven-repository bundle; mvn --offline",
+  "output_name": "mg-java-ssa.jar",
+  "project_file": "metricguard/scanners/deep_scan/java/pom.xml",
+  "project_path": "metricguard/scanners/deep_scan/java",
+  "toolchain_environment": {
+    "java": "MG_PHASE3_JAVA_EXECUTABLE",
+    "maven": "MG_PHASE3_MAVEN_EXECUTABLE"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "build_config_role": "ARTIFACT_INPUT_LOCK targets[].helpers.csharp_ssa.build_config (D-32 delegated item 4)",
+  "dependency_bundle": "csharp-nuget-feed",
+  "dependency_bundle_per_rid": [
+    "linux-x64",
+    "linux-arm64",
+    "osx-arm64",
+    "osx-x64"
+  ],
+  "helper": "csharp_ssa",
+  "install_path": "metricguard/scanners/deep_scan/csharp/mg-cs-ssa",
+  "native": true,
+  "offline_policy": "local NuGet feed staged from the per-RID csharp-nuget-feed bundle; no restore egress",
+  "output_name": "mg-cs-ssa",
+  "project_file": "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj",
+  "project_path": "metricguard/scanners/deep_scan/csharp",
+  "toolchain_environment": {
+    "dotnet": "MG_PHASE3_DOTNET_EXECUTABLE"
+  },
+  "toolchain_pins": {
+    "dotnet_runtime": "10.0.10",
+    "dotnet_sdk": "10.0.302"
+  }
+}

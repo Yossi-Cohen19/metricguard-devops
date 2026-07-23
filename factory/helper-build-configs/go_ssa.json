@@ -1,0 +1,20 @@
+{
+  "build_config_role": "ARTIFACT_INPUT_LOCK targets[].helpers.go_ssa.build_config (D-32 delegated item 4)",
+  "dependency_bundle": "go-modcache",
+  "dependency_source_bindings": {
+    "source_go_mod": "metricguard/scanners/deep_scan/go/analyzer/go.mod",
+    "source_go_sum": "metricguard/scanners/deep_scan/go/analyzer/go.sum"
+  },
+  "helper": "go_ssa",
+  "install_path": "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa",
+  "native": true,
+  "offline_policy": "GOPROXY=off GOSUMDB=off GOTOOLCHAIN=local; module cache staged from the go-modcache dependency bundle",
+  "output_name": "mg-go-ssa",
+  "project_path": "metricguard/scanners/deep_scan/go/analyzer",
+  "toolchain_environment": {
+    "go": "MG_PHASE3_GO_EXECUTABLE"
+  },
+  "toolchain_pins": {
+    "go": "1.26.1"
+  }
+}
