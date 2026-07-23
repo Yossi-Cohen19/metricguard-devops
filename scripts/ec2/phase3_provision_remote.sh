@@ -235,6 +235,13 @@ for tree in python-3.11 python-3.12 python-3.13 python-runtime; do
 done
 
 echo "== runtime-base OCI image"
+# The dnf docker engine ships without buildx and its default driver cannot
+# export type=oci — install the fetched buildx as a CLI plugin and build via
+# a docker-container builder.
+mkdir -p /root/.docker/cli-plugins
+install -m 0755 "$ROOT/docker-buildx/bin/docker-buildx" /root/.docker/cli-plugins/docker-buildx
+docker buildx create --name mgprov --driver docker-container --use >/dev/null
+docker buildx inspect --bootstrap >/dev/null
 AL_DIGEST=$(docker manifest inspect amazonlinux:2023 -v 2>/dev/null | jq -r 'if type=="array" then .[0].Descriptor.digest else .Descriptor.digest end' || true)
 docker pull amazonlinux:2023 >/dev/null
 AL_IMAGE_ID=$(docker inspect amazonlinux:2023 -f '{{.Id}}')
