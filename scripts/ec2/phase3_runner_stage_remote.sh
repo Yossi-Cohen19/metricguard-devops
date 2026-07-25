@@ -103,10 +103,10 @@ aws s3 cp "$MG_S3_BUCKET/$MG_FLEET_PREFIX/common/repo-stage.tar.gz" "$WORK/repo-
 mkdir -p "$WORKROOT/stage"
 tar -xzf "$WORK/repo-stage.tar.gz" -C "$WORKROOT/stage"
 SRC="$WORKROOT/stage/repo"
-git -C "$SRC" checkout -f --quiet "$MG_CARRIER_SHA"
-test "$(git -C "$SRC" rev-parse HEAD)" = "$MG_CARRIER_SHA"
-test -z "$(git -C "$SRC" status --porcelain=v1 --untracked-files=all)"
 chown -R "$RUNNER_USER:$RUNNER_USER" "$WORKROOT/stage"
+su -l "$RUNNER_USER" -c "git -C '$SRC' checkout -f --quiet '$MG_CARRIER_SHA'"
+test "$(su -l "$RUNNER_USER" -c "git -C '$SRC' rev-parse HEAD")" = "$MG_CARRIER_SHA"
+test -z "$(su -l "$RUNNER_USER" -c "git -C '$SRC' status --porcelain=v1 --untracked-files=all")"
 install -o root -g root -m 0644 "$SRC/factory/runner-fleet/egress-policy.json" "$ETCDIR/egress-policy.json"
 test "$(sha "$ETCDIR/egress-policy.json")" = "$MG_EXPECT_EGRESS_SHA256"
 if [ "$MG_REPLICA" = "control" ]; then
