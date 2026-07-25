@@ -1109,6 +1109,7 @@ def _verify_protected_bundle_material(
 def _verify_protected_runner_materials(
     attestation: RunnerAttestation,
     *,
+    lock: LockContext,
     target: dict[str, Any],
     expected_owner_uid: int,
     tool_root: Path = PROTECTED_TOOL_ROOT,
@@ -1119,7 +1120,26 @@ def _verify_protected_runner_materials(
     target_tools = target.get("toolchains")
     if not isinstance(target_tools, list):
         _fail("target toolchain projection is malformed")
-    expected_names = set(target_tools) | set(_F0_INTERPRETER_TREE_NAMES)
+    # The Linux wheel runner identities are deliberately reused by their
+    # matching OCI target/replica, so the attestation stages the EXACT union
+    # of every allowed target's toolchains (plus the F0 interpreter trees) —
+    # a single target's list equals that union only on single-role runners.
+    expected_names = set(_F0_INTERPRETER_TREE_NAMES)
+    lock_targets = {
+        item.get("name"): item
+        for item in lock.record.get("targets", [])
+        if isinstance(item, dict)
+    }
+    for allowed_name in attestation.allowed_targets:
+        allowed_target = lock_targets.get(allowed_name)
+        if not isinstance(allowed_target, dict):
+            _fail("runner attestation allows a target the lock does not declare")
+        allowed_tools = allowed_target.get("toolchains")
+        if not isinstance(allowed_tools, list):
+            _fail("target toolchain projection is malformed")
+        expected_names.update(allowed_tools)
+    if not set(target_tools) <= expected_names:
+        _fail("target toolchain projection escapes the attestation's allowed set")
     observed_names = [item.name for item in attestation.toolchain_trees]
     if len(observed_names) != len(set(observed_names)) or set(observed_names) != expected_names:
         _fail("runner attestation has an extra or missing protected toolchain tree")
@@ -1324,6 +1344,7 @@ def materialize_offline_inputs(
     )
     _verify_protected_runner_materials(
         attestation,
+        lock=lock,
         target=target,
         expected_owner_uid=expected_owner_uid,
         tool_root=tool_root,
