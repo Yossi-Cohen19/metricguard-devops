@@ -1005,7 +1005,10 @@ def _protected_tool_executable(tool_name: str) -> Path:
     if not _SAFE_NAME_RE.fullmatch(tool_name):
         _fail(f"toolchain has no safe protected executable mapping: {tool_name}")
     relpath = _TOOL_EXECUTABLE_RELPATHS.get(tool_name, f"bin/{tool_name}")
-    return PROTECTED_TOOL_ROOT.joinpath(*PurePosixPath(relpath).parts)
+    # Staged layout is <tool_root>/<name>/bin/<exe> (the recipe's "layout
+    # `<name>/bin/<exe>`"; attestations measure each tree at <root>/<name>) —
+    # the executable lives inside the tool's OWN tree, never a shared bin/.
+    return PROTECTED_TOOL_ROOT.joinpath(tool_name, *PurePosixPath(relpath).parts)
 
 
 def _target_builder_base(
