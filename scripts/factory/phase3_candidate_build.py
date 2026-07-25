@@ -1329,10 +1329,16 @@ def materialize_offline_inputs(
     dependencies: dict[str, dict[str, Any]] = {}
     for consumer in sorted(manifests):
         lock_name, lock_record, manifest = manifests[consumer]
+        # Every locked manifest declares archive_relpath == "bundle.tar", so a
+        # single shared archive root can satisfy at most one of a target's
+        # bundles; archives are staged per lock name (the same layout the
+        # runner attestations measured: <root>/<name>/{bundle.tar,tree}).
+        if not _SAFE_NAME_RE.fullmatch(lock_name):
+            _fail(f"offline dependency bundle has an unsafe lock name: {lock_name}")
         try:
             verified = verify_and_extract_bundle(
                 manifest,
-                archive_root=archive_root,
+                archive_root=archive_root / lock_name,
                 destination_parent=trees,
                 expected_owner_uid=expected_owner_uid,
                 require_nonwritable=True,
