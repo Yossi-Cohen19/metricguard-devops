@@ -16,6 +16,7 @@ set -euo pipefail
 : "${MG_EXPECT_ATTESTATION_SHA256:?}" "${MG_EXPECT_EGRESS_SHA256:?}"
 : "${MG_EXPECT_WHEELHOUSE_SHA256:?}" "${MG_EXPECT_FIXTURE_SHA256:?}"
 : "${MG_EXPECT_ARCHIVES_MANIFEST_SHA256:?}" "${MG_DEP_BUNDLES:?}"
+: "${MG_EXPECT_RUNTIME_BASE_SHA256:?}"
 
 LOG=/var/log/mg-runner-stage.log
 exec > >(tee -a "$LOG") 2>&1
@@ -76,6 +77,13 @@ test "$(sha "$FIXTURES/bundle.tar")" = "$MG_EXPECT_FIXTURE_SHA256"
 mkdir -p "$FIXTURES/tree"
 tar -xf "$FIXTURES/bundle.tar" -C "$FIXTURES/tree"
 
+echo "== [3b/8] runtime-base OCI archive for the paired OCI target (recipe input)"
+RUNTIME_BASES="$PHASE3/runtime-bases"
+mkdir -p "$RUNTIME_BASES"
+aws s3 cp "$MG_S3_BUCKET/$MG_R8_PREFIX/$MG_ARCH/runtime-base.oci.tar" \
+  "$RUNTIME_BASES/oci-linux-$MG_ARCH.oci.tar" --region "$MG_REGION" --no-progress
+test "$(sha "$RUNTIME_BASES/oci-linux-$MG_ARCH.oci.tar")" = "$MG_EXPECT_RUNTIME_BASE_SHA256"
+
 echo "== [4/8] dependency-bundle archives, one directory per lock name (recipe step 3)"
 for NAME_SHA in ${MG_DEP_BUNDLES//,/ }; do
   NAME="${NAME_SHA%%=*}"; EXPECT="${NAME_SHA##*=}"
@@ -87,7 +95,7 @@ done
 
 echo "== [5/8] ownership + nonwritable custody (recipe step 4)"
 chown -R 0:0 "$PHASE3"
-chmod -R a-w "$TOOLS" "$WHEELHOUSE" "$FIXTURES" "$DEPS"
+chmod -R a-w "$TOOLS" "$WHEELHOUSE" "$FIXTURES" "$DEPS" "$PHASE3/runtime-bases"
 chmod 0755 "$PHASE3" "$INPUTS"
 
 echo "== [6/8] carrier checkout + /etc materials (recipe steps 5-6)"

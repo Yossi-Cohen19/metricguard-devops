@@ -75,6 +75,15 @@ if not match:
 print(match.group(1))
 PY
 )
+RUNTIME_BASE_SHA=$(python3 - "$REPO_ROOT/factory/runner-fleet/recipe-linux-$ARCH.md" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+match = re.search(r"runtime-base\.oci\.tar. — sha256 .([0-9a-f]{64}).", text)
+if not match:
+    raise SystemExit("recipe does not pin the runtime-base archive sha")
+print(match.group(1))
+PY
+)
 DEP_BUNDLE_NAMES=$(python3 - "$ATTESTATION" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
@@ -165,6 +174,7 @@ MG_EXPECT_EGRESS_SHA256="$EGRESS_SHA" \
 MG_EXPECT_WHEELHOUSE_SHA256="$WHEELHOUSE_SHA" \
 MG_EXPECT_FIXTURE_SHA256="$FIXTURE_SHA" \
 MG_EXPECT_ARCHIVES_MANIFEST_SHA256="$ARCHIVES_MANIFEST_SHA" \
+MG_EXPECT_RUNTIME_BASE_SHA256="$RUNTIME_BASE_SHA" \
 MG_DEP_BUNDLES="$DEP_BUNDLE_NAMES" \
 bash /root/stage.sh
 EOF
