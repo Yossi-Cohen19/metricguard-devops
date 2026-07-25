@@ -61,6 +61,14 @@ if __package__:
         verify_and_extract_bundle,
     )
 else:
+    # Direct ``python scripts/factory/phase3_candidate_build.py`` on a bare
+    # runner: sys.path[0] is scripts/factory, so the source-tree
+    # ``metricguard`` package (needed by leak_scan's rulepack reader) is
+    # invisible unless the repository root is added explicitly. The import
+    # chain is stdlib-only, so the bare python-runtime suffices.
+    _REPO_ROOT = str(Path(__file__).resolve().parents[2])
+    if _REPO_ROOT not in sys.path:
+        sys.path.insert(0, _REPO_ROOT)
     import leak_scan
     from artifact_input_lock import (  # type: ignore[no-redef]
         ArtifactInputLockError,
