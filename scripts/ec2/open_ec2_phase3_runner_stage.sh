@@ -19,11 +19,13 @@
 #   e.g. bash scripts/ec2/open_ec2_phase3_runner_stage.sh 20260725 amd64 a --f0-proof
 set -euo pipefail
 
-RUN_ID="${1:?usage: open_ec2_phase3_runner_stage.sh <run-id> <arch> <replica> [--f0-proof]}"
+RUN_ID="${1:?usage: open_ec2_phase3_runner_stage.sh <run-id> <arch> <replica|control> [--f0-proof]}"
 ARCH="${2:?arch: amd64|arm64}"
-REPLICA="${3:?replica: a|b}"
+REPLICA="${3:?replica: a|b|control}"
 F0_PROOF=0
 [ "${4:-}" = "--f0-proof" ] && F0_PROOF=1
+CONTROL=0
+[ "$REPLICA" = "control" ] && CONTROL=1
 
 REGION="us-east-1"
 KEY_NAME="metricguard-benchmark"
@@ -44,9 +46,28 @@ case "$ARCH" in
   arm64) INSTANCE_TYPE="${MG_INSTANCE_TYPE:-m8g.4xlarge}";;
   *) echo "bad arch: $ARCH" >&2; exit 64;;
 esac
-case "$REPLICA" in (a|b) ;; (*) echo "bad replica: $REPLICA" >&2; exit 64;; esac
+case "$REPLICA" in (a|b|control) ;; (*) echo "bad replica: $REPLICA" >&2; exit 64;; esac
 
-ATTESTATION="$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-$REPLICA.json"
+if [ "$CONTROL" = "1" ]; then
+  # The control host stages exactly like a replica-a builder but registers
+  # with the reconcile labels and its OWN attestation (a distinct file whose
+  # sha becomes PHASE3_CONTROL_RUNNER_ATTESTATION_SHA256). Derived from the
+  # replica-a attestation: same measured trees, control identity.
+  INSTANCE_TYPE="${MG_INSTANCE_TYPE:-m7i.xlarge}"
+  ATTESTATION="$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-control.json"
+  python3 - "$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-a.json" "$ATTESTATION" <<'PY'
+import json, pathlib, sys
+source = json.loads(pathlib.Path(sys.argv[1]).read_text())
+source["builder_id"] = source["builder_id"].rsplit("-", 1)[0] + "-control"
+source["replica"] = "control"
+source["allowed_targets"] = []
+source["role"] = "reconcile-control"
+out = pathlib.Path(sys.argv[2])
+out.write_text(json.dumps(source, indent=1, sort_keys=True) + "\n")
+PY
+else
+  ATTESTATION="$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-$REPLICA.json"
+fi
 test -f "$ATTESTATION"
 
 # Every expected identity below is DERIVED from the committed attestation +
@@ -139,6 +160,10 @@ pathlib.Path(sys.argv[1]).write_bytes(raw)
 PY
   aws s3 cp "$PUBKEY_RAW" "$S3_BUCKET/$FLEET_PREFIX/common/rulepack-public.key" --region "$REGION"
   rm -f "$PUBKEY_RAW"
+fi
+if [ "$CONTROL" = "1" ]; then
+  aws s3 cp "$ATTESTATION" \
+    "$S3_BUCKET/$FLEET_PREFIX/inputs/runner-attestation-linux-$ARCH-control.json" --region "$REGION"
 fi
 aws s3 cp "$REPO_ROOT/scripts/ec2/phase3_runner_stage_remote.sh" \
   "$S3_BUCKET/$FLEET_PREFIX/inputs/phase3_runner_stage_remote.sh" --region "$REGION"

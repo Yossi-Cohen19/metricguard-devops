@@ -109,9 +109,15 @@ test -z "$(git -C "$SRC" status --porcelain=v1 --untracked-files=all)"
 chown -R "$RUNNER_USER:$RUNNER_USER" "$WORKROOT/stage"
 install -o root -g root -m 0644 "$SRC/factory/runner-fleet/egress-policy.json" "$ETCDIR/egress-policy.json"
 test "$(sha "$ETCDIR/egress-policy.json")" = "$MG_EXPECT_EGRESS_SHA256"
-install -o root -g root -m 0644 \
-  "$SRC/factory/runner-fleet/attestations/runner-attestation-linux-$MG_ARCH-$MG_REPLICA.json" \
-  "$ETCDIR/runner-attestation.json"
+if [ "$MG_REPLICA" = "control" ]; then
+  aws s3 cp "$MG_S3_BUCKET/$MG_FLEET_PREFIX/inputs/runner-attestation-linux-$MG_ARCH-control.json" \
+    "$WORK/runner-attestation.json" --region "$MG_REGION"
+  install -o root -g root -m 0644 "$WORK/runner-attestation.json" "$ETCDIR/runner-attestation.json"
+else
+  install -o root -g root -m 0644 \
+    "$SRC/factory/runner-fleet/attestations/runner-attestation-linux-$MG_ARCH-$MG_REPLICA.json" \
+    "$ETCDIR/runner-attestation.json"
+fi
 test "$(sha "$ETCDIR/runner-attestation.json")" = "$MG_EXPECT_ATTESTATION_SHA256"
 
 # Dependency-egress denial (recipe step 5). The egress contract's operative
@@ -350,11 +356,16 @@ echo "runner agent: $RUNNER_VERSION sha256=$(sha "/opt/actions-runner/$RUNNER_TG
 tar -xzf "/opt/actions-runner/$RUNNER_TGZ" -C /opt/actions-runner
 rm -f "/opt/actions-runner/$RUNNER_TGZ"
 chown -R "$RUNNER_USER:$RUNNER_USER" /opt/actions-runner
+if [ "$MG_REPLICA" = "control" ]; then
+  RUNNER_LABELS=phase3-candidate,phase3-clean,phase3-control
+else
+  RUNNER_LABELS=phase3-candidate,phase3-clean,phase3-dependency-egress-denied,replica-$MG_REPLICA
+fi
 su -l "$RUNNER_USER" -c "cd /opt/actions-runner && ./config.sh --unattended \
   --url https://github.com/Yossi-Cohen19/MetricGuard \
   --token '$TOKEN' \
   --name '$MG_BUILDER_ID' \
-  --labels phase3-candidate,phase3-clean,phase3-dependency-egress-denied,replica-$MG_REPLICA \
+  --labels $RUNNER_LABELS \
   --work _work --replace"
 (cd /opt/actions-runner && ./svc.sh install "$RUNNER_USER" && ./svc.sh start)
 aws s3 rm "$TOKEN_KEY" --region "$MG_REGION" || true
