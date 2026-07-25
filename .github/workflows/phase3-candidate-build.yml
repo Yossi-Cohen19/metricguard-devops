@@ -89,7 +89,6 @@ jobs:
       EXPECTED_LOCK_FILE_SHA256: ${{ vars.PHASE3_LOCK_FILE_SHA256 }}
       EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
       SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
-      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
       RULEPACK_PUBLIC_KEY_INPUT: ${{ vars.PHASE3_RULEPACK_PUBLIC_KEY_PATH }}
     steps:
       - name: Validate approval-protected carrier and lock anchors
@@ -99,7 +98,6 @@ jobs:
           [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
-          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test -n "$PHASE3_TOOL_ROOT"
           test -n "$PHASE3_FIXTURE_REPO_ROOT"
           test -n "$PHASE3_CA_BUNDLE"
@@ -149,9 +147,19 @@ jobs:
           attestation_digest_line="$(/usr/bin/openssl dgst -sha256 \
             /etc/metricguard/phase3/runner-attestation.json)"
           test "${attestation_digest_line##* }" = "$expected_runner_attestation"
+          expected_bootstrap_python="$(/usr/bin/jq -er \
+            --arg target "$TARGET" '
+            . as $root
+            | ([$root.targets[] | select(.name == $target)]
+               | if length == 1 then .[0] else error("target projection") end) as $t
+            | ($root.toolchains[] | select(.name == "python-runtime").binaries) as $bins
+            | ($bins[$t.identity.rid] // error("no python-runtime pin for target rid")).sha256
+            | if (type == "string" and test("^[0-9a-f]{64}$")) then .
+              else error("python-runtime binary pin malformed") end
+          ' "$LOCK_PATH")"
           bootstrap_digest_line="$(/usr/bin/openssl dgst -sha256 "$bootstrap_python")"
           bootstrap_digest="${bootstrap_digest_line##* }"
-          test "$bootstrap_digest" = "$EXPECTED_BOOTSTRAP_PYTHON_SHA256"
+          test "$bootstrap_digest" = "$expected_bootstrap_python"
           "$bootstrap_python" scripts/factory/phase3_candidate_build.py \
             --repo-root "$GITHUB_WORKSPACE" \
             --lock "$LOCK_PATH" \
@@ -633,7 +641,6 @@ jobs:
       EXPECTED_LOCK_FILE_SHA256: ${{ vars.PHASE3_LOCK_FILE_SHA256 }}
       EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
       SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
-      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
       RULEPACK_PUBLIC_KEY_INPUT: ${{ vars.PHASE3_RULEPACK_PUBLIC_KEY_PATH }}
     steps:
       - name: Validate approval-protected carrier and lock anchors
@@ -643,7 +650,6 @@ jobs:
           [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
-          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test -n "$PHASE3_TOOL_ROOT"
           test -n "$PHASE3_RUNTIME_BASE_ARCHIVE_ROOT"
           test -n "$PHASE3_FIXTURE_REPO_ROOT"
@@ -699,8 +705,18 @@ jobs:
           attestation_digest_line="$(/usr/bin/openssl dgst -sha256 \
             /etc/metricguard/phase3/runner-attestation.json)"
           test "${attestation_digest_line##* }" = "$expected_runner_attestation"
+          expected_bootstrap_python="$(/usr/bin/jq -er \
+            --arg target "$TARGET" '
+            . as $root
+            | ([$root.targets[] | select(.name == $target)]
+               | if length == 1 then .[0] else error("target projection") end) as $t
+            | ($root.toolchains[] | select(.name == "python-runtime").binaries) as $bins
+            | ($bins[$t.identity.rid] // error("no python-runtime pin for target rid")).sha256
+            | if (type == "string" and test("^[0-9a-f]{64}$")) then .
+              else error("python-runtime binary pin malformed") end
+          ' "$LOCK_PATH")"
           bootstrap_digest_line="$(/usr/bin/openssl dgst -sha256 "$bootstrap_python")"
-          test "${bootstrap_digest_line##* }" = "$EXPECTED_BOOTSTRAP_PYTHON_SHA256"
+          test "${bootstrap_digest_line##* }" = "$expected_bootstrap_python"
           "$bootstrap_python" scripts/factory/phase3_candidate_build.py \
             --repo-root "$GITHUB_WORKSPACE" --lock "$LOCK_PATH" \
             --expected-lock-file-sha256 "$EXPECTED_LOCK_FILE_SHA256" \
@@ -1074,7 +1090,6 @@ jobs:
       EXPECTED_LOCK_PAYLOAD_SHA256: ${{ vars.PHASE3_LOCK_PAYLOAD_SHA256 }}
       SOURCE_DATE_EPOCH: ${{ vars.PHASE3_SOURCE_DATE_EPOCH }}
       EXPECTED_CONTROL_RUNNER_ATTESTATION_SHA256: ${{ vars.PHASE3_CONTROL_RUNNER_ATTESTATION_SHA256 }}
-      EXPECTED_BOOTSTRAP_PYTHON_SHA256: ${{ vars.PHASE3_BOOTSTRAP_PYTHON_SHA256 }}
       RULEPACK_PUBLIC_KEY_INPUT: ${{ vars.PHASE3_RULEPACK_PUBLIC_KEY_PATH }}
     steps:
       - name: Validate approval-protected carrier and lock anchors
@@ -1084,7 +1099,6 @@ jobs:
           [[ "$EXPECTED_LOCK_FILE_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$EXPECTED_LOCK_PAYLOAD_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$SOURCE_DATE_EPOCH" =~ ^[1-9][0-9]*$ ]]
-          [[ "$EXPECTED_BOOTSTRAP_PYTHON_SHA256" =~ ^[0-9a-f]{64}$ ]]
           [[ "$EXPECTED_CONTROL_RUNNER_ATTESTATION_SHA256" =~ ^[0-9a-f]{64}$ ]]
           test "$PHASE3_TOOL_ROOT" = /opt/metricguard/phase3/toolchains
           case "$INVOCATION_ID" in (*[!A-Za-z0-9._+-]*|'') exit 64;; esac
@@ -1123,8 +1137,23 @@ jobs:
             "$control_attestation")"
           test "${control_attestation_digest_line##* }" = \
             "$EXPECTED_CONTROL_RUNNER_ATTESTATION_SHA256"
+          test -x /usr/bin/jq
+          lock_digest_line="$(/usr/bin/openssl dgst -sha256 "$LOCK_PATH")"
+          test "${lock_digest_line##* }" = "$EXPECTED_LOCK_FILE_SHA256"
+          control_platform_token="$(/usr/bin/jq -er '.platform' "$control_attestation")"
+          expected_bootstrap_python="$(/usr/bin/jq -er \
+            --arg token "$control_platform_token" '
+            . as $root
+            | ({"linux/amd64":"linux-x64","linux/arm64":"linux-arm64",
+                "darwin/arm64":"osx-arm64","darwin/amd64":"osx-x64"}[$token]
+               // error("unknown control runner platform")) as $rid
+            | ($root.toolchains[] | select(.name == "python-runtime").binaries) as $bins
+            | ($bins[$rid] // error("no python-runtime pin for control rid")).sha256
+            | if (type == "string" and test("^[0-9a-f]{64}$")) then .
+              else error("python-runtime binary pin malformed") end
+          ' "$LOCK_PATH")"
           bootstrap_digest_line="$(/usr/bin/openssl dgst -sha256 "$bootstrap_python")"
-          test "${bootstrap_digest_line##* }" = "$EXPECTED_BOOTSTRAP_PYTHON_SHA256"
+          test "${bootstrap_digest_line##* }" = "$expected_bootstrap_python"
           common=(
             --repo-root "$GITHUB_WORKSPACE"
             --lock "$LOCK_PATH"
