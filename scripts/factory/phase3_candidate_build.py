@@ -3143,6 +3143,32 @@ def validate_helper_receipt(
     return receipt, paths
 
 
+def _toolchain_binary_for_target(
+    tool: dict[str, Any],
+    *,
+    target: dict[str, Any],
+    tool_name: str,
+) -> dict[str, Any]:
+    """Select the executable-byte pin for this target's platform.
+
+    Per-platform native tools carry `binaries` keyed by RID; a single
+    `binary` slot is only valid for platform-invariant payloads."""
+    binaries = tool.get("binaries")
+    if isinstance(binaries, dict):
+        identity = target.get("identity")
+        rid = identity.get("rid") if isinstance(identity, dict) else None
+        binary = binaries.get(rid) if isinstance(rid, str) else None
+        if not isinstance(binary, dict):
+            _fail(
+                f"toolchain {tool_name!r} has no binary pin for target RID {rid!r}"
+            )
+        return binary
+    binary = tool.get("binary")
+    if not isinstance(binary, dict):
+        _fail(f"toolchain {tool_name!r} has no binary identity")
+    return binary
+
+
 def _locked_tool(
     lock: LockContext,
     *,
@@ -3161,9 +3187,7 @@ def _locked_tool(
     if len(matches) != 1:
         _fail(f"lock does not contain exactly one toolchain {tool_name!r}")
     tool = matches[0]
-    binary = tool.get("binary")
-    if not isinstance(binary, dict):
-        _fail(f"toolchain {tool_name!r} has no binary identity")
+    binary = _toolchain_binary_for_target(tool, target=target, tool_name=tool_name)
     path = _lexical_absolute(executable)
     if path != _protected_tool_executable(tool_name):
         _fail(f"locked toolchain executable is outside its attested tree: {tool_name}")
@@ -6332,7 +6356,7 @@ def inspect_lock(lock: LockContext) -> dict[str, Any]:
         go_tool = toolchain_records.get("go")
         if not isinstance(go_tool, dict) or "go" not in target.get("toolchains", []):
             _fail(f"target lacks its exact Go toolchain: {target_name}")
-        binary = go_tool.get("binary")
+        binary = _toolchain_binary_for_target(go_tool, target=target, tool_name="go")
         version = go_tool.get("version")
         identity = target.get("identity")
         if (

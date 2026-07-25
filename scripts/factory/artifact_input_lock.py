@@ -1446,6 +1446,43 @@ def _toolchain_platforms(value: Any, *, context: str) -> list[dict[str, str]]:
     return sorted(result, key=_toolchain_platform_key)
 
 
+def _toolchain_binaries_keys(item: Any, *, context: str) -> set[str]:
+    """A toolchain pins EITHER one platform-invariant `binary` OR exact
+    per-platform `binaries` keyed by RID (executable bytes differ per
+    platform; `_locked_tool` and the F0 gate compare staged executable
+    bytes against the pin, so multi-platform native tools need one pin per
+    RID)."""
+    if not isinstance(item, dict):
+        _fail(f"{context} must be a JSON object")
+    if ("binary" in item) == ("binaries" in item):
+        _fail(f"{context} must supply exactly one of 'binary' or 'binaries'")
+    slot = "binary" if "binary" in item else "binaries"
+    return {"name", "version", "platforms", slot}
+
+
+def _materialize_toolchain_binaries(
+    repo_root: Path,
+    value: Any,
+    *,
+    platforms: list[dict[str, str]],
+    context: str,
+) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, dict) or not value:
+        _fail(f"{context} must be a nonempty JSON object keyed by RID")
+    declared_rids = {platform["rid"] for platform in platforms}
+    if set(value) != declared_rids:
+        _fail(
+            f"{context} keys must exactly cover the declared platform RIDs "
+            f"(expected={sorted(declared_rids)}, got={sorted(value)})"
+        )
+    return {
+        rid: _materialize_toolchain_binary(
+            repo_root, value[rid], context=f"{context}[{rid}]"
+        )
+        for rid in sorted(value)
+    }
+
+
 def _materialize_toolchains(repo_root: Path, value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list) or not value:
         _fail("toolchains must be a nonempty list")
@@ -1454,21 +1491,30 @@ def _materialize_toolchains(repo_root: Path, value: Any) -> list[dict[str, Any]]
     result: list[dict[str, Any]] = []
     for index, item in enumerate(value):
         context = f"toolchains[{index}]"
-        obj = _exact_keys(item, {"name", "version", "platforms", "binary"}, context=context)
+        obj = _exact_keys(item, _toolchain_binaries_keys(item, context=context), context=context)
         name = _safe_name(obj["name"], context=f"{context}.name")
         if name in names:
             _fail(f"toolchains contains duplicate name {name!r}")
         version = _pin_version(obj["version"], context=f"{context}.version")
-        binary = _materialize_toolchain_binary(
-            repo_root, obj["binary"], context=f"{context}.binary"
-        )
         platforms = _toolchain_platforms(obj["platforms"], context=f"{context}.platforms")
-        locator = _toolchain_binary_locator(binary)
-        if locator in locators:
-            _fail(f"toolchains contains duplicate binary locator {locator!r}")
+        entry: dict[str, Any] = {"name": name, "version": version, "platforms": platforms}
+        if "binary" in obj:
+            entry["binary"] = _materialize_toolchain_binary(
+                repo_root, obj["binary"], context=f"{context}.binary"
+            )
+            entry_binaries = [entry["binary"]]
+        else:
+            entry["binaries"] = _materialize_toolchain_binaries(
+                repo_root, obj["binaries"], platforms=platforms, context=f"{context}.binaries"
+            )
+            entry_binaries = list(entry["binaries"].values())
+        for binary in entry_binaries:
+            locator = _toolchain_binary_locator(binary)
+            if locator in locators:
+                _fail(f"toolchains contains duplicate binary locator {locator!r}")
+            locators.add(locator)
         names.add(name)
-        locators.add(locator)
-        result.append({"name": name, "version": version, "platforms": platforms, "binary": binary})
+        result.append(entry)
     return sorted(result, key=lambda item: str(item["name"]))
 
 
@@ -1807,9 +1853,11 @@ def _local_identity_bindings(record: dict[str, Any]) -> list[tuple[str, dict[str
     for item in record["dependency_locks"]:
         add("dependency_locks", item["asset"])
     for item in record["toolchains"]:
-        binary = item["binary"]
-        if binary.get("kind") in {"file", "tree"}:
-            add("toolchains.binary", binary)
+        for binary in (
+            item["binaries"].values() if "binaries" in item else [item["binary"]]
+        ):
+            if binary.get("kind") in {"file", "tree"}:
+                add("toolchains.binary", binary)
     for item in record["test_baselines"]:
         add("test_baselines", item["asset"])
 
@@ -2521,7 +2569,7 @@ def _verify_toolchains(repo_root: Path, value: Any) -> dict[str, set[tuple[str, 
     result: dict[str, set[tuple[str, str, str, str]]] = {}
     for index, item in enumerate(value):
         context = f"toolchains[{index}]"
-        obj = _exact_keys(item, {"name", "version", "platforms", "binary"}, context=context)
+        obj = _exact_keys(item, _toolchain_binaries_keys(item, context=context), context=context)
         name = _safe_name(obj["name"], context=f"{context}.name")
         if name in names:
             _fail(f"toolchains contains duplicate name {name!r}")
@@ -2529,12 +2577,30 @@ def _verify_toolchains(repo_root: Path, value: Any) -> dict[str, set[tuple[str, 
         platforms = _toolchain_platforms(obj["platforms"], context=f"{context}.platforms")
         if platforms != obj["platforms"]:
             _fail(f"{context}.platforms must be canonically sorted")
-        identity = _verify_toolchain_binary(repo_root, obj["binary"], context=f"{context}.binary")
-        locator = _toolchain_binary_locator(identity)
-        if locator in locators:
-            _fail(f"toolchains contains duplicate binary locator {locator!r}")
+        if "binary" in obj:
+            identities = [
+                _verify_toolchain_binary(repo_root, obj["binary"], context=f"{context}.binary")
+            ]
+        else:
+            binaries = obj["binaries"]
+            declared_rids = {platform["rid"] for platform in platforms}
+            if not isinstance(binaries, dict) or set(binaries) != declared_rids:
+                _fail(
+                    f"{context}.binaries keys must exactly cover the declared "
+                    f"platform RIDs (expected={sorted(declared_rids)})"
+                )
+            identities = [
+                _verify_toolchain_binary(
+                    repo_root, binaries[rid], context=f"{context}.binaries[{rid}]"
+                )
+                for rid in sorted(binaries)
+            ]
+        for identity in identities:
+            locator = _toolchain_binary_locator(identity)
+            if locator in locators:
+                _fail(f"toolchains contains duplicate binary locator {locator!r}")
+            locators.add(locator)
         names.add(name)
-        locators.add(locator)
         ordered.append(name)
         result[name] = {_toolchain_platform_key(platform) for platform in platforms}
     if ordered != sorted(ordered):
