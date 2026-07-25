@@ -101,3 +101,16 @@ networkPolicy:
   enabled: true
   albIngressCidrs:
     - 10.0.0.0/16
+
+# D-24 Option C, phase 2 — production leg (D-33, 2026-07-25). Production now
+# deploys an image built at/after 0de731503 (v0.2.0-a9a89609, the same digest
+# staging has been running Ready since 2026-07-22), so it carries
+# /usr/local/bin/metricguard-dek-preflight and the blocking pre-upgrade gate is
+# switched on here too. The hook runs the NEW image's binary pre-upgrade — that
+# is the design — and it is enabled in the same upgrade that ships the image, so
+# it never renders against an older image lacking the binary. The read-only
+# out-of-band preflight was re-run against production immediately before this
+# change: 7/7 licenses rows decrypt+verify, 0 fail, exit 0.
+# See OPERATIONS_MANUAL.md § Pre-Deploy DEK Preflight.
+dekPreflight:
+  enabled: true

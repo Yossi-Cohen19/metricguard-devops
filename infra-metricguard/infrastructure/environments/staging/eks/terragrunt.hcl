@@ -60,6 +60,11 @@ inputs = {
   cluster_endpoint_public_access_cidrs = [
     "198.51.100.16/32",
     "198.51.100.15/32",
+    # TEMPORARY (added 2026-07-25, Yossi-approved for the D-33 production API
+    # deploy lane): operator-session egress /32. REMOVE AFTER LAUNCH — this
+    # entry exists only so the D-33 executor session can reach the control
+    # plane; it is revertible by deleting this line and re-applying.
+    "198.51.100.13/32",
   ]
 
   access_entries = {
