@@ -132,9 +132,14 @@ if ! aws s3 ls "$S3_BUCKET/$FLEET_PREFIX/$ARCH/wheelhouse-bundle.tar" --region "
 fi
 if ! aws s3 ls "$S3_BUCKET/$FLEET_PREFIX/common/repo-stage.tar.gz" --region "$REGION" >/dev/null 2>&1; then
   STAGE_CLONE=$(mktemp -d)/repo
-  git clone --quiet --depth 60 "file://$REPO_ROOT" "$STAGE_CLONE"
+  # Depth must cover every commit the lock verifier resolves locally — the
+  # deepest is baseline/scan_commit (~300 back at authoring time).
+  git clone --quiet --depth 400 "file://$REPO_ROOT" "$STAGE_CLONE"
   git -C "$STAGE_CLONE" rev-parse --verify "$CARRIER_SHA^{commit}" >/dev/null
   git -C "$STAGE_CLONE" rev-parse --verify "$FREEZE_SHA^{commit}" >/dev/null
+  git -C "$STAGE_CLONE" rev-parse --verify "323cc80501d9741d91eab0ef524936969c4374ef^{commit}" >/dev/null
+  git -C "$STAGE_CLONE" rev-parse --verify "b23a5dec490eaa0265e31cfa5ba4ad0d8d046d15^{commit}" >/dev/null
+  git -C "$STAGE_CLONE" rev-parse --verify "9a9da1965162b4d4ba73f4c784bb75aa2751c9db^{commit}" >/dev/null
   # .git only — the instance re-materializes the working tree with checkout -f.
   # COPYFILE_DISABLE: macOS bsdtar otherwise embeds AppleDouble ._* companions
   # that extract as literal junk files on Linux and dirty the git status.
