@@ -136,7 +136,9 @@ if ! aws s3 ls "$S3_BUCKET/$FLEET_PREFIX/common/repo-stage.tar.gz" --region "$RE
   git -C "$STAGE_CLONE" rev-parse --verify "$CARRIER_SHA^{commit}" >/dev/null
   git -C "$STAGE_CLONE" rev-parse --verify "$FREEZE_SHA^{commit}" >/dev/null
   # .git only — the instance re-materializes the working tree with checkout -f.
-  tar -czf "$STAGE_CLONE.tar.gz" -C "$(dirname "$STAGE_CLONE")" repo/.git
+  # COPYFILE_DISABLE: macOS bsdtar otherwise embeds AppleDouble ._* companions
+  # that extract as literal junk files on Linux and dirty the git status.
+  COPYFILE_DISABLE=1 tar -czf "$STAGE_CLONE.tar.gz" -C "$(dirname "$STAGE_CLONE")" repo/.git
   aws s3 cp "$STAGE_CLONE.tar.gz" "$S3_BUCKET/$FLEET_PREFIX/common/repo-stage.tar.gz" --region "$REGION"
   rm -rf "$(dirname "$STAGE_CLONE")"
 fi

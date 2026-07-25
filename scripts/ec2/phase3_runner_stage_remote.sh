@@ -103,6 +103,7 @@ aws s3 cp "$MG_S3_BUCKET/$MG_FLEET_PREFIX/common/repo-stage.tar.gz" "$WORK/repo-
 mkdir -p "$WORKROOT/stage"
 tar -xzf "$WORK/repo-stage.tar.gz" -C "$WORKROOT/stage"
 SRC="$WORKROOT/stage/repo"
+find "$WORKROOT/stage" -name '._*' -delete
 chown -R "$RUNNER_USER:$RUNNER_USER" "$WORKROOT/stage"
 su -l "$RUNNER_USER" -c "git -C '$SRC' checkout -f --quiet '$MG_CARRIER_SHA'"
 test "$(su -l "$RUNNER_USER" -c "git -C '$SRC' rev-parse HEAD")" = "$MG_CARRIER_SHA"
