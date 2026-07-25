@@ -54,9 +54,7 @@ file).
 9. Functional smokes: every `<tree>/bin/<exe>` version check must match the
    attestation-era pins (go {{GO_VERSION}}, dotnet {{DOTNET_SDK_VERSION}},
    Temurin {{TEMURIN_TAG}}, maven {{MAVEN_VERSION}}, node {{NODE_VERSION}},
-   python {{CPYTHON_VERSIONS}}). **darwin/amd64 note: these smokes are the
-   FIRST execution proof for the amd64 trees — until they pass on the Intel
-   host the amd64 leg remains STAGED-NOT-VERIFIED.**
+   python {{CPYTHON_VERSIONS}}). {{ARCH_VERIFICATION_NOTE}}
 10. Register the GitHub Actions runner with `name = builder_id` and labels
     `[self-hosted, phase3-candidate, phase3-clean,
     phase3-dependency-egress-denied, macos, <arch>, replica-<r>]`.

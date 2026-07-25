@@ -56,9 +56,10 @@ file).
 9. Functional smokes: every `<tree>/bin/<exe>` version check must match the
    attestation-era pins (go 1.26.1, dotnet 10.0.302,
    Temurin jdk-25.0.2+10, maven 3.9.14, node 25.8.1,
-   python 3.11.15 / 3.12.13 / 3.13.12). **darwin/amd64 note: these smokes are the
-   FIRST execution proof for the amd64 trees — until they pass on the Intel
-   host the amd64 leg remains STAGED-NOT-VERIFIED.**
+   python 3.11.15 / 3.12.13 / 3.13.12). **darwin/arm64 note: these trees were
+   natively smoked on this host class at staging time
+   (`provisioned-darwin/smoke-arm64.json`); these boot smokes RE-verify the
+   same pins on the counted host — any mismatch = do not register.**
 10. Register the GitHub Actions runner with `name = builder_id` and labels
     `[self-hosted, phase3-candidate, phase3-clean,
     phase3-dependency-egress-denied, macos, <arch>, replica-<r>]`.

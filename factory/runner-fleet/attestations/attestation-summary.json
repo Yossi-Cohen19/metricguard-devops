@@ -18,15 +18,15 @@
       "builder_id": "mg-phase3-darwin-arm64-a",
       "file": "runner-attestation-darwin-arm64-a.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "4c2e0caefc4b4269d28bbf9a19f01f5462995cbf51929f37d8e41443ef71e854",
-      "runner_image_id": "cbc241e24770a66ace8b7b5b45977c9055c6da85bc10ae7636eed4d4e1aa1820"
+      "recipe_sha256": "b05d418a55de3153d79ef0cbac3d961cf0f0ddc64be5dae6680e1bcd2c060803",
+      "runner_image_id": "7b9fe3780475088a1b25675832d6a0c639b76337062b0c01a597b8cb730f9602"
     },
     "darwin/arm64#b": {
       "builder_id": "mg-phase3-darwin-arm64-b",
       "file": "runner-attestation-darwin-arm64-b.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "4c2e0caefc4b4269d28bbf9a19f01f5462995cbf51929f37d8e41443ef71e854",
-      "runner_image_id": "e8f08b614bbd72c9d0e3e825cdd56b3622f6602380053a625a72c8debfbb923c"
+      "recipe_sha256": "b05d418a55de3153d79ef0cbac3d961cf0f0ddc64be5dae6680e1bcd2c060803",
+      "runner_image_id": "06d6f75bdde816f21e3cb85e751f96184e4a35b9cba9e9451a9d39dfa42840a0"
     },
     "linux/amd64#a": {
       "builder_id": "mg-phase3-linux-amd64-a",

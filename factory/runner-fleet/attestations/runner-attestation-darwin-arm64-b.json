@@ -50,7 +50,7 @@
     "image_id": "ami-REDACTED00000000",
     "kind": "aws-ami",
     "owner_account_id": "628277914472",
-    "recipe_sha256": "4c2e0caefc4b4269d28bbf9a19f01f5462995cbf51929f37d8e41443ef71e854",
+    "recipe_sha256": "b05d418a55de3153d79ef0cbac3d961cf0f0ddc64be5dae6680e1bcd2c060803",
     "region": "us-east-1"
   },
   "platform": "darwin/arm64",
