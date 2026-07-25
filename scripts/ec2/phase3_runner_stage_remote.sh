@@ -105,6 +105,7 @@ tar -xzf "$WORK/repo-stage.tar.gz" -C "$WORKROOT/stage"
 SRC="$WORKROOT/stage/repo"
 find "$WORKROOT/stage" -name '._*' -delete
 chown -R "$RUNNER_USER:$RUNNER_USER" "$WORKROOT/stage"
+su -l "$RUNNER_USER" -c "git -C '$SRC' remote set-url origin https://github.com/Yossi-Cohen19/MetricGuard.git"
 su -l "$RUNNER_USER" -c "git -C '$SRC' checkout -f --quiet '$MG_CARRIER_SHA'"
 test "$(su -l "$RUNNER_USER" -c "git -C '$SRC' rev-parse HEAD")" = "$MG_CARRIER_SHA"
 test -z "$(su -l "$RUNNER_USER" -c "git -C '$SRC' status --porcelain=v1 --untracked-files=all")"
