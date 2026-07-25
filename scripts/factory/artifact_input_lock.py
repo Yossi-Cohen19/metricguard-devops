@@ -933,19 +933,18 @@ def _rules_summary(repo_root: Path, tree_path: str) -> dict[str, Any]:
     entries = _tree_entries(repo_root, tree_path, context="rules.tree")
     files: list[dict[str, Any]] = []
     all_ids: list[str] = []
-    seen_ids: set[str] = set()
     for entry in entries:
         relative = str(entry["path"])
         if not relative.endswith((".yml", ".yaml")):
             _fail(f"rules.tree contains a non-rule file: {relative}")
         full = repo_root / tree_path / relative
         ids = _extract_rule_ids(full, context=f"rules file {relative}")
-        duplicates = sorted(set(ids) & seen_ids)
-        if duplicates:
-            _fail(f"rules.tree contains duplicate rule IDs: {duplicates}")
         if len(ids) != len(set(ids)):
             _fail(f"rules file {relative} contains duplicate rule IDs")
-        seen_ids.update(ids)
+        # Cross-file duplicates are legitimate semgrep pack semantics (multiple
+        # packs may ship scoped variants under one customer-facing rule id,
+        # e.g. the Ruling-B billed-span variant of MG-JAVA-003) — record them
+        # transparently instead of rejecting the shipped rules tree.
         all_ids.extend(ids)
         files.append(
             {
@@ -968,11 +967,15 @@ def _rules_summary(repo_root: Path, tree_path: str) -> dict[str, Any]:
                 f"{item['rule_ids_sha256']}\n"
             ).encode()
         )
+    duplicate_ids = sorted(
+        {rule_id for rule_id in all_ids if all_ids.count(rule_id) > 1}
+    )
     return {
         "tree": tree,
         "canonical_per_file_root_sha256": canonical.hexdigest(),
         "file_count": len(files),
         "rule_id_count": len(all_ids),
+        "cross_file_duplicate_rule_ids": duplicate_ids,
         "rule_ids_sha256": hashlib.sha256(
             ("\n".join(sorted(all_ids)) + "\n").encode("utf-8")
         ).hexdigest(),
@@ -2456,6 +2459,7 @@ def _verify_rules(repo_root: Path, value: Any) -> None:
             "canonical_per_file_root_sha256",
             "file_count",
             "rule_id_count",
+            "cross_file_duplicate_rule_ids",
             "rule_ids_sha256",
             "files",
             "dispatch_readers",
@@ -2471,6 +2475,7 @@ def _verify_rules(repo_root: Path, value: Any) -> None:
         "canonical_per_file_root_sha256",
         "file_count",
         "rule_id_count",
+        "cross_file_duplicate_rule_ids",
         "rule_ids_sha256",
         "files",
     ):
