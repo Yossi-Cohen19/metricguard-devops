@@ -6,12 +6,12 @@
   "builder_id": "mg-phase3-linux-amd64-a",
   "dependency_bundles": [
     {
-      "archive_sha256": "24d47e5f8a37fb01cb615915341b4055dc05a62de81ccae27800e1e0136458d6",
-      "archive_size": 860057600,
+      "archive_sha256": "76b33be2b6ae32994b3e3486451a081931e0218359348f84285182cd30de0a69",
+      "archive_size": 899430400,
       "name": "csharp-nuget-feed-linux-x64",
-      "tree_file_count": 3143,
-      "tree_sha256": "de3a82426811b15567899f9936bc1b3a3d3958bcfdfa57abf1dbde8ba41b1b1a",
-      "tree_size": 855153365
+      "tree_file_count": 3162,
+      "tree_sha256": "10bbc805bae6d8ea39139881fbe93c1c30823dc401b116885ca2a82ed990fe6c",
+      "tree_size": 894511676
     },
     {
       "archive_sha256": "65823caf85d7372a4241951009eda4410b5546ff833d0be63ac51b6b911d5465",

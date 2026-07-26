@@ -5,56 +5,56 @@
       "file": "runner-attestation-darwin-amd64-a.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "28c40c7b1e1cd9d61fdd6583e39e971ad907ffa671d164d9db6a708079369f74",
-      "runner_image_id": "7fd2fd9cddd5407e5805ec829e71b54405c173203ef61fb8cc3b8732f5b593f3"
+      "runner_image_id": "1f21112a9d09b68a5dfecc1273d42d736c0e7fd2d77276614aa4234a858b3d78"
     },
     "darwin/amd64#b": {
       "builder_id": "mg-phase3-darwin-amd64-b",
       "file": "runner-attestation-darwin-amd64-b.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "28c40c7b1e1cd9d61fdd6583e39e971ad907ffa671d164d9db6a708079369f74",
-      "runner_image_id": "fa1ef29d678a1b1b33b61e3ddd4de1e67f9c5d2c7de1e2cce669cc4fdf5c16e9"
+      "runner_image_id": "2db5d137d5c4868ed8640a680a98bb25c8d73cd53e01ea5f57250a8e1b9ad403"
     },
     "darwin/arm64#a": {
       "builder_id": "mg-phase3-darwin-arm64-a",
       "file": "runner-attestation-darwin-arm64-a.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "b05d418a55de3153d79ef0cbac3d961cf0f0ddc64be5dae6680e1bcd2c060803",
-      "runner_image_id": "7b9fe3780475088a1b25675832d6a0c639b76337062b0c01a597b8cb730f9602"
+      "runner_image_id": "16dae86d2ed474e15673616245234f245649e7b435f7bb966bf7aef5faa9644e"
     },
     "darwin/arm64#b": {
       "builder_id": "mg-phase3-darwin-arm64-b",
       "file": "runner-attestation-darwin-arm64-b.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "b05d418a55de3153d79ef0cbac3d961cf0f0ddc64be5dae6680e1bcd2c060803",
-      "runner_image_id": "06d6f75bdde816f21e3cb85e751f96184e4a35b9cba9e9451a9d39dfa42840a0"
+      "runner_image_id": "140524c0f6271663e19dfdd971c24794f9d155540125af31721f8f19ef084576"
     },
     "linux/amd64#a": {
       "builder_id": "mg-phase3-linux-amd64-a",
       "file": "runner-attestation-linux-amd64-a.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "1cf99cd13e44fdfcc4d6193cc3becdb2eb6a7510511a90cbd1bfaba0b8e3e717",
-      "runner_image_id": "a8861c091b794e64e64429ea18cc462e2fc8e334df764ed4a4351fe682cc3f41"
+      "runner_image_id": "edc325d1d779c5c0c18041be388df3960e533d08b42403e7d88985c0d457daaf"
     },
     "linux/amd64#b": {
       "builder_id": "mg-phase3-linux-amd64-b",
       "file": "runner-attestation-linux-amd64-b.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "1cf99cd13e44fdfcc4d6193cc3becdb2eb6a7510511a90cbd1bfaba0b8e3e717",
-      "runner_image_id": "964c5c336004e86efe9fd9ae4cbbf78940574b2718971a9f7b89278bd070904b"
+      "runner_image_id": "dc5f0cc73c7941227c19138d02b08381de9cbcf4d596e3048a910d9cd754e519"
     },
     "linux/arm64#a": {
       "builder_id": "mg-phase3-linux-arm64-a",
       "file": "runner-attestation-linux-arm64-a.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "328acf8d69cea93a2fdfc8be53588491090f4e94d407862aadf0d6cc026c3459",
-      "runner_image_id": "be8cb84a932c4b90d5b4c80ccc38fa6ad32a2b4f5e6ce9b4b8a85773e638dc80"
+      "runner_image_id": "3e4d04c5cce71c97e7cdf5bf3a7570f6ddb21adf629564fa2e6639fbe90cc155"
     },
     "linux/arm64#b": {
       "builder_id": "mg-phase3-linux-arm64-b",
       "file": "runner-attestation-linux-arm64-b.json",
       "image_id": "ami-REDACTED00000000",
       "recipe_sha256": "328acf8d69cea93a2fdfc8be53588491090f4e94d407862aadf0d6cc026c3459",
-      "runner_image_id": "cebe58493bd7c91858e63ce61d68c493ba6b59a6f16eeac640cb147f35a753ce"
+      "runner_image_id": "2484bf0c3c42b88a4b72e5a72711ca0f7c9254564637a05f6ac0a6660017bf79"
     }
   },
   "egress_policy_sha256": "9b83f5065a5985c91b2cd53d89cfdf207effaf35bd4f8173772b159aefff061f",

@@ -5,12 +5,12 @@
   "builder_id": "mg-phase3-darwin-amd64-b",
   "dependency_bundles": [
     {
-      "archive_sha256": "3e2698411777fc1e123922d960addc715e269758e918363355a8447217bcddb8",
-      "archive_size": 855490560,
+      "archive_sha256": "4abdc9fbe7ef6ee53c9c6e1113680ffe3c26591c26626162a1e62067cb0dea38",
+      "archive_size": 895252480,
       "name": "csharp-nuget-feed-osx-x64",
-      "tree_file_count": 3142,
-      "tree_sha256": "72a2766f97ec2c9f22aa2b7c355566d1a989c5f012980af1f007d5e9909cc4e4",
-      "tree_size": 850619866
+      "tree_file_count": 3161,
+      "tree_sha256": "57289e192b4c39209e38d6b879a191ae578c7be0c04914bea9575df87fc8cf31",
+      "tree_size": 890365039
     },
     {
       "archive_sha256": "65823caf85d7372a4241951009eda4410b5546ff833d0be63ac51b6b911d5465",
