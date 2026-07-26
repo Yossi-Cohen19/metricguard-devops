@@ -46,22 +46,20 @@ _SOURCE_VALUES: dict[str, str] = {
 # D-37 next-seam fix (Yossi Option A, 2026-07-26): the counted runner invokes
 # this tool under the BARE bootstrap python (no site-packages), so the previous
 # ``packaging.Version`` canonicality re-check was unimportable there — the tool
-# must be stdlib-only. The regex below is tightened so that REGEX-ACCEPTANCE
-# IMPLIES CANONICAL PEP 440, making the acceptance set provably byte-identical
-# to the old regex+Version pair: (1) the epoch, when present, must be nonzero —
-# ``0!1.0`` matched the old regex but the canonical check rejected it
-# (normalizes to ``1.0``); (2) local-version separators are dots only —
-# ``1.0+a-b`` matched the old regex but normalizes to ``1.0+a.b``. Every other
-# form this subset admits (release digits without leading zeros, a|b|rc
-# pre-releases, .post/.dev, lowercase dotted locals) is already its own
-# canonical spelling.
+# must be stdlib-only. The regex implements MetricGuard's publication contract
+# directly: the epoch, when present, must be nonzero; local-version separators
+# are dots only; and lowercase local segments preserve their exact spelling.
+# Numeric local segments deliberately accept leading zeros (for example
+# ``+01`` and ``+00``), so the segment grammar spells that branch explicitly
+# instead of relying on a generic alphanumeric token.
+_LOCAL_VERSION_SEGMENT_RE = r"(?:[0-9]+|[a-z0-9]*[a-z][a-z0-9]*)"
 _VERSION_RE = re.compile(
     r"^(?:[1-9][0-9]*!)?"
     r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*"
     r"(?:(?:a|b|rc)(?:0|[1-9][0-9]*))?"
     r"(?:\.post(?:0|[1-9][0-9]*))?"
     r"(?:\.dev(?:0|[1-9][0-9]*))?"
-    r"(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?$"
+    rf"(?:\+{_LOCAL_VERSION_SEGMENT_RE}(?:\.{_LOCAL_VERSION_SEGMENT_RE})*)?$"
 )
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
