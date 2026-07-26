@@ -146,7 +146,16 @@ _TOOL_EXECUTABLE_RELPATHS = {
     "abi3audit": "bin/abi3audit",
     "docker": "bin/docker",
     "docker-buildx": "bin/docker-buildx",
-    "dotnet": "bin/dotnet",
+    # D-37 eleventh seam (Yossi Option A, 2026-07-26): the dotnet tree is staged
+    # as `dotnet/bin/dotnet` (a relocatable POSIX-shell wrapper) + the real root
+    # under `dotnet/libexec/{dotnet,sdk,shared}`. The C# helper build derives
+    # `DOTNET_ROOT = <dotnet>.parent` and `sdk = <dotnet>.parent/sdk`
+    # (build_post_lock_helper._csharp_build), which only resolve when the tool
+    # path is the real `libexec/dotnet` (proven on the runner: restore
+    # --locked-mode + publish both rc=0 -> mg-cs-ssa built). `bin/dotnet` would
+    # give `bin/sdk` (absent) -> "locked .NET SDK root is unavailable". This is
+    # the only tool whose executable is not directly under its `bin/`.
+    "dotnet": "libexec/dotnet",
     "go": "bin/go",
     "java-runtime": "bin/java",
     "maven": "bin/mvn",
