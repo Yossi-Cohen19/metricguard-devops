@@ -120,6 +120,13 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" 
   echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
   exit 2
 fi
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_WARNING_PERCENT=90
+# Ceiling of limit * 90%, so the warning starts at the first integer byte that
+# reaches the configured percentage without weakening the EC2 hard stop.
+USER_DATA_WARNING_BYTES=$((
+  (USER_DATA_LIMIT_BYTES * USER_DATA_WARNING_PERCENT + 99) / 100
+))
 ATTEMPT_ID="${MG_SCAN_ATTEMPT_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 if ! [[ "$ATTEMPT_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "ERROR: MG_SCAN_ATTEMPT_ID contains unsupported characters." >&2
@@ -646,13 +653,11 @@ REPOS=(
 # Keep in sync with REPOS — on count mismatch the balancer logs a warning and
 # falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-20 (Round1033 prep) from complete Round 1031 and Round
-# 1032 timing extracts (458/458 each, per-repo max of SCAN_RESULT elapsed).
-# The cross-round max keeps stale-high values (quarkus 2,610s is its R1031
-# classpath-pathology wall; R1032 measured 829s) — over-provisioning their
-# shards is the safe direction. The table sums to 38,680s; its measured LPT
-# floor is quarkus at 2,610s. Digest of the single-space-joined values:
-# b27733dd4ac50ae5f0c45cc871675715de017878d4c856b6358b9ce4b4092c7a.
+# REGENERATED 2026-07-27 (Round1035 prep) from complete Round 1032 and Round
+# 1034 timing extracts (458/458 each, per-repo max of SCAN_RESULT elapsed).
+# The table sums to 37,955s; its measured LPT floor is kibana at 1,218s.
+# Digest of the single-space-joined values:
+# f7b6e015af945b1a9ae149b21afba8efbd839ce6d4eec7353075bad89d8f5a9b.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -663,35 +668,35 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  1215 106 20 11 16 29 34 51 257 51 45 14 19 11 61 12
-  16 61 399 18 28 58 77 14 20 56 74 42 17 77 31 46
-  50 9 22 23 33 81 26 86 296 28 57 56 36 81 28 8
-  39 213 8 132 384 29 116 97 257 36 62 189 19 35 50 25
-  23 99 94 30 110 29 188 116 73 40 106 42 28 54 34 38
-  48 13 12 57 5 93 42 54 443 50 14 17 22 26 41 34
-  9 84 9 29 11 84 273 54 129 52 20 43 36 76 31 20
-  26 13 28 102 32 42 102 42 16 14 37 78 106 24 172 43
-  130 35 144 11 221 63 39 38 20 27 49 39 41 75 536 34
-  199 27 161 39 40 309 84 50 9 77 21 40 47 32 49 11
-  29 49 68 98 56 73 37 25 36 20 26 24 15 301 26 7
-  177 68 61 10 38 81 47 80 220 29 13 29 93 25 29 16
-  59 2610 20 46 32 10 38 24 80 53 178 19 59 279 10 43
-  5 19 52 47 25 23 35 37 73 175 105 110 23 51 124 67
-  8 37 18 122 131 70 27 12 8 53 21 17 31 288 256 281
-  69 52 36 11 24 27 47 10 167 134 21 60 82 17 52 38
-  138 67 39 132 65 102 41 55 23 57 71 21 108 14 232 118
-  22 50 8 39 46 44 20 134 31 57 14 28 58 27 41 680
-  15 21 29 44 71 34 28 172 12 39 17 12 78 103 44 179
-  38 479 32 20 54 67 89 11 9 25 28 38 41 62 184 412
-  76 463 130 95 272 257 50 9 145 22 51 45 105 381 25 131
-  26 50 54 32 18 59 82 94 10 395 188 15 30 11 50 87
-  30 182 48 14 17 93 28 71 48 32 6 45 49 297 93 263
-  49 488 39 73 20 82 21 16 32 36 101 11 39 12 12 180
-  59 178 168 72 30 384 45 75 43 42 48 35 102 57 736 21
-  42 28 83 33 53 56 241 416 79 32 74 28 77 90 120 29
-  25 42 12 40 10 257 52 26 91 67 12 80 52 155 246 41
-  44 35 92 42 42 18 10 53 20 288 52 35 12 64 21 43
-  47 34 126 257 413 58 22 14 33 97
+  1218 106 20 10 19 30 35 51 257 51 45 14 20 11 61 12
+  17 91 399 18 28 77 74 14 20 56 66 42 17 77 30 46
+  51 9 20 23 31 83 30 85 296 28 48 56 35 80 28 8
+  40 217 8 139 394 34 116 45 256 37 62 190 18 35 50 25
+  23 32 93 31 110 29 233 77 73 38 104 61 27 55 34 40
+  48 14 12 57 6 97 40 52 443 50 14 21 52 26 41 40
+  9 88 8 28 11 93 476 51 136 52 20 43 36 77 32 21
+  26 13 26 103 31 42 102 53 24 14 37 92 106 23 176 42
+  138 34 140 11 215 57 39 38 20 27 40 39 41 75 538 34
+  199 34 161 40 37 320 86 49 9 80 21 40 46 32 49 11
+  37 49 60 98 56 73 37 30 31 20 26 24 15 487 26 7
+  174 67 63 9 39 78 47 81 218 27 13 30 93 25 29 16
+  59 829 19 48 32 9 37 24 80 53 179 19 59 279 10 51
+  6 19 52 45 25 24 35 36 71 184 108 110 22 48 67 74
+  7 31 30 114 146 70 27 12 8 59 21 17 31 262 206 274
+  69 52 36 11 24 27 50 10 143 134 18 57 78 17 52 38
+  138 68 39 132 63 94 41 54 22 91 70 21 108 14 232 118
+  24 50 8 45 58 44 20 132 31 57 14 27 58 26 41 631
+  15 21 34 53 71 35 29 173 12 39 14 12 67 103 48 179
+  38 478 33 20 38 69 88 14 9 39 29 40 41 57 180 459
+  87 460 129 98 278 261 51 9 146 22 51 70 105 382 24 174
+  26 50 55 31 18 62 82 94 10 408 170 15 30 11 50 87
+  31 188 45 14 17 94 29 70 47 32 6 46 263 297 94 265
+  50 621 39 72 20 80 23 16 31 32 101 11 39 12 12 150
+  57 208 179 60 29 387 53 75 34 53 34 37 177 57 725 21
+  41 36 83 33 145 56 240 340 79 31 72 32 77 151 129 28
+  27 42 11 41 11 252 52 34 88 56 16 77 40 310 244 40
+  45 37 93 42 41 18 10 51 20 298 46 35 13 54 21 40
+  47 32 122 254 413 60 22 14 31 93
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -1471,11 +1476,15 @@ shutdown -h now
 USERDATA_EOF
 )
 
-  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
-  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
-  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
-    echo "ERROR: shard S${SHARD} user data exceeds EC2's 16384-byte limit" >&2
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes"
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_LIMIT_BYTES" ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds EC2's ${USER_DATA_LIMIT_BYTES}-byte limit" >&2
     exit 2
+  elif [ "$USER_DATA_BYTES" -ge "$USER_DATA_WARNING_BYTES" ]; then
+    printf 'WARNING: shard S%s user data uses %s/%s bytes (>= %s%% warning threshold at %s bytes)\n' \
+      "$SHARD" "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" \
+      "$USER_DATA_WARNING_PERCENT" "$USER_DATA_WARNING_BYTES" >&2
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
     continue
@@ -1545,7 +1554,7 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-  echo "All selected shard user-data payloads fit EC2's 16384-byte limit."
+  echo "All selected shard user-data payloads fit EC2's ${USER_DATA_LIMIT_BYTES}-byte limit."
   exit 0
 fi
 
