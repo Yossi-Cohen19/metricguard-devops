@@ -32,29 +32,29 @@
       "builder_id": "mg-phase3-linux-amd64-a",
       "file": "runner-attestation-linux-amd64-a.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "1cf99cd13e44fdfcc4d6193cc3becdb2eb6a7510511a90cbd1bfaba0b8e3e717",
-      "runner_image_id": "edc325d1d779c5c0c18041be388df3960e533d08b42403e7d88985c0d457daaf"
+      "recipe_sha256": "a74349a2a4e534332a8a890a02bf90808331bfa79f993340c0e0ceda5561a36e",
+      "runner_image_id": "2a1a5d67ecfe6b7597089e33304108c38734f36d801d0b58737d72e73e2432ad"
     },
     "linux/amd64#b": {
       "builder_id": "mg-phase3-linux-amd64-b",
       "file": "runner-attestation-linux-amd64-b.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "1cf99cd13e44fdfcc4d6193cc3becdb2eb6a7510511a90cbd1bfaba0b8e3e717",
-      "runner_image_id": "dc5f0cc73c7941227c19138d02b08381de9cbcf4d596e3048a910d9cd754e519"
+      "recipe_sha256": "a74349a2a4e534332a8a890a02bf90808331bfa79f993340c0e0ceda5561a36e",
+      "runner_image_id": "e9c5bbe2fda6ad62adfda0c535a601f49fed452f9a22ed7bb1088af51349425e"
     },
     "linux/arm64#a": {
       "builder_id": "mg-phase3-linux-arm64-a",
       "file": "runner-attestation-linux-arm64-a.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "328acf8d69cea93a2fdfc8be53588491090f4e94d407862aadf0d6cc026c3459",
-      "runner_image_id": "3e4d04c5cce71c97e7cdf5bf3a7570f6ddb21adf629564fa2e6639fbe90cc155"
+      "recipe_sha256": "3d8fcf831e0a4941e8df55157951656db968fa57d7dc8b25263f0653c880915e",
+      "runner_image_id": "ef3ede1f45f954581795848b19ac32546599d1206012f796ade8487fb15229ef"
     },
     "linux/arm64#b": {
       "builder_id": "mg-phase3-linux-arm64-b",
       "file": "runner-attestation-linux-arm64-b.json",
       "image_id": "ami-REDACTED00000000",
-      "recipe_sha256": "328acf8d69cea93a2fdfc8be53588491090f4e94d407862aadf0d6cc026c3459",
-      "runner_image_id": "2484bf0c3c42b88a4b72e5a72711ca0f7c9254564637a05f6ac0a6660017bf79"
+      "recipe_sha256": "3d8fcf831e0a4941e8df55157951656db968fa57d7dc8b25263f0653c880915e",
+      "runner_image_id": "8a3b40feee76108cb840b14c59a23f49c18e7709dc8c322dc9452937503de63f"
     }
   },
   "egress_policy_sha256": "9b83f5065a5985c91b2cd53d89cfdf207effaf35bd4f8173772b159aefff061f",
