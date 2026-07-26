@@ -25,6 +25,21 @@ procedure (`recipe_sha256` = sha256 of this rendered file).
    software installs beyond steps below.
 2. `dnf -y install docker git jq libicu libatomic` and enable docker (the engine the OCI
    targets build with; buildx comes from the staged `docker-buildx` tree).
+2b. Install the C toolchain at **exactly** these NVRs — the counted wheels are a
+   Cython abi3 native build (146 compiled modules × 3 CPython versions) and the
+   staged CPython resolves `CC=gcc`, so a compiler is a hard input, not a
+   convenience (fourteenth seam, D-38):
+
+   `dnf -y install gcc-11.5.0-5.amzn2023.0.5 glibc-devel-2.34-231.amzn2023.0.5 make-4.3-5.amzn2023.0.2`
+
+   The NVRs are pinned rather than bare-named because the twice-build compares
+   replica **a** against replica **b** on *different hosts*: an unpinned install
+   can hand them different compilers and fail EQ-009 byte-identity only after
+   the full counted compile, at reconcile. Verify with
+   `rpm -q --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' gcc glibc-devel make`
+   and require the **same version-release on every Linux builder** before
+   registering any runner. NVR equality is necessary but not sufficient — the
+   binding preflight is the a/b canary compile in step 8b.
 3. Verify + extract every toolchain archive to
    `/opt/metricguard/phase3/toolchains/<name>` (layout `<name>/bin/<exe>`),
    the wheelhouse deterministic tar to `/opt/metricguard/phase3/wheelhouse/
@@ -46,6 +61,14 @@ procedure (`recipe_sha256` = sha256 of this rendered file).
 8. Re-measure every staged tree with the repo's
    `offline_dependency_bundle.compute_tree_identity` and compare against the
    attestation BEFORE accepting jobs; any mismatch = do not register.
+8b. **a/b canary compile preflight (D-38, binding).** Run
+   `scripts/factory/canary_compile_preflight.sh` on replica **a** and replica
+   **b** of this arch and require the emitted `canary.so` sha256 to be
+   **byte-identical between the two replicas**. This is the only real
+   compiler-determinism control the ceremony has: `TARGET_BUILD_ENVIRONMENTS`
+   is empty for both Linux targets, so nothing else would catch a compiler
+   divergence until the reconcile job — after the full ~3.5 h counted compile.
+   Any mismatch = do not dispatch.
 
 Rendered for: {{PLATFORM}} · provisioning run {{RUN_PREFIX}} · AMI {{AMI_ID}}
 (owner {{AMI_OWNER}}, {{AMI_NAME}})
