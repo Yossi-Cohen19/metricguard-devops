@@ -1,7 +1,7 @@
 {
   "archive_relpath": "bundle.tar",
-  "archive_sha256": "27a9ef5c767e6e7c4c5879eeda155d4e01ff165a6a47abbb73f728a57ee5577c",
-  "archive_size": 863713280,
+  "archive_sha256": "9cbe1cad4bc3998554d777188255a9446875164846ff9748713eff7f43166150",
+  "archive_size": 901898240,
   "consumer": "csharp-nuget-feed",
   "entries": [
     {
@@ -10212,6 +10212,114 @@
     },
     {
       "mode": "0644",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/.nupkg.metadata",
+      "sha256": "c5e569429e578e3955cb7959ae4301690228994f8aa2272702edb58877a1f910",
+      "size": 178
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/.signature.p7s",
+      "sha256": "921670156071cc4a8965cb8b38391f0e075d3e15cce35e8583de331bf4ebe5db",
+      "size": 25738
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/Icon.png",
+      "sha256": "8fcf6f6cd575c0f8c643691765a7db2a4b3b104bfbff34646555f5ccffdb2895",
+      "size": 2140
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/LICENSE.TXT",
+      "sha256": "cfc21f5e8bd655ae997eec916138b707b1d290b83272c02a95c9f821b8c87310",
+      "size": 1116
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/Microsoft.NETCore.App.Crossgen2.versions.txt",
+      "sha256": "c520743af56fb2b85d443acfa406a6704a37699a1776f34e48d589ab916b99d7",
+      "size": 49
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/PACKAGE.md",
+      "sha256": "be3bcef3889c82be753f152cc66b70d86ea1432e4907629a126ddc29f68332a9",
+      "size": 732
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/THIRD-PARTY-NOTICES.TXT",
+      "sha256": "66f1d4e44973185519bb4aa8a9718eb22fc7af2cc532e3ae9cfc4c127ee7fc54",
+      "size": 76623
+    },
+    {
+      "mode": "0644",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/microsoft.netcore.app.crossgen2.linux-arm64.10.0.10.nupkg",
+      "sha256": "fbd08e9ccbb6124a70df098d20d5116220e03401a02be7de77f22c159d6aa155",
+      "size": 11813684
+    },
+    {
+      "mode": "0644",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/microsoft.netcore.app.crossgen2.linux-arm64.10.0.10.nupkg.sha512",
+      "sha256": "5974ab316610ec090d4695a885ea8f384591d450fa22390296db4d8e1c8de1b0",
+      "size": 88
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/microsoft.netcore.app.crossgen2.linux-arm64.nuspec",
+      "sha256": "deacde94d0f76a130f9281d7a32864ac4ada95293f5cff6b55c00b747773793b",
+      "size": 1008
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/crossgen2",
+      "sha256": "578ce2d16b7a681465f4c5b47589a893efdb582f9c0e9d1f38c38f444b491565",
+      "size": 11233832
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libclrjit_universal_arm64_arm64.so",
+      "sha256": "c5e2eb8f3995482a512830d178f4a37496c5f8b56d9c0efcc2bad0d0d82b0489",
+      "size": 3092688
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libclrjit_universal_arm_arm64.so",
+      "sha256": "e545c9971c868c0edf8b099998f6dc9213445d83d429411a327e34315c859867",
+      "size": 2468128
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libclrjit_unix_x64_arm64.so",
+      "sha256": "222d02533cb9b7766adfc007204c8de8fee700ce549f94fc9197b4ddcc5f94f0",
+      "size": 3168000
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libclrjit_win_x64_arm64.so",
+      "sha256": "860746034511c586b21783e2a22adf61b9bb7da6d28796f739d4ab362e3e88ff",
+      "size": 3144136
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libclrjit_win_x86_arm64.so",
+      "sha256": "8202acd87d8900e3d68e87e2fa25623d14aace6fbf0933586b2eebd51c9087cf",
+      "size": 3075240
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/tools/libjitinterface_arm64.so",
+      "sha256": "33428f36e075b07fc377da734e03b94764bbfdf79783a07512978bc7d4d672b5",
+      "size": 48032
+    },
+    {
+      "mode": "0755",
+      "path": "microsoft.netcore.app.crossgen2.linux-arm64/10.0.10/useSharedDesignerContext.txt",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "mode": "0644",
       "path": "microsoft.netcore.app.crossgen2.osx-arm64/10.0.10/.nupkg.metadata",
       "sha256": "3e7264df35a5988e99f97fb7df3944d615b5ab486c34238e0d0524820a0e8075",
       "size": 178
@@ -15234,6 +15342,12 @@
     },
     {
       "mode": "0644",
+      "path": "packages.lock.json",
+      "sha256": "ddcb11d0bdb7eb26ea4f2001fb56abf55fb54ad6b08cd76df2a61b9c337976bd",
+      "size": 14890
+    },
+    {
+      "mode": "0644",
       "path": "system.codedom/7.0.0/.nupkg.metadata",
       "sha256": "31d007d11109d32ff92138ca8aa3b1b5313ee7ae3ff31b84ac31b721aa1f8efd",
       "size": 178
@@ -18869,6 +18983,8 @@
   ],
   "provenance": {
     "closure_policy": "dotnet-locked-restore-self-contained-rid",
+    "consumer_crossgen2_rid": "linux-arm64",
+    "packages_lock_sha256": "ddcb11d0bdb7eb26ea4f2001fb56abf55fb54ad6b08cd76df2a61b9c337976bd",
     "producer": "scripts/factory/build_offline_dependency_bundle.py",
     "resolved_rid": "linux-arm64",
     "source_date_epoch": "1784764787",
@@ -18876,7 +18992,7 @@
     "source_project_sha256": "e36078f54469bdcebe417a7793d5539a771aa4a1cc575af201e2a5a7ff476f2b"
   },
   "schema_version": 1,
-  "tree_file_count": 3143,
-  "tree_sha256": "c354daf983ec16e752d02563e193e45179130b8e1db2e8d56aa90d09997635d8",
-  "tree_size": 858791884
+  "tree_file_count": 3162,
+  "tree_sha256": "dbe2cf9c794aa317ec965521cb8d897ee98f76935e8ebf7e2f19934074d34bc3",
+  "tree_size": 896958186
 }

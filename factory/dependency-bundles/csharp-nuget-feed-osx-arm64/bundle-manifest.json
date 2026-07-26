@@ -1,7 +1,7 @@
 {
   "archive_relpath": "bundle.tar",
-  "archive_sha256": "055bbc55dc01ec6f59ce7271d3affd4317c30ef9a2ace182bdc7fe3f3dd65160",
-  "archive_size": 659589120,
+  "archive_sha256": "3ff05c7266b539db930193293814edc69e13827f11d89463cfdc78dcb10dbdc5",
+  "archive_size": 659609600,
   "consumer": "csharp-nuget-feed",
   "entries": [
     {
@@ -12996,6 +12996,12 @@
     },
     {
       "mode": "0644",
+      "path": "packages.lock.json",
+      "sha256": "143666c58375d3b711574e58b706c55057bbed37a67cd3c10d56f541c1b44615",
+      "size": 14888
+    },
+    {
+      "mode": "0644",
       "path": "system.codedom/7.0.0/.nupkg.metadata",
       "sha256": "31d007d11109d32ff92138ca8aa3b1b5313ee7ae3ff31b84ac31b721aa1f8efd",
       "size": 178
@@ -16631,6 +16637,8 @@
   ],
   "provenance": {
     "closure_policy": "dotnet-locked-restore-self-contained-rid",
+    "consumer_crossgen2_rid": "osx-arm64",
+    "packages_lock_sha256": "143666c58375d3b711574e58b706c55057bbed37a67cd3c10d56f541c1b44615",
     "producer": "scripts/factory/build_offline_dependency_bundle.py",
     "resolved_rid": "osx-arm64",
     "source_date_epoch": "1784764787",
@@ -16638,7 +16646,7 @@
     "source_project_sha256": "e36078f54469bdcebe417a7793d5539a771aa4a1cc575af201e2a5a7ff476f2b"
   },
   "schema_version": 1,
-  "tree_file_count": 2770,
-  "tree_sha256": "24577a1cbbfb8e89b6b2a035b95b3a832009986080b2ca3d5bd4ef9ea97fc8c4",
-  "tree_size": 655275117
+  "tree_file_count": 2771,
+  "tree_sha256": "8ea85635cd5bf1156b17a6a78965bd748d7b1a04f7a271dbf5847e6920b8e338",
+  "tree_size": 655290005
 }
