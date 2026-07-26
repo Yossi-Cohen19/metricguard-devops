@@ -477,7 +477,75 @@ def _strip_sumdb_cache(destination: Path) -> None:
         shutil.rmtree(sumdb)
 
 
-def _resolve_nuget(checkout: Path, destination: Path, *, rid: str, dotnet: str) -> None:
+def _crossgen2_version_in_feed(destination: Path) -> str:
+    """The exact crossgen2 version the SDK resolved into the feed.
+
+    ``dotnet restore --runtime <rid>`` pulls the crossgen2 native tool for the
+    RESTORE HOST's RID (PublishReadyToRun=true). We fetch the CONSUMER host's
+    crossgen2 at that identical version so the counted runner's own
+    ``--locked-mode`` restore finds it (see ``_ensure_consumer_crossgen2``).
+    """
+    versions: set[str] = set()
+    for path in destination.glob("microsoft.netcore.app.crossgen2.*/*"):
+        if path.is_dir():
+            versions.add(path.name)
+    if len(versions) != 1:
+        raise ProducerError(
+            f"expected exactly one resolved crossgen2 version in the feed, found {sorted(versions)}"
+        )
+    return versions.pop()
+
+
+def _ensure_consumer_crossgen2(destination: Path, *, rid: str, version: str, dotnet: str) -> None:
+    """Add ``Microsoft.NETCore.App.Crossgen2.<rid>`` to the feed (D-37 tenth seam).
+
+    The producer resolves on ONE host, so ``dotnet restore --runtime <rid>``
+    only ever lands the RESTORE HOST's crossgen2 (e.g. ``crossgen2.osx-arm64``
+    when built on the arm64 provisioning mac). But ``MgCsSsa.csproj`` sets
+    ``PublishReadyToRun=true``, so on a NATIVE counted runner the C# helper's
+    ``dotnet restore --locked-mode`` needs the CONSUMER host's crossgen2 = the
+    target RID's crossgen2, which for a cross-built feed is absent (NU1101).
+    ``PackageDownload`` fetches exactly the one native-tool package (no
+    transitive graph) at the SDK-chosen version into the same global-packages
+    layout, making the feed self-restorable on its own native runner. crossgen2
+    is a build tool absent from ``packages.lock.json``, so the lock is
+    unaffected. Ruling: Option B, Yossi 2026-07-26.
+    """
+    if (destination / f"microsoft.netcore.app.crossgen2.{rid}" / version).is_dir():
+        return  # the restore host RID already matches the target RID
+    with tempfile.TemporaryDirectory(prefix="mg-crossgen2-") as scratch:
+        project = Path(scratch) / "crossgen2-download.csproj"
+        project.write_text(
+            "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
+            "  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>\n"
+            "  <ItemGroup>\n"
+            f"    <PackageDownload Include=\"Microsoft.NETCore.App.Crossgen2.{rid}\" Version=\"[{version}]\" />\n"
+            "  </ItemGroup>\n"
+            "</Project>\n",
+            encoding="utf-8",
+        )
+        _run(
+            [dotnet, "restore", str(project), "--verbosity", "minimal"],
+            cwd=Path(scratch),
+            env={
+                "NUGET_PACKAGES": str(destination),
+                "DOTNET_CLI_TELEMETRY_OPTOUT": "1",
+                "DOTNET_NOLOGO": "1",
+            },
+            label=f"crossgen2 fetch ({rid} @ {version})",
+        )
+    if not (destination / f"microsoft.netcore.app.crossgen2.{rid}" / version).is_dir():
+        raise ProducerError(f"crossgen2.{rid} {version} did not land in the feed")
+
+
+def _resolve_nuget(
+    checkout: Path,
+    destination: Path,
+    *,
+    rid: str,
+    dotnet: str,
+    packages_lock: Path | None = None,
+) -> None:
     """dotnet-locked-restore-self-contained-rid: populate a NuGet package feed."""
     project = checkout / "metricguard/scanners/deep_scan/csharp/MgCsSsa.csproj"
     destination.mkdir(parents=True, exist_ok=True)
@@ -495,6 +563,45 @@ def _resolve_nuget(checkout: Path, destination: Path, *, rid: str, dotnet: str) 
         },
         label=f"dotnet restore ({rid})",
     )
+    # D-37 tenth seam: make the feed self-restorable on its own native runner.
+    _ensure_consumer_crossgen2(
+        destination, rid=rid, version=_crossgen2_version_in_feed(destination), dotnet=dotnet
+    )
+    # D-37 ninth seam: carry the RID-specific packages.lock.json at the feed
+    # (bundle) ROOT, where BOTH contract sites look for it
+    # (phase3_candidate_build.py:2529 + build_post_lock_helper.py:401). The lock
+    # is a pre-generated, --locked-mode-proven producer INPUT (generated on the
+    # pinned toolchain against this exact feed + RID); the producer only places
+    # it. Placement precedes _tree_entries, so it enters the bundle content.
+    if packages_lock is not None:
+        _validate_placed_lock(packages_lock, rid=rid)
+        shutil.copyfile(packages_lock, destination / "packages.lock.json")
+
+
+def _validate_placed_lock(packages_lock: Path, *, rid: str) -> None:
+    """Reject a lock that the consumer's strict validator would refuse.
+
+    Uses the helper's OWN ``_valid_packages_lock_structure`` so the producer
+    never emits a bundle whose root lock the counted build would reject at
+    ``build_post_lock_helper._validate_packages_lock`` for the wrong RID.
+    """
+    try:
+        from scripts.factory.build_post_lock_helper import _valid_packages_lock_structure
+    except ImportError:  # direct script execution outside the package context
+        from build_post_lock_helper import (  # type: ignore[no-redef]
+            _valid_packages_lock_structure,
+        )
+    if not packages_lock.is_file():
+        raise ProducerError(f"packages.lock.json input missing: {packages_lock}")
+    try:
+        value = json.loads(packages_lock.read_bytes())
+    except (OSError, ValueError) as exc:
+        raise ProducerError(f"packages.lock.json input is unreadable: {exc}") from exc
+    if not _valid_packages_lock_structure(value, expected_rid=rid):
+        raise ProducerError(
+            f"packages.lock.json input fails the strict lock structure for RID {rid!r} "
+            f"— the counted build would reject it"
+        )
 
 
 # Maven Resolver bookkeeping written into the local repository.  Their own
@@ -588,13 +695,19 @@ def _provenance(
 
 
 def _provenance_extra(
-    name: str, *, rid: str, fixture_modules: list[tuple[str, str, Path]]
+    name: str, *, rid: str, fixture_modules: list[tuple[str, str, Path]],
+    packages_lock: Path | None = None,
 ) -> dict[str, str]:
     """Non-binding provenance extras (never `source_`-prefixed — the counted
     build's source-identity exact-set check owns that namespace)."""
     extra: dict[str, str] = {}
     if name == "csharp-nuget-feed":
         extra["resolved_rid"] = rid
+        # D-37: the feed carries its consumer-host crossgen2 + the root lock.
+        extra["consumer_crossgen2_rid"] = rid
+        if packages_lock is not None:
+            digest, _ = _sha256_file(packages_lock)
+            extra["packages_lock_sha256"] = digest
     if name == "go-modcache" and fixture_modules:
         extra["fixture_scan_closure"] = ",".join(
             f"{label}@{commit[:12]}" for label, commit, _root in fixture_modules
@@ -614,6 +727,7 @@ def build_bundle(
     keep_tree: bool,
     bundle_name: str | None = None,
     fixture_scan_closure_root: Path | None = None,
+    packages_lock: Path | None = None,
 ) -> BuiltBundle:
     if name not in CONSUMERS:
         raise ProducerError(f"unknown consumer {name!r}")
@@ -636,7 +750,7 @@ def build_bundle(
         else:
             _resolve_go(checkout, tree)
     elif name == "csharp-nuget-feed":
-        _resolve_nuget(checkout, tree, rid=rid, dotnet=dotnet)
+        _resolve_nuget(checkout, tree, rid=rid, dotnet=dotnet, packages_lock=packages_lock)
     elif name == "java-maven-repository":
         _resolve_maven(checkout, tree)
     elif name == "typescript-node-modules":
@@ -668,7 +782,7 @@ def build_bundle(
         "entries": [entry.as_dict() for entry in entries],
         "provenance": _provenance(
             checkout, name, epoch=epoch, extra=_provenance_extra(
-                name, rid=rid, fixture_modules=fixture_modules
+                name, rid=rid, fixture_modules=fixture_modules, packages_lock=packages_lock
             )
         ),
     }
@@ -742,6 +856,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--rid", default=None,
                         help="dotnet RuntimeIdentifier for the NuGet closure "
                              "(default linux-x64; not valid with --matrix)")
+    parser.add_argument("--csharp-packages-lock", action="append", default=[],
+                        dest="csharp_packages_locks", metavar="RID=PATH",
+                        help="pre-generated, --locked-mode-proven packages.lock.json "
+                             "to carry at the csharp-nuget-feed root, per RID "
+                             "(repeatable, e.g. linux-x64=/path/lock.json). D-37: "
+                             "matrix mode requires one per RID; single mode uses the "
+                             "one matching --rid")
     parser.add_argument("--dotnet", default="dotnet",
                         help="dotnet executable (pin SDK 10.0.302)")
     parser.add_argument("--keep-tree", action="store_true",
@@ -774,6 +895,20 @@ def main(argv: list[str] | None = None) -> int:
     out_root = args.out.resolve()
     out_root.mkdir(parents=True, exist_ok=True)
 
+    # D-37: per-RID packages.lock.json inputs (RID=PATH), for the csharp feed.
+    packages_locks: dict[str, Path] = {}
+    for spec in args.csharp_packages_locks:
+        if "=" not in spec:
+            parser.error(f"--csharp-packages-lock must be RID=PATH, got {spec!r}")
+        rid_key, _, lock_path = spec.partition("=")
+        rid_key = rid_key.strip()
+        resolved = Path(lock_path.strip()).resolve()
+        if not resolved.is_file():
+            parser.error(f"--csharp-packages-lock path does not exist: {resolved}")
+        if rid_key in packages_locks:
+            parser.error(f"--csharp-packages-lock repeated for RID {rid_key!r}")
+        packages_locks[rid_key] = resolved
+
     built: list[BuiltBundle] = []
     started = time.time()
     bindings: dict[str, list[str]] | None = None
@@ -782,6 +917,14 @@ def main(argv: list[str] | None = None) -> int:
         platforms = tuple(
             sorted({token for item in planned for token in item.platforms})
         )
+        # In matrix mode every csharp RID must have its own lock, or none may
+        # (the lock-generation pass that precedes placement runs without locks).
+        rids_needed = {item.rid for item in planned if item.consumer == "csharp-nuget-feed"}
+        if packages_locks and set(packages_locks) != rids_needed:
+            parser.error(
+                f"--csharp-packages-lock must cover exactly the matrix RIDs "
+                f"{sorted(rids_needed)}; got {sorted(packages_locks)}"
+            )
         for item in planned:
             built.append(
                 build_bundle(
@@ -795,11 +938,13 @@ def main(argv: list[str] | None = None) -> int:
                     keep_tree=args.keep_tree,
                     bundle_name=item.name,
                     fixture_scan_closure_root=args.fixture_scan_closure_root,
+                    packages_lock=packages_locks.get(item.rid) if item.consumer == "csharp-nuget-feed" else None,
                 )
             )
     else:
         platforms = tuple(args.platforms or ("linux/amd64",))
         names = list(CONSUMERS) if args.consumer == "all" else [args.consumer]
+        single_rid = args.rid or "linux-x64"
         for name in names:
             built.append(
                 build_bundle(
@@ -808,10 +953,11 @@ def main(argv: list[str] | None = None) -> int:
                     out_root=out_root,
                     platforms=platforms,
                     epoch=args.source_date_epoch,
-                    rid=args.rid or "linux-x64",
+                    rid=single_rid,
                     dotnet=args.dotnet,
                     keep_tree=args.keep_tree,
                     fixture_scan_closure_root=args.fixture_scan_closure_root,
+                    packages_lock=packages_locks.get(single_rid) if name == "csharp-nuget-feed" else None,
                 )
             )
 
