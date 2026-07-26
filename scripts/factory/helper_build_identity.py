@@ -13,11 +13,11 @@ This module makes that correspondence checkable, with the check matched to how
 each helper is delivered:
 
 * **Tracked helpers** (``mg-go-ssa``, ``mg-java-ssa.jar``, ``mg-ts-taint.js``)
-  ship as committed bytes next to their committed source.  A commit that
-  changes the source without rebuilding the binary in the SAME commit, or an
-  uncommitted source edit with no matching binary edit, means the working
-  binary no longer implements the working source.  Git answers both exactly,
-  with no rebuild.
+  ship as committed bytes next to their committed source. Go and Java use
+  commit ordering to reject source changes newer than their binary. TypeScript
+  uses a committed source/output receipt because type-only source changes can
+  compile to byte-identical JavaScript and therefore have no honest Git path
+  delta to record.
 * **Untracked helpers** (``mg-cs-ssa``, produced locally / by the release
   factory) have no committed bytes to compare against, so the producer records
   a receipt: the SHA-256 of the exact source set the publish consumed.  A
@@ -88,12 +88,24 @@ HELPERS: dict[str, HelperSpec] = {
     ),
     "ts_ssa": HelperSpec(
         name="ts_ssa",
-        binaries=("metricguard/scanners/deep_scan/typescript/mg-ts-taint.js",),
+        binaries=(
+            "metricguard/scanners/deep_scan/typescript/mg-ts-taint.js",
+            "metricguard/scanners/deep_scan/typescript/propagators.js",
+            "metricguard/scanners/deep_scan/typescript/sinks.js",
+            "metricguard/scanners/deep_scan/typescript/sources.js",
+            "metricguard/scanners/deep_scan/typescript/ts_type_checker.js",
+        ),
         source_roots=("metricguard/scanners/deep_scan/typescript",),
         source_suffixes=(".ts", "package.json", "package-lock.json", "tsconfig.json"),
         exclude_suffixes=(".d.ts", ".test.ts"),
         exclude_segments=("node_modules",),
         tracked=True,
+        # Type-only TypeScript changes can legitimately compile to identical
+        # JavaScript bytes. A committed receipt represents that many-to-one
+        # build result without fabricating a generated-file delta.
+        receipt_path=(
+            "metricguard/scanners/deep_scan/typescript/helper_build_identity.json"
+        ),
     ),
     "cs_ssa": HelperSpec(
         name="cs_ssa",
@@ -188,12 +200,18 @@ def present_binaries(spec: HelperSpec) -> list[Path]:
 
 
 def record(spec: HelperSpec) -> Path:
-    """Write the build-identity receipt for an untracked helper."""
+    """Write the build-identity receipt immediately after a successful build."""
     if spec.receipt_path is None:
-        raise ValueError(f"{spec.name} is a tracked helper and takes no receipt")
+        raise ValueError(f"{spec.name} has no receipt path")
     binaries = present_binaries(spec)
     if not binaries:
         raise FileNotFoundError(f"{spec.name}: no built binary to attest")
+    if spec.tracked and len(binaries) != len(spec.binaries):
+        present = {str(path.relative_to(REPO_ROOT)) for path in binaries}
+        missing = [path for path in spec.binaries if path not in present]
+        raise FileNotFoundError(
+            f"{spec.name}: generated outputs missing after build: {', '.join(missing)}"
+        )
     aggregate, per_file = source_aggregate(spec)
     receipt = {
         "schema_version": _SCHEMA_VERSION,
@@ -270,6 +288,12 @@ def _verify_tracked(spec: HelperSpec, binaries: list[Path]) -> list[str]:
 def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     problems: list[str] = []
     assert spec.receipt_path is not None
+    if spec.tracked and len(binaries) != len(spec.binaries):
+        present = {str(path.relative_to(REPO_ROOT)) for path in binaries}
+        missing = [path for path in spec.binaries if path not in present]
+        problems.append(
+            f"{spec.name}: required generated outputs are missing: {', '.join(missing)}"
+        )
     receipt_file = REPO_ROOT / spec.receipt_path
     if not receipt_file.is_file():
         problems.append(
@@ -312,6 +336,10 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     for path in binaries:
         rel = str(path.relative_to(REPO_ROOT))
         if rel not in recorded_binaries:
+            if spec.tracked:
+                problems.append(
+                    f"{spec.name}: receipt does not attest required output {rel}"
+                )
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != recorded_binaries[rel]:
@@ -328,16 +356,38 @@ def verify(spec: HelperSpec) -> list[str]:
     binaries = present_binaries(spec)
     if not binaries:
         return []
-    if spec.tracked:
-        return _verify_tracked(spec, binaries)
-    return _verify_receipt(spec, binaries)
+    if spec.receipt_path is not None:
+        return _verify_receipt(spec, binaries)
+    return _verify_tracked(spec, binaries)
+
+
+def build_and_record(spec: HelperSpec) -> Path:
+    """Build a receipt-backed tracked helper and attest the exact result."""
+    if spec.name != "ts_ssa":
+        raise ValueError(f"{spec.name}: no atomic build-and-record recipe")
+    build_dir = REPO_ROOT / "metricguard/scanners/deep_scan/typescript"
+    subprocess.run(
+        ("npm", "run", "build", "--silent"),
+        cwd=build_dir,
+        check=True,
+        timeout=300,
+    )
+    return record(spec)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     rec = sub.add_parser("record", help="write an untracked helper's receipt")
-    rec.add_argument("helper", choices=sorted(HELPERS))
+    rec.add_argument(
+        "helper",
+        choices=sorted(name for name, spec in HELPERS.items() if not spec.tracked),
+    )
+    build_rec = sub.add_parser(
+        "build-and-record",
+        help="atomically build and attest a receipt-backed tracked helper",
+    )
+    build_rec.add_argument("helper", choices=["ts_ssa"])
     ver = sub.add_parser("verify", help="verify helpers against the current source")
     ver.add_argument("helper", nargs="*", choices=sorted(HELPERS), default=None)
     args = parser.parse_args(argv)
@@ -345,6 +395,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "record":
         out = record(HELPERS[args.helper])
         print(f"recorded {out.relative_to(REPO_ROOT)}")
+        return 0
+    if args.command == "build-and-record":
+        out = build_and_record(HELPERS[args.helper])
+        print(f"built and recorded {out.relative_to(REPO_ROOT)}")
         return 0
 
     names = args.helper or sorted(HELPERS)
