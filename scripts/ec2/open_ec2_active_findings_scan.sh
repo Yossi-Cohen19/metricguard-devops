@@ -125,6 +125,11 @@ if ! [[ "$ATTEMPT_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "ERROR: MG_SCAN_ATTEMPT_ID contains unsupported characters." >&2
   exit 2
 fi
+if [ "${MG_EC2_UPLOAD:-0}" != "0" ]; then
+  echo "ERROR: MG_EC2_UPLOAD is disabled for provenance-gated fleet runs; " \
+    "per-repository upload occurs before shard completion." >&2
+  exit 2
+fi
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -1206,9 +1211,19 @@ set -euo pipefail
 set -x
 
 ACTIVE_SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+export REGION="${REGION}"
 EXPECTED_MAP_SHA="${SHARD_MAP_SHA}"
 ATTEMPT_ID="${ATTEMPT_ID}"
 FAILURE_REASON="bootstrap_or_upload_failure"
+PROVENANCE_EXIT_PREFIX="\${ACTIVE_SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
+export MG_SCAN_ROUND="${ROUND}"
+export MG_SCAN_SHARD_ID="S${SHARD}"
+export MG_SCAN_ATTEMPT_ID="${ATTEMPT_ID}"
+export MG_SCAN_REQUESTED_ENGINE="${BRANCH}"
+export MG_SCAN_SHARD_MAP_SHA256="${SHARD_MAP_SHA}"
+printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}}\n' \
+  "${BRANCH}" "S${SHARD}" "${ATTEMPT_ID}" "${ROUND}" "${SHARD_MAP_SHA}" \
+  > /tmp/shard_provenance.json
 active_shard_exit() {
   _exit_rc=\$?
   trap - EXIT
@@ -1217,8 +1232,18 @@ active_shard_exit() {
   kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
   _exit_engine="\${HEAD_SHA:-unverified}"
   _exit_map="\${EXPECTED_MAP_SHA}"
+  _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\${ACTIVE_SHARD_PREFIX}}"
   printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=${BRANCH} engine=%s map=%s attempt=${ATTEMPT_ID}\n' \
     "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > /tmp/shard_failed
+  if declare -F mg_publish_provenance_sidecars >/dev/null 2>&1; then
+    if [ -d "\${REPORT_DIR:-}" ] && find "\${REPORT_DIR}" -maxdepth 1 -name 'mg_*.json' -print -quit 2>/dev/null | grep -q .; then
+      mg_finalize_report_provenance "\${REPORT_DIR}" diagnostic-only failed || true
+    fi
+    mg_publish_provenance_sidecars "\$_exit_prefix" diagnostic-only failed || true
+  else
+    aws s3 cp /tmp/shard_provenance.json "\${_exit_prefix}/shard_provenance.json" --region ${REGION} || true
+  fi
+  aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
   aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
   aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
     "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
@@ -1226,8 +1251,7 @@ active_shard_exit() {
 }
 trap active_shard_exit EXIT
 
-# Hard deadline emits terminal evidence before shutdown.
-( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX}" diagnostic-only failed || true; else aws s3 cp /tmp/shard_provenance.json "\${PROVENANCE_EXIT_PREFIX}/shard_provenance.json" --region ${REGION} || true; fi; aws s3 cp /tmp/shard_failed "\${PROVENANCE_EXIT_PREFIX}/_FAILED" --region ${REGION} || true; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
 WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
@@ -1249,7 +1273,7 @@ ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 export DOTNET_ROOT=/usr/share/dotnet
 
 REGION="us-east-1"
-set +x  # stop tracing — secret region
+set +x
 GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
@@ -1269,6 +1293,8 @@ if [ "\$HEAD_SHA_NORMALIZED" != "${BRANCH}" ]; then
   exit 1
 fi
 echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
+export MG_ENGINE_COMMIT="\${HEAD_SHA}"
+source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
 unset GH_TOKEN GH_AUTH
 set -x
 
@@ -1281,6 +1307,8 @@ pip install -q --no-cache-dir -e ".[pro]" || pip install -q --no-cache-dir -e ".
 echo "=== pip install done ==="
 
 /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
+MG_RULE_REVISION=\$(python3 -c 'from metricguard.core.rulepack import get_active_rules_snapshot; print(get_active_rules_snapshot().content_root)')
+export MG_RULE_REVISION
 
 export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
 unset MG_RAW_JSON
@@ -1297,11 +1325,9 @@ if [ -n "${MG_M2_S3_CACHE:-}" ]; then
   chown -R ec2-user:ec2-user /home/ec2-user/.m2
 fi
 
-# ── Clone only this shard's repos ──────────────────────────────────
 SHARD_REPOS=(
 ${SHARD_REPO_LIST})
 
-# Injected from the launcher's auto-detected cross-org collision set (see above).
 COLLISION_NAMES="${COLLISION_NAMES}"
 REPOS_DIR="/opt/MetricGuard/repos"
 mkdir -p "\$REPOS_DIR"
@@ -1338,13 +1364,15 @@ for url in "\${SHARD_REPOS[@]}"; do
 done
 echo "" >> "\$SHAS_FILE"
 echo "}" >> "\$SHAS_FILE"
+export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
+mg_create_source_manifest \
+  "\$SHAS_FILE" /tmp/source_manifest.json "\$REPOS_DIR" "\$MG_SOURCE_MANIFEST_ID"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
 bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
   || { echo "ERROR: required SSA build dependency bootstrap failed"; exit 1; }
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
-# ── Enterprise license activation ──
 set +x
 ACT_STATUS=secret_fetch_failed
 aws secretsmanager get-secret-value --region ${REGION} \
@@ -1367,19 +1395,18 @@ if [ "\$ACT_STATUS" = "activated" ]; then MG_LIC_ENV=""; fi
 printf '{"shard":"S${SHARD}","round":"${ROUND}","activation_status":"%s","licensed_run":%s}\n' \
   "\$ACT_STATUS" "\$([ "\$ACT_STATUS" = "activated" ] && echo true || echo false)" \
   > /tmp/mg_activation_status.json
+mg_write_shard_provenance diagnostic-only in_progress
 echo "=== Enterprise activation: \$ACT_STATUS (fallback env: '\$MG_LIC_ENV') ==="
 tail -3 /tmp/mg_activate.log 2>/dev/null | grep -vi 'key' || true
 set -x
 
-# ── Run scan ───────────────────────────────────────────────────────
 echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
 set +e
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=\${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=\${HEAD_SHA} MG_RULE_REVISION=\${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=\$?
 set -e
 echo "=== Scan exit: \${SCAN_EXIT} ==="
 
-# ── Upload results ─────────────────────────────────────────────────
 REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
 REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
 set +e
@@ -1389,8 +1416,11 @@ SSA_HEALTH_EXIT=\$?
 set -e
 echo "=== Reports: executive=\${REPORT_COUNT} expected=${SHARD_COUNT} ==="
 echo "=== SSA health: \${SSA_HEALTH_RESULT} ==="
+printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
 
 SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+FAILURE_PREFIX="\${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
+PROVENANCE_EXIT_PREFIX="\${FAILURE_PREFIX}"
 SHARD_SUCCESS=0
 if [ "\${SCAN_EXIT}" -eq 0 ] && \
    [ "\${REPORT_COUNT}" -eq "${SHARD_COUNT}" ] && \
@@ -1402,28 +1432,30 @@ if [ "\${SHARD_SUCCESS}" -eq 1 ]; then
   kill "\${WATCHDOG_PID}" 2>/dev/null || true
   wait "\${WATCHDOG_PID}" 2>/dev/null || true
   [ ! -e /tmp/mg_watchdog_fired ] || { FAILURE_REASON="watchdog_timeout"; exit 124; }
-  # Recovery writes to the same logical shard prefix. Remove all prior attempt
-  # artifacts only after the replacement is locally complete and healthy, then
-  # publish _DONE last so consumers can never observe a mixed successful shard.
   aws s3 rm "\${SHARD_PREFIX}/" --recursive --exclude '*_LAUNCH' --region ${REGION} || exit 1
+  mg_finalize_report_provenance "\${REPORT_DIR}" canonical completed || {
+    FAILURE_REASON="canonical_provenance_finalization_failed"
+    exit 1
+  }
+  aws s3 cp /tmp/repo_shas.json "\${SHARD_PREFIX}/repo_shas.json" --region ${REGION} || exit 1
+  mg_publish_provenance_sidecars "\${SHARD_PREFIX}" canonical completed \
+    "\${SHARD_PREFIX}/ssa_build_provenance.json" || {
+    FAILURE_REASON="canonical_provenance_upload_failed"
+    exit 1
+  }
   aws s3 sync "\${REPORT_DIR}/" "\${SHARD_PREFIX}/" --exclude "oss_round*/*" --region ${REGION} || exit 1
   printf 'SHARD_S${SHARD}_COMPLETE reports=%s expected=${SHARD_COUNT} ssa_health=healthy engine=%s map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' \
     "\${REPORT_COUNT}" "\${HEAD_SHA}" > /tmp/shard_done
 else
-  FAILURE_PREFIX="\${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
-  aws s3 sync "\${REPORT_DIR}/" "\${FAILURE_PREFIX}/reports/" --exclude "oss_round*/*" --region ${REGION} || exit 1
-  printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
-  aws s3 cp /tmp/ssa_health.txt "\${FAILURE_PREFIX}/ssa_health.txt" --region ${REGION} || exit 1
+  mg_publish_failed_attempt "\${REPORT_DIR}" "\${FAILURE_PREFIX}" \
+    "\${FAILURE_PREFIX}/reports/" || {
+    FAILURE_REASON="failed_attempt_publication_failed"
+    exit 1
+  }
   FAILURE_REASON="scan_or_ssa_health_failed reports=\${REPORT_COUNT} exit=\${SCAN_EXIT} ssa_health=\${SSA_HEALTH_RESULT}"
   exit 1
 fi
 aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log "\${SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
-[ -s /tmp/repo_shas.json ] || { echo "ERROR: source provenance is missing"; exit 1; }
-aws s3 cp /tmp/repo_shas.json "\${SHARD_PREFIX}/repo_shas.json" --region ${REGION} || exit 1
-if [ -f /tmp/mg_activation_status.json ]; then
-  aws s3 cp /tmp/mg_activation_status.json "\${SHARD_PREFIX}/mg_activation_status.json" --region ${REGION} || true
-fi
-aws s3 cp /tmp/ssa_build_provenance.json "\${SHARD_PREFIX}/ssa_build_provenance.json" --region ${REGION} || exit 1
 if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
   aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl "\${SHARD_PREFIX}/scan_task_slow_census.jsonl" --region ${REGION} || true
 fi
