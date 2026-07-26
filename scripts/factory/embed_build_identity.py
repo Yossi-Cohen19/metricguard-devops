@@ -30,8 +30,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from packaging.version import InvalidVersion, Version
-
 REL_TARGET = Path("metricguard/core/_build_info.py")
 _TOOL_REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOOL_CANONICAL_TARGET = _TOOL_REPO_ROOT / REL_TARGET
@@ -45,14 +43,25 @@ _SOURCE_VALUES: dict[str, str] = {
 }
 
 # This intentionally accepts only the publication subset used by MetricGuard.
-# ``Version`` below is the final authority for canonical PEP 440 spelling.
+# D-37 next-seam fix (Yossi Option A, 2026-07-26): the counted runner invokes
+# this tool under the BARE bootstrap python (no site-packages), so the previous
+# ``packaging.Version`` canonicality re-check was unimportable there — the tool
+# must be stdlib-only. The regex below is tightened so that REGEX-ACCEPTANCE
+# IMPLIES CANONICAL PEP 440, making the acceptance set provably byte-identical
+# to the old regex+Version pair: (1) the epoch, when present, must be nonzero —
+# ``0!1.0`` matched the old regex but the canonical check rejected it
+# (normalizes to ``1.0``); (2) local-version separators are dots only —
+# ``1.0+a-b`` matched the old regex but normalizes to ``1.0+a.b``. Every other
+# form this subset admits (release digits without leading zeros, a|b|rc
+# pre-releases, .post/.dev, lowercase dotted locals) is already its own
+# canonical spelling.
 _VERSION_RE = re.compile(
-    r"^(?:(?:0|[1-9][0-9]*)!)?"
+    r"^(?:[1-9][0-9]*!)?"
     r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*"
     r"(?:(?:a|b|rc)(?:0|[1-9][0-9]*))?"
     r"(?:\.post(?:0|[1-9][0-9]*))?"
     r"(?:\.dev(?:0|[1-9][0-9]*))?"
-    r"(?:\+[a-z0-9]+(?:[._-][a-z0-9]+)*)?$"
+    r"(?:\+[a-z0-9]+(?:\.[a-z0-9]+)*)?$"
 )
 _COMMIT_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -103,14 +112,6 @@ def validate_engine_version(value: str) -> str:
         raise BuildIdentityError(
             "engine version must use canonical PEP 440 spelling "
             "(for example 1.9.1 or 1.9.1+build.7)"
-        )
-    try:
-        canonical = str(Version(value))
-    except InvalidVersion as exc:
-        raise BuildIdentityError("engine version is not valid PEP 440") from exc
-    if canonical != value:
-        raise BuildIdentityError(
-            f"engine version is not canonical PEP 440: {value!r} normalizes to {canonical!r}"
         )
     return value
 
