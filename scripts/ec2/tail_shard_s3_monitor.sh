@@ -23,6 +23,16 @@ metricguard_terminal_shard_marker() {
   return 3
 }
 
+metricguard_filter_live_log() {
+  sed -E \
+    -e '/^\+ true$/d' \
+    -e '/^\+ sleep 10$/d' \
+    -e '/^\+ aws s3 cp .*\/shard-S[0-9]+\.live\.log --region [^ ]+ --only-show-errors$/d' \
+    -e 's/\+ true//g' \
+    -e 's/\+ sleep 10//g' \
+    -e 's#\+ aws s3 cp .*\/shard-S[0-9]+\.live\.log --region [^ ]+ --only-show-errors##g'
+}
+
 metricguard_emit_s3_log_delta() {
   local uri="${1:?S3 log URI is required}"
   local region="${2:?region is required}"
@@ -31,16 +41,18 @@ metricguard_emit_s3_log_delta() {
   local size
 
   METRICGUARD_LOG_CURSOR="${cursor}"
+  METRICGUARD_LOG_AVAILABLE=0
   if ! aws s3 cp "${uri}" "${destination}" --region "${region}" \
     --only-show-errors 2>/dev/null; then
     return 0
   fi
+  METRICGUARD_LOG_AVAILABLE=1
   size=$(LC_ALL=C wc -c <"${destination}" | tr -d '[:space:]')
   if [ "${size}" -lt "${cursor}" ]; then
     cursor=0
   fi
   if [ "${size}" -gt "${cursor}" ]; then
-    tail -c "+$((cursor + 1))" "${destination}"
+    tail -c "+$((cursor + 1))" "${destination}" | metricguard_filter_live_log
   fi
   METRICGUARD_LOG_CURSOR="${size}"
 }
@@ -56,7 +68,7 @@ metricguard_monitor_shard_via_s3() {
   local final_log="${prefix}/shard-${shard_id}.log"
   local poll_seconds="${MG_TAIL_POLL_SECONDS:-15}"
   local terminal_polls=0
-  local marker_status state now cursor=0
+  local marker_status state now cursor=0 live_log_available=0
   local download
 
   if ! [[ "${poll_seconds}" =~ ^[1-9][0-9]*$ ]]; then
@@ -75,6 +87,7 @@ metricguard_monitor_shard_via_s3() {
     metricguard_emit_s3_log_delta \
       "${live_log}" "${region}" "${download}" "${cursor}"
     cursor="${METRICGUARD_LOG_CURSOR}"
+    live_log_available="${METRICGUARD_LOG_AVAILABLE}"
 
     metricguard_terminal_shard_marker "${round}" "${region}" "${shard_id}"
     marker_status=$?
@@ -96,7 +109,9 @@ metricguard_monitor_shard_via_s3() {
     case "${state}" in
       pending|running)
         terminal_polls=0
-        echo "${now} ${shard_id}: EC2=${state}; waiting for _DONE/_FAILED"
+        if [ "${live_log_available}" -ne 1 ]; then
+          echo "${now} ${shard_id}: EC2=${state}; waiting for live log"
+        fi
         ;;
       stopping|stopped|shutting-down|terminated|None|"")
         terminal_polls=$((terminal_polls + 1))

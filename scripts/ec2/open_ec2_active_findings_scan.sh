@@ -1261,7 +1261,8 @@ trap active_shard_exit EXIT
 # The scan security group intentionally has no ingress. Publish a rolling copy
 # of the wrapper log so VS Code tasks can tail useful output through S3 without
 # opening SSH. The terminal path below replaces this with the final log.
-( while true; do
+( set +x
+  while true; do
     aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
       "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.live.log" \
       --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
