@@ -31,6 +31,10 @@
 #   isolation while the new Java recovery is validated.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
+#   Required before a fleet launch: render and size every shard without AWS:
+#   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_BRANCH=<full-sha> \
+#     bash scripts/ec2/open_ec2_active_findings_scan.sh <fresh-round>
+#   Add MG_USER_DATA_REPORT=/tmp/user-data.tsv for a machine-readable table.
 # Est. scan wall: ~35m plus clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
@@ -118,6 +122,11 @@ fi
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
 if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
+USER_DATA_REPORT="${MG_USER_DATA_REPORT:-}"
+if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_USER_DATA_REPORT requires MG_VALIDATE_USER_DATA_ONLY=1." >&2
   exit 2
 fi
 USER_DATA_LIMIT_BYTES=16384
@@ -933,10 +942,11 @@ echo ""
 
 # A real launch first renders every selected payload in a no-AWS subprocess.
 # This guarantees EC2's 16 KiB user-data limit before S3 marker quarantine or
-# any instance creation. The environment sentinel prevents recursion.
-if [ "$VALIDATE_USER_DATA_ONLY" != "1" ] && [ "${MG_USER_DATA_PREFLIGHT_DONE:-0}" != "1" ]; then
+# any instance creation. Validation-only mode exits after rendering, so it
+# cannot recurse and no externally supplied sentinel can bypass the preflight.
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo ">>> Rendering all selected user-data payloads before AWS preflight..."
-  MG_VALIDATE_USER_DATA_ONLY=1 MG_USER_DATA_PREFLIGHT_DONE=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
+  MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
     bash "$0" "$ROUND" || {
       echo "ERROR: user-data preflight failed; no AWS state was changed." >&2
       exit 2
@@ -1026,6 +1036,16 @@ declare -a INSTANCE_IDS
 declare -a INSTANCE_SHARDS
 declare -a FAILED_SHARDS
 declare -a RECOVERY_PRIOR_ATTEMPTS
+declare -a USER_DATA_WARNING_ROWS
+USER_DATA_WARNING_ROWS=()
+
+if [ -n "$USER_DATA_REPORT" ]; then
+  printf 'round_id\tengine_sha\tattempt_id\tshard\trepo_count\tbytes\tlimit_bytes\twarning_threshold_bytes\tpercent\tstatus\n' \
+    > "$USER_DATA_REPORT" || {
+      echo "ERROR: cannot initialize user-data report: $USER_DATA_REPORT" >&2
+      exit 2
+    }
+fi
 
 # MG_ONLY_SHARDS was normalized and validated before AWS preflight above.
 
@@ -1494,13 +1514,31 @@ USERDATA_EOF
 
   USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
   echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes"
+  USER_DATA_PERCENT=$(awk -v bytes="$USER_DATA_BYTES" -v limit="$USER_DATA_LIMIT_BYTES" \
+    'BEGIN { printf "%.2f", (100 * bytes) / limit }')
+  USER_DATA_STATUS="OK"
   if [ "$USER_DATA_BYTES" -gt "$USER_DATA_LIMIT_BYTES" ]; then
+    USER_DATA_STATUS="OVER_LIMIT"
+  elif [ "$USER_DATA_BYTES" -ge "$USER_DATA_WARNING_BYTES" ]; then
+    USER_DATA_STATUS="WARN"
+  fi
+  if [ -n "$USER_DATA_REPORT" ]; then
+    printf '%s\t%s\t%s\tS%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+      "$ROUND" "$BRANCH" "$ATTEMPT_ID" "$SHARD" "$SHARD_COUNT" \
+      "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" "$USER_DATA_WARNING_BYTES" \
+      "$USER_DATA_PERCENT" "$USER_DATA_STATUS" >> "$USER_DATA_REPORT" || {
+        echo "ERROR: cannot append to user-data report: $USER_DATA_REPORT" >&2
+        exit 2
+      }
+  fi
+  if [ "$USER_DATA_STATUS" = "OVER_LIMIT" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds EC2's ${USER_DATA_LIMIT_BYTES}-byte limit" >&2
     exit 2
-  elif [ "$USER_DATA_BYTES" -ge "$USER_DATA_WARNING_BYTES" ]; then
+  elif [ "$USER_DATA_STATUS" = "WARN" ]; then
     printf 'WARNING: shard S%s user data uses %s/%s bytes (>= %s%% warning threshold at %s bytes)\n' \
       "$SHARD" "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" \
       "$USER_DATA_WARNING_PERCENT" "$USER_DATA_WARNING_BYTES" >&2
+    USER_DATA_WARNING_ROWS+=("S${SHARD}=${USER_DATA_BYTES}")
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
     continue
@@ -1570,6 +1608,14 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  if [ "${#USER_DATA_WARNING_ROWS[@]}" -gt 0 ]; then
+    printf 'WARNING: USER-DATA HEADROOM SUMMARY: %s shard(s) at or above %s%% of %s bytes:\n' \
+      "${#USER_DATA_WARNING_ROWS[@]}" "$USER_DATA_WARNING_PERCENT" \
+      "$USER_DATA_LIMIT_BYTES" >&2
+    for _warning_row in "${USER_DATA_WARNING_ROWS[@]}"; do
+      printf 'WARNING:   %s bytes\n' "${_warning_row/=/: }" >&2
+    done
+  fi
   echo "All selected shard user-data payloads fit EC2's ${USER_DATA_LIMIT_BYTES}-byte limit."
   exit 0
 fi
