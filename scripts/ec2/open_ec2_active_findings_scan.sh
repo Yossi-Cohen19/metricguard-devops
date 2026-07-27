@@ -1235,6 +1235,8 @@ active_shard_exit() {
   [ "\$_exit_rc" -ne 0 ] || return
   set +e
   kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
+  kill "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
+  wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
   _exit_engine="\${HEAD_SHA:-unverified}"
   _exit_map="\${EXPECTED_MAP_SHA}"
   _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\${ACTIVE_SHARD_PREFIX}}"
@@ -1248,13 +1250,24 @@ active_shard_exit() {
   else
     aws s3 cp /tmp/shard_provenance.json "\${_exit_prefix}/shard_provenance.json" --region ${REGION} || true
   fi
-  aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
-  aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
   aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
     "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
+  aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
+  aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
   shutdown -h now || true
 }
 trap active_shard_exit EXIT
+
+# The scan security group intentionally has no ingress. Publish a rolling copy
+# of the wrapper log so VS Code tasks can tail useful output through S3 without
+# opening SSH. The terminal path below replaces this with the final log.
+( while true; do
+    aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
+      "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.live.log" \
+      --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
+    sleep 10
+  done ) &
+LIVE_LOG_UPLOAD_PID=\$!
 
 ( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX}" diagnostic-only failed || true; else aws s3 cp /tmp/shard_provenance.json "\${PROVENANCE_EXIT_PREFIX}/shard_provenance.json" --region ${REGION} || true; fi; aws s3 cp /tmp/shard_failed "\${PROVENANCE_EXIT_PREFIX}/_FAILED" --region ${REGION} || true; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
 WATCHDOG_PID=\$!
@@ -1436,6 +1449,8 @@ fi
 if [ "\${SHARD_SUCCESS}" -eq 1 ]; then
   kill "\${WATCHDOG_PID}" 2>/dev/null || true
   wait "\${WATCHDOG_PID}" 2>/dev/null || true
+  kill "\${LIVE_LOG_UPLOAD_PID}" 2>/dev/null || true
+  wait "\${LIVE_LOG_UPLOAD_PID}" 2>/dev/null || true
   [ ! -e /tmp/mg_watchdog_fired ] || { FAILURE_REASON="watchdog_timeout"; exit 124; }
   aws s3 rm "\${SHARD_PREFIX}/" --recursive --exclude '*_LAUNCH' --region ${REGION} || exit 1
   mg_finalize_report_provenance "\${REPORT_DIR}" canonical completed || {

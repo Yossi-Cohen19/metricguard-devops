@@ -23,14 +23,41 @@ metricguard_terminal_shard_marker() {
   return 3
 }
 
+metricguard_emit_s3_log_delta() {
+  local uri="${1:?S3 log URI is required}"
+  local region="${2:?region is required}"
+  local destination="${3:?temporary destination is required}"
+  local cursor="${4:-0}"
+  local size
+
+  METRICGUARD_LOG_CURSOR="${cursor}"
+  if ! aws s3 cp "${uri}" "${destination}" --region "${region}" \
+    --only-show-errors 2>/dev/null; then
+    return 0
+  fi
+  size=$(LC_ALL=C wc -c <"${destination}" | tr -d '[:space:]')
+  if [ "${size}" -lt "${cursor}" ]; then
+    cursor=0
+  fi
+  if [ "${size}" -gt "${cursor}" ]; then
+    tail -c "+$((cursor + 1))" "${destination}"
+  fi
+  METRICGUARD_LOG_CURSOR="${size}"
+}
+
 metricguard_monitor_shard_via_s3() {
   local round="${1:?round is required}"
   local region="${2:?region is required}"
   local shard_id="${3:?shard id is required}"
   local tag="${4:?instance tag is required}"
+  local bucket="${MG_SCAN_S3_BUCKET:-metricguard-mega-scans-REDACTED}"
+  local prefix="s3://${bucket}/${round}/shard-${shard_id}"
+  local live_log="${prefix}/shard-${shard_id}.live.log"
+  local final_log="${prefix}/shard-${shard_id}.log"
   local poll_seconds="${MG_TAIL_POLL_SECONDS:-15}"
   local terminal_polls=0
-  local marker_status state now
+  local marker_status state now cursor=0
+  local download
 
   if ! [[ "${poll_seconds}" =~ ^[1-9][0-9]*$ ]]; then
     echo "ERROR: MG_TAIL_POLL_SECONDS must be a positive integer." >&2
@@ -38,13 +65,25 @@ metricguard_monitor_shard_via_s3() {
   fi
 
   echo "SSH is unavailable; monitoring ${shard_id} through EC2 state and S3 markers."
+  echo "Streaming ${live_log} when new bytes arrive."
   echo "A completed shard exits green; a real _FAILED marker exits red."
   echo "----"
 
+  download=$(mktemp "/tmp/metricguard-${shard_id}-tail.XXXXXX") || return 2
+
   while true; do
+    metricguard_emit_s3_log_delta \
+      "${live_log}" "${region}" "${download}" "${cursor}"
+    cursor="${METRICGUARD_LOG_CURSOR}"
+
     metricguard_terminal_shard_marker "${round}" "${region}" "${shard_id}"
     marker_status=$?
-    [ "${marker_status}" -eq 3 ] || return "${marker_status}"
+    if [ "${marker_status}" -ne 3 ]; then
+      metricguard_emit_s3_log_delta \
+        "${final_log}" "${region}" "${download}" "${cursor}"
+      rm -f -- "${download}"
+      return "${marker_status}"
+    fi
 
     state=$(aws ec2 describe-instances \
       --region "${region}" \
@@ -64,6 +103,7 @@ metricguard_monitor_shard_via_s3() {
         echo "${now} ${shard_id}: EC2=${state:-not-found}; waiting for final marker (${terminal_polls}/3)"
         if [ "${terminal_polls}" -ge 3 ]; then
           echo "ERROR: ${shard_id} ended without a _DONE or _FAILED marker." >&2
+          rm -f -- "${download}"
           return 2
         fi
         ;;
