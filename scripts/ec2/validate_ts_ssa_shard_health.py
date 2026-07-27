@@ -47,7 +47,11 @@ _HEALTHY_JAVA_STATUSES = {
 # status keep counting it) but validates healthy when — and only when — every
 # claimed unit carries a coherent proof entry. Near-miss (missing/invalid
 # proof field, count mismatch, duplicate unit) stays unhealthy.
-_ALLOWED_GO_DEGRADED_STATUSES = {"upstream_type_broken", "generated_sources_absent"}
+_ALLOWED_GO_DEGRADED_STATUSES = {
+    "upstream_type_broken",
+    "generated_sources_absent",
+    "production_analysis_failure_attributed",
+}
 _GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
 # The analyzer's production-type-error warning is the EVIDENCE the
 # `upstream_type_broken` class is built on, and the class's eligibility check
@@ -57,6 +61,43 @@ _GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
 # against the positive proof, one entry per accepted module and never more.
 _GO_UPSTREAM_EVIDENCE_MARKER = "production package(s) carry type-check errors"
 _GO_GENERATED_WARNING_PREFIX = "Go SSA module generated sources absent ("
+_GO_ATTRIBUTED_WARNING_PREFIX = (
+    "Go SSA module production analysis failures attributed ("
+)
+_GO_ATTRIBUTED_CLASSES = {
+    "cgo/build-constraint",
+    "generated-symbol",
+    "dependency",
+    "type-error",
+}
+_GO_ATTRIBUTED_FAILURE_KEYS = {
+    "failure_index",
+    "package",
+    "error_class",
+    "go_error_kind",
+    "error_line",
+    "proof_kind",
+    "proof_detail",
+}
+_GO_ATTRIBUTED_PROOF_KINDS = {
+    "cgo/build-constraint": {
+        "cgo_disabled",
+        "goos_build_constraint",
+        "dependency_build_constraint",
+    },
+    "generated-symbol": {
+        "go_generate_output_absent",
+        "proto_generated_absent",
+        "yacc_generated_absent",
+        "goin_template_output_absent",
+        "embed_pattern_unmatched",
+    },
+    "dependency": {
+        "resolved_dep_symbol",
+        "resolved_dep_type",
+    },
+    "type-error": {"compiler_type_error"},
+}
 _ALLOWED_JAVA_DEGRADED_STATUSES = {
     "reactor_unresolvable_cold_host",
     "build_toolchain_unavailable",
@@ -498,6 +539,102 @@ def _coherent_generated_sources_absent_count(
     return coherent
 
 
+def _go_attributed_proof_tuple(entry: dict[str, Any]) -> tuple[Any, ...]:
+    # One canonical string keeps malformed warning-side values comparable
+    # without ever raising TypeError while sorting unlike Python types. The
+    # coherent proof side is still exact-type validated before it reaches here.
+    return (json.dumps(entry, sort_keys=True, separators=(",", ":"), default=str),)
+
+
+def _coherent_production_analysis_failure_attributed_proofs(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> list[dict[str, Any]]:
+    raw = block.get("production_analysis_failure_attributed_modules")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        problems.append(
+            f"{label}:production_analysis_failure_attributed_modules=invalid"
+        )
+        return []
+    coherent: list[dict[str, Any]] = []
+    seen_roots: set[str] = set()
+    expected_keys = {
+        "module_root",
+        "download_all_ok",
+        "production_failure_count",
+        "attributed_failure_count",
+        "unattributed_failure_count",
+        "failures",
+    }
+    for index, entry in enumerate(raw):
+        entry_label = (
+            f"{label}:production_analysis_failure_attributed_modules[{index}]"
+        )
+        if not isinstance(entry, dict) or set(entry) != expected_keys:
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        root = entry.get("module_root")
+        total = entry.get("production_failure_count")
+        attributed = entry.get("attributed_failure_count")
+        unattributed = entry.get("unattributed_failure_count")
+        failures = entry.get("failures")
+        valid = (
+            isinstance(root, str)
+            and bool(root.strip())
+            and root not in seen_roots
+            and entry.get("download_all_ok") is True
+            and type(total) is int
+            and total > 0
+            and type(attributed) is int
+            and attributed == total
+            and type(unattributed) is int
+            and unattributed == 0
+            and isinstance(failures, list)
+            and len(failures) == total
+        )
+        if not valid:
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        failures_valid = True
+        for failure_index, failure in enumerate(failures):
+            failure_label = f"{entry_label}.failures[{failure_index}]"
+            if not isinstance(failure, dict) or set(failure) != _GO_ATTRIBUTED_FAILURE_KEYS:
+                problems.append(f"{failure_label}=incoherent")
+                failures_valid = False
+                continue
+            error_class = failure.get("error_class")
+            proof_kind = failure.get("proof_kind")
+            strings_valid = all(
+                isinstance(failure.get(key), str)
+                and bool(failure[key].strip())
+                and "\x00" not in failure[key]
+                for key in (
+                    "package",
+                    "go_error_kind",
+                    "error_line",
+                    "proof_kind",
+                    "proof_detail",
+                )
+            )
+            if not (
+                type(failure.get("failure_index")) is int
+                and failure["failure_index"] == failure_index
+                and error_class in _GO_ATTRIBUTED_CLASSES
+                and proof_kind in _GO_ATTRIBUTED_PROOF_KINDS.get(error_class, set())
+                and failure.get("go_error_kind") in {"list", "parse", "type", "unknown"}
+                and (error_class != "type-error" or failure.get("go_error_kind") == "type")
+                and strings_valid
+            ):
+                problems.append(f"{failure_label}=incoherent")
+                failures_valid = False
+        if not failures_valid:
+            continue
+        seen_roots.add(str(root))
+        coherent.append(entry)
+    return coherent
+
+
 def _coherent_java_allowed_counts(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> tuple[dict[str, int], list[tuple[str, str, str, str]]]:
@@ -766,6 +903,12 @@ def _validate_go(
     generated_coherent = _coherent_generated_sources_absent_count(
         block, label, problems
     )
+    attributed_proofs = (
+        _coherent_production_analysis_failure_attributed_proofs(
+            block, label, problems
+        )
+    )
+    attributed_coherent = len(attributed_proofs)
     health = block["health_status"]
     health_counts = _counter_map(health, "health_status", label, problems)
     health_total = 0
@@ -773,6 +916,7 @@ def _validate_go(
     benign_skips = 0
     upstream_claims = 0
     generated_claims = 0
+    attributed_claims = 0
     if not health_counts:
         problems.append(f"{label}:health_status=invalid")
     else:
@@ -786,6 +930,8 @@ def _validate_go(
                 upstream_claims += raw_count
             elif status == "generated_sources_absent":
                 generated_claims += raw_count
+            elif status == "production_analysis_failure_attributed":
+                attributed_claims += raw_count
             if status not in (_HEALTHY_GO_STATUSES | _ALLOWED_GO_DEGRADED_STATUSES):
                 problems.append(f"{label}:health_status={status}")
     # Allowed-class coherence, PER CLASS: every claimed module needs exactly
@@ -801,6 +947,12 @@ def _validate_go(
             f"{label}:generated_sources_absent_proof_mismatch="
             f"claims:{generated_claims},proofs:{generated_coherent}"
         )
+    if attributed_claims != attributed_coherent:
+        problems.append(
+            f"{label}:production_analysis_failure_attributed_proof_mismatch="
+            f"claims:{attributed_claims},proofs:{attributed_coherent}"
+        )
+    attributed_warning_proofs: list[dict[str, Any]] = []
     if isinstance(block.get("errors"), list):
         def _warning_count(prefix: str) -> int:
             return sum(
@@ -823,15 +975,92 @@ def _validate_go(
                 f"{label}:generated_sources_absent_warning_mismatch="
                 f"claims:{generated_claims},warnings:{generated_warnings}"
             )
+        for error_index, error_entry in enumerate(block["errors"]):
+            if not isinstance(error_entry, dict):
+                continue
+            marked = (
+                error_entry.get("allowed_degradation_class")
+                == "production_analysis_failure_attributed"
+            )
+            prefixed = isinstance(error_entry.get("message"), str) and error_entry[
+                "message"
+            ].startswith(_GO_ATTRIBUTED_WARNING_PREFIX)
+            if not (marked or prefixed):
+                continue
+            proof = {
+                key: error_entry.get(key)
+                for key in (
+                    "module_root",
+                    "download_all_ok",
+                    "production_failure_count",
+                    "attributed_failure_count",
+                    "unattributed_failure_count",
+                    "failures",
+                )
+            }
+            total = proof["production_failure_count"]
+            expected_message = (
+                "Go SSA module production analysis failures attributed ("
+                f"{total} failure(s); {proof['unattributed_failure_count']} "
+                f"unattributed): {proof['module_root']}"
+            )
+            expected_scope = (
+                f"module:{Path(str(proof['module_root'])).name}"
+            )
+            if (
+                not marked
+                or not prefixed
+                or str(error_entry.get("level", "")).strip().lower() != "warning"
+                or error_entry.get("scope") != expected_scope
+                or error_entry.get("message") != expected_message
+            ):
+                problems.append(
+                    f"{label}:errors[{error_index}]="
+                    "invalid_attributed_failure_warning"
+                )
+                continue
+            attributed_warning_proofs.append(proof)
+    if attributed_claims != len(attributed_warning_proofs):
+        problems.append(
+            f"{label}:production_analysis_failure_attributed_warning_mismatch="
+            f"claims:{attributed_claims},warnings:{len(attributed_warning_proofs)}"
+        )
+    if sorted(
+        _go_attributed_proof_tuple(proof) for proof in attributed_proofs
+    ) != sorted(
+        _go_attributed_proof_tuple(proof) for proof in attributed_warning_proofs
+    ):
+        problems.append(
+            f"{label}:production_analysis_failure_attributed_warning_proof_mismatch"
+        )
     upstream_accepted = (
         upstream_claims if upstream_claims == upstream_coherent else -1
     )
     generated_accepted = (
         generated_claims if generated_claims == generated_coherent else -1
     )
+    attributed_accepted = (
+        attributed_claims
+        if (
+            attributed_claims == attributed_coherent
+            and attributed_claims == len(attributed_warning_proofs)
+            and sorted(
+                _go_attributed_proof_tuple(proof) for proof in attributed_proofs
+            )
+            == sorted(
+                _go_attributed_proof_tuple(proof)
+                for proof in attributed_warning_proofs
+            )
+        )
+        else -1
+    )
     allowed_accepted = (
-        upstream_accepted + generated_accepted
-        if upstream_accepted >= 0 and generated_accepted >= 0
+        upstream_accepted + generated_accepted + attributed_accepted
+        if (
+            upstream_accepted >= 0
+            and generated_accepted >= 0
+            and attributed_accepted >= 0
+        )
         else -1
     )
     analysis = block["analysis_status"]
@@ -841,6 +1070,10 @@ def _validate_go(
         allowed_analysis = allowed_analysis | {"upstream_type_broken"}
     if generated_accepted > 0:
         allowed_analysis = allowed_analysis | {"generated_sources_absent"}
+    if attributed_accepted > 0:
+        allowed_analysis = allowed_analysis | {
+            "production_analysis_failure_attributed"
+        }
     if any(
         not isinstance(status, str)
         or status.strip().lower() not in allowed_analysis
