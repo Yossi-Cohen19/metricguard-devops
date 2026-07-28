@@ -1036,14 +1036,6 @@ def _csharp_degraded_build_receipt_tuple(
     )
 
 
-# _csharp_degraded_build_receipt_tuple's fixed field order puts
-# workspace_failures_total second-to-last (index -2, right before the
-# canonical_failures JSON blob) — used below to recover each attributed
-# unit's raw workspace-failure count from its already-coherence-validated
-# proof tuple, without re-deriving coherence a second time.
-_CSHARP_DEGRADED_BUILD_PROOF_WORKSPACE_FAILURES_TOTAL_INDEX = -2
-
-
 def _csharp_degraded_build_proofs(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> list[tuple[Any, ...]]:
@@ -1130,6 +1122,106 @@ def _csharp_degraded_build_proofs(
         seen.add(str(project))
         proofs.append(_csharp_degraded_build_receipt_tuple(entry, class_field="class"))
     return proofs
+
+
+# AD-review adversarial round (post ee5ddc63d, BLOCKED 3a759fec2): the prior
+# fix used a single POOLED, unit-blind, class-blind scalar
+# (accepted_recoveries + sum of every attributed unit's raw
+# workspace_failures_total) to forgive nonproduction error_class counts.
+# That let ANY attributed unit's failure count "pay for" ANY OTHER
+# error_class, including production-relevant classes a completely
+# different, genuinely unattributed unit produced (Attack B: a
+# non_csharp_project attribution silently forgave a hidden
+# missing_project_reference hit from an unrelated "healthy" unit).
+#
+# Replaced with a per-unit, per-class budget: each COHERENT attributed
+# unit may forgive only the specific error_class(es) its OWN
+# failures[].failure_kind entries deterministically produce — no
+# cross-subsidy between units (a unit's budget is derived solely from its
+# own failures) and no cross-subsidy between classes (a unit's
+# non_csharp_project failure can never pay for a missing_project_reference
+# hit, or vice versa). The mapping below is intentionally narrow: it
+# includes ONLY correspondences that hold unconditionally in
+# cs_scanner.py's classify_cs_error_class, regardless of project role —
+# anything role/context-dependent (a *_build_gap / stale_* demotion) is
+# left unmapped on purpose, so this budget never guesses which of several
+# possible role-dependent outcomes a diagnostic actually became (a guess
+# would reopen the same over-forgiving hole). ``degraded_build``'s
+# separate, PRE-EXISTING (not introduced by AD condition 2/this fix)
+# count-bound exemption in both call sites below is left untouched — it
+# has the same pooled-scalar shape as Attack B (bounded by
+# accepted_recoveries + accepted_attributed_builds report-wide, not tied
+# to a specific unit's kinds), but neither canary nor the adversarial
+# review exercises it; flagged here as a parallel, not-yet-attacked
+# residual for separate follow-up rather than folded into this fix.
+_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES: dict[str, frozenset[str]] = {
+    # "...referenced project ... does not exist" / "Project file not
+    # found: '...'" — classify_cs_error_class's missing_project_reference
+    # branch matches this shape as its FIRST-priority, unconditional
+    # classification. If the OBSERVED error_class is genuinely
+    # "missing_project_reference" (not one of its nonproduction/stale
+    # demotions), the role-based override did NOT fire for that
+    # occurrence, so this correspondence is exact by construction.
+    "broken_project_reference": frozenset({"missing_project_reference"}),
+}
+
+
+def _csharp_non_csharp_project_extension_recognized(native_diagnostic: str) -> bool:
+    """Mirrors cs_scanner.py:474 ``_cs_non_csharp_project_warning`` exactly,
+    standalone (this validator does not import cs_scanner.py): unconditional
+    — no role/path check — so it is safe to use as a budget source."""
+    ml = native_diagnostic.lower()
+    if "not associated with a language" not in ml:
+        return False
+    return any(
+        ext in ml for ext in (".fsproj", ".shproj", ".esproj", ".sfproj", ".vcxproj")
+    )
+
+
+def _csharp_attributed_explainable_class_budget(
+    block: dict[str, Any], attributed_build_proofs: list[tuple[Any, ...]]
+) -> dict[str, int]:
+    """Per-class budget: the number of DISTINCT coherent attributed units
+    that have at least one failure deterministically explaining that
+    Python error_class. A unit contributes at most 1 per class (matching
+    how ``error_classes`` itself counts unit-membership in a class, via
+    ``_cs_error_classes``'s per-summary SET — not raw diagnostic-line
+    counts), and never contributes to a class its own failures do not
+    explain."""
+    coherent_projects = {proof[0] for proof in attributed_build_proofs}
+    raw = block.get("allowed_degraded_projects")
+    budget: dict[str, int] = {}
+    if not isinstance(raw, list):
+        return budget
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("class") != "degraded_build_attributed":
+            continue
+        if entry.get("project") not in coherent_projects:
+            continue
+        failures = entry.get("failures")
+        if not isinstance(failures, list):
+            continue
+        unit_classes: set[str] = set()
+        for failure in failures:
+            if not isinstance(failure, dict):
+                continue
+            kind = failure.get("failure_kind")
+            native = failure.get("native_diagnostic")
+            if kind == "non_csharp_project":
+                if isinstance(native, str) and _csharp_non_csharp_project_extension_recognized(
+                    native
+                ):
+                    unit_classes.add("non_csharp_project_ignored")
+                continue
+            if isinstance(kind, str):
+                explainable = _CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES.get(kind)
+                if explainable:
+                    unit_classes |= explainable
+        for cls in unit_classes:
+            budget[cls] = budget.get(cls, 0) + 1
+    return budget
 
 
 def _validate_go(
@@ -1781,6 +1873,17 @@ def _validate_csharp(
     allowed_recovery_count = len(allowed_recovery_proofs)
     attributed_build_proofs = _csharp_degraded_build_proofs(block, label, problems)
     attributed_build_count = len(attributed_build_proofs)
+    # Computed early (before the status-breakdown / mixed-status checks
+    # below) so both the mixed-status exemption and the
+    # warning_error_class_mismatch reconciliation share the SAME per-unit,
+    # per-class budget — see _csharp_attributed_explainable_class_budget's
+    # docstring for the full adversarial-review justification.
+    error_classes = _counter_map(block["error_classes"], "error_classes", label, problems)
+    explainable_budget = (
+        _csharp_attributed_explainable_class_budget(block, attributed_build_proofs)
+        if error_classes is not None
+        else {}
+    )
     projectless_claims = (
         statuses.get("not_applicable_no_project_root", 0)
         if statuses is not None
@@ -1871,41 +1974,53 @@ def _validate_csharp(
             )
         if accepted_attributed_builds:
             # AD-review canary-4 residual (ApplicationInsights-dotnet,
-            # ad-canary4/shard-S3): ``warning_projects`` (units whose FINAL
-            # status is template_coverage_warning / nonproduction_coverage_
-            # warning) does NOT belong in this incoherence trigger. A
-            # warning-status unit is, by construction, a COMPLETELY SEPARATE
-            # analysis unit from any attributed unit — classify_cs_project_
-            # status checks cs_degraded_build_attributed_receipt(summary)
-            # FIRST, so a unit can never carry both statuses at once, and a
-            # warning-status unit's diagnostics are ALWAYS a proper subset
-            # of _CS_NONPROD_ERROR_CLASSES (a positive, source-bound
-            # nonproduction proof — project-role-based, or the hardcoded
-            # non-C#-project-extension recognizer), never a status an
-            # unattributed production degradation could hide behind: if
-            # even one of that unit's diagnostics were NOT provably
-            # nonproduction, classify_cs_project_status would fall through
-            # to a DIFFERENT (non-healthy, non-allowed) status name, which
-            # status_breakdown_unhealthy (above) already catches
-            # independently. ``project_errors`` also never counts
-            # warning-status units at all (their summary.error stays unset,
-            # matching _HEALTHY_CSHARP_STATUSES) — confirmed via the
-            # ALREADY-PASSING degraded_build_attributed_error_mismatch
-            # check just above, which requires
-            # accepted_attributed_builds == project_errors exactly, with no
-            # room left for warning_projects to also be "explaining" any
-            # part of that count. So warning_projects > 0 alongside an
-            # attributed unit is a legitimate, independently-proven mix, not
-            # partial attribution hiding an unattributed red — narrowed to
-            # keep flagging ONLY the combination this check was never
-            # exercised against: an attributed build alongside an
-            # adhoc-recovery unit (a genuinely different degraded/recovered
-            # class this incident did not surface real evidence for; kept
-            # conservative pending separate review). Verified against the
-            # real ApplicationInsights-dotnet shape (1 degraded_build_
-            # attributed + 2 nonproduction_coverage_warning units, 0 adhoc
-            # recoveries) — test_ad_canary4_appinsights_mixed_and_warning_class_shapes.
-            if accepted_recoveries:
+            # ad-canary4/shard-S3) — REVISED after an adversarial review
+            # BLOCKED the first version (3a759fec2, which unconditionally
+            # dropped ``warning_projects`` from this trigger). Attack A
+            # showed that removal reopens a pre-existing, separate gap:
+            # ``nonproduction_coverage_warning``/``template_coverage_warning``
+            # counts in status_breakdown have NO proof-tuple of their own
+            # anywhere (unlike degraded_build_attributed/
+            # complete_present_source_adhoc, which are independently
+            # verified via allowed_degraded_projects) — a report can claim
+            # more warning-status units than any real diagnostic backs, and
+            # nothing catches it once an attributed build is also present
+            # (the removed blanket check happened to catch that combination
+            # by accident, purely because it rejected ANY warning_projects
+            # alongside an attributed build, legitimate or not).
+            #
+            # ``warning_projects`` is restored to the trigger. The
+            # legitimate AppInsights-dotnet mix (1 attributed unit + 2
+            # genuinely separate nonproduction_coverage_warning units) is
+            # instead exempted narrowly and verifiably: compute, per
+            # nonproduction error_class, how many occurrences remain AFTER
+            # subtracting what the attributed units' own failures already
+            # explain (explainable_budget — the same per-unit, per-class
+            # budget warning_error_class_mismatch uses below), then take
+            # the MAX across classes as a sound LOWER BOUND on the number of
+            # distinct warning-status units the real evidence supports (a
+            # class with a warning-only count of K implies at least K
+            # distinct units carry that class, since a unit contributes at
+            # most 1 to any class's count). Only suppress the flag when
+            # ``warning_projects`` does not EXCEED that verified bound —
+            # i.e. every claimed warning unit is covered by nonproduction
+            # proof fields that actually exist. A fabricated/inflated
+            # warning_projects count beyond what error_classes can support
+            # (Attack A) still flags.
+            warning_backing_classes = _ALLOWED_CSHARP_ERROR_CLASSES - {
+                "build_policy_diagnostic"
+            }
+            verified_warning_capacity = max(
+                (
+                    max(0, count - explainable_budget.get(cls, 0))
+                    for cls, count in (error_classes or {}).items()
+                    if cls in warning_backing_classes
+                ),
+                default=0,
+            )
+            if accepted_recoveries or (
+                warning_projects and warning_projects > verified_warning_capacity
+            ):
                 problems.append(f"{label}:attributed_build_mixed_project_statuses")
         elif accepted_recoveries:
             if project_errors != warning_projects + accepted_recoveries:
@@ -1917,19 +2032,39 @@ def _validate_csharp(
         problems.append(f"{label}:project_roles_mismatch")
     if roles is not None and set(roles) - _PROJECT_ROLES:
         problems.append(f"{label}:project_roles_unknown")
-    error_classes = _counter_map(
-        block["error_classes"], "error_classes", label, problems
-    )
+    # error_classes / explainable_budget were already computed above (before
+    # the status-breakdown block) so the mixed-status exemption could share
+    # them; re-used here rather than re-parsed.
     allowed_template_warning_indexes: set[int] = set()
     if error_classes is not None:
         allowed_recovery_error_count = error_classes.get("degraded_build", 0)
+        # AD-review adversarial round (post ee5ddc63d, BLOCKED 3a759fec2,
+        # Attack B): ``_CSHARP_ATTRIBUTED_ERROR_CLASSES`` membership
+        # (missing_project_reference / unsupported_framework) must never be
+        # exempted from ``invalid_classes`` just because SOME attributed
+        # unit exists anywhere in the report — that let a completely
+        # unrelated, genuinely unattributed unit's missing_project_reference
+        # hit hide behind an attributed unit whose own failure was an
+        # unrelated non_csharp_project (.shproj) shape. Bound to the exact
+        # per-class budget instead: exempted ONLY up to the count of
+        # attributed units whose OWN failures deterministically produce
+        # that specific class (currently just missing_project_reference <-
+        # broken_project_reference; unsupported_framework has no such
+        # verified correspondence among the seven ClassifyDegradedBuildFailure
+        # kinds, so it is never exempted here — a deliberate tightening from
+        # the prior blanket behaviour, fail-closed). ``degraded_build``
+        # keeps its separate, PRE-EXISTING (not introduced by AD condition
+        # 2 or this fix) count-bound exemption below untouched — flagged as
+        # a parallel, not-yet-attacked residual with the same pooled shape;
+        # not folded into this fix.
         invalid_classes = {
             error_class
             for error_class in error_classes
             if error_class not in _ALLOWED_CSHARP_ERROR_CLASSES
             and not (
-                accepted_attributed_builds > 0
-                and error_class in _CSHARP_ATTRIBUTED_ERROR_CLASSES
+                error_class in _CSHARP_ATTRIBUTED_ERROR_CLASSES
+                and error_class != "degraded_build"
+                and error_classes[error_class] <= explainable_budget.get(error_class, 0)
             )
             and not (
                 error_class == "degraded_build"
@@ -1942,57 +2077,32 @@ def _validate_csharp(
             problems.append(
                 f"{label}:error_classes_unhealthy={','.join(sorted(invalid_classes))}"
             )
-        nonproduction_error_count = sum(
-            count
-            for error_class, count in error_classes.items()
-            if error_class != "build_policy_diagnostic"
-            and not (
-                error_class == "degraded_build"
-                and accepted_recoveries + accepted_attributed_builds > 0
+        # AD-review adversarial round (post ee5ddc63d, BLOCKED 3a759fec2,
+        # Attack B): the FIRST version of this reconciliation forgave
+        # nonproduction_error_count with a single POOLED, class-blind
+        # scalar (every attributed unit's raw workspace_failures_total,
+        # summed) — letting ANY attributed unit's failure count "pay for"
+        # ANY OTHER error_class, including production-relevant classes a
+        # completely different, genuinely unattributed unit produced. Now
+        # subtracted PER CLASS from ``explainable_budget`` (the same
+        # per-unit, per-class budget the mixed-status exemption above
+        # uses) — a class only shrinks by however many attributed units'
+        # OWN failures deterministically explain THAT class; every other
+        # nonproduction error_class occurrence remains fully counted.
+        # ``degraded_build``'s separate, pre-existing unconditional
+        # subtraction (same residual noted above) is left as-is.
+        nonproduction_error_count = 0
+        for error_class, count in error_classes.items():
+            if error_class == "build_policy_diagnostic":
+                continue
+            if error_class == "degraded_build" and (
+                accepted_recoveries + accepted_attributed_builds > 0
+            ):
+                continue
+            nonproduction_error_count += max(
+                0, count - explainable_budget.get(error_class, 0)
             )
-        )
-        # AD-review canary-4 residual (durabletask/ApplicationInsights-dotnet,
-        # ad-canary4/shard-S2+S3): a unit's own diagnostic can be BOTH the
-        # thing that made it C#-side attributable (degraded_build_attributed
-        # via ClassifyDegradedBuildFailure — e.g. failure_kind
-        # "non_csharp_project" for a .sfproj/.shproj "not associated with a
-        # language" message) AND independently Python-side classified into a
-        # nonproduction error_class (non_csharp_project_ignored,
-        # cs_scanner.py:474/531) — that class tally has no per-unit "this
-        # was already explained by attribution" concept, so it inflates
-        # nonproduction_error_count even though the SAME unit's status
-        # became "degraded_build_attributed", not a warning status, and
-        # correctly contributes 0 to warning_projects. Pre-Lane-AD this
-        # never happened (nonproduction diagnostics always surfaced as a
-        # warning-status unit, no competing attributed status existed), so
-        # the original 1:1 nonproduction_error_count<->warning_projects
-        # assumption held unconditionally.
-        #
-        # Forgive AT MOST each attributed unit's own proven
-        # workspace_failures_total (a unit's error_classes set can hold more
-        # than one nonproduction class if it had multiple distinct
-        # diagnostic lines, so the budget is sized to real per-unit failure
-        # counts, not a flat 1-per-unit guess) plus 1 per adhoc-recovered
-        # unit. This is bounded and narrow, not a blanket exemption: every
-        # OTHER unit whose diagnostics are nonproduction-only is REQUIRED to
-        # still show up in warning_projects (classify_cs_project_status only
-        # returns degraded_build_attributed/complete_present_source_adhoc OR
-        # a *_coverage_warning status for a nonproduction-only unit — never
-        # neither — so a genuinely unattributed nonproduction unit cannot
-        # both inflate this count AND evade warning_projects). Verified
-        # against the real ApplicationInsights-dotnet shape (1 attributed
-        # unit explaining 1 of its own non_csharp_project_ignored hits,
-        # PLUS 2 separately-proven nonproduction_coverage_warning units
-        # still correctly required in warning_projects) —
-        # test_ad_canary4_appinsights_mixed_and_warning_class_shapes.
-        attributed_explainable_budget = accepted_recoveries + sum(
-            proof[_CSHARP_DEGRADED_BUILD_PROOF_WORKSPACE_FAILURES_TOTAL_INDEX]
-            for proof in attributed_build_proofs
-        )
-        adjusted_nonproduction_error_count = max(
-            0, nonproduction_error_count - attributed_explainable_budget
-        )
-        if bool(adjusted_nonproduction_error_count) != bool(warning_projects):
+        if bool(nonproduction_error_count) != bool(warning_projects):
             problems.append(f"{label}:warning_error_class_mismatch")
         template_warning_budget = min(
             statuses.get("template_coverage_warning", 0) if statuses else 0,
