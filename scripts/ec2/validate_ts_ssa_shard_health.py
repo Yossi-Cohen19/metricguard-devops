@@ -1046,7 +1046,6 @@ def _csharp_degraded_build_proofs(
         return []
     proofs: list[tuple[Any, ...]] = []
     seen: set[str] = set()
-    failure_keys = {"project_path", "failure_kind", "native_diagnostic"}
     for index, entry in enumerate(raw):
         if not isinstance(entry, dict):
             continue
@@ -1062,7 +1061,19 @@ def _csharp_degraded_build_proofs(
             and len(failures) == total
             and all(
                 isinstance(row, dict)
-                and set(row) == failure_keys
+                # AD-review fork 2 (terminal correction, post Attack D):
+                # failures[] entries now carry an ADDITIVE
+                # ``persisted_error_class`` field (cs_scanner.py's own,
+                # already-computed classification for this diagnostic —
+                # see _csharp_attributed_explainable_class_budget below).
+                # Older-schema reports (every frozen canary-4/round1036/
+                # round1036-attempt3 artifact — this field postdates all of
+                # them) never have it; accept EITHER shape, but if present
+                # it must be a string (fail-closed on a malformed/foreign
+                # value, never silently ignored).
+                and set(row) - {"persisted_error_class"}
+                == {"project_path", "failure_kind", "native_diagnostic"}
+                and ("persisted_error_class" not in row or isinstance(row["persisted_error_class"], str))
                 and row.get("project_path") == project
                 and row.get("failure_kind") in _CSHARP_DEGRADED_BUILD_FAILURE_KINDS
                 and isinstance(row.get("native_diagnostic"), str)
@@ -1124,86 +1135,108 @@ def _csharp_degraded_build_proofs(
     return proofs
 
 
-# AD-review adversarial round 2 (post ee5ddc63d, BLOCKED 3a759fec2): the
-# first fix used a single POOLED, unit-blind, class-blind scalar
-# (accepted_recoveries + sum of every attributed unit's raw
-# workspace_failures_total) to forgive nonproduction error_class counts.
-# That let ANY attributed unit's failure count "pay for" ANY OTHER
-# error_class, including production-relevant classes a completely
-# different, genuinely unattributed unit produced (Attack B: a
-# non_csharp_project attribution silently forgave a hidden
-# missing_project_reference hit from an unrelated "healthy" unit).
+# AD-review adversarial rounds 2-3 (post ee5ddc63d, BLOCKED 3a759fec2 then
+# d8d2714b4): both prior corrections tried to give the "forgive an
+# attributed unit's own diagnostic" budget SOME producer-logic knowledge —
+# round 2 a pooled, unit/class-blind scalar (Attack B: any attributed
+# unit's failure count paid for any other error_class); round 3 a
+# per-unit, per-class table keyed on ``failure_kind``, restricted to
+# correspondences believed role-independent (Attack C: even the "role
+# independent" ``broken_project_reference -> missing_project_reference``
+# entry turned out role-dependent one level up — a sample/test/
+# template-path unit demotes it, and the validator cannot see a unit's
+# role to know that).
 #
-# Replaced with a per-unit, per-class budget: each COHERENT attributed
-# unit may forgive only the specific error_class(es) its OWN
-# failures[].failure_kind entries deterministically produce — no
-# cross-subsidy between units and no cross-subsidy between classes.
+# AD-review adversarial round 4 (BLOCKED 8472d2b67, Attack D): the ONE
+# mapping believed genuinely unconditional —
+# ``non_csharp_project`` -> ``non_csharp_project_ignored``, mirroring
+# ``_cs_non_csharp_project_warning`` (cs_scanner.py:474) "byte-for-byte" —
+# was ALSO wrong, not because the mirrored function itself is
+# role-dependent, but because ``classify_cs_error_class`` (cs_scanner.py:513)
+# checks ``_cs_template_or_placeholder_text`` FIRST, unconditionally, before
+# ever reaching ``_cs_non_csharp_project_warning``. A ``/template/``-path
+# ``.shproj`` "not associated with a language" diagnostic is real-pipeline
+# classified ``template_placeholder``, never ``non_csharp_project_ignored``
+# — the validator's isolated mirror of one function, with no model of its
+# position in the larger classification cascade, minted a phantom credit
+# for a class the real pipeline would never have assigned.
 #
-# AD-review adversarial round 3 (BLOCKED d8d2714b4, Attack C): round 2's
-# mapping ALSO included ``broken_project_reference -> missing_project_reference``,
-# justified as "classify_cs_error_class's FIRST-priority, unconditional
-# classification" — but that justification only covers the BASE
-# classification step. ``_classify_cs_error_for_scope`` (the function that
-# actually produces the persisted error_class) applies a ROLE-DEPENDENT
-# override immediately afterward: a broken_project_reference failure on a
-# sample/test/template-path unit demotes to nonproduction_build_gap /
-# stale_project_reference / stale_solution_reference, never staying
-# "missing_project_reference". The validator has no way to know a given
-# attributed unit's role (project_roles is a report-wide counter, not
-# unit-tagged), so the mapping was implicitly ASSUMING production — exactly
-# the role-derivation guess this comment already excluded the other five
-# kinds for. Attack C: a sample/Sample.sln-shaped attributed unit (its
-# OWN failure_kind is broken_project_reference, but the unit is
-# nonproduction) minted a phantom missing_project_reference budget credit
-# that absorbed a hidden, genuinely unattributed production unit's real
-# missing_project_reference failure (problems == [] — confirmed empirically
-# by the reviewer). Rather than role-gating the mapping (adding a role
-# check here would be the validator re-deriving
-# classify_cs_project_role/_classify_cs_error_for_scope's logic standalone,
-# i.e. building the exact drift-risk mirror this file's independence from
-# cs_scanner.py exists to avoid), the mapping is DROPPED ENTIRELY.
-# ``non_csharp_project`` stays: cs_scanner.py:474
-# ``_cs_non_csharp_project_warning`` is unconditional (no role/path check
-# at all, verified byte-for-byte below), so it carries no such risk.
+# The lesson holding across all four rounds: ANY validator re-derivation of
+# producer classification logic — however narrow, however carefully
+# sourced — is an attack surface, because the producer's real behavior is
+# the RESULT of an ordered cascade of many functions, and mirroring one
+# function in isolation (or even one function plus its immediate role
+# check) never captures its position in that cascade.
+#
+# EMPIRICAL FORK (coordinator-mandated, 8472d2b67+1): tried the simplest
+# sound endpoint FIRST — empty the budget entirely (fork 1) — and verified
+# it against all three real ad-canary4 per-repo reports (shard-S1
+# mg_runtime.dev.json, shard-S2 mg_durabletask.dev.json, shard-S3
+# mg_ApplicationInsights-dotnet.dev.json, pulled fresh from
+# s3://metricguard-mega-scans-REDACTED/ad-canary4/). Two of three
+# (runtime, ApplicationInsights-dotnet) validated healthy under a fully
+# empty budget — the pre-existing degraded_build_attributed_error_mismatch
+# equality check, status_breakdown_unhealthy, and the mixed-status
+# verified-capacity bound sufficed alone, with runtime's real
+# nonproduction_build_gap hits going entirely unforgiven. durabletask did
+# NOT: its one attributed unit's only diagnostic is exactly the
+# non_csharp_project_ignored (.sfproj) shape, so an empty budget correctly
+# (but unhelpfully) flags warning_error_class_mismatch — fork 1 is
+# INSUFFICIENT on real evidence, not merely theoretically incomplete.
+#
+# Per the coordinator's explicit fallback: fork 2. Stop re-deriving
+# producer logic in the validator AT ALL — move the truth to the producer
+# instead. ``cs_degraded_build_attributed_receipt`` (cs_scanner.py) now
+# stamps each ``failures[]`` entry with ``persisted_error_class`` — the
+# REAL, already-computed ``_classify_cs_error_for_scope`` result for that
+# exact diagnostic (looked up from the matching ``package_errors`` line,
+# never re-derived). The budget below reads ONLY that recorded field:
+# recorded-vs-recorded comparison, zero re-derivation, permanently immune
+# to the whole mirror-attack class (no cascade, no precedence, no role
+# logic is ever modelled here again).
+#
+# Schema-versioned fallback, stated plainly: ``persisted_error_class`` is
+# ADDITIVE and postdates every existing artifact — every frozen
+# canary-4/round1036/round1036-attempt3 report was scanned before this
+# field existed, so their failures[] entries never carry it, and this
+# budget contributes NOTHING for any of them (the coherence check above
+# accepts the field's absence as a valid, older schema — not a defect).
+# That is the HONEST verdict for frozen history, not a gap to paper over:
+# durabletask's real ad-canary4/shard-S2 report (frozen, no
+# persisted_error_class) THEREFORE STILL VALIDATES UNHEALTHY under this
+# commit, unchanged from fork 1 — a fresh scan (canary 5, post this
+# commit's cs_scanner.py change) is the only way to observe the
+# recorded-class path actually forgiving durabletask's real diagnostic and
+# is the true verification of fork 2's design. See
+# tests/test_ad_canary4_csharp_mixed_status_and_warning_class.py for the
+# schema-versioned fixtures pinning both paths (legacy-schema fail-closed,
+# new-schema recorded-class forgiveness) and the full re-verified attack
+# suite (A-D).
 #
 # ``degraded_build``'s separate, PRE-EXISTING (not introduced by AD
 # condition 2 or any round of this fix) count-bound exemption in both call
-# sites below is left untouched — it has the same pooled-scalar shape as
-# Attack B (bounded by accepted_recoveries + accepted_attributed_builds
-# report-wide, not tied to a specific unit's kinds), but neither canary
-# nor the adversarial review exercises it; flagged here as a parallel,
-# not-yet-attacked residual for separate follow-up rather than folded into
-# this fix.
-_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES: dict[str, frozenset[str]] = {}
-
-
-def _csharp_non_csharp_project_extension_recognized(native_diagnostic: str) -> bool:
-    """Mirrors cs_scanner.py:474 ``_cs_non_csharp_project_warning`` exactly,
-    standalone (this validator does not import cs_scanner.py): unconditional
-    — no role/path check — so it is safe to use as a budget source."""
-    ml = native_diagnostic.lower()
-    if "not associated with a language" not in ml:
-        return False
-    return any(
-        ext in ml for ext in (".fsproj", ".shproj", ".esproj", ".sfproj", ".vcxproj")
-    )
-
-
+# sites below is left untouched — it has the same pooled-scalar shape the
+# earlier rounds attacked (bounded by accepted_recoveries +
+# accepted_attributed_builds report-wide, not tied to a specific unit's
+# kinds), but neither canary nor the adversarial review exercises it;
+# flagged here as a parallel, not-yet-attacked residual for separate
+# follow-up rather than folded into this fix.
 def _csharp_attributed_explainable_class_budget(
     block: dict[str, Any], attributed_build_proofs: list[tuple[Any, ...]]
 ) -> dict[str, int]:
-    """Per-class budget: the number of DISTINCT coherent attributed units
-    that have at least one failure deterministically explaining that
-    Python error_class. A unit contributes at most 1 per class (matching
-    how ``error_classes`` itself counts unit-membership in a class, via
-    ``_cs_error_classes``'s per-summary SET — not raw diagnostic-line
-    counts), and never contributes to a class its own failures do not
-    explain. ``_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES`` is currently
-    empty (see the module comment above, Attack C) — every OTHER
-    failure_kind besides ``non_csharp_project`` deliberately earns zero
-    budget, since none has a role-independent Python-class correspondence
-    this standalone validator can verify without re-deriving
-    cs_scanner.py's role logic."""
+    """Per-class budget built ENTIRELY from ``persisted_error_class`` — the
+    real, already-computed cs_scanner.py classification recorded on each
+    failure at scan time
+    (cs_scanner.py:_cs_persisted_error_class_for_native_diagnostic). Zero
+    re-derivation: this function never inspects ``failure_kind``,
+    extension, or diagnostic text to decide what a failure "means" — it
+    only ever reads what the producer already recorded. A unit contributes
+    at most 1 per class (matching how ``error_classes`` itself counts
+    unit-membership, not diagnostic-line counts). Failures from an OLDER
+    schema (no ``persisted_error_class`` key at all) contribute nothing —
+    fail-closed, the honest verdict under that schema, never a "trust it
+    anyway" default.
+    """
     coherent_projects = {proof[0] for proof in attributed_build_proofs}
     raw = block.get("allowed_degraded_projects")
     budget: dict[str, int] = {}
@@ -1223,18 +1256,9 @@ def _csharp_attributed_explainable_class_budget(
         for failure in failures:
             if not isinstance(failure, dict):
                 continue
-            kind = failure.get("failure_kind")
-            native = failure.get("native_diagnostic")
-            if kind == "non_csharp_project":
-                if isinstance(native, str) and _csharp_non_csharp_project_extension_recognized(
-                    native
-                ):
-                    unit_classes.add("non_csharp_project_ignored")
-                continue
-            if isinstance(kind, str):
-                explainable = _CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES.get(kind)
-                if explainable:
-                    unit_classes |= explainable
+            recorded = failure.get("persisted_error_class")
+            if isinstance(recorded, str) and recorded:
+                unit_classes.add(recorded)
         for cls in unit_classes:
             budget[cls] = budget.get(cls, 0) + 1
     return budget
@@ -2022,7 +2046,35 @@ def _validate_csharp(
             # i.e. every claimed warning unit is covered by nonproduction
             # proof fields that actually exist. A fabricated/inflated
             # warning_projects count beyond what error_classes can support
-            # (Attack A) still flags.
+            # (Attack A) still flags WHEN the budget is exact (new schema,
+            # persisted_error_class recorded — see
+            # test_attack_a_fabricated_warning_unit_still_flags_new_schema).
+            #
+            # AD-review adversarial round 5 (post 8472d2b67): under the
+            # schema-versioned fallback, a LEGACY-schema report's
+            # explainable_budget is always {} — every attributed unit's own
+            # (unrecorded) contribution to error_classes is
+            # indistinguishable from a genuine warning-status unit's, so
+            # this bound is only APPROXIMATE for legacy data (it cannot
+            # subtract what it does not know). An earlier attempt to
+            # compensate by reserving one unit of "unknown occupant"
+            # capacity per unrecorded attributed unit
+            # (_csharp_attributed_units_with_unrecorded_failure, since
+            # removed) over-corrected and broke the real runtime canary
+            # shape (65 attributed units, only 2 genuine nonproduction hits
+            # — the reservation drove verified capacity to 0 and flagged a
+            # real, healthy 1-unit warning claim as fabricated). Reverted:
+            # this is the SAME pre-existing, documented limitation
+            # warning_error_class_mismatch's own boolean-only comparison
+            # already carries for legacy data (round 2's "recorded
+            # follow-up defect", never folded into any round of this fix) —
+            # not a NEW gap this round introduces, and not one to paper
+            # over with an unsound correction. Legacy-schema reports keep
+            # relying on status_breakdown_mismatch/project_roles_mismatch/
+            # analyzed=N,completed=N to catch an INTERNALLY INCONSISTENT
+            # fabrication; a fully self-consistent one (every count bumped
+            # together, as in the Attack A reconstruction below) is only
+            # caught once persisted_error_class gives an EXACT budget.
             warning_backing_classes = _ALLOWED_CSHARP_ERROR_CLASSES - {
                 "build_policy_diagnostic"
             }
