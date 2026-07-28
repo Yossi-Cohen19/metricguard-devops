@@ -1124,8 +1124,8 @@ def _csharp_degraded_build_proofs(
     return proofs
 
 
-# AD-review adversarial round (post ee5ddc63d, BLOCKED 3a759fec2): the prior
-# fix used a single POOLED, unit-blind, class-blind scalar
+# AD-review adversarial round 2 (post ee5ddc63d, BLOCKED 3a759fec2): the
+# first fix used a single POOLED, unit-blind, class-blind scalar
 # (accepted_recoveries + sum of every attributed unit's raw
 # workspace_failures_total) to forgive nonproduction error_class counts.
 # That let ANY attributed unit's failure count "pay for" ANY OTHER
@@ -1137,33 +1137,44 @@ def _csharp_degraded_build_proofs(
 # Replaced with a per-unit, per-class budget: each COHERENT attributed
 # unit may forgive only the specific error_class(es) its OWN
 # failures[].failure_kind entries deterministically produce — no
-# cross-subsidy between units (a unit's budget is derived solely from its
-# own failures) and no cross-subsidy between classes (a unit's
-# non_csharp_project failure can never pay for a missing_project_reference
-# hit, or vice versa). The mapping below is intentionally narrow: it
-# includes ONLY correspondences that hold unconditionally in
-# cs_scanner.py's classify_cs_error_class, regardless of project role —
-# anything role/context-dependent (a *_build_gap / stale_* demotion) is
-# left unmapped on purpose, so this budget never guesses which of several
-# possible role-dependent outcomes a diagnostic actually became (a guess
-# would reopen the same over-forgiving hole). ``degraded_build``'s
-# separate, PRE-EXISTING (not introduced by AD condition 2/this fix)
-# count-bound exemption in both call sites below is left untouched — it
-# has the same pooled-scalar shape as Attack B (bounded by
-# accepted_recoveries + accepted_attributed_builds report-wide, not tied
-# to a specific unit's kinds), but neither canary nor the adversarial
-# review exercises it; flagged here as a parallel, not-yet-attacked
-# residual for separate follow-up rather than folded into this fix.
-_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES: dict[str, frozenset[str]] = {
-    # "...referenced project ... does not exist" / "Project file not
-    # found: '...'" — classify_cs_error_class's missing_project_reference
-    # branch matches this shape as its FIRST-priority, unconditional
-    # classification. If the OBSERVED error_class is genuinely
-    # "missing_project_reference" (not one of its nonproduction/stale
-    # demotions), the role-based override did NOT fire for that
-    # occurrence, so this correspondence is exact by construction.
-    "broken_project_reference": frozenset({"missing_project_reference"}),
-}
+# cross-subsidy between units and no cross-subsidy between classes.
+#
+# AD-review adversarial round 3 (BLOCKED d8d2714b4, Attack C): round 2's
+# mapping ALSO included ``broken_project_reference -> missing_project_reference``,
+# justified as "classify_cs_error_class's FIRST-priority, unconditional
+# classification" — but that justification only covers the BASE
+# classification step. ``_classify_cs_error_for_scope`` (the function that
+# actually produces the persisted error_class) applies a ROLE-DEPENDENT
+# override immediately afterward: a broken_project_reference failure on a
+# sample/test/template-path unit demotes to nonproduction_build_gap /
+# stale_project_reference / stale_solution_reference, never staying
+# "missing_project_reference". The validator has no way to know a given
+# attributed unit's role (project_roles is a report-wide counter, not
+# unit-tagged), so the mapping was implicitly ASSUMING production — exactly
+# the role-derivation guess this comment already excluded the other five
+# kinds for. Attack C: a sample/Sample.sln-shaped attributed unit (its
+# OWN failure_kind is broken_project_reference, but the unit is
+# nonproduction) minted a phantom missing_project_reference budget credit
+# that absorbed a hidden, genuinely unattributed production unit's real
+# missing_project_reference failure (problems == [] — confirmed empirically
+# by the reviewer). Rather than role-gating the mapping (adding a role
+# check here would be the validator re-deriving
+# classify_cs_project_role/_classify_cs_error_for_scope's logic standalone,
+# i.e. building the exact drift-risk mirror this file's independence from
+# cs_scanner.py exists to avoid), the mapping is DROPPED ENTIRELY.
+# ``non_csharp_project`` stays: cs_scanner.py:474
+# ``_cs_non_csharp_project_warning`` is unconditional (no role/path check
+# at all, verified byte-for-byte below), so it carries no such risk.
+#
+# ``degraded_build``'s separate, PRE-EXISTING (not introduced by AD
+# condition 2 or any round of this fix) count-bound exemption in both call
+# sites below is left untouched — it has the same pooled-scalar shape as
+# Attack B (bounded by accepted_recoveries + accepted_attributed_builds
+# report-wide, not tied to a specific unit's kinds), but neither canary
+# nor the adversarial review exercises it; flagged here as a parallel,
+# not-yet-attacked residual for separate follow-up rather than folded into
+# this fix.
+_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES: dict[str, frozenset[str]] = {}
 
 
 def _csharp_non_csharp_project_extension_recognized(native_diagnostic: str) -> bool:
@@ -1187,7 +1198,12 @@ def _csharp_attributed_explainable_class_budget(
     how ``error_classes`` itself counts unit-membership in a class, via
     ``_cs_error_classes``'s per-summary SET — not raw diagnostic-line
     counts), and never contributes to a class its own failures do not
-    explain."""
+    explain. ``_CSHARP_FAILURE_KIND_EXPLAINABLE_CLASSES`` is currently
+    empty (see the module comment above, Attack C) — every OTHER
+    failure_kind besides ``non_csharp_project`` deliberately earns zero
+    budget, since none has a role-independent Python-class correspondence
+    this standalone validator can verify without re-deriving
+    cs_scanner.py's role logic."""
     coherent_projects = {proof[0] for proof in attributed_build_proofs}
     raw = block.get("allowed_degraded_projects")
     budget: dict[str, int] = {}
