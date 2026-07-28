@@ -358,7 +358,6 @@ REPOS=(
   "https://github.com/metallb/metallb.git"  # r953
   "https://github.com/GoogleCloudPlatform/monitoring-dashboard-samples.git"  # r954_part2
   "https://github.com/prometheus-operator/prometheus-operator.git"  # r953
-  "https://github.com/pyroscope-io/pyroscope.git"  # r953
   "https://github.com/temporalio/sdk-go.git"  # r955_part3
   "https://github.com/tensorflow/tensorflow.git"  # r953
   "https://github.com/pingcap/tidb.git"  # r953
@@ -583,7 +582,6 @@ REPOS=(
   "https://github.com/openfga/openfga.git"  # r955_part3
   "https://github.com/openobserve/openobserve.git"  # r953
   "https://github.com/sofastack/sofa-rpc.git"  # r953
-  "https://github.com/hashicorp/vault.git"  # r953
   # ── S26 (20) — proj 0h49m scan — ANCHOR: ApplicationInsights-dotnet ──
   "https://github.com/microsoft/ApplicationInsights-dotnet.git"  # r955_part3
   "https://github.com/home-assistant/core.git"  # r955_part3
@@ -610,7 +608,6 @@ REPOS=(
   "https://github.com/prometheus/blackbox_exporter.git"  # r954_part2
   "https://github.com/bytebase/bytebase.git"  # r955_part3
   "https://github.com/kubernetes-sigs/cluster-api.git"  # r953
-  "https://github.com/cockroachdb/cockroach.git"  # r953
   "https://github.com/coder/coder.git"  # r953
   "https://github.com/crossplane/crossplane.git"  # r953
   "https://github.com/DataDog/dd-trace-js.git"  # r954_part2
@@ -664,9 +661,8 @@ REPOS=(
 # COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below.
 REPO_WEIGHTS_SEC=(
-  # REGENERATED 2026-07-28 (Round1036 launch): 13 manifest-excluded repos
-  # removed positionally in lockstep with REPOS (ATTEMPT2_EXCLUSION_MANIFEST_PROPOSAL.md).
-  # Values unchanged for kept repos (R1032+R1034 medians).
+  # REGENERATED 2026-07-28 attempt-3: +3 canary-ruled exclusions (vault helper-poison,
+  # pyroscope binding-gap, cockroach over-cap) applied in lockstep. 442 entries.
   1218 106 20 10 19 30 35 51 257 51 45 14 20 11 61 12
   17 91 399 18 28 77 74 14 20 56 66 42 17 77 30 46
   51 9 20 23 31 83 30 85 296 28 48 56 35 80 28 8
@@ -678,23 +674,23 @@ REPO_WEIGHTS_SEC=(
   138 34 140 11 215 57 39 38 20 27 40 39 41 75 538 34
   34 161 40 37 320 86 49 9 80 21 40 46 32 49 11 37
   49 60 98 56 73 37 30 31 20 26 24 15 487 26 7 174
-  67 63 9 39 78 47 81 218 27 13 30 93 25 29 16 59
-  829 19 48 32 9 37 24 80 53 19 59 279 10 51 6 19
-  52 45 25 24 35 36 71 184 108 110 22 48 67 74 7 31
-  30 114 146 70 27 12 8 59 21 17 31 262 206 274 69 52
-  36 11 24 27 50 10 143 134 18 57 17 52 38 68 39 132
-  63 94 41 54 22 91 70 21 108 14 232 24 50 8 45 58
-  44 20 132 31 57 14 27 58 26 41 631 15 21 34 53 35
-  29 173 12 39 14 12 67 103 48 179 38 478 33 20 38 69
-  88 14 9 39 29 40 41 57 180 459 87 460 129 98 278 261
-  51 9 22 51 70 105 382 24 174 26 50 55 31 18 62 82
-  94 10 408 170 15 30 11 50 87 31 188 45 14 17 29 70
-  47 32 6 46 263 94 265 50 621 39 72 20 23 16 31 32
-  101 11 39 12 12 150 57 60 29 387 53 75 34 53 34 37
-  177 57 725 21 41 36 83 33 145 56 240 340 79 31 72 32
-  77 151 129 28 27 42 11 41 11 252 52 34 88 56 16 77
-  40 310 244 40 45 37 93 42 41 18 10 51 20 46 35 13
-  54 21 40 47 32 122 254 413 60 22 14 31 93
+  67 63 9 39 47 81 218 27 13 30 93 25 29 16 59 829
+  19 48 32 9 37 24 80 53 19 59 279 10 51 6 19 52
+  45 25 24 35 36 71 184 108 110 22 48 67 74 7 31 30
+  114 146 70 27 12 8 59 21 17 31 262 206 274 69 52 36
+  11 24 27 50 10 143 134 18 57 17 52 38 68 39 132 63
+  94 41 54 22 91 70 21 108 14 232 24 50 8 45 58 44
+  20 132 31 57 14 27 58 26 41 631 15 21 34 53 35 29
+  173 12 39 14 12 67 103 48 179 38 478 33 20 38 69 88
+  14 9 39 29 40 41 57 180 459 87 460 129 98 278 261 51
+  9 22 51 70 105 382 24 174 26 50 55 31 18 62 82 94
+  10 408 170 15 30 11 50 87 31 188 45 14 17 29 70 47
+  32 6 46 263 94 265 50 621 39 72 20 23 16 31 32 101
+  11 39 12 12 150 57 60 29 387 53 75 34 53 34 37 177
+  57 725 21 41 36 83 33 56 240 340 79 31 72 32 77 151
+  129 28 27 42 11 41 11 252 52 34 88 56 16 77 40 244
+  40 45 37 93 42 41 18 10 51 20 46 35 13 54 21 40
+  47 32 122 254 413 60 22 14 31 93
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
