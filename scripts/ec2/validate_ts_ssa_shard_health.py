@@ -68,8 +68,11 @@ _GO_ATTRIBUTED_CLASSES = {
     "cgo/build-constraint",
     "generated-symbol",
     "dependency",
+    "list-error",
+    "parse-error",
     "type-error",
 }
+_GO_ATTRIBUTED_RECEIPT_CAP = 2000
 _GO_ATTRIBUTED_FAILURE_KEYS = {
     "failure_index",
     "package",
@@ -96,11 +99,15 @@ _GO_ATTRIBUTED_PROOF_KINDS = {
         "resolved_dep_symbol",
         "resolved_dep_type",
     },
+    "list-error": {"packages_list_error"},
+    "parse-error": {"packages_parse_error"},
     "type-error": {"compiler_type_error"},
 }
 _ALLOWED_JAVA_DEGRADED_STATUSES = {
     "reactor_unresolvable_cold_host",
     "build_toolchain_unavailable",
+    "partial_classpath_attributed",
+    "partial_recovered_attributed",
 }
 _JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel", "ant", "sbt", "android"}
 _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel"}
@@ -112,7 +119,24 @@ _HEALTHY_CSHARP_STATUSES = {
     "template_coverage_warning",
     "nonproduction_coverage_warning",
 }
-_ALLOWED_CSHARP_DEGRADED_STATUSES = {"complete_present_source_adhoc"}
+_ALLOWED_CSHARP_DEGRADED_STATUSES = {
+    "complete_present_source_adhoc",
+    "degraded_build_attributed",
+}
+_CSHARP_DEGRADED_BUILD_FAILURE_KINDS = {
+    "non_csharp_project",
+    "no_compile_target",
+    "unsupported_tfm",
+    "msbuild_property_function_unsupported",
+    "missing_internal_build_tooling",
+    "broken_project_reference",
+    "missing_workload",
+}
+_CSHARP_ATTRIBUTED_ERROR_CLASSES = {
+    "degraded_build",
+    "missing_project_reference",
+    "unsupported_framework",
+}
 _ALLOWED_CSHARP_ADHOC_REASONS = {
     "present_source_recovery_adhoc",
     "msbuild_failure_adhoc",
@@ -592,6 +616,7 @@ def _coherent_production_analysis_failure_attributed_proofs(
             and unattributed == 0
             and isinstance(failures, list)
             and len(failures) == total
+            and total <= _GO_ATTRIBUTED_RECEIPT_CAP
         )
         if not valid:
             problems.append(f"{entry_label}=incoherent")
@@ -617,13 +642,21 @@ def _coherent_production_analysis_failure_attributed_proofs(
                     "proof_detail",
                 )
             )
+            expected_go_kinds = {
+                "list-error": "list",
+                "parse-error": "parse",
+                "type-error": "type",
+            }
             if not (
                 type(failure.get("failure_index")) is int
                 and failure["failure_index"] == failure_index
                 and error_class in _GO_ATTRIBUTED_CLASSES
                 and proof_kind in _GO_ATTRIBUTED_PROOF_KINDS.get(error_class, set())
-                and failure.get("go_error_kind") in {"list", "parse", "type", "unknown"}
-                and (error_class != "type-error" or failure.get("go_error_kind") == "type")
+                and failure.get("go_error_kind") in {"list", "parse", "type"}
+                and (
+                    error_class not in expected_go_kinds
+                    or failure.get("go_error_kind") == expected_go_kinds[error_class]
+                )
                 and strings_valid
             ):
                 problems.append(f"{failure_label}=incoherent")
@@ -637,20 +670,25 @@ def _coherent_production_analysis_failure_attributed_proofs(
 
 def _coherent_java_allowed_counts(
     block: dict[str, Any], label: str, problems: list[str]
-) -> tuple[dict[str, int], list[tuple[str, str, str, str]]]:
+) -> tuple[
+    dict[str, int],
+    list[tuple[str, str, str, str]],
+    list[dict[str, Any]],
+]:
     """Count coherent ``allowed_degraded_projects`` proof entries per class.
 
     Incoherent entries record a problem (fail-closed near-miss handling).
     """
     counts = {status: 0 for status in _ALLOWED_JAVA_DEGRADED_STATUSES}
     ruled_toolchain_proofs: list[tuple[str, str, str, str]] = []
+    attributed_proofs: list[dict[str, Any]] = []
     raw = block.get("allowed_degraded_projects")
     if raw is None:
-        return counts, ruled_toolchain_proofs
+        return counts, ruled_toolchain_proofs, attributed_proofs
     if not isinstance(raw, list):
         problems.append(f"{label}:allowed_degraded_projects=invalid")
-        return counts, ruled_toolchain_proofs
-    seen: set[tuple[str, str]] = set()
+        return counts, ruled_toolchain_proofs, attributed_proofs
+    seen: set[str] = set()
     for index, entry in enumerate(raw):
         entry_label = f"{label}:allowed_degraded_projects[{index}]"
         if not isinstance(entry, dict):
@@ -662,11 +700,95 @@ def _coherent_java_allowed_counts(
             not isinstance(project, str)
             or not project.strip()
             or status_class not in _ALLOWED_JAVA_DEGRADED_STATUSES
-            or (status_class, project) in seen
+            or project in seen
         ):
             problems.append(f"{entry_label}=incoherent")
             continue
-        if status_class == "reactor_unresolvable_cold_host":
+        if status_class in {
+            "partial_classpath_attributed",
+            "partial_recovered_attributed",
+        }:
+            expected_keys = {
+                "project",
+                "class",
+                "base_status",
+                "source_files",
+                "binding_files_total",
+                "binding_files_resolved",
+                "binding_files_full",
+                "binding_files_source_only",
+                "binding_files_no_binding",
+                "binding_files_skipped",
+                "sink_sites",
+                "sink_sites_bound",
+                "jdt_no_binding_fallback_files",
+                "jdt_skipped_files",
+                "resolver_attempts_total",
+                "resolver_outcomes",
+            }
+            integer_keys = expected_keys - {
+                "project", "class", "base_status", "resolver_outcomes"
+            }
+            outcomes = entry.get("resolver_outcomes")
+            resolver_names: list[str] = []
+            outcomes_ok = isinstance(outcomes, list)
+            if isinstance(outcomes, list):
+                for outcome in outcomes:
+                    if not (
+                        isinstance(outcome, dict)
+                        and set(outcome)
+                        == {"resolver", "complete", "artifact_count", "failure_kinds"}
+                        and outcome.get("resolver")
+                        in {"maven", "gradle", "bazel_aquery"}
+                        and type(outcome.get("complete")) is bool
+                        and type(outcome.get("artifact_count")) is int
+                        and outcome["artifact_count"] >= 0
+                        and isinstance(outcome.get("failure_kinds"), list)
+                        and outcome["failure_kinds"]
+                        == sorted(set(outcome["failure_kinds"]))
+                        and all(
+                            kind in {"partial_classpath", "dependency_timeout"}
+                            for kind in outcome["failure_kinds"]
+                        )
+                        and (outcome["complete"] is True)
+                        == (len(outcome["failure_kinds"]) == 0)
+                    ):
+                        outcomes_ok = False
+                        break
+                    resolver_names.append(str(outcome["resolver"]))
+            expected_base = (
+                "partial_classpath"
+                if status_class == "partial_classpath_attributed"
+                else "partial_recovered"
+            )
+            proof_ok = (
+                set(entry) == expected_keys
+                and entry.get("base_status") == expected_base
+                and all(type(entry.get(key)) is int and entry[key] >= 0 for key in integer_keys)
+                and entry["source_files"] == entry["binding_files_total"]
+                and entry["binding_files_resolved"]
+                == entry["binding_files_full"] + entry["binding_files_source_only"]
+                and entry["binding_files_total"]
+                == entry["binding_files_full"]
+                + entry["binding_files_source_only"]
+                + entry["binding_files_no_binding"]
+                + entry["binding_files_skipped"]
+                and entry["sink_sites_bound"] <= entry["sink_sites"]
+                and entry["jdt_no_binding_fallback_files"]
+                == entry["binding_files_no_binding"]
+                and entry["jdt_skipped_files"] == entry["binding_files_skipped"]
+                and outcomes_ok
+                and len(resolver_names) == len(set(resolver_names))
+                and entry["resolver_attempts_total"] == len(resolver_names)
+                and bool(
+                    entry["binding_files_source_only"]
+                    or entry["binding_files_no_binding"]
+                    or entry["binding_files_skipped"]
+                    or entry["sink_sites_bound"] < entry["sink_sites"]
+                    or any(not outcome["complete"] for outcome in outcomes or [])
+                )
+            )
+        elif status_class == "reactor_unresolvable_cold_host":
             failed_time = entry.get("failed_time_s")
             proof_ok = (
                 type(entry.get("resolver_attempts")) is int
@@ -692,8 +814,13 @@ def _coherent_java_allowed_counts(
         if not proof_ok:
             problems.append(f"{entry_label}=incoherent")
             continue
-        seen.add((status_class, project))
+        seen.add(project)
         counts[status_class] += 1
+        if status_class in {
+            "partial_classpath_attributed",
+            "partial_recovered_attributed",
+        }:
+            attributed_proofs.append(entry)
         if (
             status_class == "build_toolchain_unavailable"
             and entry["build_system"] in _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS
@@ -706,7 +833,7 @@ def _coherent_java_allowed_counts(
                     entry["host_jdk"],
                 )
             )
-    return counts, ruled_toolchain_proofs
+    return counts, ruled_toolchain_proofs, attributed_proofs
 
 
 def _csharp_projectless_receipt_count(
@@ -809,6 +936,8 @@ def _csharp_allowed_recovery_proofs(
         if not isinstance(entry, dict):
             problems.append(f"{label}:allowed_degraded_projects[{index}]=incoherent")
             continue
+        if entry.get("class") == "degraded_build_attributed":
+            continue
         project = entry.get("project")
         source_files = entry.get("source_files")
         source_files_total = entry.get("source_files_total")
@@ -871,6 +1000,127 @@ def _csharp_allowed_recovery_proofs(
         project_name = str(project)
         seen.add(project_name)
         proofs.append(_csharp_recovery_receipt_tuple(entry, class_field="class"))
+    return proofs
+
+
+def _csharp_degraded_build_receipt_tuple(
+    entry: dict[str, Any], *, class_field: str
+) -> tuple[Any, ...]:
+    failures = entry.get("failures")
+    canonical_failures = json.dumps(
+        failures, sort_keys=True, separators=(",", ":"), default=str
+    )
+    return (
+        entry.get("project"),
+        entry.get(class_field),
+        entry.get("helper_schema_version"),
+        entry.get("analysis_attempted"),
+        entry.get("process_returncode"),
+        entry.get("envelope_received"),
+        entry.get("analysis_completed"),
+        entry.get("analysis_mode"),
+        entry.get("analysis_status"),
+        entry.get("source_files"),
+        entry.get("source_files_total"),
+        entry.get("source_files_omitted"),
+        entry.get("source_cap_applied"),
+        entry.get("project_files_total"),
+        entry.get("project_files_omitted"),
+        entry.get("project_cap_applied"),
+        entry.get("timed_out_at_phase"),
+        entry.get("panic_recovered"),
+        entry.get("raw_findings"),
+        entry.get("filtered_findings"),
+        entry.get("workspace_failures_total"),
+        canonical_failures,
+    )
+
+
+def _csharp_degraded_build_proofs(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> list[tuple[Any, ...]]:
+    raw = block.get("allowed_degraded_projects")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return []
+    proofs: list[tuple[Any, ...]] = []
+    seen: set[str] = set()
+    failure_keys = {"project_path", "failure_kind", "native_diagnostic"}
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("class") == "complete_present_source_adhoc":
+            continue
+        project = entry.get("project")
+        failures = entry.get("failures")
+        total = entry.get("workspace_failures_total")
+        coherent_failures = (
+            isinstance(failures, list)
+            and type(total) is int
+            and total > 0
+            and len(failures) == total
+            and all(
+                isinstance(row, dict)
+                and set(row) == failure_keys
+                and row.get("project_path") == project
+                and row.get("failure_kind") in _CSHARP_DEGRADED_BUILD_FAILURE_KINDS
+                and isinstance(row.get("native_diagnostic"), str)
+                and bool(row["native_diagnostic"].strip())
+                and "\x00" not in row["native_diagnostic"]
+                for row in failures
+            )
+            and len(
+                {
+                    (
+                        row["project_path"],
+                        row["failure_kind"],
+                        row["native_diagnostic"],
+                    )
+                    for row in failures
+                }
+            )
+            == len(failures)
+        )
+        coherent = (
+            isinstance(project, str)
+            and bool(project.strip())
+            and project not in seen
+            and entry.get("class") == "degraded_build_attributed"
+            and type(entry.get("helper_schema_version")) is int
+            and entry["helper_schema_version"] == 3
+            and entry.get("analysis_attempted") is True
+            and type(entry.get("process_returncode")) is int
+            and entry["process_returncode"] == 0
+            and entry.get("envelope_received") is True
+            and entry.get("analysis_completed") is True
+            and entry.get("analysis_mode") == "msbuild"
+            and entry.get("analysis_status") == "ok"
+            and type(entry.get("source_files")) is int
+            and entry["source_files"] > 0
+            and type(entry.get("source_files_total")) is int
+            and entry["source_files_total"] == entry["source_files"]
+            and type(entry.get("source_files_omitted")) is int
+            and entry["source_files_omitted"] == 0
+            and entry.get("source_cap_applied") is False
+            and type(entry.get("project_files_total")) is int
+            and entry["project_files_total"] >= 0
+            and type(entry.get("project_files_omitted")) is int
+            and entry["project_files_omitted"] == 0
+            and entry.get("project_cap_applied") is False
+            and entry.get("timed_out_at_phase") is None
+            and entry.get("panic_recovered") is False
+            and type(entry.get("raw_findings")) is int
+            and entry["raw_findings"] >= 0
+            and type(entry.get("filtered_findings")) is int
+            and entry["filtered_findings"] == entry["raw_findings"]
+            and coherent_failures
+        )
+        if not coherent:
+            problems.append(f"{label}:allowed_degraded_projects[{index}]=incoherent")
+            continue
+        seen.add(str(project))
+        proofs.append(_csharp_degraded_build_receipt_tuple(entry, class_field="class"))
     return proofs
 
 
@@ -1177,7 +1427,7 @@ def _validate_java(
     # Allowed-class proofs must be established BEFORE the generic project
     # validation: a repo whose only degradations are coherent proof-bound
     # allowed classes may carry that class as its repo-level health_status.
-    allowed_counts, ruled_toolchain_proofs = _coherent_java_allowed_counts(
+    allowed_counts, ruled_toolchain_proofs, attributed_proofs = _coherent_java_allowed_counts(
         block, label, problems
     )
     pre_statuses = (
@@ -1393,11 +1643,46 @@ def _validate_java(
                 f"{label}:error_classes_unhealthy={','.join(sorted(invalid_classes))}"
             )
     allowed_toolchain_warning_indexes: set[int] = set()
+    allowed_attributed_warning_indexes: set[int] = set()
     ruled_toolchain_warnings: list[tuple[str, str, str, str]] = []
+    attributed_warnings: list[dict[str, Any]] = []
     java_errors = block["errors"]
     if isinstance(java_errors, list):
         for index, entry in enumerate(java_errors):
-            if not isinstance(entry, dict) or entry.get("toolchain_gap") is not True:
+            if not isinstance(entry, dict):
+                continue
+            allowed_class = entry.get("allowed_degradation_class")
+            if allowed_class in {
+                "partial_classpath_attributed",
+                "partial_recovered_attributed",
+            }:
+                receipt = {
+                    key: value
+                    for key, value in entry.items()
+                    if key
+                    not in {
+                        "scope",
+                        "level",
+                        "message",
+                        "allowed_degradation_class",
+                    }
+                }
+                receipt["class"] = allowed_class
+                expected_message = (
+                    "Java SSA degradation completely attributed: "
+                    f"class={allowed_class}; project={entry.get('project')}"
+                )
+                if (
+                    str(entry.get("level", "")).strip().lower() != "warning"
+                    or entry.get("scope") != entry.get("project")
+                    or entry.get("message") != expected_message
+                ):
+                    problems.append(f"{label}:errors[{index}]=invalid_attributed_warning")
+                else:
+                    attributed_warnings.append(receipt)
+                    allowed_attributed_warning_indexes.add(index)
+                continue
+            if entry.get("toolchain_gap") is not True:
                 continue
             build_system = entry.get("build_system")
             if build_system not in _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS:
@@ -1426,6 +1711,19 @@ def _validate_java(
             f"claims:{len(ruled_toolchain_proofs)},"
             f"warnings:{len(ruled_toolchain_warnings)}"
         )
+    canonical_attributed_proofs = sorted(
+        json.dumps(row, sort_keys=True, separators=(",", ":"))
+        for row in attributed_proofs
+    )
+    canonical_attributed_warnings = sorted(
+        json.dumps(row, sort_keys=True, separators=(",", ":"))
+        for row in attributed_warnings
+    )
+    if canonical_attributed_warnings != canonical_attributed_proofs:
+        problems.append(
+            f"{label}:attributed_degradation_warning_mismatch="
+            f"proofs:{len(attributed_proofs)},warnings:{len(attributed_warnings)}"
+        )
     degrading_errors = _coverage_degrading_error_count(
         block["errors"],
         "errors",
@@ -1438,7 +1736,9 @@ def _validate_java(
             "source discovery incomplete",
             "source files omitted",
         ),
-        allowed_warning_indexes=allowed_toolchain_warning_indexes,
+        allowed_warning_indexes=(
+            allowed_toolchain_warning_indexes | allowed_attributed_warning_indexes
+        ),
     )
     if degrading_errors != 0:
         problems.append(f"{label}:coverage_degrading_errors={degrading_errors}")
@@ -1446,8 +1746,16 @@ def _validate_java(
         problems.append(f"{label}:projects_discovered={discovered}")
     if analyzed > 0 and source_files <= 0:
         problems.append(f"{label}:source_files={source_files}")
-    if projects_degraded != allowed_accepted_total or any(
-        value != 0 for value in counters.values()
+    expected_no_binding = sum(
+        int(entry["jdt_no_binding_fallback_files"]) for entry in attributed_proofs
+    )
+    expected_skipped = sum(
+        int(entry["jdt_skipped_files"]) for entry in attributed_proofs
+    )
+    if (
+        projects_degraded != allowed_accepted_total
+        or counters["jdt_no_binding_fallback_files"] != expected_no_binding
+        or counters["jdt_skipped_files"] != expected_skipped
     ):
         problems.append(f"{label}:java_degraded_counters")
     if batch_crashes > 0 and recovered_bindings <= 0:
@@ -1463,6 +1771,8 @@ def _validate_csharp(
     projectless_receipts = _csharp_projectless_receipt_count(block, label, problems)
     allowed_recovery_proofs = _csharp_allowed_recovery_proofs(block, label, problems)
     allowed_recovery_count = len(allowed_recovery_proofs)
+    attributed_build_proofs = _csharp_degraded_build_proofs(block, label, problems)
+    attributed_build_count = len(attributed_build_proofs)
     projectless_claims = (
         statuses.get("not_applicable_no_project_root", 0)
         if statuses is not None
@@ -1470,6 +1780,11 @@ def _validate_csharp(
     )
     recovery_claims = (
         statuses.get("complete_present_source_adhoc", 0)
+        if statuses is not None
+        else 0
+    )
+    attributed_build_claims = (
+        statuses.get("degraded_build_attributed", 0)
         if statuses is not None
         else 0
     )
@@ -1483,9 +1798,19 @@ def _validate_csharp(
             f"{label}:complete_present_source_adhoc_proof_mismatch="
             f"claims:{recovery_claims},proofs:{allowed_recovery_count}"
         )
+    if attributed_build_claims != attributed_build_count:
+        problems.append(
+            f"{label}:degraded_build_attributed_proof_mismatch="
+            f"claims:{attributed_build_claims},proofs:{attributed_build_count}"
+        )
     accepted_recoveries = (
         allowed_recovery_count
         if recovery_claims == allowed_recovery_count
+        else 0
+    )
+    accepted_attributed_builds = (
+        attributed_build_count
+        if attributed_build_claims == attributed_build_count
         else 0
     )
     analyzed, _ = _validate_project_engine(
@@ -1529,7 +1854,17 @@ def _validate_csharp(
                 "nonproduction_coverage_warning",
             )
         )
-        if accepted_recoveries:
+        if (
+            attributed_build_claims or attributed_build_count
+        ) and accepted_attributed_builds != project_errors:
+            problems.append(
+                f"{label}:degraded_build_attributed_error_mismatch="
+                f"claims:{accepted_attributed_builds},errors:{project_errors}"
+            )
+        if accepted_attributed_builds:
+            if warning_projects or accepted_recoveries:
+                problems.append(f"{label}:attributed_build_mixed_project_statuses")
+        elif accepted_recoveries:
             if project_errors != warning_projects + accepted_recoveries:
                 problems.append(f"{label}:project_errors_unaccounted")
         elif project_errors > warning_projects:
@@ -1550,9 +1885,14 @@ def _validate_csharp(
             for error_class in error_classes
             if error_class not in _ALLOWED_CSHARP_ERROR_CLASSES
             and not (
+                accepted_attributed_builds > 0
+                and error_class in _CSHARP_ATTRIBUTED_ERROR_CLASSES
+            )
+            and not (
                 error_class == "degraded_build"
-                and allowed_recovery_error_count == accepted_recoveries
-                and accepted_recoveries > 0
+                and allowed_recovery_error_count
+                <= accepted_recoveries + accepted_attributed_builds
+                and accepted_recoveries + accepted_attributed_builds > 0
             )
         }
         if invalid_classes:
@@ -1563,7 +1903,10 @@ def _validate_csharp(
             count
             for error_class, count in error_classes.items()
             if error_class != "build_policy_diagnostic"
-            and not (error_class == "degraded_build" and accepted_recoveries > 0)
+            and not (
+                error_class == "degraded_build"
+                and accepted_recoveries + accepted_attributed_builds > 0
+            )
         )
         if bool(nonproduction_error_count) != bool(warning_projects):
             problems.append(f"{label}:warning_error_class_mismatch")
@@ -1591,7 +1934,9 @@ def _validate_csharp(
         block["degraded_classes"], "degraded_classes", label, problems
     )
     allowed_recovery_warning_indexes: set[int] = set()
+    allowed_attributed_build_warning_indexes: set[int] = set()
     structured_recovery_warnings: list[tuple[Any, ...]] = []
+    structured_attributed_build_warnings: list[tuple[Any, ...]] = []
     csharp_errors = block["errors"]
     if isinstance(csharp_errors, list):
         expected_attributions = [proof[-1] for proof in allowed_recovery_proofs]
@@ -1610,6 +1955,27 @@ def _validate_csharp(
                 if entry.get("allowed_degradation_class") is None:
                     observed_attributions.append(recovery_message)
             if entry.get("allowed_degradation_class") != "complete_present_source_adhoc":
+                if entry.get("allowed_degradation_class") != "degraded_build_attributed":
+                    continue
+                structured = _csharp_degraded_build_receipt_tuple(
+                    entry, class_field="allowed_degradation_class"
+                )
+                expected_message = (
+                    "C# SSA degraded build attributed: "
+                    f"failures={entry.get('workspace_failures_total')}; "
+                    f"project={entry.get('project')}"
+                )
+                if (
+                    str(entry.get("level", "")).strip().lower() != "warning"
+                    or entry.get("scope") != entry.get("project")
+                    or entry.get("message") != expected_message
+                ):
+                    problems.append(
+                        f"{label}:errors[{index}]=invalid_attributed_build_warning"
+                    )
+                    continue
+                structured_attributed_build_warnings.append(structured)
+                allowed_attributed_build_warning_indexes.add(index)
                 continue
             structured = _csharp_recovery_receipt_tuple(
                 entry, class_field="allowed_degradation_class"
@@ -1644,6 +2010,14 @@ def _validate_csharp(
             f"claims:{len(allowed_recovery_proofs)},"
             f"warnings:{len(structured_recovery_warnings)}"
         )
+    if sorted(structured_attributed_build_warnings, key=repr) != sorted(
+        attributed_build_proofs, key=repr
+    ):
+        problems.append(
+            f"{label}:degraded_build_attributed_warning_mismatch="
+            f"claims:{len(attributed_build_proofs)},"
+            f"warnings:{len(structured_attributed_build_warnings)}"
+        )
     degrading_errors = _coverage_degrading_error_count(
         block["errors"],
         "errors",
@@ -1651,6 +2025,7 @@ def _validate_csharp(
         problems,
         allowed_warning_indexes=(
             allowed_template_warning_indexes | allowed_recovery_warning_indexes
+            | allowed_attributed_build_warning_indexes
         ),
     )
     if degrading_errors != 0:
@@ -1968,18 +2343,65 @@ def validate_single_report(path: Path) -> tuple[bool, str]:
     return True, "healthy single_report=1"
 
 
+def validate_developer_reports(
+    report_dir: Path, expected: int | None = None
+) -> tuple[bool, str]:
+    """Replay a shard's SSA health from its immutable developer reports only."""
+    problems: list[str] = []
+    candidates = report_dir.glob("mg_*.dev.json")
+    reports = sorted(
+        (
+            path
+            for path in candidates
+            if not path.with_name(
+                path.name.removesuffix(".json") + ".dev.json"
+            ).is_file()
+        ),
+        key=lambda path: path.name.removesuffix(".dev.json"),
+    )
+    ssa_blocks = 0
+    if expected is not None and len(reports) != expected:
+        problems.append(f"developer_reports={len(reports)} expected={expected}")
+    for path in reports:
+        payload = _load_json(path, problems)
+        if payload is not None:
+            ssa_blocks += _validate_ssa_payload(payload, path.name, problems)
+    if problems:
+        return False, "unhealthy " + ";".join(problems[:200])
+    return True, f"healthy developer_reports={len(reports)} ssa_blocks={ssa_blocks}"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("report_dir", type=Path, nargs="?")
     parser.add_argument("expected", type=int, nargs="?")
     parser.add_argument("--single-report", type=Path)
+    parser.add_argument("--developer-reports", type=Path)
+    parser.add_argument("--expected-developer-reports", type=int)
     args = parser.parse_args()
+    if args.single_report is not None and args.developer_reports is not None:
+        parser.error("--single-report and --developer-reports are mutually exclusive")
     if args.single_report is not None:
         if args.report_dir is not None or args.expected is not None:
             parser.error("--single-report cannot be combined with shard arguments")
         healthy, message = validate_single_report(args.single_report)
         print(message)
         return 0 if healthy else 1
+    if args.developer_reports is not None:
+        if args.report_dir is not None or args.expected is not None:
+            parser.error("--developer-reports cannot be combined with shard arguments")
+        if (
+            args.expected_developer_reports is not None
+            and args.expected_developer_reports < 1
+        ):
+            parser.error("--expected-developer-reports must be positive")
+        healthy, message = validate_developer_reports(
+            args.developer_reports, args.expected_developer_reports
+        )
+        print(message)
+        return 0 if healthy else 1
+    if args.expected_developer_reports is not None:
+        parser.error("--expected-developer-reports requires --developer-reports")
     if args.report_dir is None or args.expected is None:
         parser.error("report_dir and expected are required")
     if args.expected < 1:
