@@ -1988,7 +1988,47 @@ def _validate_csharp(
             ):
                 problems.append(f"{label}:attributed_build_mixed_project_statuses")
         elif accepted_recoveries:
-            if project_errors != warning_projects + accepted_recoveries:
+            # Two-sided, each side bound to a PROVEN producer invariant —
+            # not a budget, tolerance, or per-class forgiveness.
+            #
+            # LOWER bound (new): every accepted adhoc recovery has
+            # ``analysis_completed is False`` (its receipt gate REQUIRES it),
+            # and EVERY cs_scanner.py site that sets analysis_completed=False
+            # also sets ``summary.error`` (the explicit assignments plus the
+            # ``if not summary.analysis_completed and not summary.error``
+            # backstop). ``project_errors`` (cli.py: ``len([s for s in
+            # summaries if s.error])``) therefore counts each recovered unit
+            # exactly once, so it can never fall BELOW accepted_recoveries.
+            #
+            # UPPER bound: warning-status units MAY carry a summary-level
+            # error but are not required to. _parse_cs_stderr demotes a
+            # nonproduction-class WARNING line to level "info", and only a
+            # non-info line sets summary.error — so a
+            # template_coverage_warning / nonproduction_coverage_warning unit
+            # built purely from WARNING lines contributes 0 here, while one
+            # whose diagnostic arrived as an ERROR line contributes 1. The
+            # previous exact equality asserted that EVERY warning unit
+            # contributes, which the corpus refutes: azure-webjobs-sdk,
+            # durabletask, prometheus-net, ApplicationInsights-dotnet,
+            # orleans, semantic-kernel and marten all validate healthy today
+            # with warning_projects > 0 and projects_with_errors == 0 (they
+            # reach the sibling ``elif`` below, which is why the
+            # contradiction stayed invisible until an adhoc recovery and a
+            # warning unit co-occurred — round1036-attempt4 S19 ``aspire``:
+            # 3 recoveries + 1 template_coverage_warning, errors=3).
+            # This validator's own 3a759fec2 comment above already records
+            # the same finding ("project_errors also never counts
+            # warning-status units at all"), and the attributed-build check
+            # above depends on it (``accepted_attributed_builds !=
+            # project_errors``, no warning term).
+            #
+            # Any unit with an error beyond these two proven accounts still
+            # fails, exactly as before.
+            if not (
+                accepted_recoveries
+                <= project_errors
+                <= warning_projects + accepted_recoveries
+            ):
                 problems.append(f"{label}:project_errors_unaccounted")
         elif project_errors > warning_projects:
             problems.append(f"{label}:project_errors_unaccounted")

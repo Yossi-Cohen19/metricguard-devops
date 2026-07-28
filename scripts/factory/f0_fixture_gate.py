@@ -170,9 +170,28 @@ _EXPECTED_GO_SSA: dict[str, dict[str, int]] = {
 # scan-neutrality proof for prometheus-net is NOT closed by this re-pin —
 # it remains a separately-tracked owed item (one-off connected C#
 # measurement outside the counted offline gate).
+#
+# round1036-attempt4 C# single-accounting fix — ``projects_completed`` 1 -> 0.
+# DERIVED, NOT RE-MEASURED (a counted F0 build is out of scope for the 1.9.2
+# fix campaign): ``cs_accounting_fields`` now emits ``projects_completed``
+# from ``summary.analysis_completed`` — the same field every C# health
+# receipt copies — instead of inheriting cli.py's flat ``len(summaries)``
+# seed (cli.py:10439). This fixture's single unit CANNOT be completed:
+# ``analysis_completed = (analysis_status == "ok" and not panic and not
+# timeout)`` (cs_scanner.py:3137) and an ``analysis_status == "ok"``
+# envelope carrying a ``degradation_reason`` is rejected outright as
+# invalid_envelope (cs_scanner.py:3068-3080) — so the pinned
+# ``reason=offline_policy_adhoc`` / ``partial_recovered`` /
+# ``projects_with_errors: 1`` state forces ``analysis_status == "degraded"``
+# (independently pinned for this exact offline code path by
+# tests/test_csharp_offline_egress.py: ``analysis_status == "degraded"``),
+# hence ``analysis_completed is False`` and ``projects_completed == 0``.
+# The old ``1`` was the same double-ledger the shard-health fix removes: the
+# unit's own receipt said the analysis did not complete while the aggregate
+# counted it as completed. OWED: confirm against the next counted F0 run.
 _EXPECTED_CSHARP_SSA: dict[str, object] = {
     "projects_analyzed": 1,
-    "projects_completed": 1,
+    "projects_completed": 0,
     "projects_with_errors": 1,
     "project_timeouts": 0,
     "project_crashes": 0,
