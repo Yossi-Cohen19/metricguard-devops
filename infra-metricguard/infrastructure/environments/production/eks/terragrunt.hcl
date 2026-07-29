@@ -97,6 +97,10 @@ inputs = {
     # entry exists only so the D-33 executor session can reach the control
     # plane; it is revertible by deleting this line and re-applying.
     "198.51.100.13/32",
+    # TEMPORARY (added 2026-07-29, Yossi-approved for the EKS 1.31->1.35
+    # extended-support upgrade lane): same operator, ISP address churned off
+    # 198.51.100.13. REMOVE AFTER LAUNCH together with the entry above.
+    "198.51.100.12/32",
   ]
 
   access_entries = {
