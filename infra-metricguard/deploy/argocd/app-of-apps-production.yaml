@@ -33,8 +33,9 @@ spec:
     server: https://kubernetes.default.svc
     namespace: argocd
   syncPolicy:
-    automated:
-      prune: false
-      selfHeal: false
+    # `automated: {}` = auto-sync ON, prune/selfHeal OFF (both default false).
+    # Written in the stripped form the API server stores, so this manifest stays
+    # byte-comparable with the live object — see metricguard-api.yaml.
+    automated: {}
     syncOptions:
       - CreateNamespace=true

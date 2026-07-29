@@ -41,9 +41,14 @@ spec:
     server: https://kubernetes.default.svc
     namespace: metricguard
   syncPolicy:
-    automated:
-      prune: false
-      selfHeal: false
+    # `automated: {}` means auto-sync ON with prune and selfHeal OFF — both
+    # default to false. Do NOT write them out explicitly as `prune: false` /
+    # `selfHeal: false`: the API server drops false booleans as zero-values, so
+    # the stored object comes back as `automated: {}` and the app-of-apps then
+    # diffs git's explicit form against the stripped live form and reports this
+    # Application permanently OutOfSync, which never converges and masks real
+    # drift. To enable them later, set them to `true` explicitly.
+    automated: {}
     syncOptions:
       - CreateNamespace=true
     retry:
