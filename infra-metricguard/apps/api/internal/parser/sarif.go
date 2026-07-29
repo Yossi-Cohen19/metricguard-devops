@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/metricguard/api/internal/model"
 )
 
 // ErrUnrecognizedReportFormat means the report is valid JSON but not SARIF or native MetricGuard JSON.
@@ -41,6 +42,8 @@ func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 // ParseResult contains the outcome of a SARIF parsing operation.
 type ParseResult struct {
 	FindingsInserted int
+	SkippedResults   int
+	ParseState       model.ReportParseState
 	TeamsUpserted    int
 	Suppressed       int
 	CriticalCount    int
@@ -230,6 +233,14 @@ type metricGuardProps struct {
 	EngineConfidence string          `json:"engine_confidence,omitempty"`
 	WhyRisky         string          `json:"why_risky,omitempty"`
 	Evidence         json.RawMessage `json:"evidence,omitempty"`
+	// Evidence schema v3: how much of the source -> sink chain the scanner
+	// actually proved (validated_flow | traced_source | resolved_sink |
+	// pattern_only | not_applicable). Severity is the rule's static risk
+	// class and carries no proof strength, so this is the only field that
+	// answers "how sure is it?". v2 and older payloads omit the key → empty
+	// string here → NULL in the migration-046 column, meaning "the producer
+	// did not state one", never "pattern_only".
+	ProofDepth string `json:"proof_depth,omitempty"`
 	// rank=49: scanner-emitted ROI bucket (low|medium|high). Drives the
 	// dashboard Quick Wins ranking; absent / unknown values fall through to
 	// 'medium'.
@@ -345,6 +356,17 @@ type runMetricGuardProps struct {
 // of the SARIF-level fallback so a malformed upload can't poison the column.
 var validSeverities = map[string]bool{
 	"critical": true, "high": true, "medium": true, "low": true, "info": true,
+}
+
+// validProofDepths mirrors metricguard.models.finding.ProofDepth and the
+// findings_proof_depth_check constraint from migration 046. Kept in lockstep
+// with both; an unrecognised value is dropped to NULL rather than persisted.
+var validProofDepths = map[string]bool{
+	"validated_flow": true,
+	"traced_source":  true,
+	"resolved_sink":  true,
+	"pattern_only":   true,
+	"not_applicable": true,
 }
 
 type policyResultProps struct {
@@ -556,7 +578,8 @@ func severityToLevel(severity string) string {
 }
 
 // Parse extracts findings from raw SARIF JSON and inserts them into the DB.
-// Everything runs in a single transaction — if any step fails, the whole upload is rolled back.
+// Transaction-fatal failures roll back all extracted rows. Individual malformed
+// results are skipped, counted, and make the committed report needs_attention.
 func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository string, rawReport []byte) (*ParseResult, error) {
 	report, err := decodeReport(rawReport)
 	if err != nil {
@@ -595,6 +618,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		for _, r := range run.Results {
 			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion, baselineFingerprints)
 			if err != nil {
+				result.SkippedResults++
 				p.log.Warn("skipping malformed result", "rule_id", r.RuleID, "error", err)
 				continue
 			}
@@ -633,6 +657,25 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		}
 	}
 
+	result.ParseState = model.ReportParseStateNeedsAttention
+	if result.SkippedResults == 0 && result.FindingsInserted > 0 {
+		result.ParseState = model.ReportParseStateFindings
+	} else if result.SkippedResults == 0 {
+		result.ParseState = model.ReportParseStateClean
+	}
+	stateTag, err := tx.Exec(ctx,
+		`UPDATE sarif_reports
+		 SET parse_state = $1
+		 WHERE id = $2 AND org_id = $3`,
+		result.ParseState, reportID, orgID,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("updating report parse state: %w", err)
+	}
+	if stateTag.RowsAffected() != 1 {
+		return nil, fmt.Errorf("updating report parse state: report not found")
+	}
+
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("committing transaction: %w", err)
 	}
@@ -640,6 +683,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 	p.log.Info("SARIF parsed",
 		"report_id", reportID,
 		"findings", result.FindingsInserted,
+		"skipped_results", result.SkippedResults,
 		"suppressed", result.Suppressed,
 		"teams", result.TeamsUpserted,
 	)
@@ -664,6 +708,9 @@ func levelToSeverity(level string) string {
 }
 
 func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
+	if strings.TrimSpace(r.RuleID) == "" {
+		return nil, errors.New("result rule_id is required")
+	}
 	f := &findingRow{
 		ID:            uuid.New().String(),
 		ReportID:      reportID,
@@ -775,6 +822,12 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		f.EngineConfidence = mg.EngineConfidence
 		f.WhyRisky = mg.WhyRisky
 		f.Classification = mg.Classification
+		// Evidence schema v3. Validated against the closed set so a
+		// malformed producer value is dropped rather than rejected by the
+		// column CHECK (which would fail the whole upload for one bad row).
+		if validProofDepths[mg.ProofDepth] {
+			f.ProofDepth = mg.ProofDepth
+		}
 		// rank=49: persist fix_effort so /overview can rank Quick Wins.
 		f.FixEffort = mg.FixEffort
 		if len(mg.TaintPath) > 0 {
@@ -885,6 +938,9 @@ type findingRow struct {
 	WhyRisky         string
 	TaintPath        json.RawMessage
 	Evidence         json.RawMessage
+	// Evidence schema v3 proof depth. Empty means the payload did not carry
+	// one (v2 or older) → NULL in the migration-046 column.
+	ProofDepth string
 	// Wave-2 LCFL sidecars. Nil pointers / empty strings persist as
 	// NULL in the migration-023 columns (lcfl_status CHECK allows NULL).
 	ObservedCardinality *int64
@@ -912,6 +968,12 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 	}
 	if f.ObservedProvider != "" {
 		observedProvider = f.ObservedProvider
+	}
+	// Evidence schema v3 — same empty-string-to-NULL coercion as lcfl_status
+	// above: the migration-046 CHECK admits NULL or a member value, never "".
+	var proofDepth any
+	if f.ProofDepth != "" {
+		proofDepth = f.ProofDepth
 	}
 	var impactArchetype, impactAssumptionSource, impactCardinalitySource any
 	var impactPlatform, impactPricingSource, impactPricingModel, impactRiskDescription any
@@ -956,6 +1018,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			impact_pricing_source, impact_pricing_model, impact_risk_description,
 			observed_cardinality, observed_window, observed_provider, lcfl_status,
 			fix_effort,
+			proof_depth,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -971,7 +1034,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$45, $46, $47,
 			$48, $49, $50, $51,
 			$52,
-			$53
+			$53,
+			$54
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -986,6 +1050,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		impactPricingSource, impactPricingModel, impactRiskDescription,
 		f.ObservedCardinality, observedWindow, observedProvider, lcflStatus,
 		f.FixEffort,
+		proofDepth,
 		f.CreatedAt,
 	)
 	return err
