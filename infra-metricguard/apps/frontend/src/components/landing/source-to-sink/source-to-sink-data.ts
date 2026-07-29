@@ -67,7 +67,7 @@ export const PIPELINE_LAYERS: PipelineLayer[] = [
     icon: "verdict",
     tone: "danger",
     explainer:
-      "16 gates and 80+ heuristics, plus the fp_proof boundedness prover, sort every survivor into TRUE_DANGER, NEEDS_REVIEW or NOISE. This is where 95% are proven safe and suppressed — so you only see what matters.",
+      "16 gates and 80+ heuristics, plus the fp_proof boundedness prover, sort every survivor into TRUE_DANGER, NEEDS_REVIEW or NOISE. The great majority of candidates are proven safe and suppressed here — so you only see what matters.",
     verdicts: [
       { label: "TRUE_DANGER", tone: "danger" },
       { label: "NEEDS_REVIEW", tone: "review" },

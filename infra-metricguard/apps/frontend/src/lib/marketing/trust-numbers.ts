@@ -47,7 +47,12 @@ export const SHARED_TRUST_NUMBERS = {
  *   5. candidatesAnalyzed    — candidates raised by Layer 1 on that corpus.
  *                              Surface: benchmark-strip funnel.
  *   6. provenSafePercent     — candidates auto-suppressed as proven safe.
- *                              Surface: benchmark-strip caption.
+ *                              Surfaces: benchmark-strip caption AND the
+ *                              landing source-to-sink Verdict explainer
+ *                              (source-to-sink-data.ts), which carried it
+ *                              as PROSE rather than a token — invisible to
+ *                              the literal guard, so the phrase guard in
+ *                              trust-numbers.test.ts covers that shape.
  *   7. trueDangersFound      — TRUE_DANGER findings on that corpus.
  *                              Surface: benchmark-strip funnel.
  *   8. monthlyCostModeled    — modeled monthly cost at vendor list prices.

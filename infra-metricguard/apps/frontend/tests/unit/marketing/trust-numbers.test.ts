@@ -73,6 +73,19 @@ describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
     '~$34M/mo',
   ] as const;
 
+  /**
+   * Phrase-level guards. A withheld figure can ship as PROSE rather than a
+   * token, which the literal list above cannot catch — provenSafePercent did
+   * exactly that in the landing Verdict explainer, and a bare '95%' literal is
+   * unusable as a guard because SVG gradients legitimately use offset="95%".
+   * Each pattern therefore describes the CLAIM, not the number.
+   */
+  const WITHHELD_PHRASES: readonly RegExp[] = [
+    /\d+(?:\.\d+)?%\s+(?:are|is)\s+proven\s+safe/i,
+    /proven\s+safe\s*[:\-—]?\s*\d+(?:\.\d+)?%/i,
+    /\d+(?:\.\d+)?%\s+precision/i,
+  ] as const;
+
   /** Strip comments so prose *about* a number is not a violation. */
   const code = (f: string) =>
     readFileSync(f, 'utf8')
@@ -98,6 +111,15 @@ describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
     expect(
       offenders,
       `"${literal}" is on hold pending an approved benchmark artifact:\n${offenders.join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it.each(WITHHELD_PHRASES)('no withheld claim ships as prose: %s', (pattern) => {
+    const offenders = marketingSources().filter((f) => pattern.test(code(f)));
+    expect(
+      offenders,
+      `a withheld benchmark claim is rendered as prose (the literal guard cannot ` +
+        `see this shape) — de-number the copy or gate it:\n${offenders.join('\n')}`,
     ).toEqual([]);
   });
 
