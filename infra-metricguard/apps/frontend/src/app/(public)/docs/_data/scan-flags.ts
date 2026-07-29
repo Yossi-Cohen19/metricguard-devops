@@ -41,7 +41,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--diff",
         help:
-          "Only scan files changed vs. BASE_REF (e.g. origin/main, HEAD~1). Requires a Git worktree; if no Git repository is found, MetricGuard falls back to a full scan with a warning.",
+          "Only scan files changed vs. BASE_REF (e.g. origin/main, HEAD~1). Requires a Git worktree; if no Git repository is found, MetricGuard falls back to a full scan with a warning. Mutually exclusive with --staged.",
       },
       {
         flag: "--staged",
@@ -89,7 +89,22 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--output",
         help:
-          "Write output to FILE instead of stdout. Required when piping --format sarif into CI tools.",
+          "Write output to FILE instead of stdout. Required when piping --format sarif into CI tools. A file-backed JSON run also writes an executive Markdown sibling with the extension replaced by .md, plus a row-complete .dev.json sibling for support. Each file is replaced atomically, and the set is not a cross-file transaction.",
+      },
+      {
+        flag: "--no-paired-md",
+        help:
+          "Suppress the executive Markdown sibling normally written alongside a file-backed JSON report. Equivalent env var: MG_NO_PAIRED_MD=1.",
+      },
+      {
+        flag: "--no-dev-json",
+        help:
+          "Suppress the row-complete .dev.json sibling written alongside a non-upload JSON report. Equivalent env var: MG_NO_DEV_JSON=1. Ignored when --upload is set.",
+      },
+      {
+        flag: "--raw",
+        help:
+          "Emit the advanced diagnostic JSON envelope for support and audit workflows, including raw findings, engine errors, and SSA diagnostics. Equivalent env var: MG_RAW_JSON=1. No effect on --format sarif or junit.",
       },
       {
         flag: "--pr-comment-file",
@@ -139,6 +154,31 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
     ],
   },
   {
+    id: "suppression-controls",
+    title: "Suppression hygiene",
+    description:
+      "Audit how much of the report is being silenced, and by which kind of comment.",
+    flags: [
+      {
+        flag: "--warn-bare-noqa",
+        exampleHref: "#suppression",
+        help:
+          "Print a once-per-scan summary of how many findings were silenced by a bare # noqa comment that carries no rule IDs. The scan still succeeds; the recommended fix is to migrate each site to # noqa: MG-<rule-id>.",
+      },
+      {
+        flag: "--strict-suppress",
+        exampleHref: "#suppression",
+        help:
+          "Reject bare # noqa comments: every suppression must name an explicit MG-<rule-id> or use the engine-namespaced # metricguard:ignore form. The scan exits 2 when a bare comment silences a finding. Implies --warn-bare-noqa.",
+      },
+      {
+        flag: "--customer-policy",
+        help:
+          "Path to a standalone customer-scoped policy YAML. It overrides the customer_scoped_suppressions section of metricguard.yml for this run. A missing or invalid file exits 2 before scanning starts.",
+      },
+    ],
+  },
+  {
     id: "perf",
     title: "Performance & diagnostics",
     description: "Tune parallelism, timeouts, and verbosity.",
@@ -148,13 +188,24 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         default: "auto",
         exampleHref: "#performance",
         help:
-          "Number of parallel worker processes. Default is auto-tuned: min(CPU cores, (RAM × 0.75) / 3GB per worker), floor 2.",
+          "Number of parallel worker processes. Default is auto-tuned: min(CPU cores, (total RAM × 0.75) / 1.5 GB per worker), floor 2. When memory cannot be detected the default falls back to min(CPU cores, 4).",
+      },
+      {
+        flag: "--ssa-prescan-workers",
+        default: "0",
+        help:
+          "Override the automatic thread count for the heavy SSA prescan. The default (0) tiers by available RAM: 2 threads below 32 GB, 3 below 64 GB, and 5 at or above 64 GB.",
       },
       {
         flag: "--ssa-timeout",
         default: "14400",
         help:
-          "Timeout in seconds for the Go SSA analyzer per module (default 14400 / 4 hours). Increase for massive monorepos like CockroachDB or datadog-agent.",
+          "Per-module timeout in seconds for every heavy SSA analyzer — Go, TypeScript, C#, and Java (default 14400 / 4 hours). Raise it for very large monorepos; small projects can drop to 1800 for fast-fail CI. Values that are too tight can truncate the slower engines.",
+      },
+      {
+        flag: "--debug-schema-registry",
+        help:
+          "Add a schema_registry block to JSON output with bounded-field registry statistics for the scan root. Diagnostic only; it does not change findings.",
       },
       {
         flag: "--verbose",
@@ -176,7 +227,19 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         flag: "--upload",
         status: "preview",
         help:
-          "Upload scan results to the MetricGuard SaaS dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Upload is independent of --format: MetricGuard generates the SaaS SARIF payload internally even when local output is json or junit. Credits-tier scan --upload uses the scan credit reservation; Enterprise uploads are unlimited.",
+          "Upload scan results to the MetricGuard dashboard after scanning. Requires a license key via --license-key, MG_LICENSE_KEY, or METRICGUARD_LICENSE_KEY. Upload is independent of --format because MetricGuard builds the dashboard SARIF payload internally. A completed Credits scan uses one credit whether delivery succeeds or fails, and inline upload adds no second charge. Enterprise scans and uploads are unlimited.",
+      },
+      {
+        flag: "--upload-required",
+        status: "preview",
+        help:
+          "Use with --upload when dashboard delivery is mandatory. If delivery fails, the scan exits with code 3. This option does not turn upload on by itself; using it without --upload is a usage error.",
+      },
+      {
+        flag: "--no-git-metadata",
+        status: "preview",
+        help:
+          "Leave the repository URL, commit, and branch out of the upload envelope. Finding paths, snippets, evidence, and remediation context remain in the report.",
       },
       {
         flag: "--license-key",
@@ -214,7 +277,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
         default: "auto",
         enterpriseOnly: true,
         help:
-          "Force a specific live provider when multiple are enabled. Accepts: auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | gcp | azure | otel | opentelemetry. 'otel' and 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. Equivalent env var: MG_LCFL_PROVIDER.",
+          "Force a specific live provider when multiple are enabled. Accepts: auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | aws | gcp | azure | az | otel | opentelemetry. 'aws' aliases CloudWatch and 'az' aliases Azure Monitor; 'otel' and 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. Equivalent env var: MG_LCFL_PROVIDER.",
       },
     ],
   },
@@ -252,22 +315,27 @@ export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_LICENSE_OFFLINE",
     purpose:
-      "Air-gap mode (=1): suppress the periodic license refresh. The cached license keeps working through a 7-day grace window before deep-scan engines downgrade; no license network calls are made while set.",
+      "Enterprise only (=1, installed signed license): disables MetricGuard license refresh, revoked-JTI updates, and dashboard-managed LCFL configuration fetches. Credits still require MetricGuard API access to reserve and complete each scan credit. This is not a process-wide network switch and does not block explicit uploads, scanner-side locally configured telemetry providers, or dependency/build-tool networking. For true no-egress, omit uploads, disable external providers (or allow only approved in-network providers), preload dependencies/toolchains, and enforce egress at the firewall, container, or runner.",
+  },
+  {
+    name: "MG_LCFL_FETCH_CONFIG",
+    purpose:
+      "Set to 0 to skip the dashboard-managed LCFL configuration fetch for a scan. Local provider configuration remains available and can still make network requests when enabled.",
   },
   {
     name: "MG_UPLOAD_REDACT_REPO",
     purpose:
-      "Strip git origin, commit SHA, and branch from --upload payloads.",
+      "Leaves the repository URL, commit, and branch out of the upload envelope. It does not remove file paths, code snippets, or evidence from the report itself.",
   },
   {
     name: "MG_SCAN_HOST_REDACT",
     purpose:
-      "Redact the scan host name from uploaded reports and the scan_host field.",
+      "Records the report's host as redacted when MetricGuard creates the report. It does not clean an existing report.",
   },
   {
     name: "MG_SCAN_HOST",
     purpose:
-      "Override the scan_host value recorded in reports and upload payloads.",
+      "Sets the host name stored in newly generated reports. Use an opaque name if you need runner attribution without revealing an internal hostname.",
   },
   {
     name: "MG_FORCE_ENTERPRISE",
@@ -311,7 +379,12 @@ export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_DD_SITE",
     purpose:
-      "Datadog site selector for Live API integration, such as datadoghq.com, datadoghq.eu, us3.datadoghq.com, us5.datadoghq.com, ap1.datadoghq.com, or ddog-gov.com.",
+      "Datadog site selector for Live API integration: datadoghq.com (default), us3.datadoghq.com, us5.datadoghq.com, datadoghq.eu, ap1.datadoghq.com, ap2.datadoghq.com, ddog-gov.com, or us2.ddog-gov.com.",
+  },
+  {
+    name: "MG_DD_EDP_RATE",
+    purpose:
+      "Optional negotiated Datadog Enterprise Discount Program rate in dollars per custom metric series. When unset, cost modeling uses the published list rate.",
   },
   {
     name: "MG_PROM_ENABLED",
@@ -407,7 +480,7 @@ export const ENV_VARS: EnvVarSpec[] = [
   // ── Wave-2.5 OTel-routed backends ─────────────────────────────────
   {
     name: "MG_OTEL_BACKEND",
-    purpose: "For findings with platform=otel/opentelemetry, override the default Prometheus-delegation routing to pick a specific backend: mimir / tempo / signoz / prometheus. Defense-in-depth: requires both this AND MG_<VENDOR>_ENABLED=1.",
+    purpose: "For OpenTelemetry findings, select Prometheus, Mimir, Tempo, or SigNoz as the downstream LCFL backend. This chooses the route but does not enable the provider. Supply that provider's complete local configuration, including MG_<VENDOR>_ENABLED=1.",
   },
   {
     name: "MG_MIMIR_TOKEN",
@@ -478,7 +551,7 @@ export const ENV_VARS: EnvVarSpec[] = [
   },
   {
     name: "MG_LCFL_PROVIDER",
-    purpose: "Force a specific LCFL vendor (auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | gcp | azure | otel | opentelemetry). 'otel' / 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. CLI flag equivalent: --lcfl-provider.",
+    purpose: "Force a specific LCFL vendor (auto | prometheus | mimir | datadog | tempo | signoz | cloudwatch | aws | gcp | azure | az | otel | opentelemetry). 'otel' / 'opentelemetry' normalize to 'prometheus' (default OTel→Prom delegation); use MG_OTEL_BACKEND for explicit Mimir/Tempo/SigNoz routing on platform=otel findings. CLI flag equivalent: --lcfl-provider.",
   },
   {
     name: "MG_AWS_INCLUDE_LINKED_ACCOUNTS",
@@ -501,8 +574,19 @@ export const ENV_VARS: EnvVarSpec[] = [
     purpose: "Optional metricnamespace parameter for Azure Monitor — required to disambiguate when a resource exposes metrics from multiple providers (e.g. Microsoft.Storage/storageAccounts/blobServices).",
   },
   {
+    name: "AZURE_FEDERATED_TOKEN_FILE",
+    purpose:
+      "Path to the projected token file injected by Azure Workload Identity. Present together with AZURE_CLIENT_ID and AZURE_TENANT_ID, it authenticates Azure Monitor without a client secret.",
+    redactionRisk: "path",
+  },
+  {
     name: "MG_GO_SSA_BINARY",
     purpose: "Override the path to the bundled mg-go-ssa binary.",
+  },
+  {
+    name: "MG_TS_SSA_BINARY",
+    purpose:
+      "Override the path to the bundled mg-ts-taint.js TypeScript analyzer. The packaged analyzer is used when the path is unset or does not resolve to a file.",
   },
   {
     name: "MG_CS_SSA_BINARY",
@@ -515,15 +599,56 @@ export const ENV_VARS: EnvVarSpec[] = [
   {
     name: "MG_JAVA_CLASSPATH",
     purpose:
-      "Extra classpath entries appended when running the Java SSA engine in project mode.",
+      "Extra classpath entries appended when running the Java SSA engine in project mode. Separate entries with the platform path separator; empty entries are rejected.",
+    redactionRisk: "path",
+  },
+  {
+    name: "MG_JAVA_AUTO_RESOLVE_DEPS",
+    purpose:
+      "Opt-in flag (=1) that lets the Java analyzer resolve third-party bytecode itself by invoking Maven for the project. OFF by default: MetricGuard never runs your build tool unless you ask it to.",
+  },
+  {
+    name: "MG_JAVA_MAVEN_TIMEOUT",
+    purpose:
+      "Seconds allowed for that Maven dependency resolution before the analyzer gives up and continues with the classpath it already has (default 600).",
+  },
+  {
+    name: "MG_JAVA_CLASSPATH_CACHE",
+    purpose:
+      "Set to 0 to disable the resolved-classpath cache. Enabled by default with a 7-day entry lifetime so repeat scans skip resolution.",
+  },
+  {
+    name: "MG_JAVA_CLASSPATH_CACHE_DIR",
+    purpose:
+      "Directory for the resolved-classpath cache. Defaults to ~/.metricguard/java_classpath_cache; point it at a CI cache path to persist it between jobs.",
+  },
+  {
+    name: "MG_JAVA_PARSE_PARALLEL",
+    purpose: "Parser threads used by the Java analyzer within a single project (default 4).",
   },
   {
     name: "MG_NO_DEEP_SCAN",
     purpose: "Skip all DFA / SSA engines and run only Semgrep. Legacy override.",
   },
   {
+    name: "MG_NO_L1_CONTENT_SKIP",
+    purpose:
+      "Set to 1 to stop the pattern layer from skipping files that look minified or generated. Use it when a build output genuinely needs pattern coverage. Deep analysis is unaffected by that skip either way.",
+  },
+  {
     name: "MG_PY_SSA_TIMEOUT",
     purpose: "Per-file timeout for the Python SSA engine (seconds).",
+  },
+  {
+    name: "HTTPS_PROXY / NO_PROXY",
+    purpose:
+      "Honored by the Python standard library for every outbound HTTPS call MetricGuard makes (license, credits, upload, live providers). MetricGuard installs no proxy handling of its own, so standard-library behavior applies.",
+  },
+  {
+    name: "SSL_CERT_FILE / SSL_CERT_DIR",
+    purpose:
+      "Honored by the Python standard library when validating TLS certificates, which is how a corporate certificate authority bundle is trusted. MetricGuard does not build a custom TLS context.",
+    redactionRisk: "path",
   },
   {
     name: "NO_COLOR",

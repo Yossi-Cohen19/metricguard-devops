@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import rulesData from "@/app/(public)/docs/_data/rules.generated.json";
+import { SHARED_TRUST_NUMBERS } from "@/lib/marketing/trust-numbers";
 
 /**
  * Public rules reference (P9-DOC-013).
@@ -90,7 +91,11 @@ export default function RulesPage() {
         <h1 className="text-3xl font-bold tracking-tight md:text-4xl">Rules reference</h1>
         <p className="mt-3 max-w-2xl text-sm text-muted-foreground md:text-base">
           Browse {rulesData.ruleCount.toLocaleString()} rules generated from the same rule packs
-          and analyzer sources used by the scanner. Every finding links to a stable rule anchor
+          and analyzer sources used by the scanner. This catalog counts every addressable rule
+          identifier, so it is larger than the {SHARED_TRUST_NUMBERS.rulesCount} pattern rules
+          quoted elsewhere on the site: that figure counts only the declarative rule-pack entries,
+          while the catalog also includes the rule identifiers emitted programmatically by the
+          SSA, data-flow, and cloud SDK analyzers. Every finding links to a stable rule anchor
           here. Some rules have a fixed severity. For evidence-based rules, the analyzer assigns
           severity at scan time; each finding also records the source, sink, and proof evidence
           established during the scan. For remediation guidance and code examples, run{" "}

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import PricingPage from '../page';
+import { SHARED_TRUST_NUMBERS } from '@/lib/marketing/trust-numbers';
 
 // Pricing page is an RSC; stub out next/metadata helpers / Link for the unit harness.
 vi.mock('next/link', () => ({ default: ({ children, href }: any) => <a href={href}>{children}</a> }));
@@ -11,22 +12,25 @@ describe('Pricing page — TrustStrip (Spec §5.1 row 5)', () => {
     expect(screen.getByRole('region', { name: /metricguard proof metrics/i })).toBeInTheDocument();
   });
 
-  it('TrustStrip surfaces the 1,500+ OSS-repos anchor + 94.82% precision (single source of truth from trust-numbers.ts)', () => {
+  // 2026-07-30: this spec asserted the 1,500+ validated-OSS-repo and 94.82%
+  // precision tiles. Both figures were withheld pending a dated, approved
+  // benchmark artifact, so the assertion now covers the capability-inventory
+  // tiles that replaced them. The textContent matcher survives from the
+  // 2026-06-09 rewrite, where label spans gained an <svg> icon prefix.
+  it('TrustStrip surfaces the capability-inventory anchors from trust-numbers.ts', () => {
     render(<PricingPage />);
-    // After the 2026-06-09 v3 "premium metrics row" rewrite (metallic
-    // gradient + Lucide icons + vertical dividers + radial backdrop), the
-    // label spans now contain a <svg> icon prefix alongside the visible
-    // text, so we use a textContent matcher rather than exact-string
-    // getByText. The 20,000+ traps count is in SEO metadata only — the
-    // visible anchor is the 1,500+ OSS-repo block. Label retitled
-    // 2026-06-09: "OSS Repos" → "Validated OSS Repos".
-    expect(screen.getByText('1,500+')).toBeInTheDocument();
-    expect(screen.getByText('94.82%')).toBeInTheDocument();
+    expect(screen.getByText(SHARED_TRUST_NUMBERS.rulesCount)).toBeInTheDocument();
+    expect(screen.getByText(SHARED_TRUST_NUMBERS.platforms)).toBeInTheDocument();
     expect(
       screen.getByText(
-        (_content, el) =>
-          el?.tagName === 'SPAN' && /^\s*Validated OSS Repos\s*$/.test(el.textContent ?? ''),
+        (_content, el) => el?.tagName === 'SPAN' && /^\s*Platforms\s*$/.test(el.textContent ?? ''),
       ),
     ).toBeInTheDocument();
+  });
+
+  it('renders no withheld benchmark figure on the pricing page', () => {
+    render(<PricingPage />);
+    expect(screen.queryByText('1,500+')).not.toBeInTheDocument();
+    expect(screen.queryByText('94.82%')).not.toBeInTheDocument();
   });
 });

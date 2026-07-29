@@ -12,6 +12,7 @@ const LAYER_STYLES: Record<TroubleshootLayer, string> = {
   ssa: "border-violet-500/40 text-violet-300",
   output: "border-emerald-500/40 text-emerald-300",
   license: "border-amber-500/40 text-amber-300",
+  billing: "border-rose-500/40 text-rose-300",
 };
 
 export function TroubleshootAccordion({ items }: Props) {

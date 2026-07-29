@@ -21,7 +21,7 @@ export function softwareApplicationLd() {
     name: 'MetricGuard',
     applicationCategory: 'DeveloperApplication',
     operatingSystem: 'macOS, Linux, Windows',
-    description: `Shift-left FinOps scanner for metric cardinality across ${SHARED_TRUST_NUMBERS.languages} languages and ${SHARED_TRUST_NUMBERS.platforms} observability platforms. ${SHARED_TRUST_NUMBERS.precisionPercent} trap-corpus precision.`,
+    description: `Shift-left FinOps scanner for metric cardinality across ${SHARED_TRUST_NUMBERS.languages} languages and ${SHARED_TRUST_NUMBERS.platforms} observability platforms. Layered Semgrep, DFA, and SSA analysis proves every candidate before it is reported.`,
     url: `${SITE_ORIGIN}/`,
     offers: [
       { '@type': 'Offer', name: 'Pay-as-you-go', price: String(CREDIT_BASE_PRICE), priceCurrency: 'USD' },

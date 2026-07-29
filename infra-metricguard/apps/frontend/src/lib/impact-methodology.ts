@@ -1,3 +1,8 @@
+/**
+ * Date the per-platform list prices below were last checked against vendor
+ * pricing pages. It is rendered publicly as "Prices last checked …", so
+ * re-checking the prices and bumping this date is a release-checklist item.
+ */
 export const IMPACT_METHOD_VERIFIED_DATE = "2026-07-06";
 
 export type ImpactArchetypeDefault = {
@@ -91,6 +96,20 @@ export const IMPACT_ARCHETYPE_DEFAULTS: ImpactArchetypeDefault[] = [
     assumedCardinality: 10,
     rationale: "Tiny finite verb set.",
   },
+  {
+    archetype: "moderate_bounded",
+    label: "Moderately bounded value",
+    assumedCardinality: 65_535,
+    rationale:
+      "Applied as a floor when the scan proves the value is bounded but only within a wide domain, such as a port or a numeric identifier space.",
+  },
+  {
+    archetype: "bounded_enum",
+    label: "Proven bounded enum",
+    assumedCardinality: 100,
+    rationale:
+      "Applied as a cap when the scan proves a closed value set, such as an enum, a constant set, or a schema-typed field.",
+  },
 ];
 
 export const IMPACT_PRICING_ESTIMATES = [
@@ -103,6 +122,9 @@ export const IMPACT_PRICING_ESTIMATES = [
   { platform: "new_relic", label: "New Relic / Dynatrace", price: "$0.10 / series / month", model: "per_series" },
   { platform: "influxdb", label: "InfluxDB / Telegraf", price: "$0.005 / series / month", model: "per_series" },
   { platform: "signalfx", label: "SignalFx", price: "$0.05 / series / month", model: "per_series" },
+  { platform: "honeycomb", label: "Honeycomb", price: "Billed per event, so label cardinality alone yields no dollar estimate", model: "per_event" },
+  { platform: "aws_xray", label: "AWS X-Ray", price: "Billed per trace, so label cardinality alone yields no dollar estimate", model: "per_event" },
+  { platform: "appdynamics", label: "AppDynamics", price: "Licensed per host, so label cardinality alone yields no dollar estimate", model: "license" },
 ] as const;
 
 export const IMPACT_EXAMPLE = {

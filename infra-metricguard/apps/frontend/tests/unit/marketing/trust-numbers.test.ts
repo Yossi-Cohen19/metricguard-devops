@@ -16,22 +16,39 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
-  it('exports the locked headline metrics', () => {
+  // 2026-07-30: the eight measured benchmark figures (precision, FP
+  // suppression, and the whole OSS-corpus funnel) were withheld pending a
+  // dated, approved benchmark artifact, so this spec pins the surviving
+  // CAPABILITY inventory only. The inverse pin — that none of the withheld
+  // literals is rendered anywhere — is the WITHHELD test below.
+  it('exports the locked capability-inventory metrics', () => {
     expect(SHARED_TRUST_NUMBERS.trapsCount).toBe('20,000+');
-    expect(SHARED_TRUST_NUMBERS.ossRepos).toBe('1,500+');
-    expect(SHARED_TRUST_NUMBERS.precisionPercent).toBe('94.82%');
-    expect(SHARED_TRUST_NUMBERS.fpSuppressionPercent).toBe('94.4%');
     expect(SHARED_TRUST_NUMBERS.languages).toBe('22');
-    expect(SHARED_TRUST_NUMBERS.platforms).toBe('40+');
+    // 2026-07-30: was '40+'; the canonical detected-platform count is 43+.
+    expect(SHARED_TRUST_NUMBERS.platforms).toBe('43+');
     // 2026-07-22 (D-15): was '2,063' — the pre-rules-precision-campaign figure.
     // Canonical count is 2,004 `- id:` items across the 22 shipped rule packs.
     expect(SHARED_TRUST_NUMBERS.rulesCount).toBe('2,004');
-    // Benchmark band (OSS-corpus scan funnel).
-    expect(SHARED_TRUST_NUMBERS.filesScanned).toBe('~5M');
-    expect(SHARED_TRUST_NUMBERS.candidatesAnalyzed).toBe('~258K');
-    expect(SHARED_TRUST_NUMBERS.provenSafePercent).toBe('95%');
-    expect(SHARED_TRUST_NUMBERS.trueDangersFound).toBe('5,667');
-    expect(SHARED_TRUST_NUMBERS.monthlyCostModeled).toBe('~$34M/mo');
+    expect(SHARED_TRUST_NUMBERS.dfaEngines).toBe('22');
+    expect(SHARED_TRUST_NUMBERS.ssaEngines).toBe('5');
+  });
+
+  it('does not re-export any withheld benchmark figure', () => {
+    for (const key of [
+      'precisionPercent',
+      'fpSuppressionPercent',
+      'ossRepos',
+      'filesScanned',
+      'candidatesAnalyzed',
+      'provenSafePercent',
+      'trueDangersFound',
+      'monthlyCostModeled',
+    ]) {
+      expect(
+        Object.hasOwn(SHARED_TRUST_NUMBERS, key),
+        `${key} is withheld: restore it only with an approved benchmark artifact`,
+      ).toBe(false);
+    }
   });
 
   // This guard previously covered ONLY the precision literal, which is how five
@@ -39,14 +56,34 @@ describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
   // banner, preview findings CTA, proof/engine strips) went on shipping
   // rulesCount '2,063' for the whole rules-precision campaign. Widened 2026-07-22
   // to every distinctive headline value, plus the retired literal itself.
-  const GUARDED = [
-    'rulesCount',
-    'ossRepos',
-    'trapsCount',
-    'precisionPercent',
-    'fpSuppressionPercent',
-    'trueDangersFound',
-    'monthlyCostModeled',
+  const GUARDED = ['rulesCount', 'trapsCount'] as const;
+
+  /**
+   * Literals of the withheld benchmark figures. None of them may reappear in
+   * rendered source while the claim hold is in force — not via trust-numbers,
+   * not inline, not in a component that was "just kept for the rebind".
+   */
+  const WITHHELD_LITERALS = [
+    '94.82%',
+    '94.4%',
+    '1,500+',
+    '~5M',
+    '~258K',
+    '5,667',
+    '~$34M/mo',
+  ] as const;
+
+  /**
+   * Phrase-level guards. A withheld figure can ship as PROSE rather than a
+   * token, which the literal list above cannot catch — provenSafePercent did
+   * exactly that in the landing Verdict explainer, and a bare '95%' literal is
+   * unusable as a guard because SVG gradients legitimately use offset="95%".
+   * Each pattern therefore describes the CLAIM, not the number.
+   */
+  const WITHHELD_PHRASES: readonly RegExp[] = [
+    /\d+(?:\.\d+)?%\s+(?:are|is)\s+proven\s+safe/i,
+    /proven\s+safe\s*[:\-—]?\s*\d+(?:\.\d+)?%/i,
+    /\d+(?:\.\d+)?%\s+precision/i,
   ] as const;
 
   /** Strip comments so prose *about* a number is not a violation. */
@@ -66,6 +103,23 @@ describe('SHARED_TRUST_NUMBERS source-of-truth', () => {
     expect(
       offenders,
       `import SHARED_TRUST_NUMBERS.${key} instead of hard-coding "${literal}":\n${offenders.join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it.each(WITHHELD_LITERALS)('the withheld benchmark literal %s is rendered nowhere', (literal) => {
+    const offenders = marketingSources().filter((f) => code(f).includes(literal));
+    expect(
+      offenders,
+      `"${literal}" is on hold pending an approved benchmark artifact:\n${offenders.join('\n')}`,
+    ).toEqual([]);
+  });
+
+  it.each(WITHHELD_PHRASES)('no withheld claim ships as prose: %s', (pattern) => {
+    const offenders = marketingSources().filter((f) => pattern.test(code(f)));
+    expect(
+      offenders,
+      `a withheld benchmark claim is rendered as prose (the literal guard cannot ` +
+        `see this shape) — de-number the copy or gate it:\n${offenders.join('\n')}`,
     ).toEqual([]);
   });
 

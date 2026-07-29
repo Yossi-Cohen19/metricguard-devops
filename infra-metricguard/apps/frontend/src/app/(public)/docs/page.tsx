@@ -20,7 +20,7 @@ import { VendorTabs, type VendorTabSpec } from "@/components/docs/vendor-tabs.cl
 import { DOCS_SECTION_MANIFEST } from "./_data/section-manifest";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
 import { LIVE_API_VENDORS } from "./_data/live-api-vendors";
-import { OUTPUT_FORMATS } from "./_data/output-formats";
+import { OUTPUT_ARTIFACTS, OUTPUT_FORMATS } from "./_data/output-formats";
 import { CI_RECIPES } from "./_data/ci-recipes";
 import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client";
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
@@ -38,6 +38,9 @@ import {
 
 export const metadata: Metadata = buildMarketingMetadata('docs');
 
+// Page order. The grouped nav lives in DOCS_SECTION_MANIFEST and is ordered by
+// group instead, so the two orders differ by design; the id SETS must match and
+// `_data/__tests__/section-manifest.test.ts` enforces that.
 const TOC: TocEntry[] = [
   { id: "quickstart", label: "Quickstart" },
   { id: "how-it-works", label: "How it works" },
@@ -49,8 +52,13 @@ const TOC: TocEntry[] = [
   { id: "rules", label: "Rules by language" },
   { id: "scan-flags", label: "scan flag reference" },
   { id: "output-formats", label: "Output formats" },
+  { id: "json-fields", label: "JSON report fields" },
+  { id: "exit-codes", label: "Exit codes" },
   { id: "ci-cd", label: "CI/CD integration" },
+  { id: "integrations", label: "Alerts & issue tracking" },
+  { id: "upload-api", label: "Report upload API" },
   { id: "suppression", label: "Suppression & baselines" },
+  { id: "codeowners", label: "Team attribution via CODEOWNERS" },
   { id: "precision", label: "Precision controls" },
   { id: "config", label: "Configuration file" },
   { id: "env-vars", label: "Environment variables" },
@@ -145,6 +153,23 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
   );
 }
 
+/**
+ * Render gate for every measured performance figure on this page.
+ *
+ * P9-DOC-014 freezes all scan-time, throughput, warm-versus-cold,
+ * cache-speedup, worker-sizing, and monorepo-duration claims on every
+ * customer surface until they are re-measured and approved on the shipping
+ * release. The tables, the hosted-CI slowdown multiplier,
+ * and the benchmark chart below therefore do not render. The data and the
+ * layout are kept so re-enabling is a single flip once the freeze lifts.
+ *
+ * REBIND-AT-LAUNCH: set this to true in the same change that re-measures
+ * CI_SSA_EXPECTATIONS, CI_CACHE_SIZE_MEASUREMENTS, the hosted-CI multiplier,
+ * and `_data/benchmarks.ts` (whose cliVersion/benchmarkedOn provenance must
+ * match the shipping release before the chart may be shown).
+ */
+const SHOW_PERFORMANCE_BENCHMARKS = false;
+
 const CI_SSA_EXPECTATIONS = [
   {
     language: "Go",
@@ -203,7 +228,25 @@ const CI_CACHE_SIZE_MEASUREMENTS = [
   },
 ];
 
+/**
+ * Pinned CLI version rendered by the install cards, the install snippet, the
+ * version selector, and the cache-key snippet.
+ *
+ * This is a hand-maintained constant, not a value read from package.json (the
+ * frontend package version is unrelated to the scanner release). It is a
+ * release-checklist item: bump it here in the same change that publishes a new
+ * scanner version, and every install command on the page follows.
+ */
 const METRICGUARD_CLI_VERSION = "1.9.1";
+
+/**
+ * Date this page's content was last reviewed against the engine, as an ISO day.
+ *
+ * It is a maintained constant, not a build timestamp: a build clock made every
+ * deploy claim "updated today" whether or not a word had changed. Update it
+ * when the content changes, and leave it alone for an unrelated redeploy.
+ */
+const DOCS_LAST_UPDATED = "2026-07-30";
 
 const GITHUB_ACTIONS_CACHE_SNIPPET = `env:
   METRICGUARD_VERSION: "${METRICGUARD_CLI_VERSION}"
@@ -292,21 +335,48 @@ export default function DocsPage() {
       sections={DOCS_SECTION_MANIFEST}
       toc={TOC}
       version={`v${METRICGUARD_CLI_VERSION}`}
-      lastUpdated={new Date().toISOString()}
+      lastUpdated={DOCS_LAST_UPDATED}
     >
       <>
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
               Install, activate, scan, and gate a repository with the same CLI used in CI.
             </SectionHeading>
+
+            <aside className="mb-6 rounded-xl border border-border/60 bg-muted/20 p-5">
+              <h3 className="font-semibold text-foreground">Before the first command: dashboard setup</h3>
+              <div className="mt-2 space-y-2 text-sm leading-6 text-muted-foreground">
+                <p>
+                  Creating an organization provisions a Credits license immediately, with a
+                  starting balance of <strong className="text-foreground">zero credits</strong>.
+                  Buy credits or redeem a coupon in Dashboard Credits before the first scan,
+                  because a Credits scan reserves a credit before analysis begins.
+                </p>
+                <p>
+                  The organization license key lives in{" "}
+                  <Link className="text-primary hover:underline" href="/settings">
+                    Dashboard Settings
+                  </Link>
+                  . Only organization administrators can read it: members with the viewer role
+                  see the tier and customer identifier but never the key itself. Copy it into{" "}
+                  <code className="font-mono text-xs">MG_LICENSE_KEY</code> for local use and
+                  into a masked CI secret for pipelines.
+                </p>
+                <p>
+                  Administrators can rotate the key from Settings at any time. Rotation takes
+                  effect immediately, so update every pipeline in the same change.
+                </p>
+              </div>
+            </aside>
+
             <div className="grid gap-4 md:grid-cols-4">
               {[
                 {
                   icon: Terminal,
                   title: "Install",
-                  cmd: "pip install metricguard==1.9.1",
+                  cmd: `pip install "metricguard[pro]==${METRICGUARD_CLI_VERSION}"`,
                   body:
-                    "Python package install with optional helper engines verified by metricguard health. Supports macOS, Linux, and Windows.",
+                    "The [pro] extra adds the pattern-matching layer and the tree-sitter data-flow grammars; a bare install omits both. Verify the result with metricguard health. Linux and macOS are supported targets, and Windows is best-effort.",
                 },
                 {
                   icon: KeyRound,
@@ -327,7 +397,7 @@ export default function DocsPage() {
                   title: "Gate CI",
                   cmd: "metricguard scan . --fail-on high",
                   body:
-                    "Returns a non-zero exit code on any high-severity finding. Drop-in for GitHub Actions, GitLab, Jenkins, Azure DevOps, or any pipeline.",
+                    "Exits 1 on any actionable finding at high severity or above. Suppressed noise never fails a build. Drop-in for GitHub Actions, GitLab, Jenkins, Azure DevOps, or any pipeline.",
                 },
               ].map((step) => (
                 <Card key={step.title} className="glass">
@@ -358,7 +428,7 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="how-it-works" kicker="Architecture" title="How MetricGuard works">
-              The scanner is a five-layer pipeline. Each layer narrows the funnel and contributes
+              The scanner is a six-layer pipeline. Each layer narrows the funnel and contributes
               a different class of evidence, so every reported finding is the intersection of
               multiple independent proofs.
             </SectionHeading>
@@ -366,7 +436,9 @@ export default function DocsPage() {
             <LayerDiagram />
 
             <p className="mt-6 text-sm text-muted-foreground">
-              Layer 1 finds, Layers 2–4 prove, Layer 5 ranks and reports. SSA-validated findings
+              Layer 1 and the cloud SDK scanners in Layer 4 find candidates, Layers 2–4 prove
+              them, Layer 5 ranks and reports, and Layer 6 confirms against live telemetry for
+              Enterprise scans that enable it. SSA-validated findings
               are never silently downgraded by DFA — see{" "}
               <a href="#precision" className="text-primary underline-offset-2 hover:underline">
                 Precision controls
@@ -668,17 +740,23 @@ export default function DocsPage() {
             <div className="space-y-4">
               <div>
                 <h3 className="mb-2 text-base font-semibold">Standard install</h3>
-<CodeBlock>{`# Requires Python 3.11+
-pip install metricguard==1.9.1
+<CodeBlock>{`# Requires Python 3.11+. The [pro] extra installs the full Python
+# dependency set: Semgrep, the tree-sitter DFA grammars, and the Rich UI.
+pip install "metricguard[pro]==${METRICGUARD_CLI_VERSION}"
 
 # Cache your signed Credits or Enterprise license JWT
 metricguard activate $MG_LICENSE_KEY
 
-# Optional full Python dependency set: Semgrep, tree-sitter DFA grammars, Rich UI
-pip install "metricguard[pro]"
-
 metricguard --version
 metricguard health`}</CodeBlock>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  A bare <code className="font-mono text-[11px]">pip install metricguard</code>{" "}
+                  omits Semgrep and the tree-sitter grammars, so the pattern layer and several
+                  data-flow engines contribute nothing and the scan looks quiet rather than
+                  clean. Install the extra, or install{" "}
+                  <code className="font-mono text-[11px]">metricguard[semgrep,deep_scan]</code>{" "}
+                  when the Rich terminal UI is unwanted.
+                </p>
               </div>
 
               <div>
@@ -712,9 +790,11 @@ metricguard health`}</CodeBlock>
                     builds require the .NET 10 SDK.
                   </li>
                   <li>
-                    <span className="text-foreground">Java SSA</span> — needs Java 21+ to execute{" "}
-                    <code className="font-mono text-xs">mg-java-ssa.jar</code>; source builds
-                    require Maven and JDK 21+.
+                    <span className="text-foreground">Java SSA</span> — needs a Java 21 or newer
+                    runtime to execute{" "}
+                    <code className="font-mono text-xs">mg-java-ssa.jar</code>, which is compiled
+                    for Java 21; a Java 17 runtime rejects it with an unsupported class-file
+                    version. Source builds require Maven and JDK 21+.
                   </li>
                   <li>
                     <span className="text-foreground">LCFL live cardinality</span> — Enterprise
@@ -726,6 +806,107 @@ metricguard health`}</CodeBlock>
                   Missing optional helpers log a warning and degrade that engine. Run{" "}
                   <code className="font-mono text-xs">metricguard health</code> before enforcing
                   CI when you expect the full engine stack.
+                </p>
+              </div>
+
+              <div id="java-dependencies" className="scroll-mt-24">
+                <h3 className="mb-2 text-base font-semibold">Java dependency resolution</h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  Java deep analysis needs the third-party bytecode a project compiles against.
+                  Without it, the analyzer still parses your sources but cannot prove flows that
+                  pass through library types, which is the usual reason deep Java findings look
+                  missing. MetricGuard never invokes your build tool unless you ask it to, so
+                  choose one of the three options below.
+                </p>
+                <ul className="space-y-1.5 text-sm text-muted-foreground">
+                  <li>
+                    <span className="text-foreground">Supply the classpath</span> — run{" "}
+                    <code className="font-mono text-xs">mvn dependency:copy-dependencies</code>{" "}
+                    (or the Gradle equivalent) in CI, then point{" "}
+                    <code className="font-mono text-xs">MG_JAVA_CLASSPATH</code> at the resulting
+                    jars. This is the recommended CI setup because the build step stays under
+                    your control.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Let MetricGuard resolve it</span> — set{" "}
+                    <code className="font-mono text-xs">MG_JAVA_AUTO_RESOLVE_DEPS=1</code> and the
+                    analyzer invokes Maven for the project itself. Resolution is bounded by{" "}
+                    <code className="font-mono text-xs">MG_JAVA_MAVEN_TIMEOUT</code> (default 600
+                    seconds), after which the scan continues with whatever classpath it has.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Reuse a resolved classpath</span> — the
+                    resolved classpath is cached for seven days under{" "}
+                    <code className="font-mono text-xs">~/.metricguard/java_classpath_cache</code>.
+                    Move it with{" "}
+                    <code className="font-mono text-xs">MG_JAVA_CLASSPATH_CACHE_DIR</code> to
+                    persist it between CI jobs, or set{" "}
+                    <code className="font-mono text-xs">MG_JAVA_CLASSPATH_CACHE=0</code> to
+                    disable it.
+                  </li>
+                </ul>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Parser threads within a single Java project default to four and are tunable
+                  with <code className="font-mono text-xs">MG_JAVA_PARSE_PARALLEL</code>.
+                </p>
+              </div>
+
+              <div id="scanned-and-skipped" className="scroll-mt-24">
+                <h3 className="mb-2 text-base font-semibold">What is scanned, and what is skipped</h3>
+                <ul className="space-y-1.5 text-sm text-muted-foreground">
+                  <li>
+                    <span className="text-foreground">File size</span> — files larger than 1 MiB
+                    are skipped as an out-of-memory guard. JSON-flavor files get a 10 MiB
+                    allowance, because real Grafana dashboards and CloudWatch exports routinely
+                    exceed 1 MiB.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Minified and generated files</span> — the
+                    pattern layer skips files that read as minified or machine-generated, judged
+                    from line density and generated-file headers rather than from the filename.
+                    Set <code className="font-mono text-xs">MG_NO_L1_CONTENT_SKIP=1</code> to
+                    scan them anyway.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Deep analysis is independent</span> — that
+                    skip applies to the pattern layer only. The data-flow and SSA engines make
+                    their own file selection, subject to the same size caps, so a generated file
+                    can still produce a proven finding.
+                  </li>
+                  <li>
+                    <span className="text-foreground">Directories</span> — test, fixture, mock,
+                    build-output, and dependency directories are ignored by default. Extend the
+                    list with <code className="font-mono text-xs">extend_ignored_dirs</code>, or
+                    exclude paths with <code className="font-mono text-xs">ignored_paths</code>{" "}
+                    and <code className="font-mono text-xs">.metricguardignore</code>. Vendored
+                    third-party source is deliberately <em>not</em> ignored by default, because
+                    vendored code compiles into the shipped binary and emits real metrics.
+                  </li>
+                </ul>
+              </div>
+
+              <div id="docker" className="scroll-mt-24">
+                <h3 className="mb-2 text-base font-semibold">Container image</h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  The repository ships a Dockerfile that produces a runtime image with the Python
+                  package, the Go and C# analyzer binaries, the Java analyzer jar with a bundled
+                  Java 21 runtime, and the TypeScript analyzer dependencies already in place. It
+                  is the same image the GitHub Action uses, and its entrypoint is the CLI itself.
+                  No public registry image is published yet, so build it from source:
+                </p>
+<CodeBlock>{`docker build -t metricguard:local .
+
+docker run --rm \\
+  -v "$(pwd)":/github/workspace \\
+  -e MG_LICENSE_KEY="$MG_LICENSE_KEY" \\
+  metricguard:local scan . --format sarif --output /github/workspace/mg.sarif`}</CodeBlock>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  The image working directory is{" "}
+                  <code className="font-mono text-[11px]">/github/workspace</code>, so mount the
+                  repository there and write reports to the same path to get them back on the
+                  host. Pass the license key as an environment variable at run time; never bake
+                  it into an image layer. A container is also the simplest way to run every deep
+                  engine on a host that lacks the Go, Node, Java, and .NET toolchains.
                 </p>
               </div>
             </div>
@@ -956,7 +1137,8 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
 
           <section>
             <SectionHeading id="output-formats" kicker="Outputs" title="Output formats">
-              Pick the renderer that matches your downstream tool.
+              Pick the renderer that matches your downstream tool, then add any of the side
+              artifacts a scan can produce alongside it.
             </SectionHeading>
 
             <VendorTabs
@@ -986,6 +1168,249 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 ),
               }))}
             />
+
+            <h3 className="mb-3 mt-8 text-base font-semibold">Side artifacts</h3>
+            <p className="mb-4 text-sm text-muted-foreground">
+              These are additional files, not{" "}
+              <code className="font-mono text-xs">--format</code> values, so any of them can
+              accompany a JSON, SARIF, or JUnit report in the same run.
+            </p>
+            <div className="space-y-4">
+              {OUTPUT_ARTIFACTS.map((artifact) => (
+                <div
+                  key={artifact.id}
+                  className="rounded-xl border border-border/50 bg-card/30 p-5"
+                >
+                  <h4 className="text-sm font-semibold text-foreground">{artifact.label}</h4>
+                  <p className="mt-1 text-sm text-muted-foreground">{artifact.description}</p>
+                  <div className="mt-3">
+                    <CopyCodeBlock code={artifact.command} filename={artifact.filename} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          <section>
+            <SectionHeading id="json-fields" kicker="Reference" title="JSON report fields">
+              The JSON report is the customer-facing projection of a scan, not a dump of engine
+              internals. It groups scanner observations into one issue per root cause, states a
+              status for every leg of the evidence chain, and carries its own field dictionary so
+              a parser never has to guess what a key means.
+            </SectionHeading>
+
+            <div className="space-y-6">
+              <div className="grid gap-4 md:grid-cols-3">
+                <Card className="glass">
+                  <CardHeader>
+                    <CardTitle className="text-sm">report.json</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xs text-muted-foreground">
+                      The default document. Curated, stable, and safe to share: statuses and
+                      evidence rather than engine internals. Suppressed findings are counted and
+                      summarized, never listed as issues.
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card className="glass">
+                  <CardHeader>
+                    <CardTitle className="text-sm">report.dev.json</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xs text-muted-foreground">
+                      A row-complete sidecar written next to a file-backed JSON report for
+                      support and debugging. One entry per raw observation, before issue
+                      grouping. Suppress it with{" "}
+                      <code className="font-mono text-[11px]">--no-dev-json</code>.
+                    </p>
+                  </CardContent>
+                </Card>
+                <Card className="glass">
+                  <CardHeader>
+                    <CardTitle className="text-sm">--raw envelope</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-xs text-muted-foreground">
+                      The full diagnostic envelope, including per-engine errors and analyzer
+                      proof marks. Intended for audit and support workflows; its internal fields
+                      are not a stable interface.
+                    </p>
+                  </CardContent>
+                </Card>
+              </div>
+
+              <div>
+                <h3 className="mb-3 text-base font-semibold">Top-level keys</h3>
+                <div className="overflow-x-auto rounded-xl border border-border/50">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Key</th>
+                        <th className="px-4 py-3 font-medium">Contents</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        ["schema_version", "Report schema identifier. Pin your parser to it."],
+                        ["report_kind / report_description", "What kind of report this is, in machine and human form."],
+                        ["scan", "Scan identity: MetricGuard version, edition, scan id, and scan date."],
+                        ["summary", "Counts by classification, issue and observation totals, folding statistics, suppression counts, and scan-health status."],
+                        ["field_descriptions", "One-line meaning for every status and evidence field used in the report."],
+                        ["status_descriptions", "Allowed values, with descriptions, for each status enumeration."],
+                        ["active_issues", "One entry per actionable issue: a root cause with its representative location and folded sibling sites."],
+                        ["root_cause_groups", "Display-only grouping of compatible issues, for reports with many related sinks."],
+                        ["suppressed_groups", "Grouped summary of suppressed observations, with per-rule counts."],
+                        ["scan_health", "Coverage status, plus which engines, languages, or files degraded during the scan."],
+                      ].map(([key, meaning]) => (
+                        <tr key={key} className="border-t border-border/40">
+                          <td className="px-4 py-3 align-top">
+                            <code className="font-mono text-xs text-primary">{key}</code>
+                          </td>
+                          <td className="px-4 py-3 align-top text-muted-foreground">{meaning}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="mb-3 text-base font-semibold">Fields on an issue</h3>
+                <div className="overflow-x-auto rounded-xl border border-border/50">
+                  <table className="w-full text-sm">
+                    <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                      <tr>
+                        <th className="px-4 py-3 font-medium">Group</th>
+                        <th className="px-4 py-3 font-medium">Fields</th>
+                        <th className="px-4 py-3 font-medium">Use</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {[
+                        [
+                          "Identity",
+                          "rule_id, severity, classification, fingerprint, canonical_fingerprint",
+                          "Route and deduplicate. The canonical fingerprint is line-agnostic and survives refactors, which is what baselines match on.",
+                        ],
+                        [
+                          "Location",
+                          "file, line, display_location, display_location_role, observation_location, source_location, sink_location, observation_line_is_sink, canonical_source_path",
+                          "Where to look. A finding has both a source location, where the unbounded value originates, and a sink location, where it reaches telemetry.",
+                        ],
+                        [
+                          "Evidence chain",
+                          "report_status, source_status, ssa_status, metric_status, label_status, ownership_status, proof_depth, evidence, data_flow, validating_engine_health",
+                          "How much of the chain was proved, and by which engine. Each status has a described value set in status_descriptions.",
+                        ],
+                        [
+                          "Telemetry shape",
+                          "metric_name, label, peer_labels, per_label_classification, dimension_members, affected_dimension_kind, telemetry_provider, signal_kind, sink, sink_kind, risk_basis, observed_cardinality_status",
+                          "What the metric is, which label is unbounded, and which platform receives it. Observed cardinality is populated only when live cardinality is enabled.",
+                        ],
+                        [
+                          "Source shape",
+                          "source, source_kind, language, query_metric_expression, query_grouping_keys, dashboard_title, panel_title",
+                          "What kind of value is flowing, and for dashboard or query findings, which query and grouping keys produced it.",
+                        ],
+                        [
+                          "Ownership",
+                          "owner, ownership_scope, component_type, component_path, component_revision",
+                          "Team attribution from CODEOWNERS, plus the component the finding belongs to. See Team attribution via CODEOWNERS.",
+                        ],
+                        [
+                          "Remediation",
+                          "why, remediation",
+                          "Plain-language reason and the suggested fix, including before-and-after code where a template applies.",
+                        ],
+                      ].map(([group, fields, use]) => (
+                        <tr key={group} className="border-t border-border/40">
+                          <td className="px-4 py-3 align-top font-medium">{group}</td>
+                          <td className="px-4 py-3 align-top">
+                            <code className="font-mono text-[11px] text-primary">{fields}</code>
+                          </td>
+                          <td className="px-4 py-3 align-top text-muted-foreground">{use}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  Null and empty values are omitted rather than emitted as nulls, so treat every
+                  field as optional. A dollar estimate is present only where source-to-sink
+                  evidence supports cost attribution — see{" "}
+                  <a href="#roi-methodology" className="text-primary underline-offset-2 hover:underline">
+                    ROI methodology
+                  </a>
+                  . Cluster, confidence, and effort signals drive the dashboard and the executive
+                  report; the JSON report exposes their outcome as the issue grouping, the
+                  evidence chain, and the remediation block rather than as raw scores.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section>
+            <SectionHeading id="exit-codes" kicker="Reference" title="Exit codes">
+              One table for every command. A scan is a soft gate by default: findings alone do
+              not fail a build until a severity threshold or a policy says so.
+            </SectionHeading>
+
+            <div className="overflow-x-auto rounded-xl border border-border/50">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Code</th>
+                    <th className="px-4 py-3 font-medium">Meaning</th>
+                    <th className="px-4 py-3 font-medium">Typical cause</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    [
+                      "0",
+                      "Success",
+                      "The scan completed with nothing at or above the fail threshold, or the subcommand (health, activate, rules explain, baseline creation, upload) succeeded.",
+                    ],
+                    [
+                      "1",
+                      "Gate failed",
+                      "An actionable finding met --fail-on, a policy rule was violated, an Enterprise-only flag was used without an Enterprise license, no scan credit could be reserved, or a standalone upload failed at the network or HTTP layer.",
+                    ],
+                    [
+                      "2",
+                      "Usage or configuration error",
+                      "Missing or invalid arguments, config, or policy file; a non-HTTPS API URL; conflicting flags such as --upload-required without --upload; no license key for activation or upload; or --strict-suppress finding a bare noqa comment. Nothing was scored.",
+                    ],
+                    [
+                      "3",
+                      "Delivery or write failure",
+                      "The report or executive file could not be written, --upload-required was set and delivery failed, or an unexpected engine exception ended the scan.",
+                    ],
+                    [
+                      "130",
+                      "Interrupted",
+                      "Ctrl-C during a scan. It is deliberately distinct from 3 so a pipeline that retries on 3 does not retry a human cancellation. Any reserved scan credit is released.",
+                    ],
+                  ].map(([code, meaning, cause]) => (
+                    <tr key={code} className="border-t border-border/40">
+                      <td className="px-4 py-3 align-top">
+                        <code className="font-mono text-xs text-primary">{code}</code>
+                      </td>
+                      <td className="px-4 py-3 align-top font-medium">{meaning}</td>
+                      <td className="px-4 py-3 align-top text-muted-foreground">{cause}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              In a pipeline, treat 1 as a real gate result to act on, 2 as a configuration bug in
+              the pipeline itself, and 3 as retryable infrastructure trouble. Piping scan output
+              into a command that closes the stream early, such as{" "}
+              <code className="font-mono text-xs">head</code>, terminates the process on the
+              broken pipe as any well-behaved CLI does.
+            </p>
           </section>
 
           <section>
@@ -1022,6 +1447,13 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 replace every placeholder.
               </p>
               <p>
+                Pin an exact scanner version in CI rather than tracking the latest release, so an
+                engine change never lands mid-sprint as an unexplained new finding or a changed
+                gate result. Review the release notes, bump the pin deliberately, and keep the
+                same pin in the prescan cache key so cached analyzer output is never reused across
+                versions. Every recipe below carries a version placeholder for that reason.
+              </p>
+              <p>
                 Match the local report name to its format: <code className="font-mono text-xs">.sarif</code>
                 {" "}for SARIF, <code className="font-mono text-xs">.json</code> for JSON, or
                 {" "}<code className="font-mono text-xs">.xml</code> for JUnit. Dashboard upload
@@ -1050,8 +1482,126 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
           </section>
 
           <section>
+            <SectionHeading id="integrations" kicker="Integration" title="Alerts & issue tracking">
+              An uploaded scan can notify Slack and open Jira issues automatically. Both
+              integrations are available on Credits and Enterprise, both are configured per
+              organization in the dashboard, and both stay off until an administrator enables
+              them.
+            </SectionHeading>
+
+            <div className="grid gap-4 md:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Slack scan alerts</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm text-muted-foreground">
+                  <p>
+                    Create an incoming webhook in Slack (Apps, then Incoming Webhooks, then add
+                    it to the channel you want) and paste the webhook URL into Dashboard
+                    Settings. The webhook itself determines the channel, so MetricGuard never
+                    asks for one.
+                  </p>
+                  <p>
+                    Choose a minimum severity: critical only, high and above, medium and above,
+                    low and above, or all findings. After each upload MetricGuard counts the
+                    findings at or above that severity and posts a scan summary only when the
+                    count is greater than zero.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Jira issue creation</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm text-muted-foreground">
+                  <p>
+                    Provide four values: the Atlassian base URL, the account email, an API
+                    token, and the target project key. All four are required before the
+                    integration can be enabled, and the token is stored encrypted and never
+                    returned in dashboard responses.
+                  </p>
+                  <p>
+                    Jira uses the same minimum-severity control. When an upload inserts new
+                    findings, MetricGuard creates issues for those at or above the threshold and
+                    records the issue key on the finding, so a later scan of the same finding
+                    does not open a duplicate.
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+
+            <div className="mt-6 space-y-3 rounded-xl border border-border/60 bg-muted/20 p-5 text-sm text-muted-foreground">
+              <p>
+                <strong className="text-foreground">Who can configure it.</strong> Only
+                organization administrators may save or toggle an integration. Members with the
+                viewer role see the section but cannot change it.
+              </p>
+              <p>
+                <strong className="text-foreground">Verify before relying on it.</strong> Each
+                provider has a test action in Settings that sends a probe using the saved
+                configuration, and the dashboard records when that provider last fired, so a
+                silent webhook is easy to spot.
+              </p>
+              <p>
+                <strong className="text-foreground">Delivery is best effort.</strong> Alerting
+                runs after a report is stored and never blocks or fails an upload. A rejected
+                webhook or an unreachable Jira instance leaves the report intact.
+              </p>
+            </div>
+          </section>
+
+          <section>
+            <SectionHeading id="upload-api" kicker="Integration" title="Report upload API">
+              Teams that generate reports outside the CLI can post them directly. The CLI uses
+              the same endpoint, so the contract below also describes what{" "}
+              <code className="font-mono text-xs">--upload</code> does.
+            </SectionHeading>
+
+<CodeBlock>{`curl -sS -X POST "https://api.metricguard.io/api/v1/sarif/upload" \\
+  -H "X-License-Key: $MG_LICENSE_KEY" \\
+  -H "Content-Type: application/json" \\
+  --data-binary @results.sarif`}</CodeBlock>
+
+            <div className="mt-4 overflow-x-auto rounded-xl border border-border/50">
+              <table className="w-full text-sm">
+                <thead className="bg-muted/40 text-left text-xs uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Constraint</th>
+                    <th className="px-4 py-3 font-medium">Value</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {[
+                    ["Authentication", "X-License-Key header carrying the organization license key. Missing or unknown keys are rejected with 401; an inactive or expired license with 403."],
+                    ["Content type", "JSON. application/json, application/sarif+json, and application/vnd.sarif+json are accepted; anything else returns 415."],
+                    ["Body size", "10 MiB on Credits, 50 MiB on Enterprise. An oversized body is rejected with 400."],
+                    ["JSON nesting depth", "128 levels. Deeper documents are rejected with 400."],
+                    ["Concurrency", "Three uploads in flight per organization. Beyond that the API returns 429 with a Retry-After header."],
+                    ["Metering", "Credits uploads consume an available credit or a scan receipt; without one the API returns 402. Enterprise uploads are unlimited."],
+                    ["Report format", "SARIF 2.1.0 or a native MetricGuard JSON report containing findings. An unrecognized report shape returns 422; the public summary format is rejected because it lacks finding data."],
+                    ["Retention", "Hosted reports are normally retained for 90 days."],
+                  ].map(([constraint, value]) => (
+                    <tr key={constraint} className="border-t border-border/40">
+                      <td className="px-4 py-3 align-top font-medium">{constraint}</td>
+                      <td className="px-4 py-3 align-top text-muted-foreground">{value}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Treat 429 as back-pressure rather than failure: wait for the interval in{" "}
+              <code className="font-mono text-xs">Retry-After</code> and retry the same payload.
+              Dashboard read endpoints are separately rate-limited, so a polling integration
+              should read on a schedule rather than in a tight loop. Uploads require HTTPS except
+              for loopback development addresses.
+            </p>
+          </section>
+
+          <section>
             <SectionHeading id="suppression" kicker="Triage" title="Suppression & baselines">
-              Three layers, increasing in scope.
+              Four layers, increasing in scope.
             </SectionHeading>
 
             <div className="space-y-6">
@@ -1059,9 +1609,13 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 <h3 className="text-base font-semibold">Inline suppression</h3>
                 <p className="mb-2 text-sm text-muted-foreground">
                   Add a comment on the flagged line or the line above. Both{" "}
-                  <code className="font-mono text-xs"># metricguard:ignore</code> and{" "}
-                  <code className="font-mono text-xs"># noqa: MG-*</code> are honored across every
-                  language.
+                  <code className="font-mono text-xs">metricguard:ignore</code> and{" "}
+                  <code className="font-mono text-xs">noqa: MG-*</code> are honored across every
+                  language, using that language&apos;s comment syntax:{" "}
+                  <code className="font-mono text-xs">#</code>,{" "}
+                  <code className="font-mono text-xs">//</code>,{" "}
+                  <code className="font-mono text-xs">--</code>, or a{" "}
+                  <code className="font-mono text-xs">/* … */</code> block.
                 </p>
                 {/* Internal rule-reference task: extend ruleId chip to docs page so rule-specific
                     snippets show the red-dot identity treatment matching the landing X-Ray. */}
@@ -1069,6 +1623,63 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                   code={`counter.labels(user_id=request.user.id).inc()  # metricguard:ignore`}
                   ruleId="MG-PY-001"
                 />
+                <p className="mt-3 mb-2 text-sm text-muted-foreground">
+                  The same directive in the other comment styles:
+                </p>
+<CodeBlock>{`// Go, Java, C#, TypeScript, JavaScript, Rust, Kotlin, Scala, Swift
+counter.WithLabelValues(userID).Inc() // metricguard:ignore
+
+// Scoped to one rule instead of the whole line
+counter.WithLabelValues(userID).Inc() // noqa: MG-GO-SSA-001
+
+-- SQL, Lua
+SELECT user_id AS label FROM events; -- metricguard:ignore
+
+/* C, C++, and any C-style block comment */
+prometheus::BuildCounter().Labels({{"user", user_id}}); /* metricguard:ignore */`}</CodeBlock>
+                <aside className="mt-3 rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 text-sm text-muted-foreground">
+                  <p>
+                    <strong className="text-foreground">A bare comment silences everything on
+                    the line.</strong>{" "}
+                    <code className="font-mono text-xs">noqa</code> with no rule identifiers after
+                    it suppresses every MetricGuard rule at that line, following the Python
+                    convention. That is rarely what a reviewer intends, and it hides future
+                    findings on the same line. Prefer the scoped form{" "}
+                    <code className="font-mono text-xs">noqa: MG-PY-001</code> or the
+                    engine-namespaced <code className="font-mono text-xs">metricguard:ignore</code>.
+                  </p>
+                  <p className="mt-2">
+                    Audit an existing codebase with{" "}
+                    <code className="font-mono text-xs">--warn-bare-noqa</code>, which prints a
+                    once-per-scan count of findings silenced that way, and enforce the scoped form
+                    in CI with <code className="font-mono text-xs">--strict-suppress</code>, which
+                    exits 2 when a bare comment fires.
+                  </p>
+                </aside>
+              </div>
+
+              <div>
+                <h3 className="text-base font-semibold">Path exclusion</h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  Exclude whole paths with a{" "}
+                  <code className="font-mono text-xs">.metricguardignore</code> file, using
+                  gitignore-style patterns. MetricGuard reads it from the scan root and from the
+                  directory holding your <code className="font-mono text-xs">metricguard.yml</code>,
+                  and adds those patterns to{" "}
+                  <code className="font-mono text-xs">ignored_paths</code> from the config file
+                  rather than replacing them. It is a separate file from{" "}
+                  <code className="font-mono text-xs">.gitignore</code>, which MetricGuard does
+                  not read for this purpose.
+                </p>
+<CodeBlock>{`# .metricguardignore — blank lines and # comments are ignored
+**/generated/**
+**/*.pb.go
+docs/examples/**`}</CodeBlock>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Excluding a path removes it from the scan entirely, so nothing in it can be
+                  proved either way. Prefer inline suppression or a baseline when you want the
+                  finding recorded but not gating.
+                </p>
               </div>
 
               <div>
@@ -1107,6 +1718,70 @@ scopes:
           </section>
 
           <section>
+            <SectionHeading id="codeowners" kicker="Operations" title="Team attribution via CODEOWNERS">
+              MetricGuard resolves an owner for every finding from the repository&apos;s own
+              CODEOWNERS file, so triage routing and per-team policy need no second mapping to
+              maintain.
+            </SectionHeading>
+
+            <div className="space-y-6">
+              <div>
+                <h3 className="mb-2 text-base font-semibold">How the owner is resolved</h3>
+                <ul className="space-y-1.5 text-sm text-muted-foreground">
+                  <li>
+                    MetricGuard looks for{" "}
+                    <code className="font-mono text-xs">.github/CODEOWNERS</code>, then{" "}
+                    <code className="font-mono text-xs">CODEOWNERS</code> at the repository root,
+                    then <code className="font-mono text-xs">docs/CODEOWNERS</code>. The first
+                    file found is the only one used, matching GitHub&apos;s own precedence.
+                  </li>
+                  <li>
+                    Rules are evaluated in file order and the last matching rule wins, again
+                    matching GitHub. A rule with no owners clears any earlier match, so an
+                    explicitly unowned path stays unowned.
+                  </li>
+                  <li>
+                    The resolved primary owner lands on the finding as{" "}
+                    <code className="font-mono text-xs">owner</code>, with any additional owners
+                    recorded alongside it and surfaced through{" "}
+                    <code className="font-mono text-xs">ownership_status</code> in the JSON
+                    report.
+                  </li>
+                  <li>
+                    The executive report groups findings and modeled impact by owner, and the
+                    dashboard filters by team, so both read from the same attribution.
+                  </li>
+                </ul>
+              </div>
+
+              <div>
+                <h3 className="mb-2 text-base font-semibold">Gating per team</h3>
+                <p className="mb-2 text-sm text-muted-foreground">
+                  A policy scope can target a CODEOWNERS team directly, and{" "}
+                  <code className="font-mono text-xs">require_owner</code> turns a coverage gap
+                  into a failure instead of a silent pass. It is off by default so that a
+                  repository without CODEOWNERS hygiene is never blocked without asking.
+                </p>
+<CodeBlock>{`# metricguard-policy.yml
+version: 1
+fail_on: high
+require_owner: true          # team-scoped rules fail when a matching finding has no owner
+
+scopes:
+  - team: "@platform-observability"
+    fail_on: high
+    max_cost_usd: 200`}</CodeBlock>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Write the team exactly as CODEOWNERS does, including the leading{" "}
+                  <code className="font-mono text-[11px]">@</code>. Path scopes and team scopes
+                  can be combined in the same policy; each finding is evaluated against every
+                  scope it matches.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section>
             <SectionHeading id="precision" kicker="Tuning" title="Precision controls">
               Three mechanisms shape detection on a given codebase: registering internal wrapper
               libraries as first-class metric sinks, exposing data-model enums to the ORM Schema
@@ -1122,6 +1797,9 @@ scopes:
                   If your team has an internal wrapper around Prometheus / OpenTelemetry / Datadog,
                   point the SSA engines at it. They&apos;ll then treat your wrapper APIs as
                   first-class metric sinks and trace taint through them across module boundaries.
+                  Go, TypeScript, C#, and Java each accept their own list; C# names its key{" "}
+                  <code className="font-mono text-xs">extra_sink_namespaces</code> while the
+                  others use <code className="font-mono text-xs">extra_sink_packages</code>.
                 </p>
                 <CodeBlock>{`# metricguard.yml
 go:
@@ -1129,8 +1807,13 @@ go:
     - github.com/myorg/internal-metrics
     - github.com/myorg/observability/wrapper
 
+ts:
+  extra_sink_packages:
+    - "@myorg/observability"
+    - "@myorg/metrics-client"
+
 csharp:
-  extra_sink_namespaces:
+  extra_sink_namespaces:      # note the different key name for C#
     - MyOrg.Telemetry
     - MyOrg.Observability
 
@@ -1238,7 +1921,7 @@ ignored_paths:
   - "**/dist/**"
 
 extend_ignored_dirs:
-  - "third_party"
+  - "vendor_tests"
 
 baseline_file: metricguard-baseline.json
 
@@ -1252,6 +1935,9 @@ yaml:
 go:
   extra_sink_packages: [github.com/myorg/internal-metrics]
 
+ts:
+  extra_sink_packages: ["@myorg/observability"]
+
 csharp:
   extra_sink_namespaces: [MyOrg.Telemetry]
 
@@ -1260,6 +1946,13 @@ java:
 
 edition:
   rich_output: true`}</CodeBlock>
+            <p className="mt-3 text-xs text-muted-foreground">
+              Unknown keys are rejected rather than ignored, so a typo fails fast instead of
+              silently disabling a control. Note that vendored third-party source is deliberately
+              not ignored by default: vendored code compiles into the shipped binary and emits
+              real metrics, so excluding it hides confirmed risks. Scope an exclusion to the
+              directory you actually mean.
+            </p>
           </section>
 
           <section>
@@ -1272,6 +1965,28 @@ edition:
               marked below are redacted from logs and error reports. For the exact Enterprise
               offline boundary, see <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE</code>.
             </SectionHeading>
+
+            <div className="mb-5 space-y-3 rounded-xl border border-border/60 bg-muted/20 p-5 text-sm text-muted-foreground">
+              <h3 className="font-semibold text-foreground">Proxies and private certificate authorities</h3>
+              <p>
+                MetricGuard makes every outbound call — license activation, credit reservation,
+                report upload, and live provider queries — through the Python standard library,
+                and installs no proxy or TLS handling of its own. Standard-library behavior
+                therefore applies unchanged: <code className="font-mono text-xs">HTTPS_PROXY</code>{" "}
+                and <code className="font-mono text-xs">NO_PROXY</code> are honored for routing,
+                and <code className="font-mono text-xs">SSL_CERT_FILE</code> or{" "}
+                <code className="font-mono text-xs">SSL_CERT_DIR</code> is how a private
+                certificate authority bundle is trusted. Certificate verification is never
+                disabled and there is no option to disable it.
+              </p>
+              <p>
+                Subprocess analyzers are a separate matter: they are local static analyzers that
+                read files and write results, and the pattern layer runs with its own telemetry
+                switched off. Your language toolchains — Go modules, Maven, npm, NuGet — do reach
+                the network during dependency resolution and follow their own proxy configuration,
+                not MetricGuard&apos;s.
+              </p>
+            </div>
 
             <div className="overflow-x-auto rounded-xl border border-border/50">
               <table className="w-full text-sm">
@@ -1308,12 +2023,13 @@ edition:
           <section>
             <SectionHeading id="performance" kicker="Speed" title="CI performance & caching">
               CI scan time is dominated by dependency graph restore plus project-level SSA
-              analysis. The numbers below are measured on an Apple M4 / 10-core reference host;
-              standard hosted CI is commonly 2-4x slower depending on CPU class, network, and
-              cache restore time.
+              analysis. Published timing and cache-size figures are withheld until they are
+              re-measured on the shipping release; the guidance below covers what to cache, how
+              to keep ephemeral runners warm, and which controls change the cost of a scan.
             </SectionHeading>
 
             <div className="space-y-8">
+              {SHOW_PERFORMANCE_BENCHMARKS && (
               <div>
                 <h3 className="mb-3 text-base font-semibold">Warm-cache diff expectations</h3>
                 <div className="overflow-x-auto rounded-xl border border-border/50">
@@ -1346,6 +2062,7 @@ edition:
                   already restored for the same branch/repo/cache key.
                 </p>
               </div>
+              )}
 
               <div>
                 <h3 className="mb-2 text-base font-semibold">How ephemeral runners stay warm</h3>
@@ -1360,6 +2077,7 @@ edition:
                 </p>
               </div>
 
+              {SHOW_PERFORMANCE_BENCHMARKS && (
               <div>
                 <h3 className="mb-3 text-base font-semibold">Measured cache sizes</h3>
                 <div className="overflow-x-auto rounded-xl border border-border/50">
@@ -1387,6 +2105,7 @@ edition:
                   </table>
                 </div>
               </div>
+              )}
 
               <div>
                 <h3 className="mb-3 text-base font-semibold">GitHub Actions cache steps</h3>
@@ -1447,10 +2166,12 @@ edition:
                 </p>
               </div>
 
+              {SHOW_PERFORMANCE_BENCHMARKS && (
               <div>
                 <h3 className="mb-2 text-base font-semibold">Benchmark: scan time vs repo size</h3>
                 <BenchmarkChart />
               </div>
+              )}
             </div>
           </section>
 

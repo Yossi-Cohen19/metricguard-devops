@@ -139,7 +139,7 @@ describe("Landing page (Plan 3 Increment 3 — Spec 3 §4.1)", () => {
     const text = document.body.textContent ?? '';
     const order = [
       'Find the line of code',                  // row 1 — Hero H1
-      'OSS Repos',                               // row 2 — ProofStrip premium metrics row label (post-2026-06-09 v3 rewrite; plan's 'precision' collides with JSON-LD <script> textContent so we use this block's label as the row-2 anchor)
+      'The engine',                              // row 2 — EngineStrip eyebrow. Was the ProofStrip 'OSS Repos' label until 2026-07-30, when that tile was withheld with the other benchmark figures; the eyebrow is the stable row-2 anchor.
       'Five layers. One verdict.',               // row 3 — Source-to-sink pipeline
       'From install to protected merges.',   // row 4 — How It Works
       'See it run',                              // row 5 — HeroTerminal mid-page
