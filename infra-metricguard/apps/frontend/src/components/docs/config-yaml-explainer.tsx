@@ -4,15 +4,17 @@ const ROWS: Row[] = [
   { key: 'fail_on_severity', value: 'high',
     explain: 'Exit non-zero when any finding at or above this severity is present. Use `low` to gate every finding, `critical` for the strictest production gate.' },
   { key: 'monitored_functions', value: '[labels, with_label_values]',
-    explain: 'Extra metric-sink call names the DFA tracks beyond the built-in 80-call list. Use for internal wrapper APIs.' },
+    explain: 'Extra metric-sink call names the DFA tracks beyond the 24 built-in defaults. Use for internal wrapper APIs.' },
   { key: 'ignored_paths', value: '[**/node_modules/**, **/vendor/**]',
-    explain: 'Glob-globbed paths skipped entirely. Honors .metricguardignore syntax. Vendored code is excluded by default.' },
+    explain: 'Glob-matched paths skipped entirely. The same patterns can live in a .metricguardignore file, which is additive to this list.' },
   { key: 'baseline_file', value: 'metricguard-baseline.json',
     explain: 'Fingerprint snapshot of accepted findings. Reruns hide anything already in the file; only new findings count toward fail_on_severity.' },
-  { key: 'extend_ignored_dirs', value: '[third_party]',
-    explain: 'Directory names appended to the built-in ignore set without overriding it. Safer than redefining ignored_paths.' },
+  { key: 'extend_ignored_dirs', value: '[vendor_tests]',
+    explain: 'Directory names appended to the built-in ignore set without overriding it. Safer than redefining ignored_paths. Vendored third-party source is deliberately not ignored by default, because it compiles into the shipped binary and emits real metrics.' },
+  { key: 'ts.extra_sink_packages', value: '["@myorg/observability"]',
+    explain: 'Registers internal wrapper packages as first-class TypeScript metric sinks. Go and Java use the same key name; C# uses extra_sink_namespaces.' },
   { key: 'edition.rich_output', value: 'true',
-    explain: 'Enterprise license required. Enables FinOps cost columns + the Signal-Quality TD/NR/NOISE renderer in console + SARIF.' },
+    explain: 'Renders the terminal output with the Rich formatter when it is available. Set it to false for plain text. It has no effect on licensing, cost columns, or classification.' },
 ];
 
 export function ConfigYamlExplainer() {

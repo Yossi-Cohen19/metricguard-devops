@@ -1,6 +1,6 @@
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 
-type Layer = { n: 1 | 2 | 3 | 4 | 5; title: string; stat: string; body: string };
+type Layer = { n: 1 | 2 | 3 | 4 | 5 | 6; title: string; stat: string; body: string };
 
 const LAYERS: Layer[] = [
   { n: 1, title: 'Semgrep pattern matching', stat: `${S.rulesCount} rules`,
@@ -9,10 +9,12 @@ const LAYERS: Layer[] = [
     body: 'Per-language DFA walks each candidate backward through its file looking for proof of boundedness — enum, switch/case, const, ORM schema, known-bounded-name set. Eliminates most false positives.' },
   { n: 3, title: 'SSA inter-procedural taint', stat: '5 engines',
     body: 'Go / TypeScript / C# / Java / Python build SSA call graphs and trace taint across function and module boundaries. SSA-validated findings are held to a higher trust bar.' },
-  { n: 4, title: 'Infrastructure & cloud SDKs', stat: '4 scanners',
-    body: 'YAML / JSON / TOML for Prometheus, OTel, Telegraf, CloudWatch EMF — plus proactive AWS, GCP, Azure SDK scanners that fire even when Semgrep produces no candidates.' },
+  { n: 4, title: 'Infrastructure & cloud SDKs', stat: '6 scanners',
+    body: 'Three infrastructure scanners read YAML / JSON / TOML for Prometheus, OTel, Telegraf, and CloudWatch EMF, and three proactive cloud SDK scanners cover AWS, GCP, and Azure. All six fire even when Semgrep produces no candidates.' },
   { n: 5, title: 'Signal Quality & post-processing', stat: '80+ heuristics',
     body: 'TRUE DANGER / NEEDS REVIEW / NOISE classification + NR Source Resolver + FinOps cost attachment + CODEOWNERS routing + baseline suppression.' },
+  { n: 6, title: 'Live Cardinality Feedback Loop', stat: '8 backends',
+    body: 'An Enterprise scan can compare each finding with recent cardinality from Prometheus, Datadog, AWS CloudWatch, GCP Cloud Monitoring, Azure Monitor, Grafana Mimir, Grafana Tempo, or SigNoz. Every provider stays off until the organization enables it.' },
 ];
 
 export function LayerDiagram() {

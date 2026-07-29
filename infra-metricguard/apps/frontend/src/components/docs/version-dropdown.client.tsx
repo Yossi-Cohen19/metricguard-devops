@@ -5,7 +5,10 @@ import { ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type VersionDropdownProps = {
-  current: string;            // e.g. 'v1.0.0' — driven by package.json at build time
+  // e.g. 'v1.9.1' — the scanner release the docs describe, passed in from the
+  // METRICGUARD_CLI_VERSION constant in docs/page.tsx. It is NOT the frontend
+  // package version, and nothing reads it from package.json.
+  current: string;
   className?: string;
 };
 
