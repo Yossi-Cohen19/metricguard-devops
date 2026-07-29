@@ -238,6 +238,20 @@ _REQUIRED_CSHARP_KEYS = _REQUIRED_PROJECT_KEYS | {
     "source_files",
     "status_breakdown",
 }
+# C# helper schema versions whose per-project receipts carry the exact field
+# shape checked below.
+#
+# This validator reads REPORTS, including ones already captured on disk from
+# earlier rounds (tests/fixtures/ad_canary4_csharp/*.csharp_block.json are real
+# round1036 blocks emitted at schema 3). A single-literal gate therefore has to
+# be a SET, not a bump: rewriting those captured artifacts to claim a version
+# the run did not emit would falsify recorded evidence, and dropping 3 would
+# make every historical report fail a check about a receipt shape that did not
+# change. A5 (1.9.2) added stats.cross_project_index_status → schema 4; the
+# receipt fields asserted here (class / analysis_attempted / counts / mode) are
+# identical in both, so both are accepted. Add a version here only when the
+# receipt shape itself is still satisfied by it.
+_CSHARP_RECEIPT_SCHEMA_VERSIONS = frozenset({3, 4})
 _REQUIRED_JAVA_KEYS = _REQUIRED_PROJECT_KEYS | {
     "projects_discovered",
     "projects_attempted",
@@ -885,7 +899,8 @@ def _csharp_projectless_receipt_count(
             and entry["project"] not in seen
             and entry.get("class") == "not_applicable_no_project_root"
             and type(entry.get("helper_schema_version")) is int
-            and entry["helper_schema_version"] == 3
+            and entry["helper_schema_version"]
+            in _CSHARP_RECEIPT_SCHEMA_VERSIONS
             and entry.get("analysis_attempted") is True
             and type(entry.get("process_returncode")) is int
             and entry["process_returncode"] == 0
@@ -988,7 +1003,8 @@ def _csharp_allowed_recovery_proofs(
             and project not in seen
             and entry.get("class") == "complete_present_source_adhoc"
             and type(entry.get("helper_schema_version")) is int
-            and entry["helper_schema_version"] == 3
+            and entry["helper_schema_version"]
+            in _CSHARP_RECEIPT_SCHEMA_VERSIONS
             and entry.get("analysis_attempted") is True
             and type(entry.get("process_returncode")) is int
             and entry["process_returncode"] == 0
@@ -1131,7 +1147,8 @@ def _csharp_degraded_build_proofs(
             and project not in seen
             and entry.get("class") == "degraded_build_attributed"
             and type(entry.get("helper_schema_version")) is int
-            and entry["helper_schema_version"] == 3
+            and entry["helper_schema_version"]
+            in _CSHARP_RECEIPT_SCHEMA_VERSIONS
             and entry.get("analysis_attempted") is True
             and type(entry.get("process_returncode")) is int
             and entry["process_returncode"] == 0
