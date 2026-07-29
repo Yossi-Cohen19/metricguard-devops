@@ -3,10 +3,14 @@ import { render, screen } from '@testing-library/react';
 import { ProofStrip } from '@/components/landing/proof-strip';
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 
-describe('ProofStrip — 5-block premium metrics row with gradient + dividers + icons', () => {
-  it('renders exactly 5 distinct metric blocks', () => {
+// 2026-07-30: the strip carried 5 tokens until the measured-precision and
+// validated-OSS-repo figures were withheld pending an approved benchmark
+// artifact. The remaining 4 are capability-inventory facts; a platforms tile
+// took precision's slot. Restoring the withheld tiles restores the count.
+describe('ProofStrip — premium metrics row with gradient + dividers + icons', () => {
+  it('renders exactly 4 distinct metric blocks', () => {
     render(<ProofStrip />);
-    expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(5);
+    expect(screen.getAllByTestId('proof-strip-token')).toHaveLength(4);
   });
 
   it('each block stacks a metallic-gradient value above a muted icon+label', () => {
@@ -37,7 +41,7 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     }
   });
 
-  it('renders the 5 spec-mandated (value, label) pairs with correct Lucide icons', () => {
+  it('renders the spec-mandated (value, label) pairs with correct Lucide icons', () => {
     const { container } = render(<ProofStrip />);
     const blocks = Array.from(
       container.querySelectorAll<HTMLDivElement>('[data-testid="proof-strip-token"]'),
@@ -49,11 +53,10 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
       return { value, label, iconClass };
     });
     expect(observed).toEqual([
-      { value: '22',             label: 'Languages',          iconClass: expect.stringContaining('lucide-terminal') },
-      { value: S.rulesCount,     label: 'Rules',              iconClass: expect.stringContaining('lucide-shield-check') },
-      { value: '22 DFA + 5 SSA', label: 'Engines',            iconClass: expect.stringContaining('lucide-cpu') },
-      { value: '94.82%',         label: 'Precision',          iconClass: expect.stringContaining('lucide-target') },
-      { value: '1,500+',         label: 'Validated OSS Repos', iconClass: expect.stringContaining('lucide-circle-check') },
+      { value: '22',             label: 'Languages', iconClass: expect.stringContaining('lucide-terminal') },
+      { value: S.rulesCount,     label: 'Rules',     iconClass: expect.stringContaining('lucide-shield-check') },
+      { value: '22 DFA + 5 SSA', label: 'Engines',   iconClass: expect.stringContaining('lucide-cpu') },
+      { value: S.platforms,      label: 'Platforms', iconClass: expect.stringContaining('lucide-boxes') },
     ]);
   });
 
@@ -77,6 +80,12 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     expect(grid!.className).toMatch(/divide-white\/10/);
   });
 
+  it('renders no withheld benchmark figure', () => {
+    render(<ProofStrip />);
+    expect(screen.queryByText('Precision')).not.toBeInTheDocument();
+    expect(screen.queryByText(/OSS Repos/)).not.toBeInTheDocument();
+  });
+
   it('no inline "·" middle-dot separators are rendered (replaced by stacked-block layout)', () => {
     render(<ProofStrip />);
     expect(screen.queryAllByTestId('proof-strip-sep')).toHaveLength(0);
@@ -86,9 +95,9 @@ describe('ProofStrip — 5-block premium metrics row with gradient + dividers + 
     const { renderToString } = await import('react-dom/server');
     const { ProofStrip } = await import('@/components/landing/proof-strip');
     const html = renderToString(<ProofStrip />);
-    expect(html).toContain('94.82%');
-    expect(html).toContain('Precision');
     expect(html).toContain('Languages');
-    expect(html).toContain('Validated OSS Repos');
+    expect(html).toContain('Platforms');
+    expect(html).not.toContain('Precision');
+    expect(html).not.toContain('Validated OSS Repos');
   });
 });

@@ -113,13 +113,17 @@ describe('LandingPage hero integration', () => {
     expect(screen.queryByLabelText('Severity distribution')).not.toBeInTheDocument();
   });
 
-  it('renders the split Engine and Benchmark stat bands with 5 tokens each', () => {
+  // 2026-07-30: the benchmark band is gated off and the engine band lost its
+  // measured-precision tile while those figures are withheld pending an
+  // approved benchmark artifact, so the engine band renders 4 tokens and the
+  // benchmark band renders none.
+  it('renders the Engine stat band and no Benchmark band while results are withheld', () => {
     render(<LandingPage />);
     // 2026-06-26 b4dabf5b0 split the old landing ProofStrip into two
     // landing-only bands: EngineStrip for capabilities and BenchmarkStrip for
     // corpus results. ProofStrip remains the pricing/shared trust component.
-    expect(screen.getAllByTestId('engine-strip-token')).toHaveLength(5);
-    expect(screen.getAllByTestId('benchmark-strip-token')).toHaveLength(5);
+    expect(screen.getAllByTestId('engine-strip-token')).toHaveLength(4);
+    expect(screen.queryAllByTestId('benchmark-strip-token')).toHaveLength(0);
   });
 
   it('primary CTA is "Get Started" and links to /sign-up — no price CTA, no Talk to Sales', () => {
@@ -218,11 +222,12 @@ describe('LandingPage — M3 Task 2 Commit A: stat bands wrapped in ScrollReveal
     try {
       const { container } = render(<LandingPage />);
       // 2026-06-26 b4dabf5b0: landing no longer renders ProofStrip here;
-      // it renders EngineStrip + BenchmarkStrip, each with 5 tokens.
+      // it renders EngineStrip's 4 tokens (BenchmarkStrip is gated off while
+      // its measured figures are withheld).
       const tokens = container.querySelectorAll(
         '[data-testid="engine-strip-token"], [data-testid="benchmark-strip-token"]',
       );
-      expect(tokens.length).toBe(10);
+      expect(tokens.length).toBe(4);
       // Under snapshot mode, no ancestor of any stat-band token should have
       // inline opacity:0 (which a bare motion.div would have at initial state).
       for (const token of tokens) {

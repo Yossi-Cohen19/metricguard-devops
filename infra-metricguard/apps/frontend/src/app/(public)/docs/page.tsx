@@ -20,7 +20,7 @@ import { VendorTabs, type VendorTabSpec } from "@/components/docs/vendor-tabs.cl
 import { DOCS_SECTION_MANIFEST } from "./_data/section-manifest";
 import { SCAN_FLAG_GROUPS, ENV_VARS } from "./_data/scan-flags";
 import { LIVE_API_VENDORS } from "./_data/live-api-vendors";
-import { OUTPUT_FORMATS } from "./_data/output-formats";
+import { OUTPUT_ARTIFACTS, OUTPUT_FORMATS } from "./_data/output-formats";
 import { CI_RECIPES } from "./_data/ci-recipes";
 import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client";
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
@@ -1137,7 +1137,8 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
 
           <section>
             <SectionHeading id="output-formats" kicker="Outputs" title="Output formats">
-              Pick the renderer that matches your downstream tool.
+              Pick the renderer that matches your downstream tool, then add any of the side
+              artifacts a scan can produce alongside it.
             </SectionHeading>
 
             <VendorTabs
@@ -1167,6 +1168,27 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                 ),
               }))}
             />
+
+            <h3 className="mb-3 mt-8 text-base font-semibold">Side artifacts</h3>
+            <p className="mb-4 text-sm text-muted-foreground">
+              These are additional files, not{" "}
+              <code className="font-mono text-xs">--format</code> values, so any of them can
+              accompany a JSON, SARIF, or JUnit report in the same run.
+            </p>
+            <div className="space-y-4">
+              {OUTPUT_ARTIFACTS.map((artifact) => (
+                <div
+                  key={artifact.id}
+                  className="rounded-xl border border-border/50 bg-card/30 p-5"
+                >
+                  <h4 className="text-sm font-semibold text-foreground">{artifact.label}</h4>
+                  <p className="mt-1 text-sm text-muted-foreground">{artifact.description}</p>
+                  <div className="mt-3">
+                    <CopyCodeBlock code={artifact.command} filename={artifact.filename} />
+                  </div>
+                </div>
+              ))}
+            </div>
           </section>
 
           <section>

@@ -1,5 +1,5 @@
 export type OutputFormat = {
-  id: "json" | "sarif" | "junit" | "executive" | "evidence" | "review" | "pr-comment";
+  id: "json" | "sarif" | "junit";
   label: string;
   description: string;
   command: string;
@@ -39,6 +39,24 @@ export const OUTPUT_FORMATS: OutputFormat[] = [
     command: "metricguard scan . --format junit --output results.xml",
     filename: "results.xml",
   },
+];
+
+/**
+ * Side artifacts a scan can also produce. These are NOT `--format` values —
+ * `--format` accepts json, sarif, and junit only, and `output-ci-data.test.ts`
+ * pins that list — so they live in their own array and render as a second
+ * group in the Output formats section.
+ */
+export type OutputArtifact = {
+  id: "executive" | "evidence" | "review" | "pr-comment";
+  label: string;
+  description: string;
+  command: string;
+  filename: string;
+  enterpriseOnly?: boolean;
+};
+
+export const OUTPUT_ARTIFACTS: OutputArtifact[] = [
   {
     id: "executive",
     label: "Executive report",
