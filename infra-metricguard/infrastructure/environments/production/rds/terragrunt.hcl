@@ -43,10 +43,12 @@ inputs = {
   eks_cluster_security_group_id = dependency.eks.outputs.cluster_primary_security_group_id
   kms_key_arn                   = dependency.kms.outputs.key_arns["rds"]
 
-  # Production: HA, larger instance, protection enabled
+  # Production: larger instance, protection enabled
+  # multi_az disabled pre-launch for cost (~$48/mo); re-enable before taking
+  # real customer traffic — single-AZ has no automatic failover.
   engine_version               = "16.13"
   instance_class               = "db.t4g.medium"
-  multi_az                     = true
+  multi_az                     = false
   deletion_protection          = true
   backup_retention_period      = 14
   performance_insights_enabled = true
