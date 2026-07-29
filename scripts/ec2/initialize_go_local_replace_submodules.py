@@ -10,16 +10,27 @@ This helper inspects parsed ``go.mod`` replacement directives and initializes
 only missing targets that are contained by a declared submodule path.  A
 required submodule that cannot be initialized is fatal: continuing would make a
 known source gap look like a completed validation shard.
+
+Every initialized submodule is also RECORDED to ``--output`` as
+``{repo, submodule_path, url, commit}``.  The parent repository's own commit
+does not describe submodule content -- a submodule sitting at its pinned
+gitlink leaves ``git status --porcelain`` clean -- so without this record a
+shard could pull tens of thousands of foreign source files into the scan tree
+with no artifact in the round naming where they came from.  The source
+manifest consumes this file so nested sources are provenance-bound too.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+_RECORD_SCHEMA = "metricguard.go_local_replace_submodules.v1"
 
 _PRUNED_DIRS = {".git", "node_modules", "vendor"}
 _GITHUB_HTTPS_REWRITES = (
@@ -45,10 +56,11 @@ def _run(
     )
 
 
-def _declared_submodule_paths(repo: Path) -> list[Path]:
+def _declared_submodule_paths(repo: Path) -> dict[Path, str]:
+    """Map each declared submodule path to its declared URL (``""`` if absent)."""
     gitmodules = repo / ".gitmodules"
     if not gitmodules.is_file():
-        return []
+        return {}
 
     keys = _run(
         [
@@ -66,7 +78,7 @@ def _declared_submodule_paths(repo: Path) -> list[Path]:
     if keys.returncode not in (0, 1):
         raise RuntimeError(f"cannot read {gitmodules}: {keys.stderr.strip()}")
 
-    paths: list[Path] = []
+    paths: dict[Path, str] = {}
     repo_root = repo.resolve()
     for key in keys.stdout.splitlines():
         value = _run(
@@ -79,7 +91,19 @@ def _declared_submodule_paths(repo: Path) -> list[Path]:
         resolved = (repo / candidate).resolve(strict=False)
         if not resolved.is_relative_to(repo_root) or resolved == repo_root:
             raise RuntimeError(f"submodule path escapes repository: {value!r}")
-        paths.append(candidate)
+        url = _run(
+            [
+                "git",
+                "config",
+                "--file",
+                str(gitmodules),
+                "--get",
+                key.removesuffix(".path") + ".url",
+            ],
+            cwd=repo,
+            check=False,
+        )
+        paths[candidate] = url.stdout.strip() if url.returncode == 0 else ""
     return paths
 
 
@@ -177,13 +201,32 @@ def _submodule_update_command(required: set[Path]) -> list[str]:
     return command
 
 
-def initialize_required_submodules(repos_dir: Path) -> int:
-    initialized = 0
+def _submodule_commit(repo: Path, submodule_path: Path) -> str:
+    """Commit the initialized submodule actually holds (what the scan reads)."""
+    checked_out = _run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo / submodule_path,
+        check=False,
+    )
+    if checked_out.returncode == 0 and checked_out.stdout.strip():
+        return checked_out.stdout.strip()
+    # Fall back to the parent's gitlink so a record is never silently empty.
+    gitlink = _run(
+        ["git", "ls-tree", "HEAD", "--", submodule_path.as_posix()],
+        cwd=repo,
+        check=False,
+    )
+    fields = gitlink.stdout.split()
+    return fields[2] if gitlink.returncode == 0 and len(fields) >= 3 else ""
+
+
+def initialize_required_submodules(repos_dir: Path) -> list[dict[str, str]]:
+    records: list[dict[str, str]] = []
     for repo in sorted(path for path in repos_dir.iterdir() if (path / ".git").exists()):
         declared = _declared_submodule_paths(repo)
         if not declared:
             continue
-        required, targets = _required_submodules(repo, declared)
+        required, targets = _required_submodules(repo, list(declared))
         if not required:
             continue
 
@@ -202,24 +245,64 @@ def initialize_required_submodules(repos_dir: Path) -> int:
             raise RuntimeError(
                 f"required Go replacement target remains absent in {repo}: {rendered_missing}"
             )
-        initialized += len(required)
-    return initialized
+        for submodule_path in sorted(required):
+            records.append(
+                {
+                    "repo": repo.name,
+                    "submodule_path": submodule_path.as_posix(),
+                    "url": declared.get(submodule_path, ""),
+                    "commit": _submodule_commit(repo, submodule_path),
+                }
+            )
+    return records
+
+
+def write_record(records: list[dict[str, str]], output: Path) -> None:
+    """Always write the record, empty list included.
+
+    An absent file must mean "the bootstrap never ran", never "no submodules
+    were needed"; the source manifest has to be able to tell those apart.
+    """
+    output.parent.mkdir(parents=True, exist_ok=True)
+    document = {"schema_version": _RECORD_SCHEMA, "submodules": records}
+    output.write_text(
+        json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
-        print(f"usage: {Path(sys.argv[0]).name} REPOS_DIR", file=sys.stderr)
-        return 2
-    repos_dir = Path(sys.argv[1]).resolve()
+    parser = argparse.ArgumentParser(
+        description="Initialize Git submodules required by local Go replacements."
+    )
+    parser.add_argument("repos_dir", type=Path)
+    parser.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help=(
+            "where to record each initialized submodule. Required rather than "
+            "defaulted: the caller owns the record's location, and the source "
+            "manifest treats an absent file as 'the bootstrap never ran'."
+        ),
+    )
+    args = parser.parse_args()
+    repos_dir = args.repos_dir.resolve()
     if not repos_dir.is_dir():
         print(f"repository directory does not exist: {repos_dir}", file=sys.stderr)
         return 2
     try:
-        initialized = initialize_required_submodules(repos_dir)
+        records = initialize_required_submodules(repos_dir)
+        write_record(records, args.output)
     except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
-    print(f"Go local-replace submodules initialized: {initialized}")
+    print(f"Go local-replace submodules initialized: {len(records)}")
+    for record in records:
+        print(
+            f"  {record['repo']}: {record['submodule_path']} "
+            f"<- {record['url'] or '(no url)'} @ {record['commit'] or '(unknown)'}"
+        )
+    print(f"Submodule record written to: {args.output}")
     return 0
 
 

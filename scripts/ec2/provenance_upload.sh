@@ -1,19 +1,56 @@
 #!/bin/bash
 # Shared provenance-first upload helpers for EC2 scan user data.
 
+# MUST run AFTER the SSA build bootstrap. The bootstrap initializes Git
+# submodules that Go local-replace directives require, which can add tens of
+# thousands of foreign source files to the scan tree. Snapshotting the manifest
+# first made those sources unrecordable by construction: `repository_commit`
+# describes only the parent, and a submodule sitting at its pinned gitlink
+# leaves `git status --porcelain` clean, so `repository_dirty:false` stayed
+# truthful while the tree held source the recorded commit does not contain.
+# The optional 5th argument is the bootstrap's submodule record; each entry it
+# names is embedded under the owning repository as `submodules`.
 mg_create_source_manifest() {
   local shas_path="$1"
   local output_path="$2"
   local repos_dir="$3"
   local manifest_id="$4"
-  python3 - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" <<'PY'
+  local submodule_record="${5:-}"
+  python3 - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" <<'PY'
 import json
 import subprocess
 import sys
 
-shas_path, output_path, repos_dir, manifest_id = sys.argv[1:]
+shas_path, output_path, repos_dir, manifest_id, submodule_record = sys.argv[1:]
 with open(shas_path, encoding="utf-8") as handle:
     repo_shas = json.load(handle)
+
+# submodules_by_repo stays {} when no record path was passed; it becomes a
+# populated mapping (possibly empty per repo) once the bootstrap has run.
+submodules_by_repo: dict[str, list] = {}
+record_status = "not_supplied"
+if submodule_record:
+    record_status = "unreadable"
+    try:
+        with open(submodule_record, encoding="utf-8") as handle:
+            parsed = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"WARN: cannot read submodule record {submodule_record}: {exc}", file=sys.stderr)
+    else:
+        rows = parsed.get("submodules") if isinstance(parsed, dict) else None
+        if isinstance(rows, list):
+            record_status = "recorded"
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                submodules_by_repo.setdefault(str(row.get("repo", "")), []).append(
+                    {
+                        "path": row.get("submodule_path"),
+                        "url": row.get("url"),
+                        "commit": row.get("commit"),
+                    }
+                )
+
 entries = {}
 for name, commit in sorted(repo_shas.items()):
     status = subprocess.run(
@@ -26,10 +63,15 @@ for name, commit in sorted(repo_shas.items()):
         "repository_commit": commit,
         "repository_dirty": None if status.returncode else bool(status.stdout),
         "source_archive_status": "not_used",
+        "submodules": sorted(
+            submodules_by_repo.get(name, []),
+            key=lambda row: str(row.get("path") or ""),
+        ),
     }
 document = {
     "schema_version": "metricguard.source_manifest.v1",
     "manifest_id": manifest_id,
+    "submodule_record_status": record_status,
     "entries": entries,
 }
 with open(output_path, "w", encoding="utf-8") as handle:

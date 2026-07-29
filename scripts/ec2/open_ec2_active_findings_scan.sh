@@ -1388,13 +1388,18 @@ for url in "\${SHARD_REPOS[@]}"; do
 done
 echo "" >> "\$SHAS_FILE"
 echo "}" >> "\$SHAS_FILE"
-export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
-mg_create_source_manifest \
-  "\$SHAS_FILE" /tmp/source_manifest.json "\$REPOS_DIR" "\$MG_SOURCE_MANIFEST_ID"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
+# Bootstrap FIRST, manifest SECOND (why: mg_create_source_manifest).
+SUBMOD_REC=/tmp/mg_submodules.json
 bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
+  "\$SUBMOD_REC" \
   || { echo "ERROR: required SSA build dependency bootstrap failed"; exit 1; }
+
+export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
+mg_create_source_manifest \
+  "\$SHAS_FILE" /tmp/source_manifest.json "\$REPOS_DIR" "\$MG_SOURCE_MANIFEST_ID" \
+  "\$SUBMOD_REC"
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 set +x
@@ -1441,6 +1446,14 @@ set -e
 echo "=== Reports: executive=\${REPORT_COUNT} expected=${SHARD_COUNT} ==="
 echo "=== SSA health: \${SSA_HEALTH_RESULT} ==="
 printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
+
+# Content-integrity gate, warn-only (why: the script's docstring).
+echo "### SOURCE ATTRIBUTION (warn-only) ###"
+set +e
+python3 scripts/ec2/assert_report_source_attribution.py \
+  "\${REPORT_DIR}" "\$REPOS_DIR" --warn-only 2>&1
+echo "### SOURCE ATTRIBUTION exit=\$? ###"
+set -e
 
 SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
 FAILURE_PREFIX="\${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"

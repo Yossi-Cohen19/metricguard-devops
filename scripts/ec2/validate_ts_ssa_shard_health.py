@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -109,6 +110,40 @@ _ALLOWED_JAVA_DEGRADED_STATUSES = {
     "partial_classpath_attributed",
     "partial_recovered_attributed",
 }
+# Java build-manifest census (D2).
+#
+# The Java SSA engine analyses at the PROJECT level: without a build manifest it
+# cannot enumerate sources or resolve bindings, so it emits
+# health_status="no_build_manifest" and analyses zero projects. On an OSS repo
+# shard that is a genuine defect and must stay shard-fatal — it is exactly how a
+# real Java SSA outage surfaced (a mis-resolved jar meant the engine never ran,
+# commit 284505f04). On a corpus that contains NO build manifest at all it is
+# instead the only correct answer the engine can give, and no amount of engine
+# health can change it.
+#
+# The discriminator is therefore not a relaxed assertion but a filesystem
+# census: `--source-root` makes the validator count real build manifests in the
+# scanned tree. Zero manifests is the ONLY condition under which the
+# no_build_manifest class is accepted, and even then only against the exact
+# receipt shape below. One manifest anywhere in the tree and nothing changes.
+#
+# Marker list mirrors metricguard/scanners/java_ssa_scanner.py:2381-2394
+# (_JAVA_BUILD_MARKERS) so the census asks the same question the engine does.
+_JAVA_BUILD_MANIFEST_NAMES = {
+    "pom.xml",
+    "build.gradle",
+    "build.gradle.kts",
+    "settings.gradle",
+    "settings.gradle.kts",
+    "build.xml",
+    "build.sbt",
+    "BUILD.bazel",
+    "BUILD",
+    "MODULE.bazel",
+    "WORKSPACE.bazel",
+    "WORKSPACE",
+}
+_JAVA_CENSUS_PRUNED_DIRS = {".git", "node_modules", "vendor"}
 _JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel", "ant", "sbt", "android"}
 _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel"}
 _HEALTHY_CSHARP_STATUSES = {
@@ -1489,6 +1524,87 @@ def _validate_project_engine(
     return analyzed, completed
 
 
+def count_java_build_manifests(source_root: Path) -> int:
+    """Count real Java build manifests in the tree the scan actually covered."""
+    found = 0
+    for current, dirnames, filenames in os.walk(source_root):
+        dirnames[:] = [
+            name for name in dirnames if name not in _JAVA_CENSUS_PRUNED_DIRS
+        ]
+        found += sum(1 for name in filenames if name in _JAVA_BUILD_MANIFEST_NAMES)
+        del current
+    return found
+
+
+def _is_exact_java_no_manifest_receipt(block: dict[str, Any], source_count: int) -> bool:
+    """Exact receipt for "this tree carries no Java build manifest, at all".
+
+    Deliberately exhaustive rather than permissive: every counter, status,
+    error class and per-project warning must line up with "discovered N roots,
+    analysed none, because none of them had a manifest". A single crash,
+    timeout, missing warning receipt, extra error class or unexplained degraded
+    project falls through to the full `_validate_java` and stays fatal — so
+    this can never absorb a real Java SSA failure that merely happens to occur
+    on a manifest-free corpus.
+    """
+    discovered = block.get("projects_discovered")
+    if not isinstance(discovered, int) or isinstance(discovered, bool) or discovered < 1:
+        return False
+    if block.get("health_status") != "no_build_manifest":
+        return False
+    zero_keys = (
+        "projects_analyzed",
+        "projects_completed",
+        "projects_attempted",
+        "projects_envelopes_received",
+        "project_timeouts",
+        "project_crashes",
+        "jdt_batch_crashes",
+        "jdt_recovered_with_bindings",
+        "jdt_no_binding_fallback_files",
+        "jdt_skipped_files",
+        "source_walk_failures",
+        "source_header_read_failures",
+        "source_files_omitted",
+    )
+    if any(block.get(key) != 0 for key in zero_keys):
+        return False
+    if block.get("projects_with_errors") != discovered:
+        return False
+    if block.get("projects_degraded") != discovered:
+        return False
+    if block.get("status_breakdown") != {"no_build_manifest": discovered}:
+        return False
+    if block.get("error_classes") != {"no_build_manifest": discovered}:
+        return False
+    if block.get("degraded_classes") != []:
+        return False
+    if block.get("source_set_complete") is not True:
+        return False
+    if block.get("source_files") != source_count:
+        return False
+    roles = block.get("project_roles")
+    if not isinstance(roles, dict) or set(roles) - _PROJECT_ROLES:
+        return False
+    if any(
+        not isinstance(value, int) or isinstance(value, bool) or value < 0
+        for value in roles.values()
+    ):
+        return False
+    if sum(roles.values()) != discovered:
+        return False
+    errors = block.get("errors")
+    if not isinstance(errors, list) or len(errors) != discovered:
+        return False
+    return all(
+        isinstance(entry, dict)
+        and str(entry.get("level", "")).strip().lower() == "warning"
+        and entry.get("error_class") == "no_build_manifest"
+        and entry.get("not_applicable_no_project_root") is False
+        for entry in errors
+    )
+
+
 def _validate_java(
     block: dict[str, Any], label: str, required: bool, problems: list[str]
 ) -> None:
@@ -2388,7 +2504,13 @@ def _validate_ts(
         )
 
 
-def _validate_ssa_payload(payload: dict[str, Any], label: str, problems: list[str]) -> int:
+def _validate_ssa_payload(
+    payload: dict[str, Any],
+    label: str,
+    problems: list[str],
+    *,
+    java_build_manifests: int | None = None,
+) -> int:
     summary = payload.get("summary")
     engines = payload.get("ssa_engines")
     if not isinstance(summary, dict):
@@ -2427,7 +2549,24 @@ def _validate_ssa_payload(payload: dict[str, Any], label: str, problems: list[st
         if engine == "go":
             _validate_go(block, engine_label, required, problems)
         elif engine == "java":
-            _validate_java(block, engine_label, required, problems)
+            # A manifest-free tree is the ONLY corpus on which the engine's
+            # no_build_manifest verdict is a fact rather than a defect, and the
+            # receipt must still be exact. `java_build_manifests is None` means
+            # no census was supplied, so the fail-closed path is unchanged.
+            manifest_free_corpus = (
+                java_build_manifests == 0
+                and _is_exact_java_no_manifest_receipt(block, count)
+            )
+            if manifest_free_corpus:
+                print(
+                    f"NOTE: {engine_label}: accepting no_build_manifest — the "
+                    f"scanned tree contains 0 Java build manifests, so "
+                    f"project-level Java SSA is not applicable to it "
+                    f"({block.get('projects_discovered')} root(s), "
+                    f"{count} source file(s))."
+                )
+            else:
+                _validate_java(block, engine_label, required, problems)
         elif engine == "csharp":
             expected_no_project = {
                 "projects_discovered": 0,
@@ -2512,11 +2651,25 @@ def validate(report_dir: Path, expected: int) -> tuple[bool, str]:
     return True, f"healthy reports={len(executives)} ssa_blocks={ssa_blocks}"
 
 
-def validate_single_report(path: Path) -> tuple[bool, str]:
+def validate_single_report(
+    path: Path, source_root: Path | None = None
+) -> tuple[bool, str]:
     problems: list[str] = []
+    java_build_manifests: int | None = None
+    if source_root is not None:
+        java_build_manifests = count_java_build_manifests(source_root)
+        print(
+            f"source census: {source_root} carries "
+            f"{java_build_manifests} Java build manifest(s)"
+        )
     payload = _load_json(path, problems)
     if payload is not None:
-        _validate_ssa_payload(payload, path.name, problems)
+        _validate_ssa_payload(
+            payload,
+            path.name,
+            problems,
+            java_build_manifests=java_build_manifests,
+        )
     if problems:
         return False, "unhealthy " + ";".join(problems[:20])
     return True, "healthy single_report=1"
@@ -2557,13 +2710,28 @@ def main() -> int:
     parser.add_argument("--single-report", type=Path)
     parser.add_argument("--developer-reports", type=Path)
     parser.add_argument("--expected-developer-reports", type=int)
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        help=(
+            "tree the report was produced from. Enables the Java build-manifest "
+            "census: a corpus proven to contain zero build manifests may carry "
+            "the exact no_build_manifest receipt, since project-level Java SSA "
+            "cannot apply to it. Omitted means no census and no acceptance."
+        ),
+    )
     args = parser.parse_args()
     if args.single_report is not None and args.developer_reports is not None:
         parser.error("--single-report and --developer-reports are mutually exclusive")
+    if args.source_root is not None:
+        if args.single_report is None:
+            parser.error("--source-root requires --single-report")
+        if not args.source_root.is_dir():
+            parser.error(f"--source-root is not a directory: {args.source_root}")
     if args.single_report is not None:
         if args.report_dir is not None or args.expected is not None:
             parser.error("--single-report cannot be combined with shard arguments")
-        healthy, message = validate_single_report(args.single_report)
+        healthy, message = validate_single_report(args.single_report, args.source_root)
         print(message)
         return 0 if healthy else 1
     if args.developer_reports is not None:

@@ -5,13 +5,19 @@
 set -uo pipefail
 
 REPOS_DIR="${1:-/opt/MetricGuard/repos}"
+# Record of submodule-supplied source, consumed by mg_create_source_manifest.
+SUBMODULE_RECORD="${2:-/tmp/mg_submodules.json}"
 
 # Full recursive submodule clones are both expensive and unnecessarily broad.
 # Initialize only missing Git submodules that parsed Go replacement directives
 # require as local source. A failure is shard-fatal because scanning without a
 # required production dependency would knowingly report partial SSA coverage.
+# --output records every initialized submodule (repo/path/url/commit) so the
+# foreign source it drops into the scan tree is provenance-bound: the parent
+# repository's commit does not describe it and a pinned submodule leaves the
+# parent's `git status --porcelain` clean.
 python3.11 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
-  "$REPOS_DIR" \
+  "$REPOS_DIR" --output "$SUBMODULE_RECORD" \
   || { echo "ERROR: required Go local-replace submodule bootstrap failed"; exit 1; }
 
 # Maven is installed by the parent launcher. These resolvers are consulted only

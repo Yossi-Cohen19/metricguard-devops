@@ -373,24 +373,15 @@ echo "Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
 # Preserve the scan report BEFORE the health gate can abort the run.
 #
 # The health validator runs under `set -e`, so a failure used to kill the
-# script before section 7's uploads — destroying a completed multi-minute
-# scan's only artifact and leaving nothing to diagnose from but the log.
-# Upload first, gate second: the gate stays fail-closed (a health failure
-# still marks the run _FAILED and exits non-zero), but the evidence survives.
+# script before the uploads — destroying a completed multi-minute scan's only
+# artifact and leaving nothing to diagnose from but the log. Upload first,
+# gate second: the gate stays fail-closed (a health failure still marks the
+# run _FAILED and exits non-zero), but the evidence survives. Same reasoning
+# moved the gate to section 8 — the scorecard IS the deliverable, so a gate
+# ahead of it destroys the measurement.
 echo "Preserving scan report before health gate ..."
 aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json" || \
   echo "WARN: pre-gate report upload failed"
-
-set +e
-python3 scripts/ec2/validate_ts_ssa_shard_health.py \
-  --single-report Reports/mega_scan.json
-SSA_HEALTH_RC=$?
-set -e
-if [ "$SSA_HEALTH_RC" -ne 0 ]; then
-  echo "ERROR: SSA health validation failed (exit $SSA_HEALTH_RC)" >&2
-  echo "Scan report preserved at s3://$BUCKET/$RUN_ID/mega_scan.json for diagnosis." >&2
-  exit "$SSA_HEALTH_RC"
-fi
 
 # ──────────────────────────────────────────────────────────────
 # 6. Evaluate & Print Scorecard
@@ -439,6 +430,24 @@ aws s3 cp /tmp/ts_ssa_build_provenance.json \
 # EC2 run log
 cp /var/log/metricguard-benchmark.log Reports/ec2_run.log 2>/dev/null || true
 aws s3 cp Reports/ec2_run.log "s3://$BUCKET/$RUN_ID/ec2_run.log"
+
+# 8. SSA health gate — fail-closed, AFTER every artifact is durable.
+#
+# --source-root makes the Java assertion corpus-aware: Traps/ has 770 .java
+# files and zero build manifests, so no_build_manifest is the only correct
+# answer there. That class is accepted ONLY when the validator's own census
+# proves zero manifests AND the receipt matches exactly; a corpus that HAS
+# manifests yet analyses zero projects stays fatal.
+set +e
+python3 scripts/ec2/validate_ts_ssa_shard_health.py \
+  --single-report Reports/mega_scan.json --source-root "${TRAP_DIR}"
+SSA_HEALTH_RC=$?
+set -e
+if [ "$SSA_HEALTH_RC" -ne 0 ]; then
+  echo "ERROR: SSA health validation failed (exit $SSA_HEALTH_RC)" >&2
+  echo "Artifacts preserved at s3://$BUCKET/$RUN_ID/ for diagnosis." >&2
+  exit "$SSA_HEALTH_RC"
+fi
 
 printf 'TRAP_COMPLETE trap_dir=%s elapsed=%s requested_engine=%s engine=%s ts_health=healthy\n' \
   "$TRAP_DIR" "$ELAPSED" "$SCAN_REF" "$HEAD_SHA" > /tmp/trap_benchmark_done
