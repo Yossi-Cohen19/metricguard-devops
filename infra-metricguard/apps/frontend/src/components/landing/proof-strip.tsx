@@ -1,4 +1,4 @@
-import { CheckCircle2, Cpu, ShieldCheck, Target, Terminal } from 'lucide-react';
+import { Boxes, Cpu, ShieldCheck, Terminal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 import { ReceiptsTooltip } from '@/components/landing/receipts-tooltip.client';
@@ -9,12 +9,14 @@ import { ReceiptsTooltip } from '@/components/landing/receipts-tooltip.client';
 //   - a Lucide icon per label (Languages → Terminal · Rules → ShieldCheck · …)
 //   - a faint radial-gradient backdrop grounding the strip under the hero band.
 //
-// Source-of-truth for all 5 values stays in `lib/marketing/trust-numbers.ts`.
+// Source-of-truth for all values stays in `lib/marketing/trust-numbers.ts`.
 // The trap-count (20,000+) moved to SEO metadata only — the visible strip
-// keeps the 5 headline metrics.
+// keeps the headline capability metrics.
 //
-// Each block keeps `data-testid="proof-strip-token"` so the
-// landing-hero-integration assertion that counts 5 tokens continues to pass.
+// The strip carries four tokens. The measured-precision tile and the
+// validated-OSS-repo-count tile were withheld under the benchmark-claim
+// hold; see WITHHELD_BENCHMARK_CLAIMS in `lib/marketing/trust-numbers.ts`
+// for the rebind list. Restore both tiles there, not inline here.
 type Block = {
   value: string;
   label: string;
@@ -34,12 +36,11 @@ const BLOCKS: ReadonlyArray<Block> = [
   },
   { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`,       label: 'Engines',   Icon: Cpu },
   {
-    value: S.precisionPercent,
-    label: 'Precision',
-    Icon: Target,
-    tooltip: 'Trap corpus benchmark signal; keep exact wording consistent with existing evidence copy.',
+    value: S.platforms,
+    label: 'Platforms',
+    Icon: Boxes,
+    tooltip: 'Observability backends, SDKs, agents and product-analytics tools detected from source.',
   },
-  { value: S.ossRepos,                                        label: 'Validated OSS Repos', Icon: CheckCircle2 },
 ];
 
 export function ProofStrip() {

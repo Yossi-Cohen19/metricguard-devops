@@ -1,4 +1,4 @@
-import { Boxes, Cpu, ShieldCheck, Target, Terminal } from 'lucide-react';
+import { Boxes, Cpu, ShieldCheck, Terminal } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 import { ReceiptsTooltip } from '@/components/landing/receipts-tooltip.client';
@@ -12,6 +12,10 @@ import { ReceiptsTooltip } from '@/components/landing/receipts-tooltip.client';
 //
 // Source-of-truth for all values is `lib/marketing/trust-numbers.ts`.
 // Server component (no client hooks) so it server-renders like ProofStrip.
+//
+// The measured-precision tile was withheld under the benchmark-claim hold;
+// see WITHHELD_BENCHMARK_CLAIMS in `lib/marketing/trust-numbers.ts` for the
+// rebind list. Restore the tile from there, not with an inline literal.
 type Block = {
   value: string;
   label: string;
@@ -34,12 +38,6 @@ const BLOCKS: ReadonlyArray<Block> = [
     tooltip: 'Deterministic rule inventory across Semgrep, DFA, and SSA-backed checks.',
   },
   { value: `${S.dfaEngines} DFA + ${S.ssaEngines} SSA`, label: 'Engines', Icon: Cpu },
-  {
-    value: S.precisionPercent,
-    label: 'Precision',
-    Icon: Target,
-    tooltip: 'Trap corpus benchmark signal; keep exact wording consistent with existing evidence copy.',
-  },
 ];
 
 export function EngineStrip() {

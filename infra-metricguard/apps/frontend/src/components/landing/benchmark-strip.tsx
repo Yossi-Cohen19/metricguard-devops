@@ -7,20 +7,36 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { SHARED_TRUST_NUMBERS as S } from '@/lib/marketing/trust-numbers';
 import { ReceiptsTooltip } from '@/components/landing/receipts-tooltip.client';
 
 // Band B — "The benchmark": the OSS-corpus scan funnel, read left→right —
 //   scanned corpus → candidates raised → the few that are real → modeled cost.
 // Sits directly below Band A (`ProofStrip`, the engine facts) in page.tsx.
 //
-// These are RESULTS, kept distinct from Band A's capability facts. All numbers
-// come from `lib/marketing/trust-numbers.ts` (single source of truth). The $
-// figure is MODELED at vendor list prices — the caption + tooltip keep that
-// framing so it can't be read as a billed/guaranteed number.
+// WITHHELD: every value in this band is a measured benchmark RESULT, and all
+// of them are on hold until each figure is bound to a dated, approved
+// benchmark artifact at the final shipping SHA. The band therefore renders
+// nothing while SHOW_BENCHMARK_RESULT_NUMBERS is false. The layout below is
+// kept intact so re-enabling is one flip plus restoring the five values named
+// in WITHHELD_BENCHMARK_CLAIMS (`lib/marketing/trust-numbers.ts`): ossRepos,
+// filesScanned, candidatesAnalyzed, trueDangersFound, monthlyCostModeled, and
+// the provenSafePercent caption. The $ figure is MODELED at vendor list
+// prices — the caption + tooltip must keep that framing so it cannot be read
+// as a billed or guaranteed number.
 //
 // Server component (no client hooks) — mirrors ProofStrip so it server-renders.
 // `data-testid="benchmark-strip-token"` blocks mirror the proof-strip testids.
+
+/**
+ * Render gate for the benchmark funnel band.
+ *
+ * REBIND-AT-LAUNCH: set this to true in the same change that restores the
+ * withheld figures from an approved benchmark artifact.
+ */
+export const SHOW_BENCHMARK_RESULT_NUMBERS = false;
+
+/** Placeholder rendered only if the band is enabled before values return. */
+const WITHHELD = '—';
 type Block = {
   value: string;
   label: string;
@@ -38,12 +54,12 @@ const VALUE_TONE: Record<NonNullable<Block['tone']> | 'default', string> = {
 };
 
 const BLOCKS: ReadonlyArray<Block> = [
-  { value: S.ossRepos,          label: 'OSS Repos scanned', Icon: FolderGit2 },
-  { value: S.filesScanned,      label: 'Files',             Icon: FileCode2 },
-  { value: S.candidatesAnalyzed, label: 'Candidates',       Icon: ScanSearch },
-  { value: S.trueDangersFound,  label: 'TRUE_DANGER',       Icon: ShieldAlert, tone: 'danger' },
+  { value: WITHHELD,  label: 'OSS Repos scanned', Icon: FolderGit2 },
+  { value: WITHHELD,  label: 'Files',             Icon: FileCode2 },
+  { value: WITHHELD,  label: 'Candidates',        Icon: ScanSearch },
+  { value: WITHHELD,  label: 'TRUE_DANGER',       Icon: ShieldAlert, tone: 'danger' },
   {
-    value: S.monthlyCostModeled,
+    value: WITHHELD,
     label: 'Modeled $ / mo',
     Icon: CircleDollarSign,
     tone: 'cost',
@@ -52,6 +68,8 @@ const BLOCKS: ReadonlyArray<Block> = [
 ];
 
 export function BenchmarkStrip() {
+  if (!SHOW_BENCHMARK_RESULT_NUMBERS) return null;
+
   return (
     <div
       role="complementary"
@@ -107,8 +125,8 @@ export function BenchmarkStrip() {
         })}
       </div>
       <p className="mx-auto mt-5 max-w-3xl px-4 text-center text-[11px] leading-relaxed text-slate-500">
-        {S.provenSafePercent} of candidates proven safe &amp; auto-suppressed — you review what's
-        left. Cost modeled at vendor list prices; illustrative, not billed.
+        Most candidates are proven safe and auto-suppressed — you review what&apos;s left. Cost
+        modeled at vendor list prices; illustrative, not billed.
       </p>
     </div>
   );
