@@ -284,10 +284,31 @@ printf '{"engine_source":"%s","ts_js_sha256":"%s"}\n' \
 cd /opt/MetricGuard
 
 # Build Java SSA engine (fat JAR — arch-independent)
+#
+# Resolve the jar by VERSION GLOB, never a hardcoded version: the pom tracks
+# the product version, so hardcoded `mg-java-ssa-1.0.0.jar` silently stopped
+# resolving, and `|| echo WARN` swallowed it — the benchmark then ran with NO
+# Java SSA (health_status=no_build_manifest, analyzed=0). Fail closed and
+# verify structurally, matching build_ec2_ssa_engines.sh.
 echo "=== Building Java SSA ==="
 export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64
 cd metricguard/scanners/deep_scan/java
-mvn clean package -q 2>&1 && cp target/mg-java-ssa-1.0.0.jar mg-java-ssa.jar || echo "WARN: Java SSA build failed"
+rm -f mg-java-ssa.jar
+mvn clean package -q
+JAVA_JAR_COUNT="$(find target -maxdepth 1 -type f -name 'mg-java-ssa-[0-9]*.jar' ! -name 'original-*' | wc -l)"
+[ "$JAVA_JAR_COUNT" -eq 1 ] || {
+  echo "ERROR: expected one fresh Java SSA jar, found $JAVA_JAR_COUNT" >&2
+  exit 1
+}
+JAVA_BUILT_JAR="$(find target -maxdepth 1 -type f -name 'mg-java-ssa-[0-9]*.jar' ! -name 'original-*')"
+cp "$JAVA_BUILT_JAR" mg-java-ssa.jar
+[ -s mg-java-ssa.jar ] || { echo "ERROR: fresh Java SSA jar missing" >&2; exit 1; }
+jar tf mg-java-ssa.jar > /tmp/mg-java-ssa.entries
+grep -qx 'io/metricguard/ssa/Main.class' /tmp/mg-java-ssa.entries || {
+  echo "ERROR: fresh Java SSA jar failed structural verification" >&2
+  exit 1
+}
+echo "Java SSA jar: $(basename "$JAVA_BUILT_JAR") -> mg-java-ssa.jar"
 cd /opt/MetricGuard
 
 # Build C# SSA engine for Linux ARM64
@@ -349,8 +370,27 @@ fi
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 echo "Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
+# Preserve the scan report BEFORE the health gate can abort the run.
+#
+# The health validator runs under `set -e`, so a failure used to kill the
+# script before section 7's uploads — destroying a completed multi-minute
+# scan's only artifact and leaving nothing to diagnose from but the log.
+# Upload first, gate second: the gate stays fail-closed (a health failure
+# still marks the run _FAILED and exits non-zero), but the evidence survives.
+echo "Preserving scan report before health gate ..."
+aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json" || \
+  echo "WARN: pre-gate report upload failed"
+
+set +e
 python3 scripts/ec2/validate_ts_ssa_shard_health.py \
   --single-report Reports/mega_scan.json
+SSA_HEALTH_RC=$?
+set -e
+if [ "$SSA_HEALTH_RC" -ne 0 ]; then
+  echo "ERROR: SSA health validation failed (exit $SSA_HEALTH_RC)" >&2
+  echo "Scan report preserved at s3://$BUCKET/$RUN_ID/mega_scan.json for diagnosis." >&2
+  exit "$SSA_HEALTH_RC"
+fi
 
 # ──────────────────────────────────────────────────────────────
 # 6. Evaluate & Print Scorecard
