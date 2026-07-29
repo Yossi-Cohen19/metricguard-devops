@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (CANONICAL, active corpus: 458 repos)
+# MetricGuard — Active Findings Scan (CANONICAL, active corpus: 440 repos)
 # Source: repos_with_active_findings/ — the consolidated full active-findings
 #   corpus (formerly the r953 + r954_part2 + r955_part3 subset trees, merged
 #   2026-06-17 per CLAUDE.md § Source-binding). Dedup by repo name.
@@ -16,26 +16,32 @@
 # 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of Rounds 1031 and 1032
-#   on c7g.16xlarge @ 62 workers). Repos scan SEQUENTIALLY within a shard, so a
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of round1036-attempt5
+#   and round1036-attempt6 on c7g.16xlarge @ 62 workers). Repos scan
+#   SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
 #   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28: the max-of-R1028/R1030 model totals 48,421 scan-seconds across all
-#   458 repositories. Quarkus is the unsplittable 2,092s floor, so the timing
-#   model predicts no shorter scan makespan beyond 24 shards. The established
-#   28-shard fleet shape remains a capacity hedge and preserves repository
-#   isolation while the new Java recovery is validated.
+# WHY 28 (RE-EVALUATE): the max-of-attempt5/attempt6 model totals 39,743
+#   scan-seconds across all 440 repositories, and dotnet/runtime is now the
+#   unsplittable 3,192s floor (was kibana at 1,218s). Because 3,192s > 39,743/28
+#   = 1,419s, the makespan floor no longer improves past ~13 shards: at 28 the
+#   ideal load sits 56% UNDER the floor and 27 shards idle ~30m each.
+#   RULED 2026-07-29 (coordinator): NUM_SHARDS STAYS 28 for the final validation
+#   round — the standing Round1018 capacity + repository-isolation hedge holds,
+#   shard-failure blast radius outweighs ~30 idle box-minutes, and the 28-shard
+#   shape keeps the health-validator's 28 `_DONE` expectation unchanged. The
+#   MG_PRINT_SPLIT "~13 shards" WARN below is expected and is NOT a defect.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
 #   Required before a fleet launch: render and size every shard without AWS:
 #   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_BRANCH=<full-sha> \
 #     bash scripts/ec2/open_ec2_active_findings_scan.sh <fresh-round>
 #   Add MG_USER_DATA_REPORT=/tmp/user-data.tsv for a machine-readable table.
-# Est. scan wall: ~35m plus clone/build/bootstrap time.
+# Est. scan wall: ~54m (dotnet/runtime floor) plus clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -162,9 +168,12 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 458 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
-# Dedup by repo name (case-sensitive). LPT rebalances the actual shards below;
-# inline comments preserve origin/legacy block provenance only.
+# 440 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# minus the ratified exclusion manifest (16 basenames) and the R-1 duplicate-tree
+# dedupe (armon-go-metrics, zeebe). Dedup by repo name (case-sensitive). LPT
+# rebalances the actual shards below; the "── S<n> (N) ──" inline block headers
+# preserve origin/legacy provenance ONLY — their counts are historical and are
+# NOT the shard plan (use MG_PRINT_SPLIT=1 for the real plan).
 # ──────────────────────────────────────────────────────────────────
 REPOS=(
   # ── LPT seed: kibana (~0h59m scan) ──
@@ -490,7 +499,11 @@ REPOS=(
   "https://github.com/cert-manager/cert-manager.git"  # r953
   "https://github.com/chaos-mesh/chaos-mesh.git"  # r953
   "https://github.com/cypress-io/cypress.git"  # r955_part3
-  "https://github.com/armon/go-metrics.git"  # r954_part2
+  # DEDUPE R-1 (2026-07-29): armon/go-metrics REMOVED — duplicate tree of
+  # hashicorp/go-metrics (the upstream moved orgs). Evidence: round1036-attempt6
+  # repo_shas.json records BOTH clones at HEAD 0f8560f2c9afb58e0221c83cb9043a58
+  # 88f22749, so scanning both double-counted one codebase in the denominator.
+  # hashicorp/go-metrics (below, S21 block) is the surviving copy.
   "https://github.com/http4s/http4s.git"  # r953
   "https://github.com/Netflix/Hystrix.git"  # r954_part2
   "https://github.com/clastix/kamaji.git"  # r955_part3
@@ -566,7 +579,11 @@ REPOS=(
   "https://github.com/influxdata/telegraf.git"  # r955_part3
   "https://github.com/uptrace/uptrace.git"  # r953
   "https://github.com/vitest-dev/vitest.git"  # r955_part3
-  "https://github.com/camunda/zeebe.git"  # r955_part3
+  # DEDUPE R-1 (2026-07-29): camunda/zeebe REMOVED — duplicate tree of
+  # camunda/camunda (zeebe was absorbed into the camunda monorepo). Evidence:
+  # round1036-attempt6 repo_shas.json records BOTH clones at HEAD
+  # 4761c2beb5e7fc01c8425978accceb9edaaa31ec, so scanning both double-counted
+  # one codebase in the denominator. camunda/camunda is the surviving copy.
   # ── S25 (20) — proj 0h49m scan — ANCHOR: aws-load-balancer-controller ──
   "https://github.com/kubernetes-sigs/aws-load-balancer-controller.git"  # r953
   "https://github.com/camunda/camunda-bpm-platform.git"  # r955_part3
@@ -639,18 +656,35 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (458 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across Rounds 1028 and 1030
-# (c7g.16xlarge, 62 workers). Drives the LPT balancer below: repos scan
-# sequentially within a shard, so shard wall == sum of its repos' scan times.
-# Keep in sync with REPOS — on count mismatch the balancer logs a warning and
-# falls back to the old even-by-count split.
+# ONE integer per REPOS[] entry, SAME ORDER (440 values). Each value is the
+# per-repo max SCAN_RESULT `elapsed=` across round1036-attempt5 and
+# round1036-attempt6 (c7g.16xlarge, 62 workers). Drives the LPT balancer below:
+# repos scan sequentially within a shard, so shard wall == sum of its repos'
+# scan times. Keep in sync with REPOS — on count mismatch the balancer logs a
+# warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-27 (Round1035 prep) from complete Round 1032 and Round
-# 1034 timing extracts (458/458 each, per-repo max of SCAN_RESULT elapsed).
-# The table sums to 37,955s; its measured LPT floor is kibana at 1,218s.
+# REGENERATED 2026-07-29 (final-round prep) from the two most recent HEALTHY
+# full-corpus rounds — round1036-attempt5 (engine 1921b5a6a, 28/28 shards
+# COMPLETE, 442/442 reports) and round1036-attempt6 (engine 10de4ce25, 28/28
+# COMPLETE, 442/442) — per-repo max of SCAN_RESULT elapsed, minus the two
+# R-1 dedupe removals (armon-go-metrics, zeebe).
+# The table sums to 39,743s; its measured LPT floor is now `runtime`
+# (dotnet/runtime) at 3,192s — NOT kibana. runtime moved 538s -> 3,192s
+# (5.93x) between R1032/R1034 and attempt-5/6; kibana is second at 1,244s.
+# CAMPAIGN ROW D-PERF (registered 2026-07-29, coordinator-owned — do NOT
+# investigate from this file): the 5.93x runtime move is not isolated. A C#-heavy
+# cluster shifted together — runtime 5.93x, orleans 2.64x, semantic-kernel 2.49x,
+# aspire 2.00x, marten 2.04x, EventStore 1.86x, MySqlConnector 1.62x — alongside
+# signoz 5.55x and opentelemetry-go 2.67x. Both rounds agree (median |a5-a6| =
+# 1s across 440 repos), so this is a real engine perf shift, not scan noise.
 # Digest of the single-space-joined values:
-# f7b6e015af945b1a9ae149b21afba8efbd839ce6d4eec7353075bad89d8f5a9b.
+# 15d11b277524bd9c8b7eb249f3b8850ee5f734a2acd95041cb32cf289feeea11.
+#
+# NOTE (fleet shape): with a 3,192s unsplittable repo the makespan floor at ANY
+# shard count is 3,192s, while total/28 is only 1,419s — i.e. the 28-shard
+# ideal load sits 56% UNDER the floor, so 27 shards idle ~30m each. NUM_SHARDS
+# ~13 (39,743/3,192) would hit the same makespan; the 28-shard shape is
+# retained here as a capacity/isolation hedge and is a Yossi/coordinator call.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -658,39 +692,42 @@ REPOS=(
 #     Reports/scans/<round>/shard-S*/shard-S*.log \
 #     | sed -E 's/.*repo=([^ ]+) elapsed=([0-9]+)s/\1 \2/'
 # then take the per-repo max of the two rounds. NOTE the repo key is the
-# COLLISION-PREFIXED basename (newrelic-helm-charts, armon-go-metrics, ...),
-# matching the clone loop's naming — see COLLISION_NAMES below.
+# COLLISION-PREFIXED basename (newrelic-helm-charts, hashicorp-go-metrics, ...),
+# matching the clone loop's naming — see COLLISION_NAMES below. R-1 dedupe
+# removed armon/go-metrics, so `go-metrics` no longer AUTO-collides; per the R-1
+# report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
+# surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # REGENERATED 2026-07-28 attempt-3: +3 canary-ruled exclusions (vault helper-poison,
-  # pyroscope binding-gap, cockroach over-cap) applied in lockstep. 442 entries.
-  1218 106 20 10 19 30 35 51 257 51 45 14 20 11 61 12
-  17 91 399 18 28 77 74 14 20 56 66 42 17 77 30 46
-  51 9 20 23 31 83 30 85 296 28 48 56 35 80 28 8
-  40 217 8 139 394 34 116 45 256 37 62 190 18 35 50 25
-  23 32 93 31 110 29 233 77 73 38 104 61 27 55 34 40
-  48 14 12 57 6 97 40 52 443 50 14 21 52 26 41 40
-  9 88 8 28 11 93 476 51 136 52 20 43 36 77 32 21
-  26 13 26 103 31 42 102 53 24 14 37 92 106 23 176 42
-  138 34 140 11 215 57 39 38 20 27 40 39 41 75 538 34
-  34 161 40 37 320 86 49 9 80 21 40 46 32 49 11 37
-  49 60 98 56 73 37 30 31 20 26 24 15 487 26 7 174
-  67 63 9 39 47 81 218 27 13 30 93 25 29 16 59 829
-  19 48 32 9 37 24 80 53 19 59 279 10 51 6 19 52
-  45 25 24 35 36 71 184 108 110 22 48 67 74 7 31 30
-  114 146 70 27 12 8 59 21 17 31 262 206 274 69 52 36
-  11 24 27 50 10 143 134 18 57 17 52 38 68 39 132 63
-  94 41 54 22 91 70 21 108 14 232 24 50 8 45 58 44
-  20 132 31 57 14 27 58 26 41 631 15 21 34 53 35 29
-  173 12 39 14 12 67 103 48 179 38 478 33 20 38 69 88
-  14 9 39 29 40 41 57 180 459 87 460 129 98 278 261 51
-  9 22 51 70 105 382 24 174 26 50 55 31 18 62 82 94
-  10 408 170 15 30 11 50 87 31 188 45 14 17 29 70 47
-  32 6 46 263 94 265 50 621 39 72 20 23 16 31 32 101
-  11 39 12 12 150 57 60 29 387 53 75 34 53 34 37 177
-  57 725 21 41 36 83 33 56 240 340 79 31 72 32 77 151
-  129 28 27 42 11 41 11 252 52 34 88 56 16 77 40 244
-  40 45 37 93 42 41 18 10 51 20 46 35 13 54 21 40
-  47 32 122 254 413 60 22 14 31 93
+  # 440 entries — R-1 dedupe (armon-go-metrics, zeebe) applied in lockstep with
+  # REPOS above; weights re-measured from attempt-5/attempt-6 (not carried over).
+  1244 107 21 9 16 33 37 55 259 50 43 13 14 10 60 16
+  18 116 396 18 23 67 73 14 21 54 70 42 15 192 32 45
+  51 9 21 25 30 79 29 78 303 28 47 50 32 57 27 8
+  49 434 12 133 378 35 114 46 245 37 79 199 18 44 51 26
+  24 33 97 30 108 23 191 86 75 40 91 54 28 63 35 38
+  47 18 16 54 6 57 41 59 440 55 7 21 52 27 42 41
+  9 109 9 29 11 85 627 50 137 53 20 53 26 84 36 21
+  14 13 27 102 23 44 82 29 39 15 41 66 104 22 166 44
+  136 28 151 12 228 58 58 39 20 27 46 40 42 94 3192 34
+  23 134 42 37 361 74 40 9 68 21 37 43 32 48 10 42
+  56 60 99 62 77 34 26 41 19 24 25 27 498 24 7 224
+  65 49 10 39 48 81 282 27 13 28 75 26 30 16 67 833
+  24 46 32 10 37 25 77 48 12 54 198 10 54 6 19 54
+  44 25 25 36 38 90 212 105 106 22 48 67 76 7 26 47
+  103 146 130 29 12 8 66 21 18 44 265 215 315 80 44 35
+  11 24 7 49 11 148 165 17 62 17 57 39 72 29 136 32
+  87 39 59 20 87 76 22 114 13 208 29 52 8 54 58 37
+  26 121 31 51 19 29 58 25 44 698 15 22 50 59 37 29
+  163 12 36 15 12 372 101 45 179 34 481 28 19 35 75 89
+  9 46 37 42 44 116 186 445 82 752 345 105 283 250 52 9
+  22 51 72 105 388 24 145 25 51 56 35 19 68 82 107 10
+  346 168 15 32 10 50 84 35 196 51 13 17 26 95 36 32
+  6 45 259 79 242 53 654 36 65 19 20 16 32 32 95 11
+  38 13 13 118 58 68 30 55 68 48 43 34 41 196 57 970
+  21 47 28 117 24 55 237 367 47 29 72 32 61 184 108 29
+  29 42 12 39 12 287 49 35 84 55 16 81 36 499 41 46
+  39 93 111 46 19 11 56 21 47 36 14 42 24 44 41 32
+  128 267 412 59 32 16 30 95
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -700,6 +737,8 @@ REPO_WEIGHTS_SEC=(
 # letting them collide into a single mg_<name>.json that read as one repo "split"
 # across shards. Colliding basenames get org-prefixed (e.g. newrelic-helm-charts)
 # so every repo produces a unique output and is scanned exactly once in one shard.
+# Auto-detection is unioned with PINNED_COLLISION_NAMES (below) so that removing
+# one side of a collision cannot silently rename the survivor's report.
 
 # ── MG_REPOS_FILE override (targeted scans, e.g. a Java-only confirm run) ──
 # When MG_REPOS_FILE points at a newline-separated list of git URLs, REPLACE the
@@ -727,15 +766,29 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
   done
 fi
 
+# PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
+# stop colliding. Auto-detection alone is not enough once a corpus edit removes
+# one side of a collision: the surviving repo would silently start reporting
+# under its bare basename, renaming mg_<name>.json / the SCAN_RESULT repo key and
+# breaking TP-ledger keys plus every round-over-round join. R-1 (2026-07-29)
+# deduped armon/go-metrics out, so `go-metrics` no longer auto-collides —
+# hashicorp's surviving copy is pinned here to keep the canonical report name
+# `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
+# with no matching repo in REPOS is a harmless no-op.
+PINNED_COLLISION_NAMES="go-metrics"
 # Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
-# arrays). Emits the basenames that appear under MORE THAN ONE distinct org;
-# those get org-prefixed in the per-shard clone loop so they never collide.
+# arrays). Emits the basenames that appear under MORE THAN ONE distinct org,
+# UNIONED with PINNED_COLLISION_NAMES above; those get org-prefixed in the
+# per-shard clone loop so they never collide (and never silently rename).
 COLLISION_NAMES="$(
-  for _u in "${REPOS[@]}"; do
-    _bn="$(basename "$_u" .git)"
-    _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
-    printf '%s %s\n' "$_bn" "$_org"
-  done | sort -u | awk '{print $1}' | uniq -d | tr '\n' ' ' | sed -E 's/ +$//'
+  {
+    for _u in "${REPOS[@]}"; do
+      _bn="$(basename "$_u" .git)"
+      _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+      printf '%s %s\n' "$_bn" "$_org"
+    done | sort -u | awk '{print $1}' | uniq -d
+    for _p in ${PINNED_COLLISION_NAMES}; do printf '%s\n' "$_p"; done
+  } | grep -v '^$' | sort -u | tr '\n' ' ' | sed -E 's/ +$//'
 )"
 echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
