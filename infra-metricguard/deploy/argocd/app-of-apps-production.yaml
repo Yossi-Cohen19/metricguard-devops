@@ -1,0 +1,40 @@
+# ============================================================================
+# ArgoCD App-of-Apps — MetricGuard PRODUCTION
+# ============================================================================
+# Root Application for the PRODUCTION cluster's ArgoCD. Watches
+# deploy/argocd/apps-production/ (NOT apps/, which belongs to staging).
+#
+# Bootstrap (once, against the production cluster):
+#   kubectl --context metricguard-production-eks apply -f \
+#     infra-metricguard/deploy/argocd/app-of-apps-production.yaml
+#
+# prune is deliberately FALSE here. Pruning a child Application would trigger
+# its `resources-finalizer.argocd.argoproj.io`, which cascades into deleting the
+# workloads that Application manages — i.e. deleting a file from
+# apps-production/ could take production down. Remove child Applications
+# manually and deliberately instead.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metricguard-apps
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
+    targetRevision: main
+    path: infra-metricguard/deploy/argocd/apps-production
+    directory:
+      recurse: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: argocd
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+      - CreateNamespace=true

@@ -1,0 +1,52 @@
+# ============================================================================
+# ArgoCD Application — MetricGuard Frontend (PRODUCTION)
+# ============================================================================
+# Lives in the PRODUCTION cluster's ArgoCD (metricguard-production-eks).
+#
+# NOT in deploy/argocd/apps/ — see the note in metricguard-api.yaml: that
+# directory belongs to the STAGING app-of-apps.
+#
+# The image tag in values-production.yaml MUST be a `-liveclerk` build. The
+# Clerk publishable key and API URL are baked into the client bundle at
+# `npm run build`, so a staging CI tag ships pk_test_* and breaks production
+# Clerk handshakes with a 500 (this recurred 2026-06-30 and 2026-07-04). After
+# any sync that changes the tag, verify the served bundle:
+#   curl -s https://metricguard.io | grep -o 'pk_\(live\|test\)'
+#
+# Sync policy is intentionally conservative for the initial adoption
+# (prune/selfHeal false). Adoption was verified drift-free on 2026-07-29: the
+# git render at the live tag diffed with ZERO differences against the live
+# cluster. Tighten once trusted.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metricguard-frontend
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
+    targetRevision: main
+    path: infra-metricguard/deploy/charts/metricguard-frontend
+    helm:
+      releaseName: metricguard-frontend
+      valueFiles:
+        - values-production.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: metricguard
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

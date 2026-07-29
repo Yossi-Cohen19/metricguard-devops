@@ -1,0 +1,54 @@
+# ============================================================================
+# ArgoCD Application — MetricGuard API (PRODUCTION)
+# ============================================================================
+# Lives in the PRODUCTION cluster's ArgoCD (metricguard-production-eks).
+#
+# This file is deliberately NOT in deploy/argocd/apps/ — that directory is
+# watched by the STAGING app-of-apps (path=.../apps, recurse:false), so a
+# production Application placed there would be created in staging and would
+# deploy production values into the staging cluster.
+#
+# Image tag comes from values-production.yaml, which is the record of truth for
+# what is live. CI only auto-bumps values-staging.yaml, so production advances
+# only by a deliberate edit — the promotion gate is preserved.
+#
+# Sync policy is intentionally conservative for the initial adoption:
+#   prune: false    — never delete resources not present in the render
+#   selfHeal: false — do not fight an out-of-band `helm upgrade`
+# Adoption was verified drift-free on 2026-07-29: `helm template` against
+# values-production.yaml at the live tag diffed clean vs the live cluster (the
+# only deltas were the pre-install/pre-upgrade hook Jobs, which are not
+# persisted resources). Tighten to prune/selfHeal=true once trusted.
+# ============================================================================
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: metricguard-api
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/Yossi-Cohen19/MetricGuard.git
+    targetRevision: main
+    path: infra-metricguard/deploy/charts/metricguard-api
+    helm:
+      releaseName: metricguard-api
+      valueFiles:
+        - values-production.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: metricguard
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: false
+    syncOptions:
+      - CreateNamespace=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
