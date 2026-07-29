@@ -35,7 +35,7 @@ export const PRICING_FAQ: readonly PricingFaqItem[] = [
     id: 'faq-evaluate-before-buying',
     question: 'Can I evaluate MetricGuard before buying?',
     answer:
-      'Start with Credits and scan a few representative repositories. Each completed scan includes the same analysis engines, machine-readable reports, an executive report, cost estimates, and a compliance evidence file when requested. Credits do not expire. For unlimited CI scanning, Live Cardinality Feedback, offline or on-premises controls, and contracted support, email contact@metricguard.io about Enterprise.',
+      'Start with Credits and scan a few representative repositories. Each completed scan includes the same analysis engines, machine-readable reports, an executive report, cost estimates where the evidence supports cost attribution, and a compliance evidence file when requested. Credits do not expire. For unlimited CI scanning, Live Cardinality Feedback, offline or on-premises controls, and contracted support, email contact@metricguard.io about Enterprise.',
   },
   {
     id: 'faq-enterprise-billing',

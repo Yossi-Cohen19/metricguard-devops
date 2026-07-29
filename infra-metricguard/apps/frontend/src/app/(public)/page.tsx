@@ -88,7 +88,7 @@ const FEATURES = [
     icon: DollarSign,
     title: "Financial Impact Engine",
     description:
-      "Every finding carries an estimated monthly impact using vendor-aware pricing models, with live enrichment available on Enterprise.",
+      "Findings carry an estimated monthly impact, using vendor-aware pricing models, where source-to-sink evidence supports cost attribution. Live enrichment is available on Enterprise.",
   },
   {
     icon: FileCode2,
