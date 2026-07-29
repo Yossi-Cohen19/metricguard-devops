@@ -140,6 +140,22 @@ func TestSeverityPrefersMetricGuardOverLevel(t *testing.T) {
 	}
 }
 
+func TestHistoricalScanTierValuesRemainOpaqueAndAccepted(t *testing.T) {
+	p := newTestParser()
+	for _, value := range []string{"Community", "PRO", "enterprise", "standard_scan", "deep_scan"} {
+		f, err := p.resultToFinding(
+			mgResult("warning", metricGuardProps{ScanTier: value}),
+			"rep", "org", "repo", "MetricGuard", "1.0.0", "", "", nil,
+		)
+		if err != nil {
+			t.Fatalf("scan_tier=%q rejected: %v", value, err)
+		}
+		if f.ScanTier != value {
+			t.Errorf("scan_tier=%q changed during ingestion: got %q", value, f.ScanTier)
+		}
+	}
+}
+
 func TestSeverityFallsBackToLevelWhenAbsentOrInvalid(t *testing.T) {
 	p := newTestParser()
 	for _, tc := range []struct {
@@ -332,5 +348,52 @@ func TestProvenanceRunLevelFallbackAndResultOverride(t *testing.T) {
 	)
 	if f2.EngineCommit != "resultcommit" {
 		t.Fatalf("expected result-level commit override, got %q", f2.EngineCommit)
+	}
+}
+
+// Evidence schema v3 — proof_depth ingestion.
+//
+// The column added in migration 046 is nullable with a CHECK over the five
+// ProofDepth members. NULL means "the producer did not state a proof depth"
+// (any v2 or older payload) and must never be read as pattern_only.
+
+func TestProofDepthParsedFromSchemaV3Payload(t *testing.T) {
+	p := newTestParser()
+	for _, depth := range []string{
+		"validated_flow", "traced_source", "resolved_sink",
+		"pattern_only", "not_applicable",
+	} {
+		f, _ := p.resultToFinding(
+			mgResult("error", metricGuardProps{ProofDepth: depth}),
+			"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+		)
+		if f.ProofDepth != depth {
+			t.Fatalf("proof_depth %q not parsed: got %q", depth, f.ProofDepth)
+		}
+	}
+}
+
+func TestProofDepthEmptyForV2Payload(t *testing.T) {
+	p := newTestParser()
+	// A v2 payload simply omits the key.
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{SSASink: "prometheus.NewHistogram"}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.ProofDepth != "" {
+		t.Fatalf("v2 payload must leave proof_depth empty (NULL), got %q", f.ProofDepth)
+	}
+}
+
+func TestProofDepthOutOfVocabularyIsDropped(t *testing.T) {
+	// Dropped to NULL rather than persisted: the column CHECK would otherwise
+	// abort the whole upload transaction over one malformed row.
+	p := newTestParser()
+	f, _ := p.resultToFinding(
+		mgResult("error", metricGuardProps{ProofDepth: "totally_proven"}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if f.ProofDepth != "" {
+		t.Fatalf("unknown proof_depth must be dropped, got %q", f.ProofDepth)
 	}
 }
