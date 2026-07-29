@@ -4,7 +4,7 @@ const ROWS: Row[] = [
   { key: 'fail_on_severity', value: 'high',
     explain: 'Exit non-zero when any finding at or above this severity is present. Use `low` to gate every finding, `critical` for the strictest production gate.' },
   { key: 'monitored_functions', value: '[labels, with_label_values]',
-    explain: 'Extra metric-sink call names the DFA tracks beyond the 24 built-in defaults. Use for internal wrapper APIs.' },
+    explain: 'Extra metric-sink call names the DFA tracks beyond the 23 built-in defaults. Use for internal wrapper APIs.' },
   { key: 'ignored_paths', value: '[**/node_modules/**, **/vendor/**]',
     explain: 'Glob-matched paths skipped entirely. The same patterns can live in a .metricguardignore file, which is additive to this list.' },
   { key: 'baseline_file', value: 'metricguard-baseline.json',
