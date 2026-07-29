@@ -991,9 +991,18 @@ type findingRow struct {
 
 func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {
 	// Wave-2 LCFL — coerce empty strings to NULL so the lcfl_status
-	// CHECK constraint (added in migration 023) accepts the row. The
-	// CHECK allows NULL or one of the 5-member LcflStatus enum; an
-	// empty string would violate it.
+	// CHECK constraint accepts the row. The CHECK allows NULL or one of
+	// the 10-member LcflStatus enum; an empty string would violate it.
+	//
+	// The enum grew from 5 to 10 members in the 2026-07-30 LCFL safety
+	// lane (OBSERVED_GRAY_ZONE, NO_DATA, METRIC_NAME_UNRESOLVED,
+	// PROVIDER_AUTH_FAILED, PROVIDER_ERROR). There is deliberately NO
+	// allowlist here — the database is the single authority on the valid
+	// set, so migration 048 widened the CHECK rather than this parser
+	// duplicating the enum. Note the blast radius if the two ever drift:
+	// insertFinding's error propagates out of Parse(), which aborts the
+	// one enclosing transaction, so a single unrecognised status rejects
+	// the ENTIRE report rather than skipping that row.
 	var lcflStatus, observedWindow, observedProvider any
 	if f.LCFLStatus != "" {
 		lcflStatus = f.LCFLStatus
