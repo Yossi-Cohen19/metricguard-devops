@@ -159,7 +159,7 @@ function CodeBlock({ children }: { children: React.ReactNode }) {
  * P9-DOC-014 freezes all scan-time, throughput, warm-versus-cold,
  * cache-speedup, worker-sizing, and monorepo-duration claims on every
  * customer surface until they are re-measured and approved on the shipping
- * release. The tables, the "hosted CI is commonly 2-4x slower" multiplier,
+ * release. The tables, the hosted-CI slowdown multiplier,
  * and the benchmark chart below therefore do not render. The data and the
  * layout are kept so re-enabling is a single flip once the freeze lifts.
  *

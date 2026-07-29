@@ -8,13 +8,22 @@ describe('/docs CI performance and caching guidance', () => {
     'utf8',
   );
 
-  it('publishes the lane 56/58 measured timing and cache-size rows', () => {
+  // 2026-07-30: this spec asserted that the measured timing and cache-size rows
+  // are PUBLISHED. The performance-claim freeze withheld them, so the rows are
+  // kept in source for a mechanical rebind but their render is gated. The
+  // assertion now covers both halves: the data survives, and the gate is shut.
+  it('keeps the measured timing and cache-size rows behind the performance gate', () => {
     expect(src).toContain('CI performance & caching');
     expect(src).toContain('145.5s');
     expect(src).toContain('26.7s');
     expect(src).toContain('207.7 MiB');
     expect(src).toContain('853.0 MiB');
     expect(src).toContain('784.0 MiB + 244.1 MiB');
+    expect(src).toContain('const SHOW_PERFORMANCE_BENCHMARKS = false');
+  });
+
+  it('does not publish a hosted-CI slowdown multiplier while the freeze holds', () => {
+    expect(src).not.toMatch(/commonly \d+-\d+x slower/);
   });
 
   it('answers how ephemeral runners get warm caches', () => {
