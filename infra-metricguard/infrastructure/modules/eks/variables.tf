@@ -13,9 +13,13 @@ variable "environment" {
 }
 
 variable "cluster_version" {
+  # Both clusters silently aged out of standard support on this default (1.31
+  # went EOL 2025-11-26) and billed EKS extended support at $0.60/hr instead of
+  # $0.10/hr — ~$730/mo across the two. Upgraded to 1.35 on 2026-07-29.
+  # 1.35 standard support ends 2027-03-27: bump this before then.
   description = "Kubernetes version for the EKS cluster"
   type        = string
-  default     = "1.31"
+  default     = "1.35"
 }
 
 # --- Networking ---
