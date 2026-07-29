@@ -3,16 +3,18 @@ package parser
 import "testing"
 
 // The CLI emits `estimated_monthly_cost: null` when it deliberately WITHHELD
-// the economic estimate. Before this was handled, two things were broken:
+// the economic estimate.
 //
-//  1. the monetary fields were bare float64, so `null` failed json.Unmarshal
-//     outright and would have rejected the whole upload; and
-//  2. even when it decoded, a withheld estimate landed in
-//     findings.estimated_monthly_cost as a real 0 — byte-identical to a
-//     finding the engine genuinely priced at zero dollars.
+// The defect was SILENT, not loud: decoding `null` into a bare float64 is a
+// documented encoding/json no-op (err == nil, field keeps its zero value), so
+// a withheld estimate arrived as a confident 0.00 with nothing anywhere to
+// signal it — byte-identical in the database to a finding the engine
+// genuinely priced at zero dollars. Nothing errored; the meaning was just
+// lost. (An earlier note in this lane claimed an UnmarshalTypeError; that was
+// wrong and is corrected here.)
 //
-// These pins hold both halves: null must decode, and the resulting row must
-// be distinguishable from a genuine $0 via CostWithheld.
+// These pins hold both halves: null must decode cleanly, and the resulting
+// row must stay distinguishable from a genuine $0 via CostWithheld.
 
 func TestNullCostDecodesAndMarksWithheld(t *testing.T) {
 	p := newTestParser()

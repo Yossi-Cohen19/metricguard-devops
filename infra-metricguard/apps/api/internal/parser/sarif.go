@@ -119,11 +119,13 @@ type nativeFinding struct {
 // nativeEconomic mirrors the CLI's native JSON ``economic_impact`` block.
 //
 // The monetary fields are POINTERS on purpose. The producer emits JSON
-// ``null`` for an estimate it deliberately WITHHELD, and Go's encoding/json
-// rejects ``null`` into a bare float64 with an UnmarshalTypeError — a null
-// cost would have failed the whole upload. A pointer also keeps "withheld"
-// (nil) distinguishable from "priced at zero" (&0.0), which a float64 cannot
-// express. Same idiom as ObservedCardinality *int64 above.
+// ``null`` for an estimate it deliberately WITHHELD. Decoding ``null`` into a
+// bare float64 does NOT error — encoding/json documents null as a no-op for
+// non-pointer targets, so the field silently keeps its zero value and the
+// withhold arrives as a confident $0.00 with no error anywhere to notice.
+// That silent collapse is the defect; a pointer is the only shape that keeps
+// "withheld" (nil) distinguishable from "priced at zero" (&0.0).
+// Same idiom as ObservedCardinality *int64 above.
 type nativeEconomic struct {
 	EstimatedMonthlyCostUSD *float64 `json:"estimated_monthly_cost_usd"`
 	EstimatedMonthlyCost    *float64 `json:"estimated_monthly_cost"`
