@@ -17,11 +17,22 @@ topologySpread:
 
 image:
   repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-api
-  # tag intentionally empty: production deploys must bump Chart.yaml
-  # appVersion (or pass --set image.tag=<v…>) so `helm history` records
-  # which release is live. The `tag: latest` placeholder previously here
-  # was a known anti-pattern (no rollback story; H4 audit Issue 7).
-  tag: ""
+  # This tag is now the RECORD OF TRUTH for what is live in production, and is
+  # read by the ArgoCD Application in deploy/argocd/apps-production/. It was
+  # previously intentionally empty so that `helm upgrade --set image.tag=<v…>`
+  # + `helm history` recorded the live release (H4 audit Issue 7 removed a
+  # `tag: latest` anti-pattern here).
+  #
+  # Under GitOps that record moves from `helm history` to `git log`, which is
+  # strictly better for provenance. The promotion gate is PRESERVED: CI only
+  # ever bumps values-staging.yaml automatically (see the `ci: update API image
+  # tag` bot commits), so production still advances only by a deliberate edit
+  # to this line.
+  #
+  # Seeded 2026-07-29 with the tag then live in production (helm revision 15).
+  # NEVER set this to a bare semver like "0.2.0" — no such tag exists in ECR;
+  # only v0.2.0-<sha> builds are pushed, so a bare semver = ImagePullBackOff.
+  tag: v0.2.0-a9a89609
   pullPolicy: Always
 
 ingress:

@@ -33,7 +33,17 @@ image:
   # 20260630_codex_production_canary_continuation.md
   # § Production Frontend Repair. After deploy verify the served bundle
   # shows pk_live_ (curl / | grep -o 'pk_\(live\|test\)').
-  tag: ""
+  #
+  # This tag is now the RECORD OF TRUTH for what is live in production and is
+  # read by the ArgoCD Application in deploy/argocd/apps-production/. The
+  # promotion gate is PRESERVED: CI only bumps values-staging.yaml, so
+  # production advances only by a deliberate edit to this line.
+  #
+  # Seeded 2026-07-29 with the tag then live in production (helm revision 28).
+  # The `-liveclerk` suffix is LOAD-BEARING — see the warning above. Never set
+  # a bare semver like "0.2.0": no such tag exists in ECR (only v0.2.0-<sha>),
+  # so it would ImagePullBackOff.
+  tag: v0.2.0-6f6b6d06-liveclerk
   pullPolicy: Always
 
 ingress:
