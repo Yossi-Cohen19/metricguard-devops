@@ -38,7 +38,13 @@ type Finding struct {
 	FixEffort string `json:"fix_effort,omitempty"`
 
 	// FinOps
-	EstimatedMonthlyCost       float64 `json:"estimated_monthly_cost"`
+	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
+	// CostWithheld records that the producer deliberately WITHHELD the cost
+	// estimate for this finding (SARIF ``estimated_monthly_cost: null``).
+	// EstimatedMonthlyCost is 0 in that case because the column is NOT NULL,
+	// so without this flag a withheld estimate is indistinguishable from a
+	// finding genuinely priced at $0.
+	CostWithheld               bool    `json:"cost_withheld,omitempty"`
 	MetricCardinality          int     `json:"metric_cardinality"`
 	AssumedCardinality         int     `json:"assumed_cardinality"`
 	ImpactCardinalityArchetype string  `json:"impact_cardinality_archetype,omitempty"`

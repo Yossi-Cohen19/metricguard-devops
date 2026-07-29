@@ -26,7 +26,6 @@ import { CodeBlock as CopyCodeBlock } from "@/components/docs/code-block.client"
 import { TroubleshootAccordion } from "@/components/docs/troubleshoot-accordion.client";
 import { TROUBLESHOOT_ITEMS } from "./_data/troubleshoot";
 import { RulesTeaserGrid } from "@/components/docs/rules-teaser-grid";
-import { DocsCopyAnalytics } from "@/components/docs/docs-copy-analytics.client";
 import { BenchmarkChart } from "@/components/docs/benchmark-chart.client";
 import { StickyGroupHeader } from "@/components/docs/sticky-group-header";
 import { ConfigYamlExplainer } from "@/components/docs/config-yaml-explainer";
@@ -296,7 +295,6 @@ export default function DocsPage() {
       lastUpdated={new Date().toISOString()}
     >
       <>
-          <DocsCopyAnalytics />
           <section>
             <SectionHeading id="quickstart" kicker="Getting started" title="Quickstart">
               Install, activate, scan, and gate a repository with the same CLI used in CI.
@@ -430,8 +428,50 @@ export default function DocsPage() {
 
           <section>
             <SectionHeading id="live-api" kicker="Enterprise" title="Live API integration (Enterprise)">
-              Enterprise tier replaces static cardinality and pricing heuristics with live values pulled directly from the customer&apos;s telemetry vendor. Dashboard-managed LCFL setup covers Prometheus, Datadog, CloudWatch, GCP, Azure, Grafana Mimir, Grafana Tempo, and SigNoz; the OpenTelemetry router follows <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_OTEL_BACKEND</code> to the selected downstream store for platform=otel findings. Each vendor requires both the Enterprise license and an explicit <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code> opt-in or saved dashboard provider config. By default every live provider is off, so an Enterprise customer who never opts in sees the same outbound surface as a default Pay-as-you-Go scan. Every integration uses read-only credentials — MetricGuard only queries cardinality and never writes to your telemetry backend.
+              Live Cardinality Feedback Loop, or LCFL, lets an Enterprise scan compare static
+              findings with recent cardinality from a telemetry backend. Every provider is off
+              until your organization explicitly enables it.
             </SectionHeading>
+
+            <div className="mb-6 grid gap-4 md:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Dashboard-managed setup</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm text-muted-foreground">
+                  <p>
+                    In Dashboard Settings, choose a provider, enter the minimum credentials and
+                    scope that provider needs, then select <strong className="text-foreground">Save and enable</strong>.
+                    The scanner fetches enabled configuration only for an authenticated Enterprise
+                    scan.
+                  </p>
+                  <p>
+                    For OpenTelemetry findings, configure the OpenTelemetry router and select
+                    Prometheus, Mimir, Tempo, or SigNoz. OpenTelemetry is a routing choice, not a
+                    separate query service.
+                  </p>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">Local setup</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm text-muted-foreground">
+                  <p>
+                    Set the provider&apos;s complete local environment tuple, including its
+                    <code className="mx-1 font-mono text-xs">MG_&lt;VENDOR&gt;_ENABLED=1</code>
+                    control, in the scanner process. If any local variable for a provider is
+                    present, MetricGuard treats that local tuple as authoritative and does not mix
+                    it with dashboard values.
+                  </p>
+                  <p>
+                    A selector such as <code className="font-mono text-xs">MG_OTEL_BACKEND</code>
+                    does not enable a provider on its own.
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
 
             <VendorTabs
               sectionId="live-api"
@@ -456,8 +496,8 @@ export default function DocsPage() {
                       <code className="mt-1 block break-all rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90">{v.outboundUrl}</code>
                     </div>
                     <div>
-                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">cURL test</h4>
-                      <pre className="mt-1 overflow-x-auto rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90"><code>{v.curl}</code></pre>
+                      <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Request shape</h4>
+                      <pre className="mt-1 overflow-x-auto rounded-md bg-[#0a0e14] px-3 py-2 font-mono text-xs text-foreground/90"><code>{v.requestShape}</code></pre>
                     </div>
                     {v.notes && (
                       <div>
@@ -470,11 +510,40 @@ export default function DocsPage() {
               }))}
             />
 
-            <p className="mt-4 text-sm text-muted-foreground">
-              When a live provider returns no data (auth failure, rate limit, network error, missing metric), the scan falls back to static heuristics for that finding and surfaces{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">cardinality_source: &quot;live_provider_no_data&quot;</code>{" "}
-              in the JSON output. The scan never crashes on a provider error.
-            </p>
+            <div className="mt-6 space-y-3 rounded-xl border border-border/60 bg-muted/20 p-5 text-sm text-muted-foreground">
+              <p>
+                Provider requests are read operations. Grant only the metrics or traces access
+                needed for the selected backend. MetricGuard cannot reduce permissions already
+                attached to credentials you supply.
+              </p>
+              <p>
+                Dashboard-managed credentials are encrypted at rest and masked in dashboard
+                responses. Provider query results are cached in memory for the current scan only.
+                A report can include the observed provider, observation window, observed
+                cardinality, and LCFL status for a finding. It does not include provider
+                credentials.
+              </p>
+              <p>
+                Provider failures do not stop the scan. MetricGuard keeps the static
+                classification and records an unavailable or not-queried LCFL status. Keep the
+                local report when troubleshooting. If the provider prerequisites and credentials
+                look correct but the next scan still cannot query data, send the provider name
+                and sanitized LCFL status to{" "}
+                <a className="text-primary hover:underline" href="mailto:support@metricguard.io">
+                  support@metricguard.io
+                </a>
+                .
+              </p>
+              <p>
+                Set <code className="font-mono text-xs">MG_LCFL_FETCH_CONFIG=0</code> to skip the
+                dashboard configuration fetch for a scan. <code className="font-mono text-xs">MG_LICENSE_OFFLINE=1</code>
+                also skips Enterprise license refresh, revoked-token refresh, and the dashboard
+                LCFL fetch. Neither setting blocks an explicit upload, a locally enabled provider,
+                build tools, or every other process connection. A no-egress deployment also needs
+                a cached valid license, no upload option, no enabled external provider, and network
+                controls enforced by the deployment environment.
+              </p>
+            </div>
           </section>
 
           <section>
@@ -482,6 +551,8 @@ export default function DocsPage() {
               MetricGuard estimates impact as a documented model until live telemetry is connected.
               Each finding carries its assumed cardinality, archetype, platform, unit price, and pricing model
               so the dashboard can show the formula instead of an unexplained dollar figure.
+              A dollar estimate is reported where source-to-sink evidence supports cost attribution;
+              where it does not, the estimate is withheld rather than reported as zero.
             </SectionHeading>
 
             <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
@@ -529,7 +600,9 @@ export default function DocsPage() {
                     </p>
                     <p>
                       Static estimates use the archetype default. When LCFL or a live provider returns observed cardinality,
-                      the finding switches to the observed count and states the provider/window used.
+                      the finding switches to the observed count and states the provider/window used. The formula applies
+                      to findings whose source-to-sink evidence supports cost attribution; for the remainder the estimate
+                      is withheld and the report shows a dash rather than a dollar amount.
                     </p>
                     <p>
                       Dashboard scale profiles sit between those two states: per-archetype overrides win first, friendly
@@ -756,6 +829,92 @@ metricguard health`}</CodeBlock>
                 </CardContent>
               </Card>
             </div>
+
+            <aside className="mt-6 rounded-xl border border-amber-500/30 bg-amber-500/5 p-5">
+              <h3 className="font-semibold text-foreground">Send a scan to your dashboard</h3>
+              <div className="mt-2 space-y-3 text-sm leading-6 text-muted-foreground">
+                <p>
+                  Upload is optional and off by default. Run the scan locally or in CI, then choose
+                  the delivery behavior your workflow needs.
+                </p>
+                <CodeBlock>{`# Scan locally and attempt dashboard delivery
+metricguard scan . --upload --license-key "$MG_LICENSE_KEY"
+
+# Require dashboard delivery. Upload failure exits with code 3
+metricguard scan . --upload --upload-required --license-key "$MG_LICENSE_KEY"
+
+# Upload a report you have already reviewed
+metricguard upload report.sarif --license-key "$MG_LICENSE_KEY"
+
+# Upload the most recent eligible locally cached scan
+metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
+                <p>
+                  <code className="font-mono text-xs">scan --upload</code> creates the dashboard
+                  SARIF payload independently of the local <code className="font-mono text-xs">--format</code>
+                  setting. A failed best-effort upload keeps the scan&apos;s normal finding exit.
+                  Pairing <code className="font-mono text-xs">--upload-required</code> with
+                  <code className="ml-1 font-mono text-xs">--upload</code> makes delivery failure
+                  exit with code 3. Using <code className="font-mono text-xs">--upload-required</code>
+                  without <code className="font-mono text-xs">--upload</code> is a usage error.
+                </p>
+                <p>
+                  The standalone command uploads the report file you provide. It accepts SARIF
+                  2.1.0 or a native MetricGuard JSON report that contains findings. It rejects the
+                  public summary format because that file does not contain the full dashboard
+                  finding data. The command exits 0 after a
+                  successful upload, 2 for invalid use or an unsupported report, and 1 for an HTTP
+                  or network failure.
+                </p>
+                <p>
+                  A completed Credits scan uses one credit when MetricGuard finishes the local
+                  report. Adding upload to that scan does not add another charge. If dashboard
+                  delivery fails, the scan credit remains used because the local scan completed.
+                  Best-effort and required delivery change the command&apos;s exit behavior, not the
+                  credit completion. Enterprise scans and uploads are not metered by scan credits.
+                </p>
+                <p>
+                  A valid scan receipt links an inline or later standalone upload to the scan that
+                  already used its credit. A standalone upload without a scan receipt is metered
+                  separately. If you supply a receipt that cannot be redeemed, MetricGuard rejects
+                  the upload instead of falling back to a new charge.
+                </p>
+                <h4 className="font-semibold text-foreground">Before you upload</h4>
+                <p>
+                  The report can contain file paths, relevant code snippets, finding messages,
+                  evidence, remediation details, fingerprints, cost context, and scan information.
+                  It does not send your repository as a source tree. The repository URL, commit,
+                  and branch are included by default so your team can identify the scanned
+                  revision. <code className="font-mono text-xs">--no-git-metadata</code> removes
+                  those Git envelope values, but it does not remove finding paths, snippets,
+                  evidence, or remediation context.
+                </p>
+                <p>
+                  Uploads require HTTPS except for loopback development addresses. If delivery
+                  from <code className="mx-1 font-mono text-xs">scan --upload</code> fails, retry
+                  the exact cached dashboard payload with
+                  <code className="mx-1 font-mono text-xs">metricguard upload --last</code>. Use
+                  <code className="mx-1 font-mono text-xs">metricguard upload FILE</code> for a
+                  separately prepared SARIF or native MetricGuard JSON report. If the problem
+                  continues, email{" "}
+                  <a className="text-primary hover:underline" href="mailto:support@metricguard.io">
+                    support@metricguard.io
+                  </a>{" "}
+                  with the command, exit code, and sanitized error. Do not email a license key,
+                  provider credential, report, or confidential source code unless support gives
+                  you an approved secure channel.
+                </p>
+                <p>
+                  Hosted reports are normally retained for 90 days. An authorized organization
+                  administrator can request access, export, correction, organization deletion, or
+                  earlier report deletion through{" "}
+                  <a className="text-primary hover:underline" href="mailto:support@metricguard.io">
+                    support@metricguard.io
+                  </a>
+                  . Review the <Link className="text-primary hover:underline" href="/privacy">Privacy Policy</Link>
+                  {" "}for verification, retention exceptions, and backup handling.
+                </p>
+              </div>
+            </aside>
           </section>
 
           <section>
@@ -831,15 +990,61 @@ metricguard health`}</CodeBlock>
 
           <section>
             <SectionHeading id="ci-cd" kicker="Pipelines" title="CI/CD integration">
-              Drop MetricGuard into any CI system in under five minutes.
+              Add MetricGuard to pull requests with an explicit report, publication, and final
+              gate contract.
             </SectionHeading>
+
+            <div className="mb-5 space-y-3 text-sm leading-6 text-muted-foreground">
+              <p>
+                Credits and Enterprise can run the Action. A completed Credits scan uses one
+                credit, while Enterprise scans are unlimited. Changed-file scans, JSON, SARIF,
+                JUnit, policies, severity gates, executive reports, compliance evidence files,
+                and optional dashboard upload are available with both plans. Enterprise also
+                provides staged-file scans and generated pull-request comment files.
+              </p>
+              <p>
+                The GitHub workflows use full checkout history for the pull-request base SHA,
+                upload SARIF when the file exists, and apply the scanner result only after output
+                handling. The Enterprise workflow also posts the Markdown review generated by
+                MetricGuard. The Action creates files; your workflow owns checkout, GitHub
+                permissions, publication, and comment posting.
+              </p>
+              <p>
+                The secret-bearing job skips pull requests from forks. Do not change it to
+                <code className="mx-1 font-mono text-xs">pull_request_target</code> and then check
+                out untrusted pull-request code. Review fork contributions before starting a
+                trusted scan, or use a separate workflow that does not receive secrets.
+              </p>
+              <p className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-amber-100">
+                Release references are pending publication. These provisional recipes contain
+                placeholders for the Action, package, or image. Do not run them until the
+                published release tag, immutable commit, package version, and image reference
+                replace every placeholder.
+              </p>
+              <p>
+                Match the local report name to its format: <code className="font-mono text-xs">.sarif</code>
+                {" "}for SARIF, <code className="font-mono text-xs">.json</code> for JSON, or
+                {" "}<code className="font-mono text-xs">.xml</code> for JUnit. Dashboard upload
+                sends an internal SARIF payload even when the local report uses JSON or JUnit.
+              </p>
+            </div>
 
             <VendorTabs
               sectionId="ci-cd"
               tabs={CI_RECIPES.map((c) => ({
                 id: c.id,
                 label: c.label,
-                panel: <CopyCodeBlock code={c.snippet} filename={c.filename} />,
+                panel: (
+                  <div className="space-y-2">
+                    {c.provisional && (
+                      <p className="text-xs text-amber-200">
+                        Release reference pending. Review the workflow now, but wait for the
+                        published artifact reference before use.
+                      </p>
+                    )}
+                    <CopyCodeBlock code={c.snippet} filename={c.filename} />
+                  </div>
+                ),
               }))}
             />
           </section>
@@ -858,7 +1063,7 @@ metricguard health`}</CodeBlock>
                   <code className="font-mono text-xs"># noqa: MG-*</code> are honored across every
                   language.
                 </p>
-                {/* Plan 4 Phase 3 C-4 — extend ruleId chip to docs page so rule-specific
+                {/* Internal rule-reference task: extend ruleId chip to docs page so rule-specific
                     snippets show the red-dot identity treatment matching the landing X-Ray. */}
                 <CopyCodeBlock
                   code={`counter.labels(user_id=request.user.id).inc()  # metricguard:ignore`}
@@ -1063,7 +1268,9 @@ edition:
               kicker="Environment"
               title="Environment variables"
             >
-              Override defaults without changing the command line. Source is analyzed locally and never uploaded; <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">--upload</code> sends only the SARIF report plus git metadata, and the credential-bearing values below are auto-redacted from logs and error reports. For air-gapped runs, set <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE=1</code>.
+              Override defaults without changing the command line. Credential-bearing values
+              marked below are redacted from logs and error reports. For the exact Enterprise
+              offline boundary, see <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs">MG_LICENSE_OFFLINE</code>.
             </SectionHeading>
 
             <div className="overflow-x-auto rounded-xl border border-border/50">

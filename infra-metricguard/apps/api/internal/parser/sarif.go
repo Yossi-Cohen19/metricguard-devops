@@ -116,20 +116,30 @@ type nativeFinding struct {
 	LCFLStatus           string          `json:"lcfl_status,omitempty"`
 }
 
+// nativeEconomic mirrors the CLI's native JSON ``economic_impact`` block.
+//
+// The monetary fields are POINTERS on purpose. The producer emits JSON
+// ``null`` for an estimate it deliberately WITHHELD. Decoding ``null`` into a
+// bare float64 does NOT error — encoding/json documents null as a no-op for
+// non-pointer targets, so the field silently keeps its zero value and the
+// withhold arrives as a confident $0.00 with no error anywhere to notice.
+// That silent collapse is the defect; a pointer is the only shape that keeps
+// "withheld" (nil) distinguishable from "priced at zero" (&0.0).
+// Same idiom as ObservedCardinality *int64 above.
 type nativeEconomic struct {
-	EstimatedMonthlyCostUSD float64 `json:"estimated_monthly_cost_usd"`
-	EstimatedMonthlyCost    float64 `json:"estimated_monthly_cost"`
-	MetricCardinality       int     `json:"metric_cardinality"`
-	EstimatedSeriesIncrease int     `json:"estimated_series_increase"`
-	AssumedCardinality      int     `json:"assumed_cardinality"`
-	CardinalityArchetype    string  `json:"cardinality_archetype"`
-	AssumptionSource        string  `json:"assumption_source"`
-	CardinalitySource       string  `json:"cardinality_source"`
-	Platform                string  `json:"platform"`
-	UnitPriceUSD            float64 `json:"unit_price_usd"`
-	PricingSource           string  `json:"pricing_source"`
-	PricingModel            string  `json:"pricing_model"`
-	RiskDescription         string  `json:"risk_description"`
+	EstimatedMonthlyCostUSD *float64 `json:"estimated_monthly_cost_usd"`
+	EstimatedMonthlyCost    *float64 `json:"estimated_monthly_cost"`
+	MetricCardinality       int      `json:"metric_cardinality"`
+	EstimatedSeriesIncrease int      `json:"estimated_series_increase"`
+	AssumedCardinality      int      `json:"assumed_cardinality"`
+	CardinalityArchetype    string   `json:"cardinality_archetype"`
+	AssumptionSource        string   `json:"assumption_source"`
+	CardinalitySource       string   `json:"cardinality_source"`
+	Platform                string   `json:"platform"`
+	UnitPriceUSD            *float64 `json:"unit_price_usd"`
+	PricingSource           string   `json:"pricing_source"`
+	PricingModel            string   `json:"pricing_model"`
+	RiskDescription         string   `json:"risk_description"`
 }
 
 type sarifRun struct {
@@ -262,18 +272,22 @@ type lcflProps struct {
 	Provider    string `json:"provider,omitempty"`
 }
 
+// economicImpact mirrors ``properties.metricguard.economic_impact`` in SARIF.
+// Monetary fields are pointers for the same reason as nativeEconomic above:
+// the exporter emits ``null`` for a WITHHELD estimate, and nil must not be
+// silently collapsed into a real $0.
 type economicImpact struct {
-	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
-	MetricCardinality    int     `json:"metric_cardinality"`
-	AssumedCardinality   int     `json:"assumed_cardinality"`
-	CardinalityArchetype string  `json:"cardinality_archetype"`
-	AssumptionSource     string  `json:"assumption_source"`
-	CardinalitySource    string  `json:"cardinality_source"`
-	Platform             string  `json:"platform"`
-	UnitPriceUSD         float64 `json:"unit_price_usd"`
-	PricingSource        string  `json:"pricing_source"`
-	PricingModel         string  `json:"pricing_model"`
-	RiskDescription      string  `json:"risk_description"`
+	EstimatedMonthlyCost *float64 `json:"estimated_monthly_cost"`
+	MetricCardinality    int      `json:"metric_cardinality"`
+	AssumedCardinality   int      `json:"assumed_cardinality"`
+	CardinalityArchetype string   `json:"cardinality_archetype"`
+	AssumptionSource     string   `json:"assumption_source"`
+	CardinalitySource    string   `json:"cardinality_source"`
+	Platform             string   `json:"platform"`
+	UnitPriceUSD         *float64 `json:"unit_price_usd"`
+	PricingSource        string   `json:"pricing_source"`
+	PricingModel         string   `json:"pricing_model"`
+	RiskDescription      string   `json:"risk_description"`
 }
 
 // flexString accepts either a JSON string or an array of strings, joining
@@ -511,8 +525,13 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		FixEffort:         f.FixEffort,
 	}
 	if f.EconomicImpact != nil {
+		// Prefer whichever monetary key the producer actually SET. A nil
+		// pointer means "withheld", so it must fall through to the other key
+		// rather than be treated as a zero that needs replacing — the old
+		// ``cost == 0`` test could not tell a withheld estimate from a
+		// genuine $0 and would overwrite the former.
 		cost := f.EconomicImpact.EstimatedMonthlyCost
-		if cost == 0 {
+		if cost == nil {
 			cost = f.EconomicImpact.EstimatedMonthlyCostUSD
 		}
 		cardinality := f.EconomicImpact.MetricCardinality
@@ -752,7 +771,17 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	if mg := r.Properties.MetricGuard; mg != nil {
 		f.Confidence = mg.Confidence
 		if mg.EconomicImpact != nil {
-			f.EstimatedMonthlyCost = mg.EconomicImpact.EstimatedMonthlyCost
+			// A nil cost means the producer WITHHELD the estimate. The
+			// findings.estimated_monthly_cost column is NOT NULL DEFAULT 0,
+			// so the numeric field still stores 0 — but CostWithheld records
+			// WHY it is 0 so the row is no longer ambiguous. Without this
+			// flag a withheld estimate and a genuine $0 are the same row.
+			if mg.EconomicImpact.EstimatedMonthlyCost != nil {
+				f.EstimatedMonthlyCost = *mg.EconomicImpact.EstimatedMonthlyCost
+			} else {
+				f.EstimatedMonthlyCost = 0
+				f.CostWithheld = true
+			}
 			f.MetricCardinality = mg.EconomicImpact.MetricCardinality
 			f.AssumedCardinality = mg.EconomicImpact.AssumedCardinality
 			if f.AssumedCardinality == 0 {
@@ -762,7 +791,9 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			f.ImpactAssumptionSource = mg.EconomicImpact.AssumptionSource
 			f.ImpactCardinalitySource = mg.EconomicImpact.CardinalitySource
 			f.ImpactPlatform = mg.EconomicImpact.Platform
-			f.ImpactUnitPriceUSD = mg.EconomicImpact.UnitPriceUSD
+			if mg.EconomicImpact.UnitPriceUSD != nil {
+				f.ImpactUnitPriceUSD = *mg.EconomicImpact.UnitPriceUSD
+			}
 			f.ImpactPricingSource = mg.EconomicImpact.PricingSource
 			f.ImpactPricingModel = mg.EconomicImpact.PricingModel
 			f.ImpactRiskDescription = mg.EconomicImpact.RiskDescription
@@ -908,8 +939,12 @@ type findingRow struct {
 	// migration; the current INSERT below does not yet write the
 	// column.
 	ReportStatus               string
-	RemediationHint            string
-	EstimatedMonthlyCost       float64
+	RemediationHint      string
+	EstimatedMonthlyCost float64
+	// CostWithheld disambiguates a stored 0.00 cost: true means the producer
+	// withheld the estimate, false means it genuinely priced the finding at
+	// zero. Persisted to findings.cost_withheld (migration 047).
+	CostWithheld               bool
 	MetricCardinality          int
 	AssumedCardinality         int
 	ImpactCardinalityArchetype string
@@ -1019,6 +1054,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			observed_cardinality, observed_window, observed_provider, lcfl_status,
 			fix_effort,
 			proof_depth,
+			cost_withheld,
 			created_at
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
@@ -1035,7 +1071,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$48, $49, $50, $51,
 			$52,
 			$53,
-			$54
+			$54,
+			$55
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -1051,6 +1088,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		f.ObservedCardinality, observedWindow, observedProvider, lcflStatus,
 		f.FixEffort,
 		proofDepth,
+		f.CostWithheld,
 		f.CreatedAt,
 	)
 	return err
