@@ -77,6 +77,7 @@ jobs:
           python-version: '3.11'
 
       - name: Verify tag ↔ pyproject version parity (D3.5)
+        id: release_identity
         run: |
           REF="${{ inputs.tag || github.ref_name }}"
           MG_VERSION="${REF#v}"
@@ -91,6 +92,9 @@ jobs:
             exit 1
           fi
           echo "version parity OK: $MG_VERSION"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+          echo "version=$MG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse "$REF^{commit}")" >> "$GITHUB_OUTPUT"
 
       - name: Install (with dev extras)
         run: |
@@ -103,13 +107,50 @@ jobs:
       - name: Type-check (mypy)
         run: mypy metricguard/
 
-      - name: Build sdist + wheel
-        run: python -m build
+      # Theme 3 (release/money path P0): `python -m build` on the unmodified
+      # checkout shipped `IS_PRODUCTION_BUILD = False` to PyPI, which left the
+      # MG_FORCE_ENTERPRISE refusal, the MG_JWT_PUBLIC_KEY_PEM refusal, and
+      # rulepack signature enforcement DISENGAGED in every pip install. The
+      # constant has to be stamped into the SOURCE that goes into the sdist and
+      # the wheel — exporting MG_PRODUCTION_BUILD=1 here would only engage the
+      # gate inside this CI job, never in the customer's environment.
+      #
+      # The builder stamps a throwaway `git archive` extraction of the tag using
+      # scripts/factory/embed_build_identity.py — the SAME hardened stamping
+      # implementation the counted release assembler uses — so this checkout
+      # stays unstamped and the steps below keep their dev escape hatches.
+      - name: Build PRODUCTION sdist + wheel (release identity engaged)
+        run: |
+          python scripts/factory/build_pypi_distributions.py build \
+            --ref "${{ steps.release_identity.outputs.ref }}" \
+            --engine-version "${{ steps.release_identity.outputs.version }}" \
+            --engine-commit "${{ steps.release_identity.outputs.commit }}" \
+            --out-dir dist
+
+      - name: Assert the checkout itself stayed a dev tree
+        run: |
+          grep -qx 'IS_PRODUCTION_BUILD = False' metricguard/core/_build_info.py || {
+            echo "The release build stamped the working checkout; the test suite" >&2
+            echo "below would then run without its dev escape hatches." >&2
+            exit 1
+          }
 
       - name: Test, including built-wheel inspection (pytest)
         env:
           MG_TEST_WHEEL: dist
         run: pytest tests/ --tb=short
+
+      # Hard, pytest-independent gate on the exact artefacts about to be
+      # uploaded: both the sdist and the wheel must carry the engaged flag, and
+      # the wheel's own metricguard must REFUSE MG_FORCE_ENTERPRISE=1 at
+      # runtime. A non-production distribution fails the job here, before the
+      # artifact exists — and publish-pypi `needs: gate`, so it can never run.
+      - name: Gate — published distributions MUST be production builds
+        run: |
+          python scripts/factory/build_pypi_distributions.py verify \
+            --dist-dir dist \
+            --engine-version "${{ steps.release_identity.outputs.version }}" \
+            --engine-commit "${{ steps.release_identity.outputs.commit }}"
 
       - name: Preserve tested Python distributions
         uses: actions/upload-artifact@v4
@@ -226,11 +267,33 @@ jobs:
       name: pypi
       url: https://pypi.org/project/metricguard/
     steps:
+      - name: Checkout tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
       - name: Download tested distributions
         uses: actions/download-artifact@v4
         with:
           name: metricguard-python-distributions
           path: dist
+
+      # Last-mile gate on the EXACT bytes about to reach PyPI. The gate job
+      # already proved these artefacts refuse MG_FORCE_ENTERPRISE at runtime;
+      # this re-reads the downloaded files so an artifact mix-up between jobs
+      # cannot slip a dev-flagged distribution onto the index. Static only —
+      # this job deliberately installs no runtime dependencies.
+      - name: Gate — downloaded distributions MUST be production builds
+        run: |
+          python scripts/factory/build_pypi_distributions.py verify \
+            --dist-dir dist \
+            --skip-runtime-check
 
       - name: Publish to PyPI
         # Trusted publishing — no API token in repo secrets; PyPI verifies
