@@ -497,11 +497,14 @@ def build_distributions(
         subprocess.run(cmd, cwd=str(tree), check=True)
 
     # Belt and braces: the checkout this tool runs from must be untouched.
+    # A substring check is vacuous here — the dev-flag literal also appears in
+    # the module docstring and the sed-recipe comment, so only the actual
+    # assignment line proves the checkout state.
     checkout_build_info = (REPO_ROOT / REL_BUILD_INFO).read_text(encoding="utf-8")
-    if DEV_FLAG_LINE not in checkout_build_info:
+    if flag_assignment_lines(checkout_build_info) != [DEV_FLAG_LINE]:
         raise ProductionBuildError(
-            f"{REPO_ROOT / REL_BUILD_INFO} no longer carries {DEV_FLAG_LINE!r}; the "
-            "build must never stamp the working checkout"
+            f"{REPO_ROOT / REL_BUILD_INFO} assignment no longer reads "
+            f"{DEV_FLAG_LINE!r}; the build must never stamp the working checkout"
         )
 
     report = verify_distributions(
