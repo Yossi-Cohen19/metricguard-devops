@@ -125,7 +125,8 @@ jobs:
             --ref "${{ steps.release_identity.outputs.ref }}" \
             --engine-version "${{ steps.release_identity.outputs.version }}" \
             --engine-commit "${{ steps.release_identity.outputs.commit }}" \
-            --out-dir dist
+            --out-dir dist \
+            --report release-attestation/production-build.json
 
       - name: Assert the checkout itself stayed a dev tree
         run: |
@@ -150,13 +151,25 @@ jobs:
           python scripts/factory/build_pypi_distributions.py verify \
             --dist-dir dist \
             --engine-version "${{ steps.release_identity.outputs.version }}" \
-            --engine-commit "${{ steps.release_identity.outputs.commit }}"
+            --engine-commit "${{ steps.release_identity.outputs.commit }}" \
+            --report release-attestation/production-build-verification.json
 
       - name: Preserve tested Python distributions
         uses: actions/upload-artifact@v4
         with:
           name: metricguard-python-distributions
           path: dist/*
+          if-no-files-found: error
+
+      # Machine-readable production-build attestation for the release record
+      # (P7 provenance). Uploaded as its OWN artifact so the distribution
+      # artifact stays exactly `dist/*` — publish-pypi downloads that one into
+      # `packages-dir: dist/` and must not receive stray JSON.
+      - name: Preserve production-build attestation
+        uses: actions/upload-artifact@v4
+        with:
+          name: metricguard-production-build-attestation
+          path: release-attestation/*.json
           if-no-files-found: error
 
       # D3.6: the dashboard finding-detail page changed in D2, so publish must
@@ -278,6 +291,26 @@ jobs:
         with:
           python-version: '3.11'
 
+      # Re-derive the release identity from the tag this job checked out, so the
+      # gate below proves "the production-stamped dist FOR THIS TAG" rather than
+      # merely "some production-stamped dist". Same derivation as the gate job.
+      - name: Resolve release identity
+        id: release_identity
+        run: |
+          REF="${{ inputs.tag || github.ref_name }}"
+          MG_VERSION="${REF#v}"
+          if [ -z "$MG_VERSION" ] || [ "$MG_VERSION" = "main" ]; then
+            echo "Refusing to publish from a non-tag ref: $REF" >&2
+            exit 1
+          fi
+          PYPROJECT_VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          if [ "$MG_VERSION" != "$PYPROJECT_VERSION" ]; then
+            echo "Tag version ($MG_VERSION) != pyproject version ($PYPROJECT_VERSION)" >&2
+            exit 1
+          fi
+          echo "version=$MG_VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse "$REF^{commit}")" >> "$GITHUB_OUTPUT"
+
       - name: Download tested distributions
         uses: actions/download-artifact@v4
         with:
@@ -286,14 +319,25 @@ jobs:
 
       # Last-mile gate on the EXACT bytes about to reach PyPI. The gate job
       # already proved these artefacts refuse MG_FORCE_ENTERPRISE at runtime;
-      # this re-reads the downloaded files so an artifact mix-up between jobs
-      # cannot slip a dev-flagged distribution onto the index. Static only —
+      # this re-reads the downloaded files and binds them to THIS tag's version
+      # and commit, so an artifact mix-up between jobs or between runs cannot
+      # slip a dev-flagged or foreign distribution onto the index. Static only —
       # this job deliberately installs no runtime dependencies.
       - name: Gate — downloaded distributions MUST be production builds
         run: |
           python scripts/factory/build_pypi_distributions.py verify \
             --dist-dir dist \
-            --skip-runtime-check
+            --engine-version "${{ steps.release_identity.outputs.version }}" \
+            --engine-commit "${{ steps.release_identity.outputs.commit }}" \
+            --skip-runtime-check \
+            --report release-attestation/published-bytes-verification.json
+
+      - name: Preserve published-bytes attestation
+        uses: actions/upload-artifact@v4
+        with:
+          name: metricguard-published-bytes-attestation
+          path: release-attestation/*.json
+          if-no-files-found: error
 
       - name: Publish to PyPI
         # Trusted publishing — no API token in repo secrets; PyPI verifies

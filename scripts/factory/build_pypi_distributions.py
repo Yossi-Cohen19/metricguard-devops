@@ -413,12 +413,18 @@ def verify_distributions(
 
     wheel_text = build_info_source_from_wheel(wheel)
     if wheel_text is None:
-        # Compiled (F4) wheel: the source is inside the .so, and the counted
-        # assembler already gates IS_PRODUCTION_BUILD via the build-identity
-        # receipt. Nothing to read here, and nothing to weaken.
-        report["wheel_build_info"] = "compiled: verified by wheel_assemble receipt gate"
-        report["wheel_force_enterprise_probe"] = "skipped: compiled wheel"
-        return report
+        # Compiled (F4) wheel: the stamped constant is inside the .abi3.so, so
+        # this tool cannot read it. A hard gate must never emit a self-declared
+        # pass, so refuse instead of asserting the assembler did its job — the
+        # compiled path is gated by wheel_assemble.py's own build-identity
+        # receipt check and must be verified THERE, with the receipt in hand.
+        raise ProductionBuildError(
+            f"{wheel.name}: compiled wheel — metricguard/core/_build_info.py is "
+            "inside the .abi3.so and cannot be read here. Refusing to "
+            "self-certify: verify the compiled path through "
+            "scripts/factory/wheel_assemble.py against its F0 build-identity "
+            "receipt. This tool gates the PyPI universal wheel only."
+        )
 
     report["wheel_build_info"] = assert_production_build_info(
         wheel_text,
