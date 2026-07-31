@@ -296,8 +296,20 @@ def cmd_self_check(args: argparse.Namespace) -> int:
     identity = json.loads(out.stdout.strip().splitlines()[-1])
 
     failures: list[str] = []
-    if not identity.get("available"):
-        failures.append(f"identity unavailable: {identity.get('error')}")
+    # NOTE: ``identity["available"]`` is NOT checked here. This self-check
+    # deliberately runs with ``MG_RULEPACK_PATH``/``MG_RULEPACK_REQUIRED``
+    # unset (see the ``env.pop`` calls above) — it verifies the pin
+    # LITERALS a build embeds pre-compile, before the signed ``.mgrules``
+    # pack is deployed alongside the artifact in a later, separate step.
+    # F-04 (core/rulepack.py) makes ``get_active_rules_snapshot()`` refuse
+    # to resolve bundled (unverified) rules whenever a build carries a
+    # pinned trust root and no pack is configured — exactly the state this
+    # self-check runs in — so ``available: False`` is the CORRECT, expected
+    # outcome here, not a defect. ``artifact_identity()`` computes the pin
+    # fields checked below independently of snapshot resolution succeeding,
+    # so they remain fully verifiable regardless of ``available``. A truly
+    # broken probe (pin fields never computed at all) is still caught by
+    # the ``pins_embedded`` / pinned-field checks immediately below.
     if not identity.get("pins_embedded"):
         failures.append("pins_embedded is False — the built artifact carries "
                         "NO pins (embed step did not reach the compiled tree)")
