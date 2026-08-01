@@ -1191,7 +1191,11 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
       RECOVERY_PRIOR_ATTEMPTS[$_preflight_shard]="$_launch_attempt"
       _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
       _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
+      # `aws s3 ls <missing key>` exits 1 with EMPTY output — that is the
+      # normal "shard did not complete" recovery precondition, not an
+      # inspection failure. Only a non-zero exit WITH diagnostic output
+      # (auth/network/API errors print to stderr) is fatal.
+      if [ "$_s3_rc" -ne 0 ] && [ -n "$_done_listing" ]; then
         echo "ERROR: unable to inspect ${_preflight_prefix}/_DONE: ${_done_listing}" >&2
         exit 2
       fi
@@ -1201,7 +1205,8 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
       fi
       _failed_listing=$(aws s3 ls "${_preflight_prefix}/_FAILED" --region "$REGION" 2>&1)
       _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
+      # Same missing-key semantics as the _DONE probe above.
+      if [ "$_s3_rc" -ne 0 ] && [ -n "$_failed_listing" ]; then
         echo "ERROR: unable to inspect ${_preflight_prefix}/_FAILED: ${_failed_listing}" >&2
         exit 2
       fi
