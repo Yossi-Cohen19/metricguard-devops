@@ -1623,7 +1623,10 @@ USERDATA_EOF
     }
     PRIOR_FAILED_LEFT=$(aws s3 ls "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" 2>&1)
     PRIOR_FAILED_RC=$?
-    if [ "$PRIOR_FAILED_RC" -ne 0 ] || [ -n "$PRIOR_FAILED_LEFT" ]; then
+    # Missing key after the rm is SUCCESS (aws s3 ls exits 1, empty output).
+    # Fatal only when the marker is still listed, or the probe errored with
+    # diagnostic output.
+    if [ -n "$PRIOR_FAILED_LEFT" ]; then
       echo "ERROR: prior S${SHARD} terminal marker remains after quarantine." >&2
       exit 2
     fi
