@@ -11400,7 +11400,7 @@
         {
           "id": "MG-RB-053",
           "anchor": "mg-rb-053",
-          "title": "Honeycomb libhoney event with dynamic field.",
+          "title": "Honeycomb event with dynamic field.",
           "severity": "high",
           "severityMode": "fixed"
         },
