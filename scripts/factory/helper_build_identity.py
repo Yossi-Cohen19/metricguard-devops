@@ -33,8 +33,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,11 +72,18 @@ HELPERS: dict[str, HelperSpec] = {
             "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa",
             "metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa-linux-amd64",
         ),
-        source_roots=("metricguard/scanners/deep_scan/go",),
+        source_roots=(
+            "metricguard/scanners/deep_scan/go",
+            "scripts/build_go_ssa.sh",
+            "pyproject.toml",
+        ),
         source_suffixes=(".go", ".mod", ".sum"),
         exclude_suffixes=("_test.go",),
         exclude_segments=("testdata",),
         tracked=True,
+        receipt_path=(
+            "metricguard/scanners/deep_scan/go/analyzer/helper_build_identity.json"
+        ),
     ),
     "java_ssa": HelperSpec(
         name="java_ssa",
@@ -363,16 +372,51 @@ def verify(spec: HelperSpec) -> list[str]:
 
 def build_and_record(spec: HelperSpec) -> Path:
     """Build a receipt-backed tracked helper and attest the exact result."""
-    if spec.name != "ts_ssa":
-        raise ValueError(f"{spec.name}: no atomic build-and-record recipe")
-    build_dir = REPO_ROOT / "metricguard/scanners/deep_scan/typescript"
-    subprocess.run(
-        ("npm", "run", "build", "--silent"),
-        cwd=build_dir,
-        check=True,
-        timeout=300,
-    )
-    return record(spec)
+    if spec.name == "ts_ssa":
+        build_dir = REPO_ROOT / "metricguard/scanners/deep_scan/typescript"
+        subprocess.run(
+            ("npm", "run", "build", "--silent"),
+            cwd=build_dir,
+            check=True,
+            timeout=300,
+        )
+        return record(spec)
+    if spec.name == "go_ssa":
+        if len(spec.binaries) != 2:
+            raise ValueError("go_ssa: atomic build requires exactly two tracked outputs")
+        build_script = REPO_ROOT / "scripts/build_go_ssa.sh"
+        with tempfile.TemporaryDirectory(prefix="mg-go-ssa-build-") as temporary:
+            temporary_dir = Path(temporary)
+            host_output = temporary_dir / "mg-go-ssa"
+            linux_output = temporary_dir / "mg-go-ssa-linux-amd64"
+            base_env = os.environ.copy()
+            base_env.setdefault("GOTOOLCHAIN", "local")
+            subprocess.run(
+                (str(build_script), str(host_output)),
+                cwd=REPO_ROOT,
+                env=base_env,
+                check=True,
+                timeout=600,
+            )
+            linux_env = base_env | {
+                "GOOS": "linux",
+                "GOARCH": "amd64",
+                "CGO_ENABLED": "0",
+            }
+            subprocess.run(
+                (str(build_script), str(linux_output)),
+                cwd=REPO_ROOT,
+                env=linux_env,
+                check=True,
+                timeout=600,
+            )
+            outputs = (host_output, linux_output)
+            if any(not output.is_file() or output.stat().st_size == 0 for output in outputs):
+                raise FileNotFoundError("go_ssa: build did not produce both non-empty outputs")
+            for output, relative_target in zip(outputs, spec.binaries, strict=True):
+                os.replace(output, REPO_ROOT / relative_target)
+        return record(spec)
+    raise ValueError(f"{spec.name}: no atomic build-and-record recipe")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -387,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
         "build-and-record",
         help="atomically build and attest a receipt-backed tracked helper",
     )
-    build_rec.add_argument("helper", choices=["ts_ssa"])
+    build_rec.add_argument("helper", choices=["go_ssa", "ts_ssa"])
     ver = sub.add_parser("verify", help="verify helpers against the current source")
     ver.add_argument("helper", nargs="*", choices=sorted(HELPERS), default=None)
     args = parser.parse_args(argv)
