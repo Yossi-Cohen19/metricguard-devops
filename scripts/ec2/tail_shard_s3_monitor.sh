@@ -98,13 +98,27 @@ metricguard_monitor_shard_via_s3() {
       return "${marker_status}"
     fi
 
+    # Prefer a LIVE instance: under a rescue relaunch several instances share
+    # this shard's Name tag (terminated prior attempts linger in
+    # describe-instances for ~1h), and Reservations[0] picks arbitrarily.
+    # Only when no pending/running instance exists do we consult terminal
+    # states — otherwise a dead prior attempt shadows the live rescue.
     state=$(aws ec2 describe-instances \
       --region "${region}" \
       --filters "Name=tag:Round,Values=${round}" \
         "Name=tag:Name,Values=${tag}" \
-        "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down,terminated" \
+        "Name=instance-state-name,Values=pending,running" \
       --query 'Reservations[0].Instances[0].State.Name' \
       --output text 2>/dev/null || true)
+    if [ -z "${state}" ] || [ "${state}" = "None" ]; then
+      state=$(aws ec2 describe-instances \
+        --region "${region}" \
+        --filters "Name=tag:Round,Values=${round}" \
+          "Name=tag:Name,Values=${tag}" \
+          "Name=instance-state-name,Values=stopping,stopped,shutting-down,terminated" \
+        --query 'Reservations[0].Instances[0].State.Name' \
+        --output text 2>/dev/null || true)
+    fi
     now=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
     case "${state}" in
       pending|running)
