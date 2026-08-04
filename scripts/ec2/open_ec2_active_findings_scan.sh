@@ -12,36 +12,42 @@
 #
 # Languages: Go, Python, Java, C#, TypeScript, Rust, Elixir, Ruby,
 #            Kotlin, Scala, C++, PHP, HCL, YAML, SQL, Shell, Swift...
-# Uses c7g.16xlarge (64 vCPU, 128GB RAM) — ARM64 Graviton3.
-# 28 shards × 64 vCPU = 1,792 vCPU total (fits the 2,600-vCPU spot quota).
-# Workers: 62 per shard (64 cores, 2 reserved for OS + SSA engines).
+# Uses c7g.8xlarge (32 vCPU, 64GB RAM) — ARM64 Graviton3.
+# 40 shards × 32 vCPU = 1,280 vCPU total (fits the 2,600-vCPU spot quota).
+# Workers: 30 per shard (32 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
 #   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of round1036-attempt5
-#   and round1036-attempt6 on c7g.16xlarge @ 62 workers). Repos scan
-#   SEQUENTIALLY within a shard, so a
+#   and round1036-attempt6 — measured on c7g.16xlarge @ 62 workers; on the
+#   32-vCPU/30-worker shape the ABSOLUTE seconds are underestimates, but LPT
+#   is scale-invariant to the roughly-uniform slowdown, so the relative pack
+#   stays valid — printed makespan/ETA figures should be read as ~1.5-2x).
+#   Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
 #   sort + lowest-index tie-break) so an MG_ONLY_SHARDS rescue relaunch
 #   reproduces the identical shard composition. NUM_SHARDS stays a one-line
 #   knob — LPT re-packs for any count.
 #
-# WHY 28 (RE-EVALUATE): the max-of-attempt5/attempt6 model totals 39,743
-#   scan-seconds across all 440 repositories, and dotnet/runtime is now the
-#   unsplittable 3,192s floor (was kibana at 1,218s). Because 3,192s > 39,743/28
-#   = 1,419s, the makespan floor no longer improves past ~13 shards: at 28 the
-#   ideal load sits 56% UNDER the floor and 27 shards idle ~30m each.
-#   RULED 2026-07-29 (coordinator): NUM_SHARDS STAYS 28 for the final validation
-#   round — the standing Round1018 capacity + repository-isolation hedge holds,
-#   shard-failure blast radius outweighs ~30 idle box-minutes, and the 28-shard
-#   shape keeps the health-validator's 28 `_DONE` expectation unchanged. The
-#   MG_PRINT_SPLIT "~13 shards" WARN below is expected and is NOT a defect.
+# WHY 40 × c7g.8xlarge (RULED, Yossi 2026-08-04, round1044+; supersedes the
+#   2026-07-29 "28 stays" ruling which bound the 16xlarge shape): cheaper
+#   spot fleet — 40 × 8xlarge costs ~29% less per hour than 28 × 16xlarge
+#   while keeping MORE shards for repository isolation / failure blast
+#   radius. The unsplittable dotnet/runtime floor (3,192s @ 62 workers,
+#   likely ~1.5-2x on 30 workers) still dominates the makespan, so extra
+#   shards cost idle time, not wall time. The aggregators/monitors are
+#   shard-count-agnostic (per-shard exact `_DONE` keys; census tools glob
+#   shard dirs) — the only shard-count authority is NUM_SHARDS here; keep
+#   monitoring expectations in sync with it (40 `_DONE` markers expected).
+#   The MG_PRINT_SPLIT "fewer shards would be cheaper" WARN remains expected
+#   and is NOT a defect.
 #   Preview the plan WITHOUT launching (prints the floor + spread):
 #   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh <round>
 #   Required before a fleet launch: render and size every shard without AWS:
 #   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_BRANCH=<full-sha> \
 #     bash scripts/ec2/open_ec2_active_findings_scan.sh <fresh-round>
 #   Add MG_USER_DATA_REPORT=/tmp/user-data.tsv for a machine-readable table.
-# Est. scan wall: ~54m (dotnet/runtime floor) plus clone/build/bootstrap time.
+# Est. scan wall: ~1.3-1.8h (dotnet/runtime floor @ 30 workers) plus
+#   clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -55,12 +61,12 @@ fi
 # Customer-shape overrides (round-1012c): MG_INSTANCE_TYPE + MG_WORKERS let a
 # leg run on customer-sized hardware (e.g. c7g.2xlarge @ 6 workers ≈ a beefy
 # CI runner) to measure customer-perceived scan wall. Defaults unchanged.
-INSTANCE_TYPE="${MG_INSTANCE_TYPE:-c7g.16xlarge}"   # 64 vCPU, 128GB RAM, ARM64 Graviton3
+INSTANCE_TYPE="${MG_INSTANCE_TYPE:-c7g.8xlarge}"   # 32 vCPU, 64GB RAM, ARM64 Graviton3 (Yossi 2026-08-04: cheaper spot)
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
-NUM_SHARDS=28
-WORKERS="${MG_WORKERS:-62}"
+NUM_SHARDS=40
+WORKERS="${MG_WORKERS:-30}"   # 32 vCPU - 2 reserved for OS + SSA engines
 S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 S3_BUCKET_NAME="${S3_BUCKET#s3://}"
 # Round name is MANDATORY. The previous silent default `round72` caused
@@ -966,7 +972,7 @@ echo "================================================================"
 echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by measured EC2 scan wall time)"
-echo "  Instance: ${INSTANCE_TYPE} (64 vCPU, 128GB RAM, ARM64)"
+echo "  Instance: ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} workers)"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
 echo "  Est. wall time: ~3-6hr (2x r953-only baseline)"
@@ -1705,7 +1711,7 @@ TOTAL=$(printf '%.2f' $(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc))
 echo ""
 echo "================================================================"
 echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} shards)"
-echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (64 vCPU, 128GB ARM64)"
+echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} workers)"
 if [ -n "${LAUNCHED_SHARDS}" ]; then
   echo "  Launched shards: ${LAUNCHED_SHARDS}"
 fi
