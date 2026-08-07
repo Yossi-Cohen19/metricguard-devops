@@ -22,7 +22,7 @@ func TestNullCostDecodesAndMarksWithheld(t *testing.T) {
 		mgResult("error", metricGuardProps{
 			EconomicImpact: &economicImpact{
 				// EstimatedMonthlyCost left nil == JSON null on the wire.
-				MetricCardinality: 5000,
+				MetricCardinality: i64(5000),
 				Platform:          "prometheus",
 				RiskDescription:   "withheld",
 			},
@@ -47,7 +47,7 @@ func TestGenuineZeroCostIsNotMarkedWithheld(t *testing.T) {
 		mgResult("error", metricGuardProps{
 			EconomicImpact: &economicImpact{
 				EstimatedMonthlyCost: &zero,
-				MetricCardinality:    5000,
+				MetricCardinality:    i64(5000),
 			},
 		}),
 		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
@@ -72,7 +72,7 @@ func TestPricedCostRoundTrips(t *testing.T) {
 			EconomicImpact: &economicImpact{
 				EstimatedMonthlyCost: &cost,
 				UnitPriceUSD:         &price,
-				MetricCardinality:    5000,
+				MetricCardinality:    i64(5000),
 			},
 		}),
 		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
@@ -95,7 +95,7 @@ func TestNullUnitPriceDecodes(t *testing.T) {
 	p := newTestParser()
 	f, err := p.resultToFinding(
 		mgResult("error", metricGuardProps{
-			EconomicImpact: &economicImpact{MetricCardinality: 5000},
+			EconomicImpact: &economicImpact{MetricCardinality: i64(5000)},
 		}),
 		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
 	)

@@ -80,10 +80,10 @@ func TestDecodeReportAcceptsNativeMetricGuardJSON(t *testing.T) {
 	if f.Severity != "high" || f.Status != "suppressed" || f.SuppressionReason != "Go DFA: bounded enum" {
 		t.Fatalf("native severity/status/reason mismatch: %+v", f)
 	}
-	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality != 456 {
+	if f.EstimatedMonthlyCost != 123.45 || f.MetricCardinality == nil || *f.MetricCardinality != 456 {
 		t.Fatalf("native economic impact mismatch: cost=%v card=%v", f.EstimatedMonthlyCost, f.MetricCardinality)
 	}
-	if f.AssumedCardinality != 789 ||
+	if f.AssumedCardinality == nil || *f.AssumedCardinality != 789 ||
 		f.ImpactCardinalityArchetype != "url_path" ||
 		f.ImpactAssumptionSource != "archetype_default" ||
 		f.ImpactCardinalitySource != "static" ||

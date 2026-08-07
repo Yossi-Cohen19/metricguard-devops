@@ -126,3 +126,43 @@ describe("finding detail enrichment panels", () => {
     expect(panel).toHaveTextContent("registered_users");
   });
 });
+
+describe("FindingEconomicBreakdown withheld series", () => {
+  // Explicit nulls = the scanner withheld the series estimate (nullable API
+  // fields since migration 049). The card must render a dash, never the
+  // fabricated unknown_dynamic 5,000 default and never a confident 0.
+  const withheld = () =>
+    makeFinding({
+      metric_cardinality: null,
+      assumed_cardinality: null,
+      impact_cardinality_archetype: "unknown_dynamic",
+      estimated_monthly_cost: 0,
+    });
+
+  it("renders a dash for modeled cardinality instead of a fabricated 5,000", () => {
+    render(<FindingEconomicBreakdown finding={withheld()} />);
+    const card = screen.getByTestId("finding-economic-breakdown");
+    expect(card).toHaveTextContent("—");
+    expect(card).not.toHaveTextContent("5,000");
+    expect(card).toHaveTextContent("withheld");
+  });
+
+  it("keeps rendering a stated cardinality unchanged", () => {
+    render(<FindingEconomicBreakdown finding={makeFinding()} />);
+    const card = screen.getByTestId("finding-economic-breakdown");
+    expect(card).toHaveTextContent("400,000");
+  });
+
+  it("a stated zero renders 0, distinct from the withheld dash", () => {
+    render(
+      <FindingEconomicBreakdown
+        finding={makeFinding({ metric_cardinality: 0, assumed_cardinality: 0 })}
+      />,
+    );
+    const card = screen.getByTestId("finding-economic-breakdown");
+    expect(card).toHaveTextContent("Modeled cardinality");
+    expect(card).not.toHaveTextContent("—");
+    const value = card.querySelectorAll("p.text-lg")[1];
+    expect(value).toHaveTextContent("0");
+  });
+});

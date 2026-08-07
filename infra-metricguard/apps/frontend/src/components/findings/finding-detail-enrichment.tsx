@@ -99,9 +99,14 @@ export function FindingProvenancePanel({ finding }: { finding: FindingDetail }) 
 
 export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }) {
   const formula = buildImpactFormula(finding);
-  const series = formula.cardinality || finding.metric_cardinality || 0;
+  // null = the scanner withheld the series estimate; render a dash below,
+  // never a fabricated number.
+  const series =
+    formula.cardinality === null
+      ? null
+      : formula.cardinality || finding.metric_cardinality || 0;
   const monthly = finding.estimated_monthly_cost || 0;
-  const costPerThousand = series > 0 ? monthly / (series / 1000) : 0;
+  const costPerThousand = series !== null && series > 0 ? monthly / (series / 1000) : 0;
   return (
     <Card data-testid="finding-economic-breakdown">
       <CardHeader>
@@ -125,13 +130,21 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
           <p className="text-xs text-muted-foreground">
             {formula.isObserved ? "Observed cardinality" : "Modeled cardinality"}
           </p>
-          <p className="text-lg font-semibold tabular-nums">{series.toLocaleString()}</p>
+          {series !== null ? (
+            <p className="text-lg font-semibold tabular-nums">{series.toLocaleString()}</p>
+          ) : (
+            <p className="text-lg font-semibold text-muted-foreground">—</p>
+          )}
         </div>
         <div>
           <p className="text-xs text-muted-foreground">Cost per 1k series</p>
-          <p className="text-lg font-semibold tabular-nums">
-            ${costPerThousand.toLocaleString(undefined, { maximumFractionDigits: 2 })}
-          </p>
+          {series !== null ? (
+            <p className="text-lg font-semibold tabular-nums">
+              ${costPerThousand.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+            </p>
+          ) : (
+            <p className="text-lg font-semibold text-muted-foreground">—</p>
+          )}
         </div>
         <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
           {formula.text}
@@ -140,7 +153,9 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
           <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
             Cardinality source:{" "}
             <span className="font-medium text-foreground">
-              {finding.display_cardinality?.toLocaleString() ?? "default"}
+              {finding.display_cardinality === null
+                ? "—"
+                : finding.display_cardinality?.toLocaleString() ?? "default"}
             </span>
             {finding.display_cardinality_source ? ` from ${finding.display_cardinality_source}` : ""}
           </div>

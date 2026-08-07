@@ -12,7 +12,7 @@ export type ImpactArchetypeDefault = {
   rationale: string;
 };
 
-export type EstimateSource = "default" | "customized" | "observed";
+export type EstimateSource = "default" | "customized" | "observed" | "withheld";
 
 export type OrgScaleProfile = {
   registered_users?: number;
@@ -140,8 +140,11 @@ export const IMPACT_EXAMPLE = {
 
 type ImpactLike = {
   estimated_monthly_cost?: number;
-  metric_cardinality?: number;
-  assumed_cardinality?: number;
+  // Explicit null = the scanner WITHHELD the series estimate (the API emits
+  // JSON null, never omitting the key). undefined = a legacy payload that
+  // simply never carried the field — the default-estimate path still applies.
+  metric_cardinality?: number | null;
+  assumed_cardinality?: number | null;
   impact_cardinality_archetype?: string;
   cardinality_archetype?: string;
   impact_assumption_source?: string;
@@ -154,7 +157,7 @@ type ImpactLike = {
   label_name?: string;
   label_or_tag_name?: string;
   display_estimate_source?: EstimateSource;
-  display_cardinality?: number;
+  display_cardinality?: number | null;
   display_cardinality_source?: string;
   display_source_label?: string;
   display_cost_basis?: string;
@@ -162,7 +165,9 @@ type ImpactLike = {
 
 export type ResolvedImpact = {
   monthlyCostUsd: number;
-  cardinality: number;
+  // null = the scanner withheld the series estimate; render a dash, never a
+  // fabricated archetype default.
+  cardinality: number | null;
   unitPriceUsd: number;
   source: EstimateSource;
   sourceLabel: string;
@@ -170,6 +175,21 @@ export type ResolvedImpact = {
   costBasis: string;
   archetype: string;
 };
+
+/**
+ * True when the scanner deliberately withheld the series/cardinality
+ * estimate: both wire fields are explicit nulls and no live-telemetry
+ * observation supplies a real number. Legacy payloads where the fields are
+ * merely absent (undefined) are NOT withheld — they keep the historical
+ * default-estimate behaviour.
+ */
+export function seriesWithheld(impact: ImpactLike): boolean {
+  return (
+    impact.metric_cardinality === null &&
+    impact.assumed_cardinality == null &&
+    !(typeof impact.observed_cardinality === "number" && impact.observed_cardinality > 0)
+  );
+}
 
 export function formatUsd(value: number, maximumFractionDigits = 0): string {
   return `$${value.toLocaleString(undefined, { maximumFractionDigits })}`;
@@ -202,7 +222,10 @@ export function unitPriceFromImpact(impact: ImpactLike): number {
   return cardinality > 0 && monthly > 0 ? monthly / cardinality : 0;
 }
 
-export function impactCardinality(impact: ImpactLike): number {
+export function impactCardinality(impact: ImpactLike): number | null {
+  if (seriesWithheld(impact)) {
+    return null;
+  }
   if (impact.display_cardinality && impact.display_cardinality > 0) {
     return impact.display_cardinality;
   }
@@ -284,6 +307,24 @@ export function resolveFindingImpact(
     impact.cardinality_archetype ||
     "unknown_dynamic";
   const unitPrice = unitPriceFromImpact(impact);
+
+  // The scanner deliberately withheld the series estimate: never rebuild it
+  // from archetype/profile defaults ("never fabricated when absent" — the
+  // stated design principle of the detail page's evidence chips). Only a
+  // real live-telemetry observation (handled below) may supply a number.
+  if (seriesWithheld(impact)) {
+    return {
+      monthlyCostUsd: impact.estimated_monthly_cost || 0,
+      cardinality: null,
+      unitPriceUsd: unitPrice,
+      source: "withheld",
+      sourceLabel: "Withheld",
+      cardinalitySource: "withheld by scanner",
+      costBasis:
+        "The scanner withheld this estimate; absence of an estimate is not an absence of risk.",
+      archetype,
+    };
+  }
 
   if (impact.observed_cardinality && impact.observed_cardinality > 0) {
     const cardinality = Math.round(impact.observed_cardinality);
@@ -373,6 +414,7 @@ export function withResolvedImpact<T extends ImpactLike>(
 export function estimateSourceLabel(source: EstimateSource | undefined): string {
   if (source === "observed") return "Observed";
   if (source === "customized") return "Customized";
+  if (source === "withheld") return "Withheld";
   return "Default estimate";
 }
 
@@ -386,7 +428,7 @@ export function buildImpactFormula(impact: ImpactLike): {
   text: string;
   shortText: string;
   vendor: string;
-  cardinality: number;
+  cardinality: number | null;
   unitPriceUsd: number;
   monthlyCostUsd: number;
   isObserved: boolean;
@@ -397,6 +439,19 @@ export function buildImpactFormula(impact: ImpactLike): {
   const archetype = impact.impact_cardinality_archetype || impact.cardinality_archetype || "unknown_dynamic";
   const label = impact.label_name || impact.label_or_tag_name || "label";
   const vendor = formatPlatform(impact.impact_platform);
+  if (cardinality === null) {
+    // Withheld: no formula can be stated without fabricating its inputs.
+    const text = `Series estimate withheld by the scanner for this ${label} finding; no cardinality or cost formula is stated. Absence of an estimate is not an absence of risk.`;
+    return {
+      text,
+      shortText: "Series estimate withheld",
+      vendor,
+      cardinality: null,
+      unitPriceUsd: unitPrice,
+      monthlyCostUsd: monthly,
+      isObserved: false,
+    };
+  }
   const isObserved =
     impact.display_estimate_source === "observed" ||
     impact.impact_assumption_source === "observed_live" ||

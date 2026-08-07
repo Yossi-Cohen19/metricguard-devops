@@ -44,9 +44,13 @@ type Finding struct {
 	// EstimatedMonthlyCost is 0 in that case because the column is NOT NULL,
 	// so without this flag a withheld estimate is indistinguishable from a
 	// finding genuinely priced at $0.
-	CostWithheld               bool    `json:"cost_withheld,omitempty"`
-	MetricCardinality          int     `json:"metric_cardinality"`
-	AssumedCardinality         int     `json:"assumed_cardinality"`
+	CostWithheld bool `json:"cost_withheld,omitempty"`
+	// Series/cardinality are nullable pointers WITHOUT omitempty: a withheld
+	// estimate serializes as an explicit JSON null so consumers can tell
+	// "withheld" (null) from "measured zero" (0). Rows ingested before
+	// migration 049 keep their stored 0.
+	MetricCardinality          *int64  `json:"metric_cardinality"`
+	AssumedCardinality         *int64  `json:"assumed_cardinality"`
 	ImpactCardinalityArchetype string  `json:"impact_cardinality_archetype,omitempty"`
 	ImpactAssumptionSource     string  `json:"impact_assumption_source,omitempty"`
 	ImpactCardinalitySource    string  `json:"impact_cardinality_source,omitempty"`
@@ -108,19 +112,20 @@ func SplitLines(s string) []string {
 
 // FindingSummary is a lightweight projection for list views.
 type FindingSummary struct {
-	ID                         string    `json:"id"`
-	RuleID                     string    `json:"rule_id"`
-	Severity                   string    `json:"severity"`
-	Message                    string    `json:"message"`
-	Repository                 string    `json:"repository"`
-	FilePath                   string    `json:"file_path"`
-	StartLine                  int       `json:"start_line"`
-	EndLine                    int       `json:"end_line"`
-	CodeSnippet                string    `json:"code_snippet,omitempty"`
-	Confidence                 float64   `json:"confidence"`
-	EstimatedMonthlyCost       float64   `json:"estimated_monthly_cost"`
-	MetricCardinality          int       `json:"metric_cardinality"`
-	AssumedCardinality         int       `json:"assumed_cardinality"`
+	ID                   string  `json:"id"`
+	RuleID               string  `json:"rule_id"`
+	Severity             string  `json:"severity"`
+	Message              string  `json:"message"`
+	Repository           string  `json:"repository"`
+	FilePath             string  `json:"file_path"`
+	StartLine            int     `json:"start_line"`
+	EndLine              int     `json:"end_line"`
+	CodeSnippet          string  `json:"code_snippet,omitempty"`
+	Confidence           float64 `json:"confidence"`
+	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
+	// Nullable, no omitempty: withheld = explicit JSON null, distinct from 0.
+	MetricCardinality          *int64    `json:"metric_cardinality"`
+	AssumedCardinality         *int64    `json:"assumed_cardinality"`
 	ImpactCardinalityArchetype string    `json:"impact_cardinality_archetype,omitempty"`
 	ImpactAssumptionSource     string    `json:"impact_assumption_source,omitempty"`
 	ImpactCardinalitySource    string    `json:"impact_cardinality_source,omitempty"`

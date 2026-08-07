@@ -149,8 +149,10 @@ export interface FindingSummary {
   fingerprint: string;
   label_name?: string;
   metric_name?: string;
-  metric_cardinality?: number;
-  assumed_cardinality?: number;
+  // Explicit null = the scanner WITHHELD the series estimate (the API emits
+  // the key as JSON null); a number (including 0) is a stated estimate.
+  metric_cardinality?: number | null;
+  assumed_cardinality?: number | null;
   impact_cardinality_archetype?: string;
   impact_assumption_source?: string;
   impact_cardinality_source?: string;
@@ -195,10 +197,26 @@ export interface FindingSummary {
   observed_provider?: string;
   lcfl_status?: LcflStatus;
   display_estimate_source?: EstimateSource;
-  display_cardinality?: number;
+  display_cardinality?: number | null;
   display_cardinality_source?: string;
   display_source_label?: string;
   display_cost_basis?: string;
+}
+
+export type ReportParseState = "clean" | "findings" | "needs_attention";
+
+export interface RecentReportSummary {
+  id: string;
+  repository?: string;
+  commit_sha?: string;
+  branch?: string;
+  received_at: string;
+  finding_count: number;
+  parse_state: ReportParseState;
+}
+
+interface RecentReportsResponse {
+  reports: RecentReportSummary[];
 }
 
 // Wave-2 LCFL classifier hint + Wave-3 provider types are defined in the
@@ -241,8 +259,10 @@ export interface FindingDetail {
   code_after: string[];
   remediation_hint: string;
   estimated_monthly_cost: number;
-  metric_cardinality: number;
-  assumed_cardinality?: number;
+  // Explicit null = the scanner WITHHELD the series estimate; a number
+  // (including 0) is a stated estimate.
+  metric_cardinality: number | null;
+  assumed_cardinality?: number | null;
   impact_cardinality_archetype?: string;
   impact_assumption_source?: string;
   impact_cardinality_source?: string;
@@ -303,7 +323,7 @@ export interface FindingDetail {
   observed_provider?: string;
   lcfl_status?: LcflStatus;
   display_estimate_source?: EstimateSource;
-  display_cardinality?: number;
+  display_cardinality?: number | null;
   display_cardinality_source?: string;
   display_source_label?: string;
   display_cost_basis?: string;
@@ -528,6 +548,14 @@ export async function fetchFindingsList(
 
 export async function fetchFindingDetail(licenseKey: string, id: string): Promise<FindingDetail> {
   return apiCall(`/api/v1/findings/${id}`, { licenseKey });
+}
+
+export async function fetchRecentReports(licenseKey: string): Promise<RecentReportSummary[]> {
+  const response = await apiCall<RecentReportsResponse>(
+    "/api/v1/findings/recent-reports",
+    { licenseKey },
+  );
+  return Array.isArray(response.reports) ? response.reports : [];
 }
 
 export async function fetchOverview(licenseKey: string): Promise<FinOpsOverview> {

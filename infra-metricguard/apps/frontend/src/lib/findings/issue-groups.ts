@@ -76,7 +76,7 @@ function compareWorstSeverity(a: FindingSummary, b: FindingSummary): number {
   return compareWorstClassification(a, b);
 }
 
-function maxNumber(values: Array<number | undefined>): number | undefined {
+function maxNumber(values: Array<number | null | undefined>): number | undefined {
   const finite = values.filter((value): value is number =>
     typeof value === "number" && Number.isFinite(value),
   );

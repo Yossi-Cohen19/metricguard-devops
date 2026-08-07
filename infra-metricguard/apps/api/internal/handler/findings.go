@@ -183,7 +183,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
 		                 start_line, end_line, COALESCE(code_snippet, '') AS code_snippet,
 		                 confidence, estimated_monthly_cost, metric_cardinality,
-		                 COALESCE(assumed_cardinality, metric_cardinality, 0) AS assumed_cardinality,
+		                 COALESCE(assumed_cardinality, metric_cardinality) AS assumed_cardinality,
 		                 COALESCE(impact_cardinality_archetype, '') AS impact_cardinality_archetype,
 		                 COALESCE(impact_assumption_source, '') AS impact_assumption_source,
 		                 COALESCE(impact_cardinality_source, '') AS impact_cardinality_source,
@@ -218,9 +218,12 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var f model.FindingSummary
 		var observedCardinality pgtype.Int8
+		// NULL series/cardinality (withheld) must survive to the JSON
+		// response as null, not collapse to 0 at the Scan boundary.
+		var metricCardinality, assumedCardinality pgtype.Int8
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
 			&f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
-			&f.Confidence, &f.EstimatedMonthlyCost, &f.MetricCardinality, &f.AssumedCardinality,
+			&f.Confidence, &f.EstimatedMonthlyCost, &metricCardinality, &assumedCardinality,
 			&f.ImpactCardinalityArchetype, &f.ImpactAssumptionSource, &f.ImpactCardinalitySource,
 			&f.ImpactPlatform, &f.ImpactUnitPriceUSD, &f.ImpactPricingSource, &f.ImpactPricingModel,
 			&f.Status,
@@ -230,6 +233,8 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 			h.log.Error("failed to scan finding", "error", err)
 			continue
 		}
+		f.MetricCardinality = int64Ptr(metricCardinality)
+		f.AssumedCardinality = int64Ptr(assumedCardinality)
 		f.ObservedCardinality = int64Ptr(observedCardinality)
 		findings = append(findings, f)
 	}
@@ -276,6 +281,9 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	var f model.Finding
 	var rawCodeBefore, rawCodeAfter string
 	var observedCardinality pgtype.Int8
+	// NULL series/cardinality (withheld) must reach the JSON response as
+	// null, not collapse to 0 at the Scan boundary.
+	var metricCardinality, assumedCardinality pgtype.Int8
 	err := h.db.QueryRow(ctx,
 		// D2.4: the detail view now selects the enterprise columns it was
 		// silently dropping (fingerprint/owner/label/metric/tier/category/
@@ -286,7 +294,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		        start_line, end_line, COALESCE(code_snippet, ''), confidence, is_true_positive, engine_name, engine_version,
 		        engine_commit, dfa_trace, code_before, code_after, remediation_hint,
 		        estimated_monthly_cost, metric_cardinality,
-		        COALESCE(assumed_cardinality, metric_cardinality, 0),
+		        COALESCE(assumed_cardinality, metric_cardinality),
 		        COALESCE(impact_cardinality_archetype, ''), COALESCE(impact_assumption_source, ''),
 		        COALESCE(impact_cardinality_source, ''), COALESCE(impact_platform, ''),
 		        COALESCE(impact_unit_price_usd, 0), COALESCE(impact_pricing_source, ''),
@@ -304,7 +312,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
 		&f.Confidence, &f.IsTruePositive, &f.EngineName, &f.EngineVersion,
 		&f.EngineCommit, &f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
-		&f.EstimatedMonthlyCost, &f.MetricCardinality, &f.AssumedCardinality,
+		&f.EstimatedMonthlyCost, &metricCardinality, &assumedCardinality,
 		&f.ImpactCardinalityArchetype, &f.ImpactAssumptionSource, &f.ImpactCardinalitySource,
 		&f.ImpactPlatform, &f.ImpactUnitPriceUSD, &f.ImpactPricingSource,
 		&f.ImpactPricingModel, &f.ImpactRiskDescription,
@@ -331,6 +339,8 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 
 	f.CodeBefore = model.SplitLines(rawCodeBefore)
 	f.CodeAfter = model.SplitLines(rawCodeAfter)
+	f.MetricCardinality = int64Ptr(metricCardinality)
+	f.AssumedCardinality = int64Ptr(assumedCardinality)
 	f.ObservedCardinality = int64Ptr(observedCardinality)
 
 	// D2.4: normalize the empty JSONB defaults ('{}' / '[]') to nil so the

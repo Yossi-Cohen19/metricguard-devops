@@ -42,6 +42,7 @@ function finding(
     default: "Default estimate",
     customized: "Customized",
     observed: "Observed",
+    withheld: "Withheld",
   };
   return {
     ...baseFinding,
@@ -120,6 +121,7 @@ function StateBadge({ source }: { source: EstimateSource }) {
     default: "Default estimate",
     customized: "Customized",
     observed: "Observed",
+    withheld: "Withheld",
   };
   return (
     <Badge

@@ -126,12 +126,16 @@ type nativeFinding struct {
 // That silent collapse is the defect; a pointer is the only shape that keeps
 // "withheld" (nil) distinguishable from "priced at zero" (&0.0).
 // Same idiom as ObservedCardinality *int64 above.
+// The series/cardinality fields are pointers for the same reason: the
+// producer emits JSON ``null`` when the series estimate is WITHHELD, and a
+// bare int would silently collapse that null into a confident 0-series
+// blast radius. nil = withheld/absent; &0 = a genuine measured zero.
 type nativeEconomic struct {
 	EstimatedMonthlyCostUSD *float64 `json:"estimated_monthly_cost_usd"`
 	EstimatedMonthlyCost    *float64 `json:"estimated_monthly_cost"`
-	MetricCardinality       int      `json:"metric_cardinality"`
-	EstimatedSeriesIncrease int      `json:"estimated_series_increase"`
-	AssumedCardinality      int      `json:"assumed_cardinality"`
+	MetricCardinality       *int64   `json:"metric_cardinality"`
+	EstimatedSeriesIncrease *int64   `json:"estimated_series_increase"`
+	AssumedCardinality      *int64   `json:"assumed_cardinality"`
 	CardinalityArchetype    string   `json:"cardinality_archetype"`
 	AssumptionSource        string   `json:"assumption_source"`
 	CardinalitySource       string   `json:"cardinality_source"`
@@ -273,13 +277,13 @@ type lcflProps struct {
 }
 
 // economicImpact mirrors ``properties.metricguard.economic_impact`` in SARIF.
-// Monetary fields are pointers for the same reason as nativeEconomic above:
-// the exporter emits ``null`` for a WITHHELD estimate, and nil must not be
-// silently collapsed into a real $0.
+// Monetary AND series/cardinality fields are pointers for the same reason as
+// nativeEconomic above: the exporter emits ``null`` for a WITHHELD estimate,
+// and nil must not be silently collapsed into a real $0 or 0-series count.
 type economicImpact struct {
 	EstimatedMonthlyCost *float64 `json:"estimated_monthly_cost"`
-	MetricCardinality    int      `json:"metric_cardinality"`
-	AssumedCardinality   int      `json:"assumed_cardinality"`
+	MetricCardinality    *int64   `json:"metric_cardinality"`
+	AssumedCardinality   *int64   `json:"assumed_cardinality"`
 	CardinalityArchetype string   `json:"cardinality_archetype"`
 	AssumptionSource     string   `json:"assumption_source"`
 	CardinalitySource    string   `json:"cardinality_source"`
@@ -534,12 +538,16 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		if cost == nil {
 			cost = f.EconomicImpact.EstimatedMonthlyCostUSD
 		}
+		// nil (absent or JSON null = withheld) falls through to the next
+		// key; a present 0 is a genuine measured zero and must NOT trigger
+		// the fallback — the old ``== 0`` sentinel conflated the two, the
+		// same collapse the monetary comment above describes.
 		cardinality := f.EconomicImpact.MetricCardinality
-		if cardinality == 0 {
+		if cardinality == nil {
 			cardinality = f.EconomicImpact.EstimatedSeriesIncrease
 		}
 		assumedCardinality := f.EconomicImpact.AssumedCardinality
-		if assumedCardinality == 0 {
+		if assumedCardinality == nil {
 			assumedCardinality = cardinality
 		}
 		mg.EconomicImpact = &economicImpact{
@@ -782,9 +790,12 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 				f.EstimatedMonthlyCost = 0
 				f.CostWithheld = true
 			}
+			// nil = withheld/absent, persisted as SQL NULL; a present 0
+			// is a genuine zero and no longer triggers the fallback (the
+			// old ``== 0`` sentinel conflated the two states).
 			f.MetricCardinality = mg.EconomicImpact.MetricCardinality
 			f.AssumedCardinality = mg.EconomicImpact.AssumedCardinality
-			if f.AssumedCardinality == 0 {
+			if f.AssumedCardinality == nil {
 				f.AssumedCardinality = f.MetricCardinality
 			}
 			f.ImpactCardinalityArchetype = mg.EconomicImpact.CardinalityArchetype
@@ -944,9 +955,13 @@ type findingRow struct {
 	// CostWithheld disambiguates a stored 0.00 cost: true means the producer
 	// withheld the estimate, false means it genuinely priced the finding at
 	// zero. Persisted to findings.cost_withheld (migration 047).
-	CostWithheld               bool
-	MetricCardinality          int
-	AssumedCardinality         int
+	CostWithheld bool
+	// Series/cardinality are pointers: nil = the producer withheld or never
+	// stated the estimate, persisted as SQL NULL (metric_cardinality made
+	// nullable by migration 049; assumed_cardinality nullable since 038).
+	// A non-nil 0 is a genuine measured zero.
+	MetricCardinality          *int64
+	AssumedCardinality         *int64
 	ImpactCardinalityArchetype string
 	ImpactAssumptionSource     string
 	ImpactCardinalitySource    string

@@ -325,9 +325,15 @@ async function renderFindingDetailPage({
               <Zap aria-hidden="true" className="h-4 w-4" />
               <span className="text-xs">Modeled cardinality</span>
             </div>
-            <p className="mt-1 text-2xl font-bold text-severity-high tabular-nums">
-              {(finding.display_cardinality ?? finding.metric_cardinality).toLocaleString()}
-            </p>
+            {/* null = the scanner withheld the series estimate — render a
+                dash, never a fabricated archetype default. */}
+            {(finding.display_cardinality ?? finding.metric_cardinality) != null ? (
+              <p className="mt-1 text-2xl font-bold text-severity-high tabular-nums">
+                {(finding.display_cardinality ?? finding.metric_cardinality)!.toLocaleString()}
+              </p>
+            ) : (
+              <p className="mt-1 text-2xl font-bold text-muted-foreground">—</p>
+            )}
             <p className="text-xs text-muted-foreground">
               {finding.display_cardinality_source ?? "unique label combinations"}
             </p>
