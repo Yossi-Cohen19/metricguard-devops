@@ -9,6 +9,8 @@ import { ShareButtons } from "@/components/quick-wins/share-buttons.client";
 import { CanvaShareDialog } from "@/components/canva/canva-share-dialog.client";
 import type { FindingCardInput } from "@/lib/canva/design-builder";
 import type { FindingSummary } from "@/lib/api";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
+import { costCoverage, costIsStated } from "@/lib/findings/cost-state";
 
 interface Props {
   findings: FindingSummary[];
@@ -26,8 +28,8 @@ export function QuickWins({ findings }: Props) {
   const top5 = [...findings]
     .filter((f) => f.status === "open")
     .sort((a, b) => {
-      const pa = a.fix_priority_score ?? a.estimated_monthly_cost / 10;
-      const pb = b.fix_priority_score ?? b.estimated_monthly_cost / 10;
+      const pa = a.fix_priority_score ?? (costIsStated(a) ? a.estimated_monthly_cost / 10 : Number.NEGATIVE_INFINITY);
+      const pb = b.fix_priority_score ?? (costIsStated(b) ? b.estimated_monthly_cost / 10 : Number.NEGATIVE_INFINITY);
       return pb - pa;
     })
     .slice(0, 5);
@@ -45,6 +47,7 @@ export function QuickWins({ findings }: Props) {
       </div>
       <div className="space-y-2">
         {top5.map((f, i) => {
+          const statedCost = costIsStated(f);
           // Bridge FindingSummary → FindingCardInput (Canva share-card shape).
           // FindingSummary lacks ruleId/title/monthlySavings/snippet/dangerousVar —
           // map rule_id→ruleId, message→title, estimated_monthly_cost→monthlySavings;
@@ -80,18 +83,25 @@ export function QuickWins({ findings }: Props) {
                 </div>
                 <div className="flex items-center gap-3 shrink-0 text-right">
                   <div>
-                    <p className="text-sm font-bold text-severity-critical tabular-nums">${f.estimated_monthly_cost.toLocaleString()}</p>
+                    <CostEstimateValue
+                      formattedKnownValue={`$${f.estimated_monthly_cost.toLocaleString()}`}
+                      coverage={costCoverage(f)}
+                      className="block text-sm font-bold text-severity-critical tabular-nums"
+                      unavailableClassName="text-muted-foreground"
+                    />
                     <p className="text-[10px] text-muted-foreground">/mo</p>
                   </div>
                   <ArrowRight aria-hidden="true" className="h-4 w-4 text-muted-foreground group-hover:text-foreground transition-colors" />
                 </div>
               </Link>
               <div className="flex items-center gap-2 shrink-0">
-                <ShareButtons finding={finding} />
+                {statedCost ? <ShareButtons finding={finding} /> : null}
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => setOpenFinding(finding)}
+                  disabled={!statedCost}
+                  title={!statedCost ? "Share unavailable while the cost estimate is unavailable" : undefined}
+                  onClick={() => statedCost && setOpenFinding(finding)}
                   aria-label="Share to Canva"
                 >
                   <Share2 className="h-4 w-4 mr-1" aria-hidden /> Share to Canva

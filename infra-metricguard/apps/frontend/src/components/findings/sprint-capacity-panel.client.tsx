@@ -16,11 +16,14 @@ import {
   isOverCapacity,
   type CapacityDensityBucket,
 } from "@/lib/sprint-plan/capacity";
+import type { CostCoverage } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 interface Props {
   selectedCount: number;
   selectedMinutes: number;
   selectedMonthlyCost: number;
+  selectedCostCoverage?: CostCoverage;
   selectedIds: Set<string>;
   /**
    * Optional — when omitted (e.g., the /preview/findings public harness which
@@ -52,6 +55,7 @@ export function SprintCapacityPanel({
   selectedCount,
   selectedMinutes,
   selectedMonthlyCost,
+  selectedCostCoverage,
   selectedIds,
   onCreateJiraEpic,
 }: Props) {
@@ -69,6 +73,13 @@ export function SprintCapacityPanel({
     ? Math.min(100, Math.round((selectedMinutes / capacityMinutes) * 100))
     : 0;
   const fillClass = over ? "bg-[var(--mg-danger)]" : BUCKET_BG[bucket];
+  const savingsCoverage = selectedCostCoverage ?? {
+    knownTotal: 0,
+    knownCount: 0,
+    withheldCount: 0,
+    unknownCount: selectedCount,
+    totalCount: selectedCount,
+  };
 
   return (
     <aside
@@ -159,12 +170,13 @@ export function SprintCapacityPanel({
       <div className="space-y-1 border-t border-border pt-3">
         <div className="flex items-center justify-between text-xs text-muted-foreground">
           <span>Savings if shipped</span>
-          <span
-            data-testid="sprint-capacity-selected-savings"
+          <CostEstimateValue
+            formattedKnownValue={`$${selectedMonthlyCost.toLocaleString()}/mo`}
+            coverage={savingsCoverage}
+            testId="sprint-capacity-selected-savings"
             className="text-base font-bold tabular-nums text-[var(--mg-danger)]"
-          >
-            ${selectedMonthlyCost.toLocaleString()}/mo
-          </span>
+            unavailableClassName="text-muted-foreground"
+          />
         </div>
         <p className="text-[10px] text-muted-foreground tabular-nums">
           {selectedCount} issue{selectedCount === 1 ? "" : "s"} selected

@@ -18,12 +18,12 @@ import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
 import { ApiResponseError, type FinOpsOverview, type TimelinePoint, type FindingSummary } from "@/lib/api";
+import { costIsStated } from "@/lib/findings/cost-state";
 
 // Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4).
 // dynamic({ ssr: false }) is disallowed in Server Components on Next 15,
 // so the 4 wrappers live in overview-dynamic-charts.client.ts.
 import {
-  FinopsDebtTimeline,
   SeverityDonut,
   FindingsTrend,
   ActivityFeed,
@@ -141,15 +141,10 @@ export default async function OverviewPage() {
 
   const { grade } = getRiskGrade(overview.total_estimated_cost, overview.open_findings_count);
   // Inc 7 derived series
-  const finopsDebtSeries = timeline.map((t) => ({
-    date: t.date,
-    active: t.open_findings,
-    resolved: t.resolved_findings,
-  }));
-  const findingsTrendSeries = finopsDebtSeries.map((p) => ({
-    date: p.date,
-    open: p.active,
-    resolved: p.resolved,
+  const findingsTrendSeries = timeline.map((point) => ({
+    date: point.date,
+    open: point.open_findings,
+    resolved: point.resolved_findings,
   }));
   const findingsTrendAnnotations: { date: string; label: string }[] = [];
   const quickWinItems: QuickWin[] = findings.slice(0, 25).map((f) => ({
@@ -157,9 +152,14 @@ export default async function OverviewPage() {
     ruleId: f.rule_id,
     title: f.message,
     savedPerMo: f.estimated_monthly_cost ?? 0,
+    costWithheld: f.cost_withheld,
     effort: EFFORT_TO_BUCKET[(f.fix_effort ?? "medium").toLowerCase()] ?? "Med",
     findingId: f.id,
   }));
+
+  const portfolioCostIncomplete =
+    overview.open_cost_withheld_count > 0 || overview.open_cost_unknown_count > 0;
+  const statedFindings = findings.filter(costIsStated);
 
   // Task 6.10 — Canva footer CTA deck payload.
   // This task proves the footer renders + wires the click → share API.
@@ -173,7 +173,7 @@ export default async function OverviewPage() {
     finopsDebtMonthly: overview.total_estimated_cost,
     riskGrade: grade,
     monthOverMonthDelta: 0,
-    topWasters: findings.slice(0, 3).map((f, i) => ({
+    topWasters: statedFindings.slice(0, 3).map((f, i) => ({
       rank: i + 1,
       ruleId: f.rule_id,
       title: f.message,
@@ -238,7 +238,18 @@ export default async function OverviewPage() {
                 <p className="text-xs text-muted-foreground">Active waste and resolved exposure over time</p>
               </CardHeader>
               <CardContent>
-                <FinopsDebtTimeline data={finopsDebtSeries} />
+                <div
+                  data-testid="overview-cost-trend-unavailable"
+                  data-cost-state="unavailable"
+                  className="flex min-h-56 items-center justify-center rounded-md border border-dashed border-border p-6 text-center"
+                >
+                  <div>
+                    <p className="text-sm font-medium">Cost trend unavailable</p>
+                    <p className="mt-1 max-w-md text-xs text-muted-foreground">
+                      Historical cost coverage is incomplete. Finding-count trends remain available below.
+                    </p>
+                  </div>
+                </div>
               </CardContent>
             </Card>
             <Card className={analyticsCardClass}>
@@ -295,7 +306,10 @@ export default async function OverviewPage() {
             The CanvaFooterCta component owns its own `data-testid` and
             short-circuits to `null` when NEXT_PUBLIC_FEATURE_CANVA != '1'. */}
         <AnimateSection delay={0.52}>
-          <CanvaFooterCta deck={canvaDeck} />
+          <CanvaFooterCta
+            deck={canvaDeck}
+            disabledReason={portfolioCostIncomplete ? "Canva export unavailable while portfolio cost coverage is incomplete." : undefined}
+          />
         </AnimateSection>
       </div>
     </OverviewAnimations>

@@ -14,6 +14,8 @@ import {
   WAF_REQUEST_BODY_SAFE_MAX_BYTES,
   jsonBodyByteLength,
 } from "@/lib/waf-envelope";
+import { costCoverage, summarizeCostCoverage } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 interface Props {
   findings: FindingSummary[];
@@ -45,10 +47,7 @@ export function SprintPlan({ findings }: Props) {
   );
   const unknown = useMemo(() => openIssues.filter((f) => !f.fix_effort), [openIssues]);
 
-  const totalSavings = useMemo(
-    () => openIssues.reduce((s, f) => s + f.estimated_monthly_cost, 0),
-    [openIssues],
-  );
+  const totalCostCoverage = useMemo(() => summarizeCostCoverage(open), [open]);
   const totalMinutes = useMemo(
     () => openIssues.reduce((s, f) => s + (f.estimated_fix_minutes ?? 0), 0),
     [openIssues],
@@ -74,7 +73,7 @@ export function SprintPlan({ findings }: Props) {
   );
   const summary = useMemo(() => ({
     count: selectedIssues.length,
-    monthlyCost: selectedIssues.reduce((sum, issue) => sum + issue.estimated_monthly_cost, 0),
+    costCoverage: summarizeCostCoverage(selectedIssues.flatMap((issue) => issue.issue_lines)),
     minutes: selectedIssues.reduce((sum, issue) => sum + (issue.estimated_fix_minutes ?? 0), 0),
   }), [selectedIssues]);
 
@@ -131,9 +130,12 @@ export function SprintPlan({ findings }: Props) {
           </div>
           <div className="border-l border-border pl-4">
             <p className="text-xs text-muted-foreground uppercase tracking-wider">Total savings</p>
-            <p className="text-2xl font-bold tabular-nums text-severity-critical mt-0.5">
-              ${totalSavings.toLocaleString()}/mo
-            </p>
+            <CostEstimateValue
+              formattedKnownValue={`$${totalCostCoverage.knownTotal.toLocaleString()}/mo`}
+              coverage={totalCostCoverage}
+              className="mt-0.5 block text-2xl font-bold tabular-nums text-severity-critical"
+              unavailableClassName="text-muted-foreground"
+            />
           </div>
           {totalMinutes > 0 && (
             <div className="border-l border-border pl-4">
@@ -154,7 +156,7 @@ export function SprintPlan({ findings }: Props) {
           const meta =
             effortMeta[effort] ??
             { label: "Unknown effort", color: "text-muted-foreground", badgeVariant: "info" as const };
-          const bucketSavings = bucket.reduce((s, f) => s + f.estimated_monthly_cost, 0);
+          const bucketCoverage = summarizeCostCoverage(bucket.flatMap((issue) => issue.issue_lines));
           const bucketMinutes = bucket.reduce((s, f) => s + (f.estimated_fix_minutes ?? 0), 0);
 
           return (
@@ -164,11 +166,12 @@ export function SprintPlan({ findings }: Props) {
                 <span className="text-xs text-muted-foreground">
                   {bucket.length} issue{bucket.length !== 1 ? "s" : ""}
                 </span>
-                {bucketSavings > 0 && (
-                  <span className="text-xs text-severity-critical font-medium ml-auto">
-                    ${bucketSavings.toLocaleString()}/mo savings
-                  </span>
-                )}
+                <CostEstimateValue
+                  formattedKnownValue={`$${bucketCoverage.knownTotal.toLocaleString()}/mo savings`}
+                  coverage={bucketCoverage}
+                  className="ml-auto text-xs font-medium text-severity-critical"
+                  unavailableClassName="text-muted-foreground"
+                />
                 {bucketMinutes > 0 && (
                   <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     <Clock aria-hidden="true" className="h-3 w-3" />
@@ -217,9 +220,12 @@ export function SprintPlan({ findings }: Props) {
                           </p>
                         </div>
                         <div className="flex items-center gap-3 shrink-0">
-                          <span className="text-sm font-bold text-severity-critical tabular-nums">
-                            ${f.estimated_monthly_cost.toLocaleString()}
-                          </span>
+                          <CostEstimateValue
+                            formattedKnownValue={`$${f.estimated_monthly_cost.toLocaleString()}`}
+                            coverage={costCoverage(f)}
+                            className="text-sm font-bold text-severity-critical tabular-nums"
+                            unavailableClassName="text-muted-foreground"
+                          />
                           <ArrowRight
                             aria-hidden="true"
                             className="h-4 w-4 text-muted-foreground group-hover:text-foreground transition-colors"
@@ -239,7 +245,8 @@ export function SprintPlan({ findings }: Props) {
         <SprintCapacityPanel
           selectedCount={summary.count}
           selectedMinutes={summary.minutes}
-          selectedMonthlyCost={summary.monthlyCost}
+          selectedMonthlyCost={summary.costCoverage.knownTotal}
+          selectedCostCoverage={summary.costCoverage}
           selectedIds={selectedIds}
           onCreateJiraEpic={handleCreateJiraEpic}
         />

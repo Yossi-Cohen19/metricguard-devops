@@ -16,6 +16,8 @@ vi.mock('@/lib/api', () => ({
     potential_savings: 0,
     resolved_savings: 8400,
     open_findings_count: 0,
+    open_cost_withheld_count: 0,
+    open_cost_unknown_count: 0,
     resolved_findings_count: 7,
     suppressed_count: 0,
     total_scans: 3,
@@ -90,6 +92,8 @@ describe('<HeroData /> empty-findings branch', () => {
       potential_savings: 0,
       resolved_savings: 0,
       open_findings_count: 0,
+      open_cost_withheld_count: 0,
+      open_cost_unknown_count: 0,
       resolved_findings_count: 0,
       suppressed_count: 0,
       total_scans: 0,
@@ -119,6 +123,7 @@ describe('<HeroData /> empty-findings branch', () => {
         code_snippet: 'registerConstMetricGauge(ch, "stream_last_entry_id", key)',
         confidence: 0.99,
         estimated_monthly_cost: 3250,
+        cost_withheld: false,
         status: 'open',
         owner: 'platform',
         fingerprint: 'fp-observed',
@@ -140,6 +145,8 @@ describe('<HeroData /> empty-findings branch', () => {
       potential_savings: 3250,
       resolved_savings: 0,
       open_findings_count: 1,
+      open_cost_withheld_count: 0,
+      open_cost_unknown_count: 0,
       resolved_findings_count: 0,
       suppressed_count: 0,
       total_scans: 1,
@@ -154,5 +161,34 @@ describe('<HeroData /> empty-findings branch', () => {
     expect(screen.getByTestId('hero-region')).toHaveAttribute('data-hero-variant', 'happy');
     expect(screen.getByText('Observed')).toBeInTheDocument();
     expect(screen.getByText('Live telemetry')).toBeInTheDocument();
+  });
+
+  it('keeps Detail unknown cost bound to the Detail amount instead of falling back to Summary', async () => {
+    const apiMod = await import('@/lib/api');
+    (apiMod.fetchFindingsList as ReturnType<typeof vi.fn>).mockResolvedValueOnce([
+      {
+        id: 'finding-detail-unknown', rule_id: 'MG-GO-001', severity: 'critical',
+        message: 'Unbounded label', repository: 'repo', file_path: 'metrics.go',
+        confidence: 1, estimated_monthly_cost: 9999, cost_withheld: false,
+        status: 'open', owner: '', fingerprint: 'fp', category: 'cardinality',
+        created_at: '2026-06-03T10:00:00Z',
+      },
+    ]);
+    (apiMod.fetchFindingDetail as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      id: 'finding-detail-unknown', rule_id: 'MG-GO-001', repository: 'repo',
+      file_path: 'metrics.go', start_line: 7, code_snippet: 'metric.WithLabelValues(userID)',
+      estimated_monthly_cost: 0, cost_withheld: null,
+    });
+    (apiMod.fetchOverview as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      total_estimated_cost: 0, potential_savings: 0, resolved_savings: 0,
+      open_findings_count: 1, open_cost_withheld_count: 0, open_cost_unknown_count: 1,
+      resolved_findings_count: 0, suppressed_count: 0, total_scans: 1,
+      team_count: 1, policy_pass_rate: 0, baseline_coverage: 0,
+    });
+
+    const ui = await HeroData({ now: new Date('2026-06-03T12:00:00Z') });
+    render(ui as React.ReactElement);
+    expect(screen.getByTestId('hero-cost-unavailable')).toHaveTextContent('— estimate unavailable');
+    expect(screen.queryByText('$9,999')).not.toBeInTheDocument();
   });
 });

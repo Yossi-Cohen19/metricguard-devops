@@ -23,6 +23,7 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
     code_after: [],
     remediation_hint: "",
     estimated_monthly_cost: 8400,
+    cost_withheld: false,
     metric_cardinality: 1_000_000,
     status: "open",
     jira_issue_key: "",

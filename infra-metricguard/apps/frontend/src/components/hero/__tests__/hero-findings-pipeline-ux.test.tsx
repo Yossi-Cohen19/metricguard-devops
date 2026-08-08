@@ -36,6 +36,7 @@ function makeFinding(overrides: Partial<HeroFinding> = {}): HeroFinding {
     dangerVar: "userID",
     ssaTrace: "userID -> checkout_requests_total -> cardinality risk",
     monthlyCost: 650,
+    costWithheld: false,
     costMath: "100,000 values x $0.0065/series/mo = $650/mo",
     vendor: "Prometheus",
     classification: "TRUE_DANGER",

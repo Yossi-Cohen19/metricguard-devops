@@ -87,6 +87,8 @@ import {
   humanizeTraceToken,
 } from "@/lib/findings/trace-labels";
 import { LCFL_STATUS_META } from "@/lib/lcfl-types";
+import { costCoverage, costCoverageComplete, costIsStated } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 const columnHelper = createColumnHelper<FindingIssueSummary>();
 
@@ -160,6 +162,7 @@ function seriesForFinding(finding: FindingSummary): number | null {
 }
 
 function costPerThousand(finding: FindingSummary): string | null {
+  if (!costIsStated(finding)) return null;
   const series = seriesForFinding(finding);
   if (!series) return null;
   const value = finding.estimated_monthly_cost / (series / 1000);
@@ -532,6 +535,7 @@ function FindingInspector({
     : "Unscored";
   const lcflMeta = lcflStatusMeta(finding.lcfl_status);
   const series = seriesForFinding(finding);
+  const findingCost = costCoverage(finding);
 
   return (
     <Card className="sticky top-20 h-fit overflow-hidden border-primary/20 bg-card/85 shadow-[0_18px_80px_rgba(15,23,42,0.22)] backdrop-blur">
@@ -565,9 +569,13 @@ function FindingInspector({
               <DollarSign aria-hidden="true" className="h-3.5 w-3.5" />
               <span className="font-mono text-[10px] uppercase tracking-wider">Waste</span>
             </div>
-            <p className="mt-2 font-mono text-lg font-semibold tabular-nums text-severity-critical">
-              {formatUsd(finding.estimated_monthly_cost)}
-            </p>
+            <CostEstimateValue
+              formattedKnownValue={formatUsd(finding.estimated_monthly_cost)}
+              coverage={findingCost}
+              className="mt-2 block font-mono text-lg font-semibold tabular-nums text-severity-critical"
+              unavailableClassName="text-muted-foreground"
+              testId="finding-inspector-cost"
+            />
             <div className="mt-2">
               <EstimateSourceBadge finding={finding} />
             </div>
@@ -587,7 +595,7 @@ function FindingInspector({
               <span className="font-mono text-[10px] uppercase tracking-wider">Fix ROI</span>
             </div>
             <p className="mt-2 font-mono text-lg font-semibold tabular-nums">
-              {roi.toFixed(0)}
+              {costCoverageComplete(findingCost) ? roi.toFixed(0) : '—'}
             </p>
           </div>
         </div>
@@ -1117,11 +1125,14 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
     columnHelper.accessor((row) => fixRoi(row), {
       id: 'fix_roi',
       header: 'Fix-ROI',
-      cell: (info) => (
-        <span className="font-mono tabular-nums text-xs text-muted-foreground">
-          {info.getValue<number>().toFixed(0)} $/min
-        </span>
-      ),
+      cell: (info) => {
+        const coverage = costCoverage(info.row.original);
+        return (
+          <span className="font-mono tabular-nums text-xs text-muted-foreground">
+            {costCoverageComplete(coverage) ? `${info.getValue<number>().toFixed(0)} $/min` : '—'}
+          </span>
+        );
+      },
       sortingFn: (a, b) => fixRoi(a.original) - fixRoi(b.original),
     }),
     columnHelper.accessor("estimated_monthly_cost", {
@@ -1133,16 +1144,31 @@ export function EnhancedFindingsTable({ data, licenseKey }: Props) {
           Est. Cost <ArrowUpDown aria-hidden="true" className="h-3 w-3" />
         </button>
       ),
-      cell: (info) => (
+      cell: (info) => {
+        const coverage = costCoverage(info.row.original);
+        return (
         <div className="flex flex-col items-start gap-1">
           <span className="font-mono text-sm text-severity-critical font-medium tabular-nums">
             {/* Audit batch rank=16 — locale-locked en-US formatter avoids SSR
                 vs client-hydration thousands-separator divergence. */}
-            {formatUsd(info.getValue())}
+            <CostEstimateValue
+              formattedKnownValue={formatUsd(info.getValue())}
+              coverage={coverage}
+              unavailableClassName="text-muted-foreground"
+            />
           </span>
           <EstimateSourceBadge finding={info.row.original} />
         </div>
-      ),
+        );
+      },
+      sortingFn: (a, b) => {
+        const aStated = costIsStated(a.original);
+        const bStated = costIsStated(b.original);
+        if (aStated !== bStated) return aStated ? 1 : -1;
+        return aStated
+          ? a.original.estimated_monthly_cost - b.original.estimated_monthly_cost
+          : 0;
+      },
     }),
     columnHelper.accessor("confidence", {
       header: ({ column }) => (

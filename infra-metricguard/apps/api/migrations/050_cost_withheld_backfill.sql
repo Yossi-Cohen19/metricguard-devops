@@ -1,0 +1,18 @@
+-- 050_cost_withheld_backfill.sql
+--
+-- Backfill cost_withheld = FALSE for every row where it is NULL.
+--
+-- Rationale (frontend-costdash review, 2026-08-08): rows ingested before
+-- the withhold feature existed came from CLIs that ALWAYS computed and
+-- stated a cost — withholding was not representable, so NULL on those
+-- rows means "the flag predates the row", never "the producer withheld".
+-- Without this backfill, the dashboard's tri-state rendering would show
+-- every historical finding as "estimate unavailable" instead of its real
+-- stated dollar figure (corpus-wide visible regression).
+--
+-- Safe by timing: the tri-state write path (explicit true/false/NULL)
+-- ships in the same deploy as this migration; no deployed producer has
+-- ever written a genuine "unknown" row, so at the moment this runs,
+-- every NULL is a legacy-stated row. New rows after this deploy carry
+-- the explicit tri-state from ingest.
+UPDATE findings SET cost_withheld = FALSE WHERE cost_withheld IS NULL;

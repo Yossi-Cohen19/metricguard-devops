@@ -1,5 +1,6 @@
 import type { FindingSummary } from "@/lib/api";
 import { classifierSignalSortRank } from "@/lib/findings/trace-labels";
+import { costIsStated, summarizeCostCoverage } from "@/lib/findings/cost-state";
 
 const severityOrder: Record<string, number> = {
   critical: 0,
@@ -14,6 +15,9 @@ export type FindingIssueSummary = FindingSummary & {
   issue_line_count: number;
   issue_finding_ids: string[];
   issue_lines: FindingSummary[];
+  cost_known_count: number;
+  cost_withheld_count: number;
+  cost_unknown_count: number;
 };
 
 function keyPart(value: string | null | undefined): string {
@@ -62,8 +66,13 @@ function compareWorstClassification(a: FindingSummary, b: FindingSummary): numbe
     (severityOrder[b.severity] ?? 99);
   if (bySeverity !== 0) return bySeverity;
 
-  const byCost = (b.estimated_monthly_cost ?? 0) - (a.estimated_monthly_cost ?? 0);
-  if (byCost !== 0) return byCost;
+  const aStated = costIsStated(a);
+  const bStated = costIsStated(b);
+  if (aStated !== bStated) return bStated ? 1 : -1;
+  if (aStated) {
+    const byCost = (b.estimated_monthly_cost ?? 0) - (a.estimated_monthly_cost ?? 0);
+    if (byCost !== 0) return byCost;
+  }
 
   return compareLatestLocation(a, b);
 }
@@ -84,10 +93,6 @@ function maxNumber(values: Array<number | null | undefined>): number | undefined
   return Math.max(...finite);
 }
 
-function sumMonthlyCost(lines: FindingSummary[]): number {
-  return lines.reduce((sum, finding) => sum + (finding.estimated_monthly_cost ?? 0), 0);
-}
-
 function buildIssue(lines: FindingSummary[], key: string): FindingIssueSummary {
   const fallbackLine = lines[0];
   if (!fallbackLine) {
@@ -97,6 +102,7 @@ function buildIssue(lines: FindingSummary[], key: string): FindingIssueSummary {
   const latestLocation = [...lines].sort(compareLatestLocation)[0] ?? fallbackLine;
   const worstClassification = [...lines].sort(compareWorstClassification)[0] ?? latestLocation;
   const worstSeverity = [...lines].sort(compareWorstSeverity)[0] ?? latestLocation;
+  const cost = summarizeCostCoverage(lines);
 
   return {
     ...latestLocation,
@@ -105,7 +111,13 @@ function buildIssue(lines: FindingSummary[], key: string): FindingIssueSummary {
     classification: worstClassification.classification,
     matched_gate: worstClassification.matched_gate,
     ssa_sink: worstClassification.ssa_sink,
-    estimated_monthly_cost: sumMonthlyCost(lines),
+    estimated_monthly_cost: cost.knownTotal,
+    cost_withheld:
+      cost.knownCount === cost.totalCount
+        ? false
+        : cost.withheldCount === cost.totalCount
+          ? true
+          : null,
     confidence: maxNumber(lines.map((finding) => finding.confidence)) ?? latestLocation.confidence,
     confidence_score:
       maxNumber(lines.map((finding) => finding.confidence_score)) ??
@@ -120,6 +132,9 @@ function buildIssue(lines: FindingSummary[], key: string): FindingIssueSummary {
     issue_line_count: issueLines.length,
     issue_finding_ids: issueLines.map((finding) => finding.id),
     issue_lines: issueLines,
+    cost_known_count: cost.knownCount,
+    cost_withheld_count: cost.withheldCount,
+    cost_unknown_count: cost.unknownCount,
   };
 }
 

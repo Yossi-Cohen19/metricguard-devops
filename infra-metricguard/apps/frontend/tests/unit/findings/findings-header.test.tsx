@@ -13,6 +13,7 @@ function f(partial: Partial<FindingSummary>): FindingSummary {
     file_path: 'f',
     confidence: 0.9,
     estimated_monthly_cost: 0,
+    cost_withheld: false,
     status: 'open',
     owner: '',
     fingerprint: 'fp',

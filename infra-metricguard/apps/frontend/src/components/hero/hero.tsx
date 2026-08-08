@@ -9,6 +9,8 @@ import { HeroAllClean } from "./hero-all-clean";
 import { HeroCodePanel } from "./hero-code-panel.client";
 import { HeroDollarGlow } from "./hero-dollar-glow.client";
 import { HeroCanvaShare } from "./hero-canva-share.client";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
+import { costCoverage, costIsStated } from "@/lib/findings/cost-state";
 
 export interface HeroFinding {
   id: string;
@@ -20,6 +22,7 @@ export interface HeroFinding {
   dangerVar: string;
   ssaTrace: string;
   monthlyCost: number;
+  costWithheld?: boolean | null;
   costMath: string;
   vendor: string;
   estimateSource?: EstimateSource;
@@ -65,7 +68,10 @@ function formatHeroUsd(amount: number): string {
 function rankedHeroFindings(findings: HeroFinding[], activeId: string): HeroFinding[] {
   const unique = new Map(findings.map((finding) => [finding.id, finding]));
   return Array.from(unique.values()).sort((a, b) => {
-    if (b.monthlyCost !== a.monthlyCost) return b.monthlyCost - a.monthlyCost;
+    const aStated = costIsStated({ estimated_monthly_cost: a.monthlyCost, cost_withheld: a.costWithheld });
+    const bStated = costIsStated({ estimated_monthly_cost: b.monthlyCost, cost_withheld: b.costWithheld });
+    if (aStated !== bStated) return bStated ? 1 : -1;
+    if (aStated && b.monthlyCost !== a.monthlyCost) return b.monthlyCost - a.monthlyCost;
     if (a.id === activeId) return -1;
     if (b.id === activeId) return 1;
     return a.file.localeCompare(b.file);
@@ -160,6 +166,14 @@ export function Hero(props: HeroProps) {
   const showRankedRail = ranked.length > 1;
   const sourceLabel = finding.estimateSourceLabel ?? estimateSourceLabel(finding.estimateSource);
   const sourceBadgeClass = estimateSourceBadgeClass(finding.estimateSource);
+  const findingCost = costCoverage({
+    estimated_monthly_cost: finding.monthlyCost,
+    cost_withheld: finding.costWithheld,
+  });
+  const findingCostStated = costIsStated({
+    estimated_monthly_cost: finding.monthlyCost,
+    cost_withheld: finding.costWithheld,
+  });
   return (
     <article
       data-hero-variant="happy"
@@ -253,7 +267,12 @@ export function Hero(props: HeroProps) {
                   </div>
                   <div className="rounded-md border border-white/10 bg-black/25 p-3">
                     <p className="text-[10px] uppercase tracking-wider text-neutral-400">Impact</p>
-                    <p className="mt-1 font-mono text-xs text-red-100">${finding.monthlyCost.toLocaleString()}/mo</p>
+                    <CostEstimateValue
+                      formattedKnownValue={`${formatHeroUsd(finding.monthlyCost)}/mo`}
+                      coverage={findingCost}
+                      className="mt-1 block font-mono text-xs text-red-100"
+                      unavailableClassName="text-neutral-400"
+                    />
                   </div>
                 </div>
               </div>
@@ -302,11 +321,25 @@ export function Hero(props: HeroProps) {
               {sourceLabel}
             </span>
           </div>
-          <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
-            <HeroDollarGlow amount={finding.monthlyCost} />
+          {findingCostStated ? (
+            <p className="flex items-baseline" aria-label={`Projected monthly impact ${finding.monthlyCost} dollars`}>
+              <HeroDollarGlow amount={finding.monthlyCost} />
+            </p>
+          ) : (
+            <CostEstimateValue
+              formattedKnownValue={formatHeroUsd(finding.monthlyCost)}
+              coverage={findingCost}
+              className="text-3xl font-bold text-neutral-200"
+              unavailableClassName="text-neutral-400"
+              testId="hero-cost-unavailable"
+            />
+          )}
+          <p className="text-sm leading-6 text-neutral-400">
+            {findingCostStated
+              ? `If shipped to production on the ${finding.vendor} tier.`
+              : "Cost is not included in portfolio totals until an estimate is available."}
           </p>
-          <p className="text-sm leading-6 text-neutral-400">If shipped to production on the {finding.vendor} tier.</p>
-          {finding.monthlyCost > 0 && (
+          {findingCostStated && finding.monthlyCost > 0 && (
             <div className="w-full rounded-lg border border-white/10 bg-black/20 p-3">
               <p
                 data-testid="hero-cost-math"
@@ -357,9 +390,15 @@ export function Hero(props: HeroProps) {
                       >
                         <span className="font-mono text-[10px] text-neutral-400">{index + 1}</span>
                         <span className="min-w-0 truncate font-mono">{candidate.ruleId}</span>
-                        <span className={active ? "font-mono text-severity-critical" : "font-mono text-neutral-400"}>
-                          {formatHeroUsd(candidate.monthlyCost)}
-                        </span>
+                        <CostEstimateValue
+                          formattedKnownValue={formatHeroUsd(candidate.monthlyCost)}
+                          coverage={costCoverage({
+                            estimated_monthly_cost: candidate.monthlyCost,
+                            cost_withheld: candidate.costWithheld,
+                          })}
+                          className={active ? "font-mono text-severity-critical" : "font-mono text-neutral-400"}
+                          unavailableClassName="text-neutral-400"
+                        />
                       </Link>
                     </li>
                   );

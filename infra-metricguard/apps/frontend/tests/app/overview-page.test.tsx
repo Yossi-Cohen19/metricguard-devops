@@ -18,6 +18,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     fetchOverview: vi.fn().mockResolvedValue({
       total_scans: 1284, open_findings_count: 47, resolved_findings_count: 219,
       team_count: 6, suppressed_count: 3, total_estimated_cost: 8400,
+      open_cost_withheld_count: 0, open_cost_unknown_count: 0,
       potential_savings: 6000, resolved_savings: 1200, policy_pass_rate: 0.87,
     }),
     fetchTimeline: vi.fn().mockResolvedValue([]),
@@ -66,6 +67,7 @@ describe("OverviewPage (Increment 4)", () => {
     expect(screen.getByRole("status", { name: /loading hero finding/i })).toBeInTheDocument();
     expect(container.querySelector('[data-testid="overview-section-cost-hotspot-treemap"]')).toBeNull();
     expect(screen.queryByText("Cost Hotspot")).not.toBeInTheDocument();
+    expect(screen.getByTestId('overview-cost-trend-unavailable')).toHaveTextContent('Cost trend unavailable');
   });
 
   it("exports experimental_ppr = true for PPR opt-in", async () => {

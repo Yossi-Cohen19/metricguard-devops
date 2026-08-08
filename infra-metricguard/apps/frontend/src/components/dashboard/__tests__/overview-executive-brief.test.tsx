@@ -10,6 +10,8 @@ const cleanOverview: FinOpsOverview = {
   potential_savings: 0,
   resolved_savings: 0,
   open_findings_count: 0,
+  open_cost_withheld_count: 0,
+  open_cost_unknown_count: 0,
   resolved_findings_count: 0,
   suppressed_count: 0,
   total_scans: 3,
@@ -33,17 +35,58 @@ describe('<OverviewExecutiveBrief /> clean posture treatment', () => {
       repository: 'repo',
       rule_id: 'MG-GO-001',
       estimated_monthly_cost: 0,
+      cost_withheld: true,
       display_estimate_source: 'withheld',
     } as FindingSummary;
     render(
       <OverviewExecutiveBrief
-        overview={{ ...cleanOverview, open_findings_count: 1 }}
+        overview={{ ...cleanOverview, open_findings_count: 1, open_cost_withheld_count: 1 }}
         findings={[withheld]}
       />,
     );
 
     expect(screen.getByText('Series estimates withheld')).toBeInTheDocument();
     expect(screen.queryByText('Default estimates')).not.toBeInTheDocument();
+  });
+
+  it('does not celebrate an active real-zero finding as a clean scan', () => {
+    const zero = {
+      id: 'real-zero',
+      repository: 'repo',
+      rule_id: 'MG-GO-001',
+      estimated_monthly_cost: 0,
+      cost_withheld: false,
+    } as FindingSummary;
+    render(
+      <OverviewExecutiveBrief
+        overview={{ ...cleanOverview, open_findings_count: 1 }}
+        findings={[zero]}
+      />,
+    );
+
+    expect(screen.getByText('At-risk portfolio')).toBeInTheDocument();
+    expect(screen.queryByText('Clean Scan Posture')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('overview-clean-posture-pulse')).not.toBeInTheDocument();
+    expect(screen.getByTestId('overview-portfolio-cost')).toHaveTextContent('$0');
+  });
+
+  it('discloses a known subtotal when overview coverage is partial', () => {
+    render(
+      <OverviewExecutiveBrief
+        overview={{
+          ...cleanOverview,
+          total_estimated_cost: 125,
+          open_findings_count: 3,
+          open_cost_withheld_count: 1,
+          open_cost_unknown_count: 1,
+        }}
+        findings={[]}
+      />,
+    );
+
+    expect(screen.getByTestId('overview-portfolio-cost')).toHaveTextContent(
+      '$125 known · estimate withheld for 1 finding; estimate unavailable for 1 finding',
+    );
   });
 });
 

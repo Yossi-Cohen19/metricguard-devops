@@ -6,6 +6,8 @@ import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import type { FindingSummary } from "@/lib/api";
 import { SPRING } from "@/lib/motion";
+import { summarizeCostCoverage } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
@@ -33,7 +35,7 @@ export function FindingsBulkActionBar({
     if (timerRef.current) clearTimeout(timerRef.current);
   }, []);
 
-  const totalSavings = selected.reduce((s, f) => s + (f.estimated_monthly_cost || 0), 0);
+  const cost = summarizeCostCoverage(selected);
   const totalMinutes = selected.reduce((s, f) => s + (f.estimated_fix_minutes || 0), 0);
 
   const fire = useCallback((status: BulkStatus) => {
@@ -89,7 +91,11 @@ export function FindingsBulkActionBar({
               <span className="font-semibold tabular-nums">
                 {selected.length} line{selected.length === 1 ? "" : "s"} selected
               </span>
-              <span className="text-xs text-muted-foreground tabular-nums">{formatUsd(totalSavings)} savings if resolved</span>
+              <CostEstimateValue
+                formattedKnownValue={`${formatUsd(cost.knownTotal)} savings if resolved`}
+                coverage={cost}
+                className="text-xs text-muted-foreground tabular-nums"
+              />
               <span className="text-xs text-muted-foreground tabular-nums">~{totalMinutes} minutes if fixed</span>
             </div>
             {error && (

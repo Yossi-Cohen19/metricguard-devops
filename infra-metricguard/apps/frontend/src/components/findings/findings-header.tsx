@@ -7,6 +7,8 @@ import {
   type ClassifierSignalKey,
 } from '@/lib/findings/trace-labels';
 import { buildFindingIssues, countIssueLines } from '@/lib/findings/issue-groups';
+import { summarizeCostCoverage } from '@/lib/findings/cost-state';
+import { CostEstimateValue } from '@/components/findings/cost-estimate-value';
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
@@ -57,11 +59,9 @@ export function FindingsHeader({
     : [];
   const openIssues = buildFindingIssues(openLines);
   const openLineCount = countIssueLines(openIssues);
-  const total = hasFindings
-    ? openIssues.reduce((acc, f) => acc + (f.estimated_monthly_cost || 0), 0)
-    : 0;
+  const cost = summarizeCostCoverage(openLines);
   const classificationCounts = classificationSummary(openIssues);
-  const dollarColor = total > 0 ? 'var(--mg-danger)' : undefined;
+  const dollarColor = cost.knownTotal > 0 ? 'var(--mg-danger)' : undefined;
 
   return (
     <div>
@@ -88,7 +88,10 @@ export function FindingsHeader({
             className="font-mono tabular-nums"
             style={dollarColor ? { color: dollarColor } : undefined}
           >
-            {formatUsd(total)}/mo at risk
+            <CostEstimateValue
+              formattedKnownValue={`${formatUsd(cost.knownTotal)}/mo at risk`}
+              coverage={cost}
+            />
           </span>
           {classificationCounts.map(({ key, label, count }) => (
             <span key={key}>

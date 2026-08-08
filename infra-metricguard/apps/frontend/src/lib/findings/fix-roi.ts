@@ -1,4 +1,5 @@
 import type { FindingSummary } from '@/lib/api';
+import { costIsStated } from '@/lib/findings/cost-state';
 
 /**
  * Per-bucket median fix-minutes used as the floor when a finding has no
@@ -21,7 +22,8 @@ export type FixEffortBucket = keyof typeof FIX_EFFORT_BUCKET_MEDIAN_MIN;
  * estimated_monthly_cost desc) and to rank the Top of Backlog rail.
  * Pure function — easy to memoize on the client and reuse server-side.
  */
-export function fixRoi(f: Pick<FindingSummary, 'estimated_monthly_cost' | 'estimated_fix_minutes' | 'fix_effort'>): number {
+export function fixRoi(f: Pick<FindingSummary, 'estimated_monthly_cost' | 'cost_withheld' | 'estimated_fix_minutes' | 'fix_effort'>): number {
+  if (!costIsStated(f)) return 0;
   const cost = f.estimated_monthly_cost ?? 0;
   if (cost <= 0) return 0;
 
@@ -43,6 +45,10 @@ export function fixRoi(f: Pick<FindingSummary, 'estimated_monthly_cost' | 'estim
  * Sort comparator — desc by fixRoi, stable tiebreak on estimated_monthly_cost desc.
  */
 export function compareByFixRoiDesc(a: FindingSummary, b: FindingSummary): number {
+  const aStated = costIsStated(a);
+  const bStated = costIsStated(b);
+  if (aStated !== bStated) return bStated ? 1 : -1;
+  if (!aStated) return a.id.localeCompare(b.id);
   const ar = fixRoi(a);
   const br = fixRoi(b);
   if (br !== ar) return br - ar;

@@ -20,6 +20,8 @@ import { safeAuth } from "@/lib/auth-helper";
 import { fetchFindingDetail, fetchOrgSettings, type FindingDetail, type OrgScaleProfile } from "@/lib/api";
 import { estimateSourceLabel, estimateSourceTone, withResolvedImpact } from "@/lib/impact-methodology";
 import { cn } from "@/lib/utils";
+import { costCoverage } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 // Static example payload used ONLY when neither auth nor a license key is
 // available (development mode without Clerk + no DB row). Authenticated
@@ -307,9 +309,13 @@ async function renderFindingDetailPage({
               <DollarSign aria-hidden="true" className="h-4 w-4" />
               <span className="text-xs">Estimated monthly impact</span>
             </div>
-            <p className="mt-1 text-2xl font-bold text-severity-critical tabular-nums">
-              ${finding.estimated_monthly_cost.toLocaleString()}
-            </p>
+            <CostEstimateValue
+              formattedKnownValue={`$${finding.estimated_monthly_cost.toLocaleString()}`}
+              coverage={costCoverage(finding)}
+              className="mt-1 block text-2xl font-bold text-severity-critical tabular-nums"
+              unavailableClassName="text-muted-foreground"
+              testId="finding-detail-primary-cost"
+            />
             <Badge
               variant="outline"
               className={cn("mt-2 font-mono text-[10px] uppercase tracking-wider", estimateSourceTone(finding.display_estimate_source))}

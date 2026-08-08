@@ -49,6 +49,7 @@ const finding: FindingSummary = {
   file_path: 'internal/metrics/orders.go',
   confidence: 0.96,
   estimated_monthly_cost: 4200,
+  cost_withheld: false,
   status: 'open',
   owner: '@platform/observability',
   fingerprint: 'fp-1',

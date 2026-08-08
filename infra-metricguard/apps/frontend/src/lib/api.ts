@@ -144,6 +144,10 @@ export interface FindingSummary {
   code_snippet?: string;
   confidence: number;
   estimated_monthly_cost: number;
+  // Monetary availability is independent from series/cardinality. False is
+  // the only stated-cost state (including a real $0); true means the producer
+  // deliberately withheld the estimate; null means historical/unknown.
+  cost_withheld?: boolean | null;
   status: string;
   owner: string;
   fingerprint: string;
@@ -259,6 +263,7 @@ export interface FindingDetail {
   code_after: string[];
   remediation_hint: string;
   estimated_monthly_cost: number;
+  cost_withheld?: boolean | null;
   // Explicit null = the scanner WITHHELD the series estimate; a number
   // (including 0) is a stated estimate.
   metric_cardinality: number | null;
@@ -344,6 +349,9 @@ export interface FinOpsOverview {
   open_findings_count: number;
   resolved_findings_count: number;
   suppressed_count: number;
+  // Both populations are excluded from the numeric open-cost subtotal.
+  open_cost_withheld_count: number;
+  open_cost_unknown_count: number;
   total_scans: number;
   team_count: number;
   policy_pass_rate: number;

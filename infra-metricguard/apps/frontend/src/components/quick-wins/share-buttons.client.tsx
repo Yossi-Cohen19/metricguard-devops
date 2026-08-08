@@ -106,19 +106,22 @@ export function ShareButtons({ finding, size = 'square' }: ShareButtonsProps) {
 export interface QuickWinShareButtonProps {
   findingId: string;
   ruleId: string;
+  monthlySavings: number;
+  costWithheld?: boolean | null;
 }
 
-export function QuickWinShareButton({ findingId, ruleId }: QuickWinShareButtonProps) {
+export function QuickWinShareButton({ findingId, ruleId, monthlySavings, costWithheld }: QuickWinShareButtonProps) {
   const [open, setOpen] = useState(false);
   const finding: FindingCardInput = {
     ruleId,
     title: ruleId,
-    monthlySavings: 0,
+    monthlySavings,
     rank: 0,
     totalCount: 0,
     snippet: '',
     dangerousVar: '',
   };
+  const estimateUnavailable = costWithheld !== false || !Number.isFinite(monthlySavings);
   void findingId;
   return (
     <>
@@ -126,13 +129,15 @@ export function QuickWinShareButton({ findingId, ruleId }: QuickWinShareButtonPr
         variant="ghost"
         size="sm"
         aria-label="Share to Canva"
-        title={`Share ${ruleId} to Canva`}
         data-rule-id={ruleId}
+        disabled={estimateUnavailable}
+        aria-disabled={estimateUnavailable}
+        title={estimateUnavailable ? "Share unavailable while the cost estimate is unavailable" : `Share ${ruleId} to Canva`}
         onClick={() => setOpen(true)}
       >
         <Share2 className="h-4 w-4" aria-hidden />
       </Button>
-      {open && (
+      {open && !estimateUnavailable && (
         <CanvaShareDialog
           open={open}
           finding={finding}

@@ -40,6 +40,7 @@ function makeFinding(monthlyCost: number, costMath: string): HeroFinding {
     dangerVar: 'user.ID',
     ssaTrace: 'user.ID → labels.user_id → [∞ cardinality]',
     monthlyCost,
+    costWithheld: false,
     costMath,
     vendor: 'Prometheus',
   };
@@ -77,5 +78,14 @@ describe('<Hero/> cost-math line (Task 6.12 — GAP 13)', () => {
       />,
     );
     expect(screen.queryByTestId('hero-cost-math')).toBeNull();
+  });
+
+  it('renders withheld stale numeric cost as unavailable and suppresses cost math', () => {
+    const finding = { ...makeFinding(650, 'must not render'), costWithheld: true };
+    render(<Hero variant="happy" finding={finding} totalFindings={1} />);
+
+    expect(screen.getByTestId('hero-cost-unavailable')).toHaveTextContent('— estimate withheld');
+    expect(screen.queryByLabelText(/650 dollars/i)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('hero-cost-math')).not.toBeInTheDocument();
   });
 });

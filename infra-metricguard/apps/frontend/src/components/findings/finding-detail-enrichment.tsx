@@ -5,6 +5,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FindingClassificationBadge } from "@/components/findings/finding-classification-badge";
 import { buildImpactFormula, estimateSourceLabel, estimateSourceTone } from "@/lib/impact-methodology";
 import { cn } from "@/lib/utils";
+import { costCoverage, costIsStated } from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 function hasText(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
@@ -106,7 +108,11 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
       ? null
       : formula.cardinality || finding.metric_cardinality || 0;
   const monthly = finding.estimated_monthly_cost || 0;
-  const costPerThousand = series !== null && series > 0 ? monthly / (series / 1000) : 0;
+  const coverage = costCoverage(finding);
+  const statedCost = costIsStated(finding);
+  const costPerThousand = statedCost && series !== null && series > 0
+    ? monthly / (series / 1000)
+    : null;
   return (
     <Card data-testid="finding-economic-breakdown">
       <CardHeader>
@@ -124,7 +130,13 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
       <CardContent className="grid gap-3 sm:grid-cols-3">
         <div>
           <p className="text-xs text-muted-foreground">Estimated monthly impact</p>
-          <p className="text-lg font-semibold tabular-nums">${monthly.toLocaleString()}</p>
+          <CostEstimateValue
+            formattedKnownValue={`$${monthly.toLocaleString()}`}
+            coverage={coverage}
+            className="block text-lg font-semibold tabular-nums"
+            unavailableClassName="text-muted-foreground"
+            testId="finding-economic-cost"
+          />
         </div>
         <div>
           <p className="text-xs text-muted-foreground">
@@ -138,12 +150,14 @@ export function FindingEconomicBreakdown({ finding }: { finding: FindingDetail }
         </div>
         <div>
           <p className="text-xs text-muted-foreground">Cost per 1k series</p>
-          {series !== null ? (
+          {costPerThousand !== null ? (
             <p className="text-lg font-semibold tabular-nums">
               ${costPerThousand.toLocaleString(undefined, { maximumFractionDigits: 2 })}
             </p>
           ) : (
-            <p className="text-lg font-semibold text-muted-foreground">—</p>
+            <p className="text-lg font-semibold text-muted-foreground">
+              {statedCost ? "—" : finding.cost_withheld === true ? "— estimate withheld" : "— estimate unavailable"}
+            </p>
           )}
         </div>
         <div className="sm:col-span-3 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">

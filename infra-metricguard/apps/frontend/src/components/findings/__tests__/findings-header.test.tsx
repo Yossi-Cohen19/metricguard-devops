@@ -19,6 +19,7 @@ function finding(
     file_path: "metrics.go",
     confidence: 0.9,
     estimated_monthly_cost: cost,
+    cost_withheld: false,
     status,
     owner: "@team",
     fingerprint: `fp-${id}`,

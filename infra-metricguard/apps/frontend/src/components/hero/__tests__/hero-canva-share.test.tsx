@@ -38,6 +38,7 @@ const SAMPLE_FINDING: HeroFinding = {
   dangerVar: 'user.ID',
   ssaTrace: 'user.ID → labels.user_id → [∞ cardinality]',
   monthlyCost: 650,
+  costWithheld: false,
   costMath: '100,000 values x $0.0065/series/mo = $650/mo',
   vendor: 'Prometheus',
 };

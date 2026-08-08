@@ -6,6 +6,7 @@
 // React) so the mapping can be unit-tested in isolation.
 
 import type { FindingDetail } from "@/lib/api";
+import { costCoverage, costCoverageText } from "@/lib/findings/cost-state";
 import type { FindingTraceStage } from "@/components/findings/finding-trace-flow";
 import { humanizeClassifierSignal } from "@/lib/findings/trace-labels";
 
@@ -143,10 +144,11 @@ export function buildTaintTraceModel(finding: FindingDetail): TaintTraceModel | 
     },
   ];
 
-  const cost = finding.estimated_monthly_cost ?? 0;
-  const costLabel = cost > 0
-    ? `~$${cost.toLocaleString()}/mo`
-    : "No cost estimate";
+  const cost = finding.estimated_monthly_cost;
+  const costLabel = costCoverageText(
+    `~$${cost.toLocaleString()}/mo`,
+    costCoverage(finding),
+  );
 
   return {
     sourceLine,

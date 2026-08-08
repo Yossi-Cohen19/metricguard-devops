@@ -31,6 +31,7 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
     code_after: [],
     remediation_hint: "Remove the user_id label.",
     estimated_monthly_cost: 2400,
+    cost_withheld: false,
     metric_cardinality: 400000,
     status: "open",
     jira_issue_key: "",
@@ -161,8 +162,7 @@ describe("FindingEconomicBreakdown withheld series", () => {
     );
     const card = screen.getByTestId("finding-economic-breakdown");
     expect(card).toHaveTextContent("Modeled cardinality");
-    expect(card).not.toHaveTextContent("—");
-    const value = card.querySelectorAll("p.text-lg")[1];
+    const value = screen.getByText("Modeled cardinality").nextElementSibling;
     expect(value).toHaveTextContent("0");
   });
 });

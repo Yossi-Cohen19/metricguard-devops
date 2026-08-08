@@ -26,6 +26,7 @@ function makeFinding(overrides: Partial<FindingDetail> = {}): FindingDetail {
     code_after: [],
     remediation_hint: "",
     estimated_monthly_cost: 8400,
+    cost_withheld: false,
     metric_cardinality: 1_000_000,
     status: "open",
     jira_issue_key: "",
@@ -149,7 +150,7 @@ describe("buildTaintTraceModel", () => {
       estimated_monthly_cost: 0,
     });
     expect(model.verdict.level).toBe("True danger");
-    expect(model.verdict.costLabel).toBe("No cost estimate");
+    expect(model.verdict.costLabel).toBe("~$0/mo");
   });
 
   it("renders an LCFL stage only when live-cardinality fields are present", () => {

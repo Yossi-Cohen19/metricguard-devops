@@ -9,6 +9,8 @@ const overview: FinOpsOverview = {
   potential_savings: 0,
   resolved_savings: 0,
   open_findings_count: 0,
+  open_cost_withheld_count: 0,
+  open_cost_unknown_count: 0,
   resolved_findings_count: 0,
   suppressed_count: 0,
   total_scans: 2,
@@ -37,6 +39,7 @@ describe('<OverviewExecutiveBrief /> CTA routing', () => {
         file_path: 'a.go',
         confidence: 0.9,
         estimated_monthly_cost: 50,
+        cost_withheld: false,
         status: 'open',
         owner: '',
         fingerprint: 'fp-low',
@@ -52,6 +55,7 @@ describe('<OverviewExecutiveBrief /> CTA routing', () => {
         file_path: 'b.go',
         confidence: 0.99,
         estimated_monthly_cost: 5000,
+        cost_withheld: false,
         status: 'open',
         owner: '',
         fingerprint: 'fp-high',
@@ -65,5 +69,30 @@ describe('<OverviewExecutiveBrief /> CTA routing', () => {
       'href',
       '/findings/expensive',
     );
+  });
+
+  it('ranks largest label by known dollars, not by grouped child count', () => {
+    const tinyMany = {
+      id: 'tiny-many', rule_id: 'MG-GO-001', severity: 'high', message: 'tiny',
+      repository: 'repo', file_path: 'tiny.go', confidence: 1,
+      estimated_monthly_cost: 2, cost_withheld: false, status: 'open', owner: '',
+      fingerprint: 'tiny', category: '', created_at: '2026-06-11',
+      cost_known_count: 2, cost_withheld_count: 0, cost_unknown_count: 0,
+    } as FindingSummary & { cost_known_count: number; cost_withheld_count: number; cost_unknown_count: number };
+    const expensiveOne = {
+      ...tinyMany, id: 'expensive-one', rule_id: 'MG-GO-002', file_path: 'expensive.go',
+      fingerprint: 'expensive', estimated_monthly_cost: 10_000, cost_known_count: 1,
+    };
+
+    render(
+      <OverviewExecutiveBrief
+        overview={{ ...overview, total_estimated_cost: 10_002, open_findings_count: 3 }}
+        findings={[tinyMany, expensiveOne]}
+      />,
+    );
+    expect(screen.getByRole('link', { name: /open highest roi issue/i })).toHaveAttribute(
+      'href', '/findings/expensive-one',
+    );
+    expect(screen.getByTestId('overview-largest-cost')).toHaveTextContent('$10,000/mo');
   });
 });

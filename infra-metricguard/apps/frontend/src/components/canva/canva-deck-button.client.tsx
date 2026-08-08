@@ -8,9 +8,10 @@ import type { DeckInput } from '@/lib/canva/design-builder';
 
 export interface CanvaDeckButtonProps {
   deck: Omit<DeckInput, 'seedAssetIds'>;
+  disabledReason?: string;
 }
 
-export function CanvaDeckButton({ deck }: CanvaDeckButtonProps) {
+export function CanvaDeckButton({ deck, disabledReason }: CanvaDeckButtonProps) {
   const [busy, setBusy] = useState(false);
   async function onClick() {
     setBusy(true);
@@ -30,7 +31,13 @@ export function CanvaDeckButton({ deck }: CanvaDeckButtonProps) {
     }
   }
   return (
-    <Button onClick={onClick} disabled={busy} className="bg-purple-600 hover:bg-purple-700 text-white" aria-label="Export Deck">
+    <Button
+      onClick={onClick}
+      disabled={busy || Boolean(disabledReason)}
+      title={disabledReason}
+      className="bg-purple-600 hover:bg-purple-700 text-white"
+      aria-label={disabledReason ? `Export Deck unavailable: ${disabledReason}` : "Export Deck"}
+    >
       {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden /> : <FileText className="mr-2 h-4 w-4" aria-hidden />}
       Export Deck
     </Button>

@@ -6,7 +6,7 @@ function f(partial: Partial<FindingSummary>): FindingSummary {
   return {
     id: 'x', rule_id: 'MG-GO-001', severity: 'high', message: '',
     repository: 'r', file_path: 'f', confidence: 0.9,
-    estimated_monthly_cost: 0, status: 'open', owner: '',
+    estimated_monthly_cost: 0, cost_withheld: false, status: 'open', owner: '',
     fingerprint: 'fp', category: '', created_at: '2026-05-01',
     ...partial,
   };
@@ -48,5 +48,9 @@ describe('fixRoi', () => {
 
   it('returns 0 for zero-cost findings (never ranks above a real fix)', () => {
     expect(fixRoi(f({ estimated_monthly_cost: 0, estimated_fix_minutes: 60 }))).toBe(0);
+  });
+
+  it('returns 0 for a stale positive value when the estimate is unavailable', () => {
+    expect(fixRoi(f({ estimated_monthly_cost: 9999, cost_withheld: true }))).toBe(0);
   });
 });

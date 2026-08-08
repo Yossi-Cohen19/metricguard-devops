@@ -67,6 +67,7 @@ describe('<SprintCapacityPanel />', () => {
         selectedCount={3}
         selectedMinutes={120}
         selectedMonthlyCost={1500}
+        selectedCostCoverage={{ knownTotal: 1500, knownCount: 3, withheldCount: 0, unknownCount: 0, totalCount: 3 }}
         selectedIds={new Set(['a', 'b', 'c'])}
         onCreateJiraEpic={() => {}}
       />,

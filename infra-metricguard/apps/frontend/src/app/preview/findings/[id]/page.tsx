@@ -49,6 +49,7 @@ const BEFORE_ONLY_FIXTURE: FindingDetail = {
   remediation_hint:
     "Replace the raw path label with a bounded route template or remove it from the metric. Keep request-level path analysis in logs or traces.",
   estimated_monthly_cost: 8400,
+  cost_withheld: false,
   metric_cardinality: 2_400_000,
   status: "open",
   jira_issue_key: "",

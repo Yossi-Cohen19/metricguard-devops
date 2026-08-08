@@ -4,13 +4,14 @@ import { CanvaDeckButton } from './canva-deck-button.client';
 
 export interface CanvaFooterCtaProps {
   deck: Omit<DeckInput, 'seedAssetIds'>;
+  disabledReason?: string;
 }
 
 // Plan 4 Phase 3 Inc 13 Task 13.13 — gated footer CTA. Renders nothing
 // unless `NEXT_PUBLIC_FEATURE_CANVA=1`. The top-right PDF export button on
 // /overview is intentionally preserved alongside this: PDF is for board
 // decks, Canva is for editable presentations (Spec §4 section 9).
-export function CanvaFooterCta({ deck }: CanvaFooterCtaProps) {
+export function CanvaFooterCta({ deck, disabledReason }: CanvaFooterCtaProps) {
   if (!isCanvaEnabled()) return null;
   return (
     <section
@@ -23,7 +24,7 @@ export function CanvaFooterCta({ deck }: CanvaFooterCtaProps) {
           3 slides — cover, headline number, top wasters. Editable in Canva, ready for the CFO.
         </p>
       </div>
-      <CanvaDeckButton deck={deck} />
+      <CanvaDeckButton deck={deck} disabledReason={disabledReason} />
     </section>
   );
 }

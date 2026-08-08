@@ -3,12 +3,15 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { QuickWinShareButton } from '@/components/quick-wins/share-buttons.client';
 import { QuickWinsStagger } from '@/components/quick-wins/quick-wins-stagger.client';
+import { CostEstimateValue } from '@/components/findings/cost-estimate-value';
+import { costCoverage, costIsStated } from '@/lib/findings/cost-state';
 
 export type QuickWin = {
   id: string;
   ruleId: string;
   title: string;
   savedPerMo: number;
+  costWithheld?: boolean | null;
   effort: 'Low' | 'Med' | 'High';
   findingId: string;
 };
@@ -24,8 +27,13 @@ const fmtUsd = (n: number) => `$${n.toLocaleString('en-US')}`;
 
 export function QuickWins({ items }: { items: QuickWin[] }) {
   const ranked = [...items]
-    .map((w) => ({ ...w, roi: w.savedPerMo / EFFORT_WEIGHT[w.effort] }))
-    .sort((a, b) => b.roi - a.roi)
+    .map((w) => ({
+      ...w,
+      roi: costIsStated({ estimated_monthly_cost: w.savedPerMo, cost_withheld: w.costWithheld })
+        ? w.savedPerMo / EFFORT_WEIGHT[w.effort]
+        : null,
+    }))
+    .sort((a, b) => (b.roi ?? Number.NEGATIVE_INFINITY) - (a.roi ?? Number.NEGATIVE_INFINITY))
     .slice(0, 5);
 
   return (
@@ -37,16 +45,24 @@ export function QuickWins({ items }: { items: QuickWin[] }) {
             <div className="font-mono text-xs text-muted-foreground">{w.ruleId}</div>
             <div className="truncate">{w.title}</div>
           </div>
-          <div className="w-24 text-right font-mono tabular-nums text-emerald-500">
-            {fmtUsd(w.savedPerMo)}/mo
-          </div>
+          <CostEstimateValue
+            formattedKnownValue={`${fmtUsd(w.savedPerMo)}/mo`}
+            coverage={costCoverage({ estimated_monthly_cost: w.savedPerMo, cost_withheld: w.costWithheld })}
+            className="w-48 text-right font-mono tabular-nums text-emerald-500"
+            unavailableClassName="text-muted-foreground"
+          />
           <Badge variant={EFFORT_VARIANT[w.effort]} className="w-14 justify-center">
             {w.effort}
           </Badge>
           <Button asChild variant="outline" size="sm">
             <Link href={`/findings/${w.findingId}`}>Open</Link>
           </Button>
-          <QuickWinShareButton findingId={w.findingId} ruleId={w.ruleId} />
+          <QuickWinShareButton
+            findingId={w.findingId}
+            ruleId={w.ruleId}
+            monthlySavings={w.savedPerMo}
+            costWithheld={w.costWithheld}
+          />
         </div>
       ))}
     </QuickWinsStagger>

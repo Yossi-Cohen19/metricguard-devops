@@ -140,6 +140,7 @@ export const IMPACT_EXAMPLE = {
 
 type ImpactLike = {
   estimated_monthly_cost?: number;
+  cost_withheld?: boolean | null;
   // Explicit null = the scanner WITHHELD the series estimate (the API emits
   // JSON null, never omitting the key). undefined = a legacy payload that
   // simply never carried the field — the default-estimate path still applies.
@@ -399,7 +400,10 @@ export function withResolvedImpact<T extends ImpactLike>(
   const resolved = resolveFindingImpact(finding, profile);
   return {
     ...finding,
-    estimated_monthly_cost: resolved.monthlyCostUsd,
+    estimated_monthly_cost:
+      finding.cost_withheld === false
+        ? resolved.monthlyCostUsd
+        : finding.estimated_monthly_cost,
     metric_cardinality: finding.metric_cardinality,
     assumed_cardinality:
       resolved.source === "observed" ? finding.assumed_cardinality : resolved.cardinality,
@@ -447,6 +451,20 @@ export function buildImpactFormula(impact: ImpactLike): {
       shortText: "Series estimate withheld",
       vendor,
       cardinality: null,
+      unitPriceUsd: unitPrice,
+      monthlyCostUsd: monthly,
+      isObserved: false,
+    };
+  }
+  if (impact.cost_withheld !== false) {
+    const withheld = impact.cost_withheld === true;
+    return {
+      text: withheld
+        ? `Cost estimate withheld by the scanner for this ${label} finding. Absence of an estimate is not an absence of risk.`
+        : `Cost estimate unavailable for this ${label} finding. Absence of an estimate is not an absence of risk.`,
+      shortText: withheld ? "Cost estimate withheld" : "Cost estimate unavailable",
+      vendor,
+      cardinality,
       unitPriceUsd: unitPrice,
       monthlyCostUsd: monthly,
       isObserved: false,

@@ -35,6 +35,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 import type { FindingSummary, TeamSummary } from "@/lib/api";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
+import { costCoverage, costIsStated } from "@/lib/findings/cost-state";
 
 interface FindingWithEnrichment extends FindingSummary {
   classification?: string;
@@ -82,7 +84,14 @@ export function TeamDetailDrawer({
   const topRepos = topN(findings, (f) => f.repository, 5);
   const topRules = topN(findings, (f) => f.rule_id, 5);
   const topThree = [...findings]
-    .sort((a, b) => b.estimated_monthly_cost - a.estimated_monthly_cost)
+    .sort((a, b) => {
+      const aStated = costIsStated(a);
+      const bStated = costIsStated(b);
+      if (aStated !== bStated) return bStated ? 1 : -1;
+      return aStated
+        ? b.estimated_monthly_cost - a.estimated_monthly_cost
+        : a.id.localeCompare(b.id);
+    })
     .slice(0, 3);
 
   return (
@@ -163,9 +172,12 @@ export function TeamDetailDrawer({
                       <span className="font-mono">
                         {f.repository}/{f.file_path}
                       </span>
-                      <span className="tabular-nums text-mg-danger">
-                        ${f.estimated_monthly_cost.toLocaleString()}/mo
-                      </span>
+                      <CostEstimateValue
+                        formattedKnownValue={`$${f.estimated_monthly_cost.toLocaleString()}/mo`}
+                        coverage={costCoverage(f)}
+                        className="tabular-nums text-mg-danger"
+                        unavailableClassName="text-muted-foreground"
+                      />
                     </div>
                     <Link
                       href={`/findings/${f.id}`}

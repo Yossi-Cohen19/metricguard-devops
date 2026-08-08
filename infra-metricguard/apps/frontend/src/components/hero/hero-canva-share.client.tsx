@@ -43,6 +43,7 @@ export function HeroCanvaShare({ finding, totalFindings }: HeroCanvaShareProps) 
   // CanvaShareDialog when the upstream wasn't ready, so the toggle is a hard
   // render gate, not a disabled state.
   if (!isCanvaEnabled()) return null;
+  const estimateUnavailable = finding.costWithheld !== false || !Number.isFinite(finding.monthlyCost);
   const cardInput = toFindingCardInput(finding, totalFindings);
   return (
     <>
@@ -50,6 +51,9 @@ export function HeroCanvaShare({ finding, totalFindings }: HeroCanvaShareProps) 
         variant="outline"
         size="icon"
         aria-label="Share to Canva"
+        aria-disabled={estimateUnavailable}
+        disabled={estimateUnavailable}
+        title={estimateUnavailable ? "Share unavailable while the cost estimate is unavailable" : undefined}
         onClick={() => setOpen(true)}
         data-testid="hero-canva-share"
       >

@@ -72,7 +72,14 @@ function languageFromRule(ruleId: string): string {
 
 function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): HeroFinding {
   const dangerVar = f.variable_name ?? f.label_name ?? detail?.label_name ?? detail?.label_or_tag_name ?? "";
-  const monthlyCost = Math.round(f.monthly_cost ?? f.estimated_monthly_cost ?? 0);
+  // Keep monetary value and availability bound to the same response. An
+  // explicit Detail null is unknown and must not fall through to Summary.
+  const monthlyCost = Math.round(
+    detail !== null
+      ? detail.estimated_monthly_cost
+      : f.monthly_cost ?? f.estimated_monthly_cost ?? 0,
+  );
+  const costWithheld = detail !== null ? detail.cost_withheld : f.cost_withheld;
   const formula = buildImpactFormula({
     ...f,
     ...(detail ?? {}),
@@ -103,6 +110,7 @@ function toHero(f: HeroSourceFinding, detail: FindingDetail | null = null): Hero
     dangerVar,
     ssaTrace,
     monthlyCost,
+    costWithheld,
     costMath: formula.shortText,
     vendor: formula.vendor,
     estimateSource,

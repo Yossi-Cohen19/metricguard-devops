@@ -4,6 +4,7 @@ import {
 } from "@/lib/api";
 import { withResolvedImpact } from "@/lib/impact-methodology";
 import { buildFindingIssues } from "@/lib/findings/issue-groups";
+import { costIsStated } from "@/lib/findings/cost-state";
 
 export interface OverviewData {
   overview: FinOpsOverview;
@@ -20,13 +21,17 @@ export async function loadOverviewData(licenseKey: string): Promise<OverviewData
   ]);
   const lineFindings = rawFindings.map((finding) => withResolvedImpact(finding, settings.scale_profile ?? {}));
   const findings = buildFindingIssues(lineFindings);
-  const total = findings.reduce((sum, finding) => sum + (finding.estimated_monthly_cost ?? 0), 0);
+  // withResolvedImpact may reprice a row from series/profile data. Monetary
+  // availability is independent: only an explicit false flag may contribute.
+  const total = lineFindings.reduce(
+    (sum, finding) => sum + (costIsStated(finding) ? finding.estimated_monthly_cost : 0),
+    0,
+  );
   return {
     overview: {
       ...overview,
       total_estimated_cost: total,
       potential_savings: total,
-      open_findings_count: findings.length,
     },
     timeline,
     findings,

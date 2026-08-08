@@ -4,6 +4,11 @@ import { Card } from "@/components/ui/card";
 import type { FinOpsOverview, FindingSummary } from "@/lib/api";
 import { estimateSourceTone, type EstimateSource } from "@/lib/impact-methodology";
 import { cn } from "@/lib/utils";
+import {
+  costCoverage,
+  overviewCostCoverage,
+} from "@/lib/findings/cost-state";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 
 function formatUsd(value: number): string {
   return `$${Math.round(value).toLocaleString("en-US")}`;
@@ -57,33 +62,59 @@ export function OverviewExecutiveBrief({
   overview: FinOpsOverview;
   findings: FindingSummary[];
 }) {
-  const topFinding = [...findings].sort(
-    (a, b) => (b.estimated_monthly_cost ?? 0) - (a.estimated_monthly_cost ?? 0),
-  )[0];
-  const topCost = topFinding?.estimated_monthly_cost ?? 0;
+  const topFinding = [...findings].sort((a, b) => {
+    const aCoverage = costCoverage(a);
+    const bCoverage = costCoverage(b);
+    if (bCoverage.knownTotal !== aCoverage.knownTotal) {
+      return bCoverage.knownTotal - aCoverage.knownTotal;
+    }
+    return bCoverage.knownCount - aCoverage.knownCount;
+  })[0];
+  const topCoverage = topFinding ? costCoverage(topFinding) : null;
   const policyReady = overview.policy_pass_rate > 0;
-  const hasWaste = overview.total_estimated_cost > 0;
+  const hasActiveFindings = overview.open_findings_count > 0;
+  const portfolioCoverage = overviewCostCoverage({
+    knownTotal: overview.total_estimated_cost,
+    totalCount: overview.open_findings_count,
+    withheldCount: overview.open_cost_withheld_count,
+    unknownCount: overview.open_cost_unknown_count,
+  });
   const estimateSummary = sourceSummary(findings);
   const nextHref = findings.length > 0 ? `/findings/${topFinding!.id}` : "/settings#license-key";
   const nextLabel = findings.length > 0 ? "Open highest ROI issue" : "Wire the next CI scan";
   const cells = [
     {
-      label: hasWaste ? "At-risk portfolio" : "Clean Scan Posture",
-      value: formatUsd(overview.total_estimated_cost),
+      label: hasActiveFindings ? "At-risk portfolio" : "Clean Scan Posture",
+      value: (
+        <CostEstimateValue
+          formattedKnownValue={formatUsd(overview.total_estimated_cost)}
+          coverage={portfolioCoverage}
+          className={hasActiveFindings ? "text-[hsl(var(--mg-danger))]" : "text-neutral-100"}
+          testId="overview-portfolio-cost"
+        />
+      ),
       helper:
         overview.open_findings_count > 0
           ? `${overview.open_findings_count} active issues from uploaded scans`
           : "No active waste in the current uploaded scan set",
       icon: Gauge,
-      tone: hasWaste ? "text-[hsl(var(--mg-danger))]" : "text-neutral-100",
-      cleanPulse: !hasWaste,
+      tone: hasActiveFindings ? "text-[hsl(var(--mg-danger))]" : "text-neutral-100",
+      cleanPulse: !hasActiveFindings,
+      portfolio: true,
     },
     {
       label: "Largest single label",
-      value: topCost > 0 ? `${formatUsd(topCost)}/mo` : "Clean",
+      value: topCoverage ? (
+        <CostEstimateValue
+          formattedKnownValue={`${formatUsd(topCoverage.knownTotal)}/mo`}
+          coverage={topCoverage}
+          className="text-[hsl(var(--mg-danger))]"
+          testId="overview-largest-cost"
+        />
+      ) : "—",
       helper: topFinding ? `${topFinding.repository} · ${topFinding.rule_id}` : "No active label waste in uploaded scans",
       icon: Route,
-      tone: topCost > 0 ? "text-[hsl(var(--mg-danger))]" : "text-[hsl(var(--mg-info))]",
+      tone: topFinding ? "text-[hsl(var(--mg-danger))]" : "text-[hsl(var(--mg-info))]",
     },
     {
       label: "Policy gate",
@@ -113,7 +144,7 @@ export function OverviewExecutiveBrief({
                   <p className={`mt-2 text-2xl font-bold tabular-nums ${cell.tone}`}>
                     {cell.value}
                   </p>
-                  {cell.label === (hasWaste ? "At-risk portfolio" : "Clean Scan Posture") && (
+                  {"portfolio" in cell && cell.portfolio && (
                     <span
                       className={cn(
                         "mt-2 inline-flex rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider",

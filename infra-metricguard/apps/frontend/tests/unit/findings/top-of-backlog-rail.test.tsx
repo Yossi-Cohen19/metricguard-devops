@@ -7,7 +7,7 @@ function f(partial: Partial<FindingSummary>): FindingSummary {
   return {
     id: 'x', rule_id: 'MG-GO-001', severity: 'high', message: '',
     repository: 'r', file_path: 'f', confidence: 0.9,
-    estimated_monthly_cost: 0, status: 'open', owner: '',
+    estimated_monthly_cost: 0, cost_withheld: false, status: 'open', owner: '',
     fingerprint: 'fp', category: '', created_at: '2026-05-01',
     ...partial,
   };

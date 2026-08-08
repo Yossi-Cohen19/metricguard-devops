@@ -14,6 +14,7 @@ function f(id: string, partial: Partial<FindingSummary>): FindingSummary {
     file_path: 'src/handler.go',
     confidence: 1,
     estimated_monthly_cost: 100,
+    cost_withheld: false,
     status: 'open',
     owner: 'core',
     fingerprint: id,

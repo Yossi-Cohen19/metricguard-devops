@@ -35,6 +35,7 @@ export const SYNTHETIC_HERO_FINDING: HeroFinding = Object.freeze({
   dangerVar: 'r.URL.Path',
   ssaTrace: 'r.URL.Path → label → ~50K modeled series · validated_by: go_ssa',
   monthlyCost: 325,
+  costWithheld: false,
   // costMath mirrors the live HeroFinding format produced in _hero-data.tsx
   // Formula mirrors the live HeroFinding format produced in _hero-data.tsx.
   costMath: '50,000 values x $0.0065/series/mo = $325/mo',

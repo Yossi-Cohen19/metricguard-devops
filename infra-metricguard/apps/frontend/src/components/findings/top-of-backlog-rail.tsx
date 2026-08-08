@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { compareByFixRoiDesc, fixRoi } from '@/lib/findings/fix-roi';
 import { buildFindingIssues } from '@/lib/findings/issue-groups';
 import type { FindingSummary } from '@/lib/api';
+import { costCoverage, costCoverageComplete } from '@/lib/findings/cost-state';
+import { CostEstimateValue } from '@/components/findings/cost-estimate-value';
 
 function formatUsd(n: number): string {
   return `$${Math.round(n).toLocaleString()}`;
@@ -28,7 +30,9 @@ export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
       aria-label="Top of backlog — highest fix-ROI issues"
       className="grid grid-cols-1 gap-3 md:grid-cols-3"
     >
-      {top.map((f) => (
+      {top.map((f) => {
+        const coverage = costCoverage(f);
+        return (
         <article
           key={f.id}
           data-testid="top-of-backlog-card"
@@ -38,7 +42,7 @@ export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
           <div className="flex items-baseline justify-between gap-2">
             <code className="font-mono text-xs font-medium text-muted-foreground">{f.rule_id}</code>
             <span className="text-[10px] uppercase tracking-wider text-muted-foreground">
-              {fixRoi(f).toFixed(0)} $/min
+              {costCoverageComplete(coverage) ? `${fixRoi(f).toFixed(0)} $/min` : 'ROI unavailable'}
             </span>
           </div>
           <p className="mt-2 truncate text-sm font-medium">{f.repository}</p>
@@ -47,7 +51,12 @@ export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
             {f.issue_line_count} line{f.issue_line_count === 1 ? '' : 's'}
           </p>
           <div className="mt-3 flex items-baseline justify-between gap-2">
-            <span className="font-mono text-xl font-semibold tabular-nums">{formatUsd(f.estimated_monthly_cost)}/mo</span>
+            <CostEstimateValue
+              formattedKnownValue={`${formatUsd(f.estimated_monthly_cost)}/mo`}
+              coverage={coverage}
+              className="font-mono text-xl font-semibold tabular-nums"
+              unavailableClassName="text-muted-foreground"
+            />
             <span className="font-mono text-xs tabular-nums text-muted-foreground">{formatMin(f)}</span>
           </div>
           <Link
@@ -57,7 +66,8 @@ export function TopOfBacklogRail({ findings }: { findings: FindingSummary[] }) {
             Open
           </Link>
         </article>
-      ))}
+        );
+      })}
     </section>
   );
 }
