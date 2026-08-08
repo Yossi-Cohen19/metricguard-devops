@@ -60,19 +60,12 @@ inputs = {
   cluster_endpoint_public_access_cidrs = [
     "198.51.100.16/32",
     "198.51.100.15/32",
-    # TEMPORARY (added 2026-07-25, Yossi-approved for the D-33 production API
-    # deploy lane): operator-session egress /32. REMOVE AFTER LAUNCH — this
-    # entry exists only so the D-33 executor session can reach the control
-    # plane; it is revertible by deleting this line and re-applying.
-    "198.51.100.13/32",
-    # TEMPORARY (added 2026-07-29, Yossi-approved for the EKS 1.31->1.35
-    # extended-support upgrade lane): same operator, ISP address churned off
-    # 198.51.100.13. REMOVE AFTER LAUNCH together with the entry above.
-    "198.51.100.12/32",
-    # TEMPORARY (added 2026-08-04, staging rebuild after the cost-hibernation
-    # teardown): same operator, ISP address churned again off 198.51.100.12.
-    # REMOVE AFTER LAUNCH together with the entries above.
-    "198.51.100.11/32",
+    # TEMPORARY (2026-08-08, staging wake from hibernation): current operator
+    # egress /32. Supersedes the three churned operator entries added
+    # 2026-07-25 / 2026-07-29 / 2026-08-04 (198.51.100.13, 198.51.100.12,
+    # 198.51.100.11 — all pruned; the ISP address churns every few days).
+    # REMOVE AFTER LAUNCH.
+    "198.51.100.14/32",
   ]
 
   access_entries = {

@@ -1019,7 +1019,9 @@ If WAF is blocking legitimate traffic:
 
 ### Hibernation (full-platform cost stop)
 
-**State as of 2026-08-04: BOTH environments are hibernated.** Run rate dropped
+**Update 2026-08-08: STAGING IS AWAKE** (full wake executed per the runbook
+below; endpoints verified 200). Production remains hibernated. Original state
+as of 2026-08-04: BOTH environments were hibernated. Run rate dropped
 from ~$500/mo to ~$270-290/mo (the remainder is 2 EKS control planes, 2 NAT
 gateways, the production ALB, and storage/KMS/Secrets/Route53).
 
@@ -1079,8 +1081,25 @@ helm upgrade --install external-secrets external-secrets/external-secrets \
   -n external-secrets --create-namespace --set installCRDs=true \
   --set-string 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::123456789012:role/metricguard-staging-irsa-eso' \
   --wait
-# 5. Install ArgoCD (sec.2 step 6), then the STAGING app-of-apps:
+# 5. Install ArgoCD (sec.2 step 6). The repo is PRIVATE: create the repo
+#    credential first (token lives in metricguard/staging/github-token):
+#      kubectl -n argocd create secret generic repo-metricguard \
+#        --from-literal=type=git --from-literal=url=<repo .git URL> \
+#        --from-literal=username=git --from-literal=password=<token>
+#      kubectl -n argocd label secret repo-metricguard argocd.argoproj.io/secret-type=repository
+#    Then the STAGING app-of-apps:
 kubectl apply -f deploy/argocd/app-of-apps.yaml     # apps/ = staging; apps-production/ = prod
+# 5b. FRESH-CLUSTER ONLY -- break the api chart's bootstrap deadlock: its
+#     PreSync hooks (dek-preflight, migrate) reference the ServiceAccount and
+#     ESO-materialized secrets that the chart only creates AFTER hooks pass.
+#     On a cluster that has never synced, pre-create them from the chart's own
+#     templates so ArgoCD adopts identical resources:
+#       helm template metricguard-api deploy/charts/metricguard-api \
+#         -f deploy/charts/metricguard-api/values-staging.yaml -n metricguard \
+#         --show-only templates/serviceaccount.yaml \
+#         --show-only templates/cluster-secret-store.yaml \
+#         --show-only templates/externalsecret.yaml \
+#         --show-only templates/externalsecret-integrations.yaml | kubectl -n metricguard apply -f -
 # 6. After the Ingress mints the new ALB: refresh the hostnames in
 #    staging/dns/terragrunt.hcl (additional_*_alb_dns_name) + apply; then
 #    refresh alb_name/alb_target_groups in staging/monitoring/terragrunt.hcl
@@ -1115,3 +1134,8 @@ kubectl apply -f deploy/argocd/app-of-apps.yaml     # apps/ = staging; apps-prod
    blanket `run-all destroy` on staging deletes production DNS and the zone
    (registrar NS delegation lost). Always exclude `dns` from staging destroys.
 8. **Stopped RDS auto-restarts after 7 days** — covered by rds_autostop.sh.
+9. **The api chart deadlocks on a FRESH cluster** (found at the 2026-08-08
+   staging wake): PreSync hooks need the ServiceAccount + ESO secrets that
+   only deploy after hooks succeed. Worked historically because clusters had
+   synced before. Wake step 5b is the bootstrap; the durable fix (hook-weight
+   the SA/store/ExternalSecrets ahead of the preflight hooks) is open.
