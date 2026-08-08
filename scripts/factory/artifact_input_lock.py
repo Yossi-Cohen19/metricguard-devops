@@ -1104,41 +1104,58 @@ def _git_python_source_identities(repo_root: Path, commit: str) -> dict[str, dic
         )
 
     requests = b"".join(f"{commit}:{path}\n".encode() for path in paths)
+    # File-backed I/O, never pipes: `run(input=..., capture_output=True)`
+    # deadlocks here — the blob payload (536KB engine sources) fills the
+    # child's 16KB stdout pipe while communicate() sits in a BLOCKING
+    # atomic os.write() chunk on stdin (shrunken pipe buffers under
+    # system load make the input stop fitting), so the selector loop
+    # freezes, stdout is never drained, and the timeout can't fire.
+    # Reproduced repeatedly by the canonical suite + two lane runs;
+    # traceback pinned via faulthandler at subprocess._communicate.
+    batch_stdout = b""
     try:
-        batch = subprocess.run(
-            ["git", "-C", str(repo_root), "cat-file", "--batch"],
-            input=requests,
-            check=False,
-            capture_output=True,
-            timeout=60,
-        )
+        with tempfile.TemporaryFile() as batch_in, tempfile.TemporaryFile() as batch_out, tempfile.TemporaryFile() as batch_err:
+            batch_in.write(requests)
+            batch_in.flush()
+            batch_in.seek(0)
+            proc = subprocess.Popen(
+                ["git", "-C", str(repo_root), "cat-file", "--batch"],
+                stdin=batch_in,
+                stdout=batch_out,
+                stderr=batch_err,
+            )
+            batch_rc = proc.wait(timeout=60)
+            batch_out.seek(0)
+            batch_stdout = batch_out.read()
+            batch_err.seek(0)
+            batch_stderr = batch_err.read()
     except (OSError, subprocess.TimeoutExpired) as exc:
         _fail(f"cannot read F0 source surface at {commit}: {exc}")
-    if batch.returncode != 0:
-        detail = batch.stderr.decode("utf-8", errors="replace")[:1000]
+    if batch_rc != 0:
+        detail = batch_stderr.decode("utf-8", errors="replace")[:1000]
         _fail(f"cannot read F0 source surface at {commit}: {detail}")
 
     offset = 0
     result: dict[str, dict[str, str]] = {}
     for path in paths:
-        end = batch.stdout.find(b"\n", offset)
+        end = batch_stdout.find(b"\n", offset)
         if end < 0:
             _fail(f"truncated git cat-file header for F0 source {path}")
-        header = batch.stdout[offset:end].split()
+        header = batch_stdout[offset:end].split()
         if len(header) != 3 or header[1] != b"blob" or not header[2].isdigit():
             _fail(f"invalid git cat-file header for F0 source {path}")
         size = int(header[2])
         start = end + 1
         finish = start + size
-        data = batch.stdout[start:finish]
-        if len(data) != size or batch.stdout[finish : finish + 1] != b"\n":
+        data = batch_stdout[start:finish]
+        if len(data) != size or batch_stdout[finish : finish + 1] != b"\n":
             _fail(f"truncated git blob for F0 source {path}")
         offset = finish + 1
         result[path] = {
             "module": path.removesuffix(".py").replace("/", "."),
             "sha256": hashlib.sha256(data).hexdigest(),
         }
-    if offset != len(batch.stdout):
+    if offset != len(batch_stdout):
         _fail("git cat-file returned trailing bytes for the F0 source surface")
     return result
 
