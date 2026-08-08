@@ -1016,3 +1016,102 @@ If WAF is blocking legitimate traffic:
 - **Single NAT:** Already using single NAT (flip `single_nat_gateway=false` for HA when revenue justifies)
 - **RDS Reserved:** 1-year reserved instance → ~40% savings
 - **Scale to Zero:** ArgoCD can scale replicas to 0 during off-hours via CronJob
+
+### Hibernation (full-platform cost stop)
+
+**State as of 2026-08-04: BOTH environments are hibernated.** Run rate dropped
+from ~$500/mo to ~$270-290/mo (the remainder is 2 EKS control planes, 2 NAT
+gateways, the production ALB, and storage/KMS/Secrets/Route53).
+
+| | Production | Staging |
+|---|---|---|
+| EKS control plane | up (v1.35) | up (v1.35, **recreated 2026-08-04** — new OIDC issuer `OIDCREDACTED0000000000000000003...`) |
+| Nodegroup | min/desired 0 | min/desired 0 |
+| RDS | `stopped` | `stopped` (restored from `metricguard-staging-pg-hibernate-20260803`) |
+| ALB | **kept** (DNS aliases stay valid) | deleted — `staging`/`staging-api` DNS is dangling |
+| WAF / monitoring | intact (alarms will show ALARM while hibernated) | destroyed |
+| In-cluster software | full stack, scaled to 0 nodes | **only** aws-load-balancer-controller; NO ESO / ArgoCD / apps |
+
+**RDS 7-day auto-restart is neutralized by `scripts/rds_autostop.sh`** — AWS
+force-starts any stopped instance after 7 days, silently resuming billing. The
+script installs one EventBridge Scheduler schedule per DB (universal SDK target
+calling `rds:StopDBInstance` daily at 06:00 UTC; no Lambda). `install` /
+`status` / `uninstall`. **If you delete these schedules without waking the
+DBs, both resume billing within a week.**
+
+#### Waking production (~15 min)
+
+Production hibernated by scale-to-zero only — no identities, secrets, or DNS
+changed. Order matters: DB before nodes, schedules removed first.
+
+```bash
+# 1. Remove the auto-stop schedule (or it re-stops the DB at 06:00 UTC)
+aws scheduler delete-schedule --name metricguard-rds-autostop --region us-east-1
+# 2. Start the DB and wait for `available`
+aws rds start-db-instance --db-instance-identifier metricguard-production-pg
+# 3. Scale nodes back
+aws eks update-nodegroup-config --cluster-name metricguard-production-eks \
+  --nodegroup-name metricguard-production-eks-baseline-v2 \
+  --scaling-config minSize=2,maxSize=4,desiredSize=2
+# 4. Verify: pods Ready, ESO synced, https://api.metricguard.io/healthz
+```
+
+The RDS master secret, OIDC provider, ALB, and DNS were untouched — nothing
+needs reconfiguration.
+
+#### Waking staging (half-day; it is a REBUILD, not a resume)
+
+The staging cluster was destroyed and recreated, so its wake includes the
+platform bootstrap that production never lost. Already done during the
+2026-08-04 rebuild (do NOT redo): IRSA OIDC re-pin to `OIDCREDACTED0000000000000000003...`,
+`engine_version = "16.13"` pin, new managed-secret ARN in BOTH
+`values-staging.yaml` and `staging/iam/terragrunt.hcl`, ALB controller
+installed with its IRSA annotation.
+
+```bash
+# 1. Allowlist your current /32 in staging/eks/terragrunt.hcl (it churns; prune
+#    the stale "REMOVE AFTER LAUNCH" entries while there) and terragrunt apply.
+# 2. Delete the staging auto-stop schedule, start metricguard-staging-pg (as above).
+# 3. Scale the nodegroup up (metricguard-staging-eks-baseline-spot, min 1 desired 2).
+# 4. Install ESO -- the IRSA annotation is REQUIRED and absent from the Launch
+#    Sequence sec.2 helm commands:
+helm upgrade --install external-secrets external-secrets/external-secrets \
+  -n external-secrets --create-namespace --set installCRDs=true \
+  --set-string 'serviceAccount.annotations.eks\.amazonaws\.com/role-arn=arn:aws:iam::123456789012:role/metricguard-staging-irsa-eso' \
+  --wait
+# 5. Install ArgoCD (sec.2 step 6), then the STAGING app-of-apps:
+kubectl apply -f deploy/argocd/app-of-apps.yaml     # apps/ = staging; apps-production/ = prod
+# 6. After the Ingress mints the new ALB: refresh the hostnames in
+#    staging/dns/terragrunt.hcl (additional_*_alb_dns_name) + apply; then
+#    refresh alb_name/alb_target_groups in staging/monitoring/terragrunt.hcl
+#    and apply monitoring + waf if wanted (both skipped in hibernation).
+# 7. Reinstall the staging auto-stop schedule only if re-hibernating.
+```
+
+#### Traps learned the hard way (2026-08-03/04 hibernation)
+
+1. **EKS cluster destroy kills its OIDC issuer.** Every IRSA trust policy then
+   points at a deleted provider; installs succeed, runtime gets AccessDenied.
+   Both `*/iam/terragrunt.hcl` files hardcode the issuer id — refresh + apply
+   iam BEFORE installing any platform component on a recreated cluster.
+2. **The RDS managed master secret dies with the instance.** `rds!db-...` ARNs
+   are per-instance. After any recreate, update the ARN in
+   `values-staging.yaml` (`db.passwordSecretKey`) AND `staging/iam` ESO/api
+   policy resources, or ESO fails on the password with AccessDenied.
+3. **`modules/rds` has no `snapshot_identifier`** — a plain apply builds an
+   EMPTY database. Restore path: targeted apply of subnet/param/security
+   groups → `aws rds restore-db-instance-from-db-snapshot` → re-enable
+   `--manage-master-user-password` (restores don't carry it) → `terragrunt
+   import aws_db_instance.this <id>` → plan until clean.
+4. **`skip_final_snapshot = true` for non-production** ([modules/rds/main.tf:142](infrastructure/modules/rds/main.tf#L142)):
+   destroying staging RDS keeps NOTHING unless you snapshot manually first.
+5. **`engine_version` drifts under auto-minor-upgrade.** Module default 16.6
+   vs live 16.13 makes every plan a downgrade RDS refuses. Pin the live
+   version in the env terragrunt (staging + production both pinned 16.13).
+6. **The ALB controller mints a new hostname per Ingress recreation.**
+   `staging/dns` and `staging/monitoring` hardcode it; both carry STALE
+   markers pointing at the refresh procedure.
+7. **`staging/dns` owns the metricguard.io ZONE + production's records.** A
+   blanket `run-all destroy` on staging deletes production DNS and the zone
+   (registrar NS delegation lost). Always exclude `dns` from staging destroys.
+8. **Stopped RDS auto-restarts after 7 days** — covered by rds_autostop.sh.
