@@ -38,6 +38,12 @@ inputs = {
   # Staging carries the same ALB alarm set as production so an availability
   # regression is caught here first, and so the alarm behaviour itself can be
   # exercised against staging rather than by breaking production.
+  #
+  # STALE WHILE STAGING IS HIBERNATED (2026-08-04): this stack is DESTROYED and
+  # the ALB name + target-group ARNs below refer to load balancer resources
+  # deleted in the cost hibernation. Before re-applying at wake, refresh
+  # alb_name and alb_target_groups from the newly minted ALB (the controller
+  # names both afresh on every Ingress recreation).
   enable_alb_alarms = true
   alb_name          = "k8s-metricguardstagin-ed46c48318"
   alb_arn_suffix    = ""

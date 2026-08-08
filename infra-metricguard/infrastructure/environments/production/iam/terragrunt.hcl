@@ -35,6 +35,14 @@ locals {
   #          arn:aws:iam::<ACCOUNT>:oidc-provider/<the issuer host+path without https://>
   #   or:  cd ../eks && terragrunt output -raw oidc_provider_arn
   #        cd ../eks && terragrunt output -raw oidc_provider_url
+  #
+  # WARNING (learned on staging, 2026-08-04): "stable for the lifetime of the
+  # cluster" is literal. DESTROYING and recreating the cluster mints a new OIDC
+  # issuer id; these pins then point at a deleted provider and every IRSA role
+  # (ESO, ALB controller, API) breaks -- not at apply time, but at runtime with
+  # opaque AccessDenied. Hibernating (nodegroup -> 0) is safe; cluster destroy
+  # requires refreshing these two values and re-applying this stack BEFORE any
+  # platform component is reinstalled. See OPERATIONS_MANUAL.md "Hibernation".
   eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000002"
   eks_oidc_provider_url = "oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000002"
 

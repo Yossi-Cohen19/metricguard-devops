@@ -21,9 +21,18 @@ dependency "kms" {
 }
 
 locals {
-  # EKS OIDC provider (populated after cluster creation, stable for cluster lifetime)
-  eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000001"
-  eks_oidc_provider_url = "oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000001"
+  # EKS OIDC provider (populated after cluster creation, stable for cluster lifetime).
+  # "Lifetime of the cluster" is literal: destroying and recreating the cluster
+  # mints a NEW OIDC issuer id, and every IRSA role below keeps trusting the old
+  # provider until these two values are refreshed and this stack is re-applied.
+  # The symptom is not a failed apply -- ESO and the ALB controller install
+  # cleanly and then fail at runtime with opaque AccessDenied. Refresh with:
+  #   aws eks describe-cluster --name metricguard-staging-eks --region us-east-1 \
+  #     --query 'cluster.identity.oidc.issuer' --output text
+  # Updated 2026-08-04 after the cost-hibernation teardown/rebuild
+  # (was .../OIDCREDACTED0000000000000000001).
+  eks_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000003"
+  eks_oidc_provider_url = "oidc.eks.us-east-1.amazonaws.com/id/OIDCREDACTED0000000000000000003"
 
   # AWS account
   aws_account_id = "123456789012"
@@ -43,6 +52,13 @@ locals {
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/github-token-*",
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:metricguard/staging/db-app-credentials-*",
     # RDS-managed master user secret for metricguard-staging-pg.
+    # This ARN changes every time the instance is recreated (the managed secret
+    # dies with the instance). Keep it in sync with BOTH:
+    #   deploy/charts/metricguard-api/values-staging.yaml (db.passwordSecretKey)
+    #   aws rds describe-db-instances --db-instance-identifier metricguard-staging-pg \
+    #     --query 'DBInstances[0].MasterUserSecret.SecretArn'
+    # Updated 2026-08-08 after the hibernation rebuild-from-snapshot
+    # (was rds!db-REDACTED, deleted with the old instance).
     "arn:aws:secretsmanager:${local.aws_region}:${local.aws_account_id}:secret:rds!db-REDACTED",
   ]
 }

@@ -46,4 +46,13 @@ inputs = {
   instance_class      = "db.t4g.micro"
   multi_az            = false
   deletion_protection = false
+
+  # The module default (16.6) has never matched this instance: with
+  # auto_minor_version_upgrade = true, AWS moved it to 16.13, so a plan against
+  # the default asks RDS to DOWNGRADE the minor version -- which RDS refuses,
+  # failing the apply. Pin the live version instead. Re-pin after any accepted
+  # minor upgrade:
+  #   aws rds describe-db-instances --db-instance-identifier metricguard-staging-pg \
+  #     --query 'DBInstances[0].EngineVersion' --output text
+  engine_version = "16.13"
 }

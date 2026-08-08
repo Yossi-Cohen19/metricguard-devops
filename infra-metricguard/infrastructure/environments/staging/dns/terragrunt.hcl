@@ -18,6 +18,12 @@ inputs = {
   additional_api_subdomains = [
     "staging-api",
   ]
+  # STALE WHILE STAGING IS HIBERNATED (2026-08-04): this ALB was deleted in the
+  # cost hibernation, so staging-api/staging currently alias a nonexistent LB
+  # and do not resolve. The ALB controller mints a NEW hostname when the app
+  # Ingress is next deployed -- update both additional_*_alb_dns_name values
+  # from `kubectl get ingress -n metricguard` and re-apply this stack as the
+  # final step of waking staging. Production aliases above are live and intact.
   additional_api_alb_dns_name = "k8s-REDACTED.us-east-1.elb.amazonaws.com"
   additional_api_alb_zone_id  = "ZREDACTEDZONE2"
 

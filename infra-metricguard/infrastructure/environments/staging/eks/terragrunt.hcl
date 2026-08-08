@@ -69,6 +69,10 @@ inputs = {
     # extended-support upgrade lane): same operator, ISP address churned off
     # 198.51.100.13. REMOVE AFTER LAUNCH together with the entry above.
     "198.51.100.12/32",
+    # TEMPORARY (added 2026-08-04, staging rebuild after the cost-hibernation
+    # teardown): same operator, ISP address churned again off 198.51.100.12.
+    # REMOVE AFTER LAUNCH together with the entries above.
+    "198.51.100.11/32",
   ]
 
   access_entries = {
