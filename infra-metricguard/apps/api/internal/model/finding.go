@@ -44,7 +44,11 @@ type Finding struct {
 	// EstimatedMonthlyCost is 0 in that case because the column is NOT NULL,
 	// so without this flag a withheld estimate is indistinguishable from a
 	// finding genuinely priced at $0.
-	CostWithheld bool `json:"cost_withheld,omitempty"`
+	// Pointer preserves migration 047's three-state read contract: true means
+	// withheld, false means explicitly priced (including a real $0), and nil
+	// means a historical row whose producer never stated either condition.
+	// No omitempty: downstream consumers must always see the state explicitly.
+	CostWithheld *bool `json:"cost_withheld"`
 	// Series/cardinality are nullable pointers WITHOUT omitempty: a withheld
 	// estimate serializes as an explicit JSON null so consumers can tell
 	// "withheld" (null) from "measured zero" (0). Rows ingested before
@@ -123,6 +127,8 @@ type FindingSummary struct {
 	CodeSnippet          string  `json:"code_snippet,omitempty"`
 	Confidence           float64 `json:"confidence"`
 	EstimatedMonthlyCost float64 `json:"estimated_monthly_cost"`
+	// Same explicit three-state contract as Finding.CostWithheld.
+	CostWithheld *bool `json:"cost_withheld"`
 	// Nullable, no omitempty: withheld = explicit JSON null, distinct from 0.
 	MetricCardinality          *int64    `json:"metric_cardinality"`
 	AssumedCardinality         *int64    `json:"assumed_cardinality"`
@@ -192,6 +198,14 @@ type FinOpsOverview struct {
 	OpenFindingsCount     int     `json:"open_findings_count"`
 	ResolvedFindingsCount int     `json:"resolved_findings_count"`
 	SuppressedCount       int     `json:"suppressed_count"`
+	// Coverage markers for the cost aggregates above: open findings whose
+	// cost is explicitly withheld (cost_withheld IS TRUE) and whose
+	// withholding state is unknown (NULL, pre-047 or legacy producers).
+	// Both populations are EXCLUDED from the cost sums, so a caller must
+	// not present TotalEstimatedCost as complete — or celebrate a
+	// zero-cost posture — while either count is non-zero.
+	OpenCostWithheldCount int `json:"open_cost_withheld_count"`
+	OpenCostUnknownCount  int `json:"open_cost_unknown_count"`
 	TotalScans            int     `json:"total_scans"`
 	// rank=49: rolling 30-day scan count, handler-derived per request (no
 	// materialized view). Drives the credits/_data.ts runway upsell ("you've

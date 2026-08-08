@@ -52,6 +52,14 @@ func int64Ptr(v pgtype.Int8) *int64 {
 	return &n
 }
 
+func boolPtr(v pgtype.Bool) *bool {
+	if !v.Valid {
+		return nil
+	}
+	b := v.Bool
+	return &b
+}
+
 func normalizeFindingIDs(raw string) (string, bool) {
 	parts := strings.Split(raw, ",")
 	ids := make([]string, 0, len(parts))
@@ -182,7 +190,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 	query := `SELECT id, rule_id, severity, message, repository, file_path,
 		                 start_line, end_line, COALESCE(code_snippet, '') AS code_snippet,
-		                 confidence, estimated_monthly_cost, metric_cardinality,
+		                 confidence, estimated_monthly_cost, cost_withheld, metric_cardinality,
 		                 COALESCE(assumed_cardinality, metric_cardinality) AS assumed_cardinality,
 		                 COALESCE(impact_cardinality_archetype, '') AS impact_cardinality_archetype,
 		                 COALESCE(impact_assumption_source, '') AS impact_assumption_source,
@@ -221,9 +229,10 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		// NULL series/cardinality (withheld) must survive to the JSON
 		// response as null, not collapse to 0 at the Scan boundary.
 		var metricCardinality, assumedCardinality pgtype.Int8
+		var costWithheld pgtype.Bool
 		if err := rows.Scan(&f.ID, &f.RuleID, &f.Severity, &f.Message, &f.Repository,
 			&f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
-			&f.Confidence, &f.EstimatedMonthlyCost, &metricCardinality, &assumedCardinality,
+			&f.Confidence, &f.EstimatedMonthlyCost, &costWithheld, &metricCardinality, &assumedCardinality,
 			&f.ImpactCardinalityArchetype, &f.ImpactAssumptionSource, &f.ImpactCardinalitySource,
 			&f.ImpactPlatform, &f.ImpactUnitPriceUSD, &f.ImpactPricingSource, &f.ImpactPricingModel,
 			&f.Status,
@@ -235,6 +244,7 @@ func (h *FindingsHandler) List(w http.ResponseWriter, r *http.Request) {
 		}
 		f.MetricCardinality = int64Ptr(metricCardinality)
 		f.AssumedCardinality = int64Ptr(assumedCardinality)
+		f.CostWithheld = boolPtr(costWithheld)
 		f.ObservedCardinality = int64Ptr(observedCardinality)
 		findings = append(findings, f)
 	}
@@ -284,6 +294,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	// NULL series/cardinality (withheld) must reach the JSON response as
 	// null, not collapse to 0 at the Scan boundary.
 	var metricCardinality, assumedCardinality pgtype.Int8
+	var costWithheld pgtype.Bool
 	err := h.db.QueryRow(ctx,
 		// D2.4: the detail view now selects the enterprise columns it was
 		// silently dropping (fingerprint/owner/label/metric/tier/category/
@@ -293,7 +304,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		`SELECT id, report_id, org_id, rule_id, severity, message, repository, file_path,
 		        start_line, end_line, COALESCE(code_snippet, ''), confidence, is_true_positive, engine_name, engine_version,
 		        engine_commit, dfa_trace, code_before, code_after, remediation_hint,
-		        estimated_monthly_cost, metric_cardinality,
+		        estimated_monthly_cost, cost_withheld, metric_cardinality,
 		        COALESCE(assumed_cardinality, metric_cardinality),
 		        COALESCE(impact_cardinality_archetype, ''), COALESCE(impact_assumption_source, ''),
 		        COALESCE(impact_cardinality_source, ''), COALESCE(impact_platform, ''),
@@ -312,7 +323,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 		&f.Repository, &f.FilePath, &f.StartLine, &f.EndLine, &f.CodeSnippet,
 		&f.Confidence, &f.IsTruePositive, &f.EngineName, &f.EngineVersion,
 		&f.EngineCommit, &f.DFATrace, &rawCodeBefore, &rawCodeAfter, &f.RemediationHint,
-		&f.EstimatedMonthlyCost, &metricCardinality, &assumedCardinality,
+		&f.EstimatedMonthlyCost, &costWithheld, &metricCardinality, &assumedCardinality,
 		&f.ImpactCardinalityArchetype, &f.ImpactAssumptionSource, &f.ImpactCardinalitySource,
 		&f.ImpactPlatform, &f.ImpactUnitPriceUSD, &f.ImpactPricingSource,
 		&f.ImpactPricingModel, &f.ImpactRiskDescription,
@@ -341,6 +352,7 @@ func (h *FindingsHandler) GetByID(w http.ResponseWriter, r *http.Request) {
 	f.CodeAfter = model.SplitLines(rawCodeAfter)
 	f.MetricCardinality = int64Ptr(metricCardinality)
 	f.AssumedCardinality = int64Ptr(assumedCardinality)
+	f.CostWithheld = boolPtr(costWithheld)
 	f.ObservedCardinality = int64Ptr(observedCardinality)
 
 	// D2.4: normalize the empty JSONB defaults ('{}' / '[]') to nil so the
@@ -374,8 +386,10 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 		       COUNT(*) AS total_findings,
 		       COUNT(*) FILTER (WHERE severity = 'critical') AS critical_count,
 		       COUNT(*) FILTER (WHERE severity = 'high') AS high_count,
-		       COALESCE(SUM(estimated_monthly_cost), 0) AS estimated_cost,
-		       MAX(metric_cardinality) AS top_cardinality
+		       COALESCE(SUM(estimated_monthly_cost)
+		           FILTER (WHERE cost_withheld IS FALSE), 0) AS estimated_cost,
+		       MAX(metric_cardinality)
+		           FILTER (WHERE metric_cardinality IS NOT NULL) AS top_cardinality
 		FROM findings
 		WHERE org_id = $1 AND status = 'open'
 		GROUP BY repository
@@ -436,16 +450,22 @@ func (h *FindingsHandler) Overview(w http.ResponseWriter, r *http.Request) {
 
 	err := h.db.QueryRow(ctx, `
 		SELECT
-			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
-			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'open'), 0),
-			COALESCE(SUM(estimated_monthly_cost) FILTER (WHERE status = 'resolved'), 0),
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE status = 'open' AND cost_withheld IS FALSE), 0),
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE status = 'open' AND cost_withheld IS FALSE), 0),
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE status = 'resolved' AND cost_withheld IS FALSE), 0),
 			COUNT(*) FILTER (WHERE status = 'open'),
 			COUNT(*) FILTER (WHERE status = 'resolved'),
-			COUNT(*) FILTER (WHERE status = 'suppressed')
+			COUNT(*) FILTER (WHERE status = 'suppressed'),
+			COUNT(*) FILTER (WHERE status = 'open' AND cost_withheld IS TRUE),
+			COUNT(*) FILTER (WHERE status = 'open' AND cost_withheld IS NULL)
 		FROM findings WHERE org_id = $1`,
 		orgID,
 	).Scan(&ov.TotalEstimatedCost, &ov.PotentialSavings, &ov.ResolvedSavings,
-		&ov.OpenFindingsCount, &ov.ResolvedFindingsCount, &ov.SuppressedCount)
+		&ov.OpenFindingsCount, &ov.ResolvedFindingsCount, &ov.SuppressedCount,
+		&ov.OpenCostWithheldCount, &ov.OpenCostUnknownCount)
 
 	if err != nil {
 		h.log.Error("failed to query overview", "error", err)
@@ -618,7 +638,8 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.Query(ctx, `
 		SELECT
 			TO_CHAR(sr.created_at::date, 'YYYY-MM-DD') AS scan_date,
-			COALESCE(SUM(f.estimated_monthly_cost) FILTER (WHERE f.status = 'open'), 0) AS total_cost,
+			COALESCE(SUM(f.estimated_monthly_cost)
+				FILTER (WHERE f.status = 'open' AND f.cost_withheld IS FALSE), 0) AS total_cost,
 			COUNT(*) FILTER (WHERE f.status = 'open') AS open_findings,
 			COUNT(*) FILTER (WHERE f.status = 'resolved') AS resolved_findings,
 			COUNT(*) FILTER (WHERE f.status = 'suppressed') AS suppressed_count
@@ -713,11 +734,13 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) AS total_findings,
 			COUNT(*) FILTER (WHERE f.severity = 'critical') AS critical_count,
 			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
-			COALESCE(SUM(f.estimated_monthly_cost), 0) AS estimated_cost,
+			COALESCE(SUM(f.estimated_monthly_cost)
+				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS estimated_cost,
 			(SELECT f2.repository FROM findings f2
 			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner
 			   AND f2.created_at <= $2
 			   AND (f2.resolved_at IS NULL OR f2.resolved_at > $2)
+			   AND f2.cost_withheld IS FALSE
 			 GROUP BY f2.repository ORDER BY SUM(f2.estimated_monthly_cost) DESC LIMIT 1
 			) AS top_repository
 		FROM findings f
@@ -737,9 +760,11 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) AS total_findings,
 			COUNT(*) FILTER (WHERE f.severity = 'critical') AS critical_count,
 			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
-			COALESCE(SUM(f.estimated_monthly_cost), 0) AS estimated_cost,
+			COALESCE(SUM(f.estimated_monthly_cost)
+				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS estimated_cost,
 			(SELECT f2.repository FROM findings f2
 			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner AND f2.status = 'open'
+			   AND f2.cost_withheld IS FALSE
 			 GROUP BY f2.repository ORDER BY SUM(f2.estimated_monthly_cost) DESC LIMIT 1
 			) AS top_repository
 		FROM findings f
@@ -804,7 +829,8 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 	rows, err := h.db.Query(ctx, `
 		SELECT
 			repository,
-			COALESCE(SUM(estimated_monthly_cost), 0) AS total_cost,
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE cost_withheld IS FALSE), 0) AS total_cost,
 			COUNT(*) AS finding_count,
 			COUNT(*) FILTER (WHERE severity = 'critical') AS critical_count,
 			COUNT(*) FILTER (WHERE severity = 'high') AS high_count
@@ -881,7 +907,8 @@ func (h *FindingsHandler) ByOwnerResolved(w http.ResponseWriter, r *http.Request
 		SELECT
 			COALESCE(NULLIF(f.owner, ''), 'unassigned') AS team,
 			t.display_name AS display_name,
-			COALESCE(SUM(f.estimated_monthly_cost), 0) AS resolved_cost,
+			COALESCE(SUM(f.estimated_monthly_cost)
+				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS resolved_cost,
 			COUNT(*) AS findings_closed,
 			COALESCE(
 				percentile_cont(0.5) WITHIN GROUP (
@@ -1027,7 +1054,8 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 			SELECT
 				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
 				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
-				COALESCE(SUM(f.estimated_monthly_cost), 0) AS cost
+				COALESCE(SUM(f.estimated_monthly_cost)
+					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost
 			FROM findings f
 			WHERE f.org_id = $1
 			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)
@@ -1041,7 +1069,8 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 			SELECT
 				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
 				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
-				COALESCE(SUM(f.estimated_monthly_cost), 0) AS cost
+				COALESCE(SUM(f.estimated_monthly_cost)
+					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost
 			FROM findings f
 			WHERE f.org_id = $1
 			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)

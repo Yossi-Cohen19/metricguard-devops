@@ -120,8 +120,8 @@ func TestLegacyIntCardinalityPayloadStillDecodes(t *testing.T) {
 	if f.AssumedCardinality == nil || *f.AssumedCardinality != 789 {
 		t.Fatalf("legacy assumed_cardinality must round-trip, got %v", f.AssumedCardinality)
 	}
-	if f.CostWithheld {
-		t.Fatal("a priced legacy payload must not be marked withheld")
+	if f.CostWithheld == nil || *f.CostWithheld {
+		t.Fatalf("a priced legacy payload must state CostWithheld=false, got %v", f.CostWithheld)
 	}
 }
 
@@ -174,7 +174,7 @@ func TestNativeReportWithNullSeriesFieldsDecodes(t *testing.T) {
 		t.Fatalf("withheld cardinality must reach the row as nil, got metric=%v assumed=%v",
 			f.MetricCardinality, f.AssumedCardinality)
 	}
-	if !f.CostWithheld {
+	if f.CostWithheld == nil || !*f.CostWithheld {
 		t.Fatal("native null cost must still reach the row as CostWithheld=true")
 	}
 }

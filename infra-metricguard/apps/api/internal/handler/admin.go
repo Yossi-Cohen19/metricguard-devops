@@ -243,9 +243,11 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 		`SELECT COUNT(*) FROM findings WHERE status = 'open' AND severity = 'critical'`)
 
 	scanOrSentinel("total_estimated_waste_usd", &m.TotalEstimatedWasteUSD,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'open'`)
+		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings
+		 WHERE status = 'open' AND cost_withheld IS FALSE`)
 	scanOrSentinel("total_saved_usd", &m.TotalSavedUSD,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings WHERE status = 'resolved'`)
+		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings
+		 WHERE status = 'resolved' AND cost_withheld IS FALSE`)
 
 	// --- Coupons ---
 	if err := h.db.QueryRow(ctx,
@@ -291,7 +293,8 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 			l.org_id,
 			l.tier,
 			l.scan_count,
-			COALESCE(SUM(f.estimated_monthly_cost) FILTER (WHERE f.status = 'open'), 0) AS total_cost
+			COALESCE(SUM(f.estimated_monthly_cost)
+				FILTER (WHERE f.status = 'open' AND f.cost_withheld IS FALSE), 0) AS total_cost
 		FROM licenses l
 		LEFT JOIN findings f ON f.org_id = l.org_id
 		WHERE l.active = true

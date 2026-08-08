@@ -26,8 +26,12 @@ func TestHotspotsPreservesUnavailableTopCardinality(t *testing.T) {
 	if strings.Contains(db.lastSQL, "COALESCE(MAX(metric_cardinality), 0)") {
 		t.Fatalf("withheld cardinality is still collapsed to zero:\n%s", db.lastSQL)
 	}
-	if !strings.Contains(db.lastSQL, "MAX(metric_cardinality) AS top_cardinality") {
+	if !strings.Contains(db.lastSQL, "MAX(metric_cardinality)") ||
+		!strings.Contains(db.lastSQL, "FILTER (WHERE metric_cardinality IS NOT NULL) AS top_cardinality") {
 		t.Fatalf("nullable hotspot aggregate missing:\n%s", db.lastSQL)
+	}
+	if !strings.Contains(db.lastSQL, "FILTER (WHERE cost_withheld IS FALSE), 0) AS estimated_cost") {
+		t.Fatalf("withheld or unknown costs still contribute to hotspot total:\n%s", db.lastSQL)
 	}
 
 	body, err := json.Marshal(model.CardinalityHotspot{})

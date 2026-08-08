@@ -35,7 +35,7 @@ func TestNullCostDecodesAndMarksWithheld(t *testing.T) {
 	if f.EstimatedMonthlyCost != 0 {
 		t.Fatalf("withheld cost must store 0 (column is NOT NULL), got %v", f.EstimatedMonthlyCost)
 	}
-	if !f.CostWithheld {
+	if f.CostWithheld == nil || !*f.CostWithheld {
 		t.Fatal("withheld cost must set CostWithheld=true, else it is indistinguishable from a genuine $0")
 	}
 }
@@ -58,8 +58,8 @@ func TestGenuineZeroCostIsNotMarkedWithheld(t *testing.T) {
 	if f.EstimatedMonthlyCost != 0 {
 		t.Fatalf("expected 0, got %v", f.EstimatedMonthlyCost)
 	}
-	if f.CostWithheld {
-		t.Fatal("an explicit 0.0 is a real price, not a withhold")
+	if f.CostWithheld == nil || *f.CostWithheld {
+		t.Fatalf("an explicit 0.0 must state CostWithheld=false, got %v", f.CostWithheld)
 	}
 }
 
@@ -86,8 +86,8 @@ func TestPricedCostRoundTrips(t *testing.T) {
 	if f.ImpactUnitPriceUSD != price {
 		t.Fatalf("expected unit price %v, got %v", price, f.ImpactUnitPriceUSD)
 	}
-	if f.CostWithheld {
-		t.Fatal("a priced finding must not be marked withheld")
+	if f.CostWithheld == nil || *f.CostWithheld {
+		t.Fatalf("a priced finding must state CostWithheld=false, got %v", f.CostWithheld)
 	}
 }
 
@@ -152,7 +152,21 @@ func TestNativeReportWithNullCostDecodes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if !f.CostWithheld {
+	if f.CostWithheld == nil || !*f.CostWithheld {
 		t.Fatal("native null cost must reach the row as CostWithheld=true")
+	}
+}
+
+func TestAbsentEconomicImpactLeavesCostWithheldUnknown(t *testing.T) {
+	p := newTestParser()
+	f, err := p.resultToFinding(
+		mgResult("error", metricGuardProps{}),
+		"rep", "org", "repo", "go-ssa", "1.0.0", "", "", nil,
+	)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if f.CostWithheld != nil {
+		t.Fatalf("absent economic impact must remain unknown, got %v", *f.CostWithheld)
 	}
 }

@@ -779,6 +779,11 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	if mg := r.Properties.MetricGuard; mg != nil {
 		f.Confidence = mg.Confidence
 		if mg.EconomicImpact != nil {
+			// The economic-impact block itself is the producer's statement of
+			// cost availability. No block means an older/unstated contract and
+			// remains SQL NULL; a present block always states true or false.
+			costWithheld := mg.EconomicImpact.EstimatedMonthlyCost == nil
+			f.CostWithheld = &costWithheld
 			// A nil cost means the producer WITHHELD the estimate. The
 			// findings.estimated_monthly_cost column is NOT NULL DEFAULT 0,
 			// so the numeric field still stores 0 — but CostWithheld records
@@ -788,7 +793,6 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 				f.EstimatedMonthlyCost = *mg.EconomicImpact.EstimatedMonthlyCost
 			} else {
 				f.EstimatedMonthlyCost = 0
-				f.CostWithheld = true
 			}
 			// nil = withheld/absent, persisted as SQL NULL; a present 0
 			// is a genuine zero and no longer triggers the fallback (the
@@ -949,13 +953,13 @@ type findingRow struct {
 	// RemediationSuggestion.report_status. Persisted by a follow-up
 	// migration; the current INSERT below does not yet write the
 	// column.
-	ReportStatus               string
+	ReportStatus         string
 	RemediationHint      string
 	EstimatedMonthlyCost float64
-	// CostWithheld disambiguates a stored 0.00 cost: true means the producer
-	// withheld the estimate, false means it genuinely priced the finding at
-	// zero. Persisted to findings.cost_withheld (migration 047).
-	CostWithheld bool
+	// CostWithheld is tri-state: true means withheld, false means explicitly
+	// priced (including zero), and nil means the producer did not state an
+	// economic-impact contract. Persisted to the nullable migration-047 column.
+	CostWithheld *bool
 	// Series/cardinality are pointers: nil = the producer withheld or never
 	// stated the estimate, persisted as SQL NULL (metric_cardinality made
 	// nullable by migration 049; assumed_cardinality nullable since 038).
