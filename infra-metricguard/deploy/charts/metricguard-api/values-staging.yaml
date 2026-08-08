@@ -30,7 +30,9 @@ ingress:
   host: staging-api.metricguard.io
   hosts:
     - staging-api.metricguard.io
-  wafv2AclArn: "arn:aws:wafv2:us-east-1:123456789012:regional/webacl/metricguard-staging-waf/REDACTED-0000-0000-0000-00000000waf2"
+  # WebACL id churns when the WAF stack is recreated (hibernation trap family).
+  # Refreshed 2026-08-08 at staging wake (was .../8747ea06-..., destroyed 2026-08-04).
+  wafv2AclArn: "arn:aws:wafv2:us-east-1:123456789012:regional/webacl/metricguard-staging-waf/REDACTED-0000-0000-0000-00000000waf1"
   annotations:
     alb.ingress.kubernetes.io/scheme: internet-facing
     alb.ingress.kubernetes.io/target-type: ip
