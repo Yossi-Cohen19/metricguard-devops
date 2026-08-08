@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { OverviewExecutiveBrief } from '@/components/dashboard/overview-executive-brief';
 import { RiskStrip } from '@/components/strips/risk-strip';
-import type { FinOpsOverview } from '@/lib/api';
+import type { FindingSummary, FinOpsOverview } from '@/lib/api';
 
 const cleanOverview: FinOpsOverview = {
   total_estimated_cost: 0,
@@ -25,6 +25,25 @@ describe('<OverviewExecutiveBrief /> clean posture treatment', () => {
     expect(screen.getByText('Clean Scan Posture')).toBeInTheDocument();
     expect(screen.getByTestId('overview-clean-posture-pulse')).toBeInTheDocument();
     expect(screen.getByText('$0')).toHaveClass('text-neutral-100');
+  });
+
+  it('labels an explicit series withhold instead of fabricating a default estimate source', () => {
+    const withheld = {
+      id: 'finding-withheld',
+      repository: 'repo',
+      rule_id: 'MG-GO-001',
+      estimated_monthly_cost: 0,
+      display_estimate_source: 'withheld',
+    } as FindingSummary;
+    render(
+      <OverviewExecutiveBrief
+        overview={{ ...cleanOverview, open_findings_count: 1 }}
+        findings={[withheld]}
+      />,
+    );
+
+    expect(screen.getByText('Series estimates withheld')).toBeInTheDocument();
+    expect(screen.queryByText('Default estimates')).not.toBeInTheDocument();
   });
 });
 

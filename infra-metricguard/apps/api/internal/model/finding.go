@@ -181,7 +181,7 @@ type CardinalityHotspot struct {
 	CriticalCount  int     `json:"critical_count"`
 	HighCount      int     `json:"high_count"`
 	EstimatedCost  float64 `json:"estimated_cost"`
-	TopCardinality int     `json:"top_cardinality"`
+	TopCardinality *int64  `json:"top_cardinality"`
 }
 
 // FinOpsOverview provides aggregate FinOps metrics for the dashboard.

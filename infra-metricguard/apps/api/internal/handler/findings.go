@@ -375,7 +375,7 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 		       COUNT(*) FILTER (WHERE severity = 'critical') AS critical_count,
 		       COUNT(*) FILTER (WHERE severity = 'high') AS high_count,
 		       COALESCE(SUM(estimated_monthly_cost), 0) AS estimated_cost,
-		       COALESCE(MAX(metric_cardinality), 0) AS top_cardinality
+		       MAX(metric_cardinality) AS top_cardinality
 		FROM findings
 		WHERE org_id = $1 AND status = 'open'
 		GROUP BY repository
@@ -393,10 +393,12 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 	var hotspots []model.CardinalityHotspot
 	for rows.Next() {
 		var hs model.CardinalityHotspot
+		var topCardinality pgtype.Int8
 		if err := rows.Scan(&hs.Repository, &hs.TotalFindings, &hs.CriticalCount,
-			&hs.HighCount, &hs.EstimatedCost, &hs.TopCardinality); err != nil {
+			&hs.HighCount, &hs.EstimatedCost, &topCardinality); err != nil {
 			continue
 		}
+		hs.TopCardinality = int64Ptr(topCardinality)
 		hotspots = append(hotspots, hs)
 	}
 	if err := rows.Err(); err != nil {

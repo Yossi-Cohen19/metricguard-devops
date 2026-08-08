@@ -33,7 +33,7 @@ function sourceSummary(findings: FindingSummary[]): { source: EstimateSource; la
       acc[source] += 1;
       return acc;
     },
-    { default: 0, customized: 0, observed: 0 } as Record<EstimateSource, number>,
+    { default: 0, customized: 0, observed: 0, withheld: 0 } as Record<EstimateSource, number>,
   );
   const sources = (Object.keys(counts) as EstimateSource[]).filter((source) => counts[source] > 0);
   if (sources.length > 1) {
@@ -43,6 +43,9 @@ function sourceSummary(findings: FindingSummary[]): { source: EstimateSource; la
   if (counts.observed > 0) return { source: "observed", label: "Live telemetry observed" };
   if (counts.customized > 0) {
     return { source: "customized", label: "Estimates customized to your scale profile" };
+  }
+  if (counts.withheld > 0) {
+    return { source: "withheld", label: "Series estimates withheld" };
   }
   return { source: "default", label: "Default estimates" };
 }
