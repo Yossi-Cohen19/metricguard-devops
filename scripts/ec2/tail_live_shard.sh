@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# Resolve a shard's public IP by EC2 tag and tail its LIVE Rich UI.
+# Resolve a shard's public IP by EC2 tag and tail live progress snapshots.
 #
 # Unlike tail_shard.sh (which tails the wrapper shard log and shows only the
 # per-repo banners), this script auto-tails the per-repo .scan_log file for
 # whichever repo is *currently* being scanned on that shard, and switches
 # automatically when the active repo changes.
 #
-# The .scan_log files contain Rich's full Live dashboard output (Layers panel,
-# language breakdown, scan-progress bar, candidate findings) — the same UI you
-# see when running `metricguard scan` locally. oss_scan_simple.sh wraps each
-# per-repo scan in a PTY capture so the scanner keeps its interactive progress
-# renderer while the shard wrapper still stores that UI in a per-repo file.
+# By default .scan_log files contain timestamped, line-oriented changed-state
+# snapshots. Set MG_EC2_PTY_SCAN_LOG=1 only for an explicit interactive Rich
+# reproduction; ordinary rounds avoid PTY cursor frames and duplicate output.
 #
 # Usage: tail_live_shard.sh <shard-number>
 set -uo pipefail
@@ -145,25 +143,20 @@ while true; do
 
     if [ "${is_first}" -eq 1 ]; then
       # Very first repo on this shard — clear the "Waiting for first scan..."
-      # messages and give Rich a clean canvas. Seek 100 KiB back so we land
-      # on a complete frame rather than waiting ~100ms for Rich's next refresh.
+      # messages and show a compact recent history of the line-oriented
+      # progress log.  Avoid replaying old cursor-control frames from an
+      # explicitly opted-in PTY run.
       printf '\033c'
-      printf '═══ Live Rich UI · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
-      tail -c 100K -F "${CURRENT}" &
+      printf '═══ Live Progress · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
+      tail -n 20 -F "${CURRENT}" &
     else
-      # Repo switch — KEEP the previous repo's final frame visible. Print
-      # a separator + new header, then ~60 blank lines so the previous
-      # frame scrolls up into scrollback. Use `tail -n 0 -F` (start at EOF)
-      # so we don't replay 100 KiB of historical Rich frames whose embedded
-      # `\033[<N>A` cursor-up escapes would walk the cursor back into the
-      # preserved old frame and corrupt it. Rich's first new live frame
-      # arrives within ~100ms after the switch, blank delay is invisible.
+      # Repo switch — keep the previous terminal line in scrollback, then
+      # replay only a five-line changed-state history for the new repository.
       printf '\n\n'
       printf '═══════════════════════════════════════════════════════════════════════════════\n'
-      printf '═══ Live Rich UI · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
+      printf '═══ Live Progress · S%s · [%s/%s] · %s ═══\n' "${SHARD}" "${CUR_IDX}" "${TOTAL_REPOS}" "${name}"
       printf '═══════════════════════════════════════════════════════════════════════════════\n'
-      for i in $(seq 1 60); do echo; done
-      tail -n 0 -F "${CURRENT}" &
+      tail -n 5 -F "${CURRENT}" &
     fi
     TAIL_PID=$!
   fi
