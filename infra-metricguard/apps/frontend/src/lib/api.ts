@@ -209,6 +209,18 @@ export interface FindingSummary {
 
 export type ReportParseState = "clean" | "findings" | "needs_attention";
 
+export interface RecentReportMemoryLimitedModule {
+  module: string;
+  packages_completed: number;
+  packages_total: number;
+  message: string;
+}
+
+export interface RecentReportScanHealth {
+  coverage_degraded: true;
+  memory_limited_modules?: RecentReportMemoryLimitedModule[];
+}
+
 export interface RecentReportSummary {
   id: string;
   repository?: string;
@@ -217,6 +229,7 @@ export interface RecentReportSummary {
   received_at: string;
   finding_count: number;
   parse_state: ReportParseState;
+  scan_health?: RecentReportScanHealth;
 }
 
 interface RecentReportsResponse {
