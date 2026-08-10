@@ -663,34 +663,33 @@ REPOS=(
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
 # ONE integer per REPOS[] entry, SAME ORDER (440 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across round1036-attempt5 and
-# round1036-attempt6 (c7g.16xlarge, 62 workers). Drives the LPT balancer below:
+# per-repo max SCAN_RESULT `elapsed=` across round1044-attempt2 and
+# round1045 (c7g.8xlarge, 40 shards). Drives the LPT balancer below:
 # repos scan sequentially within a shard, so shard wall == sum of its repos'
 # scan times. Keep in sync with REPOS — on count mismatch the balancer logs a
 # warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-07-29 (final-round prep) from the two most recent HEALTHY
-# full-corpus rounds — round1036-attempt5 (engine 1921b5a6a, 28/28 shards
-# COMPLETE, 442/442 reports) and round1036-attempt6 (engine 10de4ce25, 28/28
-# COMPLETE, 442/442) — per-repo max of SCAN_RESULT elapsed, minus the two
-# R-1 dedupe removals (armon-go-metrics, zeebe).
-# The table sums to 39,743s; its measured LPT floor is now `runtime`
-# (dotnet/runtime) at 3,192s — NOT kibana. runtime moved 538s -> 3,192s
-# (5.93x) between R1032/R1034 and attempt-5/6; kibana is second at 1,244s.
-# CAMPAIGN ROW D-PERF (registered 2026-07-29, coordinator-owned — do NOT
-# investigate from this file): the 5.93x runtime move is not isolated. A C#-heavy
-# cluster shifted together — runtime 5.93x, orleans 2.64x, semantic-kernel 2.49x,
-# aspire 2.00x, marten 2.04x, EventStore 1.86x, MySqlConnector 1.62x — alongside
-# signoz 5.55x and opentelemetry-go 2.67x. Both rounds agree (median |a5-a6| =
-# 1s across 440 repos), so this is a real engine perf shift, not scan noise.
+# REGENERATED 2026-08-10 (post report-quality campaign integrations) from the
+# two most recent full-corpus rounds — round1044-attempt2 (40/40 shards
+# COMPLETE, 440/440 reports) and round1045 (40 shards; S22 recovered on retry,
+# S30 completed its scans with degraded Go SSA on external-secrets — its
+# elapsed is still a valid wall-time sample) — per-repo max of SCAN_RESULT
+# elapsed; 440/440 repos measured in BOTH rounds, zero fallbacks.
+# The table sums to 50,873s; the LPT floor is `runtime` (dotnet/runtime) at
+# 3,460s; kibana is second at 1,609s. The C#-heavy slowdown cluster first
+# registered as CAMPAIGN ROW D-PERF (2026-07-29, coordinator-owned — do NOT
+# investigate from this file) persists in these rounds; the historical
+# transition numbers (runtime 538s -> 3,192s, 5.93x, plus orleans/
+# semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
+# opentelemetry-go) are recorded in git history of this header.
 # Digest of the single-space-joined values:
-# 15d11b277524bd9c8b7eb249f3b8850ee5f734a2acd95041cb32cf289feeea11.
+# 06a42b608936e6bc9dc50296d030ed91c90f698f62bccb981880e01ec98896e3.
 #
-# NOTE (fleet shape): with a 3,192s unsplittable repo the makespan floor at ANY
-# shard count is 3,192s, while total/28 is only 1,419s — i.e. the 28-shard
-# ideal load sits 56% UNDER the floor, so 27 shards idle ~30m each. NUM_SHARDS
-# ~13 (39,743/3,192) would hit the same makespan; the 28-shard shape is
-# retained here as a capacity/isolation hedge and is a Yossi/coordinator call.
+# NOTE (fleet shape): with a 3,460s unsplittable repo the makespan floor at ANY
+# shard count is 3,460s, while total/28 is only 1,816s — the 28-shard ideal
+# load sits 47% UNDER the floor. NUM_SHARDS ~15 (50,873/3,460) hits the same
+# makespan; the 1044/1045 rounds ran 40 shards as a capacity/isolation hedge —
+# the shape remains a Yossi/coordinator call.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
 # re-extracting from the two latest full-corpus rounds, in REPOS order:
@@ -705,35 +704,36 @@ REPOS=(
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
   # 440 entries — R-1 dedupe (armon-go-metrics, zeebe) applied in lockstep with
-  # REPOS above; weights re-measured from attempt-5/attempt-6 (not carried over).
-  1244 107 21 9 16 33 37 55 259 50 43 13 14 10 60 16
-  18 116 396 18 23 67 73 14 21 54 70 42 15 192 32 45
-  51 9 21 25 30 79 29 78 303 28 47 50 32 57 27 8
-  49 434 12 133 378 35 114 46 245 37 79 199 18 44 51 26
-  24 33 97 30 108 23 191 86 75 40 91 54 28 63 35 38
-  47 18 16 54 6 57 41 59 440 55 7 21 52 27 42 41
-  9 109 9 29 11 85 627 50 137 53 20 53 26 84 36 21
-  14 13 27 102 23 44 82 29 39 15 41 66 104 22 166 44
-  136 28 151 12 228 58 58 39 20 27 46 40 42 94 3192 34
-  23 134 42 37 361 74 40 9 68 21 37 43 32 48 10 42
-  56 60 99 62 77 34 26 41 19 24 25 27 498 24 7 224
-  65 49 10 39 48 81 282 27 13 28 75 26 30 16 67 833
-  24 46 32 10 37 25 77 48 12 54 198 10 54 6 19 54
-  44 25 25 36 38 90 212 105 106 22 48 67 76 7 26 47
-  103 146 130 29 12 8 66 21 18 44 265 215 315 80 44 35
-  11 24 7 49 11 148 165 17 62 17 57 39 72 29 136 32
-  87 39 59 20 87 76 22 114 13 208 29 52 8 54 58 37
-  26 121 31 51 19 29 58 25 44 698 15 22 50 59 37 29
-  163 12 36 15 12 372 101 45 179 34 481 28 19 35 75 89
-  9 46 37 42 44 116 186 445 82 752 345 105 283 250 52 9
-  22 51 72 105 388 24 145 25 51 56 35 19 68 82 107 10
-  346 168 15 32 10 50 84 35 196 51 13 17 26 95 36 32
-  6 45 259 79 242 53 654 36 65 19 20 16 32 32 95 11
-  38 13 13 118 58 68 30 55 68 48 43 34 41 196 57 970
-  21 47 28 117 24 55 237 367 47 29 72 32 61 184 108 29
-  29 42 12 39 12 287 49 35 84 55 16 81 36 499 41 46
-  39 93 111 46 19 11 56 21 47 36 14 42 24 44 41 32
-  128 267 412 59 32 16 30 95
+  # REPOS above; weights re-measured from round1044-attempt2/round1045 (not
+  # carried over).
+  1609 119 22 10 22 72 41 82 424 56 44 14 21 11 71 18
+  18 160 446 43 29 78 87 14 22 60 93 67 18 212 36 51
+  79 20 23 35 35 89 26 101 485 30 55 67 37 78 39 9
+  45 453 13 169 447 39 127 59 273 53 309 209 18 69 83 32
+  26 36 128 34 127 32 243 84 119 39 109 250 32 75 48 48
+  61 15 16 59 6 117 44 81 465 83 15 31 56 31 46 93
+  9 125 10 26 14 116 559 73 121 95 28 57 39 101 49 36
+  19 21 33 172 35 44 108 35 39 15 59 92 126 23 182 42
+  207 28 202 13 229 68 63 55 24 29 122 59 52 98 3460 40
+  30 176 54 64 436 95 52 10 82 22 39 62 33 51 11 41
+  64 90 131 68 99 42 33 52 20 24 33 14 513 30 8 899
+  70 56 10 52 53 139 308 39 14 29 105 32 42 16 82 951
+  27 49 39 10 40 28 90 60 21 57 288 11 67 6 26 82
+  45 36 31 39 45 83 215 172 134 24 71 92 102 9 27 78
+  129 157 153 30 12 9 77 23 18 49 287 251 486 180 81 50
+  11 27 16 50 13 200 263 17 66 19 59 50 99 44 172 51
+  122 42 76 24 122 91 27 209 13 242 26 71 8 127 64 55
+  23 147 42 63 15 31 88 36 56 1198 14 26 42 68 47 31
+  183 13 37 15 18 376 113 49 190 38 631 33 23 59 77 108
+  10 49 41 52 47 126 215 468 109 850 596 112 277 287 60 9
+  22 76 85 127 428 27 157 32 90 117 38 21 113 106 290 12
+  452 201 15 41 10 71 89 89 278 64 18 17 27 207 52 45
+  7 44 272 118 261 80 880 61 78 61 24 19 42 33 114 12
+  94 16 13 139 88 96 37 51 91 286 61 57 44 230 82 1195
+  21 116 34 138 28 57 242 440 62 36 222 41 82 223 148 39
+  42 61 14 41 11 325 54 28 133 89 26 114 51 504 44 67
+  49 158 369 56 27 13 85 23 60 57 14 55 21 53 54 35
+  177 357 555 75 37 16 36 132
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
