@@ -21,6 +21,7 @@ import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
 import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
 import { WallOfFame } from "@/components/dashboard/teams/wall-of-fame";
 import { demoTeams, demoPreviousTeams, demoResolved } from "@/lib/teams/demo-fixture";
+import { aggregateTeamCostCoverage } from "@/lib/teams/monetary";
 
 export const metadata = {
   title: "MetricGuard — Teams Leaderboard Preview",
@@ -32,8 +33,8 @@ export default function PreviewTeamsPage() {
   const teams = demoTeams;
   const previousTeams = demoPreviousTeams;
   const resolved = demoResolved;
-  const totalCost = teams.reduce((s, t) => s + t.estimated_cost, 0);
-  const prevTotalCost = previousTeams.reduce((s, t) => s + t.estimated_cost, 0);
+  const currentCostCoverage = aggregateTeamCostCoverage(teams);
+  const previousCostCoverage = aggregateTeamCostCoverage(previousTeams);
 
   return (
     <div className="min-h-screen bg-background">
@@ -65,7 +66,12 @@ export default function PreviewTeamsPage() {
               <PeriodSelector />
               <PageHeaderKebab
                 period="quarter"
-                aggregateContext={{ totalCost, teamsCount: teams.length, weekOverWeekDelta: totalCost - prevTotalCost }}
+                aggregateContext={{
+                  totalCost: currentCostCoverage.knownTotal,
+                  teamsCount: teams.length,
+                  weekOverWeekDelta:
+                    currentCostCoverage.knownTotal - previousCostCoverage.knownTotal,
+                }}
               />
             </>
           }

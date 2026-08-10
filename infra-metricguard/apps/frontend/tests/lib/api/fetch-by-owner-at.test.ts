@@ -11,7 +11,7 @@
 //      string when present.
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchByOwnerAt, type TeamSummary } from '@/lib/api';
+import { fetchByOwner, fetchByOwnerAt, type TeamSummary } from '@/lib/api';
 
 const sampleTeam: TeamSummary = {
   name: 'team-payments',
@@ -20,6 +20,8 @@ const sampleTeam: TeamSummary = {
   critical_count: 0,
   high_count: 1,
   estimated_cost: 1200,
+  cost_withheld_count: 0,
+  cost_unknown_count: 0,
   top_repository: 'acme/payments',
 };
 
@@ -70,5 +72,17 @@ describe('fetchByOwnerAt', () => {
     await expect(
       fetchByOwnerAt('mg_lic_test', 'garbage'),
     ).rejects.toThrow('invalid at: must be RFC3339');
+  });
+});
+
+describe('fetchByOwner monetary marker passthrough', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('returns current TeamSummary marker fields verbatim', async () => {
+    const payload = [{ ...sampleTeam, cost_withheld_count: 1, cost_unknown_count: 2 }];
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse(payload));
+    await expect(fetchByOwner('mg_lic_test')).resolves.toEqual(payload);
   });
 });

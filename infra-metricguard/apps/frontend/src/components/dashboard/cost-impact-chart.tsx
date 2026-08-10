@@ -1,5 +1,6 @@
 "use client";
 
+import { useId } from "react";
 import {
   AreaChart,
   Area,
@@ -11,99 +12,143 @@ import {
   Legend,
 } from "recharts";
 import type { TimelinePoint } from "@/lib/api";
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  costCoverageText,
+  type CostCoverage,
+} from "@/lib/findings/cost-state";
 
 interface Props {
   data?: TimelinePoint[];
 }
 
-const DEMO_DATA = [
-  { date: "Mar 1", total_cost: 3200, open_findings: 18, resolved_findings: 5, suppressed_count: 2 },
-  { date: "Mar 5", total_cost: 3450, open_findings: 21, resolved_findings: 8, suppressed_count: 3 },
-  { date: "Mar 8", total_cost: 3800, open_findings: 24, resolved_findings: 12, suppressed_count: 4 },
-  { date: "Mar 10", total_cost: 3600, open_findings: 22, resolved_findings: 16, suppressed_count: 5 },
-  { date: "Mar 12", total_cost: 4100, open_findings: 26, resolved_findings: 20, suppressed_count: 5 },
-  { date: "Mar 14", total_cost: 4280, open_findings: 25, resolved_findings: 24, suppressed_count: 6 },
-  { date: "Mar 17", total_cost: 4280, open_findings: 23, resolved_findings: 28, suppressed_count: 6 },
-];
+type CostImpactPoint = Omit<TimelinePoint, "total_cost"> & {
+  total_cost: number | null;
+  coverage: CostCoverage;
+};
 
-export function CostImpactChart({ data }: Props) {
-  const chartData = data && data.length > 0
-    ? data.map(d => ({ ...d, date: d.date.slice(5) })) // "2026-03-27" → "03-27"
-    : DEMO_DATA;
+function preparePoint(point: TimelinePoint): CostImpactPoint {
+  const coverage = aggregateCostCoverage({
+    knownTotal: point.total_cost,
+    totalCount: point.open_findings,
+    withheldCount: point.open_cost_withheld_count,
+    unknownCount: point.open_cost_unknown_count,
+  });
+  return {
+    ...point,
+    date: /^\d{4}-\d{2}-\d{2}/.test(point.date) ? point.date.slice(5) : point.date,
+    total_cost: coverage.totalCount === 0 || coverage.knownCount > 0 ? coverage.knownTotal : null,
+    coverage,
+  };
+}
+
+export function CostImpactChart({ data = [] }: Props) {
+  const chartId = useId();
+  const captionId = `${chartId}-caption`;
+  const summaryId = `${chartId}-summary`;
+  const disclosureId = `${chartId}-disclosure`;
+  const chartData = data.map(preparePoint);
+  const partialPoints = chartData.filter((point) => !costCoverageComplete(point.coverage));
+  const populatedPoints = chartData.filter((point) => point.coverage.totalCount > 0);
+  const allUnavailable =
+    populatedPoints.length > 0 && populatedPoints.every((point) => point.coverage.knownCount === 0);
+  const hasNoData = chartData.length === 0;
 
   return (
-    <figure
-      role="img"
-      aria-labelledby="cost-impact-caption"
-      aria-describedby="cost-impact-summary"
-      className="m-0"
-    >
-      <figcaption id="cost-impact-caption" className="sr-only">
-        Cost impact over time: open findings cost vs resolved findings savings.
+    <figure className="m-0">
+      <figcaption id={captionId} className="sr-only">
+        Known open monthly cost grouped by scan date.
       </figcaption>
-      <div id="cost-impact-summary" className="sr-only">
-        {chartData.length} data points showing waste and recovered cost per date.
+      <div id={summaryId} className="sr-only">
+        {chartData.length} scan-date buckets. Finding-count posture is reported separately.
       </div>
-      <ResponsiveContainer width="100%" height={280}>
-      <AreaChart data={chartData}>
-        <defs>
-          <linearGradient id="wasteGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
-            <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
-          </linearGradient>
-          <linearGradient id="resolvedGrad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="5%" stopColor="#22c55e" stopOpacity={0.25} />
-            <stop offset="95%" stopColor="#22c55e" stopOpacity={0} />
-          </linearGradient>
-        </defs>
-        <CartesianGrid strokeDasharray="3 3" stroke="hsl(230, 30%, 14%)" />
-        <XAxis dataKey="date" stroke="hsl(217, 20%, 52%)" fontSize={11} tickLine={false} />
-        <YAxis
-          stroke="hsl(217, 20%, 52%)"
-          fontSize={11}
-          tickLine={false}
-          tickFormatter={(v) => `$${(v / 1000).toFixed(1)}k`}
-        />
-        <Tooltip
-          contentStyle={{
-            backgroundColor: "hsl(230, 60%, 7%)",
-            border: "1px solid hsl(230, 30%, 14%)",
-            borderRadius: "8px",
-            fontSize: "12px",
-            boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
-          }}
-          formatter={(value: number, name: string) => [
-            name === "total_cost" ? `$${value.toLocaleString()}/mo` : `${value}`,
-            name === "total_cost" ? "Active Waste" : name === "resolved_findings" ? "Resolved" : "Open",
-          ]}
-        />
-        <Legend
-          verticalAlign="top"
-          height={36}
-          formatter={(value: string) => {
-            const labels: Record<string, string> = {
-              total_cost: "Active Waste",
-              resolved_findings: "Resolved Findings",
-            };
-            return <span style={{ color: "hsl(217, 20%, 52%)", fontSize: "11px" }}>{labels[value] || value}</span>;
-          }}
-        />
-        <Area type="monotone" dataKey="total_cost" stroke="#ef4444" fill="url(#wasteGrad)" strokeWidth={2} />
-        <Area type="monotone" dataKey="resolved_findings" stroke="#22c55e" fill="url(#resolvedGrad)" strokeWidth={2} />
-      </AreaChart>
-      </ResponsiveContainer>
+      <div
+        role="img"
+        aria-labelledby={captionId}
+        aria-describedby={`${summaryId}${partialPoints.length > 0 ? ` ${disclosureId}` : ""}`}
+        className="relative"
+      >
+        <ResponsiveContainer width="100%" height={280}>
+          <AreaChart data={chartData}>
+            <defs>
+              <linearGradient id="wasteGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.25} />
+                <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
+              </linearGradient>
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke="hsl(230, 30%, 14%)" />
+            <XAxis dataKey="date" stroke="hsl(217, 20%, 52%)" fontSize={11} tickLine={false} />
+            <YAxis
+              stroke="hsl(217, 20%, 52%)"
+              fontSize={11}
+              tickLine={false}
+              tickFormatter={(value) => `$${(value / 1000).toFixed(1)}k`}
+            />
+            <Tooltip
+              contentStyle={{
+                backgroundColor: "hsl(230, 60%, 7%)",
+                border: "1px solid hsl(230, 30%, 14%)",
+                borderRadius: "8px",
+                fontSize: "12px",
+                boxShadow: "0 8px 32px rgba(0,0,0,0.4)",
+              }}
+              formatter={(value: number) => [
+                `$${value.toLocaleString()}/mo`,
+                partialPoints.length > 0 ? "Known Active Waste" : "Active Waste",
+              ]}
+            />
+            <Legend
+              verticalAlign="top"
+              height={36}
+              formatter={() => (
+                <span style={{ color: "hsl(217, 20%, 52%)", fontSize: "11px" }}>
+                  {partialPoints.length > 0 ? "Known Active Waste" : "Active Waste"}
+                </span>
+              )}
+            />
+            <Area
+              type="monotone"
+              dataKey="total_cost"
+              connectNulls={false}
+              stroke="#ef4444"
+              fill="url(#wasteGrad)"
+              strokeWidth={2}
+            />
+          </AreaChart>
+        </ResponsiveContainer>
+        {hasNoData && (
+          <div
+            data-testid="cost-impact-empty-state"
+            data-cost-state="unavailable"
+            className="pointer-events-none absolute inset-x-4 bottom-4 rounded-lg border border-border bg-card/80 px-4 py-3 text-sm backdrop-blur"
+          >
+            <p className="font-medium">Cost timeline data unavailable.</p>
+          </div>
+        )}
+      </div>
+      {partialPoints.length > 0 && (
+        <p
+          id={disclosureId}
+          role="note"
+          data-testid="cost-impact-partial-disclosure"
+          data-cost-state={allUnavailable ? "unavailable" : "partial"}
+          className="mt-2 text-xs text-muted-foreground"
+        >
+          {allUnavailable ? "Monthly-cost trend unavailable." : "Known monthly-cost subtotal only."}{" "}
+          Buckets without a stated cost are shown as gaps.
+        </p>
+      )}
       <table className="sr-only">
-        <caption>Cost impact by date</caption>
+        <caption>Known open monthly cost by scan date</caption>
         <thead>
-          <tr><th>Date</th><th>Total cost</th><th>Open</th><th>Resolved</th></tr>
+          <tr><th>Date</th><th>Open monthly cost</th></tr>
         </thead>
         <tbody>
-          {chartData.map((d) => (
-            <tr key={d.date}>
-              <td>{d.date}</td>
-              <td>${d.total_cost.toLocaleString('en-US')}</td>
-              <td>{d.open_findings}</td>
-              <td>{d.resolved_findings}</td>
+          {chartData.map((point) => (
+            <tr key={point.date}>
+              <td>{point.date}</td>
+              <td>{costCoverageText(`$${point.coverage.knownTotal.toLocaleString('en-US')}`, point.coverage)}</td>
             </tr>
           ))}
         </tbody>

@@ -8,10 +8,8 @@ export interface ResolvedTeam {
   name: string;
   display_name: string;
   resolved_cost_per_month: number; // sum of estimated_monthly_cost across closed findings in window
+  cost_withheld_count?: number;
+  cost_unknown_count?: number;
   findings_closed: number;
   median_days_to_fix: number;
-}
-
-export function rankResolved(teams: ResolvedTeam[]): ResolvedTeam[] {
-  return [...teams].sort((a, b) => b.resolved_cost_per_month - a.resolved_cost_per_month);
 }

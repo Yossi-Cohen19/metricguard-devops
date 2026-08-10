@@ -45,11 +45,11 @@ const overview = {
 };
 
 const timeline = [
-  { date: "2026-03-01", open_findings: 28, resolved_findings: 4, suppressed_count: 6, total_cost: 5_100 },
-  { date: "2026-03-08", open_findings: 24, resolved_findings: 8, suppressed_count: 8, total_cost: 4_900 },
-  { date: "2026-03-15", open_findings: 19, resolved_findings: 13, suppressed_count: 9, total_cost: 4_500 },
-  { date: "2026-03-22", open_findings: 15, resolved_findings: 18, suppressed_count: 11, total_cost: 4_300 },
-  { date: "2026-03-29", open_findings: 12, resolved_findings: 22, suppressed_count: 12, total_cost: 4_280 },
+  { date: "2026-03-01", open_findings: 28, open_cost_withheld_count: 0, open_cost_unknown_count: 0, resolved_findings: 4, suppressed_count: 6, total_cost: 5_100 },
+  { date: "2026-03-08", open_findings: 24, open_cost_withheld_count: 0, open_cost_unknown_count: 0, resolved_findings: 8, suppressed_count: 8, total_cost: 4_900 },
+  { date: "2026-03-15", open_findings: 19, open_cost_withheld_count: 0, open_cost_unknown_count: 0, resolved_findings: 13, suppressed_count: 9, total_cost: 4_500 },
+  { date: "2026-03-22", open_findings: 15, open_cost_withheld_count: 0, open_cost_unknown_count: 0, resolved_findings: 18, suppressed_count: 11, total_cost: 4_300 },
+  { date: "2026-03-29", open_findings: 12, open_cost_withheld_count: 0, open_cost_unknown_count: 0, resolved_findings: 22, suppressed_count: 12, total_cost: 4_280 },
 ];
 
 const hotspots = [

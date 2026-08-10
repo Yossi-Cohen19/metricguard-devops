@@ -1,4 +1,5 @@
 import type { TreemapRect } from '@/lib/treemap/layout';
+import { costCoverageText } from '@/lib/findings/cost-state';
 
 export interface CostHotspotSrTableProps {
   rects: TreemapRect[];
@@ -25,7 +26,7 @@ export function CostHotspotSrTable({ rects }: CostHotspotSrTableProps) {
           {rects.map((r) => (
             <tr key={r.repository}>
               <th scope="row">{r.repository}</th>
-              <td>{fmtUsd(r.totalCost)}</td>
+              <td>{costCoverageText(fmtUsd(r.totalCost), r.coverage)}</td>
               <td>{r.findingCount}</td>
               <td>{r.criticalCount}</td>
               <td>{r.highCount}</td>

@@ -3,6 +3,11 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import type { OwnerTrendPoint } from "@/lib/api";
+import { costCoverageComplete } from "@/lib/findings/cost-state";
+import {
+  aggregateTrendCostCoverage,
+  trendPointCostCoverage,
+} from "@/lib/teams/monetary";
 
 // Plan 4 Phase 2 Task 8.7 — PodiumSparkline (96×24 inline-SVG trend strip).
 //
@@ -41,53 +46,81 @@ const PAD_Y = 2;
  *   where x is evenly spaced across [PAD_X, VIEW_W-PAD_X] and y is
  *   normalized into [PAD_Y, VIEW_H-PAD_Y] (top=max, bottom=min).
  */
-function buildPath(points: OwnerTrendPoint[]): string {
-  if (points.length === 0) return "";
+function buildPaths(points: OwnerTrendPoint[]): string[] {
+  if (points.length === 0) return [];
   const innerW = VIEW_W - PAD_X * 2;
   const innerH = VIEW_H - PAD_Y * 2;
   const baseline = PAD_Y + innerH / 2;
+  const pointCoverage = points.map(trendPointCostCoverage);
+  const drawable = points
+    .map((point, index) => ({ point, index, coverage: pointCoverage[index] }))
+    .filter(({ coverage }) => costCoverageComplete(coverage) || coverage.knownCount > 0);
+  if (drawable.length === 0) return [];
 
-  if (points.length === 1) {
-    // Just draw a horizontal hyphen centered.
-    const y = baseline;
-    return `M${PAD_X},${y} L${VIEW_W - PAD_X},${y}`;
-  }
-
-  const costs = points.map((p) => p.cost);
+  const costs = drawable.map(({ coverage }) => coverage.knownTotal);
   const min = Math.min(...costs);
   const max = Math.max(...costs);
   const range = max - min;
-  const stepX = innerW / (points.length - 1);
-
-  const coords = points.map((p, i) => {
-    const x = PAD_X + stepX * i;
+  const stepX = points.length > 1 ? innerW / (points.length - 1) : 0;
+  const coordinate = (index: number, cost: number) => {
+    const x = points.length === 1 ? PAD_X + innerW / 2 : PAD_X + stepX * index;
     let y: number;
     if (range === 0) {
       y = baseline;
     } else {
       // Normalize so max cost is at the TOP of the viewBox (smaller y).
-      const norm = (p.cost - min) / range;
+      const norm = (cost - min) / range;
       y = PAD_Y + (1 - norm) * innerH;
     }
-    return `${x.toFixed(2)},${y.toFixed(2)}`;
+    return { x, y, serialized: `${x.toFixed(2)},${y.toFixed(2)}` };
+  };
+
+  const segments: Array<Array<{ x: number; y: number; serialized: string }>> = [];
+  let current: Array<{ x: number; y: number; serialized: string }> = [];
+  points.forEach((point, index) => {
+    const coverage = pointCoverage[index];
+    if (!costCoverageComplete(coverage) && coverage.knownCount === 0) {
+      if (current.length > 0) segments.push(current);
+      current = [];
+      return;
+    }
+    current.push(coordinate(index, coverage.knownTotal));
   });
-  return `M${coords[0]} ${coords.slice(1).map((c) => `L${c}`).join(" ")}`;
+  if (current.length > 0) segments.push(current);
+
+  return segments.map((segment) => {
+    if (segment.length === 1) {
+      const [{ x, y }] = segment;
+      return `M${Math.max(PAD_X, x - 2).toFixed(2)},${y.toFixed(2)} L${Math.min(VIEW_W - PAD_X, x + 2).toFixed(2)},${y.toFixed(2)}`;
+    }
+    return `M${segment[0].serialized} ${segment.slice(1).map((coord) => `L${coord.serialized}`).join(" ")}`;
+  });
 }
 
 export function PodiumSparkline({ points, className, ariaLabel }: PodiumSparklineProps) {
-  const d = React.useMemo(() => buildPath(points), [points]);
+  const paths = React.useMemo(() => buildPaths(points), [points]);
+  const coverage = React.useMemo(() => aggregateTrendCostCoverage(points), [points]);
+  const complete = costCoverageComplete(coverage);
+  const unavailable = !complete && coverage.knownCount === 0;
+  const disclosure = unavailable
+    ? "monetary trend unavailable"
+    : complete
+      ? "complete monetary trend"
+      : "known subtotal trend with incomplete monetary coverage";
 
   return (
     <svg
       data-testid="podium-sparkline"
+      data-cost-state={complete ? "stated" : unavailable ? "unavailable" : "partial"}
       role="img"
-      aria-label={ariaLabel ?? "Cost trend over the selected window"}
+      aria-label={`${ariaLabel ?? "Cost trend over the selected window"}; ${disclosure}`}
       viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
       preserveAspectRatio="none"
       className={cn("h-6 w-24", className)}
     >
-      {d ? (
+      {paths.map((d, index) => (
         <path
+          key={`${index}:${d}`}
           d={d}
           fill="none"
           stroke="currentColor"
@@ -96,7 +129,7 @@ export function PodiumSparkline({ points, className, ariaLabel }: PodiumSparklin
           strokeLinejoin="round"
           vectorEffect="non-scaling-stroke"
         />
-      ) : null}
+      ))}
     </svg>
   );
 }

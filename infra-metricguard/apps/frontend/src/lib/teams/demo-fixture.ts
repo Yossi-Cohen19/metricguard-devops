@@ -8,9 +8,9 @@
 //  - The Task 8.8 sweep video artifact + Task 8.10 parity spec both need a
 //    reproducible podium ordering across CI runs — hard-coded numbers give
 //    us that.
-//  - PodiumHero only renders teams with estimated_cost > 0, so the rank-1
-//    underline sweep target (data-testid="podium-rank-1-sweep") is
-//    guaranteed by the @platform-team row below.
+//  - The shared leaderboard selection ranks positive known subtotals, so the
+//    rank-1 underline sweep target (data-testid="podium-rank-1-sweep") is
+//    guaranteed by the explicitly stated @platform-team row below.
 //
 // Task 8.10 adds demoPreviousTeams + demoResolved so the populated branch
 // of /teams can be mounted in /preview/teams with DeltaChips visible and
@@ -26,6 +26,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 3,
     high_count: 5,
     estimated_cost: 2840,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "payments-ledger",
   },
   {
@@ -35,6 +37,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 2,
     high_count: 4,
     estimated_cost: 1960,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "telemetry-ingest",
   },
   {
@@ -44,6 +48,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 1,
     high_count: 3,
     estimated_cost: 1120,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "edge-router",
   },
   {
@@ -53,6 +59,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 0,
     high_count: 2,
     estimated_cost: 480,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "dashboard-app",
   },
   {
@@ -62,6 +70,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 0,
     high_count: 0,
     estimated_cost: 120,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "infra-configs",
   },
   {
@@ -71,6 +81,8 @@ export const demoTeams: TeamSummary[] = [
     critical_count: 0,
     high_count: 0,
     estimated_cost: 0,
+    cost_withheld_count: 0,
+    cost_unknown_count: 0,
     top_repository: "",
   },
 ];
@@ -85,18 +97,18 @@ export const demoTeams: TeamSummary[] = [
 //   - DevOps stayed clean
 //   - ML stayed clean (no prior row needed but parity-safe)
 export const demoPreviousTeams: TeamSummary[] = [
-  { name: "@platform-team", display_name: "Platform Team", total_findings: 11, critical_count: 3, high_count: 4, estimated_cost: 2580, top_repository: "payments-ledger" },
-  { name: "@data-eng",      display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, top_repository: "telemetry-ingest" },
-  { name: "@backend",       display_name: "Backend",        total_findings: 7, critical_count: 1, high_count: 4, estimated_cost: 1240, top_repository: "edge-router" },
-  { name: "@frontend",      display_name: "Frontend",       total_findings: 6, critical_count: 1, high_count: 3, estimated_cost: 960, top_repository: "dashboard-app" },
-  { name: "@devops",        display_name: "DevOps",         total_findings: 1, critical_count: 0, high_count: 0, estimated_cost: 120, top_repository: "infra-configs" },
-  { name: "@ml-team",       display_name: "ML Team",        total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, top_repository: "" },
+  { name: "@platform-team", display_name: "Platform Team", total_findings: 11, critical_count: 3, high_count: 4, estimated_cost: 2580, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "payments-ledger" },
+  { name: "@data-eng",      display_name: "Data Engineering", total_findings: 8, critical_count: 2, high_count: 4, estimated_cost: 1960, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "telemetry-ingest" },
+  { name: "@backend",       display_name: "Backend",        total_findings: 7, critical_count: 1, high_count: 4, estimated_cost: 1240, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "edge-router" },
+  { name: "@frontend",      display_name: "Frontend",       total_findings: 6, critical_count: 1, high_count: 3, estimated_cost: 960, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "dashboard-app" },
+  { name: "@devops",        display_name: "DevOps",         total_findings: 1, critical_count: 0, high_count: 0, estimated_cost: 120, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "infra-configs" },
+  { name: "@ml-team",       display_name: "ML Team",        total_findings: 0, critical_count: 0, high_count: 0, estimated_cost: 0, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: "" },
 ];
 
 // Wall of Fame demo data — three teams with realistic prior monthly estimates and
 // median time-to-fix that exercises the populated branch end-to-end.
 export const demoResolved: ResolvedTeam[] = [
-  { name: "@payments",     display_name: "Payments",         resolved_cost_per_month: 2400, findings_closed: 6, median_days_to_fix: 4 },
-  { name: "@platform-team", display_name: "Platform Team",   resolved_cost_per_month: 1200, findings_closed: 4, median_days_to_fix: 6 },
-  { name: "@backend",      display_name: "Backend",          resolved_cost_per_month: 480,  findings_closed: 3, median_days_to_fix: 9 },
+  { name: "@payments",     display_name: "Payments",         resolved_cost_per_month: 2400, cost_withheld_count: 0, cost_unknown_count: 0, findings_closed: 6, median_days_to_fix: 4 },
+  { name: "@platform-team", display_name: "Platform Team",   resolved_cost_per_month: 1200, cost_withheld_count: 0, cost_unknown_count: 0, findings_closed: 4, median_days_to_fix: 6 },
+  { name: "@backend",      display_name: "Backend",          resolved_cost_per_month: 480, cost_withheld_count: 0, cost_unknown_count: 0, findings_closed: 3, median_days_to_fix: 9 },
 ];

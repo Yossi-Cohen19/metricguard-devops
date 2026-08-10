@@ -4,6 +4,12 @@ import { Users, AlertTriangle, DollarSign, CheckCircle2 } from "lucide-react";
 import { KPI } from "@/components/ui/kpi";
 import { DeltaChip } from "@/components/shared/delta-chip";
 import type { TeamSummary } from "@/lib/api";
+import { costCoverageComplete, costCoverageText } from "@/lib/findings/cost-state";
+import {
+  aggregateTeamCostCoverage,
+  teamIsClean,
+} from "@/lib/teams/monetary";
+import { formatUsd } from "@/lib/format/usd";
 
 export interface TeamsKpiStripProps {
   teams: TeamSummary[];
@@ -15,21 +21,20 @@ export interface TeamsKpiStripProps {
   previousTeams: TeamSummary[] | undefined;
 }
 
-function sumCost(ts: TeamSummary[]): number {
-  return ts.reduce((s, t) => s + t.estimated_cost, 0);
-}
 function sumFindings(ts: TeamSummary[]): number {
   return ts.reduce((s, t) => s + t.total_findings, 0);
 }
 function countClean(ts: TeamSummary[]): number {
-  return ts.filter((t) => t.estimated_cost === 0).length;
+  return ts.filter(teamIsClean).length;
 }
 
 export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
-  const totalCost = sumCost(teams);
+  const costCoverage = aggregateTeamCostCoverage(teams);
   const totalFindings = sumFindings(teams);
   const cleanTeams = countClean(teams);
-  const prevCost = previousTeams ? sumCost(previousTeams) : 0;
+  const previousCostCoverage = previousTeams
+    ? aggregateTeamCostCoverage(previousTeams)
+    : undefined;
   const prevFindings = previousTeams ? sumFindings(previousTeams) : 0;
   const prevClean = previousTeams ? countClean(previousTeams) : 0;
   const prevTeamsCount = previousTeams ? previousTeams.length : 0;
@@ -42,16 +47,33 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
   // show a misleading "↑ $X vs last period" computed against zero.
   const priorIsEmpty = previousTeams !== undefined && previousTeams.length === 0;
   const chipCurrent = (current: number) => (priorIsEmpty ? 0 : current);
+  const canCompareCost =
+    previousCostCoverage !== undefined &&
+    !priorIsEmpty &&
+    costCoverageComplete(costCoverage) &&
+    costCoverageComplete(previousCostCoverage);
 
   return (
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <KPI
         title="Estimated Team Waste"
-        value={`$${totalCost.toLocaleString()}/mo`}
+        value={costCoverageText(`${formatUsd(costCoverage.knownTotal)}/mo`, costCoverage)}
         icon={DollarSign}
         variant="danger"
         subtext="Modeled monthly estimate"
-        footer={previousTeams ? <DeltaChip current={chipCurrent(totalCost)} previous={prevCost} kind="currency" /> : null}
+        footer={
+          canCompareCost ? (
+            <DeltaChip
+              current={costCoverage.knownTotal}
+              previous={previousCostCoverage.knownTotal}
+              kind="currency"
+            />
+          ) : priorIsEmpty ? (
+            <DeltaChip current={0} previous={0} kind="currency" />
+          ) : previousTeams ? (
+            <span className="text-muted-foreground">— cost coverage unavailable</span>
+          ) : null
+        }
       />
       <KPI
         title="Teams Tracked"
@@ -73,7 +95,7 @@ export function TeamsKpiStrip({ teams, previousTeams }: TeamsKpiStripProps) {
         value={cleanTeams}
         icon={CheckCircle2}
         variant="success"
-        subtext="Zero modeled waste"
+        subtext="No open findings with complete cost coverage"
         footer={previousTeams ? <DeltaChip current={chipCurrent(cleanTeams)} previous={prevClean} kind="count" /> : null}
       />
     </div>

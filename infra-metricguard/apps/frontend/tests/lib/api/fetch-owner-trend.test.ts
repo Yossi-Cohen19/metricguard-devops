@@ -21,10 +21,10 @@ const sampleTrend: OwnerTrendResponse = {
     {
       owner: 'team-payments',
       points: [
-        { week_start: '2026-05-04', cost: 3200 },
-        { week_start: '2026-05-11', cost: 2800 },
-        { week_start: '2026-05-18', cost: 4100 },
-        { week_start: '2026-05-25', cost: 5200 },
+        { week_start: '2026-05-04', cost: 3200, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+        { week_start: '2026-05-11', cost: 2800, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+        { week_start: '2026-05-18', cost: 4100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+        { week_start: '2026-05-25', cost: 5200, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
       ],
     },
   ],

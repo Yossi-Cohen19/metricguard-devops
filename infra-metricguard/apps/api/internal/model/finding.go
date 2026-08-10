@@ -157,20 +157,24 @@ type FindingSummary struct {
 
 // TimelinePoint represents a data point for the FinOps debt timeline chart.
 type TimelinePoint struct {
-	Date             string  `json:"date"` // "2026-03-27"
-	TotalCost        float64 `json:"total_cost"`
-	OpenFindings     int     `json:"open_findings"`
-	ResolvedFindings int     `json:"resolved_findings"`
-	SuppressedCount  int     `json:"suppressed_count"`
+	Date                  string  `json:"date"` // "2026-03-27"
+	TotalCost             float64 `json:"total_cost"`
+	OpenFindings          int     `json:"open_findings"`
+	OpenCostWithheldCount int     `json:"open_cost_withheld_count"`
+	OpenCostUnknownCount  int     `json:"open_cost_unknown_count"`
+	ResolvedFindings      int     `json:"resolved_findings"`
+	SuppressedCount       int     `json:"suppressed_count"`
 }
 
 // RepositoryCost aggregates cost data per repository.
 type RepositoryCost struct {
-	Repository    string  `json:"repository"`
-	TotalCost     float64 `json:"total_cost"`
-	FindingCount  int     `json:"finding_count"`
-	CriticalCount int     `json:"critical_count"`
-	HighCount     int     `json:"high_count"`
+	Repository        string  `json:"repository"`
+	TotalCost         float64 `json:"total_cost"`
+	CostWithheldCount int     `json:"cost_withheld_count"`
+	CostUnknownCount  int     `json:"cost_unknown_count"`
+	FindingCount      int     `json:"finding_count"`
+	CriticalCount     int     `json:"critical_count"`
+	HighCount         int     `json:"high_count"`
 }
 
 // BulkUpdateRequest is the payload for bulk status updates.
@@ -182,12 +186,14 @@ type BulkUpdateRequest struct {
 
 // CardinalityHotspot aggregates cardinality risk by repository.
 type CardinalityHotspot struct {
-	Repository     string  `json:"repository"`
-	TotalFindings  int     `json:"total_findings"`
-	CriticalCount  int     `json:"critical_count"`
-	HighCount      int     `json:"high_count"`
-	EstimatedCost  float64 `json:"estimated_cost"`
-	TopCardinality *int64  `json:"top_cardinality"`
+	Repository        string  `json:"repository"`
+	TotalFindings     int     `json:"total_findings"`
+	CriticalCount     int     `json:"critical_count"`
+	HighCount         int     `json:"high_count"`
+	EstimatedCost     float64 `json:"estimated_cost"`
+	CostWithheldCount int     `json:"cost_withheld_count"`
+	CostUnknownCount  int     `json:"cost_unknown_count"`
+	TopCardinality    *int64  `json:"top_cardinality"`
 }
 
 // FinOpsOverview provides aggregate FinOps metrics for the dashboard.
@@ -206,7 +212,7 @@ type FinOpsOverview struct {
 	// zero-cost posture — while either count is non-zero.
 	OpenCostWithheldCount int `json:"open_cost_withheld_count"`
 	OpenCostUnknownCount  int `json:"open_cost_unknown_count"`
-	TotalScans            int     `json:"total_scans"`
+	TotalScans            int `json:"total_scans"`
 	// rank=49: rolling 30-day scan count, handler-derived per request (no
 	// materialized view). Drives the credits/_data.ts runway upsell ("you've
 	// run N scans this month") and the burn-rate card on /overview.

@@ -19,6 +19,8 @@ const sampleResolved: ResolvedTeam = {
   name: 'team-payments',
   display_name: 'Payments',
   resolved_cost_per_month: 4200,
+  cost_withheld_count: 0,
+  cost_unknown_count: 0,
   findings_closed: 3,
   median_days_to_fix: 2.5,
 };

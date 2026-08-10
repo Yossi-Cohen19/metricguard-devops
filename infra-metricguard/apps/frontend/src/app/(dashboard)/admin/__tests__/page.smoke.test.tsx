@@ -6,6 +6,7 @@ import { AdminKPI } from '@/components/admin/admin-kpi';
 import { CouponTable } from '@/components/admin/coupon-table';
 import { AdminHeader } from '@/components/admin/admin-header';
 import { ZeroStateChip } from '@/components/admin/zero-state-chip';
+import { aggregateCostCoverage } from '@/lib/findings/cost-state';
 
 // CouponTable now renders <CouponStatusToggle/> (a client component wiring the
 // G1 coupon-revocation route), which calls useRouter. Mocking the router lets
@@ -29,7 +30,22 @@ describe('/admin Inc 12 composite smoke', () => {
     render(
       <div>
         <AdminHeader />
-        <FinOpsDebtHero wasteUsd={49000} savedUsd={0} />
+        <FinOpsDebtHero
+          wasteUsd={49000}
+          savedUsd={0}
+          wasteCoverage={aggregateCostCoverage({
+            knownTotal: 49000,
+            totalCount: 1,
+            withheldCount: 0,
+            unknownCount: 0,
+          })}
+          savedCoverage={aggregateCostCoverage({
+            knownTotal: 0,
+            totalCount: 0,
+            withheldCount: 0,
+            unknownCount: 0,
+          })}
+        />
         <AdminKPI
           title="Total Organisations"
           value="7"

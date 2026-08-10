@@ -1,4 +1,5 @@
 import { hierarchy, treemap, treemapSquarify } from 'd3-hierarchy';
+import type { CostCoverage } from '@/lib/findings/cost-state';
 
 export interface TreemapInput {
   repository: string;
@@ -6,6 +7,7 @@ export interface TreemapInput {
   findingCount: number;
   criticalCount: number;
   highCount: number;
+  coverage: CostCoverage;
 }
 
 export interface TreemapRect extends TreemapInput {

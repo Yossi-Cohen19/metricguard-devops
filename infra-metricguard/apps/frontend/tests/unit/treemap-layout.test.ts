@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { layoutTreemap, severityDensityBucket, type TreemapInput } from '@/lib/treemap/layout';
 
 const SAMPLE: TreemapInput[] = [
-  { repository: 'acme/billing', totalCost: 8000, findingCount: 40, criticalCount: 10, highCount: 30 },
-  { repository: 'acme/auth',    totalCost: 2000, findingCount: 10, criticalCount: 0,  highCount: 2  },
-  { repository: 'acme/api',     totalCost: 4000, findingCount: 20, criticalCount: 2,  highCount: 8  },
+  { repository: 'acme/billing', totalCost: 8000, findingCount: 40, criticalCount: 10, highCount: 30, coverage: { knownTotal: 8000, knownCount: 40, withheldCount: 0, unknownCount: 0, totalCount: 40 } },
+  { repository: 'acme/auth',    totalCost: 2000, findingCount: 10, criticalCount: 0,  highCount: 2,  coverage: { knownTotal: 2000, knownCount: 10, withheldCount: 0, unknownCount: 0, totalCount: 10 } },
+  { repository: 'acme/api',     totalCost: 4000, findingCount: 20, criticalCount: 2,  highCount: 8,  coverage: { knownTotal: 4000, knownCount: 20, withheldCount: 0, unknownCount: 0, totalCount: 20 } },
 ];
 
 describe('layoutTreemap', () => {

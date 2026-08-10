@@ -40,11 +40,14 @@ import (
 //  6. ByOwnerTrend_ReturnsSeriesShape — top-level JSON has `series` array of `{owner, points: [...]}`.
 //  7. ByOwnerTrend_OrgIDBound — $1 is always org_id; tenancy preserved.
 
-// trendRows is a fake pgx.Rows that serves a fixed slice of (owner, week_start, cost) triples.
+// trendRows is a fake pgx.Rows that serves weekly cost-and-coverage aggregates.
 type trendRow struct {
-	owner string
-	week  string // YYYY-MM-DD string; the handler treats week_start as a presentation string
-	cost  float64
+	owner            string
+	week             string // YYYY-MM-DD string; the handler treats week_start as a presentation string
+	cost             float64
+	findingCount     int
+	withheldCount    int
+	unknownCostCount int
 }
 
 type trendRows struct {
@@ -68,8 +71,8 @@ func (t *trendRows) Scan(dest ...any) error {
 		return errors.New("trendRows.Scan called before Next")
 	}
 	r := t.rows[t.pos-1]
-	if len(dest) != 3 {
-		return errors.New("trendRows.Scan expected 3 dest slots")
+	if len(dest) != 6 {
+		return errors.New("trendRows.Scan expected 6 dest slots")
 	}
 	switch d := dest[0].(type) {
 	case *string:
@@ -88,6 +91,13 @@ func (t *trendRows) Scan(dest ...any) error {
 		*d = r.cost
 	default:
 		return errors.New("trendRows.Scan dest[2] must be *float64")
+	}
+	for i, value := range []int{r.findingCount, r.withheldCount, r.unknownCostCount} {
+		d, ok := dest[i+3].(*int)
+		if !ok {
+			return errors.New("trendRows.Scan coverage destination must be *int")
+		}
+		*d = value
 	}
 	return nil
 }
@@ -226,8 +236,8 @@ func TestByOwnerTrend_PadsMissingWeeks(t *testing.T) {
 	// DB returns only 2 of 4 weeks for team-x; handler must zero-pad to 4 points.
 	db := &captureDB{
 		rows: &trendRows{rows: []trendRow{
-			{owner: "team-x", week: "2026-05-04", cost: 3200},
-			{owner: "team-x", week: "2026-05-25", cost: 4100},
+			{owner: "team-x", week: "2026-05-04", cost: 3200, findingCount: 3, withheldCount: 1},
+			{owner: "team-x", week: "2026-05-25", cost: 4100, findingCount: 2, unknownCostCount: 1},
 		}},
 	}
 	h := newTrendHandler(db)
@@ -247,8 +257,11 @@ func TestByOwnerTrend_PadsMissingWeeks(t *testing.T) {
 		Series []struct {
 			Owner  string `json:"owner"`
 			Points []struct {
-				WeekStart string  `json:"week_start"`
-				Cost      float64 `json:"cost"`
+				WeekStart         string  `json:"week_start"`
+				Cost              float64 `json:"cost"`
+				FindingCount      int     `json:"finding_count"`
+				CostWithheldCount int     `json:"cost_withheld_count"`
+				CostUnknownCount  int     `json:"cost_unknown_count"`
 			} `json:"points"`
 		} `json:"series"`
 	}
@@ -270,6 +283,9 @@ func TestByOwnerTrend_PadsMissingWeeks(t *testing.T) {
 	for _, p := range body.Series[0].Points {
 		if p.Cost == 0 {
 			zeros++
+			if p.FindingCount != 0 || p.CostWithheldCount != 0 || p.CostUnknownCount != 0 {
+				t.Fatalf("padded week must be complete empty zero, got %+v", p)
+			}
 		} else {
 			nonZeros++
 		}
@@ -283,11 +299,11 @@ func TestByOwnerTrend_PadsMissingWeeks(t *testing.T) {
 func TestByOwnerTrend_ReturnsSeriesShape(t *testing.T) {
 	db := &captureDB{
 		rows: &trendRows{rows: []trendRow{
-			{owner: "team-x", week: "2026-05-04", cost: 100},
-			{owner: "team-x", week: "2026-05-11", cost: 200},
-			{owner: "team-x", week: "2026-05-18", cost: 300},
-			{owner: "team-x", week: "2026-05-25", cost: 400},
-			{owner: "team-y", week: "2026-05-25", cost: 500},
+			{owner: "team-x", week: "2026-05-04", cost: 100, findingCount: 1},
+			{owner: "team-x", week: "2026-05-11", cost: 200, findingCount: 1},
+			{owner: "team-x", week: "2026-05-18", cost: 300, findingCount: 1},
+			{owner: "team-x", week: "2026-05-25", cost: 400, findingCount: 1},
+			{owner: "team-y", week: "2026-05-25", cost: 500, findingCount: 1},
 		}},
 	}
 	h := newTrendHandler(db)

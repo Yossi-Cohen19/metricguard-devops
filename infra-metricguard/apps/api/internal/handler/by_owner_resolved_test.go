@@ -49,11 +49,13 @@ import (
 
 // resolvedRow is one (owner, display, cost, closed, median_days) tuple.
 type resolvedRow struct {
-	owner       string
-	displayName *string
-	cost        float64
-	closed      int
-	median      float64
+	owner            string
+	displayName      *string
+	cost             float64
+	withheldCount    int
+	unknownCostCount int
+	closed           int
+	median           float64
 }
 
 type resolvedRows struct {
@@ -77,8 +79,8 @@ func (r *resolvedRows) Scan(dest ...any) error {
 		return errors.New("resolvedRows.Scan called before Next")
 	}
 	row := r.rows[r.pos-1]
-	if len(dest) != 5 {
-		return errors.New("resolvedRows.Scan expected 5 dest slots")
+	if len(dest) != 7 {
+		return errors.New("resolvedRows.Scan expected 7 dest slots")
 	}
 	if d, ok := dest[0].(*string); ok {
 		*d = row.owner
@@ -96,14 +98,24 @@ func (r *resolvedRows) Scan(dest ...any) error {
 		return errors.New("resolvedRows.Scan dest[2] must be *float64")
 	}
 	if d, ok := dest[3].(*int); ok {
-		*d = row.closed
+		*d = row.withheldCount
 	} else {
 		return errors.New("resolvedRows.Scan dest[3] must be *int")
 	}
-	if d, ok := dest[4].(*float64); ok {
+	if d, ok := dest[4].(*int); ok {
+		*d = row.unknownCostCount
+	} else {
+		return errors.New("resolvedRows.Scan dest[4] must be *int")
+	}
+	if d, ok := dest[5].(*int); ok {
+		*d = row.closed
+	} else {
+		return errors.New("resolvedRows.Scan dest[5] must be *int")
+	}
+	if d, ok := dest[6].(*float64); ok {
 		*d = row.median
 	} else {
-		return errors.New("resolvedRows.Scan dest[4] must be *float64")
+		return errors.New("resolvedRows.Scan dest[6] must be *float64")
 	}
 	return nil
 }
@@ -199,7 +211,8 @@ func TestByOwnerResolved_ReturnsShape(t *testing.T) {
 	disp := "Team X"
 	db := &captureDB{
 		rows: &resolvedRows{rows: []resolvedRow{
-			{owner: "team-x", displayName: &disp, cost: 4200, closed: 3, median: 2.5},
+			{owner: "team-x", displayName: &disp, cost: 4200, withheldCount: 1,
+				unknownCostCount: 2, closed: 6, median: 2.5},
 		}},
 	}
 	h := newResolvedHandler(db)
@@ -217,6 +230,8 @@ func TestByOwnerResolved_ReturnsShape(t *testing.T) {
 		Name                 string  `json:"name"`
 		DisplayName          string  `json:"display_name"`
 		ResolvedCostPerMonth float64 `json:"resolved_cost_per_month"`
+		CostWithheldCount    int     `json:"cost_withheld_count"`
+		CostUnknownCount     int     `json:"cost_unknown_count"`
 		FindingsClosed       int     `json:"findings_closed"`
 		MedianDaysToFix      float64 `json:"median_days_to_fix"`
 	}
@@ -235,8 +250,12 @@ func TestByOwnerResolved_ReturnsShape(t *testing.T) {
 	if body[0].ResolvedCostPerMonth != 4200 {
 		t.Fatalf("resolved_cost_per_month = %v want 4200", body[0].ResolvedCostPerMonth)
 	}
-	if body[0].FindingsClosed != 3 {
-		t.Fatalf("findings_closed = %d want 3", body[0].FindingsClosed)
+	if body[0].CostWithheldCount != 1 || body[0].CostUnknownCount != 2 {
+		t.Fatalf("resolved coverage counts = (%d,%d) want (1,2)",
+			body[0].CostWithheldCount, body[0].CostUnknownCount)
+	}
+	if body[0].FindingsClosed != 6 {
+		t.Fatalf("findings_closed = %d want 6", body[0].FindingsClosed)
 	}
 	if body[0].MedianDaysToFix != 2.5 {
 		t.Fatalf("median_days_to_fix = %v want 2.5", body[0].MedianDaysToFix)

@@ -17,6 +17,7 @@ const BASE = {
   criticalCount: 10,
   highCount: 30,
   densityBucket: 5 as const,
+  coverage: { knownTotal: 8000, knownCount: 40, withheldCount: 0, unknownCount: 0, totalCount: 40 },
   isFocused: false,
   onFocus: () => {},
   onActivate: () => {},
@@ -51,8 +52,58 @@ describe('CostHotspotNode', () => {
   });
 
   it('uses the clean swatch (density-0) when there are zero findings', () => {
-    renderNode({ ...BASE, findingCount: 0, criticalCount: 0, highCount: 0, densityBucket: 0, x: 0, y: 0, width: 400, height: 300 });
+    renderNode({ ...BASE, findingCount: 0, criticalCount: 0, highCount: 0, densityBucket: 0, coverage: { knownTotal: 0, knownCount: 0, withheldCount: 0, unknownCount: 0, totalCount: 0 }, x: 0, y: 0, width: 400, height: 300 });
     const rect = screen.getByRole('button').querySelector('rect');
     expect(rect?.getAttribute('fill')).toContain('--mg-density-clean');
+  });
+
+  it('renders complete active zero as $0 rather than unavailable', () => {
+    renderNode({
+      ...BASE,
+      totalCost: 0,
+      findingCount: 2,
+      coverage: { knownTotal: 0, knownCount: 2, withheldCount: 0, unknownCount: 0, totalCount: 2 },
+      x: 0, y: 0, width: 400, height: 300,
+    });
+    expect(screen.getByText('$0')).toBeInTheDocument();
+    expect(screen.getByRole('button')).toHaveAccessibleName(/\$0 per month, 2 findings/i);
+  });
+
+  it('shows and announces a mixed known subtotal without claiming completeness', () => {
+    renderNode({
+      ...BASE,
+      totalCost: 500,
+      findingCount: 4,
+      coverage: { knownTotal: 500, knownCount: 2, withheldCount: 1, unknownCount: 1, totalCount: 4 },
+      x: 0, y: 0, width: 400, height: 300,
+    });
+    expect(screen.getByText('$500 known')).toBeInTheDocument();
+    expect(screen.getByText('1 withheld · 1 unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button')).toHaveAccessibleName(/\$500 known.*estimate withheld.*estimate unavailable/i);
+  });
+
+  it('never exposes a stale positive for all-withheld coverage', () => {
+    renderNode({
+      ...BASE,
+      totalCost: 9999,
+      findingCount: 2,
+      coverage: { knownTotal: 9999, knownCount: 0, withheldCount: 2, unknownCount: 0, totalCount: 2 },
+      x: 0, y: 0, width: 400, height: 300,
+    });
+    expect(screen.getByText('Estimate withheld')).toBeInTheDocument();
+    expect(screen.queryByText(/\$9,999/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button').getAttribute('aria-label')).not.toContain('$9,999');
+  });
+
+  it('renders unknown coverage as unavailable without a dollar claim', () => {
+    renderNode({
+      ...BASE,
+      totalCost: 7777,
+      findingCount: 2,
+      coverage: { knownTotal: 7777, knownCount: 0, withheldCount: 0, unknownCount: 2, totalCount: 2 },
+      x: 0, y: 0, width: 400, height: 300,
+    });
+    expect(screen.getByText('Estimate unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button').getAttribute('aria-label')).not.toContain('$7,777');
   });
 });

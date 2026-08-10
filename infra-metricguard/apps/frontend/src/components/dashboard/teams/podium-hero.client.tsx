@@ -8,6 +8,12 @@ import { SPRING } from "@/lib/motion";
 import { cn } from "@/lib/utils";
 import type { OwnerTrendPoint, TeamSummary } from "@/lib/api";
 import { formatUsd } from "@/lib/format/usd";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
+import {
+  aggregateTrendCostCoverage,
+  teamCostCoverage,
+} from "@/lib/teams/monetary";
+import { costCoverageComplete } from "@/lib/findings/cost-state";
 import { PodiumSparkline } from "./podium-sparkline.client";
 
 // Spec 2 §5 — Teams page cinematic moment for the top three owner queues.
@@ -18,6 +24,7 @@ import { PodiumSparkline } from "./podium-sparkline.client";
 
 export interface PodiumHeroProps {
   teams: TeamSummary[];
+  rankingUsesKnownSubtotals: boolean;
   /**
    * Plan 4 Phase 2 Task 8.7 — optional per-owner 4-week cost trend, keyed by
    * TeamSummary.name. When provided, each rendered card adds an inline-SVG
@@ -46,12 +53,21 @@ interface PodiumCardProps {
   label: string;
   reduce: boolean;
   trendPoints?: OwnerTrendPoint[];
+  rankingIsKnownSubtotal: boolean;
 }
 
 // Inner component so the per-card `useCountUp` call sits at the top level
 // of its own component — keeps React rules-of-hooks happy even though the
 // parent renders 1-3 cards via .map(). Plan 4 Phase 2 Task 8.6.
-function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints }: PodiumCardProps) {
+function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAccent, label, reduce, trendPoints, rankingIsKnownSubtotal }: PodiumCardProps) {
+  const coverage = teamCostCoverage(team);
+  const complete = costCoverageComplete(coverage);
+  const trendCoverage = trendPoints ? aggregateTrendCostCoverage(trendPoints) : undefined;
+  const trendLabel = trendCoverage && !costCoverageComplete(trendCoverage)
+    ? trendCoverage.knownCount > 0
+      ? `${trendPoints?.length ?? 0}w known trend`
+      : `${trendPoints?.length ?? 0}w trend unavailable`
+    : `${trendPoints?.length ?? 0}w trend`;
   return (
     <m.div
       data-testid={`podium-rank-${rank}`}
@@ -75,7 +91,7 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           <div className="flex items-center justify-between">
             <span className={cn("inline-flex items-center gap-2 text-xs font-mono uppercase tracking-wider", accentText)}>
               <Icon aria-hidden="true" className="h-4 w-4" />
-              {label}
+              {label}{rankingIsKnownSubtotal ? " · known subtotal" : ""}
             </span>
             {team.critical_count > 0 ? (
               <span className="inline-flex items-center gap-1 rounded border border-mg-danger/40 bg-mg-danger/10 px-1.5 py-0.5 text-[10px] font-medium text-mg-danger">
@@ -87,15 +103,25 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
           <h3 className="mt-3 text-xl font-semibold tracking-tight">{team.display_name}</h3>
           <p className="text-xs text-muted-foreground font-mono">{team.name}</p>
           <p className="mt-4 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-            Modeled monthly estimate
+            Modeled monthly estimate{!complete ? " · known subtotal" : ""}
           </p>
           <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums">
             {/* Locale-locked en-US formatter so SSR and client hydration render
                 the same thousands separator regardless of browser locale.
                 Financial rank cards must be truthful on first paint; entrance
                 motion is visual-only and never gates the dollar amount. */}
-            {formatUsd(team.estimated_cost)}
-            <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
+            {complete ? (
+              <>
+                {formatUsd(team.estimated_cost)}
+                <span className="ml-1 text-sm font-normal text-muted-foreground">/mo</span>
+              </>
+            ) : (
+              <CostEstimateValue
+                formattedKnownValue={`${formatUsd(coverage.knownTotal)}/mo`}
+                coverage={coverage}
+                unavailableClassName="text-muted-foreground"
+              />
+            )}
           </p>
           {/* Plan 4 Phase 2 Task 8.7 — 4-week cost trend strip; accent matches
               the medal color above so the rank-1 amber, rank-2 silver, and
@@ -109,13 +135,15 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
                 ariaLabel={`${team.display_name} cost trend over the last ${trendPoints.length} weeks`}
               />
               <span className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-                {trendPoints.length}w trend
+                {trendLabel}
               </span>
             </div>
           ) : null}
           {rank === 1 ? (
             <p className="mt-2 text-xs text-muted-foreground">
-              Highest modeled waste this period.
+              {rankingIsKnownSubtotal
+                ? "Highest known waste subtotal this period."
+                : "Highest modeled waste this period."}
             </p>
           ) : null}
         </CardContent>
@@ -131,17 +159,19 @@ function PodiumCard({ team, rank, index, icon: Icon, border, accentText, sparkAc
   );
 }
 
-export function PodiumHero({ teams, trendByOwner, className }: PodiumHeroProps) {
+export function PodiumHero({ teams, rankingUsesKnownSubtotals, trendByOwner, className }: PodiumHeroProps) {
   const reduce = useReducedMotion() ?? false;
-  const top3 = React.useMemo(
-    () => [...teams].filter((t) => t.estimated_cost > 0).sort((a, b) => b.estimated_cost - a.estimated_cost).slice(0, 3),
-    [teams],
-  );
-  if (top3.length === 0) return null;
+  // TeamsShell owns the single leaderboard partition. This component renders
+  // exactly the selected podium and never performs a second filter/slice.
+  if (teams.length === 0) return null;
 
   return (
-    <section data-testid="podium-hero" aria-label="Top three teams by monthly waste" className={cn("grid gap-4 sm:grid-cols-2 lg:grid-cols-3", className)}>
-      {top3.map((team, i) => (
+    <section
+      data-testid="podium-hero"
+      aria-label={rankingUsesKnownSubtotals ? "Top teams by known monthly waste subtotal" : "Top three teams by monthly waste"}
+      className={cn("grid gap-4 sm:grid-cols-2 lg:grid-cols-3", className)}
+    >
+      {teams.map((team, i) => (
         <PodiumCard
           key={team.name}
           team={team}
@@ -154,6 +184,7 @@ export function PodiumHero({ teams, trendByOwner, className }: PodiumHeroProps) 
           label={LABELS[i]}
           reduce={reduce}
           trendPoints={trendByOwner?.[team.name]}
+          rankingIsKnownSubtotal={rankingUsesKnownSubtotals}
         />
       ))}
     </section>

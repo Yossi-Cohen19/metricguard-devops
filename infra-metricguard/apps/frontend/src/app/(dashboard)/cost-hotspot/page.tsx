@@ -10,6 +10,11 @@ import { CostHotspotTreemap } from "@/components/charts/cost-hotspot-treemap.cli
 import { CostHotspotStats } from "@/components/charts/cost-hotspot-stats.client";
 import { EmptyState } from "@/components/dashboard/empty-state";
 import { PageH1 } from "@/components/dashboard/page-h1";
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  costCoverageText,
+} from "@/lib/findings/cost-state";
 import { buildHotspotRects } from "./build-hotspot-rects";
 
 async function getLicenseKey(): Promise<string | null> {
@@ -40,7 +45,7 @@ function CostHotspotHeader() {
         Cost Hotspot
       </PageH1>
       <p className="text-sm text-muted-foreground">
-        Each cell is a repository. Area = monthly cost. Color = severity density.
+        Each cell is a repository. Area = stated monthly cost. Color = severity density.
       </p>
     </div>
   );
@@ -172,11 +177,34 @@ async function renderCostHotspotPage() {
   }
 
   const rects = buildHotspotRects(repos, { width: 800, height: 400 });
+  const portfolioCoverage = aggregateCostCoverage({
+    knownTotal: rects.reduce((sum, rect) => sum + rect.totalCost, 0),
+    knownCount: rects.reduce((sum, rect) => sum + rect.coverage.knownCount, 0),
+    totalCount: rects.reduce((sum, rect) => sum + rect.coverage.totalCount, 0),
+    withheldCount: rects.reduce((sum, rect) => sum + rect.coverage.withheldCount, 0),
+    unknownCount: rects.reduce((sum, rect) => sum + rect.coverage.unknownCount, 0),
+  });
 
   return (
     <div className="space-y-6 p-6">
       <CostHotspotHeader />
       <CostHotspotStats repos={repos} />
+      {!costCoverageComplete(portfolioCoverage) && (
+        <div
+          className="rounded-lg border border-warning/30 bg-warning/5 px-4 py-3 text-sm text-foreground"
+          role="status"
+          data-testid="cost-hotspot-coverage-disclosure"
+        >
+          <span className="font-medium">Cost coverage: </span>
+          {costCoverageText(
+            `$${portfolioCoverage.knownTotal.toLocaleString("en-US")}`,
+            portfolioCoverage,
+          )}
+          <span className="text-muted-foreground">
+            {" "}Treemap area uses stated known subtotals only; repositories without area remain listed.
+          </span>
+        </div>
+      )}
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Where the waste lives</CardTitle>

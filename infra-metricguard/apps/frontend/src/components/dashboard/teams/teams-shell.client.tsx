@@ -6,6 +6,7 @@ import { TeamsTable } from "./teams-table.client";
 import { TeamDetailDrawer } from "./team-detail-drawer.client";
 import type { FindingSummary, OwnerTrendPoint, TeamSummary } from "@/lib/api";
 import { fetchFindingsList } from "@/lib/api";
+import { selectTeamLeaderboard } from "@/lib/teams/monetary";
 
 export interface TeamsShellProps {
   teams: TeamSummary[];
@@ -23,6 +24,7 @@ export function TeamsShell({ teams, previousTeams, licenseKey, trendByOwner }: T
   const [selected, setSelected] = React.useState<TeamSummary | null>(null);
   const [findings, setFindings] = React.useState<FindingSummary[]>([]);
   const [loadingFindings, setLoadingFindings] = React.useState(false);
+  const leaderboard = React.useMemo(() => selectTeamLeaderboard(teams), [teams]);
 
   React.useEffect(() => {
     if (!selected) {
@@ -48,10 +50,20 @@ export function TeamsShell({ teams, previousTeams, licenseKey, trendByOwner }: T
 
   return (
     <>
-      <PodiumHero teams={teams} trendByOwner={trendByOwner} />
+      <PodiumHero
+        teams={leaderboard.podiumTeams}
+        rankingUsesKnownSubtotals={leaderboard.rankingUsesKnownSubtotals}
+        trendByOwner={trendByOwner}
+      />
       {/* SPEC 5.1: Ranks 4-10 demoted bar — see decision in
           src/app/(dashboard)/teams/page.tsx top-of-file comment. */}
-      <TeamsTable teams={teams} previousTeams={previousTeams} onRowClick={setSelected} />
+      <TeamsTable
+        teams={leaderboard.tableTeams}
+        rankByName={leaderboard.rankByName}
+        rankingUsesKnownSubtotals={leaderboard.rankingUsesKnownSubtotals}
+        previousTeams={previousTeams}
+        onRowClick={setSelected}
+      />
       <TeamDetailDrawer
         team={selected}
         findings={findings}

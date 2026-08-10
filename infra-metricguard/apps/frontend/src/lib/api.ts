@@ -362,6 +362,8 @@ export interface TimelinePoint {
   date: string;
   total_cost: number;
   open_findings: number;
+  open_cost_withheld_count?: number;
+  open_cost_unknown_count?: number;
   resolved_findings: number;
   suppressed_count: number;
 }
@@ -373,12 +375,16 @@ export interface TeamSummary {
   critical_count: number;
   high_count: number;
   estimated_cost: number;
+  cost_withheld_count?: number;
+  cost_unknown_count?: number;
   top_repository: string;
 }
 
 export interface RepositoryCost {
   repository: string;
   total_cost: number;
+  cost_withheld_count?: number;
+  cost_unknown_count?: number;
   finding_count: number;
   critical_count: number;
   high_count: number;
@@ -604,6 +610,9 @@ export async function fetchByOwnerAt(licenseKey: string, atIso: string): Promise
 export interface OwnerTrendPoint {
   week_start: string;
   cost: number;
+  finding_count?: number;
+  cost_withheld_count?: number;
+  cost_unknown_count?: number;
 }
 export interface OwnerTrendSeries {
   owner: string;
@@ -748,6 +757,7 @@ export interface AdminMetrics {
   active_orgs_30d: number;
   total_findings: number;
   open_findings: number;
+  resolved_findings?: number;
   critical_open: number;
 
   // Coupons
@@ -765,7 +775,11 @@ export interface AdminMetrics {
 
   // FinOps impact
   total_estimated_waste_usd: number;
+  open_cost_withheld_count?: number;
+  open_cost_unknown_count?: number;
   total_saved_usd: number;
+  resolved_cost_withheld_count?: number;
+  resolved_cost_unknown_count?: number;
 
   // Top 5
   top_orgs: Array<{
@@ -773,6 +787,9 @@ export interface AdminMetrics {
     tier: string;
     scan_count: number;
     total_cost: number;
+    open_findings?: number;
+    open_cost_withheld_count?: number;
+    open_cost_unknown_count?: number;
   }>;
 }
 

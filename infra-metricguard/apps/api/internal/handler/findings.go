@@ -388,6 +388,8 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 		       COUNT(*) FILTER (WHERE severity = 'high') AS high_count,
 		       COALESCE(SUM(estimated_monthly_cost)
 		           FILTER (WHERE cost_withheld IS FALSE), 0) AS estimated_cost,
+		       COUNT(*) FILTER (WHERE cost_withheld IS TRUE) AS cost_withheld_count,
+		       COUNT(*) FILTER (WHERE cost_withheld IS NULL) AS cost_unknown_count,
 		       MAX(metric_cardinality)
 		           FILTER (WHERE metric_cardinality IS NOT NULL) AS top_cardinality
 		FROM findings
@@ -409,7 +411,8 @@ func (h *FindingsHandler) Hotspots(w http.ResponseWriter, r *http.Request) {
 		var hs model.CardinalityHotspot
 		var topCardinality pgtype.Int8
 		if err := rows.Scan(&hs.Repository, &hs.TotalFindings, &hs.CriticalCount,
-			&hs.HighCount, &hs.EstimatedCost, &topCardinality); err != nil {
+			&hs.HighCount, &hs.EstimatedCost, &hs.CostWithheldCount,
+			&hs.CostUnknownCount, &topCardinality); err != nil {
 			continue
 		}
 		hs.TopCardinality = int64Ptr(topCardinality)
@@ -641,6 +644,10 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 			COALESCE(SUM(f.estimated_monthly_cost)
 				FILTER (WHERE f.status = 'open' AND f.cost_withheld IS FALSE), 0) AS total_cost,
 			COUNT(*) FILTER (WHERE f.status = 'open') AS open_findings,
+			COUNT(*) FILTER (WHERE f.status = 'open' AND f.cost_withheld IS TRUE)
+				AS open_cost_withheld_count,
+			COUNT(*) FILTER (WHERE f.status = 'open' AND f.cost_withheld IS NULL)
+				AS open_cost_unknown_count,
 			COUNT(*) FILTER (WHERE f.status = 'resolved') AS resolved_findings,
 			COUNT(*) FILTER (WHERE f.status = 'suppressed') AS suppressed_count
 		FROM sarif_reports sr
@@ -660,7 +667,9 @@ func (h *FindingsHandler) Timeline(w http.ResponseWriter, r *http.Request) {
 	var points []model.TimelinePoint
 	for rows.Next() {
 		var p model.TimelinePoint
-		if err := rows.Scan(&p.Date, &p.TotalCost, &p.OpenFindings, &p.ResolvedFindings, &p.SuppressedCount); err != nil {
+		if err := rows.Scan(&p.Date, &p.TotalCost, &p.OpenFindings,
+			&p.OpenCostWithheldCount, &p.OpenCostUnknownCount,
+			&p.ResolvedFindings, &p.SuppressedCount); err != nil {
 			continue
 		}
 		points = append(points, p)
@@ -736,6 +745,8 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
 			COALESCE(SUM(f.estimated_monthly_cost)
 				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS estimated_cost,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS TRUE) AS cost_withheld_count,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS NULL) AS cost_unknown_count,
 			(SELECT f2.repository FROM findings f2
 			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner
 			   AND f2.created_at <= $2
@@ -762,6 +773,8 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 			COUNT(*) FILTER (WHERE f.severity = 'high') AS high_count,
 			COALESCE(SUM(f.estimated_monthly_cost)
 				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS estimated_cost,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS TRUE) AS cost_withheld_count,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS NULL) AS cost_unknown_count,
 			(SELECT f2.repository FROM findings f2
 			 WHERE f2.org_id = f.org_id AND f2.owner = f.owner AND f2.status = 'open'
 			   AND f2.cost_withheld IS FALSE
@@ -787,7 +800,8 @@ func (h *FindingsHandler) ByOwner(w http.ResponseWriter, r *http.Request) {
 		var t model.TeamSummary
 		var topRepo *string
 		if err := rows.Scan(&t.Name, &t.DisplayName, &t.TotalFindings, &t.CriticalCount,
-			&t.HighCount, &t.EstimatedCost, &topRepo); err != nil {
+			&t.HighCount, &t.EstimatedCost, &t.CostWithheldCount,
+			&t.CostUnknownCount, &topRepo); err != nil {
 			continue
 		}
 		if topRepo != nil {
@@ -831,6 +845,8 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 			repository,
 			COALESCE(SUM(estimated_monthly_cost)
 				FILTER (WHERE cost_withheld IS FALSE), 0) AS total_cost,
+			COUNT(*) FILTER (WHERE cost_withheld IS TRUE) AS cost_withheld_count,
+			COUNT(*) FILTER (WHERE cost_withheld IS NULL) AS cost_unknown_count,
 			COUNT(*) AS finding_count,
 			COUNT(*) FILTER (WHERE severity = 'critical') AS critical_count,
 			COUNT(*) FILTER (WHERE severity = 'high') AS high_count
@@ -851,7 +867,8 @@ func (h *FindingsHandler) ByRepository(w http.ResponseWriter, r *http.Request) {
 	var repos []model.RepositoryCost
 	for rows.Next() {
 		var rc model.RepositoryCost
-		if err := rows.Scan(&rc.Repository, &rc.TotalCost, &rc.FindingCount, &rc.CriticalCount, &rc.HighCount); err != nil {
+		if err := rows.Scan(&rc.Repository, &rc.TotalCost, &rc.CostWithheldCount,
+			&rc.CostUnknownCount, &rc.FindingCount, &rc.CriticalCount, &rc.HighCount); err != nil {
 			continue
 		}
 		repos = append(repos, rc)
@@ -909,6 +926,8 @@ func (h *FindingsHandler) ByOwnerResolved(w http.ResponseWriter, r *http.Request
 			t.display_name AS display_name,
 			COALESCE(SUM(f.estimated_monthly_cost)
 				FILTER (WHERE f.cost_withheld IS FALSE), 0) AS resolved_cost,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS TRUE) AS cost_withheld_count,
+			COUNT(*) FILTER (WHERE f.cost_withheld IS NULL) AS cost_unknown_count,
 			COUNT(*) AS findings_closed,
 			COALESCE(
 				percentile_cont(0.5) WITHIN GROUP (
@@ -937,6 +956,7 @@ func (h *FindingsHandler) ByOwnerResolved(w http.ResponseWriter, r *http.Request
 		var rt model.ResolvedTeamSummary
 		var displayName *string
 		if err := rows.Scan(&rt.Name, &displayName, &rt.ResolvedCostPerMonth,
+			&rt.CostWithheldCount, &rt.CostUnknownCount,
 			&rt.FindingsClosed, &rt.MedianDaysToFix); err != nil {
 			continue
 		}
@@ -977,8 +997,11 @@ const (
 
 // trendPoint is one (week, $cost) datapoint in a per-owner series.
 type trendPoint struct {
-	WeekStart string  `json:"week_start"`
-	Cost      float64 `json:"cost"`
+	WeekStart         string  `json:"week_start"`
+	Cost              float64 `json:"cost"`
+	FindingCount      int     `json:"finding_count"`
+	CostWithheldCount int     `json:"cost_withheld_count"`
+	CostUnknownCount  int     `json:"cost_unknown_count"`
 }
 
 // trendSeries is one owner's weekly cost series for the sparkline.
@@ -1055,7 +1078,10 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
 				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
 				COALESCE(SUM(f.estimated_monthly_cost)
-					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost
+					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost,
+				COUNT(*) AS finding_count,
+				COUNT(*) FILTER (WHERE f.cost_withheld IS TRUE) AS cost_withheld_count,
+				COUNT(*) FILTER (WHERE f.cost_withheld IS NULL) AS cost_unknown_count
 			FROM findings f
 			WHERE f.org_id = $1
 			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)
@@ -1070,7 +1096,10 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 				COALESCE(NULLIF(f.owner, ''), 'unassigned') AS owner,
 				TO_CHAR(date_trunc('week', f.created_at)::date, 'YYYY-MM-DD') AS week_start,
 				COALESCE(SUM(f.estimated_monthly_cost)
-					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost
+					FILTER (WHERE f.cost_withheld IS FALSE), 0) AS cost,
+				COUNT(*) AS finding_count,
+				COUNT(*) FILTER (WHERE f.cost_withheld IS TRUE) AS cost_withheld_count,
+				COUNT(*) FILTER (WHERE f.cost_withheld IS NULL) AS cost_unknown_count
 			FROM findings f
 			WHERE f.org_id = $1
 			  AND f.created_at >= date_trunc('week', NOW()) - INTERVAL '1 week' * ($2::int - 1)
@@ -1086,24 +1115,26 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	// Per-owner ordered list of (week_start, cost). Insertion order preserved
+	// Per-owner ordered list of weekly aggregate points. Insertion order preserved
 	// via separate `order` slice so the response order is deterministic
-	// (DB order: owner ASC). Owner → week_start → cost.
+	// (DB order: owner ASC). Owner → week_start → point.
 	seenOwners := make(map[string]int) // owner → index in `order`
 	var order []string
-	byOwner := make(map[string]map[string]float64) // owner → (week_start → cost)
+	byOwner := make(map[string]map[string]trendPoint) // owner → (week_start → point)
 	for rows.Next() {
 		var owner, week string
-		var cost float64
-		if err := rows.Scan(&owner, &week, &cost); err != nil {
+		var point trendPoint
+		if err := rows.Scan(&owner, &week, &point.Cost, &point.FindingCount,
+			&point.CostWithheldCount, &point.CostUnknownCount); err != nil {
 			continue
 		}
+		point.WeekStart = week
 		if _, ok := seenOwners[owner]; !ok {
 			seenOwners[owner] = len(order)
 			order = append(order, owner)
-			byOwner[owner] = make(map[string]float64)
+			byOwner[owner] = make(map[string]trendPoint)
 		}
-		byOwner[owner][week] = cost
+		byOwner[owner][week] = point
 	}
 	if err := rows.Err(); err != nil {
 		// rank=44 — same partial-200 trap as List / ByOwner.
@@ -1130,7 +1161,7 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 			seenOwners[o] = len(order)
 			order = append(order, o)
 			if _, ok := byOwner[o]; !ok {
-				byOwner[o] = make(map[string]float64)
+				byOwner[o] = make(map[string]trendPoint)
 			}
 		}
 	}
@@ -1145,10 +1176,12 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 
 	series := make([]trendSeries, 0, len(order))
 	for _, owner := range order {
-		costs := byOwner[owner]
+		pointsByWeek := byOwner[owner]
 		points := make([]trendPoint, len(weekLabels))
 		for i, wk := range weekLabels {
-			points[i] = trendPoint{WeekStart: wk, Cost: costs[wk]}
+			point := pointsByWeek[wk]
+			point.WeekStart = wk
+			points[i] = point
 		}
 		series = append(series, trendSeries{Owner: owner, Points: points})
 	}
@@ -1161,7 +1194,7 @@ func (h *FindingsHandler) ByOwnerTrend(w http.ResponseWriter, r *http.Request) {
 // strings); when the DB returned fewer than `weeks` distinct weeks, fills in
 // the missing labels by stepping back from the latest seen Monday (or from
 // today's Monday if nothing was seen).
-func buildWeekLabels(byOwner map[string]map[string]float64, weeks int) []string {
+func buildWeekLabels(byOwner map[string]map[string]trendPoint, weeks int) []string {
 	seen := make(map[string]struct{})
 	for _, m := range byOwner {
 		for w := range m {

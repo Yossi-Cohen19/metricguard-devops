@@ -10,6 +10,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { PageHeaderKebab } from '@/components/dashboard/teams/page-header-kebab.client';
+import { shareTeamCard } from '@/components/dashboard/teams/share-team-card-action';
 
 // Radix's Menu primitive only invokes Item onSelect for events where
 // `pointerType === "mouse"`. jsdom does not define PointerEvent or the
@@ -127,5 +128,42 @@ describe('<PageHeaderKebab />', () => {
     const items = screen.getAllByRole('menuitem');
     expect(items[0]).toHaveTextContent(/share quarterly snapshot to canva/i);
   });
-});
 
+  it('exports the exact complete aggregate to Canva', async () => {
+    const user = userEvent.setup();
+    installNavigatorMocks();
+    render(<PageHeaderKebab {...PROPS} />);
+    await user.click(screen.getByRole('button', { name: /share options for this period/i }));
+    const canvaItem = await screen.findByRole('menuitem', { name: /share quarterly snapshot to canva/i });
+    await user.click(canvaItem);
+    await waitFor(() => {
+      expect(vi.mocked(shareTeamCard)).toHaveBeenCalledWith({
+        team: expect.objectContaining({
+          monthlyCost: 12000,
+          weekOverWeekDelta: 300,
+        }),
+      });
+    });
+  });
+
+  it('disables Canva with a visible reason when monetary coverage is incomplete while keeping Copy link enabled', async () => {
+    const user = userEvent.setup();
+    installNavigatorMocks();
+    render(
+      <PageHeaderKebab
+        period="quarter"
+        canvaUnavailableReason="Current or prior monetary coverage is incomplete."
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: /share options for this period/i }));
+    const canvaItem = await screen.findByRole('menuitem', { name: /share quarterly snapshot to canva/i });
+    expect(canvaItem).toHaveAttribute('data-disabled');
+    expect(screen.getByText('Current or prior monetary coverage is incomplete.')).toBeVisible();
+    expect(canvaItem).toHaveAccessibleDescription('Current or prior monetary coverage is incomplete.');
+    await user.click(canvaItem);
+    expect(vi.mocked(shareTeamCard)).not.toHaveBeenCalled();
+
+    const copyItem = screen.getByRole('menuitem', { name: /copy link to this period/i });
+    expect(copyItem).not.toHaveAttribute('data-disabled');
+  });
+});

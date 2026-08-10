@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { AdminKPI } from "@/components/admin/admin-kpi";
 import { FinOpsDebtHero } from "@/components/admin/finops-debt-hero";
+import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
 import { CouponTable } from "@/components/admin/coupon-table";
 import { CouponCreator } from "@/components/admin/coupon-creator.client";
 import { AdminHeader } from "@/components/admin/admin-header";
@@ -43,6 +44,12 @@ import {
 } from "@/lib/api";
 import { getAdminUserId } from "@/lib/admin-auth";
 import { webhookDroughtStatus } from "@/lib/admin-webhook";
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  type CostCoverage,
+} from "@/lib/findings/cost-state";
+import { tierLabel } from "@/lib/license/tier";
 
 const fmtUSD = (n: number) =>
   n >= 1000
@@ -50,6 +57,54 @@ const fmtUSD = (n: number) =>
     : `$${n.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 const fmtUSDPrecise = (n: number) =>
   `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function adminCostCoverage({
+  knownTotal,
+  totalCount,
+  withheldCount,
+  unknownCount,
+}: {
+  knownTotal: number;
+  totalCount?: number;
+  withheldCount?: number;
+  unknownCount?: number;
+}): CostCoverage {
+  const markersPresent = withheldCount !== undefined && unknownCount !== undefined;
+  return aggregateCostCoverage({
+    knownTotal,
+    // Admin legacy payloads without both additive markers are unavailable,
+    // including the empty-looking fallback payload. Withholding totalCount
+    // prevents an unmarked zero population from being mistaken for proven $0.
+    totalCount: markersPresent ? totalCount : undefined,
+    withheldCount,
+    unknownCount,
+  });
+}
+
+function AdminTopOrgCostValue({
+  org,
+}: {
+  org: AdminMetrics["top_orgs"][number];
+}) {
+  const coverage = adminCostCoverage({
+    knownTotal: org.total_cost,
+    totalCount: org.open_findings,
+    withheldCount: org.open_cost_withheld_count,
+    unknownCount: org.open_cost_unknown_count,
+  });
+  const formattedKnownValue = `$${org.total_cost.toLocaleString()}/mo`;
+
+  if (costCoverageComplete(coverage)) {
+    return `${formattedKnownValue} waste detected`;
+  }
+
+  return (
+    <CostEstimateValue
+      formattedKnownValue={formattedKnownValue}
+      coverage={coverage}
+    />
+  );
+}
 
 type AdminLoad<T> = {
   data: T;
@@ -177,6 +232,18 @@ async function renderAdminPage() {
   const webhookDrought = webhookDroughtStatus(webhook.last_event_at, Date.now());
 
   const m = metrics;
+  const openCostCoverage = adminCostCoverage({
+    knownTotal: m.total_estimated_waste_usd,
+    totalCount: m.open_findings,
+    withheldCount: m.open_cost_withheld_count,
+    unknownCount: m.open_cost_unknown_count,
+  });
+  const resolvedCostCoverage = adminCostCoverage({
+    knownTotal: m.total_saved_usd,
+    totalCount: m.resolved_findings,
+    withheldCount: m.resolved_cost_withheld_count,
+    unknownCount: m.resolved_cost_unknown_count,
+  });
 
   // Inc 12 Task 12.4 — empathetic "Last signup: Nd ago" chip text for
   // the New Orgs (7d) zero-state. Derived from the newest recentOrgs row.
@@ -291,6 +358,8 @@ async function renderAdminPage() {
           <FinOpsDebtHero
             wasteUsd={m.total_estimated_waste_usd}
             savedUsd={m.total_saved_usd}
+            wasteCoverage={openCostCoverage}
+            savedCoverage={resolvedCostCoverage}
           />
           <AdminKPI
             title="Total Scans"
@@ -322,7 +391,7 @@ async function renderAdminPage() {
         </div>
       </div>
 
-      {/* Customer mix — Inc 12 editorial 3-col grid; Legacy/Free folded
+      {/* Customer mix. Legacy records are folded
           into the Past Due card subtext so the headline emphasizes
           actionable revenue states. */}
       <div>
@@ -339,7 +408,7 @@ async function renderAdminPage() {
             href="/admin/orgs?tier=enterprise"
           />
           <AdminKPI
-            title="Credits (Pay-as-you-Go)"
+            title="Credits"
             value={m.tier_credits.toLocaleString()}
             icon={Zap}
             subtext="Per-scan billing"
@@ -351,8 +420,8 @@ async function renderAdminPage() {
             icon={AlertTriangle}
             subtext={
               m.past_due > 0
-                ? `Payment failed — needs attention · Legacy/Free: ${m.tier_free_legacy}`
-                : `All current · Legacy/Free: ${m.tier_free_legacy}`
+                ? `Payment failed, needs attention · Legacy license records: ${m.tier_free_legacy}`
+                : `All current · Legacy license records: ${m.tier_free_legacy}`
             }
             variant={m.past_due > 0 ? "danger" : "default"}
             href="/admin/orgs?filter=past_due"
@@ -568,7 +637,7 @@ async function renderAdminPage() {
                           variant="outline"
                           className={tierColors[o.tier] || tierColors.free}
                         >
-                          {o.tier}
+                          {tierLabel(o.tier)}
                         </Badge>
                         <span className="text-xs text-muted-foreground tabular-nums">
                           {new Date(o.created_at).toLocaleDateString()}
@@ -640,9 +709,16 @@ async function renderAdminPage() {
             <TrendingUp className="h-4 w-4" />
             Top 5 Most Active Organisations
           </CardTitle>
+          <p className="text-xs text-muted-foreground">
+            Ranked by scan activity; cost values reflect available estimates.
+          </p>
         </CardHeader>
         <CardContent>
-          {m.top_orgs.length === 0 ? (
+          {metricsResult.failed ? (
+            <AdminState title="Top organisations unavailable" tone="error">
+              Scan activity rankings could not be loaded from the admin metrics API.
+            </AdminState>
+          ) : m.top_orgs.length === 0 ? (
             <AdminState title="No active organisations yet">
               Scan volume rankings will appear after customer uploads begin.
             </AdminState>
@@ -652,6 +728,7 @@ async function renderAdminPage() {
                 <Link
                   key={org.org_id}
                   href={`/admin/orgs/${org.org_id}`}
+                  data-testid="admin-top-org-row"
                   className="group flex flex-col gap-3 rounded-lg border border-border p-4 transition-colors hover:bg-muted/50 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 items-center gap-4">
@@ -671,8 +748,11 @@ async function renderAdminPage() {
                   <div className="flex items-center justify-between gap-3 text-left sm:text-right">
                     <div className="min-w-0">
                       <p className="text-sm font-semibold">{org.scan_count} scans</p>
-                      <p className="text-xs text-muted-foreground">
-                        ${org.total_cost.toLocaleString()}/mo waste detected
+                      <p
+                        data-testid="admin-top-org-cost"
+                        className="text-xs text-muted-foreground"
+                      >
+                        <AdminTopOrgCostValue org={org} />
                       </p>
                     </div>
                     <ArrowRight aria-hidden="true" className="h-4 w-4 text-muted-foreground group-hover:text-foreground" />

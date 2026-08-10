@@ -2,6 +2,13 @@
 
 import { useCountUp } from '@/lib/motion/use-count-up';
 import type { RepositoryCost } from '@/lib/api';
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  costCoverageText,
+  type CostCoverage,
+} from '@/lib/findings/cost-state';
+import { repositoryCostCoverage } from '@/app/(dashboard)/cost-hotspot/build-hotspot-rects';
 
 // D2 — count-up stat cells above the cost-hotspot treemap. Three numeric
 // summaries (monthly cost at risk, repositories analyzed, findings) each
@@ -36,14 +43,45 @@ function StatCell({ label, value, format }: StatCellProps) {
   );
 }
 
+function CostStatCell({ coverage }: { coverage: CostCoverage }) {
+  const animated = useCountUp(coverage.knownTotal);
+  const display = costCoverageText(`$${animated.toLocaleString('en-US')}`, coverage);
+  const state = costCoverageComplete(coverage)
+    ? 'stated'
+    : coverage.knownCount > 0
+      ? 'partial'
+      : 'unavailable';
+
+  return (
+    <div className="rounded-lg border border-border/70 bg-background/40 px-4 py-3">
+      <p className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+        Monthly cost at risk
+      </p>
+      <p
+        className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-foreground"
+        data-cost-state={state}
+      >
+        {display}
+      </p>
+    </div>
+  );
+}
+
 export function CostHotspotStats({ repos }: CostHotspotStatsProps) {
-  const total = repos.reduce((sum, r) => sum + r.total_cost, 0);
+  const repositoryCoverage = repos.map(repositoryCostCoverage);
+  const coverage = aggregateCostCoverage({
+    knownTotal: repositoryCoverage.reduce((sum, item) => sum + item.knownTotal, 0),
+    knownCount: repositoryCoverage.reduce((sum, item) => sum + item.knownCount, 0),
+    totalCount: repositoryCoverage.reduce((sum, item) => sum + item.totalCount, 0),
+    withheldCount: repositoryCoverage.reduce((sum, item) => sum + item.withheldCount, 0),
+    unknownCount: repositoryCoverage.reduce((sum, item) => sum + item.unknownCount, 0),
+  });
   const count = repos.length;
   const findings = repos.reduce((sum, r) => sum + r.finding_count, 0);
 
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-      <StatCell label="Monthly cost at risk" value={total} format={(n) => `$${n.toLocaleString('en-US')}`} />
+      <CostStatCell coverage={coverage} />
       <StatCell label="Repositories analyzed" value={count} />
       <StatCell label="Findings" value={findings} />
     </div>

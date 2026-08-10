@@ -18,12 +18,17 @@ import { getOrgLicenseKey } from "@/lib/api-server";
 import { loadOverviewData } from "./_data";
 import { HeroData } from "./_hero-data";
 import { ApiResponseError, type FinOpsOverview, type TimelinePoint, type FindingSummary } from "@/lib/api";
-import { costIsStated } from "@/lib/findings/cost-state";
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  costIsStated,
+} from "@/lib/findings/cost-state";
 
 // Inc 7 chart islands — dynamic to keep RSC parent thin (Spec §9.4 rule 4).
 // dynamic({ ssr: false }) is disallowed in Server Components on Next 15,
 // so the 4 wrappers live in overview-dynamic-charts.client.ts.
 import {
+  FinopsDebtTimeline,
   SeverityDonut,
   FindingsTrend,
   ActivityFeed,
@@ -146,6 +151,13 @@ export default async function OverviewPage() {
     open: point.open_findings,
     resolved: point.resolved_findings,
   }));
+  const costTrendSeries = timeline.map((point) => ({
+    date: point.date,
+    totalCost: point.total_cost,
+    findingCount: point.open_findings,
+    withheldCount: point.open_cost_withheld_count,
+    unknownCount: point.open_cost_unknown_count,
+  }));
   const findingsTrendAnnotations: { date: string; label: string }[] = [];
   const quickWinItems: QuickWin[] = findings.slice(0, 25).map((f) => ({
     id: f.id,
@@ -157,8 +169,13 @@ export default async function OverviewPage() {
     findingId: f.id,
   }));
 
-  const portfolioCostIncomplete =
-    overview.open_cost_withheld_count > 0 || overview.open_cost_unknown_count > 0;
+  const portfolioCostCoverage = aggregateCostCoverage({
+    knownTotal: overview.total_estimated_cost,
+    totalCount: overview.open_findings_count,
+    withheldCount: overview.open_cost_withheld_count,
+    unknownCount: overview.open_cost_unknown_count,
+  });
+  const portfolioCostIncomplete = !costCoverageComplete(portfolioCostCoverage);
   const statedFindings = findings.filter(costIsStated);
 
   // Task 6.10 — Canva footer CTA deck payload.
@@ -234,22 +251,13 @@ export default async function OverviewPage() {
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.4fr_1fr]">
             <Card className={analyticsCardClass}>
               <CardHeader>
-                <CardTitle className="text-base">Waste Trend (30d)</CardTitle>
-                <p className="text-xs text-muted-foreground">Active waste and resolved exposure over time</p>
+                <CardTitle className="text-base">Open Cost by Scan Date (30d)</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Current open-cost subtotal grouped by scan upload date; not point-in-time posture
+                </p>
               </CardHeader>
               <CardContent>
-                <div
-                  data-testid="overview-cost-trend-unavailable"
-                  data-cost-state="unavailable"
-                  className="flex min-h-56 items-center justify-center rounded-md border border-dashed border-border p-6 text-center"
-                >
-                  <div>
-                    <p className="text-sm font-medium">Cost trend unavailable</p>
-                    <p className="mt-1 max-w-md text-xs text-muted-foreground">
-                      Historical cost coverage is incomplete. Finding-count trends remain available below.
-                    </p>
-                  </div>
-                </div>
+                <FinopsDebtTimeline data={costTrendSeries} />
               </CardContent>
             </Card>
             <Card className={analyticsCardClass}>

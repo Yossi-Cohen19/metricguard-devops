@@ -27,15 +27,21 @@ import { periodLabel, type Period } from "@/lib/teams/period";
 
 export interface PageHeaderKebabProps {
   period: Period;
-  aggregateContext: {
+  aggregateContext?: {
     totalCost: number;
     teamsCount: number;
     weekOverWeekDelta: number;
   };
+  canvaUnavailableReason?: string;
   className?: string;
 }
 
-export function PageHeaderKebab({ period, aggregateContext, className }: PageHeaderKebabProps) {
+export function PageHeaderKebab({
+  period,
+  aggregateContext,
+  canvaUnavailableReason,
+  className,
+}: PageHeaderKebabProps) {
   const [copied, setCopied] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
 
@@ -52,7 +58,7 @@ export function PageHeaderKebab({ period, aggregateContext, className }: PageHea
   }, []);
 
   const onShareCanva = React.useCallback(async () => {
-    if (busy) return;
+    if (busy || !aggregateContext) return;
     setBusy(true);
     try {
       const { editUrl } = await shareTeamCard({
@@ -94,16 +100,30 @@ export function PageHeaderKebab({ period, aggregateContext, className }: PageHea
           className="z-50 min-w-[14rem] overflow-hidden rounded-md border border-border bg-card p-1 text-sm text-foreground shadow-md"
         >
           <DropdownMenuPrimitive.Item
+            disabled={!aggregateContext}
+            aria-describedby={!aggregateContext ? "teams-canva-unavailable" : undefined}
             onSelect={() => {
               // Menu closes per Radix default; the async Canva fetch resolves
               // afterwards. We don't preventDefault — leaving the menu open
               // would block keyboard navigation back to the trigger.
               void onShareCanva();
             }}
-            className="relative flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5 outline-none focus:bg-accent focus:text-accent-foreground"
+            className={cn(
+              "relative flex select-none items-center gap-2 rounded-sm px-2 py-1.5 outline-none",
+              aggregateContext
+                ? "cursor-pointer focus:bg-accent focus:text-accent-foreground"
+                : "cursor-not-allowed text-muted-foreground opacity-70",
+            )}
           >
             <Sparkles aria-hidden="true" className="h-4 w-4 text-mg-warn" />
-            <span>Share quarterly snapshot to Canva</span>
+            <span className="flex flex-col">
+              <span>Share quarterly snapshot to Canva</span>
+              {!aggregateContext ? (
+                <span id="teams-canva-unavailable" className="max-w-64 text-[10px] leading-tight">
+                  {canvaUnavailableReason ?? "Monetary coverage is incomplete."}
+                </span>
+              ) : null}
+            </span>
           </DropdownMenuPrimitive.Item>
           <DropdownMenuPrimitive.Item
             onSelect={() => {

@@ -49,10 +49,10 @@ function stubAnimationFrame() {
 }
 
 const teams: TeamSummary[] = [
-  { name: 'team-payments', display_name: 'Payments', total_findings: 12, critical_count: 4, high_count: 6, estimated_cost: 5200, top_repository: 'orders-api' },
-  { name: 'team-data', display_name: 'Data Platform', total_findings: 8, critical_count: 2, high_count: 3, estimated_cost: 3400, top_repository: 'pipelines' },
-  { name: 'team-growth', display_name: 'Growth', total_findings: 5, critical_count: 0, high_count: 2, estimated_cost: 1100, top_repository: 'experiments' },
-  { name: 'team-infra', display_name: 'Infra', total_findings: 3, critical_count: 0, high_count: 1, estimated_cost: 700, top_repository: 'k8s-base' },
+  { name: 'team-payments', display_name: 'Payments', total_findings: 12, critical_count: 4, high_count: 6, estimated_cost: 5200, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: 'orders-api' },
+  { name: 'team-data', display_name: 'Data Platform', total_findings: 8, critical_count: 2, high_count: 3, estimated_cost: 3400, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: 'pipelines' },
+  { name: 'team-growth', display_name: 'Growth', total_findings: 5, critical_count: 0, high_count: 2, estimated_cost: 1100, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: 'experiments' },
+  { name: 'team-infra', display_name: 'Infra', total_findings: 3, critical_count: 0, high_count: 1, estimated_cost: 700, cost_withheld_count: 0, cost_unknown_count: 0, top_repository: 'k8s-base' },
 ];
 
 describe('<PodiumHero />', () => {
@@ -65,7 +65,7 @@ describe('<PodiumHero />', () => {
   });
 
   it('renders ranks 1, 2, 3 from teams sorted by cost desc', () => {
-    render(<PodiumHero teams={teams} />);
+    render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
     const podium = screen.getByTestId('podium-hero');
     const ranks = within(podium).getAllByTestId(/^podium-rank-\d+$/);
     expect(ranks).toHaveLength(3);
@@ -77,7 +77,7 @@ describe('<PodiumHero />', () => {
   });
 
   it('emits the cinematic --mg-danger underline ONLY on rank #1', () => {
-    render(<PodiumHero teams={teams} />);
+    render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
     const sweep1 = screen.queryByTestId('podium-rank-1-sweep');
     const sweep2 = screen.queryByTestId('podium-rank-2-sweep');
     const sweep3 = screen.queryByTestId('podium-rank-3-sweep');
@@ -88,19 +88,33 @@ describe('<PodiumHero />', () => {
   });
 
   it('caption on rank #1 keeps the modeled estimate framing', () => {
-    render(<PodiumHero teams={teams} />);
+    render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
     expect(screen.getByText('Highest modeled waste this period.')).toBeInTheDocument();
     expect(screen.getAllByText('Modeled monthly estimate')).toHaveLength(3);
   });
 
+  it('labels a partial podium and its rank as a known-subtotal ranking', () => {
+    const partial = {
+      ...teams[0],
+      total_findings: 13,
+      cost_unknown_count: 1,
+    };
+    render(<PodiumHero teams={[partial, teams[1]]} rankingUsesKnownSubtotals />);
+    const podium = screen.getByTestId('podium-hero');
+    expect(podium).toHaveAccessibleName(/known monthly waste subtotal/i);
+    expect(within(screen.getByTestId('podium-rank-1')).getAllByText(/known subtotal/i)).toHaveLength(2);
+    expect(screen.getByText('Highest known waste subtotal this period.')).toBeInTheDocument();
+    expect(within(screen.getByTestId('podium-rank-1')).getByText(/\$5,200\/mo known/i)).toBeInTheDocument();
+  });
+
   it('renders only as many cards as the teams array provides (fewer than 3 ok)', () => {
-    render(<PodiumHero teams={teams.slice(0, 2)} />);
+    render(<PodiumHero teams={teams.slice(0, 2)} rankingUsesKnownSubtotals={false} />);
     const ranks = screen.getAllByTestId(/^podium-rank-\d+$/);
     expect(ranks).toHaveLength(2);
   });
 
   it('renders nothing when teams array is empty', () => {
-    const { container } = render(<PodiumHero teams={[]} />);
+    const { container } = render(<PodiumHero teams={[]} rankingUsesKnownSubtotals={false} />);
     expect(container.firstChild).toBeNull();
   });
 
@@ -117,7 +131,7 @@ describe('<PodiumHero />', () => {
     });
 
     it('rank #1 $/mo renders the formatted target immediately', () => {
-      render(<PodiumHero teams={teams} />);
+      render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
       const rank1 = screen.getByTestId('podium-rank-1');
 
       expect(within(rank1).getByText(/\$5,200/)).toBeInTheDocument();
@@ -130,7 +144,7 @@ describe('<PodiumHero />', () => {
 
     it('under prefers-reduced-motion the podium $/mo renders the target immediately', () => {
       setReducedMotion(true);
-      render(<PodiumHero teams={teams} />);
+      render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
       const rank1 = screen.getByTestId('podium-rank-1');
 
       // No animation — first paint already shows the formatted target.
@@ -142,27 +156,27 @@ describe('<PodiumHero />', () => {
     it('renders a sparkline per podium card when trendByOwner is supplied', () => {
       const trendByOwner = {
         'team-payments': [
-          { week_start: '2026-05-04', cost: 3000 },
-          { week_start: '2026-05-11', cost: 3500 },
-          { week_start: '2026-05-18', cost: 4400 },
-          { week_start: '2026-05-25', cost: 5200 },
+          { week_start: '2026-05-04', cost: 3000, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 3500, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-18', cost: 4400, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 5200, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ],
         'team-data': [
-          { week_start: '2026-05-04', cost: 2500 },
-          { week_start: '2026-05-25', cost: 3400 },
+          { week_start: '2026-05-04', cost: 2500, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 3400, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ],
         'team-growth': [
-          { week_start: '2026-05-25', cost: 1100 },
+          { week_start: '2026-05-25', cost: 1100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ],
       };
-      render(<PodiumHero teams={teams} trendByOwner={trendByOwner} />);
+      render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} trendByOwner={trendByOwner} />);
       const sparks = screen.getAllByTestId('podium-sparkline');
       // One per rendered podium card (3).
       expect(sparks.length).toBe(3);
     });
 
     it('omits sparklines when no trendByOwner is supplied (backward compat)', () => {
-      render(<PodiumHero teams={teams} />);
+      render(<PodiumHero teams={teams.slice(0, 3)} rankingUsesKnownSubtotals={false} />);
       const sparks = screen.queryAllByTestId('podium-sparkline');
       expect(sparks.length).toBe(0);
     });

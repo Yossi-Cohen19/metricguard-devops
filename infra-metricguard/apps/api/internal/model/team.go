@@ -7,7 +7,7 @@ type Team struct {
 	ID          string    `json:"id"`
 	OrgID       string    `json:"org_id"`
 	Name        string    `json:"name"`         // "@platform-team"
-	DisplayName string    `json:"display_name"`  // "Platform Team"
+	DisplayName string    `json:"display_name"` // "Platform Team"
 	CreatedAt   time.Time `json:"created_at"`
 }
 
@@ -19,6 +19,8 @@ type TeamSummary struct {
 	CriticalCount     int     `json:"critical_count"`
 	HighCount         int     `json:"high_count"`
 	EstimatedCost     float64 `json:"estimated_cost"`
+	CostWithheldCount int     `json:"cost_withheld_count"`
+	CostUnknownCount  int     `json:"cost_unknown_count"`
 	TopRepository     string  `json:"top_repository"`
 }
 
@@ -32,6 +34,8 @@ type ResolvedTeamSummary struct {
 	Name                 string  `json:"name"`
 	DisplayName          string  `json:"display_name"`
 	ResolvedCostPerMonth float64 `json:"resolved_cost_per_month"`
+	CostWithheldCount    int     `json:"cost_withheld_count"`
+	CostUnknownCount     int     `json:"cost_unknown_count"`
 	FindingsClosed       int     `json:"findings_closed"`
 	MedianDaysToFix      float64 `json:"median_days_to_fix"`
 }

@@ -20,6 +20,8 @@ test.describe('/preview/teams — populated-branch parity', () => {
     // 1. KPI strip — "Estimated Team Waste" is the leftmost tile across both the
     //    populated dashboard and the preview surface.
     await expect(page.getByText('Estimated Team Waste')).toBeVisible();
+    await expect(page.getByText('$6,520/mo')).toBeVisible();
+    await expect(page.getByText(/estimate withheld|estimate unavailable|known subtotal/i)).toHaveCount(0);
 
     // 2. Podium ranks 1-3 — testids set by podium-hero.client.tsx.
     await expect(page.getByTestId('podium-rank-1')).toBeVisible();
@@ -53,5 +55,6 @@ test.describe('/preview/teams — populated-branch parity', () => {
     // The first resolved row is "Payments" (highest prior monthly estimate in
     // demoResolved). Asserting its text catches a fixture-swap regression.
     await expect(page.getByText(/payments/i).first()).toBeVisible();
+    await expect(page.getByText(/\$2,400 prior monthly estimate/i)).toBeVisible();
   });
 });

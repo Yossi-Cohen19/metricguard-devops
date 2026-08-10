@@ -37,6 +37,8 @@ const team: TeamSummary = {
   critical_count: 4,
   high_count: 6,
   estimated_cost: 5200,
+  cost_withheld_count: 0,
+  cost_unknown_count: 0,
   top_repository: 'orders-api',
 };
 
@@ -51,6 +53,7 @@ const findings: FindingSummary[] = [
     file_path: 'svc/handler.go',
     confidence: 'high',
     estimated_monthly_cost: 2000,
+    cost_withheld: false,
     status: 'open',
     owner: 'team-payments',
     fingerprint: 'fp1',
@@ -68,6 +71,7 @@ const findings: FindingSummary[] = [
     file_path: 'svc/middleware.go',
     confidence: 'medium',
     estimated_monthly_cost: 1800,
+    cost_withheld: false,
     status: 'open',
     owner: 'team-payments',
     fingerprint: 'fp2',
@@ -83,6 +87,7 @@ const findings: FindingSummary[] = [
     file_path: 'svc/billing.py',
     confidence: 'high',
     estimated_monthly_cost: 900,
+    cost_withheld: false,
     status: 'open',
     owner: 'team-payments',
     fingerprint: 'fp3',
@@ -111,6 +116,7 @@ describe('<TeamDetailDrawer />', () => {
     await waitFor(() => {
       expect(screen.getByText('Payments')).toBeInTheDocument();
     });
+    expect(screen.getByText('team-payments · $5,200/mo · 12 findings')).toBeInTheDocument();
     expect(screen.getAllByText('orders-api').length).toBeGreaterThan(0);
     // top rules derived from findings frequency — all 3 present (each
     // rule_id appears at least once in the Top rules list and once
@@ -118,6 +124,41 @@ describe('<TeamDetailDrawer />', () => {
     expect(screen.getAllByText('MG-GO-001').length).toBeGreaterThan(0);
     expect(screen.getAllByText('MG-GO-002').length).toBeGreaterThan(0);
     expect(screen.getAllByText('MG-PY-DFA-004').length).toBeGreaterThan(0);
+  });
+
+  it('fails the aggregate header unavailable without changing per-finding tri-state values', async () => {
+    render(
+      <TeamDetailDrawer
+        team={{ ...team, estimated_cost: 9999, cost_withheld_count: team.total_findings }}
+        findings={findings}
+        onOpenChange={vi.fn()}
+        loading={false}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Payments')).toBeInTheDocument());
+    expect(screen.getByText(/estimate withheld/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\$9,999/)).toBeNull();
+    expect(screen.getByText('$2,000/mo')).toBeInTheDocument();
+  });
+
+  it('uses the normalized subtotal for a complete zero-population aggregate', async () => {
+    render(
+      <TeamDetailDrawer
+        team={{
+          ...team,
+          total_findings: 0,
+          estimated_cost: 9999,
+          cost_withheld_count: 0,
+          cost_unknown_count: 0,
+        }}
+        findings={[]}
+        onOpenChange={vi.fn()}
+        loading={false}
+      />,
+    );
+    await waitFor(() => expect(screen.getByText('Payments')).toBeInTheDocument());
+    expect(screen.getByText('team-payments · $0/mo · 0 findings')).toBeInTheDocument();
+    expect(screen.queryByText(/\$9,999/)).toBeNull();
   });
 
   it('shows an SSA chip on findings that carry a non-empty ssa_sink', async () => {

@@ -11,7 +11,6 @@ export const dynamic = "force-dynamic";
  * cell rather than re-introducing recharts.
  */
 
-import { Users } from "lucide-react";
 import { safeAuth } from "@/lib/auth-helper";
 import { fetchByOwner, fetchByOwnerAt, fetchByOwnerResolved, fetchOwnerTrend, type OwnerTrendPoint, type TeamSummary } from "@/lib/api";
 import { getOrgLicenseKey } from "@/lib/api-server";
@@ -19,14 +18,17 @@ import { EmptyState } from "@/components/dashboard/empty-state";
 import { ServiceUnavailable } from "@/components/dashboard/service-unavailable";
 import { EmptyStateTeams } from "@/components/dashboard/empty-state-teams";
 import { TeamOnboardingProgress } from "@/components/dashboard/teams/team-onboarding-progress";
-import { PageHeader } from "@/components/dashboard/page-header";
-import { PageHeaderKebab } from "@/components/dashboard/teams/page-header-kebab.client";
-import { PeriodSelector } from "@/components/dashboard/teams/period-selector.client";
+import { TeamsHeader } from "@/components/dashboard/teams/teams-header";
 import { TeamsKpiStrip } from "@/components/dashboard/teams/teams-kpi-strip";
 import { TeamsShell } from "@/components/dashboard/teams/teams-shell.client";
 import { WallOfFame } from "@/components/dashboard/teams/wall-of-fame";
 import { parsePeriod, periodPreviousBoundary, type Period } from "@/lib/teams/period";
 import type { ResolvedTeam } from "@/lib/teams/resolved";
+import { costCoverageComplete } from "@/lib/findings/cost-state";
+import {
+  aggregateTeamCostCoverage,
+  selectTeamLeaderboard,
+} from "@/lib/teams/monetary";
 
 async function loadTeams(licenseKey: string): Promise<TeamSummary[]> {
   return fetchByOwner(licenseKey);
@@ -37,57 +39,14 @@ async function loadTeams(licenseKey: string): Promise<TeamSummary[]> {
 // estimated_monthly_cost over RESOLVED findings in the lookback window
 // (default 90 days, matches the WallOfFame card subtitle), with
 // median_days_to_fix computed via percentile_cont(0.5). On network or parse
-// failure we fall back to an empty array → WallOfFame renders its teaching
-// empty state (sample row + quarterly-review framing) rather than crashing.
-async function loadResolved(licenseKey: string): Promise<ResolvedTeam[]> {
+// A rejected request remains distinct from a successful empty response so the
+// Wall of Fame never teaches "no resolved findings" when the evidence failed.
+async function loadResolved(licenseKey: string): Promise<ResolvedTeam[] | undefined> {
   try {
     return await fetchByOwnerResolved(licenseKey);
   } catch {
-    return [];
+    return undefined;
   }
-}
-
-interface TeamsHeaderProps {
-  period: string;
-  /**
-   * Plan 4 Phase 3 Task 8.4 — aggregate KPI context for the page-level
-   * Share quarterly snapshot kebab. Only the populated branch passes it;
-   * empty/no-license branches omit the kebab so there is no aggregate to
-   * share yet.
-   */
-  shareContext?: {
-    period: Period;
-    aggregateContext: { totalCost: number; teamsCount: number; weekOverWeekDelta: number };
-  };
-}
-
-function TeamsHeader({ period, shareContext }: TeamsHeaderProps) {
-  // Plan 4 Phase 2 Task 8.1 — adopt shared Bold-Editorial <PageHeader />.
-  // Preserves dynamic period text + PeriodSelector actions; visual ramp
-  // upgrades to 3xl/md:4xl + mono eyebrow per GAP 2.
-  // Plan 4 Phase 3 Task 8.4 — when a populated branch passes shareContext,
-  // append PageHeaderKebab to the actions slot for Canva share / link copy.
-  const actions = shareContext ? (
-    <>
-      <PeriodSelector />
-      <PageHeaderKebab period={shareContext.period} aggregateContext={shareContext.aggregateContext} />
-    </>
-  ) : (
-    <PeriodSelector />
-  );
-  return (
-    <PageHeader
-      eyebrow="FINOPS · TEAMS"
-      title="CODEOWNERS Leaderboard"
-      icon={Users}
-      subtitle={
-        <>
-          FinOps debt by team, ranked by estimated monthly waste. Period: <span className="font-mono">{period}</span>.
-        </>
-      }
-      actions={actions}
-    />
-  );
 }
 
 export default async function TeamsPage({ searchParams }: { searchParams: Promise<{ period?: string }> }) {
@@ -130,15 +89,11 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     const previousTeams = await fetchByOwnerAt(licenseKey, boundary.toISOString()).catch(() => undefined);
 
     // Plan 4 Phase 2 Task 8.7 — top-3 trend fetch for the PodiumSparkline
-    // strip. Owners derived from the same cost-desc sort PodiumHero uses
-    // (top 3 with non-zero cost). Network failure gracefully degrades to an
+    // strip. Owners derive from the same shared known-subtotal selection that
+    // TeamsShell passes to PodiumHero. Network failure gracefully degrades to an
     // empty map → PodiumHero falls back to the pre-Task-8.7 layout (no
     // sparkline rendered, no page crash).
-    const top3Names = [...teams]
-      .filter((t) => t.estimated_cost > 0)
-      .sort((a, b) => b.estimated_cost - a.estimated_cost)
-      .slice(0, 3)
-      .map((t) => t.name);
+    const top3Names = selectTeamLeaderboard(teams).podiumTeams.map((team) => team.name);
     let trendByOwner: Record<string, OwnerTrendPoint[]> | undefined;
     if (top3Names.length > 0) {
       const trend = await fetchOwnerTrend(licenseKey, { weeks: 4, owners: top3Names }).catch(
@@ -158,20 +113,38 @@ export default async function TeamsPage({ searchParams }: { searchParams: Promis
     // aggregate. totalCost mirrors TeamsKpiStrip's "Estimated Team Waste" tile so
     // the Canva quarterly-snapshot card always carries the same anchor
     // number the user just read at the top of the page.
-    const totalCost = teams.reduce((s, t) => s + t.estimated_cost, 0);
-    const prevTotalCost = previousTeams ? previousTeams.reduce((s, t) => s + t.estimated_cost, 0) : totalCost;
+    const currentCostCoverage = aggregateTeamCostCoverage(teams);
+    const previousCostCoverage = previousTeams
+      ? aggregateTeamCostCoverage(previousTeams)
+      : undefined;
+    const canShareMonetarySnapshot =
+      previousTeams !== undefined &&
+      previousTeams.length > 0 &&
+      previousCostCoverage !== undefined &&
+      costCoverageComplete(currentCostCoverage) &&
+      costCoverageComplete(previousCostCoverage);
     const shareContext = {
       period: period as Period,
-      aggregateContext: {
-        totalCost,
-        teamsCount: teams.length,
-        weekOverWeekDelta: totalCost - prevTotalCost,
-      },
+      aggregateContext: canShareMonetarySnapshot
+        ? {
+            totalCost: currentCostCoverage.knownTotal,
+            teamsCount: teams.length,
+            weekOverWeekDelta:
+              currentCostCoverage.knownTotal - previousCostCoverage.knownTotal,
+          }
+        : undefined,
+      canvaUnavailableReason: canShareMonetarySnapshot
+        ? undefined
+        : "Canva snapshot unavailable until current and prior monetary coverage are complete.",
     };
 
     return (
       <div className="space-y-6">
-        <TeamsHeader period={period} shareContext={shareContext} />
+        <TeamsHeader
+          period={period}
+          rankingUsesKnownSubtotal={!costCoverageComplete(currentCostCoverage)}
+          shareContext={shareContext}
+        />
         <TeamsKpiStrip teams={teams} previousTeams={previousTeams} />
         <TeamsShell
           teams={teams}

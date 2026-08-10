@@ -23,10 +23,10 @@ describe('<PodiumSparkline />', () => {
     const { container } = render(
       <PodiumSparkline
         points={[
-          { week_start: '2026-05-04', cost: 100 },
-          { week_start: '2026-05-11', cost: 200 },
-          { week_start: '2026-05-18', cost: 300 },
-          { week_start: '2026-05-25', cost: 400 },
+          { week_start: '2026-05-04', cost: 100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 200, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-18', cost: 300, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 400, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ]}
       />,
     );
@@ -39,10 +39,10 @@ describe('<PodiumSparkline />', () => {
     const { container } = render(
       <PodiumSparkline
         points={[
-          { week_start: '2026-05-04', cost: 100 },
-          { week_start: '2026-05-11', cost: 200 },
-          { week_start: '2026-05-18', cost: 300 },
-          { week_start: '2026-05-25', cost: 400 },
+          { week_start: '2026-05-04', cost: 100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 200, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-18', cost: 300, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 400, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ]}
       />,
     );
@@ -60,8 +60,8 @@ describe('<PodiumSparkline />', () => {
       <PodiumSparkline
         className="text-amber-400"
         points={[
-          { week_start: '2026-05-04', cost: 100 },
-          { week_start: '2026-05-25', cost: 400 },
+          { week_start: '2026-05-04', cost: 100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 400, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
         ]}
       />,
     );
@@ -83,10 +83,10 @@ describe('<PodiumSparkline />', () => {
     const { container } = render(
       <PodiumSparkline
         points={[
-          { week_start: '2026-05-04', cost: 0 },
-          { week_start: '2026-05-11', cost: 0 },
-          { week_start: '2026-05-18', cost: 0 },
-          { week_start: '2026-05-25', cost: 0 },
+          { week_start: '2026-05-04', cost: 0, finding_count: 0, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 0, finding_count: 0, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-18', cost: 0, finding_count: 0, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-25', cost: 0, finding_count: 0, cost_withheld_count: 0, cost_unknown_count: 0 },
         ]}
       />,
     );
@@ -94,6 +94,37 @@ describe('<PodiumSparkline />', () => {
     expect(paths).toHaveLength(1);
     const d = paths[0].getAttribute('d');
     expect(d).toBeTruthy();
+  });
+
+  it('breaks the path at an all-unavailable point instead of plotting stale cost as zero', () => {
+    const { container } = render(
+      <PodiumSparkline
+        points={[
+          { week_start: '2026-05-04', cost: 100, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 900, finding_count: 1, cost_withheld_count: 1, cost_unknown_count: 0 },
+          { week_start: '2026-05-18', cost: 300, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 0 },
+        ]}
+      />,
+    );
+    const svg = container.querySelector('svg');
+    expect(svg).toHaveAttribute('data-cost-state', 'partial');
+    expect(svg).toHaveAccessibleName(/known subtotal trend with incomplete monetary coverage/i);
+    expect(container.querySelectorAll('svg path')).toHaveLength(2);
+  });
+
+  it('draws no path when every populated point is unavailable', () => {
+    const { container } = render(
+      <PodiumSparkline
+        points={[
+          { week_start: '2026-05-04', cost: 700, finding_count: 1, cost_withheld_count: 1, cost_unknown_count: 0 },
+          { week_start: '2026-05-11', cost: 800, finding_count: 1, cost_withheld_count: 0, cost_unknown_count: 1 },
+        ]}
+      />,
+    );
+    const svg = container.querySelector('svg');
+    expect(svg).toHaveAttribute('data-cost-state', 'unavailable');
+    expect(svg).toHaveAccessibleName(/monetary trend unavailable/i);
+    expect(container.querySelectorAll('svg path')).toHaveLength(0);
   });
 
   it('NEVER imports recharts (Spec 1 perf gate: <130 KB route budget)', () => {

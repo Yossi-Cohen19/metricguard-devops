@@ -36,7 +36,12 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { FindingRowSSAChip } from "@/components/findings/finding-row-ssa-chip.client";
 import type { FindingSummary, TeamSummary } from "@/lib/api";
 import { CostEstimateValue } from "@/components/findings/cost-estimate-value";
-import { costCoverage, costIsStated } from "@/lib/findings/cost-state";
+import {
+  costCoverage,
+  costCoverageComplete,
+  costIsStated,
+} from "@/lib/findings/cost-state";
+import { teamCostCoverage } from "@/lib/teams/monetary";
 
 interface FindingWithEnrichment extends FindingSummary {
   classification?: string;
@@ -83,6 +88,7 @@ export function TeamDetailDrawer({
   if (!team) return null;
   const topRepos = topN(findings, (f) => f.repository, 5);
   const topRules = topN(findings, (f) => f.rule_id, 5);
+  const aggregateCoverage = teamCostCoverage(team);
   const topThree = [...findings]
     .sort((a, b) => {
       const aStated = costIsStated(a);
@@ -100,8 +106,22 @@ export function TeamDetailDrawer({
         <SheetHeader>
           <SheetTitle>{team.display_name}</SheetTitle>
           <SheetDescription className="font-mono text-xs">
-            {team.name} · ${team.estimated_cost.toLocaleString()}/mo ·{" "}
-            {team.total_findings} findings
+            {costCoverageComplete(aggregateCoverage) ? (
+              <>
+                {team.name} · ${aggregateCoverage.knownTotal.toLocaleString()}/mo ·{" "}
+                {team.total_findings} findings
+              </>
+            ) : (
+              <>
+                {team.name} ·{" "}
+                <CostEstimateValue
+                  formattedKnownValue={`$${aggregateCoverage.knownTotal.toLocaleString("en-US")}/mo`}
+                  coverage={aggregateCoverage}
+                  unavailableClassName="text-muted-foreground"
+                />{" "}
+                · {team.total_findings} findings
+              </>
+            )}
           </SheetDescription>
         </SheetHeader>
 

@@ -7,6 +7,11 @@ import type { TreemapRect } from '@/lib/treemap/layout';
 import { CostHotspotNode } from '@/components/charts/cost-hotspot-node';
 import { CostHotspotTooltip } from '@/components/charts/cost-hotspot-tooltip';
 import { CostHotspotSrTable } from '@/components/charts/cost-hotspot-sr-table';
+import {
+  aggregateCostCoverage,
+  costCoverageComplete,
+  costCoverageText,
+} from '@/lib/findings/cost-state';
 
 export interface CostHotspotTreemapProps {
   rects: TreemapRect[];
@@ -16,6 +21,17 @@ export interface CostHotspotTreemapProps {
 export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapProps) {
   const router = useRouter();
   const [focusIndex, setFocusIndex] = useState(0);
+  const drawnRects = rects.filter((rect) => rect.totalCost > 0 && rect.coverage.knownCount > 0);
+  const zeroWeightRects = rects
+    .filter((rect) => !drawnRects.includes(rect))
+    .sort((a, b) => a.repository.localeCompare(b.repository));
+  const portfolioCoverage = aggregateCostCoverage({
+    knownTotal: rects.reduce((sum, rect) => sum + rect.totalCost, 0),
+    knownCount: rects.reduce((sum, rect) => sum + rect.coverage.knownCount, 0),
+    totalCount: rects.reduce((sum, rect) => sum + rect.coverage.totalCount, 0),
+    withheldCount: rects.reduce((sum, rect) => sum + rect.coverage.withheldCount, 0),
+    unknownCount: rects.reduce((sum, rect) => sum + rect.coverage.unknownCount, 0),
+  });
 
   const activate = useCallback(
     (repo: string) => {
@@ -27,12 +43,12 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
   const moveFocus = useCallback(
     (delta: number) => {
       setFocusIndex((i) => {
-        if (rects.length === 0) return 0;
-        const next = (i + delta + rects.length) % rects.length;
+        if (drawnRects.length === 0) return 0;
+        const next = (i + delta + drawnRects.length) % drawnRects.length;
         return next;
       });
     },
-    [rects.length],
+    [drawnRects.length],
   );
 
   const onKeyDown = useCallback(
@@ -54,23 +70,20 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
           break;
         case 'End':
           e.preventDefault();
-          setFocusIndex(Math.max(0, rects.length - 1));
+          setFocusIndex(Math.max(0, drawnRects.length - 1));
           break;
       }
     },
-    [moveFocus, rects.length],
+    [moveFocus, drawnRects.length],
   );
 
   if (rects.length === 0) {
     return (
       <div className="flex h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/35 px-6 text-center">
-        <p className="text-sm font-medium text-foreground">No repository cost exposure in current scans.</p>
+        <p className="text-sm font-medium text-foreground">No repository data is available to map.</p>
         <p className="mt-2 max-w-md text-xs leading-relaxed text-muted-foreground">
           Repository sizing appears once uploaded findings carry estimated monthly waste.
         </p>
-        <div className="mt-4 rounded-full border border-emerald-400/20 bg-emerald-400/5 px-3 py-1 font-mono text-[10px] uppercase tracking-wider text-emerald-200">
-          Cost map quiet
-        </div>
       </div>
     );
   }
@@ -80,7 +93,7 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
   // staggered animationDelay on the CSS .mg-cell-reveal keyframe. Capped at 5 so
   // a large repo set still finishes its entrance promptly.
   const rankByRepository = new Map<string, number>(
-    [...rects]
+    [...drawnRects]
       .sort((a, b) => b.totalCost - a.totalCost)
       .map((r, i) => [r.repository, i] as const),
   );
@@ -100,7 +113,7 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
     if (node.repository == null || node.totalCost == null) {
       return <g />;
     }
-    const index = rects.findIndex((r) => r.repository === node.repository);
+    const index = drawnRects.findIndex((r) => r.repository === node.repository);
     const rank = rankByRepository.get(node.repository) ?? 0;
     const revealDelayMs = Math.min(rank, 5) * 40;
     return (
@@ -116,26 +129,84 @@ export function CostHotspotTreemap({ rects, height = 400 }: CostHotspotTreemapPr
   };
 
   return (
-    <div
-      onKeyDown={onKeyDown}
-      role="application"
-      aria-label="Cost hotspot treemap. Arrow keys navigate, Enter opens, Home/End jump to first/last."
-      aria-describedby="cost-hotspot-instructions"
-    >
-      <p id="cost-hotspot-instructions" className="text-xs text-muted-foreground">
-        Arrow keys navigate · Enter opens · Home/End jump to first/last
-      </p>
-      <ResponsiveContainer width="100%" height={height}>
-        <Treemap
-          data={rects}
-          dataKey="totalCost"
-          nameKey="repository"
-          isAnimationActive={false}
-          content={renderNode as unknown as React.ReactElement}
+    <div>
+      {drawnRects.length > 0 ? (
+        <div
+          onKeyDown={onKeyDown}
+          role="application"
+          aria-label="Cost hotspot treemap. Arrow keys navigate, Enter opens, Home/End jump to first/last."
+          aria-describedby="cost-hotspot-instructions"
         >
-          <Tooltip content={CostHotspotTooltip as unknown as React.ReactElement} />
-        </Treemap>
-      </ResponsiveContainer>
+          <p id="cost-hotspot-instructions" className="text-xs text-muted-foreground">
+            Arrow keys navigate · Enter opens · Home/End jump to first/last
+          </p>
+          <ResponsiveContainer width="100%" height={height}>
+            <Treemap
+              data={drawnRects}
+              dataKey="totalCost"
+              nameKey="repository"
+              isAnimationActive={false}
+              content={renderNode as unknown as React.ReactElement}
+            >
+              <Tooltip content={CostHotspotTooltip as unknown as React.ReactElement} />
+            </Treemap>
+          </ResponsiveContainer>
+        </div>
+      ) : (
+        <div
+          className="flex min-h-[220px] flex-col items-center justify-center rounded-lg border border-dashed border-border/70 bg-background/35 px-6 text-center"
+          data-testid="cost-hotspot-zero-area-state"
+        >
+          <p className="text-sm font-medium text-foreground">
+            {costCoverageComplete(portfolioCoverage)
+              ? 'Stated repository cost: $0.'
+              : portfolioCoverage.knownCount > 0
+                ? 'No positive stated subtotal is available to draw.'
+                : 'Repository cost map unavailable.'}
+          </p>
+          {!costCoverageComplete(portfolioCoverage) && (
+            <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground">
+              {costCoverageText(
+                `$${portfolioCoverage.knownTotal.toLocaleString('en-US')}`,
+                portfolioCoverage,
+              )}
+            </p>
+          )}
+          <p className="mt-2 max-w-xl text-xs leading-relaxed text-muted-foreground">
+            Treemap area uses stated positive subtotals only. Every repository remains listed below.
+          </p>
+        </div>
+      )}
+      {zeroWeightRects.length > 0 && (
+        <section
+          className="mt-4 rounded-lg border border-border/70 bg-background/35 p-4"
+          aria-labelledby="cost-hotspot-zero-weight-heading"
+          data-testid="cost-hotspot-zero-weight-repositories"
+        >
+          <h3 id="cost-hotspot-zero-weight-heading" className="text-sm font-medium text-foreground">
+            Repositories without treemap area
+          </h3>
+          <p className="mt-1 text-xs text-muted-foreground">
+            These repositories have no positive stated subtotal, so they are listed alphabetically without a cost rank.
+          </p>
+          <ul className="mt-3 grid gap-2 sm:grid-cols-2">
+            {zeroWeightRects.map((rect) => (
+              <li key={rect.repository}>
+                <button
+                  type="button"
+                  className="flex w-full items-center justify-between gap-3 rounded-md border border-border/60 px-3 py-2 text-left text-xs hover:bg-muted/40"
+                  onClick={() => activate(rect.repository)}
+                >
+                  <span className="font-medium text-foreground">{rect.repository}</span>
+                  <span className="text-right text-muted-foreground">
+                    {costCoverageText(`$${rect.totalCost.toLocaleString('en-US')}`, rect.coverage)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <CostHotspotSrTable rects={rects} />
     </div>
   );

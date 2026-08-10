@@ -1,6 +1,7 @@
 import type { TreemapRect } from '@/lib/treemap/layout';
+import { costCoverageComplete, costCoverageText } from '@/lib/findings/cost-state';
 
-export interface CostHotspotNodeProps extends Pick<TreemapRect, 'repository' | 'totalCost' | 'findingCount' | 'criticalCount' | 'highCount' | 'densityBucket'> {
+export interface CostHotspotNodeProps extends Pick<TreemapRect, 'repository' | 'totalCost' | 'findingCount' | 'criticalCount' | 'highCount' | 'densityBucket' | 'coverage'> {
   x: number;
   y: number;
   width: number;
@@ -20,13 +21,26 @@ function densityFill(bucket: CostHotspotNodeProps['densityBucket']): string {
 }
 
 export function CostHotspotNode(props: CostHotspotNodeProps) {
-  const { repository, totalCost, findingCount, criticalCount, highCount, densityBucket, x, y, width, height, isFocused, revealDelayMs = 0, onFocus, onActivate } = props;
+  const { repository, totalCost, findingCount, criticalCount, highCount, densityBucket, coverage, x, y, width, height, isFocused, revealDelayMs = 0, onFocus, onActivate } = props;
 
   const isLarge = width >= 160 && height >= 80;
   const isMedium = !isLarge && width >= 90 && height >= 50;
   const isTiny = width < 60 || height < 30;
 
-  const label = `${repository}, ${fmtUsd(totalCost)} per month, ${findingCount} findings (${criticalCount} critical, ${highCount} high)`;
+  const complete = costCoverageComplete(coverage);
+  const costText = costCoverageText(fmtUsd(totalCost), coverage);
+  const visibleCost = complete
+    ? fmtUsd(totalCost)
+    : coverage.knownCount > 0
+      ? `${fmtUsd(totalCost)} known`
+      : coverage.withheldCount > 0 && coverage.unknownCount === 0
+        ? 'Estimate withheld'
+        : 'Estimate unavailable';
+  const gapText = [
+    coverage.withheldCount > 0 ? `${coverage.withheldCount} withheld` : '',
+    coverage.unknownCount > 0 ? `${coverage.unknownCount} unavailable` : '',
+  ].filter(Boolean).join(' · ');
+  const label = `${repository}, ${costText} per month, ${findingCount} findings (${criticalCount} critical, ${highCount} high)`;
 
   return (
     <g
@@ -64,11 +78,16 @@ export function CostHotspotNode(props: CostHotspotNodeProps) {
       )}
       {(isLarge || isMedium) && (
         <text x={x + 8} y={y + 36} fontSize={isLarge ? 16 : 12} fontWeight={700} fill="hsl(var(--foreground))" pointerEvents="none">
-          {fmtUsd(totalCost)}
+          {visibleCost}
+        </text>
+      )}
+      {isLarge && !complete && (
+        <text x={x + 8} y={y + 54} fontSize={10} fill="hsl(var(--muted-foreground))" pointerEvents="none">
+          {gapText}
         </text>
       )}
       {isLarge && (
-        <text x={x + 8} y={y + 54} fontSize={11} fill="hsl(var(--muted-foreground))" pointerEvents="none">
+        <text x={x + 8} y={y + (complete ? 54 : 70)} fontSize={11} fill="hsl(var(--muted-foreground))" pointerEvents="none">
           {findingCount} findings · {criticalCount} crit · {highCount} high
         </text>
       )}

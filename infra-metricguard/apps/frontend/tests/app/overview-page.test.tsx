@@ -21,7 +21,17 @@ vi.mock("@/lib/api", async (importOriginal) => {
       open_cost_withheld_count: 0, open_cost_unknown_count: 0,
       potential_savings: 6000, resolved_savings: 1200, policy_pass_rate: 0.87,
     }),
-    fetchTimeline: vi.fn().mockResolvedValue([]),
+    fetchTimeline: vi.fn().mockResolvedValue([
+      {
+        date: "2026-08-01",
+        total_cost: 1250,
+        open_findings: 3,
+        open_cost_withheld_count: 0,
+        open_cost_unknown_count: 0,
+        resolved_findings: 99,
+        suppressed_count: 4,
+      },
+    ]),
     fetchByRepository: vi.fn().mockResolvedValue([]),
     fetchFindingsList: vi.fn().mockResolvedValue([
       { id: "f_42", severity: "critical", repository: "acme-platform",
@@ -38,6 +48,14 @@ vi.mock("@/lib/api-server", () => ({
   getOrgLicenseKey: vi.fn().mockResolvedValue("mg_test_123"),
 }));
 vi.mock("@/lib/auth-helper", () => ({ safeAuth: vi.fn().mockResolvedValue(null) }));
+vi.mock("@/app/(dashboard)/overview/overview-dynamic-charts.client", () => ({
+  FinopsDebtTimeline: ({ data }: { data: unknown[] }) => (
+    <output data-testid="overview-cost-timeline">{JSON.stringify(data)}</output>
+  ),
+  SeverityDonut: () => <div data-testid="severity-donut" />,
+  FindingsTrend: () => <div data-testid="findings-trend" />,
+  ActivityFeed: () => <div data-testid="activity-feed" />,
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn(), back: vi.fn(), forward: vi.fn(), prefetch: vi.fn() }),
   usePathname: () => "/overview",
@@ -67,7 +85,12 @@ describe("OverviewPage (Increment 4)", () => {
     expect(screen.getByRole("status", { name: /loading hero finding/i })).toBeInTheDocument();
     expect(container.querySelector('[data-testid="overview-section-cost-hotspot-treemap"]')).toBeNull();
     expect(screen.queryByText("Cost Hotspot")).not.toBeInTheDocument();
-    expect(screen.getByTestId('overview-cost-trend-unavailable')).toHaveTextContent('Cost trend unavailable');
+    const costTimeline = screen.getByTestId('overview-cost-timeline');
+    expect(costTimeline).toHaveTextContent('"totalCost":1250');
+    expect(costTimeline).toHaveTextContent('"findingCount":3');
+    expect(costTimeline).not.toHaveTextContent('99');
+    expect(screen.queryByTestId('overview-cost-trend-unavailable')).not.toBeInTheDocument();
+    expect(screen.getByText(/not point-in-time posture/i)).toBeInTheDocument();
   });
 
   it("exports experimental_ppr = true for PPR opt-in", async () => {

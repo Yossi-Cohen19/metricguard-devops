@@ -88,12 +88,13 @@ type adminMetrics struct {
 	TotalCreditsPurchased int     `json:"total_credits_purchased"`
 
 	// Scan engagement.
-	Scans7d       int `json:"scans_7d"`
-	Scans30d      int `json:"scans_30d"`
-	ActiveOrgs30d int `json:"active_orgs_30d"`
-	TotalFindings int `json:"total_findings"`
-	OpenFindings  int `json:"open_findings"`
-	CriticalOpen  int `json:"critical_open"`
+	Scans7d          int `json:"scans_7d"`
+	Scans30d         int `json:"scans_30d"`
+	ActiveOrgs30d    int `json:"active_orgs_30d"`
+	TotalFindings    int `json:"total_findings"`
+	OpenFindings     int `json:"open_findings"`
+	ResolvedFindings int `json:"resolved_findings"`
+	CriticalOpen     int `json:"critical_open"`
 
 	// Coupons.
 	TotalCouponRedemptions  int             `json:"total_coupon_redemptions"`
@@ -101,15 +102,22 @@ type adminMetrics struct {
 	CouponBreakdown         []couponSummary `json:"coupon_breakdown"`
 
 	// FinOps impact.
-	TotalEstimatedWasteUSD float64 `json:"total_estimated_waste_usd"`
-	TotalSavedUSD          float64 `json:"total_saved_usd"`
+	TotalEstimatedWasteUSD    float64 `json:"total_estimated_waste_usd"`
+	OpenCostWithheldCount     int     `json:"open_cost_withheld_count"`
+	OpenCostUnknownCount      int     `json:"open_cost_unknown_count"`
+	TotalSavedUSD             float64 `json:"total_saved_usd"`
+	ResolvedCostWithheldCount int     `json:"resolved_cost_withheld_count"`
+	ResolvedCostUnknownCount  int     `json:"resolved_cost_unknown_count"`
 }
 
 type topOrg struct {
-	OrgID     string  `json:"org_id"`
-	Tier      string  `json:"tier"`
-	ScanCount int     `json:"scan_count"`
-	TotalCost float64 `json:"total_cost"`
+	OrgID                 string  `json:"org_id"`
+	Tier                  string  `json:"tier"`
+	ScanCount             int     `json:"scan_count"`
+	TotalCost             float64 `json:"total_cost"`
+	OpenFindings          int     `json:"open_findings"`
+	OpenCostWithheldCount int     `json:"open_cost_withheld_count"`
+	OpenCostUnknownCount  int     `json:"open_cost_unknown_count"`
 }
 
 type couponSummary struct {
@@ -237,17 +245,51 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 
 	// --- Findings ---
 	scanOrSentinel("total_findings", &m.TotalFindings, `SELECT COUNT(*) FROM findings`)
-	scanOrSentinel("open_findings", &m.OpenFindings,
-		`SELECT COUNT(*) FROM findings WHERE status = 'open'`)
 	scanOrSentinel("critical_open", &m.CriticalOpen,
 		`SELECT COUNT(*) FROM findings WHERE status = 'open' AND severity = 'critical'`)
 
-	scanOrSentinel("total_estimated_waste_usd", &m.TotalEstimatedWasteUSD,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings
-		 WHERE status = 'open' AND cost_withheld IS FALSE`)
-	scanOrSentinel("total_saved_usd", &m.TotalSavedUSD,
-		`SELECT COALESCE(SUM(estimated_monthly_cost), 0) FROM findings
-		 WHERE status = 'resolved' AND cost_withheld IS FALSE`)
+	// Keep each monetary subtotal, its exact status population, and its
+	// withheld/unknown coverage counts in one aggregate query. The cost flag
+	// stays inside FILTER so unavailable rows remain counted in the population.
+	if err := h.db.QueryRow(ctx, `
+		SELECT
+			COUNT(*) FILTER (WHERE status = 'open') AS open_findings,
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE status = 'open' AND cost_withheld IS FALSE), 0)
+				AS total_estimated_waste_usd,
+			COUNT(*) FILTER (WHERE status = 'open' AND cost_withheld IS TRUE)
+				AS open_cost_withheld_count,
+			COUNT(*) FILTER (WHERE status = 'open' AND cost_withheld IS NULL)
+				AS open_cost_unknown_count,
+			COUNT(*) FILTER (WHERE status = 'resolved') AS resolved_findings,
+			COALESCE(SUM(estimated_monthly_cost)
+				FILTER (WHERE status = 'resolved' AND cost_withheld IS FALSE), 0)
+				AS total_saved_usd,
+			COUNT(*) FILTER (WHERE status = 'resolved' AND cost_withheld IS TRUE)
+				AS resolved_cost_withheld_count,
+			COUNT(*) FILTER (WHERE status = 'resolved' AND cost_withheld IS NULL)
+				AS resolved_cost_unknown_count
+		FROM findings
+	`).Scan(
+		&m.OpenFindings,
+		&m.TotalEstimatedWasteUSD,
+		&m.OpenCostWithheldCount,
+		&m.OpenCostUnknownCount,
+		&m.ResolvedFindings,
+		&m.TotalSavedUSD,
+		&m.ResolvedCostWithheldCount,
+		&m.ResolvedCostUnknownCount,
+	); err != nil {
+		h.log.Warn("admin metrics: scalar query failed", "label", "finding_cost_coverage", "error", err)
+		m.OpenFindings = -1
+		m.TotalEstimatedWasteUSD = -1
+		m.OpenCostWithheldCount = -1
+		m.OpenCostUnknownCount = -1
+		m.ResolvedFindings = -1
+		m.TotalSavedUSD = -1
+		m.ResolvedCostWithheldCount = -1
+		m.ResolvedCostUnknownCount = -1
+	}
 
 	// --- Coupons ---
 	if err := h.db.QueryRow(ctx,
@@ -294,7 +336,12 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 			l.tier,
 			l.scan_count,
 			COALESCE(SUM(f.estimated_monthly_cost)
-				FILTER (WHERE f.status = 'open' AND f.cost_withheld IS FALSE), 0) AS total_cost
+				FILTER (WHERE f.status = 'open' AND f.cost_withheld IS FALSE), 0) AS total_cost,
+			COUNT(f.id) FILTER (WHERE f.status = 'open') AS open_findings,
+			COUNT(f.id) FILTER (WHERE f.status = 'open' AND f.cost_withheld IS TRUE)
+				AS open_cost_withheld_count,
+			COUNT(f.id) FILTER (WHERE f.status = 'open' AND f.cost_withheld IS NULL)
+				AS open_cost_unknown_count
 		FROM licenses l
 		LEFT JOIN findings f ON f.org_id = l.org_id
 		WHERE l.active = true
@@ -305,7 +352,8 @@ func (h *AdminHandler) Metrics(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		for rows.Next() {
 			var org topOrg
-			if err := rows.Scan(&org.OrgID, &org.Tier, &org.ScanCount, &org.TotalCost); err != nil {
+			if err := rows.Scan(&org.OrgID, &org.Tier, &org.ScanCount, &org.TotalCost,
+				&org.OpenFindings, &org.OpenCostWithheldCount, &org.OpenCostUnknownCount); err != nil {
 				continue
 			}
 			m.TopOrgs = append(m.TopOrgs, org)
