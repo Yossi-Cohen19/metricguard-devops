@@ -36,8 +36,8 @@ func (n *Notifier) NotifyScanSummary(summary ScanSummary) {
 			Repository: summary.Repository,
 			FilePath:   "",
 			Message: fmt.Sprintf(
-				"MetricGuard scan found %d findings (%d critical). Estimated monthly impact: $%.2f. Dashboard: %s",
-				summary.TotalFindings, summary.CriticalCount, summary.TotalCostUSD, summary.DashboardURL,
+				"MetricGuard scan found %d findings (%d critical). Estimated monthly impact: %s. Dashboard: %s",
+				summary.TotalFindings, summary.CriticalCount, summary.CostImpactText(), summary.DashboardURL,
 			),
 		}
 		issueKey, err := n.jira.CreateIssue(finding)

@@ -90,12 +90,33 @@ type ScanSummary struct {
 	TotalFindings int
 	CriticalCount int
 	TotalCostUSD  float64
-	DashboardURL  string
+	// TotalCostUSD sums only STATED estimates; these counters carry the
+	// findings whose cost was withheld by the producer or never stated
+	// (legacy uploads). Same tri-state contract as Finding.CostWithheld.
+	CostWithheldCount int
+	CostUnknownCount  int
+	DashboardURL      string
+}
+
+// CostImpactText renders the economic impact fail-closed: a bare "$X/mo"
+// only when EVERY finding states its cost; a partial disclosure when some
+// do; "unavailable" (never "$0.00") when none do. Mirrors the dashboard's
+// cost-state contract so Slack/Jira can't present a partial sum as complete.
+func (s ScanSummary) CostImpactText() string {
+	uncovered := s.CostWithheldCount + s.CostUnknownCount
+	if uncovered <= 0 {
+		return fmt.Sprintf("$%.2f/mo", s.TotalCostUSD)
+	}
+	if uncovered >= s.TotalFindings {
+		return fmt.Sprintf("unavailable (no stated cost on %d findings)", s.TotalFindings)
+	}
+	return fmt.Sprintf("$%.2f/mo (partial — %d of %d findings without stated cost)",
+		s.TotalCostUSD, uncovered, s.TotalFindings)
 }
 
 // SendScanSummary sends a rich Slack summary after a SARIF upload.
 func (s *SlackClient) SendScanSummary(summary ScanSummary) error {
-	costStr := fmt.Sprintf("$%.2f/mo", summary.TotalCostUSD)
+	costStr := summary.CostImpactText()
 	emoji := "📊"
 	if summary.CriticalCount > 0 {
 		emoji = "🚨"

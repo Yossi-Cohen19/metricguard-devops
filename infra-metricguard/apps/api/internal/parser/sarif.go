@@ -52,7 +52,12 @@ type ParseResult struct {
 	LowCount         int
 	InfoCount        int
 	TotalCost        float64
-	PolicyPassed     *bool // nil if no policy in SARIF
+	// TotalCost sums only STATED estimates (withheld rows store 0), so it is
+	// a partial sum whenever either counter below is non-zero. Alert surfaces
+	// must disclose that instead of presenting the sum as complete.
+	CostWithheldCount int // producer stated cost_withheld=true
+	CostUnknownCount  int // no cost-availability statement (legacy uploads)
+	PolicyPassed      *bool // nil if no policy in SARIF
 }
 
 // sarifReport is the top-level SARIF 2.1.0 structure (subset we care about).
@@ -655,6 +660,11 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 			}
 			result.FindingsInserted++
 			result.TotalCost += finding.EstimatedMonthlyCost
+			if finding.CostWithheld == nil {
+				result.CostUnknownCount++
+			} else if *finding.CostWithheld {
+				result.CostWithheldCount++
+			}
 
 			switch finding.Severity {
 			case "critical":
