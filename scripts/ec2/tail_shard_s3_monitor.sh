@@ -57,6 +57,38 @@ metricguard_emit_s3_log_delta() {
   METRICGUARD_LOG_CURSOR="${size}"
 }
 
+metricguard_repaint_live_frame() {
+  # Repaint the LAST Rich frame instead of streaming deltas. The live Rich
+  # UI is cursor-control ANSI with almost no newlines, so a line-buffered
+  # sed pipeline holds it invisible, and mid-stream deltas replay cursor
+  # movements against the wrong screen state. Every Live refresh repaints
+  # its whole region, so clearing the terminal and replaying the final tail
+  # chunk always ends on a complete, current frame (the shard syncs its
+  # live log every ~10s -> the bar updates once per poll).
+  local uri="${1:?S3 log URI is required}"
+  local region="${2:?region is required}"
+  local destination="${3:?temporary destination is required}"
+  local last_size="${4:-0}"
+  local size
+
+  METRICGUARD_LOG_CURSOR="${last_size}"
+  METRICGUARD_LOG_AVAILABLE=0
+  if ! aws s3 cp "${uri}" "${destination}" --region "${region}" \
+    --only-show-errors 2>/dev/null; then
+    return 0
+  fi
+  METRICGUARD_LOG_AVAILABLE=1
+  size=$(LC_ALL=C wc -c <"${destination}" | tr -d '[:space:]')
+  if [ "${size}" != "${last_size}" ]; then
+    # clear screen + home, then the final 6 KB: enough for the full Rich
+    # live region plus the most recent wrapper banner lines above it.
+    printf '\033[2J\033[H'
+    tail -c 6144 "${destination}" | metricguard_filter_live_log
+    printf '\n'
+  fi
+  METRICGUARD_LOG_CURSOR="${size}"
+}
+
 metricguard_monitor_shard_via_s3() {
   local round="${1:?round is required}"
   local region="${2:?region is required}"
@@ -84,7 +116,7 @@ metricguard_monitor_shard_via_s3() {
   download=$(mktemp "/tmp/metricguard-${shard_id}-tail.XXXXXX") || return 2
 
   while true; do
-    metricguard_emit_s3_log_delta \
+    metricguard_repaint_live_frame \
       "${live_log}" "${region}" "${download}" "${cursor}"
     cursor="${METRICGUARD_LOG_CURSOR}"
     live_log_available="${METRICGUARD_LOG_AVAILABLE}"
