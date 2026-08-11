@@ -1,0 +1,84 @@
+#!/bin/bash
+# Round-progress dashboard for zero-ingress scan fleets (no SSH/SSM needed).
+#
+# Reads ROUND/REGION/NUM_SHARDS from ~/.metricguard/current_scan (written by
+# open_ec2_active_findings_scan.sh) and refreshes a one-screen summary from
+# S3 markers every 30s: done/failed counts, and for every still-running shard
+# the most recently synced artifact (which names the repo it is scanning) plus
+# minutes since its last sync — so a grinding Go SSA shard is visibly alive
+# even though its live.log only syncs periodically.
+#
+# Exit: 0 when all shards carry _DONE; 1 if any shard ends _FAILED-only.
+# VS Code: Cmd+Shift+P -> Tasks: Run Task -> "Round Progress (S3)".
+set -euo pipefail
+
+CURRENT="${HOME}/.metricguard/current_scan"
+[ -r "$CURRENT" ] || { echo "ERROR: $CURRENT not found (no active round?)"; exit 2; }
+# shellcheck disable=SC1090
+source "$CURRENT"
+ROUND="${1:-$ROUND}"
+BUCKET="s3://metricguard-mega-scans-REDACTED"
+: "${NUM_SHARDS:=40}"
+
+while true; do
+  now_epoch=$(date +%s)
+  listing=$(aws s3 ls "$BUCKET/$ROUND/" --recursive --region "${REGION:-us-east-1}" 2>/dev/null || true)
+  if [ -z "$listing" ]; then
+    echo "[$(date +%H:%M:%S)] S3 listing failed or empty — retrying in 15s"
+    sleep 15
+    continue
+  fi
+
+  done_list=$(echo "$listing" | grep "_DONE" | grep -oE "shard-S[0-9]+" | sort -u)
+  failed_list=$(echo "$listing" | grep "_FAILED" | grep -oE "shard-S[0-9]+" | sort -u)
+  done_n=$(echo "$done_list" | grep -c . || true)
+
+  echo ""
+  echo "════════ $ROUND — $(date +%H:%M:%S) ════════"
+  echo "DONE:   ${done_n}/${NUM_SHARDS}"
+  # a shard counts as failed-only when it never reached _DONE
+  failed_only=""
+  for f in $failed_list; do
+    echo "$done_list" | grep -qx "$f" || failed_only="$failed_only $f"
+  done
+  echo "FAILED:${failed_only:- none}"
+
+  running=""
+  for n in $(seq 1 "$NUM_SHARDS"); do
+    s="shard-S${n}"
+    if ! echo "$done_list" | grep -qx "$s" && ! echo "$failed_list" | grep -qx "$s"; then
+      running="$running $s"
+    fi
+  done
+
+  if [ -z "$running" ]; then
+    if [ -n "$failed_only" ]; then
+      echo "Round finished with failed shards:${failed_only}"
+      exit 1
+    fi
+    echo "ROUND COMPLETE: all ${NUM_SHARDS} shards _DONE."
+    exit 0
+  fi
+
+  echo "RUNNING:"
+  for s in $running; do
+    newest=$(echo "$listing" | grep "/${s}/" | sort -k1,2 | tail -1)
+    if [ -z "$newest" ]; then
+      echo "  $s  — no artifacts synced yet"
+      continue
+    fi
+    ts=$(echo "$newest" | awk '{print $1" "$2}')
+    ts_epoch=$(date -j -f "%Y-%m-%d %H:%M:%S" "$ts" +%s 2>/dev/null || echo "$now_epoch")
+    age_min=$(( (now_epoch - ts_epoch) / 60 ))
+    # the live.log tail names the repo currently scanning + its position
+    tailbuf=$(aws s3api get-object \
+      --bucket metricguard-mega-scans-REDACTED \
+      --key "$ROUND/${s}/${s}.live.log" \
+      --range bytes=-1500 /dev/stdout \
+      --region "${REGION:-us-east-1}" 2>/dev/null | tr -c '[:print:]\n' '\n' || true)
+    repo=$(echo "$tailbuf" | grep -aoE "repo=[a-zA-Z0-9._-]+" | tail -1 | cut -d= -f2 || true)
+    pos=$(echo "$tailbuf" | grep -aoE "\[[0-9]+/[0-9]+\] Scanning: [a-zA-Z0-9._-]+" | tail -1 || true)
+    echo "  $s  last sync ${age_min}m ago  →  ${pos:-scanning: ${repo:-<bootstrapping>}}"
+  done
+  sleep 30
+done
