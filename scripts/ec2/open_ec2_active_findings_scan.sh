@@ -174,7 +174,7 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 440 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# 439 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
 # minus the ratified exclusion manifest (16 basenames) and the R-1 duplicate-tree
 # dedupe (armon-go-metrics, zeebe). Dedup by repo name (case-sensitive). LPT
 # rebalances the actual shards below; the "── S<n> (N) ──" inline block headers
@@ -552,7 +552,6 @@ REPOS=(
   "https://github.com/meteor/meteor.git"  # r955_part3
   "https://github.com/ray-project/ray.git"  # r953
   "https://github.com/knative/serving.git"  # r955_part3
-  "https://github.com/hashicorp/terraform-provider-aws.git"  # r955_part3
   "https://github.com/traefik/traefik.git"  # r953
   "https://github.com/tsenart/vegeta.git"  # r953
   # ── S23 (20) — proj 0h49m scan — ANCHOR: apm-agent-nodejs ──
@@ -703,7 +702,7 @@ REPOS=(
 # report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # 440 entries — R-1 dedupe (armon-go-metrics, zeebe) applied in lockstep with
+  # 439 entries — R-1 dedupe (armon-go-metrics, zeebe) applied in lockstep with
   # REPOS above; weights re-measured from round1044-attempt2/round1045 (not
   # carried over).
   1609 119 22 10 22 72 41 82 424 56 44 14 21 11 71 18
@@ -727,7 +726,7 @@ REPO_WEIGHTS_SEC=(
   183 13 37 15 18 376 113 49 190 38 631 33 23 59 77 108
   10 49 41 52 47 126 215 468 109 850 596 112 277 287 60 9
   22 76 85 127 428 27 157 32 90 117 38 21 113 106 290 12
-  452 201 15 41 10 71 89 89 278 64 18 17 27 207 52 45
+  452 201 15 41 10 71 89 89 64 18 17 27 207 52 45
   7 44 272 118 261 80 880 61 78 61 24 19 42 33 114 12
   94 16 13 139 88 96 37 51 91 286 61 57 44 230 82 1195
   21 116 34 138 28 57 242 440 62 36 222 41 82 223 148 39
