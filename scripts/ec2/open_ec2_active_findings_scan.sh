@@ -668,26 +668,27 @@ REPOS=(
 # scan times. Keep in sync with REPOS — on count mismatch the balancer logs a
 # warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-08-10 (post report-quality campaign integrations) from the
-# two most recent full-corpus rounds — round1044-attempt2 (40/40 shards
-# COMPLETE, 440/440 reports) and round1045 (40 shards; S22 recovered on retry,
-# S30 completed its scans with degraded Go SSA on external-secrets — its
-# elapsed is still a valid wall-time sample) — per-repo max of SCAN_RESULT
-# elapsed; 440/440 repos measured in BOTH rounds, zero fallbacks.
-# The table sums to 50,873s; the LPT floor is `runtime` (dotnet/runtime) at
-# 3,460s; kibana is second at 1,609s. The C#-heavy slowdown cluster first
+# REGENERATED 2026-08-12 [AUTH] (post fleet-reliability fixes + 440->439
+# corpus ruling) from the two most recent full-corpus rounds on POST-hang-fix
+# engines — round1048 (30 clean shards + S38's full log; engine ff88c7ce4)
+# and round1049 (39/40 + S21 via its attempt log; engine 33fb4db65) —
+# per-repo max of SCAN_RESULT elapsed; 439/439 resolved, zero fallbacks
+# (round1045 walls are stale for this purpose: they predate the linear-census
+# fix ed766b886 AND the Rich-off-TTY fix, both of which change walls).
+# The table sums to 48,904s; the LPT floor is `runtime` (dotnet/runtime) at
+# 3,511s; kibana is second. The C#-heavy slowdown cluster first
 # registered as CAMPAIGN ROW D-PERF (2026-07-29, coordinator-owned — do NOT
 # investigate from this file) persists in these rounds; the historical
 # transition numbers (runtime 538s -> 3,192s, 5.93x, plus orleans/
 # semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
 # opentelemetry-go) are recorded in git history of this header.
 # Digest of the single-space-joined values:
-# 06a42b608936e6bc9dc50296d030ed91c90f698f62bccb981880e01ec98896e3.
+# 8a678dc3a36b50c578f568a1e88ea147f43374d11d51cd32b26dc68cfbdcc564.
 #
-# NOTE (fleet shape): with a 3,460s unsplittable repo the makespan floor at ANY
-# shard count is 3,460s, while total/28 is only 1,816s — the 28-shard ideal
-# load sits 47% UNDER the floor. NUM_SHARDS ~15 (50,873/3,460) hits the same
-# makespan; the 1044/1045 rounds ran 40 shards as a capacity/isolation hedge —
+# NOTE (fleet shape): with a 3,511s unsplittable repo the makespan floor at ANY
+# shard count is 3,511s, while total/28 is only 1,747s — the 28-shard ideal
+# load sits far UNDER the floor. NUM_SHARDS ~14 (48,904/3,511) hits the same
+# makespan; the 1044-1049 rounds ran 40 shards as a capacity/isolation hedge —
 # the shape remains a Yossi/coordinator call.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
@@ -702,37 +703,38 @@ REPOS=(
 # report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # 439 entries — R-1 dedupe (armon-go-metrics, zeebe) applied in lockstep with
-  # REPOS above; weights re-measured from round1044-attempt2/round1045 (not
-  # carried over).
-  1609 119 22 10 22 72 41 82 424 56 44 14 21 11 71 18
-  18 160 446 43 29 78 87 14 22 60 93 67 18 212 36 51
-  79 20 23 35 35 89 26 101 485 30 55 67 37 78 39 9
-  45 453 13 169 447 39 127 59 273 53 309 209 18 69 83 32
-  26 36 128 34 127 32 243 84 119 39 109 250 32 75 48 48
-  61 15 16 59 6 117 44 81 465 83 15 31 56 31 46 93
-  9 125 10 26 14 116 559 73 121 95 28 57 39 101 49 36
-  19 21 33 172 35 44 108 35 39 15 59 92 126 23 182 42
-  207 28 202 13 229 68 63 55 24 29 122 59 52 98 3460 40
-  30 176 54 64 436 95 52 10 82 22 39 62 33 51 11 41
-  64 90 131 68 99 42 33 52 20 24 33 14 513 30 8 899
-  70 56 10 52 53 139 308 39 14 29 105 32 42 16 82 951
-  27 49 39 10 40 28 90 60 21 57 288 11 67 6 26 82
-  45 36 31 39 45 83 215 172 134 24 71 92 102 9 27 78
-  129 157 153 30 12 9 77 23 18 49 287 251 486 180 81 50
-  11 27 16 50 13 200 263 17 66 19 59 50 99 44 172 51
-  122 42 76 24 122 91 27 209 13 242 26 71 8 127 64 55
-  23 147 42 63 15 31 88 36 56 1198 14 26 42 68 47 31
-  183 13 37 15 18 376 113 49 190 38 631 33 23 59 77 108
-  10 49 41 52 47 126 215 468 109 850 596 112 277 287 60 9
-  22 76 85 127 428 27 157 32 90 117 38 21 113 106 290 12
-  452 201 15 41 10 71 89 89 64 18 17 27 207 52 45
-  7 44 272 118 261 80 880 61 78 61 24 19 42 33 114 12
-  94 16 13 139 88 96 37 51 91 286 61 57 44 230 82 1195
-  21 116 34 138 28 57 242 440 62 36 222 41 82 223 148 39
-  42 61 14 41 11 325 54 28 133 89 26 114 51 504 44 67
-  49 158 369 56 27 13 85 23 60 57 14 55 21 53 54 35
-  177 357 555 75 37 16 36 132
+  # 439 entries — REGENERATED 2026-08-12 [AUTH]: per-repo max of round1048 +
+  # round1049 (the two latest full-corpus rounds on post-hang-fix engines;
+  # round1045 walls are stale — they predate the linear-census fix and the
+  # Rich-off-TTY fix). Kept in lockstep with REPOS above (439/439).
+  1656 115 23 8 32 64 41 70 432 57 38 13 22 10 70 18
+  19 152 384 35 26 80 53 14 22 58 100 62 18 188 37 50
+  75 11 28 35 37 93 29 102 474 38 51 73 39 76 39 9
+  44 489 13 165 472 45 61 53 265 45 161 161 16 72 82 31
+  26 37 137 35 69 36 252 95 115 42 113 181 34 74 50 50
+  58 15 15 62 7 115 45 82 460 73 16 31 52 44 46 87
+  14 139 20 26 15 104 575 77 120 99 29 64 39 102 35 35
+  15 20 33 169 34 31 113 37 41 15 55 94 86 15 184 51
+  180 30 219 13 207 69 60 53 22 31 98 56 57 98 3511 42
+  25 163 63 52 425 94 50 9 86 22 18 71 32 52 10 47
+  70 91 130 71 96 41 36 58 21 19 34 15 529 32 8 1056
+  51 54 10 51 61 143 296 46 14 16 100 32 41 15 81 979
+  27 50 46 10 41 28 66 60 12 30 287 10 61 6 27 82
+  45 35 31 39 45 88 217 174 135 23 68 96 95 9 37 72
+  137 168 157 35 11 7 77 22 19 52 224 253 398 181 81 61
+  21 32 16 60 15 203 298 17 66 19 59 52 93 43 168 49
+  141 22 88 23 117 89 27 210 9 221 32 69 8 84 65 38
+  28 153 40 66 15 36 84 34 58 937 15 25 47 68 45 31
+  126 13 32 16 17 380 122 49 187 36 625 34 23 44 93 111
+  9 48 40 52 45 139 211 342 105 877 600 108 277 296 59 13
+  28 60 84 129 447 27 155 31 94 103 30 21 107 106 326 12
+  456 170 15 43 8 69 55 82 67 14 27 19 265 55 39 15
+  45 269 101 250 74 782 63 77 49 23 19 44 59 106 11 76
+  13 14 137 88 104 35 61 89 227 64 68 44 241 82 612 21
+  109 44 115 30 57 67 398 64 39 229 42 90 209 149 36 50
+  62 13 41 11 337 32 38 119 172 18 117 51 675 50 67 47
+  163 279 57 21 17 88 22 62 60 14 56 21 51 56 27 172
+  357 543 80 37 18 35 130
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
