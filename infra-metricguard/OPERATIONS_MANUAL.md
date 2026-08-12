@@ -1019,9 +1019,18 @@ If WAF is blocking legitimate traffic:
 
 ### Hibernation (full-platform cost stop)
 
-**Update 2026-08-08: STAGING IS AWAKE** (full wake executed per the runbook
-below; endpoints verified 200). Production remains hibernated. Original state
-as of 2026-08-04: BOTH environments were hibernated. Run rate dropped
+**Update 2026-08-08 (evening): staging re-hibernated — SOFT this time.**
+Same-day wake proved the full stack green (all apps Synced/Healthy on
+v0.2.0-de6b53c0, WAF associated, endpoints 200), then staging was paused
+again by scale-to-zero ONLY: nodegroup 0/0 + RDS stopped + autostop schedule
+reinstated. The cluster, ArgoCD (+ repo credential), ESO, ALB, WAF, and DNS
+all remain live, so **waking staging is now the same ~15-min procedure as
+production** (delete its autostop schedule, start the DB, scale the
+nodegroup to min 1 / desired 2 — everything reschedules and the existing
+ALB/DNS just work; endpoints 503 while parked is expected). The half-day
+rebuild runbook below applies ONLY after a full teardown. Production
+remains hibernated. Original state as of 2026-08-04: BOTH environments
+were hibernated. Run rate dropped
 from ~$500/mo to ~$270-290/mo (the remainder is 2 EKS control planes, 2 NAT
 gateways, the production ALB, and storage/KMS/Secrets/Route53).
 
