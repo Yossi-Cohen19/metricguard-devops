@@ -276,11 +276,18 @@ for url in "${REPOS[@]}"; do
 
   if [ -d "$dest/.git" ]; then
     echo "[SKIP] $name — already exists"
-    continue
+  else
+    echo "[CLONE] $name ..."
+    if ! git clone --depth 1 "$url" "$dest"; then
+      echo "[FAIL] $name — clone failed, continuing..."
+      echo ""
+      continue
+    fi
   fi
 
-  echo "[CLONE] $name ..."
-  git clone --depth 1 "$url" "$dest" || echo "[FAIL] $name — clone failed, continuing..."
+  echo "[SUBMODULES] $name ..."
+  git -C "$dest" submodule update --init \
+    || echo "[FAIL] $name — submodule initialization failed, continuing..."
   echo ""
 done
 
