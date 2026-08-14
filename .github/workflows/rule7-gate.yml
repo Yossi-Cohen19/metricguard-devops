@@ -1,0 +1,41 @@
+name: Rule 7 Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+
+jobs:
+  rule7-gate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Reject new Rule-7 predicates
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            python scripts/ci/lint_rule7_gates.py --base-ref "$BASE_REF"
+          else
+            python scripts/ci/lint_rule7_gates.py
+          fi
+
+      - name: Run Rule-7 regression pins
+        run: |
+          python -m pip install "pytest>=7,<9"
+          python -m pytest tests/test_lint_rule7_gates.py -q
