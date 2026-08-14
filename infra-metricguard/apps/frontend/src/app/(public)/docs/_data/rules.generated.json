@@ -3595,7 +3595,7 @@
         {
           "id": "MG-GO-116",
           "anchor": "mg-go-116",
-          "title": "Service discovery instance ID as metric label.",
+          "title": "Instance-like identifier used in a metric label call.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -3623,7 +3623,7 @@
         {
           "id": "MG-GO-120",
           "anchor": "mg-go-120",
-          "title": "Prometheus metric with 'path' label may receive raw URLs.",
+          "title": "Path-, endpoint-, or resource-like value used as a metric label.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -4211,14 +4211,14 @@
         {
           "id": "MG-GO-204",
           "anchor": "mg-go-204",
-          "title": "Kubernetes API object field used as OTel metric attribute.",
+          "title": "Kubernetes object identity field used in a metric label or attribute.",
           "severity": "high",
           "severityMode": "fixed"
         },
         {
           "id": "MG-GO-205",
           "anchor": "mg-go-205",
-          "title": "Loop iteration variable used as Prometheus label.",
+          "title": "Item-like identifier used in a Prometheus label inside a loop.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -4302,7 +4302,7 @@
         {
           "id": "MG-GO-217",
           "anchor": "mg-go-217",
-          "title": "Kubernetes object Name from API/informer as metric label.",
+          "title": "Object-name token appears near a Prometheus label emission.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -4785,7 +4785,7 @@
         {
           "id": "MG-GO-286",
           "anchor": "mg-go-286",
-          "title": "K8s object labels merged into Prometheus metric labels.",
+          "title": "Label-related token appears near a Prometheus label construction.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -5401,7 +5401,7 @@
         {
           "id": "MG-GO-388",
           "anchor": "mg-go-388",
-          "title": "xDS endpoint/route address as metric label.",
+          "title": "Accessor-derived value reaches a metric label call.",
           "severity": "high",
           "severityMode": "fixed"
         },
