@@ -4904,7 +4904,7 @@
         {
           "id": "MG-GO-303",
           "anchor": "mg-go-303",
-          "title": "Dynamic label in go-kit metrics.With() call.",
+          "title": "Dynamic value in a metric.With() call.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -5254,7 +5254,7 @@
         {
           "id": "MG-GO-367",
           "anchor": "mg-go-367",
-          "title": "go-kit metrics.With() with dangerous label key name.",
+          "title": "Metric.With() uses a high-cardinality label key name.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -5408,21 +5408,21 @@
         {
           "id": "MG-GO-389",
           "anchor": "mg-go-389",
-          "title": "Error message used as go-kit metric label value.",
+          "title": "Error message used as a metric label value.",
           "severity": "critical",
           "severityMode": "fixed"
         },
         {
           "id": "MG-GO-390",
           "anchor": "mg-go-390",
-          "title": "Formatted error string as go-kit metric label.",
+          "title": "Formatted error string used as a metric label.",
           "severity": "critical",
           "severityMode": "fixed"
         },
         {
           "id": "MG-GO-391",
           "anchor": "mg-go-391",
-          "title": "Context value used as go-kit metric label.",
+          "title": "Context value used as a metric label.",
           "severity": "critical",
           "severityMode": "fixed"
         },
@@ -7613,7 +7613,7 @@
         {
           "id": "MG-JAVA-016",
           "anchor": "mg-java-016",
-          "title": "Exception message used as metric tag.",
+          "title": "Dynamic value used as a Java metric tag.",
           "severity": "critical",
           "severityMode": "fixed"
         },
@@ -14543,7 +14543,7 @@
         {
           "id": "MG-TS-111",
           "anchor": "mg-ts-111",
-          "title": "Server-Sent Event data (event ID, connection ID, stream data) used as metric label: unbounded cardinality.",
+          "title": "Dynamic value used as a metric label or telemetry attribute: unbounded cardinality.",
           "severity": "high",
           "severityMode": "fixed"
         },
