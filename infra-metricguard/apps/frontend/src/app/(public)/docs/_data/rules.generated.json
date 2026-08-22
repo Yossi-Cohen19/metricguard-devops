@@ -7306,8 +7306,8 @@
           "id": "MG-JSON-DD-001",
           "anchor": "mg-json-dd-001",
           "title": "Detects a JSON configuration value that can create unbounded metric dimensions.",
-          "severity": "critical",
-          "severityMode": "fixed"
+          "severity": null,
+          "severityMode": "evidence-based"
         },
         {
           "id": "MG-JSON-DD-002",
@@ -15573,8 +15573,8 @@
           "id": "MG-YAML-004",
           "anchor": "mg-yaml-004",
           "title": "Detects a configuration pattern that can create unbounded metric dimensions.",
-          "severity": "high",
-          "severityMode": "fixed"
+          "severity": null,
+          "severityMode": "evidence-based"
         },
         {
           "id": "MG-YAML-005",
@@ -15636,8 +15636,8 @@
           "id": "MG-YAML-013",
           "anchor": "mg-yaml-013",
           "title": "Detects a configuration pattern that can create unbounded metric dimensions.",
-          "severity": null,
-          "severityMode": "evidence-based"
+          "severity": "medium",
+          "severityMode": "fixed"
         },
         {
           "id": "MG-YAML-014",
@@ -15657,8 +15657,8 @@
           "id": "MG-YAML-016",
           "anchor": "mg-yaml-016",
           "title": "Detects a configuration pattern that can create unbounded metric dimensions.",
-          "severity": "high",
-          "severityMode": "fixed"
+          "severity": null,
+          "severityMode": "evidence-based"
         },
         {
           "id": "MG-YAML-017",
