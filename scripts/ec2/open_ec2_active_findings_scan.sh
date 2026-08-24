@@ -773,6 +773,34 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
   done
 fi
 
+# ── MG_REPO_PINS_FILE — pin each clone to an exact commit (default: OFF) ──
+# A round that must reproduce an EARLIER round's exact source lines (a re-scan
+# canary whose expectations are keyed on `file_path:line_number`) cannot clone
+# the default branch: upstream moves, the lines shift, and every exact-line
+# expectation silently misses. When MG_REPO_PINS_FILE points at a JSON object
+# mapping the shard-side repo NAME (the org-prefixed basename used for
+# mg_<name>.json) to a full 40-hex commit, the remote clone loop checks that
+# commit out and FAILS THE SHARD if it cannot — a canary that quietly scans a
+# different tree than its expectations is worse than a canary that does not run.
+# Unset => byte-identical behaviour to before this knob existed (clone HEAD).
+REPO_PIN_LINES=""
+if [ -n "${MG_REPO_PINS_FILE:-}" ]; then
+  [ -r "${MG_REPO_PINS_FILE}" ] || { echo "ERROR: MG_REPO_PINS_FILE not readable: ${MG_REPO_PINS_FILE}" >&2; exit 2; }
+  REPO_PIN_LINES="$(python3 -c '
+import json, re, sys
+raw = json.load(open(sys.argv[1]))
+if not isinstance(raw, dict) or not raw:
+    sys.exit("MG_REPO_PINS_FILE must be a non-empty JSON object {repo_name: sha}")
+for name, sha in sorted(raw.items()):
+    if not re.fullmatch(r"[0-9a-f]{40}", str(sha)):
+        sys.exit(f"MG_REPO_PINS_FILE: {name} pin is not a full 40-hex sha: {sha!r}")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", str(name)):
+        sys.exit(f"MG_REPO_PINS_FILE: unsafe repo name {name!r}")
+    print(f"{name} {sha}")
+' "${MG_REPO_PINS_FILE}")" || exit 2
+  echo ">>> MG_REPO_PINS_FILE: $(printf '%s\n' "${REPO_PIN_LINES}" | grep -c .) clone pins (exact-commit re-scan)"
+fi
+
 # PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
 # stop colliding. Auto-detection alone is not enough once a corpus edit removes
 # one side of a collision: the surviving repo would silently start reporting
@@ -1271,14 +1299,34 @@ for SHARD in $(seq 1 $NUM_SHARDS); do
   SHARD_MEMBER_IDX="${SHARD_MEMBERS[$idx]}"
   SHARD_COUNT=0
   SHARD_REPO_LIST=""
+  SHARD_PIN_LIST=""
   for i in ${SHARD_MEMBER_IDX}; do
     SHARD_REPO_LIST="${SHARD_REPO_LIST}  \"${REPOS[$i]}\""$'\n'
     SHARD_COUNT=$(( SHARD_COUNT + 1 ))
+    # Carry only THIS shard's pins into its UserData (the 16 KB cap is per
+    # instance). Match on the bare basename and on the org-prefixed form, since
+    # the collision rename happens shard-side.
+    if [ -n "${REPO_PIN_LINES}" ]; then
+      _bn="$(basename "${REPOS[$i]}" .git)"
+      _org="$(printf '%s\n' "${REPOS[$i]}" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+      _hit="$(printf '%s\n' "${REPO_PIN_LINES}" | awk -v a="${_bn}" -v b="${_org}-${_bn}" '$1==a || $1==b')"
+      [ -n "${_hit}" ] && SHARD_PIN_LIST="${SHARD_PIN_LIST}${_hit}"$'\n'
+    fi
   done
 
   echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan)"
   SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
 
+  # UserData notes (kept OUT of the heredoc: every byte inside it counts
+  # against EC2's 16384-byte UserData limit, and the shard runs at ~99% of it):
+  #  * rolling wrapper log — the scan security group intentionally has no
+  #    ingress, so a rolling copy of the wrapper log is published to S3 for VS
+  #    Code tasks to tail without opening SSH; the terminal path later replaces
+  #    it with the final log.
+  #  * bootstrap FIRST, manifest SECOND (why: mg_create_source_manifest).
+  #  * the content-integrity gate is warn-only (why: the script's docstring).
+  #  * clone pins (MG_REPO_PINS_FILE) are applied in the clone loop before the
+  #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
@@ -1328,9 +1376,6 @@ active_shard_exit() {
 }
 trap active_shard_exit EXIT
 
-# The scan security group intentionally has no ingress. Publish a rolling copy
-# of the wrapper log so VS Code tasks can tail useful output through S3 without
-# opening SSH. The terminal path below replaces this with the final log.
 ( set +x
   while true; do
     aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
@@ -1418,6 +1463,7 @@ SHARD_REPOS=(
 ${SHARD_REPO_LIST})
 
 COLLISION_NAMES="${COLLISION_NAMES}"
+REPO_PINS="${SHARD_PIN_LIST}"
 REPOS_DIR="/opt/MetricGuard/repos"
 mkdir -p "\$REPOS_DIR"
 
@@ -1441,6 +1487,21 @@ for url in "\${SHARD_REPOS[@]}"; do
     echo "[CLONE] \$name ..."
     git clone --depth 1 "\$url" "\$dest" || echo "[FAIL] \$name — clone failed"
   fi
+  pin=\$(printf '%s\n' "\$REPO_PINS" | awk -v n="\$name" '\$1==n {print \$2; exit}')
+  if [ -n "\$pin" ]; then
+    if [ ! -d "\$dest/.git" ]; then
+      echo "ERROR: pin requested for \$name but the clone is absent"; exit 1
+    fi
+    echo "[PIN] \$name -> \$pin"
+    if ! git -C "\$dest" fetch --depth 1 origin "\$pin" 2>/dev/null; then
+      echo "[PIN] shallow fetch missed \$pin; unshallowing \$name"
+      git -C "\$dest" fetch --unshallow 2>/dev/null || git -C "\$dest" fetch --all || true
+    fi
+    git -C "\$dest" checkout --detach "\$pin" \
+      || { echo "ERROR: \$name cannot check out pinned commit \$pin"; exit 1; }
+    got=\$(git -C "\$dest" rev-parse HEAD)
+    [ "\$got" = "\$pin" ] || { echo "ERROR: \$name HEAD \$got != pin \$pin"; exit 1; }
+  fi
   if [ -d "\$dest/.git" ]; then
     sha=\$(git -C "\$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
     if [ "\$shas_first" -eq 1 ]; then
@@ -1455,7 +1516,6 @@ echo "" >> "\$SHAS_FILE"
 echo "}" >> "\$SHAS_FILE"
 echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
-# Bootstrap FIRST, manifest SECOND (why: mg_create_source_manifest).
 SUBMOD_REC=/tmp/mg_submodules.json
 bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
   "\$SUBMOD_REC" \
@@ -1512,7 +1572,6 @@ echo "=== Reports: executive=\${REPORT_COUNT} expected=${SHARD_COUNT} ==="
 echo "=== SSA health: \${SSA_HEALTH_RESULT} ==="
 printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
 
-# Content-integrity gate, warn-only (why: the script's docstring).
 echo "### SOURCE ATTRIBUTION (warn-only) ###"
 set +e
 python3 scripts/ec2/assert_report_source_attribution.py \
