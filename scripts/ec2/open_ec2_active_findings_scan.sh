@@ -1432,205 +1432,38 @@ source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
 unset GH_TOKEN GH_AUTH
 set -x
 
-[ "\$(pwd)" = "/opt/MetricGuard" ] || { echo "ERROR: expected CWD=/opt/MetricGuard, got \$(pwd) — venv path will be wrong"; exit 1; }
-
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -q --no-cache-dir --upgrade pip
-pip install -q --no-cache-dir -e ".[pro]" || pip install -q --no-cache-dir -e ".[semgrep,rich]" || pip install -q --no-cache-dir -e .
-echo "=== pip install done ==="
-
-/opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
-MG_RULE_REVISION=\$(python3 -c 'from metricguard.core.rulepack import get_active_rules_snapshot; print(get_active_rules_snapshot().content_root)')
-export MG_RULE_REVISION
-
-export FORCE_COLOR=1 MG_FORCE_ENTERPRISE=1
-unset MG_RAW_JSON
-unset MG_NO_DEV_JSON
-export MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1}
-export MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1}
-echo "=== Engine ready: \$(metricguard --version) ==="
-
-if [ -n "${MG_M2_S3_CACHE:-}" ]; then
-  echo "=== Warming ~/.m2 from ${MG_M2_S3_CACHE:-} ==="
-  mkdir -p /home/ec2-user/.m2/repository
-  timeout 900 aws s3 sync "${MG_M2_S3_CACHE:-}" /home/ec2-user/.m2/repository \
-    --size-only --region ${REGION} --quiet || echo "WARN: m2 warm sync failed (continuing cold)"
-  chown -R ec2-user:ec2-user /home/ec2-user/.m2
-fi
+ROUND="${ROUND}"
+SHARD="${SHARD}"
+SHARD_COUNT="${SHARD_COUNT}"
+NUM_SHARDS="${NUM_SHARDS}"
+S3_BUCKET="${S3_BUCKET}"
+SHARD_MAP_SHA="${SHARD_MAP_SHA}"
+GIT_COMMIT="${GIT_COMMIT}"
+GIT_BRANCH="${GIT_BRANCH}"
+MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
+MG_EC2_UPLOAD="${MG_EC2_UPLOAD:-0}"
+MG_SEMGREP_EXPERIMENTAL="${MG_SEMGREP_EXPERIMENTAL:-0}"
+MG_GO_CLOSED_SET_INDEX="${MG_GO_CLOSED_SET_INDEX:-1}"
+MG_GO_TRACE_PARALLEL="${MG_GO_TRACE_PARALLEL:-0}"
+MG_COFIRE_TIE_DEBUG="${MG_COFIRE_TIE_DEBUG:-1}"
+MG_SEMGREP_FILE_BUDGET_S="${MG_SEMGREP_FILE_BUDGET_S:-300}"
+MG_JAVA_AUTO_RESOLVE_DEPS="${MG_JAVA_AUTO_RESOLVE_DEPS:-1}"
+MG_CS_AUTO_RESTORE_DEPS="${MG_CS_AUTO_RESTORE_DEPS:-1}"
+TS_SSA_PROJECT_PARALLEL="${TS_SSA_PROJECT_PARALLEL}"
+V8_ENV_PREFIX="${V8_ENV_PREFIX}"
+SCAN_PHASE_TIMING="${SCAN_PHASE_TIMING}"
+SCAN_TIMEOUT="${SCAN_TIMEOUT}"
+WORKERS="${WORKERS}"
 
 SHARD_REPOS=(
-${SHARD_REPO_LIST})
-
+${SHARD_REPO_LIST}
+)
 COLLISION_NAMES="${COLLISION_NAMES}"
 REPO_PINS="${SHARD_PIN_LIST}"
-REPOS_DIR="/opt/MetricGuard/repos"
-mkdir -p "\$REPOS_DIR"
 
-echo "=== Cloning \${#SHARD_REPOS[@]} repos for shard S${SHARD} ==="
-SHAS_FILE=/tmp/repo_shas.json
-echo "{" > "\$SHAS_FILE"
-shas_first=1
-for url in "\${SHARD_REPOS[@]}"; do
-  name=\$(basename "\$url" .git)
-  for collision in \$COLLISION_NAMES; do
-    if [ "\$name" = "\$collision" ]; then
-      org=\$(echo "\$url" | sed -E "s|.*github\.com/([^/]+)/.*|\1|")
-      name="\${org}-\${collision}"
-      break
-    fi
-  done
-  dest="\$REPOS_DIR/\$name"
-  if [ -d "\$dest/.git" ]; then
-    echo "[SKIP] \$name"
-  else
-    echo "[CLONE] \$name ..."
-    git clone --depth 1 "\$url" "\$dest" || echo "[FAIL] \$name — clone failed"
-  fi
-  pin=\$(printf '%s\n' "\$REPO_PINS" | awk -v n="\$name" '\$1==n {print \$2; exit}')
-  if [ -n "\$pin" ]; then
-    if [ ! -d "\$dest/.git" ]; then
-      echo "ERROR: pin requested for \$name but the clone is absent"; exit 1
-    fi
-    echo "[PIN] \$name -> \$pin"
-    if ! git -C "\$dest" fetch --depth 1 origin "\$pin" 2>/dev/null; then
-      echo "[PIN] shallow fetch missed \$pin; unshallowing \$name"
-      git -C "\$dest" fetch --unshallow 2>/dev/null || git -C "\$dest" fetch --all || true
-    fi
-    git -C "\$dest" checkout --detach "\$pin" \
-      || { echo "ERROR: \$name cannot check out pinned commit \$pin"; exit 1; }
-    got=\$(git -C "\$dest" rev-parse HEAD)
-    [ "\$got" = "\$pin" ] || { echo "ERROR: \$name HEAD \$got != pin \$pin"; exit 1; }
-  fi
-  if [ -d "\$dest/.git" ]; then
-    sha=\$(git -C "\$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
-    if [ "\$shas_first" -eq 1 ]; then
-      shas_first=0
-    else
-      echo "," >> "\$SHAS_FILE"
-    fi
-    printf '  "%s": "%s"' "\$name" "\$sha" >> "\$SHAS_FILE"
-  fi
-done
-echo "" >> "\$SHAS_FILE"
-echo "}" >> "\$SHAS_FILE"
-echo "=== Repos cloned: \$(ls -d \$REPOS_DIR/*/ 2>/dev/null | wc -l), SHAs captured ==="
-
-SUBMOD_REC=/tmp/mg_submodules.json
-bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "\$REPOS_DIR" \
-  "\$SUBMOD_REC" \
-  || { echo "ERROR: required SSA build dependency bootstrap failed"; exit 1; }
-
-export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
-mg_create_source_manifest \
-  "\$SHAS_FILE" /tmp/source_manifest.json "\$REPOS_DIR" "\$MG_SOURCE_MANIFEST_ID" \
-  "\$SUBMOD_REC"
-chown -R ec2-user:ec2-user /opt/MetricGuard
-
-set +x
-ACT_STATUS=secret_fetch_failed
-aws secretsmanager get-secret-value --region ${REGION} \
-  --secret-id metricguard/prelaunch-smoke-prod \
-  --query SecretString --output text 2>/dev/null \
-  | python3 -c 'import sys,json;print(json.load(sys.stdin).get("enterprise_license_key",""))' \
-  > /home/ec2-user/.mg_ent_key 2>/dev/null || true
-chown ec2-user:ec2-user /home/ec2-user/.mg_ent_key 2>/dev/null || true
-chmod 600 /home/ec2-user/.mg_ent_key 2>/dev/null || true
-if [ -s /home/ec2-user/.mg_ent_key ]; then
-  if su - ec2-user -c 'cd /opt/MetricGuard && source .venv/bin/activate && metricguard activate < ~/.mg_ent_key' > /tmp/mg_activate.log 2>&1; then
-    ACT_STATUS=activated
-  else
-    ACT_STATUS=activate_failed
-  fi
-fi
-if [ "${MG_EC2_UPLOAD:-0}" != "1" ]; then rm -f /home/ec2-user/.mg_ent_key; fi
-MG_LIC_ENV="MG_FORCE_ENTERPRISE=1"
-if [ "\$ACT_STATUS" = "activated" ]; then MG_LIC_ENV=""; fi
-printf '{"shard":"S${SHARD}","round":"${ROUND}","activation_status":"%s","licensed_run":%s}\n' \
-  "\$ACT_STATUS" "\$([ "\$ACT_STATUS" = "activated" ] && echo true || echo false)" \
-  > /tmp/mg_activation_status.json
-mg_write_shard_provenance diagnostic-only in_progress
-echo "=== Enterprise activation: \$ACT_STATUS (fallback env: '\$MG_LIC_ENV') ==="
-tail -3 /tmp/mg_activate.log 2>/dev/null | grep -vi 'key' || true
-set -x
-
-echo "=== Starting r953+r954+r955 Combined shard S${SHARD} scan ==="
-set +e
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS:-1} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS:-1} MG_EC2_UPLOAD=${MG_EC2_UPLOAD:-0} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL:-0} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX:-1} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL:-0} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG:-1} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S:-300} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}\${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=\${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=\${HEAD_SHA} MG_RULE_REVISION=\${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
-SCAN_EXIT=\$?
-set -e
-echo "=== Scan exit: \${SCAN_EXIT} ==="
-
-REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-REPORT_COUNT=\$(find \${REPORT_DIR} -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
-set +e
-SSA_HEALTH_RESULT=\$(python3 scripts/ec2/validate_ts_ssa_shard_health.py \
-  "\${REPORT_DIR}" "${SHARD_COUNT}")
-SSA_HEALTH_EXIT=\$?
-set -e
-echo "=== Reports: executive=\${REPORT_COUNT} expected=${SHARD_COUNT} ==="
-echo "=== SSA health: \${SSA_HEALTH_RESULT} ==="
-printf '%s\n' "\${SSA_HEALTH_RESULT}" >/tmp/ssa_health.txt
-
-echo "### SOURCE ATTRIBUTION (warn-only) ###"
-set +e
-python3 scripts/ec2/assert_report_source_attribution.py \
-  "\${REPORT_DIR}" "\$REPOS_DIR" --warn-only 2>&1
-echo "### SOURCE ATTRIBUTION exit=\$? ###"
-set -e
-
-SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
-FAILURE_PREFIX="\${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
-PROVENANCE_EXIT_PREFIX="\${FAILURE_PREFIX}"
-SHARD_SUCCESS=0
-if [ "\${SCAN_EXIT}" -eq 0 ] && \
-   [ "\${REPORT_COUNT}" -eq "${SHARD_COUNT}" ] && \
-   [ "\${SSA_HEALTH_EXIT}" -eq 0 ]; then
-  SHARD_SUCCESS=1
-fi
-
-if [ "\${SHARD_SUCCESS}" -eq 1 ]; then
-  kill "\${WATCHDOG_PID}" 2>/dev/null || true
-  wait "\${WATCHDOG_PID}" 2>/dev/null || true
-  kill "\${LIVE_LOG_UPLOAD_PID}" 2>/dev/null || true
-  wait "\${LIVE_LOG_UPLOAD_PID}" 2>/dev/null || true
-  [ ! -e /tmp/mg_watchdog_fired ] || { FAILURE_REASON="watchdog_timeout"; exit 124; }
-  aws s3 rm "\${SHARD_PREFIX}/" --recursive --exclude '*_LAUNCH' --region ${REGION} || exit 1
-  mg_finalize_report_provenance "\${REPORT_DIR}" canonical completed || {
-    FAILURE_REASON="canonical_provenance_finalization_failed"
-    exit 1
-  }
-  aws s3 cp /tmp/repo_shas.json "\${SHARD_PREFIX}/repo_shas.json" --region ${REGION} || exit 1
-  mg_publish_provenance_sidecars "\${SHARD_PREFIX}" canonical completed \
-    "\${SHARD_PREFIX}/ssa_build_provenance.json" || {
-    FAILURE_REASON="canonical_provenance_upload_failed"
-    exit 1
-  }
-  aws s3 sync "\${REPORT_DIR}/" "\${SHARD_PREFIX}/" --exclude "oss_round*/*" --region ${REGION} || exit 1
-  printf 'SHARD_S${SHARD}_COMPLETE reports=%s expected=${SHARD_COUNT} ssa_health=healthy engine=%s map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' \
-    "\${REPORT_COUNT}" "\${HEAD_SHA}" > /tmp/shard_done
-else
-  mg_publish_failed_attempt "\${REPORT_DIR}" "\${FAILURE_PREFIX}" \
-    "\${FAILURE_PREFIX}/reports/" || {
-    FAILURE_REASON="failed_attempt_publication_failed"
-    exit 1
-  }
-  FAILURE_REASON="scan_or_ssa_health_failed reports=\${REPORT_COUNT} exit=\${SCAN_EXIT} ssa_health=\${SSA_HEALTH_RESULT}"
-  exit 1
-fi
-aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log "\${SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
-if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
-  aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl "\${SHARD_PREFIX}/scan_task_slow_census.jsonl" --region ${REGION} || true
-fi
-if [ -n "${MG_M2_S3_CACHE:-}" ] && [ -d /home/ec2-user/.m2/repository ]; then
-  timeout 900 aws s3 sync /home/ec2-user/.m2/repository "${MG_M2_S3_CACHE:-}" \
-    --size-only --region ${REGION} --quiet || echo "WARN: m2 cache sync-back failed"
-fi
-aws s3 cp /tmp/shard_done "\${SHARD_PREFIX}/_DONE" --region ${REGION} || exit 1
-
-echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=\${SHARD_SUCCESS} — shutting down ==="
-trap - EXIT
-shutdown -h now
+# This helper is part of the already-fetched, exact pinned checkout.
+# shellcheck source=run_active_findings_shard.sh
+source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
 )
 
