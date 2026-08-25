@@ -531,6 +531,63 @@ def _language_count(
     return total
 
 
+def _go_memory_receipt_lossy_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int | None:
+    """Count memory-partition receipts that LOST coverage; None if malformed.
+
+    EF-S5-4. A memory-partitioned Go module reports two independent axes:
+
+    * **coverage** — did every package get analyzed?
+    * **attribution** — did the whole-program proofs survive the partition
+      boundary? (They never do. That loss is real, reported, and not fatal.)
+
+    Partitioning always costs attribution and only sometimes costs coverage, so
+    the presence of a receipt says nothing about module health on its own.
+    Conflating the two is what wrote ``_FAILED`` on round1050 shard S2 and
+    round1049 shard S21 with every scan in them complete: external-secrets
+    analyzed 23 of 23 packages, skipped none, and was reported degraded.
+
+    This reads the coverage axis straight off the receipt counters. The caller
+    requires the health taxonomy to agree with it in BOTH directions, so neither
+    a producer that hides a real loss behind "healthy" nor one that invents a
+    loss over a complete run can pass the gate.
+    """
+    entries = block.get("memory_limited_modules")
+    if entries is None:
+        return 0
+    if not isinstance(entries, list) or not entries:
+        problems.append(f"{label}:memory_limited_modules=invalid")
+        return None
+    lossy = 0
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append(f"{label}:memory_limited_modules[{index}]=invalid")
+            return None
+        completed = entry.get("packages_completed")
+        total = entry.get("packages_total")
+        skipped = entry.get("packages_skipped_memory")
+        if (
+            not isinstance(completed, int)
+            or isinstance(completed, bool)
+            or not isinstance(total, int)
+            or isinstance(total, bool)
+            or total <= 0
+            or completed < 0
+            or completed > total
+            or not isinstance(skipped, list)
+            or not all(isinstance(name, str) and name for name in skipped)
+            or completed + len(skipped) > total
+        ):
+            problems.append(
+                f"{label}:memory_limited_modules[{index}]=incoherent"
+            )
+            return None
+        if completed < total or skipped:
+            lossy += 1
+    return lossy
+
+
 def _coherent_upstream_type_broken_count(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> int:
@@ -1324,6 +1381,22 @@ def _validate_go(
             f"{label}:production_analysis_failure_attributed_proof_mismatch="
             f"claims:{attributed_claims},proofs:{attributed_coherent}"
         )
+    # EF-S5-4 coverage/attribution cross-check. The producers now report the two
+    # axes separately; this is where the consumer holds them to it. Without it
+    # the gate would agree with the producer by luck, and a regression that
+    # flipped a lossy module to "healthy" would pass a shard with coverage
+    # genuinely missing — the round1050 defect inverted.
+    memory_lossy = _go_memory_receipt_lossy_count(block, label, problems)
+    if memory_lossy is not None:
+        claimed_partial = (
+            health_counts.get("partial_memory_limit", 0) if health_counts else 0
+        )
+        if claimed_partial != memory_lossy:
+            problems.append(
+                f"{label}:memory_coverage_health_mismatch="
+                f"receipts_lossy:{memory_lossy},"
+                f"partial_memory_limit:{claimed_partial}"
+            )
     attributed_warning_proofs: list[dict[str, Any]] = []
     if isinstance(block.get("errors"), list):
         def _warning_count(prefix: str) -> int:
