@@ -292,6 +292,19 @@ _REQUIRED_GO_KEYS = {
     "panic_recovered",
     "errors",
 }
+_EMPTY_FINDINGS_GO_FAILURE_MARKERS = (
+    "load-adaptive safe ceiling",
+    "load failed",
+    "load_failed",
+    "build failed",
+    "build_failed",
+    "partition failed",
+    "partition_failed",
+    "no valid packages loaded",
+    "0 packages loaded",
+    "packages_zero",
+    "degraded_load_failed",
+)
 
 
 def _load_json(path: Path, problems: list[str]) -> dict[str, Any] | None:
@@ -304,6 +317,77 @@ def _load_json(path: Path, problems: list[str]) -> dict[str, Any] | None:
         problems.append(f"{path.name}:root_not_object")
         return None
     return payload
+
+
+def _validate_empty_findings_go_receipt(
+    payload: dict[str, Any], label: str, problems: list[str]
+) -> None:
+    """Reject EF-B10's empty-success shape without rejecting a clean zero.
+
+    The ordinary Go validator remains the authority for coherent receipt
+    accounting.  This pre-check closes the gap where the analyzer exits zero,
+    emits no census block, and therefore leaves ``files_by_language`` with no
+    Go count for the ordinary required-engine check to consume.
+    """
+    if payload.get("findings") != []:
+        return
+
+    summary = payload.get("summary")
+    languages = summary.get("files_by_language") if isinstance(summary, dict) else None
+    go_source_count = (
+        languages.get("go", 0) if isinstance(languages, dict) else 0
+    )
+    engines = payload.get("ssa_engines")
+    go_block = engines.get("go") if isinstance(engines, dict) else None
+
+    signatures: set[str] = set()
+    if go_source_count > 0 and not isinstance(go_block, dict):
+        signatures.add("missing_receipt")
+    if isinstance(go_block, dict):
+        health = go_block.get("health_status")
+        health_names = set(health) if isinstance(health, dict) else set()
+        if health_names & {"degraded_load_failed", "packages_zero"}:
+            signatures.add("failed_health_status")
+        discovered = go_block.get("modules_discovered")
+        analyzed = go_block.get("modules_analyzed")
+        packages_loaded = go_block.get("packages_loaded")
+        if (
+            isinstance(packages_loaded, int)
+            and not isinstance(packages_loaded, bool)
+            and packages_loaded == 0
+            and any(
+                isinstance(value, int)
+                and not isinstance(value, bool)
+                and value > 0
+                for value in (discovered, analyzed)
+            )
+        ):
+            signatures.add("zero_packages")
+
+    diagnostic_collections = [
+        payload.get("engine_errors"),
+        payload.get("errors"),
+        go_block.get("errors") if isinstance(go_block, dict) else None,
+    ]
+    for entries in diagnostic_collections:
+        if not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            engine = str(entry.get("engine", "")).strip().lower().replace("_", "-")
+            message = str(entry.get("message", "")).strip().lower()
+            go_scoped = engine == "go-ssa" or "go ssa" in message
+            if go_scoped and any(
+                marker in message for marker in _EMPTY_FINDINGS_GO_FAILURE_MARKERS
+            ):
+                signatures.add("failed_diagnostic")
+
+    if signatures:
+        problems.append(
+            f"{label}:empty_findings_go_ssa_unhealthy="
+            f"{','.join(sorted(signatures))}"
+        )
 
 
 def _require_keys(
@@ -722,6 +806,7 @@ def _coherent_production_analysis_failure_attributed_proofs(
         if not valid:
             problems.append(f"{entry_label}=incoherent")
             continue
+        assert isinstance(failures, list)
         failures_valid = True
         for failure_index, failure in enumerate(failures):
             failure_label = f"{entry_label}.failures[{failure_index}]"
@@ -2601,6 +2686,7 @@ def _validate_ssa_payload(
     *,
     java_build_manifests: int | None = None,
 ) -> int:
+    _validate_empty_findings_go_receipt(payload, label, problems)
     summary = payload.get("summary")
     engines = payload.get("ssa_engines")
     if not isinstance(summary, dict):
