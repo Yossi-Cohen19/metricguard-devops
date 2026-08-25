@@ -859,7 +859,7 @@ if [ -z "${MG_REPOS_FILE:-}" ]; then
     for ((_k=0; _k<NUM_SHARDS; _k++)); do
       _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
       for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
-      SHARD_MEMBERS[$_k]="${_mem# }"; SHARD_EST_MIN[$_k]=0
+      SHARD_MEMBERS[_k]="${_mem# }"; SHARD_EST_MIN[_k]=0
     done
   else
     # Emit "weight idx" per repo, sort heaviest-first (tie: idx asc, so the
@@ -881,8 +881,8 @@ if [ -z "${MG_REPOS_FILE:-}" ]; then
     SHARD_MEMBERS=(); SHARD_EST_MIN=(); _assigned=0
     while IFS='|' read -r _k _cnt _emin _mem; do
       [ -n "${_k}" ] || continue
-      SHARD_MEMBERS[$_k]="${_mem# }"
-      SHARD_EST_MIN[$_k]="${_emin}"
+      SHARD_MEMBERS[_k]="${_mem# }"
+      SHARD_EST_MIN[_k]="${_emin}"
       _assigned=$(( _assigned + _cnt ))
     done <<EOF_ASSIGN
 ${_assign}
@@ -903,7 +903,7 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
   for ((_k=0; _k<NUM_SHARDS; _k++)); do
     _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
     for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
-    SHARD_MEMBERS[$_k]="${_mem# }"; SHARD_EST_MIN[$_k]=0
+    SHARD_MEMBERS[_k]="${_mem# }"; SHARD_EST_MIN[_k]=0
   done
 fi
 
@@ -1223,7 +1223,7 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
         echo "ERROR: recovery attempt ID must differ from prior attempt ${_launch_attempt}." >&2
         exit 2
       fi
-      RECOVERY_PRIOR_ATTEMPTS[$_preflight_shard]="$_launch_attempt"
+      RECOVERY_PRIOR_ATTEMPTS[_preflight_shard]="$_launch_attempt"
       _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
       _s3_rc=$?
       # `aws s3 ls <missing key>` exits 1 with EMPTY output — that is the
@@ -1289,7 +1289,7 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   done
 fi
 
-for SHARD in $(seq 1 $NUM_SHARDS); do
+for SHARD in $(seq 1 "$NUM_SHARDS"); do
   if [ -n "${ONLY_SHARDS}" ]; then
     _want=0
     for _s in ${ONLY_SHARDS}; do [ "${_s}" = "${SHARD}" ] && _want=1 && break; done
@@ -1385,7 +1385,7 @@ trap active_shard_exit EXIT
   done ) &
 LIVE_LOG_UPLOAD_PID=\$!
 
-( sleep $(( ${INSTANCE_MAX_MINUTES} * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX}" diagnostic-only failed || true; else aws s3 cp /tmp/shard_provenance.json "\${PROVENANCE_EXIT_PREFIX}/shard_provenance.json" --region ${REGION} || true; fi; aws s3 cp /tmp/shard_failed "\${PROVENANCE_EXIT_PREFIX}/_FAILED" --region ${REGION} || true; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX}" diagnostic-only failed || true; else aws s3 cp /tmp/shard_provenance.json "\${PROVENANCE_EXIT_PREFIX}/shard_provenance.json" --region ${REGION} || true; fi; aws s3 cp /tmp/shard_failed "\${PROVENANCE_EXIT_PREFIX}/_FAILED" --region ${REGION} || true; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
 WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
@@ -1521,7 +1521,6 @@ USERDATA_EOF
       exit 2
     }
     PRIOR_FAILED_LEFT=$(aws s3 ls "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" 2>&1)
-    PRIOR_FAILED_RC=$?
     # Missing key after the rm is SUCCESS (aws s3 ls exits 1, empty output).
     # Fatal only when the marker is still listed, or the probe errored with
     # diagnostic output.
@@ -1599,8 +1598,8 @@ echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Ta
 
 # Cost estimate at ~$0.60/hr spot for c7g.16xlarge × launched shards.
 # 5h estimated wall (vs r953-only 3.5h baseline).
-HOURLY=$(printf '%.2f' $(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc))
-TOTAL=$(printf '%.2f' $(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc))
+HOURLY=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc)")
+TOTAL=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc)")
 echo ""
 echo "================================================================"
 echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} shards)"
@@ -1621,7 +1620,7 @@ for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
     --instance-ids "$IID" \
     --query 'Reservations[0].Instances[0].PublicIpAddress' \
     --output text 2>/dev/null || echo "pending")
-  SHARD_IPS[$i]="$PUBLIC_IP"
+  SHARD_IPS[i]="$PUBLIC_IP"
   echo ""
   echo "  Shard S${SHARD}: ${IID} — ${PUBLIC_IP}"
   echo "    SSH: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
