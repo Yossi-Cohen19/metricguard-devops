@@ -46,6 +46,10 @@
 #   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_BRANCH=<full-sha> \
 #     bash scripts/ec2/open_ec2_active_findings_scan.sh <fresh-round>
 #   Add MG_USER_DATA_REPORT=/tmp/user-data.tsv for a machine-readable table.
+# The sourced shard helper is required in the exact pinned checkout. Historical
+# pins 33fb4db65, 57cccf687, 87d9bdc85, and b23a5dec4 predate that helper; the
+# in-user-data readability guard below makes those launcher/engine mismatches
+# fail loudly before ``source`` rather than hanging or uploading a false green.
 # Est. scan wall: ~1.3-1.8h (dotnet/runtime floor @ 30 workers) plus
 #   clone/build/bootstrap time.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
@@ -1463,6 +1467,7 @@ REPO_PINS="${SHARD_PIN_LIST}"
 
 # This helper is part of the already-fetched, exact pinned checkout.
 # shellcheck source=run_active_findings_shard.sh
+[ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
 )

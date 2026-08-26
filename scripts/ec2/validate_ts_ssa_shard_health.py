@@ -293,17 +293,8 @@ _REQUIRED_GO_KEYS = {
     "errors",
 }
 _EMPTY_FINDINGS_GO_FAILURE_MARKERS = (
-    "load-adaptive safe ceiling",
-    "load failed",
-    "load_failed",
-    "build failed",
-    "build_failed",
-    "partition failed",
-    "partition_failed",
     "no valid packages loaded",
     "0 packages loaded",
-    "packages_zero",
-    "degraded_load_failed",
 )
 
 
@@ -324,10 +315,12 @@ def _validate_empty_findings_go_receipt(
 ) -> None:
     """Reject EF-B10's empty-success shape without rejecting a clean zero.
 
-    The ordinary Go validator remains the authority for coherent receipt
-    accounting.  This pre-check closes the gap where the analyzer exits zero,
-    emits no census block, and therefore leaves ``files_by_language`` with no
-    Go count for the ordinary required-engine check to consume.
+    A positive Go census makes a missing receipt an ordinary
+    ``missing_receipt`` failure.  The separate ``double_silent`` signature
+    closes the erased-census case: an empty envelope with no Go census, no Go
+    receipt, and no Go diagnostic has no honest producer signal and must fail
+    closed.  The ordinary Go validator remains the authority for coherent
+    receipt accounting once a receipt exists.
     """
     if payload.get("findings") != []:
         return
@@ -337,6 +330,7 @@ def _validate_empty_findings_go_receipt(
     go_source_count = (
         languages.get("go", 0) if isinstance(languages, dict) else 0
     )
+    go_census_present = isinstance(languages, dict) and "go" in languages
     engines = payload.get("ssa_engines")
     go_block = engines.get("go") if isinstance(engines, dict) else None
 
@@ -369,6 +363,7 @@ def _validate_empty_findings_go_receipt(
         payload.get("errors"),
         go_block.get("errors") if isinstance(go_block, dict) else None,
     ]
+    go_diagnostic_seen = False
     for entries in diagnostic_collections:
         if not isinstance(entries, list):
             continue
@@ -376,12 +371,32 @@ def _validate_empty_findings_go_receipt(
             if not isinstance(entry, dict):
                 continue
             engine = str(entry.get("engine", "")).strip().lower().replace("_", "-")
+            level = str(entry.get("level", "")).strip().lower()
             message = str(entry.get("message", "")).strip().lower()
             go_scoped = engine == "go-ssa" or "go ssa" in message
-            if go_scoped and any(
-                marker in message for marker in _EMPTY_FINDINGS_GO_FAILURE_MARKERS
+            if not go_scoped:
+                continue
+            go_diagnostic_seen = True
+            # Error-level Go diagnostics are affirmative producer failures.
+            # Warning-level matching is restricted to the two producer-emitted
+            # coverage messages; informational text never marks health red.
+            # The memory-partition producer's honored-limit warning is not a
+            # marker because it continues with the requested limit.
+            if level == "error" or (
+                level == "warning"
+                and any(
+                    marker in message
+                    for marker in _EMPTY_FINDINGS_GO_FAILURE_MARKERS
+                )
             ):
                 signatures.add("failed_diagnostic")
+
+    if (
+        not go_census_present
+        and not isinstance(go_block, dict)
+        and not go_diagnostic_seen
+    ):
+        signatures.add("double_silent")
 
     if signatures:
         problems.append(
