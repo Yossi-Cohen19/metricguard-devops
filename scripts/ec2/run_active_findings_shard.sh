@@ -159,7 +159,7 @@ REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
 REPORT_COUNT=$(find "$REPORT_DIR" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
 set +e
 SSA_HEALTH_RESULT=$(python3 scripts/ec2/validate_ts_ssa_shard_health.py \
-  "$REPORT_DIR" "$SHARD_COUNT")
+  "$REPORT_DIR" "$SHARD_COUNT" --source-root "$REPOS_DIR")
 SSA_HEALTH_EXIT=$?
 set -e
 echo "=== Reports: executive=${REPORT_COUNT} expected=${SHARD_COUNT} ==="

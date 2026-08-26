@@ -310,17 +310,80 @@ def _load_json(path: Path, problems: list[str]) -> dict[str, Any] | None:
     return payload
 
 
+def _summary_go_applicability(summary: object) -> bool | None:
+    """Return Go applicability only from the producer's complete census.
+
+    ``cli.py`` emits ``files_scanned`` and ``files_by_language`` from the same
+    ``files_to_scan`` population.  Their exact sum is therefore a source
+    applicability receipt: a complete census with no ``go`` key proves that
+    Go SSA is not applicable, while a missing/incoherent census is unknown.
+    """
+    if not isinstance(summary, dict):
+        return None
+    files_scanned = summary.get("files_scanned")
+    languages = summary.get("files_by_language")
+    if (
+        type(files_scanned) is not int
+        or files_scanned < 0
+        or not isinstance(languages, dict)
+    ):
+        return None
+    total = 0
+    for count in languages.values():
+        if type(count) is not int or count < 0:
+            return None
+        total += count
+    if total != files_scanned:
+        return None
+    go_count = languages.get("go", 0)
+    if type(go_count) is not int or go_count < 0:
+        return None
+    return go_count > 0
+
+
+def _report_source_root(report: Path, source_root: Path) -> Path | None:
+    """Resolve one report to its source clone without using report identity.
+
+    The launcher clone loop names each destination from the same basename that
+    becomes the ``mg_<repo>`` report stem.  A direct source tree remains valid
+    for ``--single-report`` probes.  Missing mappings stay unknown rather than
+    being treated as a clean non-Go repository.
+    """
+    report_name = report.name.removesuffix(".dev.json").removeprefix("mg_")
+    candidate = source_root / report_name
+    if candidate.is_dir():
+        return candidate
+    if any(source_root.glob("*.go")) or (source_root / "go.mod").is_file():
+        return source_root
+    return None
+
+
+def _count_go_sources(source_root: Path) -> int:
+    """Count source-backed Go files under one resolved clone."""
+    count = 0
+    for current, dirnames, filenames in os.walk(source_root):
+        dirnames[:] = [name for name in dirnames if name != ".git"]
+        count += sum(name.endswith(".go") for name in filenames)
+    return count
+
+
 def _validate_empty_findings_go_receipt(
-    payload: dict[str, Any], label: str, problems: list[str]
+    payload: dict[str, Any],
+    label: str,
+    problems: list[str],
+    *,
+    go_applicability: bool | None = None,
 ) -> None:
     """Reject EF-B10's empty-success shape without rejecting a clean zero.
 
-    A positive Go census makes a missing receipt an ordinary
-    ``missing_receipt`` failure.  The separate ``double_silent`` signature
-    closes the erased-census case: an empty envelope with no Go census, no Go
-    receipt, and no Go diagnostic has no honest producer signal and must fail
-    closed.  The ordinary Go validator remains the authority for coherent
-    receipt accounting once a receipt exists.
+    A complete producer census proves either Go applicability or non-
+    applicability.  A source-root census is only a fallback when the report
+    erased or malformed its language fields; it must not override a complete
+    producer census (which may intentionally exclude ignored source paths).
+    The erased-census ``double_silent`` signature is only actionable when that
+    source-backed applicability is ``True``; otherwise the validator records
+    ``go_applicability_unknown`` rather than guessing that a non-Go empty
+    report was an SSA failure.
     """
     if payload.get("findings") != []:
         return
@@ -330,7 +393,12 @@ def _validate_empty_findings_go_receipt(
     go_source_count = (
         languages.get("go", 0) if isinstance(languages, dict) else 0
     )
-    go_census_present = isinstance(languages, dict) and "go" in languages
+    summary_applicability = _summary_go_applicability(summary)
+    if summary_applicability is not None:
+        go_applicability = summary_applicability
+    go_census_present = (
+        isinstance(languages, dict) and "go" in languages
+    )
     engines = payload.get("ssa_engines")
     go_block = engines.get("go") if isinstance(engines, dict) else None
 
@@ -391,12 +459,11 @@ def _validate_empty_findings_go_receipt(
             ):
                 signatures.add("failed_diagnostic")
 
-    if (
-        not go_census_present
-        and not isinstance(go_block, dict)
-        and not go_diagnostic_seen
-    ):
-        signatures.add("double_silent")
+    if not isinstance(go_block, dict) and not go_diagnostic_seen:
+        if go_applicability is True and not go_census_present:
+            signatures.add("double_silent")
+        elif go_applicability is None:
+            signatures.add("go_applicability_unknown")
 
     if signatures:
         problems.append(
@@ -2700,8 +2767,14 @@ def _validate_ssa_payload(
     problems: list[str],
     *,
     java_build_manifests: int | None = None,
+    go_applicability: bool | None = None,
 ) -> int:
-    _validate_empty_findings_go_receipt(payload, label, problems)
+    _validate_empty_findings_go_receipt(
+        payload,
+        label,
+        problems,
+        go_applicability=go_applicability,
+    )
     summary = payload.get("summary")
     engines = payload.get("ssa_engines")
     if not isinstance(summary, dict):
@@ -2803,7 +2876,11 @@ def _validate_ssa_payload(
     return validated
 
 
-def validate(report_dir: Path, expected: int) -> tuple[bool, str]:
+def validate(
+    report_dir: Path,
+    expected: int,
+    source_root: Path | None = None,
+) -> tuple[bool, str]:
     problems: list[str] = []
     executives = sorted(report_dir.glob("mg_*_executive.md"))
     if len(executives) != expected:
@@ -2827,7 +2904,22 @@ def validate(report_dir: Path, expected: int) -> tuple[bool, str]:
         payload = _load_json(dev_path, problems)
         if payload is None:
             continue
-        ssa_blocks += _validate_ssa_payload(payload, dev_path.name, problems)
+        report_root = (
+            _report_source_root(dev_path, source_root)
+            if source_root is not None
+            else None
+        )
+        go_applicability = (
+            _count_go_sources(report_root) > 0
+            if report_root is not None
+            else None
+        )
+        ssa_blocks += _validate_ssa_payload(
+            payload,
+            dev_path.name,
+            problems,
+            go_applicability=go_applicability,
+        )
 
     extra_json = sorted(set(report_dir.glob("mg_*.json")) - expected_json_paths)
     if extra_json:
@@ -2847,12 +2939,19 @@ def validate_single_report(
 ) -> tuple[bool, str]:
     problems: list[str] = []
     java_build_manifests: int | None = None
+    report_root: Path | None = None
+    go_applicability: bool | None = None
     if source_root is not None:
-        java_build_manifests = count_java_build_manifests(source_root)
-        print(
-            f"source census: {source_root} carries "
-            f"{java_build_manifests} Java build manifest(s)"
-        )
+        report_root = _report_source_root(path, source_root)
+        if report_root is not None:
+            java_build_manifests = count_java_build_manifests(report_root)
+            go_source_count = _count_go_sources(report_root)
+            go_applicability = go_source_count > 0
+            print(
+                f"source census: {report_root} carries "
+                f"{java_build_manifests} Java build manifest(s), "
+                f"{go_source_count} Go source file(s)"
+            )
     payload = _load_json(path, problems)
     if payload is not None:
         _validate_ssa_payload(
@@ -2860,6 +2959,7 @@ def validate_single_report(
             path.name,
             problems,
             java_build_manifests=java_build_manifests,
+            go_applicability=go_applicability,
         )
     if problems:
         return False, "unhealthy " + ";".join(problems[:20])
@@ -2905,18 +3005,17 @@ def main() -> int:
         "--source-root",
         type=Path,
         help=(
-            "tree the report was produced from. Enables the Java build-manifest "
-            "census: a corpus proven to contain zero build manifests may carry "
-            "the exact no_build_manifest receipt, since project-level Java SSA "
-            "cannot apply to it. Omitted means no census and no acceptance."
+            "tree the report was produced from. Enables Java build-manifest and "
+            "source-backed Go applicability censuses; omitted source evidence "
+            "leaves erased applicability explicitly unknown."
         ),
     )
     args = parser.parse_args()
     if args.single_report is not None and args.developer_reports is not None:
         parser.error("--single-report and --developer-reports are mutually exclusive")
     if args.source_root is not None:
-        if args.single_report is None:
-            parser.error("--source-root requires --single-report")
+        if args.single_report is None and args.report_dir is None:
+            parser.error("--source-root requires a report input")
         if not args.source_root.is_dir():
             parser.error(f"--source-root is not a directory: {args.source_root}")
     if args.single_report is not None:
@@ -2928,6 +3027,8 @@ def main() -> int:
     if args.developer_reports is not None:
         if args.report_dir is not None or args.expected is not None:
             parser.error("--developer-reports cannot be combined with shard arguments")
+        if args.source_root is not None:
+            parser.error("--source-root cannot be combined with --developer-reports")
         if (
             args.expected_developer_reports is not None
             and args.expected_developer_reports < 1
@@ -2944,7 +3045,7 @@ def main() -> int:
         parser.error("report_dir and expected are required")
     if args.expected < 1:
         parser.error("expected must be positive")
-    healthy, message = validate(args.report_dir, args.expected)
+    healthy, message = validate(args.report_dir, args.expected, args.source_root)
     print(message)
     return 0 if healthy else 1
 
