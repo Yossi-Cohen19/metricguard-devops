@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -144,6 +145,52 @@ _JAVA_BUILD_MANIFEST_NAMES = {
     "WORKSPACE",
 }
 _JAVA_CENSUS_PRUNED_DIRS = {".git", "node_modules", "vendor"}
+# Mirrors the scanner's canonical language census in ``metricguard.cli``.
+_SOURCE_FILE_SUFFIXES = {
+    ".bash",
+    ".cc",
+    ".cjs",
+    ".conf",
+    ".cpp",
+    ".cs",
+    ".cts",
+    ".cxx",
+    ".dart",
+    ".ex",
+    ".exs",
+    ".go",
+    ".gradle",
+    ".groovy",
+    ".hcl",
+    ".hpp",
+    ".java",
+    ".js",
+    ".json",
+    ".json5",
+    ".jsonc",
+    ".jsx",
+    ".kt",
+    ".kts",
+    ".lua",
+    ".mjs",
+    ".mts",
+    ".ndjson",
+    ".php",
+    ".py",
+    ".pyw",
+    ".rb",
+    ".rs",
+    ".scala",
+    ".sh",
+    ".sql",
+    ".swift",
+    ".tf",
+    ".toml",
+    ".ts",
+    ".tsx",
+    ".yaml",
+    ".yml",
+}
 _JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel", "ant", "sbt", "android"}
 _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel"}
 _HEALTHY_CSHARP_STATUSES = {
@@ -341,12 +388,84 @@ def _summary_go_applicability(summary: object) -> bool | None:
     return go_count > 0
 
 
+@dataclass(frozen=True)
+class _SourceCensus:
+    source_files: int
+    go_sources: int
+    java_sources: int
+    java_build_manifests: int
+
+
+@dataclass(frozen=True)
+class _ResolvedSourceRoot:
+    root: Path
+    census: _SourceCensus
+
+
+def _source_tree_census(source_root: Path) -> tuple[_SourceCensus | None, str | None]:
+    """Census regular source files without following links out of the tree."""
+    source_files = 0
+    go_sources = 0
+    java_sources = 0
+    java_build_manifests = 0
+    walk_errors: list[OSError] = []
+    for current, dirnames, filenames in os.walk(
+        source_root,
+        topdown=True,
+        onerror=walk_errors.append,
+        followlinks=False,
+    ):
+        current_path = Path(current)
+        traversable_dirs: list[str] = []
+        for name in dirnames:
+            if name in _JAVA_CENSUS_PRUNED_DIRS:
+                continue
+            try:
+                if (current_path / name).is_symlink():
+                    continue
+            except OSError as exc:
+                walk_errors.append(exc)
+                continue
+            traversable_dirs.append(name)
+        dirnames[:] = traversable_dirs
+        for name in filenames:
+            path = current_path / name
+            try:
+                is_regular_file = not path.is_symlink() and path.is_file()
+            except OSError as exc:
+                walk_errors.append(exc)
+                continue
+            if not is_regular_file:
+                continue
+            if name in _JAVA_BUILD_MANIFEST_NAMES:
+                java_build_manifests += 1
+            suffix = path.suffix.lower()
+            if suffix not in _SOURCE_FILE_SUFFIXES:
+                continue
+            source_files += 1
+            go_sources += suffix == ".go"
+            java_sources += suffix == ".java"
+    if walk_errors:
+        return None, f"walk_error:{type(walk_errors[0]).__name__}"
+    if source_files == 0:
+        return None, "no_language_markers"
+    return (
+        _SourceCensus(
+            source_files=source_files,
+            go_sources=go_sources,
+            java_sources=java_sources,
+            java_build_manifests=java_build_manifests,
+        ),
+        None,
+    )
+
+
 def _report_source_root(
     report: Path,
     source_root: Path,
     *,
     direct_tree: bool = False,
-) -> Path | None:
+) -> tuple[_ResolvedSourceRoot | None, str | None]:
     """Resolve one report to its source clone without using report identity.
 
     The launcher clone loop names each destination from the same basename that
@@ -356,21 +475,16 @@ def _report_source_root(
     to the unrelated parent of the clone set.
     """
     if direct_tree:
-        return source_root if source_root.is_dir() else None
-    report_name = report.name.removesuffix(".dev.json").removeprefix("mg_")
-    candidate = source_root / report_name
-    if candidate.is_dir():
-        return candidate
-    return None
-
-
-def _count_go_sources(source_root: Path) -> int:
-    """Count source-backed Go files under one resolved clone."""
-    count = 0
-    for current, dirnames, filenames in os.walk(source_root):
-        dirnames[:] = [name for name in dirnames if name != ".git"]
-        count += sum(name.endswith(".go") for name in filenames)
-    return count
+        candidate = source_root
+    else:
+        report_name = report.name.removesuffix(".dev.json").removeprefix("mg_")
+        candidate = source_root / report_name
+    if not candidate.is_dir():
+        return None, "report_mapping_missing"
+    census, reason = _source_tree_census(candidate)
+    if census is None:
+        return None, reason
+    return _ResolvedSourceRoot(root=candidate, census=census), None
 
 
 def _validate_empty_findings_go_receipt(
@@ -2773,6 +2887,7 @@ def _validate_ssa_payload(
     problems: list[str],
     *,
     java_build_manifests: int | None = None,
+    java_source_count: int | None = None,
     go_applicability: bool | None = None,
 ) -> int:
     _validate_empty_findings_go_receipt(
@@ -2825,8 +2940,18 @@ def _validate_ssa_payload(
             # no census was supplied, so the fail-closed path is unchanged.
             manifest_free_corpus = (
                 java_build_manifests == 0
+                and java_source_count == count
                 and _is_exact_java_no_manifest_receipt(block, count)
             )
+            if (
+                java_build_manifests == 0
+                and java_source_count is not None
+                and java_source_count != count
+            ):
+                problems.append(
+                    f"{engine_label}:java_source_census={java_source_count} "
+                    f"report_sources={count}"
+                )
             if manifest_free_corpus:
                 print(
                     f"NOTE: {engine_label}: accepting no_build_manifest — the "
@@ -2910,27 +3035,26 @@ def validate(
         payload = _load_json(dev_path, problems)
         if payload is None:
             continue
-        report_root = (
+        resolved_root, resolution_reason = (
             _report_source_root(dev_path, source_root)
             if source_root is not None
-            else None
+            else (None, None)
         )
-        go_applicability = (
-            _count_go_sources(report_root) > 0
-            if report_root is not None
-            else None
-        )
-        java_build_manifests = (
-            count_java_build_manifests(report_root)
-            if report_root is not None
-            else None
-        )
+        if source_root is not None and resolved_root is None:
+            problems.append(
+                f"{dev_path.name}:source_root_unresolvable:{resolution_reason}"
+            )
+            continue
+        census = resolved_root.census if resolved_root is not None else None
         ssa_blocks += _validate_ssa_payload(
             payload,
             dev_path.name,
             problems,
-            java_build_manifests=java_build_manifests,
-            go_applicability=go_applicability,
+            java_build_manifests=(
+                census.java_build_manifests if census is not None else None
+            ),
+            java_source_count=census.java_sources if census is not None else None,
+            go_applicability=census.go_sources > 0 if census is not None else None,
         )
 
     extra_json = sorted(set(report_dir.glob("mg_*.json")) - expected_json_paths)
@@ -2953,17 +3077,28 @@ def validate_single_report(
     java_build_manifests: int | None = None
     report_root: Path | None = None
     go_applicability: bool | None = None
+    java_source_count: int | None = None
     if source_root is not None:
-        report_root = _report_source_root(path, source_root, direct_tree=True)
-        if report_root is not None:
-            java_build_manifests = count_java_build_manifests(report_root)
-            go_source_count = _count_go_sources(report_root)
-            go_applicability = go_source_count > 0
-            print(
-                f"source census: {report_root} carries "
-                f"{java_build_manifests} Java build manifest(s), "
-                f"{go_source_count} Go source file(s)"
+        resolved_root, resolution_reason = _report_source_root(
+            path, source_root, direct_tree=True
+        )
+        if resolved_root is None:
+            return (
+                False,
+                f"unhealthy {path.name}:source_root_unresolvable:"
+                f"{resolution_reason}",
             )
+        report_root = resolved_root.root
+        census = resolved_root.census
+        java_build_manifests = census.java_build_manifests
+        java_source_count = census.java_sources
+        go_applicability = census.go_sources > 0
+        print(
+            f"source census: {report_root} carries "
+            f"{java_build_manifests} Java build manifest(s), "
+            f"{census.go_sources} Go source file(s), "
+            f"{java_source_count} Java source file(s)"
+        )
     payload = _load_json(path, problems)
     if payload is not None:
         _validate_ssa_payload(
@@ -2971,6 +3106,7 @@ def validate_single_report(
             path.name,
             problems,
             java_build_manifests=java_build_manifests,
+            java_source_count=java_source_count,
             go_applicability=go_applicability,
         )
     if problems:
