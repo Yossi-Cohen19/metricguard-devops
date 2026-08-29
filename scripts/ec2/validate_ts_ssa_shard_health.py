@@ -341,20 +341,26 @@ def _summary_go_applicability(summary: object) -> bool | None:
     return go_count > 0
 
 
-def _report_source_root(report: Path, source_root: Path) -> Path | None:
+def _report_source_root(
+    report: Path,
+    source_root: Path,
+    *,
+    direct_tree: bool = False,
+) -> Path | None:
     """Resolve one report to its source clone without using report identity.
 
     The launcher clone loop names each destination from the same basename that
-    becomes the ``mg_<repo>`` report stem.  A direct source tree remains valid
-    for ``--single-report`` probes.  Missing mappings stay unknown rather than
-    being treated as a clean non-Go repository.
+    becomes the ``mg_<repo>`` report stem.  ``--single-report`` explicitly
+    supplies the scanned tree itself, whose language markers may live at any
+    depth.  Missing per-report mappings stay unknown rather than falling back
+    to the unrelated parent of the clone set.
     """
+    if direct_tree:
+        return source_root if source_root.is_dir() else None
     report_name = report.name.removesuffix(".dev.json").removeprefix("mg_")
     candidate = source_root / report_name
     if candidate.is_dir():
         return candidate
-    if any(source_root.glob("*.go")) or (source_root / "go.mod").is_file():
-        return source_root
     return None
 
 
@@ -2914,10 +2920,16 @@ def validate(
             if report_root is not None
             else None
         )
+        java_build_manifests = (
+            count_java_build_manifests(report_root)
+            if report_root is not None
+            else None
+        )
         ssa_blocks += _validate_ssa_payload(
             payload,
             dev_path.name,
             problems,
+            java_build_manifests=java_build_manifests,
             go_applicability=go_applicability,
         )
 
@@ -2942,7 +2954,7 @@ def validate_single_report(
     report_root: Path | None = None
     go_applicability: bool | None = None
     if source_root is not None:
-        report_root = _report_source_root(path, source_root)
+        report_root = _report_source_root(path, source_root, direct_tree=True)
         if report_root is not None:
             java_build_manifests = count_java_build_manifests(report_root)
             go_source_count = _count_go_sources(report_root)
