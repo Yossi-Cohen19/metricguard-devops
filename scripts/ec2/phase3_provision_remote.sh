@@ -32,7 +32,7 @@ fail() { echo "PROVISION-FAIL: $*" >&2; aws s3 cp /var/log/mg-provision.log "$S3
 trap 'fail "line $LINENO"' ERR
 
 # ---- pin table (proven-local versions; design doc §2) ----
-GO_VERSION=1.26.1
+GO_VERSION=1.27.0
 DOTNET_SDK_VERSION=10.0.302
 DOTNET_RUNTIME_EXPECT=10.0.10
 TEMURIN_TAG="jdk-25.0.2+10"

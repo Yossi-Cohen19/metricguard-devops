@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from metricguard.core.config import _DEFAULT_IGNORED_DIRS
+
 _TS_LANGUAGES = ("typescript", "javascript")
 _TS_INTENTIONAL_SKIP_REASONS = {
     "generated_hashed_bundle",
@@ -144,7 +146,7 @@ _JAVA_BUILD_MANIFEST_NAMES = {
     "WORKSPACE.bazel",
     "WORKSPACE",
 }
-_JAVA_CENSUS_PRUNED_DIRS = {".git", "node_modules", "vendor"}
+_JAVA_CENSUS_PRUNED_DIRS = frozenset(_DEFAULT_IGNORED_DIRS) | {".git"}
 # Mirrors the scanner's canonical language census in ``metricguard.cli``.
 _SOURCE_FILE_SUFFIXES = {
     ".bash",
@@ -418,7 +420,7 @@ def _source_tree_census(source_root: Path) -> tuple[_SourceCensus | None, str | 
         current_path = Path(current)
         traversable_dirs: list[str] = []
         for name in dirnames:
-            if name in _JAVA_CENSUS_PRUNED_DIRS:
+            if name.startswith(".") or name in _JAVA_CENSUS_PRUNED_DIRS:
                 continue
             try:
                 if (current_path / name).is_symlink():
@@ -1906,7 +1908,9 @@ def count_java_build_manifests(source_root: Path) -> int:
     found = 0
     for current, dirnames, filenames in os.walk(source_root):
         dirnames[:] = [
-            name for name in dirnames if name not in _JAVA_CENSUS_PRUNED_DIRS
+            name
+            for name in dirnames
+            if not name.startswith(".") and name not in _JAVA_CENSUS_PRUNED_DIRS
         ]
         found += sum(1 for name in filenames if name in _JAVA_BUILD_MANIFEST_NAMES)
         del current
