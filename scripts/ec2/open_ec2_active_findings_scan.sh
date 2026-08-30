@@ -111,6 +111,15 @@ if [ -n "$ENGINE_BUNDLE_S3_URI" ] || [ -n "$ENGINE_BUNDLE_SHA256" ]; then
     exit 2
   fi
 fi
+ENGINE_BUNDLE_BOOTSTRAP=""
+if [ -n "$ENGINE_BUNDLE_S3_URI" ]; then
+  ENGINE_BUNDLE_BOOTSTRAP=$(cat <<BUNDLE_EOF
+aws s3 cp "$ENGINE_BUNDLE_S3_URI" /tmp/mg.bundle --region "\$REGION" --only-show-errors
+echo "$ENGINE_BUNDLE_SHA256  /tmp/mg.bundle" | sha256sum -c -
+git fetch /tmp/mg.bundle "\$ENGINE_REV"
+BUNDLE_EOF
+)
+fi
 # D20 opt-in warm-~/.m2 lane; empty (default) disables it. Default-init is
 # load-bearing under `set -u`: a bare ${MG_M2_S3_CACHE} inside the unquoted
 # user-data heredoc would abort the heredoc CAPTURE and silently launch
@@ -1354,6 +1363,7 @@ exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
 set -euo pipefail
 set -x
 
+ENGINE_REV="${BRANCH}"
 ACTIVE_SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
 export REGION="${REGION}"
 EXPECTED_MAP_SHA="${SHARD_MAP_SHA}"
@@ -1363,10 +1373,10 @@ PROVENANCE_EXIT_PREFIX="\${ACTIVE_SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
 export MG_SCAN_ROUND="${ROUND}"
 export MG_SCAN_SHARD_ID="S${SHARD}"
 export MG_SCAN_ATTEMPT_ID="${ATTEMPT_ID}"
-export MG_SCAN_REQUESTED_ENGINE="${BRANCH}"
+export MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV"
 export MG_SCAN_SHARD_MAP_SHA256="${SHARD_MAP_SHA}"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}}\n' \
-  "${BRANCH}" "S${SHARD}" "${ATTEMPT_ID}" "${ROUND}" "${SHARD_MAP_SHA}" \
+  "\$ENGINE_REV" "S${SHARD}" "${ATTEMPT_ID}" "${ROUND}" "${SHARD_MAP_SHA}" \
   > /tmp/shard_provenance.json
 active_shard_exit() {
   _exit_rc=\$?
@@ -1435,23 +1445,17 @@ export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
-echo "=== cloning pinned MetricGuard commit ${BRANCH} ==="
+echo "=== cloning pinned MetricGuard commit \$ENGINE_REV ==="
 git clone \\
   -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
   "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
 cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
-if [ -n "${ENGINE_BUNDLE_S3_URI}" ]; then
-  aws s3 cp "${ENGINE_BUNDLE_S3_URI}" /tmp/metricguard-engine.bundle \
-    --region "\$REGION" --only-show-errors || { echo "ERROR: engine bundle download failed"; exit 1; }
-  BUNDLE_SHA=\$(sha256sum /tmp/metricguard-engine.bundle | awk '{print \$1}')
-  [ "\$BUNDLE_SHA" = "${ENGINE_BUNDLE_SHA256}" ] || { echo "ERROR: engine bundle SHA-256 mismatch"; exit 1; }
-  git fetch /tmp/metricguard-engine.bundle "${BRANCH}" || { echo "ERROR: engine bundle fetch failed"; exit 1; }
-fi
-git checkout --detach "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
+${ENGINE_BUNDLE_BOOTSTRAP}
+git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
 HEAD_SHA=\$(git rev-parse HEAD)
 HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
-if [ "\$HEAD_SHA_NORMALIZED" != "${BRANCH}" ]; then
-  echo "ERROR: checked-out HEAD \$HEAD_SHA does not match pinned commit ${BRANCH}"
+if [ "\$HEAD_SHA_NORMALIZED" != "\$ENGINE_REV" ]; then
+  echo "ERROR: checked-out HEAD \$HEAD_SHA does not match pinned commit \$ENGINE_REV"
   exit 1
 fi
 echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
