@@ -143,16 +143,30 @@ PY
 mg_upload_required_sidecar() {
   local source="$1"
   local destination="$2"
-  echo "PROVENANCE_UPLOAD required source=${source} destination=${destination}"
-  aws s3 cp "$source" "$destination" --region "$REGION"
+  local attempt
+  [ -s "$source" ] || {
+    echo "ERROR: required provenance sidecar missing or empty: ${source}" >&2
+    return 1
+  }
+  for attempt in 1 2 3; do
+    echo "PROVENANCE_UPLOAD required attempt=${attempt} source=${source} destination=${destination}"
+    aws s3 cp "$source" "$destination" --region "$REGION" && return 0
+    sleep "$attempt"
+  done
+  return 1
 }
 
 mg_upload_optional_sidecar() {
   local source="$1"
   local destination="$2"
+  local attempt
   [ -f "$source" ] || return 0
-  echo "PROVENANCE_UPLOAD optional source=${source} destination=${destination}"
-  aws s3 cp "$source" "$destination" --region "$REGION"
+  for attempt in 1 2 3; do
+    echo "PROVENANCE_UPLOAD present attempt=${attempt} source=${source} destination=${destination}"
+    aws s3 cp "$source" "$destination" --region "$REGION" && return 0
+    sleep "$attempt"
+  done
+  return 1
 }
 
 mg_publish_provenance_sidecars() {
@@ -177,15 +191,18 @@ mg_publish_provenance_sidecars() {
   fi
   mg_write_shard_provenance "$artifact_status" "$completion_status"
   mg_upload_required_sidecar \
-    /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json"
+    /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json" || return 1
   mg_upload_optional_sidecar \
-    /tmp/source_manifest.json "${destination_prefix}/source_manifest.json"
-  mg_upload_optional_sidecar /tmp/repo_shas.json "${destination_prefix}/repo_shas.json"
+    /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || return 1
   mg_upload_optional_sidecar \
-    /tmp/mg_activation_status.json "${destination_prefix}/mg_activation_status.json"
+    /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || return 1
   mg_upload_optional_sidecar \
-    /tmp/ssa_build_provenance.json "$ssa_build_destination"
-  mg_upload_optional_sidecar /tmp/ssa_health.txt "${destination_prefix}/ssa_health.txt"
+    /tmp/mg_activation_status.json \
+    "${destination_prefix}/mg_activation_status.json" || return 1
+  mg_upload_optional_sidecar \
+    /tmp/ssa_build_provenance.json "$ssa_build_destination" || return 1
+  mg_upload_optional_sidecar \
+    /tmp/ssa_health.txt "${destination_prefix}/ssa_health.txt" || return 1
 }
 
 mg_finalize_report_provenance() {

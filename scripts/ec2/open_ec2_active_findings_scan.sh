@@ -168,6 +168,7 @@ if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   exit 2
 fi
 USER_DATA_LIMIT_BYTES=16384
+USER_DATA_INTERNAL_BUDGET_BYTES=8000
 USER_DATA_WARNING_PERCENT=90
 # Ceiling of limit * 90%, so the warning starts at the first integer byte that
 # reaches the configured percentage without weakening the EC2 hard stop.
@@ -1519,7 +1520,10 @@ USERDATA_EOF
   USER_DATA_PERCENT=$(awk -v bytes="$USER_DATA_BYTES" -v limit="$USER_DATA_LIMIT_BYTES" \
     'BEGIN { printf "%.2f", (100 * bytes) / limit }')
   USER_DATA_STATUS="OK"
-  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_LIMIT_BYTES" ]; then
+  if [ -z "${MG_REPOS_FILE:-}" ] && [ -z "${MG_NUM_SHARDS:-}" ] && \
+     [ "$USER_DATA_BYTES" -gt "$USER_DATA_INTERNAL_BUDGET_BYTES" ]; then
+    USER_DATA_STATUS="OVER_INTERNAL_BUDGET"
+  elif [ "$USER_DATA_BYTES" -gt "$USER_DATA_LIMIT_BYTES" ]; then
     USER_DATA_STATUS="OVER_LIMIT"
   elif [ "$USER_DATA_BYTES" -ge "$USER_DATA_WARNING_BYTES" ]; then
     USER_DATA_STATUS="WARN"
@@ -1533,7 +1537,10 @@ USERDATA_EOF
         exit 2
       }
   fi
-  if [ "$USER_DATA_STATUS" = "OVER_LIMIT" ]; then
+  if [ "$USER_DATA_STATUS" = "OVER_INTERNAL_BUDGET" ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds MetricGuard's ${USER_DATA_INTERNAL_BUDGET_BYTES}-byte internal budget" >&2
+    exit 2
+  elif [ "$USER_DATA_STATUS" = "OVER_LIMIT" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds EC2's ${USER_DATA_LIMIT_BYTES}-byte limit" >&2
     exit 2
   elif [ "$USER_DATA_STATUS" = "WARN" ]; then
