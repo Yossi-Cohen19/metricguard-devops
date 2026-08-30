@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Durable artifact-upload helpers for the active-findings EC2 shard runner.
+
+mg_s3_cp_retry() {
+  local source="$1" destination="$2" attempt
+  for attempt in 1 2 3; do
+    aws s3 cp "$source" "$destination" --region "$REGION" --only-show-errors && return 0
+    sleep "$attempt"
+  done
+  return 1
+}
+
+mg_s3_sync_retry() {
+  local source="$1" destination="$2" attempt
+  for attempt in 1 2 3; do
+    aws s3 sync "$source" "$destination" --exclude "oss_round*/*" \
+      --region "$REGION" --only-show-errors && return 0
+    sleep "$attempt"
+  done
+  return 1
+}
+
+mg_publish_failed_attempt_retry() {
+  local report_dir="$1" destination_prefix="$2" reports_destination="$3" attempt
+  for attempt in 1 2 3; do
+    mg_publish_failed_attempt "$report_dir" "$destination_prefix" \
+      "$reports_destination" && return 0
+    sleep "$attempt"
+  done
+  return 1
+}
+
+mg_write_local_artifact_evidence() {
+  local report_dir="$1" output="$2" path
+  printf 'path\tbytes\tsha256\n' > "$output"
+  [ -d "$report_dir" ] || return 0
+  find "$report_dir" -maxdepth 1 -type f -name 'mg_*' -print 2>/dev/null \
+    | LC_ALL=C sort | while IFS= read -r path; do
+        printf '%s\t%s\t%s\n' "$(basename "$path")" \
+          "$(wc -c < "$path" | tr -d '[:space:]')" \
+          "$(sha256sum "$path" | awk '{print $1}')"
+      done >> "$output"
+}
+
+mg_upload_completed_reports_once() {
+  local report_dir="$1" destination="$2" state_file="$3" evidence_file="$4"
+  local failure_file="$5" public stem repo file uploaded
+  mkdir -p "$(dirname "$state_file")"
+  touch "$state_file" "$failure_file"
+  [ -d "$report_dir" ] || return 0
+  for public in "$report_dir"/mg_*.json; do
+    [ -f "$public" ] || continue
+    case "$public" in *.dev.json) continue ;; esac
+    stem="${public%.json}"
+    repo="$(basename "$stem")"
+    repo="${repo#mg_}"
+    grep -Fxq "$repo" "$state_file" && continue
+    [ -s "${stem}.dev.json" ] && [ -s "${stem}_executive.md" ] && \
+      [ -s "${stem}.scan_log" ] || continue
+    python3 -c 'import json,sys; json.load(open(sys.argv[1])); json.load(open(sys.argv[2]))' \
+      "$public" "${stem}.dev.json" >/dev/null 2>&1 || continue
+    uploaded=1
+    for file in "$public" "${stem}.dev.json" "${stem}_executive.md" "${stem}.scan_log"; do
+      if ! mg_s3_cp_retry "$file" "${destination}/$(basename "$file")"; then
+        printf '%s\t%s\tupload_failed\n' "$repo" "$(basename "$file")" >> "$failure_file"
+        uploaded=0
+      fi
+    done
+    if [ "$uploaded" -eq 1 ]; then
+      printf '%s\n' "$repo" >> "$state_file"
+      printf '%s\t%s\tuploaded\n' "$repo" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+        >> "$evidence_file"
+    fi
+  done
+}
+
+mg_start_incremental_report_uploader() {
+  local report_dir="$1" destination="$2"
+  MG_REPORT_UPLOAD_STATE=/tmp/mg_completed_report_uploads.list
+  MG_REPORT_UPLOAD_EVIDENCE=/tmp/mg_completed_report_uploads.tsv
+  MG_REPORT_UPLOAD_FAILURES=/tmp/mg_report_upload_failures.tsv
+  MG_REPORT_UPLOAD_STOP=/tmp/mg_report_upload_stop
+  rm -f "$MG_REPORT_UPLOAD_STATE" "$MG_REPORT_UPLOAD_EVIDENCE" \
+    "$MG_REPORT_UPLOAD_FAILURES" "$MG_REPORT_UPLOAD_STOP"
+  printf 'repo\tuploaded_at\tstatus\n' > "$MG_REPORT_UPLOAD_EVIDENCE"
+  (
+    set +x
+    while [ ! -e "$MG_REPORT_UPLOAD_STOP" ]; do
+      mg_upload_completed_reports_once "$report_dir" "$destination" \
+        "$MG_REPORT_UPLOAD_STATE" "$MG_REPORT_UPLOAD_EVIDENCE" \
+        "$MG_REPORT_UPLOAD_FAILURES" || true
+      sleep 10
+    done
+  ) &
+  REPORT_UPLOAD_PID=$!
+}
+
+mg_stop_incremental_report_uploader() {
+  local report_dir="$1" destination="$2"
+  touch "$MG_REPORT_UPLOAD_STOP"
+  pkill -P "${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
+  wait "${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
+  mg_upload_completed_reports_once "$report_dir" "$destination" \
+    "$MG_REPORT_UPLOAD_STATE" "$MG_REPORT_UPLOAD_EVIDENCE" \
+    "$MG_REPORT_UPLOAD_FAILURES" || true
+}
+
+mg_publish_upload_failure() {
+  local report_dir="$1" shard_prefix="$2" attempt_id="$3" stage="$4"
+  local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-upload-failed"
+  local report_count=0
+  report_count=$(find "$report_dir" -maxdepth 1 -name 'mg_*.dev.json' 2>/dev/null | wc -l | tr -d '[:space:]')
+  mg_write_local_artifact_evidence "$report_dir" /tmp/upload_evidence.tsv
+  printf 'UPLOAD_FAILED shard=%s stage=%s reports=%s requested_engine=%s engine=%s map=%s attempt=%s evidence=%s/upload_evidence.tsv\n' \
+    "${MG_SCAN_SHARD_ID:-unknown}" "$stage" "$report_count" \
+    "${MG_SCAN_REQUESTED_ENGINE:-unknown}" "${HEAD_SHA:-unverified}" \
+    "${MG_SCAN_SHARD_MAP_SHA256:-unknown}" "$attempt_id" "$attempt_prefix" \
+    > /tmp/shard_upload_failed
+  mg_s3_cp_retry /tmp/shard_upload_failed "${attempt_prefix}/_UPLOAD_FAILED" || true
+  mg_s3_cp_retry /tmp/upload_evidence.tsv "${attempt_prefix}/upload_evidence.tsv" || true
+  mg_s3_cp_retry /tmp/shard_upload_failed "${shard_prefix}/_UPLOAD_FAILED" || true
+}
+
+mg_publish_active_shard_failure() {
+  local report_dir="$1" exit_prefix="$2" shard_prefix="$3" attempt_id="$4"
+  if [ -d "$report_dir" ] && \
+     find "$report_dir" -maxdepth 1 -name 'mg_*.json' -print -quit 2>/dev/null | grep -q .; then
+    mg_finalize_report_provenance "$report_dir" diagnostic-only failed || true
+  fi
+  mg_publish_provenance_sidecars "$exit_prefix" diagnostic-only failed || true
+  mg_s3_cp_retry "/var/log/metricguard-shard-${MG_SCAN_SHARD_ID}-active.log" \
+    "${shard_prefix}/shard-${MG_SCAN_SHARD_ID}.log" || true
+  if [ -s /tmp/mg_upload_failure_stage ]; then
+    mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" \
+      "$(cat /tmp/mg_upload_failure_stage)"
+  else
+    mg_s3_cp_retry /tmp/shard_failed "${exit_prefix}/_FAILED" || true
+    mg_s3_cp_retry /tmp/shard_failed "${shard_prefix}/_FAILED" || true
+  fi
+}
+
+mg_publish_spot_interruption() {
+  local shard_prefix="$1" attempt_id="$2" report_dir="$3" log_file="$4"
+  local engine="$5" map_sha="$6" notice="$7"
+  local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-spot-interrupted"
+  touch /tmp/mg_spot_interrupted
+  printf 'SPOT_INTERRUPTED shard=%s requested_engine=%s engine=%s map=%s attempt=%s notice=%s evidence=%s/spot_evidence.tsv\n' \
+    "${MG_SCAN_SHARD_ID:-unknown}" "$engine" "${HEAD_SHA:-unverified}" "$map_sha" \
+    "$attempt_id" "$notice" "$attempt_prefix" > /tmp/shard_spot_interrupted
+  # Marker first: even a short interruption window remains distinguishable.
+  mg_s3_cp_retry /tmp/shard_spot_interrupted "${shard_prefix}/_SPOT_INTERRUPTED" || true
+  mg_s3_cp_retry /tmp/shard_spot_interrupted "${attempt_prefix}/_SPOT_INTERRUPTED" || true
+  mg_write_local_artifact_evidence "$report_dir" /tmp/spot_evidence.tsv
+  mg_s3_cp_retry /tmp/spot_evidence.tsv "${attempt_prefix}/spot_evidence.tsv" || true
+  [ ! -f "$log_file" ] || mg_s3_cp_retry "$log_file" "${attempt_prefix}/$(basename "$log_file")" || true
+  [ ! -d "$report_dir" ] || timeout 75 aws s3 sync "$report_dir/" \
+    "${attempt_prefix}/reports/" --exclude "oss_round*/*" --region "$REGION" \
+    --only-show-errors || true
+}
+
+mg_start_spot_interruption_monitor() {
+  local shard_prefix="$1" attempt_id="$2" report_dir="$3" log_file="$4"
+  local engine="$5" map_sha="$6"
+  (
+    set +x
+    while sleep 5; do
+      imds_token=$(curl -fsS -m 2 -X PUT \
+        -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' \
+        http://169.254.169.254/latest/api/token 2>/dev/null) || continue
+      curl -fsS -m 2 -H "X-aws-ec2-metadata-token: ${imds_token}" \
+        http://169.254.169.254/latest/meta-data/spot/instance-action \
+        >/tmp/mg_spot_notice 2>/dev/null || continue
+      mg_publish_spot_interruption "$shard_prefix" "$attempt_id" "$report_dir" \
+        "$log_file" "$engine" "$map_sha" \
+        "$(cat /tmp/mg_spot_notice 2>/dev/null || echo unknown)"
+      break
+    done
+  ) &
+  SPOT_WATCH_PID=$!
+}
+
+if [ "${1:-}" = "spot-interrupted" ] && [ "$#" -eq 8 ]; then
+  REGION="$2"
+  HEAD_SHA="$7"
+  export MG_SCAN_REQUESTED_ENGINE="$7"
+  export MG_SCAN_SHARD_ID="${3##*/shard-}"
+  export MG_SCAN_SHARD_MAP_SHA256="$8"
+  mg_publish_spot_interruption "$3" "$4" "$5" "$6" "$7" "$8" \
+    "$(cat /tmp/mg_spot_notice 2>/dev/null || echo unknown)"
+fi

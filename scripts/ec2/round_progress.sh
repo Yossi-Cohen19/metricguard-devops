@@ -8,7 +8,7 @@
 # minutes since its last sync — so a grinding Go SSA shard is visibly alive
 # even though its live.log only syncs periodically.
 #
-# Exit: 0 when all shards carry _DONE; 1 if any shard ends _FAILED-only.
+# Exit: 0 when all shards carry _DONE; 1 for scan/upload failure; 4 for spot loss.
 # VS Code: Cmd+Shift+P -> Tasks: Run Task -> "Round Progress (S3)".
 set -euo pipefail
 
@@ -29,8 +29,10 @@ while true; do
     continue
   fi
 
-  done_list=$(echo "$listing" | grep "_DONE" | grep -oE "shard-S[0-9]+" | sort -u)
-  failed_list=$(echo "$listing" | grep "_FAILED" | grep -oE "shard-S[0-9]+" | sort -u)
+  done_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_DONE$' | grep -oE "shard-S[0-9]+" | sort -u || true)
+  failed_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_FAILED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
+  upload_failed_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_UPLOAD_FAILED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
+  spot_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_SPOT_INTERRUPTED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
   done_n=$(echo "$done_list" | grep -c . || true)
 
   echo ""
@@ -42,16 +44,27 @@ while true; do
     echo "$done_list" | grep -qx "$f" || failed_only="$failed_only $f"
   done
   echo "FAILED:${failed_only:- none}"
+  echo "UPLOAD_FAILED:${upload_failed_list:- none}"
+  echo "SPOT_INTERRUPTED:${spot_list:- none}"
 
   running=""
   for n in $(seq 1 "$NUM_SHARDS"); do
     s="shard-S${n}"
-    if ! echo "$done_list" | grep -qx "$s" && ! echo "$failed_list" | grep -qx "$s"; then
+    if ! echo "$done_list" | grep -qx "$s" && ! echo "$failed_list" | grep -qx "$s" && \
+       ! echo "$upload_failed_list" | grep -qx "$s" && ! echo "$spot_list" | grep -qx "$s"; then
       running="$running $s"
     fi
   done
 
   if [ -z "$running" ]; then
+    if [ -n "$spot_list" ]; then
+      echo "Round stopped by spot interruption:${spot_list}"
+      exit 4
+    fi
+    if [ -n "$upload_failed_list" ]; then
+      echo "Round finished with upload failures:${upload_failed_list}"
+      exit 1
+    fi
     if [ -n "$failed_only" ]; then
       echo "Round finished with failed shards:${failed_only}"
       exit 1

@@ -1139,6 +1139,8 @@ declare -a INSTANCE_IDS
 declare -a INSTANCE_SHARDS
 declare -a FAILED_SHARDS
 declare -a RECOVERY_PRIOR_ATTEMPTS
+declare -a RECOVERY_PRIOR_MARKERS
+declare -a RECOVERY_PRIOR_ARCHIVES
 declare -a USER_DATA_WARNING_ROWS
 USER_DATA_WARNING_ROWS=()
 
@@ -1268,37 +1270,50 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
         echo "ERROR: shard S${_preflight_shard} is already COMPLETE; choose a fresh round to rerun it." >&2
         exit 2
       fi
-      _failed_listing=$(aws s3 ls "${_preflight_prefix}/_FAILED" --region "$REGION" 2>&1)
-      _s3_rc=$?
-      # Same missing-key semantics as the _DONE probe above.
-      if [ "$_s3_rc" -ne 0 ] && [ -n "$_failed_listing" ]; then
-        echo "ERROR: unable to inspect ${_preflight_prefix}/_FAILED: ${_failed_listing}" >&2
-        exit 2
-      fi
-      if [ -z "$_failed_listing" ]; then
-        echo "ERROR: recovery requires a terminal ${_preflight_prefix}/_FAILED marker." >&2
-        exit 2
-      fi
-      if [ -n "$_failed_listing" ]; then
-        _failed_body=$(aws s3 cp "${_preflight_prefix}/_FAILED" - --region "$REGION" 2>&1)
+      _terminal_marker=""
+      for _candidate_marker in _FAILED _UPLOAD_FAILED _SPOT_INTERRUPTED; do
+        _terminal_listing=$(aws s3 ls "${_preflight_prefix}/${_candidate_marker}" --region "$REGION" 2>&1)
         _s3_rc=$?
-        if [ "$_s3_rc" -ne 0 ]; then
-          echo "ERROR: unable to read ${_preflight_prefix}/_FAILED: ${_failed_body}" >&2
+        if [ "$_s3_rc" -ne 0 ] && [ -n "$_terminal_listing" ]; then
+          echo "ERROR: unable to inspect ${_preflight_prefix}/${_candidate_marker}: ${_terminal_listing}" >&2
           exit 2
         fi
-        case " $_failed_body " in
-          *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
-          *) echo "ERROR: recovery engine does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
-        esac
-        case " $_failed_body " in
-          *" map=${_expected_map_sha} "*) ;;
-          *) echo "ERROR: recovery shard map does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
-        esac
-        case " $_failed_body " in
-          *" attempt=${_launch_attempt} "*) ;;
-          *) echo "ERROR: recovery attempt does not match existing _FAILED: $_failed_body" >&2; exit 2 ;;
-        esac
+        if [ -n "$_terminal_listing" ]; then
+          [ -z "$_terminal_marker" ] || {
+            echo "ERROR: recovery found multiple root terminal markers for S${_preflight_shard}." >&2
+            exit 2
+          }
+          _terminal_marker="$_candidate_marker"
+        fi
+      done
+      if [ -z "$_terminal_marker" ]; then
+        echo "ERROR: recovery requires _FAILED, _UPLOAD_FAILED, or _SPOT_INTERRUPTED at ${_preflight_prefix}." >&2
+        exit 2
       fi
+      _terminal_body=$(aws s3 cp "${_preflight_prefix}/${_terminal_marker}" - --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to read ${_preflight_prefix}/${_terminal_marker}: ${_terminal_body}" >&2
+        exit 2
+      fi
+      case " $_terminal_body " in
+          *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
+          *) echo "ERROR: recovery engine does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      case " $_terminal_body " in
+          *" map=${_expected_map_sha} "*) ;;
+          *) echo "ERROR: recovery shard map does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      case " $_terminal_body " in
+          *" attempt=${_launch_attempt} "*) ;;
+          *) echo "ERROR: recovery attempt does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      RECOVERY_PRIOR_MARKERS[_preflight_shard]="$_terminal_marker"
+      case "$_terminal_marker" in
+        _FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="failed" ;;
+        _UPLOAD_FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="upload-failed" ;;
+        _SPOT_INTERRUPTED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="spot-interrupted" ;;
+      esac
       _live_prior=$(aws ec2 describe-instances --region "$REGION" \
         --filters \
           "Name=tag:Round,Values=${ROUND}" \
@@ -1365,6 +1380,7 @@ set -x
 
 ENGINE_REV="${BRANCH}"
 ACTIVE_SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
 export REGION="${REGION}"
 EXPECTED_MAP_SHA="${SHARD_MAP_SHA}"
 ATTEMPT_ID="${ATTEMPT_ID}"
@@ -1385,24 +1401,25 @@ active_shard_exit() {
   set +e
   kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
   kill "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
+  kill "\${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
+  kill "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
   wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
+  [ ! -e /tmp/mg_spot_interrupted ] || return
   _exit_engine="\${HEAD_SHA:-unverified}"
   _exit_map="\${EXPECTED_MAP_SHA}"
   _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\${ACTIVE_SHARD_PREFIX}}"
   printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=${BRANCH} engine=%s map=%s attempt=${ATTEMPT_ID}\n' \
     "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > /tmp/shard_failed
-  if declare -F mg_publish_provenance_sidecars >/dev/null 2>&1; then
-    if [ -d "\${REPORT_DIR:-}" ] && find "\${REPORT_DIR}" -maxdepth 1 -name 'mg_*.json' -print -quit 2>/dev/null | grep -q .; then
-      mg_finalize_report_provenance "\${REPORT_DIR}" diagnostic-only failed || true
-    fi
-    mg_publish_provenance_sidecars "\$_exit_prefix" diagnostic-only failed || true
+  if declare -F mg_publish_active_shard_failure >/dev/null 2>&1; then
+    mg_publish_active_shard_failure "\${REPORT_DIR}" "\${_exit_prefix}" \
+      "\${ACTIVE_SHARD_PREFIX}" "${ATTEMPT_ID}"
   else
     aws s3 cp /tmp/shard_provenance.json "\${_exit_prefix}/shard_provenance.json" --region ${REGION} || true
+    aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
+      "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
+    aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
+    aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
   fi
-  aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
-    "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
-  aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
-  aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
   shutdown -h now || true
 }
 trap active_shard_exit EXIT
@@ -1421,9 +1438,6 @@ WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
-echo "Commit: ${GIT_COMMIT} (${GIT_BRANCH})"
-echo "Cores: \$(nproc)"
-echo "RAM: \$(free -h | awk '/Mem:/{print \$2}')"
 
 dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || \
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
@@ -1461,17 +1475,18 @@ fi
 echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
 export MG_ENGINE_COMMIT="\${HEAD_SHA}"
 source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
+[ -r /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh ] || exit 1
+source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
+mg_start_spot_interruption_monitor "\${ACTIVE_SHARD_PREFIX}" "${ATTEMPT_ID}" \
+  "\${REPORT_DIR}" /var/log/metricguard-shard-S${SHARD}-active.log \
+  "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
 unset GH_TOKEN GH_AUTH
 set -x
 
 ROUND="${ROUND}"
 SHARD="${SHARD}"
 SHARD_COUNT="${SHARD_COUNT}"
-NUM_SHARDS="${NUM_SHARDS}"
 S3_BUCKET="${S3_BUCKET}"
-SHARD_MAP_SHA="${SHARD_MAP_SHA}"
-GIT_COMMIT="${GIT_COMMIT}"
-GIT_BRANCH="${GIT_BRANCH}"
 MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
 MG_EC2_UPLOAD="${MG_EC2_UPLOAD:-0}"
 MG_SEMGREP_EXPERIMENTAL="${MG_SEMGREP_EXPERIMENTAL:-0}"
@@ -1493,7 +1508,6 @@ ${SHARD_REPO_LIST}
 COLLISION_NAMES="${COLLISION_NAMES}"
 REPO_PINS="${SHARD_PIN_LIST}"
 
-# This helper is part of the already-fetched, exact pinned checkout.
 # shellcheck source=run_active_findings_shard.sh
 [ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
@@ -1534,9 +1548,11 @@ USERDATA_EOF
 
   SHARD_S3_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
   PRIOR_ATTEMPT="${RECOVERY_PRIOR_ATTEMPTS[$SHARD]:-}"
+  PRIOR_MARKER="${RECOVERY_PRIOR_MARKERS[$SHARD]:-_FAILED}"
+  PRIOR_ARCHIVE="${RECOVERY_PRIOR_ARCHIVES[$SHARD]:-failed}"
   if [ -n "$PRIOR_ATTEMPT" ]; then
-    aws s3 cp "${SHARD_S3_PREFIX}/_FAILED" \
-      "${SHARD_S3_PREFIX}/attempt-${PRIOR_ATTEMPT}-failed/_FAILED" \
+    aws s3 cp "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" \
+      "${SHARD_S3_PREFIX}/attempt-${PRIOR_ATTEMPT}-${PRIOR_ARCHIVE}/${PRIOR_MARKER}" \
       --region "$REGION" >/dev/null || {
         echo "ERROR: failed to preserve prior S${SHARD} terminal evidence." >&2
         exit 2
@@ -1549,11 +1565,11 @@ USERDATA_EOF
       exit 2
     }
   if [ -n "$PRIOR_ATTEMPT" ]; then
-    aws s3 rm "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || {
+    aws s3 rm "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to quarantine prior S${SHARD} terminal marker." >&2
       exit 2
     }
-    PRIOR_FAILED_LEFT=$(aws s3 ls "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" 2>&1)
+    PRIOR_FAILED_LEFT=$(aws s3 ls "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" --region "$REGION" 2>&1)
     # Missing key after the rm is SUCCESS (aws s3 ls exits 1, empty output).
     # Fatal only when the marker is still listed, or the probe errored with
     # diagnostic output.
@@ -1619,15 +1635,19 @@ LAUNCHED_SHARDS="${INSTANCE_SHARDS[*]:-}"
 echo "All ${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
 sleep 15
 
-mkdir -p "${HOME}/.metricguard"
-cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
+if [ -z "${MG_REPOS_FILE:-}" ] && [ -z "${MG_NUM_SHARDS:-}" ]; then
+  mkdir -p "${HOME}/.metricguard"
+  cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
 ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
 LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
 SIDECAR_EOF
-echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
+  echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
+else
+  echo "Skipped current_scan sidecar for probe/test corpus override."
+fi
 
 # Cost estimate at ~$0.60/hr spot for c7g.16xlarge × launched shards.
 # 5h estimated wall (vs r953-only 3.5h baseline).
@@ -1672,6 +1692,9 @@ fi
 
 echo ""
 echo "Check done:  aws s3 ls ${S3_BUCKET}/${ROUND}/ --recursive | grep _DONE"
+echo "Upload loss: ${S3_BUCKET}/${ROUND}/shard-S*/_UPLOAD_FAILED"
+echo "Spot loss:   ${S3_BUCKET}/${ROUND}/shard-S*/_SPOT_INTERRUPTED"
+echo "Recover terminal shards only: MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"

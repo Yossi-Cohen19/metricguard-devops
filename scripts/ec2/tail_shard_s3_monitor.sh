@@ -10,6 +10,16 @@ metricguard_terminal_shard_marker() {
   local prefix="s3://${bucket}/${round}/shard-${shard_id}"
   local marker_body
 
+  if marker_body=$(aws s3 cp "${prefix}/_SPOT_INTERRUPTED" - --region "${region}" 2>/dev/null); then
+    echo "${marker_body}"
+    echo "${shard_id}: SPOT INTERRUPTED"
+    return 4
+  fi
+  if marker_body=$(aws s3 cp "${prefix}/_UPLOAD_FAILED" - --region "${region}" 2>/dev/null); then
+    echo "${marker_body}"
+    echo "${shard_id}: UPLOAD FAILED"
+    return 1
+  fi
   if marker_body=$(aws s3 cp "${prefix}/_FAILED" - --region "${region}" 2>/dev/null); then
     echo "${marker_body}"
     echo "${shard_id}: FAILED"
@@ -110,7 +120,7 @@ metricguard_monitor_shard_via_s3() {
 
   echo "SSH is unavailable; monitoring ${shard_id} through EC2 state and S3 markers."
   echo "Streaming ${live_log} when new bytes arrive."
-  echo "A completed shard exits green; a real _FAILED marker exits red."
+  echo "Terminal markers: _DONE, _FAILED, _UPLOAD_FAILED, _SPOT_INTERRUPTED."
   echo "----"
 
   download=$(mktemp "/tmp/metricguard-${shard_id}-tail.XXXXXX") || return 2
@@ -163,13 +173,13 @@ metricguard_monitor_shard_via_s3() {
         terminal_polls=$((terminal_polls + 1))
         echo "${now} ${shard_id}: EC2=${state:-not-found}; waiting for final marker (${terminal_polls}/3)"
         if [ "${terminal_polls}" -ge 3 ]; then
-          echo "ERROR: ${shard_id} ended without a _DONE or _FAILED marker." >&2
+          echo "ERROR: ${shard_id} ended without a terminal S3 marker." >&2
           rm -f -- "${download}"
           return 2
         fi
         ;;
       *)
-        echo "${now} ${shard_id}: EC2=${state}; waiting for _DONE/_FAILED"
+        echo "${now} ${shard_id}: EC2=${state}; waiting for terminal marker"
         ;;
     esac
     sleep "${poll_seconds}"
