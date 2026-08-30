@@ -212,9 +212,13 @@ echo "RAM: $(free -h | awk '/Mem:/{print $2}')"
 # ──────────────────────────────────────────────────────────────
 # 1. Install Deps (AL2023 ARM64)
 # ──────────────────────────────────────────────────────────────
-dnf install -y python3.11 python3.11-pip git golang jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git golang jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+dnf install -y python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+yum install -y python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
 echo "WARN: package install had issues, continuing..."
+
+# Pin the analyzer builder to the module directive; distro golang may lag it.
+curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
+ln -sf /usr/local/go/bin/go /usr/local/bin/go
 
 # Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet

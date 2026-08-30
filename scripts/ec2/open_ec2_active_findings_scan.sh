@@ -98,6 +98,19 @@ fi
 # Normalize once so local validation, remote checkout, S3 markers, and EC2 tags
 # all carry one exact engine identity.
 BRANCH="$(printf '%s' "${BRANCH}" | tr 'A-F' 'a-f')"
+# A correction-lane canary must exercise an unpushed commit without weakening
+# the pinned-SHA contract. When set, the immutable git bundle is fetched from
+# S3, hash-verified, and used only to materialize BRANCH after the ordinary
+# authenticated repository clone. Full rounds normally leave both empty.
+ENGINE_BUNDLE_S3_URI="${MG_ENGINE_BUNDLE_S3_URI:-}"
+ENGINE_BUNDLE_SHA256="${MG_ENGINE_BUNDLE_SHA256:-}"
+if [ -n "$ENGINE_BUNDLE_S3_URI" ] || [ -n "$ENGINE_BUNDLE_SHA256" ]; then
+  if ! [[ "$ENGINE_BUNDLE_S3_URI" =~ ^s3://[^[:space:]]+$ ]] || \
+     ! [[ "$ENGINE_BUNDLE_SHA256" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "ERROR: engine bundle override requires an s3:// URI and 64-hex SHA-256." >&2
+    exit 2
+  fi
+fi
 # D20 opt-in warm-~/.m2 lane; empty (default) disables it. Default-init is
 # load-bearing under `set -u`: a bare ${MG_M2_S3_CACHE} inside the unquoted
 # user-data heredoc would abort the heredoc CAPTURE and silently launch
@@ -1402,7 +1415,7 @@ dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm j
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
-curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
+curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 echo "Go: \$(go version)"
 
@@ -1423,6 +1436,13 @@ git clone \\
   -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
   "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
 cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+if [ -n "${ENGINE_BUNDLE_S3_URI}" ]; then
+  aws s3 cp "${ENGINE_BUNDLE_S3_URI}" /tmp/metricguard-engine.bundle \
+    --region "\$REGION" --only-show-errors || { echo "ERROR: engine bundle download failed"; exit 1; }
+  BUNDLE_SHA=\$(sha256sum /tmp/metricguard-engine.bundle | awk '{print \$1}')
+  [ "\$BUNDLE_SHA" = "${ENGINE_BUNDLE_SHA256}" ] || { echo "ERROR: engine bundle SHA-256 mismatch"; exit 1; }
+  git fetch /tmp/metricguard-engine.bundle "${BRANCH}" || { echo "ERROR: engine bundle fetch failed"; exit 1; }
+fi
 git checkout --detach "${BRANCH}" || { echo "ERROR: git checkout ${BRANCH} failed"; exit 1; }
 HEAD_SHA=\$(git rev-parse HEAD)
 HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')

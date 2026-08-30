@@ -208,6 +208,59 @@ def present_binaries(spec: HelperSpec) -> list[Path]:
     return [REPO_ROOT / rel for rel in spec.binaries if (REPO_ROOT / rel).is_file()]
 
 
+def _go_binary_build_metadata(path: Path) -> dict[str, object]:
+    """Read the embedded Go build/VCS stamp used by the attestation gate."""
+    result = subprocess.run(
+        ("go", "version", "-m", str(path)),
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"go version -m failed for {path}: {result.stderr.strip()}"
+        )
+    lines = result.stdout.splitlines()
+    if not lines or ": " not in lines[0]:
+        raise RuntimeError(f"go version -m returned no toolchain for {path}")
+    metadata: dict[str, object] = {"go_version": lines[0].rsplit(": ", 1)[-1]}
+    for line in lines[1:]:
+        fields = line.strip().split("\t")
+        if len(fields) == 2 and fields[0] == "build" and "=" in fields[1]:
+            key, value = fields[1].split("=", 1)
+            metadata[key] = value
+    required = ("GOOS", "GOARCH", "vcs.revision", "vcs.modified")
+    missing = [key for key in required if key not in metadata]
+    if missing:
+        raise RuntimeError(
+            f"{path}: embedded Go build stamp missing {', '.join(missing)}"
+        )
+    metadata["vcs.modified"] = metadata["vcs.modified"] == "true"
+    return metadata
+
+
+def _go_build_provenance(spec: HelperSpec, binaries: list[Path]) -> dict[str, object]:
+    head = _git("rev-parse", "HEAD").strip()
+    outputs = {
+        str(path.relative_to(REPO_ROOT)): _go_binary_build_metadata(path)
+        for path in binaries
+    }
+    for relative, metadata in outputs.items():
+        if metadata.get("vcs.modified") is not False:
+            raise RuntimeError(
+                f"{spec.name}: {relative} was built from a dirty tree "
+                "(embedded vcs.modified=true); refusing to attest"
+            )
+        if metadata.get("vcs.revision") != head:
+            raise RuntimeError(
+                f"{spec.name}: {relative} embeds vcs.revision="
+                f"{metadata.get('vcs.revision')}, expected clean build HEAD {head}"
+            )
+    return {"source_vcs_revision": head, "outputs": outputs}
+
+
 def record(spec: HelperSpec) -> Path:
     """Write the build-identity receipt immediately after a successful build."""
     if spec.receipt_path is None:
@@ -234,6 +287,8 @@ def record(spec: HelperSpec) -> Path:
             for path in binaries
         },
     }
+    if spec.name == "go_ssa":
+        receipt["go_build_provenance"] = _go_build_provenance(spec, binaries)
     out = REPO_ROOT / spec.receipt_path
     out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return out
@@ -357,6 +412,59 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
                 f"receipted {str(recorded_binaries[rel])[:12]}; the binary changed "
                 f"without a re-recorded build identity."
             )
+    if spec.name == "go_ssa":
+        provenance = receipt.get("go_build_provenance")
+        if not isinstance(provenance, dict):
+            problems.append(
+                "go_ssa: receipt lacks embedded Go build/VCS provenance"
+            )
+            return problems
+        source_revision = provenance.get("source_vcs_revision")
+        recorded_outputs = provenance.get("outputs")
+        if not isinstance(source_revision, str) or not isinstance(
+            recorded_outputs, dict
+        ):
+            problems.append("go_ssa: malformed Go build/VCS provenance")
+            return problems
+        for path in binaries:
+            rel = str(path.relative_to(REPO_ROOT))
+            try:
+                actual_metadata = _go_binary_build_metadata(path)
+            except RuntimeError as exc:
+                problems.append(str(exc))
+                continue
+            recorded_metadata = recorded_outputs.get(rel)
+            if actual_metadata != recorded_metadata:
+                problems.append(
+                    f"go_ssa: {rel} embedded Go build metadata differs from receipt"
+                )
+            if actual_metadata.get("vcs.modified") is not False:
+                problems.append(
+                    f"go_ssa: {rel} embeds vcs.modified=true; dirty builds cannot attest"
+                )
+            if actual_metadata.get("vcs.revision") != source_revision:
+                problems.append(
+                    f"go_ssa: {rel} embeds {actual_metadata.get('vcs.revision')}, "
+                    f"not receipted source revision {source_revision}"
+                )
+        if git_available() and isinstance(source_revision, str):
+            try:
+                _git("cat-file", "-e", f"{source_revision}^{{commit}}")
+                changed_after_build = _git(
+                    "diff",
+                    "--name-only",
+                    f"{source_revision}..HEAD",
+                    "--",
+                    *[str(path.relative_to(REPO_ROOT)) for path in source_files(spec)],
+                ).splitlines()
+            except RuntimeError as exc:
+                problems.append(f"go_ssa: invalid source VCS identity: {exc}")
+            else:
+                if changed_after_build:
+                    problems.append(
+                        "go_ssa: source changed after embedded build revision "
+                        f"{source_revision[:12]}: {', '.join(changed_after_build)}"
+                    )
     return problems
 
 

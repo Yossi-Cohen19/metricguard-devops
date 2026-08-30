@@ -25,7 +25,7 @@ set -euo pipefail
 OUT="${1:?usage: stage_darwin_toolchains.sh <out-root>}"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
-GO_VERSION=1.26.1
+GO_VERSION=1.27.0
 DOTNET_SDK_VERSION=10.0.302
 TEMURIN_TAG="jdk-25.0.2+10"
 MAVEN_VERSION=3.9.14

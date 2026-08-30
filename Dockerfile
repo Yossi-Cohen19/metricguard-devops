@@ -6,7 +6,7 @@
 # API; 14 tree-sitter wired DFAs + 8 native-parser DFAs).
 #
 # Stages:
-#   1. go-builder  — golang:1.25-bookworm builds mg-go-ssa for $TARGETARCH.
+#   1. go-builder  — golang:1.27-bookworm builds mg-go-ssa for $TARGETARCH.
 #   2. cs-builder  — dotnet/sdk:10.0 publishes mg-cs-ssa self-contained
 #                    (Roslyn assemblies bundled, no .NET runtime needed
 #                    in the runtime stage).
@@ -53,7 +53,7 @@ ARG MG_VERSION=dev
 ARG MG_ENGINE_COMMIT=
 
 # ── Stage 1: Go builder ─────────────────────────────────────────────────────
-FROM golang:1.25-bookworm AS go-builder
+FROM golang:1.27-bookworm AS go-builder
 ARG TARGETARCH
 ARG MG_VERSION
 WORKDIR /src
@@ -247,7 +247,10 @@ RUN sed -i "s/^ENGINE_VERSION = \"\"$/ENGINE_VERSION = \"${MG_VERSION}\"/" \
          && grep -q "^ENGINE_COMMIT = \"${MG_ENGINE_COMMIT}\"$" /app/metricguard/core/_build_info.py; \
        fi
 
-USER appuser
+# GitHub Docker actions must use the image's default root user so the runner's
+# mounted /github/workspace and /github/home directories remain accessible.
+# The least-privilege account stays available for direct container use with
+# `docker run --user appuser ...` when the caller controls mount permissions.
 
 # GitHub Actions mounts the caller workspace at /github/workspace.
 WORKDIR /github/workspace

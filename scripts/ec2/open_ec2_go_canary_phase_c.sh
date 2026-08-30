@@ -250,8 +250,8 @@ dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm j
 yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
-# Install Go 1.26.1
-curl -sSL https://go.dev/dl/go1.26.1.linux-arm64.tar.gz | tar -C /usr/local -xz
+# Install Go 1.27.0
+curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 echo "Go: \$(go version)"
 
