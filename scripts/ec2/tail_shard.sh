@@ -12,6 +12,26 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=scripts/ec2/tail_shard_s3_monitor.sh
 source "${SCRIPT_DIR}/tail_shard_s3_monitor.sh"
 
+# Rich-bar wrapper for the S3 monitor path (viewer-only). The canonical
+# corpus fleets are egress-only (no SSH), so tails stream the shard's
+# live.log from S3 — pipe that stream through the local renderer when
+# stdout is a TTY so the raw lines stay verbatim with a progress bar at
+# the bottom. pipefail preserves the monitor's green/red exit.
+MG_TAIL_RENDERER="${SCRIPT_DIR}/tail_progress_renderer.py"
+MG_TAIL_PYBIN="${SCRIPT_DIR}/../../.venv/bin/python"
+[ -x "$MG_TAIL_PYBIN" ] || MG_TAIL_PYBIN="$(command -v python3 || true)"
+MG_TAIL_RENDER_OK=0
+if [ -t 1 ] && [ -f "$MG_TAIL_RENDERER" ] && [ -n "$MG_TAIL_PYBIN" ] && "$MG_TAIL_PYBIN" -c 'import rich' 2>/dev/null; then
+  MG_TAIL_RENDER_OK=1
+fi
+mg_monitor_shard_via_s3_rendered() {
+  if [ "$MG_TAIL_RENDER_OK" = 1 ]; then
+    metricguard_monitor_shard_via_s3 "$@" | "$MG_TAIL_PYBIN" "$MG_TAIL_RENDERER" --shard "$3"
+  else
+    metricguard_monitor_shard_via_s3 "$@"
+  fi
+}
+
 if [ ! -f "$SIDECAR" ]; then
   echo "ERROR: $SIDECAR not found." >&2
   echo "       Launch a scan first: scripts/ec2/open_ec2_active_findings_scan.sh <round>" >&2
@@ -52,7 +72,7 @@ done
 
 if [ -z "$IP" ] || [ "$IP" = "None" ]; then
   echo "No running IP resolved for ${TAG}; checking durable round status."
-  metricguard_monitor_shard_via_s3 "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
+  mg_monitor_shard_via_s3_rendered "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
   exit $?
 fi
 
@@ -69,7 +89,7 @@ if ! ssh \
   -o UserKnownHostsFile=/dev/null \
   -i "${HOME}/.ssh/${KEY_NAME}.pem" \
   "ec2-user@${IP}" true >/dev/null 2>&1; then
-  metricguard_monitor_shard_via_s3 "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
+  mg_monitor_shard_via_s3_rendered "${ROUND}" "${REGION}" "S${SHARD}" "${TAG}"
   exit $?
 fi
 
