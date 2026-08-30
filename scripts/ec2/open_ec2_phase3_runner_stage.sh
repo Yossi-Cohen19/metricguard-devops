@@ -34,6 +34,13 @@ S3_BUCKET="s3://metricguard-mega-scans-REDACTED"
 FLEET_PREFIX="phase3-fleet-${RUN_ID}"
 R8_PREFIX="phase3-provision-20260723-r8"
 REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=6000
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
 
 CARRIER_SHA="cfbeccbf15742ac445a5e8741b5b294d21cf1135"
 FREEZE_SHA="d836ffa1971fade53a2df480223db2a752073436"
@@ -54,7 +61,11 @@ if [ "$CONTROL" = "1" ]; then
   # sha becomes PHASE3_CONTROL_RUNNER_ATTESTATION_SHA256). Derived from the
   # replica-a attestation: same measured trees, control identity.
   INSTANCE_TYPE="${MG_INSTANCE_TYPE:-m7i.xlarge}"
-  ATTESTATION="$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-control.json"
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    ATTESTATION=$(mktemp)
+  else
+    ATTESTATION="$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-control.json"
+  fi
   python3 - "$REPO_ROOT/factory/runner-fleet/attestations/runner-attestation-linux-$ARCH-a.json" "$ATTESTATION" <<'PY'
 import json, pathlib, sys
 source = json.loads(pathlib.Path(sys.argv[1]).read_text())
@@ -114,6 +125,7 @@ PY
 echo "== runner: $BUILDER_ID  AMI: $AMI_ID (owner $AMI_OWNER)  type: $INSTANCE_TYPE"
 echo "== attestation sha: $ATTESTATION_SHA"
 
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
 echo "== one-time fleet inputs (idempotent uploads)"
 if ! aws s3 ls "$S3_BUCKET/$FLEET_PREFIX/common/fixture-bundle.tar" --region "$REGION" >/dev/null 2>&1; then
   aws s3 cp ~/phase3-fixture-repositories-bundle/bundle.tar \
@@ -185,6 +197,12 @@ SG_ID=$(aws ec2 describe-security-groups --region "$REGION" \
   --filters Name=vpc-id,Values="$VPC_ID" Name=group-name,Values=metricguard-benchmark-no-ingress \
   --query 'SecurityGroups[0].GroupId' --output text)
 [ -n "$SG_ID" ] && [ "$SG_ID" != "None" ]
+else
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  SUBNET_ID="validation-only"
+  SG_ID="validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+fi
 
 UD=$(mktemp)
 cat > "$UD" <<EOF
@@ -210,6 +228,17 @@ MG_EXPECT_RUNTIME_BASE_SHA256="$RUNTIME_BASE_SHA" \
 MG_DEP_BUNDLES="$DEP_BUNDLE_NAMES" \
 bash /root/stage.sh
 EOF
+
+USER_DATA_BYTES=$(LC_ALL=C wc -c < "$UD" | tr -d '[:space:]')
+echo "  [${ARCH}-${REPLICA}] User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
+if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+  echo "ERROR: ${ARCH}-${REPLICA} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget" >&2
+  exit 2
+fi
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All Phase 3 runner-stage user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
+  exit 0
+fi
 
 IID=$(aws ec2 run-instances --region "$REGION" \
   --image-id "$AMI_ID" --instance-type "$INSTANCE_TYPE" --key-name "$KEY_NAME" \

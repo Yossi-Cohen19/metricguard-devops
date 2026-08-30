@@ -26,6 +26,8 @@ S3_BUCKET="metricguard-mega-scans-REDACTED"
 BRANCH="${MG_SCAN_BRANCH:-}"
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-360}"
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=12000
 if ! [[ "$BRANCH" =~ ^[0-9a-fA-F]{40}$ ]]; then
   echo "ERROR: MG_SCAN_BRANCH must be a full 40-hex commit SHA." >&2
   exit 2
@@ -147,11 +149,6 @@ exec > /var/log/metricguard-benchmark.log 2>&1
 set -euo pipefail
 set -x
 
-# ──────────────────────────────────────────────────────────────
-# 0. Time setup — Asia/Jerusalem so RUN_ID + logs + scan output
-#    use local time (matches scripts/ec2/open_ec2_active_findings_scan.sh
-#    which sets TZ=Asia/Jerusalem on its scan invocation).
-# ──────────────────────────────────────────────────────────────
 timedatectl set-timezone Asia/Jerusalem 2>/dev/null || \
   ln -sf /usr/share/zoneinfo/Asia/Jerusalem /etc/localtime || true
 export TZ=Asia/Jerusalem
@@ -162,8 +159,9 @@ S3_SUBDIR="__S3_SUBDIR__"
 SCAN_REF="__BRANCH__"
 BUCKET="metricguard-mega-scans-REDACTED"
 RUN_ID="run-$(date +%Y-%m-%d-%H%M%S)-${S3_SUBDIR}-${SCAN_REF:0:12}-$$"
+ROOT=/opt/MetricGuard
+S3ROOT="s3://${BUCKET}/${RUN_ID}"
 
-# Every bootstrap/scan failure writes a durable marker and terminates the spot.
 publish_failure() {
   reason="$1"
   rc="$2"
@@ -173,10 +171,8 @@ publish_failure() {
   printf 'FAILED reason=%s exit=%s trap_dir=%s run_id=%s requested_engine=%s engine=%s\n' \
     "$reason" "$rc" "$TRAP_DIR" "$RUN_ID" "$SCAN_REF" "$engine_sha" \
     > /tmp/trap_benchmark_failed
-  aws s3 cp /tmp/trap_benchmark_failed \
-    "s3://${BUCKET}/${RUN_ID}/_FAILED" --region us-east-1 || true
-  aws s3 cp /var/log/metricguard-benchmark.log \
-    "s3://${BUCKET}/${RUN_ID}/ec2_run.log" --region us-east-1 || true
+  aws s3 cp /tmp/trap_benchmark_failed "$S3ROOT/_FAILED" --region us-east-1 || true
+  aws s3 cp /var/log/metricguard-benchmark.log "$S3ROOT/ec2_run.log" --region us-east-1 || true
 }
 benchmark_exit() {
   rc=$?
@@ -190,8 +186,6 @@ benchmark_exit() {
   shutdown -h now || true
 }
 trap benchmark_exit EXIT
-# Kernel shutdown is a backstop. The independent watchdog emits _FAILED first,
-# then requests shutdown; a final forced halt prevents a wedged shutdown path.
 shutdown -h +$(( __MAX_MINUTES__ + 2 )) \
   "MetricGuard trap watchdog backstop" || true
 (
@@ -209,29 +203,18 @@ echo "Detected $CORES cores"
 echo "Arch: $(uname -m)"
 echo "RAM: $(free -h | awk '/Mem:/{print $2}')"
 
-# ──────────────────────────────────────────────────────────────
-# 1. Install Deps (AL2023 ARM64)
-# ──────────────────────────────────────────────────────────────
-dnf install -y python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
-yum install -y python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu 2>/dev/null || \
+PKGS="python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu"
+dnf install -y $PKGS 2>/dev/null || yum install -y $PKGS 2>/dev/null || \
 echo "WARN: package install had issues, continuing..."
 
-# Pin the analyzer builder to the module directive; distro golang may lag it.
 curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 
-# Install .NET 10 SDK for C# SSA (ARM64)
 curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 
-# ──────────────────────────────────────────────────────────────
-# 2. Get GitHub Token
-# D3.9: disable tracing around the secret so the token never reaches the
-# benchmark log / CloudWatch, and pass it to the private clone via a one-shot
-# http.extraheader (not embedded in the URL, no persistent global config).
-# ──────────────────────────────────────────────────────────────
 REGION="us-east-1"
-set +x  # stop tracing — secret region
+set +x
 GH_TOKEN=$(aws secretsmanager get-secret-value \
   --secret-id metricguard/staging/github-token \
   --region "$REGION" \
@@ -242,9 +225,6 @@ if [ -z "$GH_TOKEN" ]; then
   exit 1
 fi
 
-# ──────────────────────────────────────────────────────────────
-# 3. Clone & Setup
-# ──────────────────────────────────────────────────────────────
 cd /opt
 GH_AUTH=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
 git clone \
@@ -259,7 +239,7 @@ if [ "$HEAD_SHA_NORMALIZED" != "$SCAN_REF" ]; then
   exit 1
 fi
 unset GH_TOKEN GH_AUTH
-set -x  # resume tracing — secret no longer in scope
+set -x
 echo "=== cloned ref ${SCAN_REF} @ commit ${HEAD_SHA} ==="
 
 python3.11 -m venv .venv
@@ -267,16 +247,14 @@ source .venv/bin/activate
 pip install --no-cache-dir --upgrade pip
 pip install --no-cache-dir -e ".[pro]" || pip install --no-cache-dir -e ".[semgrep,rich]" || pip install --no-cache-dir -e .
 
-# Go SSA binary — rebuild for Linux ARM64
 export HOME=/root
 export GOPATH=/root/go
 export GOMODCACHE=/root/go/pkg/mod
 export GOCACHE=/root/.cache/go-build
 cd metricguard/scanners/deep_scan/go/analyzer
 go build -o mg-go-ssa . || echo "WARN: Go SSA build failed"
-cd /opt/MetricGuard
+cd "$ROOT"
 
-# Build TS SSA engine
 cd metricguard/scanners/deep_scan/typescript
 npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || { echo "ERROR: TS SSA npm ci failed"; exit 1; }
 npm run build --silent || { echo "ERROR: TS SSA build failed"; exit 1; }
@@ -285,15 +263,8 @@ git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_typ
 TS_SSA_SHA=$(sha256sum mg-ts-taint.js | awk '{print $1}')
 printf '{"engine_source":"%s","ts_js_sha256":"%s"}\n' \
   "$HEAD_SHA" "$TS_SSA_SHA" > /tmp/ts_ssa_build_provenance.json
-cd /opt/MetricGuard
+cd "$ROOT"
 
-# Build Java SSA engine (fat JAR — arch-independent)
-#
-# Resolve the jar by VERSION GLOB, never a hardcoded version: the pom tracks
-# the product version, so hardcoded `mg-java-ssa-1.0.0.jar` silently stopped
-# resolving, and `|| echo WARN` swallowed it — the benchmark then ran with NO
-# Java SSA (health_status=no_build_manifest, analyzed=0). Fail closed and
-# verify structurally, matching build_ec2_ssa_engines.sh.
 echo "=== Building Java SSA ==="
 export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64
 cd metricguard/scanners/deep_scan/java
@@ -313,40 +284,28 @@ grep -qx 'io/metricguard/ssa/Main.class' /tmp/mg-java-ssa.entries || {
   exit 1
 }
 echo "Java SSA jar: $(basename "$JAVA_BUILT_JAR") -> mg-java-ssa.jar"
-cd /opt/MetricGuard
+cd "$ROOT"
 
-# Build C# SSA engine for Linux ARM64
 echo "=== Building C# SSA ==="
 cd metricguard/scanners/deep_scan/csharp
 dotnet publish -c Release --self-contained -r linux-arm64 \
   -p:PublishSingleFile=true -p:PublishReadyToRun=false \
   -o /tmp/mg-cs-ssa-publish 2>&1 && cp /tmp/mg-cs-ssa-publish/mg-cs-ssa . || echo "WARN: C# SSA build failed"
-cd /opt/MetricGuard
+cd "$ROOT"
 
-# Pre-warm Go module cache when scanning the main Traps/ tree (Go traps
-# live under Traps/go/; the enterprise SSA tree has its own structure).
 if [ -d "${TRAP_DIR}/go" ]; then
   echo "Pre-building Go module cache for ${TRAP_DIR}/go/..."
   cd "${TRAP_DIR}/go" && go mod download 2>/dev/null && go build ./... 2>/dev/null || true
-  cd /opt/MetricGuard
+  cd "$ROOT"
 fi
 
 export FORCE_COLOR=1
-# Bypass license refusal-gate for benchmark runs (matches active-findings
-# launcher line 563 which sets MG_FORCE_ENTERPRISE=1 on its scan env).
-# Without this, post-PR-#13 engines exit 2 in <2s with "No license found".
 export MG_FORCE_ENTERPRISE=1
-# Internal/benchmark scan: emit the FULL JSON envelope (raw findings) — this
-# launcher invokes `metricguard scan` directly (not via oss_scan_simple.sh), and
-# trap evaluation reads `findings`. Customer scans default to public-only.
 export MG_RAW_JSON=1
 
 metricguard scan --help > /dev/null 2>&1
 echo "Engine ready: $(metricguard --version 2>/dev/null || echo 'unknown')"
 
-# ──────────────────────────────────────────────────────────────
-# 4. Config
-# ──────────────────────────────────────────────────────────────
 WORKERS=$((CORES * 80 / 100))
 [ "$WORKERS" -lt 10 ] && WORKERS=10
 
@@ -355,9 +314,6 @@ echo "Trap files in ${TRAP_DIR}: $(find ${TRAP_DIR}/ -type f | wc -l)"
 
 START_TIME=$(date +%s)
 
-# ──────────────────────────────────────────────────────────────
-# 5. Scan the trap dir
-# ──────────────────────────────────────────────────────────────
 echo "Scanning ${TRAP_DIR}/ ..."
 set +e
 metricguard scan "${TRAP_DIR}/" \
@@ -374,25 +330,10 @@ fi
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 echo "Scan time: ${ELAPSED}s ($((ELAPSED / 60))m)"
-# Preserve the scan report BEFORE the health gate can abort the run.
-#
-# The health validator runs under `set -e`, so a failure used to kill the
-# script before the uploads — destroying a completed multi-minute scan's only
-# artifact and leaving nothing to diagnose from but the log. Upload first,
-# gate second: the gate stays fail-closed (a health failure still marks the
-# run _FAILED and exits non-zero), but the evidence survives. Same reasoning
-# moved the gate to section 8 — the scorecard IS the deliverable, so a gate
-# ahead of it destroys the measurement.
 echo "Preserving scan report before health gate ..."
-aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json" || \
+aws s3 cp Reports/mega_scan.json "$S3ROOT/mega_scan.json" || \
   echo "WARN: pre-gate report upload failed"
 
-# ──────────────────────────────────────────────────────────────
-# 6. Evaluate & Print Scorecard
-# ──────────────────────────────────────────────────────────────
-# Traps_enterprise_ssa_pri has its own evaluator that knows about the
-# cross-module wrapper schema; the main Traps/ tree uses the standard
-# scorecard. Pick the right one by trap-dir name.
 if [ "${TRAP_DIR}" = "Traps_enterprise_ssa_pri" ]; then
   EVAL_SCRIPT="scripts/benchmark/eval_enterprise_traps.py"
 else
@@ -420,28 +361,15 @@ for lang, d in sorted(sc.get('per_language', {}).items(), key=lambda x: x[1].get
     print(f'  {lang:<12} {d.get(\"success_rate_pct\", 0):>5.1f}%  TP={d.get(\"tp\", 0):>3} TN={d.get(\"tn\", 0):>3} FP={d.get(\"fp\", 0):>3} FN={d.get(\"fn\", 0):>3}')
 "
 
-# ──────────────────────────────────────────────────────────────
-# 7. Upload ALL reports to S3 (trap-dir-namespaced prefix)
-# ──────────────────────────────────────────────────────────────
-echo "Uploading to s3://$BUCKET/$RUN_ID/ ..."
+echo "Uploading to $S3ROOT/ ..."
 
-# Scorecard + scan report
-aws s3 cp Reports/benchmark_scorecard.json "s3://$BUCKET/$RUN_ID/benchmark_scorecard.json"
-aws s3 cp Reports/mega_scan.json "s3://$BUCKET/$RUN_ID/mega_scan.json"
-aws s3 cp /tmp/ts_ssa_build_provenance.json \
-  "s3://$BUCKET/$RUN_ID/ts_ssa_build_provenance.json"
+aws s3 cp Reports/benchmark_scorecard.json "$S3ROOT/benchmark_scorecard.json"
+aws s3 cp Reports/mega_scan.json "$S3ROOT/mega_scan.json"
+aws s3 cp /tmp/ts_ssa_build_provenance.json "$S3ROOT/ts_ssa_build_provenance.json"
 
-# EC2 run log
 cp /var/log/metricguard-benchmark.log Reports/ec2_run.log 2>/dev/null || true
-aws s3 cp Reports/ec2_run.log "s3://$BUCKET/$RUN_ID/ec2_run.log"
+aws s3 cp Reports/ec2_run.log "$S3ROOT/ec2_run.log"
 
-# 8. SSA health gate — fail-closed, AFTER every artifact is durable.
-#
-# --source-root makes the Java assertion corpus-aware: Traps/ has 770 .java
-# files and zero build manifests, so no_build_manifest is the only correct
-# answer there. That class is accepted ONLY when the validator's own census
-# proves zero manifests AND the receipt matches exactly; a corpus that HAS
-# manifests yet analyses zero projects stays fatal.
 set +e
 python3 scripts/ec2/validate_ts_ssa_shard_health.py \
   --single-report Reports/mega_scan.json --source-root "${TRAP_DIR}"
@@ -449,22 +377,18 @@ SSA_HEALTH_RC=$?
 set -e
 if [ "$SSA_HEALTH_RC" -ne 0 ]; then
   echo "ERROR: SSA health validation failed (exit $SSA_HEALTH_RC)" >&2
-  echo "Artifacts preserved at s3://$BUCKET/$RUN_ID/ for diagnosis." >&2
+  echo "Artifacts preserved at $S3ROOT/ for diagnosis." >&2
   exit "$SSA_HEALTH_RC"
 fi
 
 printf 'TRAP_COMPLETE trap_dir=%s elapsed=%s requested_engine=%s engine=%s ts_health=healthy\n' \
   "$TRAP_DIR" "$ELAPSED" "$SCAN_REF" "$HEAD_SHA" > /tmp/trap_benchmark_done
-aws s3 cp /tmp/trap_benchmark_done "s3://$BUCKET/$RUN_ID/_DONE"
+aws s3 cp /tmp/trap_benchmark_done "$S3ROOT/_DONE"
 
 echo ""
 echo "Done! Scan time: ${ELAPSED}s ($((ELAPSED / 60))m) — ${TRAP_DIR}"
-echo "Results: s3://$BUCKET/$RUN_ID/"
+echo "Results: $S3ROOT/"
 
-# Auto-terminate after S3 upload. The spot was launched with
-# --instance-initiated-shutdown-behavior=terminate, so this fires the
-# stop+terminate sequence. Matches the active-findings launcher's
-# user-data trailer at line 591 of open_ec2_active_findings_scan.sh.
 echo "Shutting down — S3 upload is the durable handoff."
 kill "$WATCHDOG_PID" 2>/dev/null || true
 shutdown -c 2>/dev/null || true
@@ -490,10 +414,10 @@ for TRAP_DIR in "${TRAP_DIRS[@]}"; do
   USER_DATA="${USER_DATA//__BRANCH__/$BRANCH}"
   USER_DATA="${USER_DATA//__MAX_MINUTES__/$INSTANCE_MAX_MINUTES}"
 
-  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
-  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
-  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
-    echo "ERROR: ${TRAP_DIR} user data exceeds EC2's 16384-byte limit." >&2
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+    echo "ERROR: ${TRAP_DIR} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget." >&2
     exit 2
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
@@ -528,7 +452,7 @@ for TRAP_DIR in "${TRAP_DIRS[@]}"; do
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-  echo "All trap user-data payloads fit EC2's 16384-byte limit."
+  echo "All trap user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
   exit 0
 fi
 

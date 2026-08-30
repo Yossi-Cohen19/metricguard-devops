@@ -62,6 +62,8 @@ SCAN_TIMEOUT=14400
 DISK_SIZE=300
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-300}"
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=10000
 if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
   exit 2
@@ -342,10 +344,10 @@ shutdown -h now
 USERDATA_EOF
 )
 
-  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
-  echo "  User data: ${USER_DATA_BYTES}/16384 bytes"
-  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
-    echo "ERROR: shard S${SHARD} user data exceeds EC2's 16384-byte limit (${USER_DATA_BYTES})." >&2
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget (${USER_DATA_BYTES})." >&2
     exit 2
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
@@ -372,7 +374,7 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-  echo "All M2+M3 user-data payloads fit EC2's 16384-byte limit."
+  echo "All M2+M3 user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
   exit 0
 fi
 

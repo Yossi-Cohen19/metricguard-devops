@@ -62,6 +62,13 @@ fi
 SCAN_TIMEOUT=14400
 DISK_SIZE=200                           # TS repos are smaller than the Go monorepos
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-300}"
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=10000
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # 7 TS canary repos — active MG-TS-016/017 span-attribute rows
@@ -112,6 +119,12 @@ echo ""
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  AMI_ID="validation-only"
+  SG_ID="validation-only"
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+else
 AMI_ID=$(aws ec2 describe-images --region "$REGION" --owners amazon \
   --filters "Name=name,Values=al2023-ami-2023*-arm64" "Name=state,Values=available" \
   --query 'Images | sort_by(@, &CreationDate) | [-1].ImageId' --output text)
@@ -139,6 +152,7 @@ PROFILE_ARN=$(aws iam get-instance-profile --instance-profile-name "$PROFILE_NAM
   --query 'InstanceProfile.Arn' --output text 2>/dev/null || echo "")
 echo "IAM Profile: $PROFILE_ARN"
 echo ""
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # Launch shards (ON-DEMAND — no --instance-market-options)
@@ -287,6 +301,16 @@ shutdown -h now
 USERDATA_EOF
 )
 
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget (${USER_DATA_BYTES})." >&2
+    exit 2
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    continue
+  fi
+
   INSTANCE_ID=$(aws ec2 run-instances --region "$REGION" --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" --key-name "$KEY_NAME" --security-group-ids "$SG_ID" \
     --subnet-id "$SUBNET_ID" --associate-public-ip-address \
@@ -304,6 +328,11 @@ USERDATA_EOF
   fi
   sleep 2
 done
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All Phase 3 TS user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
+  exit 0
+fi
 
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 

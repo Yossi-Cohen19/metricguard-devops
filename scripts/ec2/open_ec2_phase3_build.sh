@@ -125,6 +125,8 @@ ALLOW_VULN="${MG_ALLOW_VULN:-0}"
 BUILD_OCI="${MG_BUILD_OCI:-0}"
 SPOT_ONLY="${MG_SPOT_ONLY:-0}"
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=6000
 ATTEMPT_ID="${MG_BUILD_ATTEMPT_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 
 for _num in "$BUILD_JOBS" "$MODULE_TIMEOUT_MIN" "$INSTANCE_MAX_MINUTES" "$EXPECT_FILE_COUNT"; do
@@ -377,15 +379,15 @@ bash /opt/phase3_build_remote.sh
 USERDATA_EOF
 )
 
-  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c)
-  echo "  [${A}] user data: ${USER_DATA_BYTES}/16384 bytes"
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  [${A}] User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
   if [ -n "${MG_DUMP_USER_DATA_DIR:-}" ]; then
     mkdir -p "${MG_DUMP_USER_DATA_DIR}"
     printf '%s\n' "$USER_DATA" > "${MG_DUMP_USER_DATA_DIR}/user_data_${A}.sh"
     echo "  [${A}] rendered payload → ${MG_DUMP_USER_DATA_DIR}/user_data_${A}.sh"
   fi
-  if [ "$USER_DATA_BYTES" -gt 16384 ]; then
-    echo "ERROR: ${A} user data exceeds EC2's 16384-byte limit" >&2
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+    echo "ERROR: ${A} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget" >&2
     exit 2
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
@@ -468,7 +470,7 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-  echo "All user-data payloads fit EC2's 16384-byte limit."
+  echo "All Phase 3 build user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
   exit 0
 fi
 

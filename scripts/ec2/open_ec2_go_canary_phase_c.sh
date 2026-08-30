@@ -61,6 +61,13 @@ DISK_SIZE=400
 # parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
 # observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
+VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
+USER_DATA_LIMIT_BYTES=16384
+USER_DATA_BUDGET_BYTES=13000
+if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
 
 # R934 Sprint 6 v8 Phase 2.5 — normalized-baseline gate. When
 # MG_V8_DEMOTION_LOGIC=0 is set in the launcher env, every shard runs the
@@ -148,6 +155,12 @@ echo ""
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  AMI_ID="validation-only"
+  SG_ID="validation-only"
+  PROFILE_ARN="arn:aws:iam::000000000000:instance-profile/validation-only"
+  echo "AWS preflight skipped (MG_VALIDATE_USER_DATA_ONLY=1)."
+else
 AMI_ID=$(aws ec2 describe-images \
   --region "$REGION" \
   --owners amazon \
@@ -210,6 +223,7 @@ if [ -z "$PROFILE_ARN" ] || [ "$PROFILE_ARN" = "None" ]; then
 fi
 echo "IAM Profile: $PROFILE_ARN"
 echo ""
+fi
 
 # ──────────────────────────────────────────────────────────────────
 # Launch shards
@@ -419,6 +433,16 @@ shutdown -h now
 USERDATA_EOF
 )
 
+  USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
+  echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes (budget ${USER_DATA_BUDGET_BYTES})"
+  if [ "$USER_DATA_BYTES" -gt "$USER_DATA_BUDGET_BYTES" ]; then
+    echo "ERROR: shard S${SHARD} user data exceeds its ${USER_DATA_BUDGET_BYTES}-byte budget (${USER_DATA_BYTES})." >&2
+    exit 2
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    continue
+  fi
+
   INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
     --image-id "$AMI_ID" \
@@ -445,6 +469,11 @@ USERDATA_EOF
 
   sleep 2  # stagger to avoid clone storms
 done
+
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "All Go Phase C user-data payloads fit their ${USER_DATA_BUDGET_BYTES}-byte budget."
+  exit 0
+fi
 
 [ ${#FAILED_SHARDS[@]} -gt 0 ] && echo "WARNING: ${#FAILED_SHARDS[@]} shards failed: ${FAILED_SHARDS[*]}"
 
