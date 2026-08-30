@@ -1373,53 +1373,51 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #  * the content-integrity gate is warn-only (why: the script's docstring).
   #  * clone pins (MG_REPO_PINS_FILE) are applied in the clone loop before the
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
+  #  * P/D/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
+  #    canonical names are restored before the pinned shard helper is sourced.
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
-exec > /var/log/metricguard-shard-S${SHARD}-active.log 2>&1
+L=/var/log/metricguard-shard-S${SHARD}-active.log
+exec > "\$L" 2>&1
 set -euo pipefail
 set -x
 
 ENGINE_REV="${BRANCH}"
-ACTIVE_SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
-REPORT_DIR="/opt/MetricGuard/Reports/oss_${ROUND}"
-export REGION="${REGION}"
-EXPECTED_MAP_SHA="${SHARD_MAP_SHA}"
-ATTEMPT_ID="${ATTEMPT_ID}"
+P="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
+D="/opt/MetricGuard/Reports/oss_${ROUND}"
+M="${SHARD_MAP_SHA}"
+A="${ATTEMPT_ID}"
+V=/tmp/shard_provenance.json
+X=/tmp/shard_failed
+F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
-PROVENANCE_EXIT_PREFIX="\${ACTIVE_SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
-export MG_SCAN_ROUND="${ROUND}"
-export MG_SCAN_SHARD_ID="S${SHARD}"
-export MG_SCAN_ATTEMPT_ID="${ATTEMPT_ID}"
-export MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV"
-export MG_SCAN_SHARD_MAP_SHA256="${SHARD_MAP_SHA}"
+export REGION="${REGION}" MG_SCAN_ROUND="${ROUND}" MG_SCAN_SHARD_ID="S${SHARD}" \
+  MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
+  MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}}\n' \
-  "\$ENGINE_REV" "S${SHARD}" "${ATTEMPT_ID}" "${ROUND}" "${SHARD_MAP_SHA}" \
-  > /tmp/shard_provenance.json
+  "\$ENGINE_REV" "S${SHARD}" "\$A" "${ROUND}" "\$M" > "\$V"
+cp3() { aws s3 cp "\$1" "\$2" --region "\$REGION" || true; }
 active_shard_exit() {
   _exit_rc=\$?
   trap - EXIT
   [ "\$_exit_rc" -ne 0 ] || return
   set +e
-  kill "\${WATCHDOG_PID:-}" 2>/dev/null || true
-  kill "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
-  kill "\${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
-  kill "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
+  kill "\${WATCHDOG_PID:-}" "\${LIVE_LOG_UPLOAD_PID:-}" \
+    "\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
   wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
   [ ! -e /tmp/mg_spot_interrupted ] || return
   _exit_engine="\${HEAD_SHA:-unverified}"
-  _exit_map="\${EXPECTED_MAP_SHA}"
-  _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\${ACTIVE_SHARD_PREFIX}}"
+  _exit_map="\${EXPECTED_MAP_SHA:-\$M}"
+  _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\$F}"
   printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=${BRANCH} engine=%s map=%s attempt=${ATTEMPT_ID}\n' \
-    "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > /tmp/shard_failed
+    "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > "\$X"
   if declare -F mg_publish_active_shard_failure >/dev/null 2>&1; then
-    mg_publish_active_shard_failure "\${REPORT_DIR}" "\${_exit_prefix}" \
-      "\${ACTIVE_SHARD_PREFIX}" "${ATTEMPT_ID}"
+    mg_publish_active_shard_failure "\$D" "\$_exit_prefix" "\$P" "\$A"
   else
-    aws s3 cp /tmp/shard_provenance.json "\${_exit_prefix}/shard_provenance.json" --region ${REGION} || true
-    aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
-      "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.log" --region ${REGION} || true
-    aws s3 cp /tmp/shard_failed "\${_exit_prefix}/_FAILED" --region ${REGION} || true
-    aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true
+    cp3 "\$V" "\$_exit_prefix/shard_provenance.json"
+    cp3 "\$L" "\$P/shard-S${SHARD}.log"
+    cp3 "\$X" "\$_exit_prefix/_FAILED"
+    cp3 "\$X" "\$P/_FAILED"
   fi
   shutdown -h now || true
 }
@@ -1427,21 +1425,20 @@ trap active_shard_exit EXIT
 
 ( set +x
   while true; do
-    aws s3 cp /var/log/metricguard-shard-S${SHARD}-active.log \
-      "\${ACTIVE_SHARD_PREFIX}/shard-S${SHARD}.live.log" \
+    aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
       --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
     sleep 10
   done ) &
 LIVE_LOG_UPLOAD_PID=\$!
 
-( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >/tmp/shard_failed; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX}" diagnostic-only failed || true; else aws s3 cp /tmp/shard_provenance.json "\${PROVENANCE_EXIT_PREFIX}/shard_provenance.json" --region ${REGION} || true; fi; aws s3 cp /tmp/shard_failed "\${PROVENANCE_EXIT_PREFIX}/_FAILED" --region ${REGION} || true; aws s3 cp /tmp/shard_failed "\${ACTIVE_SHARD_PREFIX}/_FAILED" --region ${REGION} || true; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >"\$X"; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX:-\$F}" diagnostic-only failed || true; else cp3 "\$V" "\$F/shard_provenance.json"; fi; cp3 "\$X" "\$F/_FAILED"; cp3 "\$X" "\$P/_FAILED"; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
 WATCHDOG_PID=\$!
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 
-dnf install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || \
-yum install -y -q python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu > /dev/null 2>&1 || true
+PKGS="python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
+dnf install -y -q \$PKGS > /dev/null 2>&1 || yum install -y -q \$PKGS > /dev/null 2>&1 || true
 echo "=== dnf/yum install done ==="
 
 curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
@@ -1478,9 +1475,8 @@ export MG_ENGINE_COMMIT="\${HEAD_SHA}"
 source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
 [ -r /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh ] || exit 1
 source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
-mg_start_spot_interruption_monitor "\${ACTIVE_SHARD_PREFIX}" "${ATTEMPT_ID}" \
-  "\${REPORT_DIR}" /var/log/metricguard-shard-S${SHARD}-active.log \
-  "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
+EXPECTED_MAP_SHA="\$M"
+mg_start_spot_interruption_monitor "\$P" "\$A" "\$D" "\$L" "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
 unset GH_TOKEN GH_AUTH
 set -x
 
@@ -1488,6 +1484,10 @@ ROUND="${ROUND}"
 SHARD="${SHARD}"
 SHARD_COUNT="${SHARD_COUNT}"
 S3_BUCKET="${S3_BUCKET}"
+ACTIVE_SHARD_PREFIX="\$P"
+REPORT_DIR="\$D"
+ATTEMPT_ID="\$A"
+PROVENANCE_EXIT_PREFIX="\$F"
 MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
 MG_EC2_UPLOAD="${MG_EC2_UPLOAD:-0}"
 MG_SEMGREP_EXPERIMENTAL="${MG_SEMGREP_EXPERIMENTAL:-0}"
@@ -1509,7 +1509,6 @@ ${SHARD_REPO_LIST}
 COLLISION_NAMES="${COLLISION_NAMES}"
 REPO_PINS="${SHARD_PIN_LIST}"
 
-# shellcheck source=run_active_findings_shard.sh
 [ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
