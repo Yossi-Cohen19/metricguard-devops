@@ -73,6 +73,28 @@ if ! ssh \
   exit $?
 fi
 
+# Local Rich progress footer (viewer-only; no fleet bytes). When stdout is a
+# TTY and the venv has rich, pipe the tail through the renderer so the raw
+# lines stay verbatim and a progress bar rides at the bottom, fed by the
+# SCAN_WRAPPER_HEARTBEAT / worker_progress / SCAN_RESULT markers. Falls back
+# to the plain exec when unavailable or redirected.
+RENDERER="${SCRIPT_DIR}/tail_progress_renderer.py"
+PYBIN="${SCRIPT_DIR}/../../.venv/bin/python"
+[ -x "$PYBIN" ] || PYBIN="$(command -v python3 || true)"
+if [ -t 1 ] && [ -f "$RENDERER" ] && [ -n "$PYBIN" ] && "$PYBIN" -c 'import rich' 2>/dev/null; then
+  ssh \
+    -o ConnectTimeout=8 \
+    -o StrictHostKeyChecking=no \
+    -o UserKnownHostsFile=/dev/null \
+    -o ServerAliveInterval=60 \
+    -o ServerAliveCountMax=10 \
+    -i "${HOME}/.ssh/${KEY_NAME}.pem" \
+    "ec2-user@${IP}" \
+    "sudo tail -F /var/log/metricguard-shard-S${SHARD}-active.log" \
+    | "$PYBIN" "$RENDERER" --shard "S${SHARD}"
+  exit $?
+fi
+
 exec ssh \
   -o ConnectTimeout=8 \
   -o StrictHostKeyChecking=no \

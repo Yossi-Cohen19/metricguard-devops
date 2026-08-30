@@ -94,16 +94,7 @@ fi
 # Remote loop: poll OUT_DIR every 3s for the most-recently-modified .scan_log,
 # tail it, and re-tail when a newer one appears. Reset terminal on switch so
 # the previous repo's Rich frames don't bleed into the new one.
-exec ssh \
-  -t \
-  -o ConnectTimeout=8 \
-  -o StrictHostKeyChecking=no \
-  -o UserKnownHostsFile=/dev/null \
-  -o ServerAliveInterval=60 \
-  -o ServerAliveCountMax=10 \
-  -i "${HOME}/.ssh/${KEY_NAME}.pem" \
-  "ec2-user@${IP}" \
-  "SHARD=${SHARD} OUT_DIR=${OUT_DIR} bash -s" <<'REMOTE_EOF'
+REMOTE_SCRIPT="$(cat <<'REMOTE_EOF'
 set -u
 TAIL_PID=""
 CURRENT=""
@@ -163,3 +154,30 @@ while true; do
   sleep 3
 done
 REMOTE_EOF
+)"
+
+# Local Rich progress footer (viewer-only; no fleet bytes). Same contract as
+# tail_shard.sh: raw lines pass through verbatim; a progress bar fed by the
+# worker_progress / SCAN_PHASE markers rides at the bottom. Plain fallback
+# when redirected or rich is unavailable.
+RENDERER="${SCRIPT_DIR}/tail_progress_renderer.py"
+PYBIN="${SCRIPT_DIR}/../../.venv/bin/python"
+[ -x "$PYBIN" ] || PYBIN="$(command -v python3 || true)"
+SSH_OPTS=(
+  -t
+  -o ConnectTimeout=8
+  -o StrictHostKeyChecking=no
+  -o UserKnownHostsFile=/dev/null
+  -o ServerAliveInterval=60
+  -o ServerAliveCountMax=10
+  -i "${HOME}/.ssh/${KEY_NAME}.pem"
+)
+if [ -t 1 ] && [ -f "$RENDERER" ] && [ -n "$PYBIN" ] && "$PYBIN" -c 'import rich' 2>/dev/null; then
+  ssh "${SSH_OPTS[@]}" "ec2-user@${IP}" \
+    "SHARD=${SHARD} OUT_DIR=${OUT_DIR} bash -s" <<<"$REMOTE_SCRIPT" \
+    | "$PYBIN" "$RENDERER" --shard "S${SHARD}"
+  exit $?
+fi
+
+exec ssh "${SSH_OPTS[@]}" "ec2-user@${IP}" \
+  "SHARD=${SHARD} OUT_DIR=${OUT_DIR} bash -s" <<<"$REMOTE_SCRIPT"
