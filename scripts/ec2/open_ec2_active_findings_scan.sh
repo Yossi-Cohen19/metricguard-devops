@@ -692,7 +692,7 @@ REPOS=(
 # per-repo max of SCAN_RESULT elapsed; 439/439 resolved, zero fallbacks
 # (round1045 walls are stale for this purpose: they predate the linear-census
 # fix ed766b886 AND the Rich-off-TTY fix, both of which change walls).
-# The table sums to 48,904s; the LPT floor is `runtime` (dotnet/runtime) at
+# The table sums to 49,832s; the LPT floor is `runtime` (dotnet/runtime) at
 # 3,511s; kibana is second. The C#-heavy slowdown cluster first
 # registered as CAMPAIGN ROW D-PERF (2026-07-29, coordinator-owned — do NOT
 # investigate from this file) persists in these rounds; the historical
@@ -700,7 +700,11 @@ REPOS=(
 # semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
 # opentelemetry-go) are recorded in git history of this header.
 # Digest of the single-space-joined values:
-# 8a678dc3a36b50c578f568a1e88ea147f43374d11d51cd32b26dc68cfbdcc564.
+# b117e11de7b76d10a2bb40743f1ec374a4b9fd724a32e39b11708a38b69fdd59.
+# Kibana (entry 1) replaced 1656 -> 2584 on 2026-08-30: the accepted C4
+# exact-shape canary wall at the integrated batching/census-perf engine
+# (review4 ACCEPT); the rest of the table stays r1048/r1049-era per the
+# coordinator ruling (r1051 walls were measured with batching disabled).
 #
 # NOTE (fleet shape): with a 3,511s unsplittable repo the makespan floor at ANY
 # shard count is 3,511s, while total/28 is only 1,747s — the 28-shard ideal
@@ -724,7 +728,7 @@ REPO_WEIGHTS_SEC=(
   # round1049 (the two latest full-corpus rounds on post-hang-fix engines;
   # round1045 walls are stale — they predate the linear-census fix and the
   # Rich-off-TTY fix). Kept in lockstep with REPOS above (439/439).
-  1656 115 23 8 32 64 41 70 432 57 38 13 22 10 70 18
+  2584 115 23 8 32 64 41 70 432 57 38 13 22 10 70 18
   19 152 384 35 26 80 53 14 22 58 100 62 18 188 37 50
   75 11 28 35 37 93 29 102 474 38 51 73 39 76 39 9
   44 489 13 165 472 45 61 53 265 45 161 161 16 72 82 31
