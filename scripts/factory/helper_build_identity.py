@@ -42,12 +42,15 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECEIPT_NAME = "helper_build_identity.json"
-# 2: the go_ssa receipt additionally persists the module dependency records
-# embedded in the binary (`go version -m` `dep`/`=>` lines). Schema 1 receipts
-# recorded toolchain, target/CGO and VCS metadata only, so a dependency swap
-# — the exact axis the x/tools v0.46 -> v0.47 pin lives on — changed the shipped
-# bytes without changing anything the receipt attested.
-_SCHEMA_VERSION = 2
+# Receipt schema is per helper, because only go_ssa gained a new attested
+# surface. go_ssa 2 additionally persists the module dependency records embedded
+# in the binary (`go version -m` `dep`/`=>` lines): schema 1 recorded toolchain,
+# target/CGO and VCS metadata only, so a dependency swap — the exact axis the
+# x/tools v0.46 -> v0.47 pin lives on — changed the shipped bytes without
+# changing anything the receipt attested. Bumping every helper in lockstep would
+# invalidate ts_ssa's receipt for a surface it does not have.
+_DEFAULT_SCHEMA_VERSION = 1
+_GO_SSA_SCHEMA_VERSION = 2
 # Dependencies whose exact embedded version is part of the engine contract and
 # must therefore be attested, cross-checked against go.mod, and pinned in go.sum.
 # x/tools supplies the SSA constructor itself: v0.47.0 is what rejects
@@ -77,6 +80,8 @@ class HelperSpec:
     receipt_path: str | None = None
     exclude_segments: tuple[str, ...] = field(default=())
     exclude_suffixes: tuple[str, ...] = field(default=())
+    # Receipt schema this helper's attestation is written and verified against.
+    schema_version: int = _DEFAULT_SCHEMA_VERSION
 
 
 HELPERS: dict[str, HelperSpec] = {
@@ -98,6 +103,7 @@ HELPERS: dict[str, HelperSpec] = {
         receipt_path=(
             "metricguard/scanners/deep_scan/go/analyzer/helper_build_identity.json"
         ),
+        schema_version=_GO_SSA_SCHEMA_VERSION,
     ),
     "java_ssa": HelperSpec(
         name="java_ssa",
@@ -385,7 +391,7 @@ def record(spec: HelperSpec) -> Path:
         )
     aggregate, per_file = source_aggregate(spec)
     receipt = {
-        "schema_version": _SCHEMA_VERSION,
+        "schema_version": spec.schema_version,
         "helper": spec.name,
         "source_aggregate_sha256": aggregate,
         "source_files": per_file,
@@ -482,10 +488,10 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     except (OSError, json.JSONDecodeError) as exc:
         problems.append(f"{spec.name}: unreadable receipt {spec.receipt_path}: {exc}")
         return problems
-    if receipt.get("schema_version") != _SCHEMA_VERSION:
+    if receipt.get("schema_version") != spec.schema_version:
         problems.append(
             f"{spec.name}: receipt schema_version={receipt.get('schema_version')!r} "
-            f"is not {_SCHEMA_VERSION}"
+            f"is not {spec.schema_version}"
         )
         return problems
 
