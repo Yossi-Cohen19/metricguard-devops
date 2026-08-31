@@ -91,6 +91,15 @@ _DAPR_CALLER_FANOUT_MODULE_WARNING = (
     "Go SSA module coverage degraded "
     "(caller_fanout_incomplete=1,package_errors=1) — degraded coverage"
 )
+_ALLOY_INVALID_LOCAL_REPLACEMENT_SOURCE_SHA = (
+    "041d2911a30a53f2c9c0317333aedee108a56b0a"
+)
+_ALLOY_INVALID_LOCAL_REPLACEMENT_WARNING = re.compile(
+    r"^go mod download rc=1 after [0-9]+(?:\.[0-9]+)?s: go: "
+    r"github\.com/DataDog/datadog-agent/comp/core/configstreamconsumer/def@"
+    r"v0\.0\.0-00010101000000-000000000000: invalid version: unknown revision "
+    r"000000000000\n — degraded coverage$"
+)
 _GO_ATTRIBUTED_FAILURE_KEYS = {
     "failure_index",
     "package",
@@ -1981,6 +1990,105 @@ def _is_exact_dapr_caller_fanout_disposition(
     ]
 
 
+def _is_exact_alloy_invalid_local_replacement_disposition(
+    payload: dict[str, Any],
+    block: dict[str, Any],
+    label: str,
+    go_problems: list[str],
+) -> bool:
+    """Recognize the dispositioned Round1054 S21 Alloy known-red receipt.
+
+    ``RETURN_LANE_S7R_EDGEFATAL.md`` dispositioned this source's invalid local
+    replacement revision as expected red with no coverage credit. The analyzer
+    remains honestly ``partial_recovered``; only this exact repository, source,
+    health envelope, and replacement-revision cause may avoid failing the shard.
+    """
+    expected_problems = [
+        f"{label}:health_status=partial_recovered",
+        f"{label}:analysis_status=unhealthy",
+        (
+            f"{label}:discovered=6,analyzed=6,completed=0,"
+            "skipped=5,health_total=6"
+        ),
+    ]
+    if label != "mg_alloy.dev.json:go" or go_problems != expected_problems:
+        return False
+
+    provenance = payload.get("provenance")
+    source = provenance.get("source") if isinstance(provenance, dict) else None
+    manifest = source.get("manifest") if isinstance(source, dict) else None
+    if not (
+        isinstance(manifest, dict)
+        and provenance.get("schema_version") == "metricguard.report_provenance.v1"
+        and source.get("repository_commit")
+        == _ALLOY_INVALID_LOCAL_REPLACEMENT_SOURCE_SHA
+        and source.get("repository_dirty") is False
+        and manifest.get("status") == "verified"
+        and manifest.get("entry") == "alloy"
+        and manifest.get("repository_commit")
+        == _ALLOY_INVALID_LOCAL_REPLACEMENT_SOURCE_SHA
+        and manifest.get("repository_dirty") is False
+    ):
+        return False
+
+    expected_fields = {
+        "modules_discovered": 6,
+        "modules_analyzed": 6,
+        "modules_completed": 0,
+        "modules_not_applicable": 0,
+        "modules_with_errors": 0,
+        "modules_skipped": 5,
+        "modules_degraded": 1,
+        "packages_loaded": 406,
+        "type_check_failures": 0,
+        "type_check_errors": 0,
+        "partial_syntax_recovered": 0,
+        "type_error_production_packages": 0,
+        "type_error_nonproduction_packages": 0,
+        "type_error_constraint_excluded_packages": 0,
+        "functions_indexed": 6764,
+        "trace_timeouts": 0,
+        "caller_fanout_incomplete": 0,
+        "wrapper_proof_panics": 0,
+        "raw_findings": 215,
+        "analyzer_raw_findings": 215,
+        "recovered_emitted_findings": 0,
+        "filtered_findings": 211,
+        "analysis_status": ["ok", "degraded"],
+        "health_status": {
+            "no_metric_imports": 3,
+            "test_example_skip": 2,
+            "partial_recovered": 1,
+        },
+        "degraded_coverage_diagnostics": 1,
+        "timed_out_at_phase": None,
+        "panic_recovered": None,
+        "classification_proof_census_status": {"cannot_evaluate": 1},
+    }
+    if any(block.get(key) != value for key, value in expected_fields.items()):
+        return False
+
+    errors = block.get("errors")
+    if not isinstance(errors, list):
+        return False
+    non_info = [
+        entry
+        for entry in errors
+        if isinstance(entry, dict)
+        and str(entry.get("level", "")).strip().lower() != "info"
+    ]
+    return (
+        len(non_info) == 1
+        and non_info[0].get("scope") == "module:alloy"
+        and non_info[0].get("level") == "warning"
+        and isinstance(non_info[0].get("message"), str)
+        and _ALLOY_INVALID_LOCAL_REPLACEMENT_WARNING.fullmatch(
+            non_info[0]["message"]
+        )
+        is not None
+    )
+
+
 def _validate_project_engine(
     block: dict[str, Any],
     label: str,
@@ -3057,6 +3165,14 @@ def _validate_ssa_payload(
                     "NOTE: mg_dapr.dev.json:go: accepting the source-bound "
                     "S11 caller-fanout known-red disposition; "
                     "partial_recovered and caller_fanout_incomplete remain visible."
+                )
+            elif _is_exact_alloy_invalid_local_replacement_disposition(
+                payload, block, engine_label, go_problems
+            ):
+                print(
+                    "NOTE: mg_alloy.dev.json:go: accepting the dispositioned "
+                    "Round1054 S21 invalid local-replacement known-red receipt; "
+                    "partial_recovered and revision 000000000000 remain visible."
                 )
             else:
                 problems.extend(go_problems)
