@@ -1998,10 +1998,12 @@ def _is_exact_alloy_invalid_local_replacement_disposition(
 ) -> bool:
     """Recognize the dispositioned Round1054 S21 Alloy known-red receipt.
 
-    ``RETURN_LANE_S7R_EDGEFATAL.md`` dispositioned this source's invalid local
-    replacement revision as expected red with no coverage credit. The analyzer
-    remains honestly ``partial_recovered``; only this exact repository, source,
-    health envelope, and replacement-revision cause may avoid failing the shard.
+    ``yossi-docs/fp_campaign/RETURN_LANE_S7R_ALLOY.md:86-121`` binds the scanned
+    Alloy source to the upstream invalid local replacement and dispositions this
+    exact receipt as expected red until upstream fixes it, with no coverage
+    credit. The analyzer remains honestly ``partial_recovered``; only this exact
+    repository, source, health envelope, and replacement-revision cause may avoid
+    failing the shard.
     """
     expected_problems = [
         f"{label}:health_status=partial_recovered",
