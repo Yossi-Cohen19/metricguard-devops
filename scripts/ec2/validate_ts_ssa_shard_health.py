@@ -314,7 +314,13 @@ _REQUIRED_CSHARP_KEYS = _REQUIRED_PROJECT_KEYS | {
 # receipt fields asserted here (class / analysis_attempted / counts / mode) are
 # identical in both, so both are accepted. Add a version here only when the
 # receipt shape itself is still satisfied by it.
-_CSHARP_RECEIPT_SCHEMA_VERSIONS = frozenset({3, 4})
+# S7R added the emission-sink tuple (sink_provider / sink_symbol /
+# sink_signature_status / sink_match_mode / sink_arg_index / sink_file /
+# sink_line / sink_column / proof_observation_line_is_sink) to the per-FINDING
+# helper rows → schema 5.  None of the receipt fields asserted here lives on a
+# finding row, so the recovery-receipt shape is unchanged and 5 is accepted on
+# the same basis as 4.
+_CSHARP_RECEIPT_SCHEMA_VERSIONS = frozenset({3, 4, 5})
 _REQUIRED_JAVA_KEYS = _REQUIRED_PROJECT_KEYS | {
     "projects_discovered",
     "projects_attempted",
