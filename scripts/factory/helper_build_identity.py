@@ -42,7 +42,24 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECEIPT_NAME = "helper_build_identity.json"
-_SCHEMA_VERSION = 1
+# Receipt schema is per helper, because only go_ssa gained a new attested
+# surface. go_ssa 2 additionally persists the module dependency records embedded
+# in the binary (`go version -m` `dep`/`=>` lines): schema 1 recorded toolchain,
+# target/CGO and VCS metadata only, so a dependency swap — the exact axis the
+# x/tools v0.46 -> v0.47 pin lives on — changed the shipped bytes without
+# changing anything the receipt attested. Bumping every helper in lockstep would
+# invalidate ts_ssa's receipt for a surface it does not have.
+_DEFAULT_SCHEMA_VERSION = 1
+_GO_SSA_SCHEMA_VERSION = 2
+# Dependencies whose exact embedded version is part of the engine contract and
+# must therefore be attested, cross-checked against go.mod, and pinned in go.sum.
+# x/tools supplies the SSA constructor itself: v0.47.0 is what rejects
+# parameterized runtime-type operands before `RuntimeTypes` and what renumbers
+# aggregate temporaries, so a silent downgrade reintroduces the Round1052
+# free-type-parameter panics.
+_GO_ATTESTED_DEPENDENCIES: tuple[str, ...] = ("golang.org/x/tools",)
+_GO_ANALYZER_GO_MOD = "metricguard/scanners/deep_scan/go/analyzer/go.mod"
+_GO_ANALYZER_GO_SUM = "metricguard/scanners/deep_scan/go/analyzer/go.sum"
 
 
 @dataclass(frozen=True)
@@ -63,6 +80,8 @@ class HelperSpec:
     receipt_path: str | None = None
     exclude_segments: tuple[str, ...] = field(default=())
     exclude_suffixes: tuple[str, ...] = field(default=())
+    # Receipt schema this helper's attestation is written and verified against.
+    schema_version: int = _DEFAULT_SCHEMA_VERSION
 
 
 HELPERS: dict[str, HelperSpec] = {
@@ -84,6 +103,7 @@ HELPERS: dict[str, HelperSpec] = {
         receipt_path=(
             "metricguard/scanners/deep_scan/go/analyzer/helper_build_identity.json"
         ),
+        schema_version=_GO_SSA_SCHEMA_VERSION,
     ),
     "java_ssa": HelperSpec(
         name="java_ssa",
@@ -226,11 +246,17 @@ def _go_binary_build_metadata(path: Path) -> dict[str, object]:
     if not lines or ": " not in lines[0]:
         raise RuntimeError(f"go version -m returned no toolchain for {path}")
     metadata: dict[str, object] = {"go_version": lines[0].rsplit(": ", 1)[-1]}
+    dependencies: dict[str, str] = {}
     for line in lines[1:]:
         fields = line.strip().split("\t")
         if len(fields) == 2 and fields[0] == "build" and "=" in fields[1]:
             key, value = fields[1].split("=", 1)
             metadata[key] = value
+        elif fields and fields[0] in ("dep", "=>") and len(fields) >= 3:
+            # `dep <path> <version> [h1:...]`, and `=> <path> <version> [h1:...]`
+            # for a replacement. The replacement line follows the dep it
+            # replaces, so recording it last is what the binary actually links.
+            dependencies[fields[1]] = fields[2]
     required = ("GOOS", "GOARCH", "vcs.revision", "vcs.modified")
     missing = [key for key in required if key not in metadata]
     if missing:
@@ -238,7 +264,86 @@ def _go_binary_build_metadata(path: Path) -> dict[str, object]:
             f"{path}: embedded Go build stamp missing {', '.join(missing)}"
         )
     metadata["vcs.modified"] = metadata["vcs.modified"] == "true"
+    metadata["dependencies"] = dict(sorted(dependencies.items()))
     return metadata
+
+
+def _go_module_requirements() -> dict[str, str]:
+    """Module -> version required by the analyzer's own go.mod."""
+    go_mod = REPO_ROOT / _GO_ANALYZER_GO_MOD
+    requirements: dict[str, str] = {}
+    in_block = False
+    for raw in go_mod.read_text(encoding="utf-8").splitlines():
+        line = raw.split("//", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("require ("):
+            in_block = True
+            continue
+        if in_block and line == ")":
+            in_block = False
+            continue
+        if in_block:
+            fields = line.split()
+        elif line.startswith("require "):
+            fields = line[len("require "):].split()
+        else:
+            continue
+        if len(fields) >= 2:
+            requirements[fields[0]] = fields[1]
+    return requirements
+
+
+def _go_sum_pins(module_path: str) -> set[str]:
+    """Versions of ``module_path`` pinned by the analyzer's go.sum."""
+    go_sum = REPO_ROOT / _GO_ANALYZER_GO_SUM
+    versions: set[str] = set()
+    for raw in go_sum.read_text(encoding="utf-8").splitlines():
+        fields = raw.split()
+        if len(fields) >= 3 and fields[0] == module_path:
+            versions.add(fields[1].removesuffix("/go.mod"))
+    return versions
+
+
+def _go_dependency_problems(relative: str, metadata: dict[str, object]) -> list[str]:
+    """Check the binary's EMBEDDED dependency records against go.mod + go.sum.
+
+    The receipt used to carry toolchain/target/VCS metadata only, so a claim
+    about the linked x/tools version was never validated by anything: the bytes
+    contained it, but no gate compared it. Every attested dependency must be
+    present in the binary, agree with the source of truth in go.mod, and be
+    pinned in go.sum.
+    """
+    problems: list[str] = []
+    embedded = metadata.get("dependencies")
+    if not isinstance(embedded, dict):
+        return [f"go_ssa: {relative} has no embedded module dependency records"]
+    requirements = _go_module_requirements()
+    for module_path in _GO_ATTESTED_DEPENDENCIES:
+        required_version = requirements.get(module_path)
+        if not required_version:
+            problems.append(
+                f"go_ssa: {_GO_ANALYZER_GO_MOD} does not require {module_path}"
+            )
+            continue
+        embedded_version = embedded.get(module_path)
+        if embedded_version is None:
+            problems.append(
+                f"go_ssa: {relative} does not embed {module_path}; "
+                f"go.mod requires {required_version}"
+            )
+            continue
+        if embedded_version != required_version:
+            problems.append(
+                f"go_ssa: {relative} embeds {module_path} {embedded_version}, "
+                f"but go.mod requires {required_version}"
+            )
+        if embedded_version not in _go_sum_pins(module_path):
+            problems.append(
+                f"go_ssa: {module_path} {embedded_version} embedded in {relative} "
+                f"is not pinned in {_GO_ANALYZER_GO_SUM}"
+            )
+    return problems
 
 
 def _go_build_provenance(spec: HelperSpec, binaries: list[Path]) -> dict[str, object]:
@@ -258,7 +363,17 @@ def _go_build_provenance(spec: HelperSpec, binaries: list[Path]) -> dict[str, ob
                 f"{spec.name}: {relative} embeds vcs.revision="
                 f"{metadata.get('vcs.revision')}, expected clean build HEAD {head}"
             )
-    return {"source_vcs_revision": head, "outputs": outputs}
+        dependency_problems = _go_dependency_problems(relative, metadata)
+        if dependency_problems:
+            raise RuntimeError("; ".join(dependency_problems))
+    return {
+        "source_vcs_revision": head,
+        "attested_dependencies": {
+            module_path: _go_module_requirements().get(module_path, "")
+            for module_path in _GO_ATTESTED_DEPENDENCIES
+        },
+        "outputs": outputs,
+    }
 
 
 def record(spec: HelperSpec) -> Path:
@@ -276,7 +391,7 @@ def record(spec: HelperSpec) -> Path:
         )
     aggregate, per_file = source_aggregate(spec)
     receipt = {
-        "schema_version": _SCHEMA_VERSION,
+        "schema_version": spec.schema_version,
         "helper": spec.name,
         "source_aggregate_sha256": aggregate,
         "source_files": per_file,
@@ -373,10 +488,10 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     except (OSError, json.JSONDecodeError) as exc:
         problems.append(f"{spec.name}: unreadable receipt {spec.receipt_path}: {exc}")
         return problems
-    if receipt.get("schema_version") != _SCHEMA_VERSION:
+    if receipt.get("schema_version") != spec.schema_version:
         problems.append(
             f"{spec.name}: receipt schema_version={receipt.get('schema_version')!r} "
-            f"is not {_SCHEMA_VERSION}"
+            f"is not {spec.schema_version}"
         )
         return problems
 
@@ -447,6 +562,25 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
                     f"go_ssa: {rel} embeds {actual_metadata.get('vcs.revision')}, "
                     f"not receipted source revision {source_revision}"
                 )
+            problems.extend(_go_dependency_problems(rel, actual_metadata))
+        # The receipt must also state the attested dependency versions, and
+        # they must still be the ones go.mod requires: comparing binaries
+        # against a receipt that never named a version would pass a coordinated
+        # downgrade of both.
+        recorded_dependencies = provenance.get("attested_dependencies")
+        if not isinstance(recorded_dependencies, dict):
+            problems.append("go_ssa: receipt lacks attested dependency versions")
+        else:
+            requirements = _go_module_requirements()
+            for module_path in _GO_ATTESTED_DEPENDENCIES:
+                recorded_version = recorded_dependencies.get(module_path)
+                required_version = requirements.get(module_path)
+                if recorded_version != required_version:
+                    problems.append(
+                        f"go_ssa: receipt attests {module_path} "
+                        f"{recorded_version!r}, but go.mod requires "
+                        f"{required_version!r}"
+                    )
         if git_available() and isinstance(source_revision, str):
             try:
                 _git("cat-file", "-e", f"{source_revision}^{{commit}}")
