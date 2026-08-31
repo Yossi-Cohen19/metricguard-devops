@@ -16,11 +16,11 @@
 # 40 shards × 32 vCPU = 1,280 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 30 per shard (32 cores, 2 reserved for OS + SSA engines).
 # Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of round1036-attempt5
-#   and round1036-attempt6 — measured on c7g.16xlarge @ 62 workers; on the
-#   32-vCPU/30-worker shape the ABSOLUTE seconds are underestimates, but LPT
-#   is scale-invariant to the roughly-uniform slowdown, so the relative pack
-#   stays valid — printed makespan/ETA figures should be read as ~1.5-2x).
+#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of round1049 and
+#   round1054 — BOTH measured on this same c7g.8xlarge / 32-vCPU / 30-worker
+#   shape, so the absolute seconds are directly comparable to the shape this
+#   launcher runs; the old "read printed figures as ~1.5-2x" caveat applied to
+#   the retired 16xlarge @ 62-worker source rounds and no longer holds).
 #   Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -688,38 +688,56 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (440 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across round1044-attempt2 and
-# round1045 (c7g.8xlarge, 40 shards). Drives the LPT balancer below:
+# ONE integer per REPOS[] entry, SAME ORDER (439 values). Each value is the
+# per-repo max SCAN_RESULT `elapsed=` across round1049 and round1054
+# (both c7g.8xlarge, 40 shards, 30 workers). Drives the LPT balancer below:
 # repos scan sequentially within a shard, so shard wall == sum of its repos'
 # scan times. Keep in sync with REPOS — on count mismatch the balancer logs a
 # warning and falls back to the old even-by-count split.
 #
-# REGENERATED 2026-08-12 [AUTH] (post fleet-reliability fixes + 440->439
-# corpus ruling) from the two most recent full-corpus rounds on POST-hang-fix
-# engines — round1048 (30 clean shards + S38's full log; engine ff88c7ce4)
-# and round1049 (39/40 + S21 via its attempt log; engine 33fb4db65) —
-# per-repo max of SCAN_RESULT elapsed; 439/439 resolved, zero fallbacks
-# (round1045 walls are stale for this purpose: they predate the linear-census
-# fix ed766b886 AND the Rich-off-TTY fix, both of which change walls).
-# The table sums to 49,832s; the LPT floor is `runtime` (dotnet/runtime) at
-# 3,511s; kibana is second. The C#-heavy slowdown cluster first
-# registered as CAMPAIGN ROW D-PERF (2026-07-29, coordinator-owned — do NOT
-# investigate from this file) persists in these rounds; the historical
-# transition numbers (runtime 538s -> 3,192s, 5.93x, plus orleans/
-# semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
+# REGENERATED 2026-09-01 (round1055 launcher prep; coordinator ruling — Yossi,
+# 2026-09-01) from the two most recent full-corpus rounds — round1049 (engine
+# 33fb4db65) and round1054 (engine 138c21ef3) — per-repo max of SCAN_RESULT
+# elapsed; 439/439 resolved, zero fallbacks, zero measurements that did not
+# bind to a REPOS[] entry. This SUPERSEDES the 2026-08-12 r1048+r1049 table:
+# round1048 is now two rounds stale, and every r1048-sourced value it carried
+# has been replaced by an r1049/r1054 measurement.
+#   * round1049 resolved entirely from the 40 ROOT shard logs (439 SCAN_RESULT
+#     lines, no duplicates). The 2026-08-12 header's "39/40 + S21 via its
+#     attempt log" workaround is NO LONGER NEEDED: S21's successful retry wrote
+#     a root shard-S21.log carrying all 12 of its repos, and root wins over the
+#     archived attempt-*-failed/ tree.
+#   * round1054 resolved from the 40 root shard logs as well; S1 (runtime) and
+#     S2 (kibana) were still mid-scan when the local report mirror was synced,
+#     so their FINAL logs were pulled from S3 (both status=OK, not TIMEOUT).
+# The table sums to 63,872s (was 49,832s); the LPT floor is `runtime`
+# (dotnet/runtime) at 3,600s (was 3,511s); kibana is second at 2,550s.
+# 383 of 439 weights rose, 22 fell, 34 are unchanged — round1054 is broadly
+# slower than round1049 per repo, which is what lifts the sum by ~28%.
+# The C#-heavy slowdown cluster first registered as CAMPAIGN ROW D-PERF
+# (2026-07-29, coordinator-owned — do NOT investigate from this file) persists;
+# the historical transition numbers (runtime 538s -> 3,192s, 5.93x, plus
+# orleans/semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
 # opentelemetry-go) are recorded in git history of this header.
 # Digest of the single-space-joined values:
-# b117e11de7b76d10a2bb40743f1ec374a4b9fd724a32e39b11708a38b69fdd59.
-# Kibana (entry 1) replaced 1656 -> 2584 on 2026-08-30: the accepted C4
-# exact-shape canary wall at the integrated batching/census-perf engine
-# (review4 ACCEPT); the rest of the table stays r1048/r1049-era per the
-# coordinator ruling (r1051 walls were measured with batching disabled).
+# 0027127fcd5596aae6a70c97b33dc2dee0ead1ca5549e184a70f7c73216695ac
+# (previous table: b117e11de7b76d10a2bb40743f1ec374a4b9fd724a32e39b11708a38b69fdd59).
+# The 2026-08-30 kibana hand-edit (entry 1, 1656 -> 2584, the accepted C4
+# exact-shape canary wall) is SUPERSEDED and gone: kibana now carries its
+# MEASURED round1054 wall of 2,550s. No hand-edited value survives in this
+# table — every one of the 439 entries is a measured SCAN_RESULT elapsed.
 #
-# NOTE (fleet shape): with a 3,511s unsplittable repo the makespan floor at ANY
-# shard count is 3,511s, while total/28 is only 1,747s — the 28-shard ideal
-# load sits far UNDER the floor. NUM_SHARDS ~14 (48,904/3,511) hits the same
-# makespan; the 1044-1049 rounds ran 40 shards as a capacity/isolation hedge —
+# DISCLOSURE (read before trusting these as a round1055 forecast): NEITHER
+# round1049 NOR round1054 contains the probe-tax fix, which lands only in the
+# round1055 candidate. These are therefore the best available ESTIMATE of
+# relative per-repo cost, not a prediction of round1055 wall times; expect the
+# absolute seconds — and hence the printed makespan/ETA — to come in HIGH.
+# LPT only needs the relative ordering, which the fix should not reshuffle.
+#
+# NOTE (fleet shape): with a 3,600s unsplittable repo the makespan floor at ANY
+# shard count is 3,600s, while total/40 is only 1,596s — the 40-shard ideal
+# load sits far UNDER the floor. NUM_SHARDS ~18 (63,872/3,600) hits the same
+# makespan; the 1044-1054 rounds ran 40 shards as a capacity/isolation hedge —
 # the shape remains a Yossi/coordinator call.
 #
 # Regenerate after editing REPOS (or after any big engine perf change) by
@@ -727,45 +745,52 @@ REPOS=(
 #   grep -ho 'SCAN_RESULT repo=[^ ]* elapsed=[0-9]*s' \
 #     Reports/scans/<round>/shard-S*/shard-S*.log \
 #     | sed -E 's/.*repo=([^ ]+) elapsed=([0-9]+)s/\1 \2/'
-# then take the per-repo max of the two rounds. NOTE the repo key is the
+# then take the per-repo max of the two rounds. Use the ROOT shard-S<N>.log
+# (attempt-*/ trees are archived prior attempts — root wins where both exist),
+# and note that an older round's logs may survive only in S3, and that a local
+# report mirror synced before a round finished will be missing the SCAN_RESULT
+# lines of whichever shards were still running (S3 has the finals).
+# Assert the emitted count == ${#REPOS[@]} before committing: a count mismatch
+# makes the balancer silently fall back to an even-by-count split.
+# NOTE the repo key is the
 # COLLISION-PREFIXED basename (newrelic-helm-charts, hashicorp-go-metrics, ...),
 # matching the clone loop's naming — see COLLISION_NAMES below. R-1 dedupe
 # removed armon/go-metrics, so `go-metrics` no longer AUTO-collides; per the R-1
 # report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # 439 entries — REGENERATED 2026-08-12 [AUTH]: per-repo max of round1048 +
-  # round1049 (the two latest full-corpus rounds on post-hang-fix engines;
-  # round1045 walls are stale — they predate the linear-census fix and the
-  # Rich-off-TTY fix). Kept in lockstep with REPOS above (439/439).
-  2584 115 23 8 32 64 41 70 432 57 38 13 22 10 70 18
-  19 152 384 35 26 80 53 14 22 58 100 62 18 188 37 50
-  75 11 28 35 37 93 29 102 474 38 51 73 39 76 39 9
-  44 489 13 165 472 45 61 53 265 45 161 161 16 72 82 31
-  26 37 137 35 69 36 252 95 115 42 113 181 34 74 50 50
-  58 15 15 62 7 115 45 82 460 73 16 31 52 44 46 87
-  14 139 20 26 15 104 575 77 120 99 29 64 39 102 35 35
-  15 20 33 169 34 31 113 37 41 15 55 94 86 15 184 51
-  180 30 219 13 207 69 60 53 22 31 98 56 57 98 3511 42
-  25 163 63 52 425 94 50 9 86 22 18 71 32 52 10 47
-  70 91 130 71 96 41 36 58 21 19 34 15 529 32 8 1056
-  51 54 10 51 61 143 296 46 14 16 100 32 41 15 81 979
-  27 50 46 10 41 28 66 60 12 30 287 10 61 6 27 82
-  45 35 31 39 45 88 217 174 135 23 68 96 95 9 37 72
-  137 168 157 35 11 7 77 22 19 52 224 253 398 181 81 61
-  21 32 16 60 15 203 298 17 66 19 59 52 93 43 168 49
-  141 22 88 23 117 89 27 210 9 221 32 69 8 84 65 38
-  28 153 40 66 15 36 84 34 58 937 15 25 47 68 45 31
-  126 13 32 16 17 380 122 49 187 36 625 34 23 44 93 111
-  9 48 40 52 45 139 211 342 105 877 600 108 277 296 59 13
-  28 60 84 129 447 27 155 31 94 103 30 21 107 106 326 12
-  456 170 15 43 8 69 55 82 67 14 27 19 265 55 39 15
-  45 269 101 250 74 782 63 77 49 23 19 44 59 106 11 76
-  13 14 137 88 104 35 61 89 227 64 68 44 241 82 612 21
-  109 44 115 30 57 67 398 64 39 229 42 90 209 149 36 50
-  62 13 41 11 337 32 38 119 172 18 117 51 675 50 67 47
-  163 279 57 21 17 88 22 62 60 14 56 21 51 56 27 172
-  357 543 80 37 18 35 130
+  # 439 entries — REGENERATED 2026-09-01: per-repo max of round1049 +
+  # round1054 (the two latest full-corpus rounds, both on the c7g.8xlarge /
+  # 30-worker shape). Every entry is a measured SCAN_RESULT elapsed; no
+  # hand-edits. Kept in lockstep with REPOS above (439/439).
+  2550 119 39 12 32 74 45 108 889 113 61 27 22 14 94 32
+  27 168 422 45 35 110 82 20 29 58 111 84 30 215 51 50
+  79 22 31 67 50 139 42 116 814 40 56 125 64 136 52 16
+  51 548 18 265 618 61 97 62 412 56 186 173 27 90 145 51
+  33 46 232 54 91 36 383 106 238 63 198 88 40 126 80 73
+  84 20 23 60 9 155 51 89 630 88 20 38 69 44 77 99
+  15 205 18 33 21 97 1089 90 151 185 39 67 36 114 49 52
+  20 43 49 376 34 39 189 55 41 28 100 149 114 20 221 51
+  278 40 361 15 213 101 68 120 44 42 96 85 81 100 3600 44
+  34 152 63 75 665 161 54 9 138 50 26 85 41 54 15 47
+  78 160 189 79 113 65 43 58 34 32 64 19 622 34 12 1052
+  77 67 18 54 62 239 294 60 18 28 179 59 77 22 156 1044
+  41 63 47 16 55 46 81 109 18 60 437 12 74 11 61 170
+  57 35 45 54 53 104 231 191 238 29 146 133 118 17 34 72
+  155 168 192 35 18 22 86 37 18 80 343 365 460 191 91 111
+  21 37 16 67 22 316 414 27 97 37 71 89 137 43 254 58
+  152 35 158 43 126 116 44 323 12 283 33 108 12 162 95 62
+  34 170 89 71 28 36 116 51 70 1025 22 37 47 93 53 39
+  200 19 57 20 26 384 191 62 193 40 1000 41 16 54 93 176
+  16 45 40 53 45 162 326 341 148 1163 734 145 362 385 91 21
+  34 72 84 171 520 31 144 54 185 126 49 30 136 188 311 29
+  699 170 29 60 13 112 64 93 80 19 31 43 263 55 44 15
+  60 285 190 337 100 1093 71 124 48 33 28 53 63 150 15 114
+  19 22 206 120 119 53 61 178 227 96 68 53 298 123 677 34
+  122 41 191 41 64 90 448 90 41 225 63 109 258 260 58 71
+  123 20 44 17 394 54 51 161 169 25 150 75 821 55 139 68
+  292 279 61 28 49 109 36 103 105 23 68 34 59 93 27 243
+  548 570 87 41 23 39 240
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
