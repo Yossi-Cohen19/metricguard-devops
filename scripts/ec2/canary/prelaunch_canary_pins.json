@@ -2,5 +2,6 @@
   "argo-workflows": "bde5adf915fbc2600a49e6e864a699544fb91368",
   "alertmanager": "ad686cfc268b42cf6acace7a034062a28d45f1a4",
   "k3s": "99d5575f3dc15136c01ed71f77b4edfbae34c48c",
-  "kapacitor": "89155da12481644afd7d7afb4cbeeb3775136163"
+  "kapacitor": "89155da12481644afd7d7afb4cbeeb3775136163",
+  "loki": "a87fb1cbdaae6a99a948e062ca6257e35f3df3c4"
 }

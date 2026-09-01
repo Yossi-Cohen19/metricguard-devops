@@ -25,6 +25,27 @@ EXPECT = {
 }
 
 
+
+# 2026-09-01: round1055 attempt 3 lost loki, kubernetes and grafana to ONE defect —
+# a Finding validator ("Go series-scope fact bundle is incomplete") that aborts
+# the whole scan with exit 3 at go_ssa_cross_reference_start. The four-repo
+# canary could not see it. loki (463 s) is now in the set, and a repo that
+# produces NO report — or a report with zero findings where r1054 had
+# thousands — fails the gate outright, before any health assertion.
+SCAN_MUST_COMPLETE = {"loki": 1000}   # repo -> minimum findings (r1054 had 1,362)
+
+def _assert_scans_completed(reports, results):
+    for repo, floor in SCAN_MUST_COMPLETE.items():
+        rep = reports.get(repo)
+        if rep is None:
+            results.append(("FAIL", f"0. {repo}: NO report — the scan aborted (exit 3 class); gate FAILS before health"))
+            continue
+        n = len(rep.get("findings") or [])
+        if n < floor:
+            results.append(("FAIL", f"0. {repo}: {n} findings < {floor} floor (r1054: 1,362) — partial/aborted scan"))
+        else:
+            results.append(("PASS", f"0. {repo}: scan completed, {n} findings"))
+
 def main() -> int:
     prefix = sys.argv[1].rstrip("/")
     tmp = Path(tempfile.mkdtemp(prefix="mg-canary-assert-"))
