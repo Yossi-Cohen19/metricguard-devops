@@ -70,6 +70,8 @@ fi
 echo ">>> launching ONE instance (4 repos, ~20 min, ~\$0.13)"
 bash scripts/ec2/open_ec2_active_findings_scan.sh "$R"
 echo
+echo ">>> ALSO run the local half of the gate — the fleet path cannot see relative-target CLI regressions:"
+echo "    scripts/ec2/canary/local_cli_probe.sh   (must PASS at the candidate; FAILS on pre-fix main)"
 echo ">>> when the shard is terminal, assert ALL of:"
 echo "    1. it reached _DONE (not _FAILED) — proves the bootstrap gates pass"
 echo "    2. argo-workflows + alertmanager: analysis_status == ['ok'],"
