@@ -20,9 +20,18 @@
 #   argo-workflows  multi-module Go, healthy in r1054 -> must stay healthy
 #   alertmanager    multi-module Go, healthy in r1054 -> must stay healthy
 #   k3s             genuinely broken (7 production type-errors in its own
-#                   source) -> must stay DEGRADED. Without a true-negative the
-#                   canary cannot tell "verdicts are correct" from "verdicts
-#                   are all healthy".
+#                   source) -> must come back in its EXACT r1054 class,
+#                   `production_analysis_failure_attributed` (ruling B: the
+#                   coverage receipt never clobbers an existing proof-carrying
+#                   class). Without a true-negative the canary cannot tell
+#                   "verdicts are correct" from "verdicts are all healthy".
+#   kapacitor       r1054 called it `healthy`; the edge-fatal chain found 4%
+#                   body coverage. Under ruling C it must come back
+#                   `source_coverage_gap_disclosed` with the SHARD passing —
+#                   the witness that the new allowed class works end-to-end on
+#                   the fleet path AND that the honesty signal survives in the
+#                   report (a canary that only has healthy + broken repos
+#                   cannot see the new class at all).
 # They are pinned to the exact commits round1054 scanned, so a verdict
 # difference is attributable to the ENGINE and not to upstream source drift.
 #
@@ -58,14 +67,17 @@ if [ -n "${MG_CANARY_PREVIEW:-}" ]; then
   MG_PRINT_SPLIT=1 bash scripts/ec2/open_ec2_active_findings_scan.sh "$R"
   exit 0
 fi
-echo ">>> launching ONE instance (~20 min, ~\$0.13)"
+echo ">>> launching ONE instance (4 repos, ~20 min, ~\$0.13)"
 bash scripts/ec2/open_ec2_active_findings_scan.sh "$R"
 echo
 echo ">>> when the shard is terminal, assert ALL of:"
 echo "    1. it reached _DONE (not _FAILED) — proves the bootstrap gates pass"
-echo "    2. argo-workflows + alertmanager: go health_status has NO"
-echo "       partial_recovered, analysis_status == ['ok']"
-echo "    3. k3s: still degraded (true-negative; a canary where everything is"
-echo "       healthy is not measuring anything)"
-echo "    4. ts_ssa blocks carry no stale_analyzer_build"
+echo "    2. argo-workflows + alertmanager: analysis_status == ['ok'],"
+echo "       health_status has NO partial_recovered (ruling A: embed gap attributed)"
+echo "    3. k3s: production_analysis_failure_attributed — its EXACT r1054 class"
+echo "       (ruling B: receipt never clobbers an allowed class); true-negative"
+echo "    4. kapacitor: source_coverage_gap_disclosed, module degraded WITH the"
+echo "       named-bodies receipt in the report, shard still _DONE (ruling C)"
+echo "    5. NO partial_recovered anywhere in the four reports"
+echo "    6. ts_ssa blocks carry no stale_analyzer_build"
 echo "    Only then launch the full corpus."

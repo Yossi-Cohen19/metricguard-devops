@@ -1,3 +1,4 @@
 https://github.com/argoproj/argo-workflows.git
 https://github.com/prometheus/alertmanager.git
 https://github.com/k3s-io/k3s.git
+https://github.com/influxdata/kapacitor.git
