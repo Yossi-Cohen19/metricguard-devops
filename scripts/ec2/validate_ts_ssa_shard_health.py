@@ -55,7 +55,36 @@ _ALLOWED_GO_DEGRADED_STATUSES = {
     "upstream_type_broken",
     "generated_sources_absent",
     "production_analysis_failure_attributed",
+    # Ruling C (2026-09-01). The module's ONLY degradation signal is the
+    # analyzer's omitted-bodies receipt, stated per unit. It stays `degraded`
+    # and the receipt stays in the report — the census still sees the loss —
+    # but a disclosed, itemized, self-consistent coverage gap is a
+    # proof-carrying degradation, not the unattributed `partial_recovered`
+    # catch-all, so the SHARD validates healthy on it.
+    "source_coverage_gap_disclosed",
 }
+# The analyzer's own coverage-receipt diagnostic. It carries the words
+# "degraded coverage", so an accepted module's disclosure must be discounted
+# against its proof exactly as the upstream evidence warning is — otherwise the
+# receipt fails the shard it was just exempted from.
+_GO_SOURCE_COVERAGE_EVIDENCE_MARKER = "SSA: source function coverage incomplete:"
+_GO_SOURCE_COVERAGE_ENTRY_KEYS = {
+    "module_root",
+    "health_class",
+    "omitted_source_body_packages",
+    "omitted_source_function_bodies",
+    "units",
+}
+_GO_SOURCE_COVERAGE_UNIT_KEYS = {"package", "declared_bodies", "attribution"}
+_GO_SOURCE_COVERAGE_ATTRIBUTIONS = {
+    "ill_typed_dependency",
+    "no_errored_dependency",
+    "closure_incomplete",
+}
+# Mirrors the analyzer's `maxSourceCoverageGapUnits`. Past it the producer
+# emits no list rather than a truncated one, so a longer list is already a
+# contract violation.
+_GO_SOURCE_COVERAGE_UNIT_CAP = 2000
 _GO_UPSTREAM_WARNING_PREFIX = "Go SSA module upstream type-broken ("
 # The analyzer's production-type-error warning is the EVIDENCE the
 # `upstream_type_broken` class is built on, and the class's eligibility check
@@ -981,6 +1010,97 @@ def _coherent_generated_sources_absent_count(
     return coherent
 
 
+def _coherent_source_coverage_gap_entries(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> list[dict[str, Any]]:
+    """Return the coherent ``source_coverage_gap_modules`` proof entries.
+
+    The coherence rule for the source-coverage receipt, held to the same
+    near-miss discipline as ``_coherent_generated_sources_absent_count`` and
+    ``_coherent_production_analysis_failure_attributed_proofs``: every claimed
+    unit must carry a coherent proof entry, and any near-miss stays UNHEALTHY.
+
+    A coherent entry states the loss completely and cannot contradict itself:
+
+    * exact key set, non-empty unique ``module_root``;
+    * ``health_class`` is one of the four allowed degradation classes (a module
+      that kept its own class under ruling B is listed here too, so the
+      consumer can tell the two populations apart);
+    * ``omitted_source_body_packages`` > 0, within the producer cap;
+    * exactly one unit per omitted package — ``len(units)`` must EQUAL the
+      counter, so a truncated list can never pass;
+    * every unit has the exact key set, a non-empty unique package name,
+      ``declared_bodies`` > 0, and an ``attribution`` from the closed set;
+    * ``sum(declared_bodies) == omitted_source_function_bodies`` — the counter
+      and the itemization cannot disagree.
+    """
+    raw = block.get("source_coverage_gap_modules")
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        problems.append(f"{label}:source_coverage_gap_modules=invalid")
+        return []
+    coherent: list[dict[str, Any]] = []
+    seen_roots: set[str] = set()
+    for index, entry in enumerate(raw):
+        entry_label = f"{label}:source_coverage_gap_modules[{index}]"
+        if not isinstance(entry, dict) or set(entry) != _GO_SOURCE_COVERAGE_ENTRY_KEYS:
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        root = entry.get("module_root")
+        packages_omitted = entry.get("omitted_source_body_packages")
+        bodies_omitted = entry.get("omitted_source_function_bodies")
+        units = entry.get("units")
+        if not (
+            isinstance(root, str)
+            and bool(root.strip())
+            and root not in seen_roots
+            and entry.get("health_class") in _ALLOWED_GO_DEGRADED_STATUSES
+            and type(packages_omitted) is int
+            and packages_omitted > 0
+            and packages_omitted <= _GO_SOURCE_COVERAGE_UNIT_CAP
+            and type(bodies_omitted) is int
+            and bodies_omitted > 0
+            and isinstance(units, list)
+            and len(units) == packages_omitted
+        ):
+            problems.append(f"{entry_label}=incoherent")
+            continue
+        units_valid = True
+        declared_total = 0
+        seen_packages: set[str] = set()
+        for unit_index, unit in enumerate(units):
+            unit_label = f"{entry_label}.units[{unit_index}]"
+            if not isinstance(unit, dict) or set(unit) != _GO_SOURCE_COVERAGE_UNIT_KEYS:
+                problems.append(f"{unit_label}=incoherent")
+                units_valid = False
+                continue
+            package = unit.get("package")
+            declared = unit.get("declared_bodies")
+            if not (
+                isinstance(package, str)
+                and bool(package.strip())
+                and "\x00" not in package
+                and package not in seen_packages
+                and type(declared) is int
+                and declared > 0
+                and unit.get("attribution") in _GO_SOURCE_COVERAGE_ATTRIBUTIONS
+            ):
+                problems.append(f"{unit_label}=incoherent")
+                units_valid = False
+                continue
+            seen_packages.add(package)
+            declared_total += declared
+        if not units_valid:
+            continue
+        if declared_total != bodies_omitted:
+            problems.append(f"{entry_label}=body_count_mismatch")
+            continue
+        seen_roots.add(root)
+        coherent.append(entry)
+    return coherent
+
+
 def _go_attributed_proof_tuple(entry: dict[str, Any]) -> tuple[Any, ...]:
     # One canonical string keeps malformed warning-side values comparable
     # without ever raising TypeError while sorting unlike Python types. The
@@ -1656,6 +1776,14 @@ def _validate_go(
         )
     )
     attributed_coherent = len(attributed_proofs)
+    coverage_receipts = _coherent_source_coverage_gap_entries(
+        block, label, problems
+    )
+    coverage_class_coherent = sum(
+        1
+        for entry in coverage_receipts
+        if entry.get("health_class") == "source_coverage_gap_disclosed"
+    )
     health = block["health_status"]
     health_counts = _counter_map(health, "health_status", label, problems)
     health_total = 0
@@ -1664,6 +1792,7 @@ def _validate_go(
     upstream_claims = 0
     generated_claims = 0
     attributed_claims = 0
+    coverage_class_claims = 0
     if not health_counts:
         problems.append(f"{label}:health_status=invalid")
     else:
@@ -1679,6 +1808,8 @@ def _validate_go(
                 generated_claims += raw_count
             elif status == "production_analysis_failure_attributed":
                 attributed_claims += raw_count
+            elif status == "source_coverage_gap_disclosed":
+                coverage_class_claims += raw_count
             if status not in (_HEALTHY_GO_STATUSES | _ALLOWED_GO_DEGRADED_STATUSES):
                 problems.append(f"{label}:health_status={status}")
     # Allowed-class coherence, PER CLASS: every claimed module needs exactly
@@ -1698,6 +1829,11 @@ def _validate_go(
         problems.append(
             f"{label}:production_analysis_failure_attributed_proof_mismatch="
             f"claims:{attributed_claims},proofs:{attributed_coherent}"
+        )
+    if coverage_class_claims != coverage_class_coherent:
+        problems.append(
+            f"{label}:source_coverage_gap_disclosed_proof_mismatch="
+            f"claims:{coverage_class_claims},proofs:{coverage_class_coherent}"
         )
     # EF-S5-4 coverage/attribution cross-check. The producers now report the two
     # axes separately; this is where the consumer holds them to it. Without it
@@ -1802,6 +1938,11 @@ def _validate_go(
     generated_accepted = (
         generated_claims if generated_claims == generated_coherent else -1
     )
+    coverage_accepted = (
+        coverage_class_claims
+        if coverage_class_claims == coverage_class_coherent
+        else -1
+    )
     attributed_accepted = (
         attributed_claims
         if (
@@ -1818,14 +1959,28 @@ def _validate_go(
         else -1
     )
     allowed_accepted = (
-        upstream_accepted + generated_accepted + attributed_accepted
+        upstream_accepted
+        + generated_accepted
+        + attributed_accepted
+        + coverage_accepted
         if (
             upstream_accepted >= 0
             and generated_accepted >= 0
             and attributed_accepted >= 0
+            and coverage_accepted >= 0
         )
         else -1
     )
+    # A receipt entry is only ever emitted for a module that EARNED an allowed
+    # class, so the receipt population can never exceed the accepted one. This
+    # bounds the discount budget above: without it, surplus receipt entries
+    # would license discounting degraded diagnostics that no accepted module
+    # produced.
+    if len(coverage_receipts) > max(allowed_accepted, 0):
+        problems.append(
+            f"{label}:source_coverage_gap_receipt_surplus="
+            f"receipts:{len(coverage_receipts)},accepted:{max(allowed_accepted, 0)}"
+        )
     analysis = block["analysis_status"]
     statuses = [] if analysis in (None, "") else analysis if isinstance(analysis, list) else [analysis]
     allowed_analysis = _HEALTHY_GO_STATUSES | {"ok"}
@@ -1837,6 +1992,12 @@ def _validate_go(
         allowed_analysis = allowed_analysis | {
             "production_analysis_failure_attributed"
         }
+    if coverage_accepted > 0:
+        allowed_analysis = allowed_analysis | {"source_coverage_gap_disclosed"}
+    # The RAW analyzer status `source_coverage_gap` is deliberately never
+    # allowed here. The producer replaces it with the class the module earned
+    # for every accepted module, so seeing it in the block means at least one
+    # coverage-gap module was NOT accepted — which must fail the shard.
     if any(
         not isinstance(status, str)
         or status.strip().lower() not in allowed_analysis
@@ -1874,6 +2035,21 @@ def _validate_go(
         # Never discount more than the proven population, and never let a
         # discount turn a genuine surplus of degraded diagnostics into zero.
         degraded_errors -= min(evidence_entries, allowed_accepted, degraded_errors)
+    if degraded_errors > 0 and coverage_receipts:
+        # The coverage receipt gets its OWN budget — one per coherent entry —
+        # because an accepted module can carry both its class's evidence
+        # warning and its receipt; a single shared budget would leave the
+        # second one counted and fail the shard on a proven degradation.
+        coverage_evidence = sum(
+            1
+            for entry in block["errors"]
+            if isinstance(entry, dict)
+            and str(entry.get("level", "")).strip().lower() == "warning"
+            and _GO_SOURCE_COVERAGE_EVIDENCE_MARKER in str(entry.get("message", ""))
+        )
+        degraded_errors -= min(
+            coverage_evidence, len(coverage_receipts), degraded_errors
+        )
     if (
         (required and not (no_module or normal_complete))
         or (not required and analyzed > 0 and not normal_complete)
