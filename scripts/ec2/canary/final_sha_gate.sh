@@ -22,7 +22,6 @@ SUF=$(date -u +%Y%m%dT%H%M%SZ); R="canary-prelaunch-$SHORT-$SUF"; echo "$R" > "$
 ( cd "$ROOT" && nohup bash scripts/ec2/canary/run_prelaunch_canary.sh "$SHA" "$SUF" > "$EV/canary-$SHORT.log" 2>&1 & )
 echo "   round $R  (assert later: scripts/ec2/canary/assert_prelaunch_canary.py s3://metricguard-mega-scans-REDACTED/$R)"
 echo "== 4. local CLI probe at $SHORT (engine imported from the worktree) =="
-# the probe uses the canonical venv CLI, which imports metricguard from the MAIN checkout;
-# point it at the worktree's engine for this run only.
-PYTHONPATH="$WT" bash "$ROOT/scripts/ec2/canary/local_cli_probe.sh" 2>&1 | tail -3 | sed 's/^/   /'
+# engine selection is by cwd (see local_cli_probe.sh); it asserts the import root.
+bash "$ROOT/scripts/ec2/canary/local_cli_probe.sh" "$WT" 2>&1 | tail -4 | sed 's/^/   /'
 echo "== gate summary: attestation PASS · probe branch pushed · canary $R launched · local probe above =="
