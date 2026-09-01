@@ -16,7 +16,7 @@
 # health gate and upload path as a full round. A bespoke canary that takes a
 # different code path proves nothing about the one we are about to pay for.
 #
-# The three repos are chosen, not arbitrary:
+# The repos are chosen, not arbitrary (loki added 2026-09-01 after the exit-3 series-scope abort took loki/kubernetes/grafana off round1055 attempt 3 — a scan that produces no report or <1,000 findings now fails the gate outright):
 #   argo-workflows  multi-module Go, healthy in r1054 -> must stay healthy
 #   alertmanager    multi-module Go, healthy in r1054 -> must stay healthy
 #   k3s             genuinely broken (7 production type-errors in its own

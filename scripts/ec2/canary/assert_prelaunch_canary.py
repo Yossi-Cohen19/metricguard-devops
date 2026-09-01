@@ -34,18 +34,6 @@ EXPECT = {
 # thousands — fails the gate outright, before any health assertion.
 SCAN_MUST_COMPLETE = {"loki": 1000}   # repo -> minimum findings (r1054 had 1,362)
 
-def _assert_scans_completed(reports, results):
-    for repo, floor in SCAN_MUST_COMPLETE.items():
-        rep = reports.get(repo)
-        if rep is None:
-            results.append(("FAIL", f"0. {repo}: NO report — the scan aborted (exit 3 class); gate FAILS before health"))
-            continue
-        n = len(rep.get("findings") or [])
-        if n < floor:
-            results.append(("FAIL", f"0. {repo}: {n} findings < {floor} floor (r1054: 1,362) — partial/aborted scan"))
-        else:
-            results.append(("PASS", f"0. {repo}: scan completed, {n} findings"))
-
 def main() -> int:
     prefix = sys.argv[1].rstrip("/")
     tmp = Path(tempfile.mkdtemp(prefix="mg-canary-assert-"))
@@ -72,6 +60,17 @@ def main() -> int:
     reports = {p.name.removeprefix("mg_").removesuffix(".dev.json"): p
                for p in tmp.rglob("mg_*.dev.json") if "attempt-" not in str(p)}
     # fall back to attempt subtree only for diagnosis, never for a PASS
+    # 0. scan-completed gate (2026-09-01): a repo in SCAN_MUST_COMPLETE with no
+    #    root report, or with fewer findings than its floor, fails the gate before
+    #    any health assertion — this is the exit-3 series-scope abort class that
+    #    took loki/kubernetes/grafana off round1055 attempt 3.
+    for repo, floor in SCAN_MUST_COMPLETE.items():
+        p0 = reports.get(repo)
+        if p0 is None:
+            report(f"0. {repo} scan completed", False, "NO root report — scan aborted (exit-3 class)")
+            continue
+        n0 = len(json.load(p0.open()).get("findings") or [])
+        report(f"0. {repo} scan completed", n0 >= floor, f"{n0} findings (floor {floor}; r1054 1,362)")
     for repo, (statuses, required, forbidden) in EXPECT.items():
         p = reports.get(repo)
         if p is None:
