@@ -467,7 +467,9 @@ REPOS=(
   "https://github.com/cerbos/cerbos-sdk-node.git"  # r954_part2
   "https://github.com/glasskube/glasskube.git"  # r955_part3
   "https://github.com/VictoriaMetrics/helm-charts.git"  # r954_part2
-  "https://github.com/k3s-io/k3s.git"  # r955_part3
+  # k3s REMOVED from the scoring corpus 2026-09-02 (Yossi ruling #7: 0 confirmed TPs in tp_confirmed_per_repo/repos/K/k3s.md,
+  # structural shard SSA-health failure — same profile as terraform-provider-aws, removed 2026-08-12).
+  # It STAYS in scripts/ec2/canary/prelaunch_canary_repos.txt as the pre-launch canary's only true-negative.
   "https://github.com/kamon-io/kamon.git"  # r955_part3
   "https://github.com/metabase/metabase.git"  # r954_part2
   "https://github.com/grafana/mimir.git"  # r953
@@ -759,7 +761,7 @@ REPOS=(
 # report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # 439 entries — REGENERATED 2026-09-01: per-repo max of round1049 +
+  # 438 entries (k3s removed 2026-09-02, ruling #7; was 439) — REGENERATED 2026-09-01: per-repo max of round1049 +
   # round1054 (the two latest full-corpus rounds, both on the c7g.8xlarge /
   # 30-worker shape). Every entry is a measured SCAN_RESULT elapsed; no
   # hand-edits. Kept in lockstep with REPOS above (439/439).
@@ -778,7 +780,7 @@ REPO_WEIGHTS_SEC=(
   41 63 47 16 55 46 81 109 18 60 437 12 74 11 61 170
   57 35 45 54 53 104 231 191 238 29 146 133 118 17 34 72
   155 168 192 35 18 22 86 37 18 80 343 365 460 191 91 111
-  21 37 16 67 22 316 414 27 97 37 71 89 137 43 254 58
+  21 37 16 22 316 414 27 97 37 71 89 137 43 254 58
   152 35 158 43 126 116 44 323 12 283 33 108 12 162 95 62
   34 170 89 71 28 36 116 51 70 1025 22 37 47 93 53 39
   200 19 57 20 26 384 191 62 193 40 1000 41 16 54 93 176
