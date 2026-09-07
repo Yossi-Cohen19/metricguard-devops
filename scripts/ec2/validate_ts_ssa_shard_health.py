@@ -1212,6 +1212,7 @@ def _coherent_java_allowed_counts(
     dict[str, int],
     list[tuple[str, str, str, str]],
     list[dict[str, Any]],
+    list[dict[str, Any]],
 ]:
     """Count coherent ``allowed_degraded_projects`` proof entries per class.
 
@@ -1220,12 +1221,13 @@ def _coherent_java_allowed_counts(
     counts = {status: 0 for status in _ALLOWED_JAVA_DEGRADED_STATUSES}
     ruled_toolchain_proofs: list[tuple[str, str, str, str]] = []
     attributed_proofs: list[dict[str, Any]] = []
+    coherent_proofs: list[dict[str, Any]] = []
     raw = block.get("allowed_degraded_projects")
     if raw is None:
-        return counts, ruled_toolchain_proofs, attributed_proofs
+        return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
     if not isinstance(raw, list):
         problems.append(f"{label}:allowed_degraded_projects=invalid")
-        return counts, ruled_toolchain_proofs, attributed_proofs
+        return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
     seen: set[str] = set()
     for index, entry in enumerate(raw):
         entry_label = f"{label}:allowed_degraded_projects[{index}]"
@@ -1354,6 +1356,7 @@ def _coherent_java_allowed_counts(
             continue
         seen.add(project)
         counts[status_class] += 1
+        coherent_proofs.append(entry)
         if status_class in {
             "partial_classpath_attributed",
             "partial_recovered_attributed",
@@ -1371,7 +1374,7 @@ def _coherent_java_allowed_counts(
                     entry["host_jdk"],
                 )
             )
-    return counts, ruled_toolchain_proofs, attributed_proofs
+    return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
 
 
 def _csharp_projectless_receipt_count(
@@ -2401,7 +2404,7 @@ def _is_exact_java_no_manifest_receipt(block: dict[str, Any], source_count: int)
 def _java_partial_classpath_receipt_bounds(
     block: dict[str, Any],
     accepted_statuses: set[str],
-    attributed_proofs: list[dict[str, Any]],
+    coherent_proofs: list[dict[str, Any]],
 ) -> tuple[int, int, bool]:
     """Bound partial-classpath counters by projects and matched events.
 
@@ -2415,7 +2418,7 @@ def _java_partial_classpath_receipt_bounds(
         return 0, 0, False
     accepted_projects = {
         proof["project"]
-        for proof in attributed_proofs
+        for proof in coherent_proofs
         if proof.get("class") in accepted_statuses
     }
     events = [
@@ -2443,9 +2446,12 @@ def _validate_java(
     # Allowed-class proofs must be established BEFORE the generic project
     # validation: a repo whose only degradations are coherent proof-bound
     # allowed classes may carry that class as its repo-level health_status.
-    allowed_counts, ruled_toolchain_proofs, attributed_proofs = _coherent_java_allowed_counts(
-        block, label, problems
-    )
+    (
+        allowed_counts,
+        ruled_toolchain_proofs,
+        attributed_proofs,
+        coherent_proofs,
+    ) = _coherent_java_allowed_counts(block, label, problems)
     pre_statuses = (
         block["status_breakdown"]
         if isinstance(block.get("status_breakdown"), dict)
@@ -2467,7 +2473,7 @@ def _validate_java(
     )
     classpath_minimum, classpath_maximum, classpath_events_matched = (
         _java_partial_classpath_receipt_bounds(
-            block, accepted_statuses, attributed_proofs
+            block, accepted_statuses, coherent_proofs
         )
     )
     classpath_events_fully_receipted = (
