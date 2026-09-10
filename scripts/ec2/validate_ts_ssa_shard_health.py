@@ -934,6 +934,46 @@ def _go_memory_receipt_lossy_count(
     return lossy
 
 
+def _go_partition_plan_gap_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int | None:
+    """Count coherent complete-plan receipts that omit workspace modules."""
+    entries = block.get("memory_limited_modules")
+    if entries is None:
+        return 0
+    if not isinstance(entries, list) or not entries:
+        return None
+    count = 0
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None
+        omitted = entry.get("partition_plan_omitted_metric_modules")
+        if not omitted:
+            continue
+        completed = entry.get("packages_completed")
+        total = entry.get("packages_total")
+        skipped = entry.get("packages_skipped_memory")
+        if (
+            not isinstance(omitted, list)
+            or omitted != sorted(set(omitted))
+            or not all(
+                isinstance(name, str)
+                and name
+                and not name.startswith(("/", "../"))
+                and "\x00" not in name
+                for name in omitted
+            )
+            or completed != total
+            or bool(skipped)
+        ):
+            problems.append(
+                f"{label}:memory_limited_modules[{index}]=invalid_partition_plan_gap"
+            )
+            return None
+        count += 1
+    return count
+
+
 def _coherent_upstream_type_broken_count(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> int:
@@ -1850,6 +1890,18 @@ def _validate_go(
                 f"{label}:memory_coverage_health_mismatch="
                 f"receipts_lossy:{memory_lossy},"
                 f"partial_memory_limit:{claimed_partial}"
+            )
+    partition_plan_gaps = _go_partition_plan_gap_count(block, label, problems)
+    if partition_plan_gaps is not None:
+        claimed_plan_gaps = (
+            health_counts.get("partition_plan_coverage_gap", 0)
+            if health_counts
+            else 0
+        )
+        if claimed_plan_gaps != partition_plan_gaps:
+            problems.append(
+                f"{label}:partition_plan_coverage_health_mismatch="
+                f"receipts:{partition_plan_gaps},claims:{claimed_plan_gaps}"
             )
     attributed_warning_proofs: list[dict[str, Any]] = []
     if isinstance(block.get("errors"), list):
