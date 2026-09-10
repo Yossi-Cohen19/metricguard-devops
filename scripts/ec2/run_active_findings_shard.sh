@@ -127,6 +127,7 @@ aws secretsmanager get-secret-value --region "$REGION" \
 chown ec2-user:ec2-user /home/ec2-user/.mg_ent_key 2>/dev/null || true
 chmod 600 /home/ec2-user/.mg_ent_key 2>/dev/null || true
 if [ -s /home/ec2-user/.mg_ent_key ]; then
+# 2026-09-10 (coordinator, gomodflags C3): this `su -` login-shell boundary and its closed re-export allowlist are LOAD-BEARING — the root shell above exports GOFLAGS=-mod=mod for the private-module clone, and an ambient -mod=mod reaching a workspace-mode `go list` zeroes Go SSA on every multi-module repo (Mattermost: 183 findings → 0, 638 type errors). The allowlist omits GOFLAGS by accident; keep it omitted (never `sudo -E`, never `su` without the dash). The engine now also strips `-mod=` itself in workspace mode (go_scanner.py, `_GO_MOD_FLAG_RE`).
   if su - ec2-user -c \
     'cd /opt/MetricGuard && source .venv/bin/activate && metricguard activate < ~/.mg_ent_key' \
     > /tmp/mg_activate.log 2>&1; then
