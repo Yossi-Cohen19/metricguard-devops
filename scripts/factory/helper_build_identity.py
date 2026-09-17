@@ -93,6 +93,7 @@ HELPERS: dict[str, HelperSpec] = {
         ),
         source_roots=(
             "metricguard/scanners/deep_scan/go",
+            "metricguard/scanners/deep_scan/go/analyzer/go_label_origin_map_sinks.json",
             "scripts/build_go_ssa.sh",
             "pyproject.toml",
         ),
