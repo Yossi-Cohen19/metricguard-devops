@@ -177,8 +177,11 @@ printf '%s\n' "$SSA_HEALTH_RESULT" >/tmp/ssa_health.txt
 
 echo "### SOURCE ATTRIBUTION (warn-only) ###"
 set +e
-python3 scripts/ec2/assert_report_source_attribution.py \
-  "$REPORT_DIR" "$REPOS_DIR" --warn-only 2>&1
+# The clones were handed to ec2-user before the scan. Git rejects root's
+# ls-tree against those repos as dubious ownership, so audit as their owner.
+printf -v ATTRIBUTION_REPORT_DIR '%q' "$REPORT_DIR"
+printf -v ATTRIBUTION_REPOS_DIR '%q' "$REPOS_DIR"
+su - ec2-user -c "cd /opt/MetricGuard && .venv/bin/python scripts/ec2/assert_report_source_attribution.py ${ATTRIBUTION_REPORT_DIR} ${ATTRIBUTION_REPOS_DIR} --warn-only" 2>&1
 echo "### SOURCE ATTRIBUTION exit=$? ###"
 set -e
 
