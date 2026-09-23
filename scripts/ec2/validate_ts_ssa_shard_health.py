@@ -941,10 +941,12 @@ def _go_partition_plan_gap_count(
     if entries is None:
         return 0
     if not isinstance(entries, list) or not entries:
+        problems.append(f"{label}:memory_limited_modules=invalid")
         return None
     count = 0
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
+            problems.append(f"{label}:memory_limited_modules[{index}]=invalid")
             return None
         omitted = entry.get("partition_plan_omitted_metric_modules")
         if omitted is None:
@@ -955,7 +957,6 @@ def _go_partition_plan_gap_count(
         if (
             not isinstance(omitted, list)
             or not omitted
-            or omitted != sorted(set(omitted))
             or not all(
                 isinstance(name, str)
                 and name
@@ -963,6 +964,7 @@ def _go_partition_plan_gap_count(
                 and "\x00" not in name
                 for name in omitted
             )
+            or omitted != sorted(set(omitted))
             or completed != total
             or bool(skipped)
         ):
@@ -982,11 +984,13 @@ def _go_inventory_incomplete_count(
     if entries is None:
         return 0
     if not isinstance(entries, list) or not entries:
+        problems.append(f"{label}:inventory_incomplete_modules=invalid")
         return None
     allowed = {"depth_limit", "module_limit", "walk_error"}
     modules: set[str] = set()
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
+            problems.append(f"{label}:inventory_incomplete_modules[{index}]=invalid")
             return None
         module = entry.get("module_root")
         reasons = entry.get("inventory_incomplete_reasons")
@@ -997,8 +1001,8 @@ def _go_inventory_incomplete_count(
             or module in modules
             or not isinstance(reasons, list)
             or not reasons
+            or not all(isinstance(reason, str) and reason in allowed for reason in reasons)
             or reasons != sorted(set(reasons))
-            or not all(reason in allowed for reason in reasons)
         ):
             problems.append(
                 f"{label}:inventory_incomplete_modules[{index}]=incoherent"
@@ -1017,9 +1021,10 @@ def _go_partition_inventory_overlap(
     can coexist. Only an exact, unique module-root match may share its one
     inventory-incomplete health claim; both receipts remain in the report.
     """
-    memory_entries = block.get("memory_limited_modules") or []
-    inventory_entries = block.get("inventory_incomplete_modules") or []
+    memory_entries = block.get("memory_limited_modules", [])
+    inventory_entries = block.get("inventory_incomplete_modules", [])
     if not isinstance(memory_entries, list) or not isinstance(inventory_entries, list):
+        problems.append(f"{label}:partition_inventory_overlap=invalid_collection")
         return None
 
     def valid_root(root: Any) -> bool:
@@ -1045,6 +1050,7 @@ def _go_partition_inventory_overlap(
     seen_memory_roots: set[str] = set()
     for index, entry in enumerate(memory_entries):
         if not isinstance(entry, dict):
+            problems.append(f"{label}:memory_limited_modules[{index}]=invalid")
             return None
         root = entry.get("module_root")
         has_plan_gap = "partition_plan_omitted_metric_modules" in entry
@@ -1994,14 +2000,26 @@ def _validate_go(
             )
     partition_plan_gaps = _go_partition_plan_gap_count(block, label, problems)
     inventory_gaps = _go_inventory_incomplete_count(block, label, problems)
-    overlap = _go_partition_inventory_overlap(block, label, problems)
-    if partition_plan_gaps is not None and overlap is not None:
+    # A malformed inventory cannot authorize sharing its health claim with a
+    # partition receipt, even if its root string happens to match.
+    overlap = (
+        _go_partition_inventory_overlap(block, label, problems)
+        if inventory_gaps is not None
+        else None
+    )
+    if partition_plan_gaps is not None:
         claimed_plan_gaps = (
             health_counts.get("partition_plan_coverage_gap", 0)
             if health_counts
             else 0
         )
-        if claimed_plan_gaps != partition_plan_gaps - overlap:
+        # An invalid overlap cannot authorize subtracting any plan receipt.
+        # Its explicit validation error remains red even if the full plan
+        # claim happens to match by coincidence.
+        expected_plan_gaps = (
+            partition_plan_gaps - overlap if overlap is not None else partition_plan_gaps
+        )
+        if claimed_plan_gaps != expected_plan_gaps:
             problems.append(
                 f"{label}:partition_plan_coverage_health_mismatch="
                 f"receipts:{partition_plan_gaps},overlap:{overlap},"
