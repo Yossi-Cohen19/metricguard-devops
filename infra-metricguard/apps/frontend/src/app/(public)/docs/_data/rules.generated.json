@@ -1,7 +1,7 @@
 {
   "$generatedBy": "scripts/docs/export_rules_docs_data.py",
   "$note": "Generated from production rule sources. Do not edit by hand.",
-  "ruleCount": 2269,
+  "ruleCount": 2271,
   "familyCount": 27,
   "families": [
     {
@@ -144,7 +144,7 @@
         {
           "id": "MG-CPP-020",
           "anchor": "mg-cpp-020",
-          "title": "High-cardinality label key in prometheus-cpp.",
+          "title": "Dangerous key-shaped C++ initializer candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -249,7 +249,7 @@
         {
           "id": "MG-CPP-038",
           "anchor": "mg-cpp-038",
-          "title": "std::to_string or UUID as metric label: unbounded.",
+          "title": "Dynamic C++ string/UUID source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -6493,7 +6493,7 @@
         {
           "id": "MG-HCL-007",
           "anchor": "mg-hcl-007",
-          "title": "random_id/random_string in metric label.",
+          "title": "Random Terraform value near a label/config shape.",
           "severity": "critical",
           "severityMode": "fixed"
         },
@@ -6528,7 +6528,7 @@
         {
           "id": "MG-HCL-012",
           "anchor": "mg-hcl-012",
-          "title": "Variable with map/set type used in monitoring.",
+          "title": "Map/set Terraform input candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -6745,7 +6745,7 @@
         {
           "id": "MG-HCL-047",
           "anchor": "mg-hcl-047",
-          "title": "K8s ConfigMap with yamlencode iterating over variables.",
+          "title": "yamlencode variable-iteration candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -7324,6 +7324,13 @@
           "severityMode": "fixed"
         },
         {
+          "id": "MG-JSON-DD-004",
+          "anchor": "mg-json-dd-004",
+          "title": "Detects a JSON configuration value that can create unbounded metric dimensions.",
+          "severity": "critical",
+          "severityMode": "fixed"
+        },
+        {
           "id": "MG-JSON-EMF-001",
           "anchor": "mg-json-emf-001",
           "title": "Detects a JSON configuration value that can create unbounded metric dimensions.",
@@ -7506,7 +7513,7 @@
           "severityMode": "fixed"
         }
       ],
-      "ruleCount": 40
+      "ruleCount": 41
     },
     {
       "id": "java",
@@ -10140,7 +10147,7 @@
         {
           "id": "MG-LUA-031",
           "anchor": "mg-lua-031",
-          "title": "Request body data parsed for metric labels.",
+          "title": "Request-body source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -10259,7 +10266,7 @@
         {
           "id": "MG-LUA-048",
           "anchor": "mg-lua-048",
-          "title": "Auth context ID from ngx.ctx as metric label.",
+          "title": "Auth/trace context identity source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -11020,6 +11027,13 @@
           "severityMode": "evidence-based"
         },
         {
+          "id": "MG-STAT-PY-002",
+          "anchor": "mg-stat-py-002",
+          "title": "Detects a dynamic Python telemetry value that can create unbounded cardinality.",
+          "severity": "critical",
+          "severityMode": "fixed"
+        },
+        {
           "id": "MG-XRAY-PY-001",
           "anchor": "mg-xray-py-001",
           "title": "Detects a dynamic Python telemetry value that can create unbounded cardinality.",
@@ -11027,7 +11041,7 @@
           "severityMode": "fixed"
         }
       ],
-      "ruleCount": 35
+      "ruleCount": 36
     },
     {
       "id": "ruby",
@@ -11883,7 +11897,7 @@
         {
           "id": "MG-SQL-003",
           "anchor": "mg-sql-003",
-          "title": "Dynamic SQL builds metric name from runtime data.",
+          "title": "Dynamic SQL identifier construction candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -12611,7 +12625,7 @@
         {
           "id": "MG-SC-030",
           "anchor": "mg-sc-030",
-          "title": "HTTP URI or URL path used as metric label.",
+          "title": "HTTP URI or URL path source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -12919,7 +12933,7 @@
         {
           "id": "MG-SHELL-016",
           "anchor": "mg-shell-016",
-          "title": "Git describe/branch/tag in metric label.",
+          "title": "Git revision output near a telemetry token.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -13437,7 +13451,7 @@
         {
           "id": "MG-SWIFT-014",
           "anchor": "mg-swift-014",
-          "title": "Vapor request parameter/header/query as metric label.",
+          "title": "Vapor request-value source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
@@ -13584,7 +13598,7 @@
         {
           "id": "MG-SWIFT-036",
           "anchor": "mg-swift-036",
-          "title": "URL absoluteString/path used as metric tag: unbounded.",
+          "title": "URL string/path source candidate.",
           "severity": "high",
           "severityMode": "fixed"
         },
