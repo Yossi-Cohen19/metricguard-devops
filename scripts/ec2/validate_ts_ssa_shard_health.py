@@ -76,10 +76,15 @@ _GO_SOURCE_COVERAGE_ENTRY_KEYS = {
     "units",
 }
 _GO_SOURCE_COVERAGE_UNIT_KEYS = {"package", "declared_bodies", "attribution"}
+_GO_SOURCE_COVERAGE_LOCAL_CONSTRAINT_KEYS = _GO_SOURCE_COVERAGE_UNIT_KEYS | {
+    "local_type_errors", "constraint_proof",
+}
+_GO_SOURCE_COVERAGE_LOCAL_CONSTRAINT = "constraint_excluded_local_type_error"
 _GO_SOURCE_COVERAGE_ATTRIBUTIONS = {
     "ill_typed_dependency",
     "no_errored_dependency",
     "closure_incomplete",
+    _GO_SOURCE_COVERAGE_LOCAL_CONSTRAINT,
 }
 # Mirrors the analyzer's `maxSourceCoverageGapUnits`. Past it the producer
 # emits no list rather than a truncated one, so a longer list is already a
@@ -1213,12 +1218,44 @@ def _coherent_source_coverage_gap_entries(
         units_valid = True
         declared_total = 0
         seen_packages: set[str] = set()
+        local_constraint_units = 0
+        local_constraint_errors = 0
         for unit_index, unit in enumerate(units):
             unit_label = f"{entry_label}.units[{unit_index}]"
-            if not isinstance(unit, dict) or set(unit) != _GO_SOURCE_COVERAGE_UNIT_KEYS:
+            if not isinstance(unit, dict):
                 problems.append(f"{unit_label}=incoherent")
                 units_valid = False
                 continue
+            local_constraint = (
+                unit.get("attribution") == _GO_SOURCE_COVERAGE_LOCAL_CONSTRAINT
+            )
+            keys = (
+                _GO_SOURCE_COVERAGE_LOCAL_CONSTRAINT_KEYS
+                if local_constraint else _GO_SOURCE_COVERAGE_UNIT_KEYS
+            )
+            if set(unit) != keys:
+                problems.append(f"{unit_label}=incoherent")
+                units_valid = False
+                continue
+            if local_constraint:
+                errors = unit.get("local_type_errors")
+                proof = unit.get("constraint_proof")
+                if not (
+                    type(errors) is int
+                    and errors > 0
+                    and isinstance(proof, str)
+                    and bool(proof.strip())
+                    and len(proof) <= 2048
+                    and "\x00" not in proof
+                    and proof.startswith((
+                        "cgo-dep:", "cgo:", "goos:", "constraint:", "tag-collapse:",
+                    ))
+                ):
+                    problems.append(f"{unit_label}=constraint_proof_invalid")
+                    units_valid = False
+                    continue
+                local_constraint_units += 1
+                local_constraint_errors += errors
             package = unit.get("package")
             declared = unit.get("declared_bodies")
             if not (
@@ -1239,6 +1276,14 @@ def _coherent_source_coverage_gap_entries(
             continue
         if declared_total != bodies_omitted:
             problems.append(f"{entry_label}=body_count_mismatch")
+            continue
+        if local_constraint_units and (
+            _count(block, "type_error_constraint_excluded_packages", label, problems)
+            < local_constraint_units
+            or _count(block, "type_check_errors", label, problems)
+            < local_constraint_errors
+        ):
+            problems.append(f"{entry_label}=constraint_counters_mismatch")
             continue
         seen_roots.add(root)
         coherent.append(entry)
