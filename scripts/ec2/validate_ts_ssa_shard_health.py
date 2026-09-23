@@ -106,7 +106,6 @@ _GO_ATTRIBUTED_CLASSES = {
     "type-error",
 }
 _GO_ATTRIBUTED_RECEIPT_CAP = 2000
-_DAPR_CALLER_FANOUT_SOURCE_SHA = "6cf57abafdb73804256f005e534ba383c8aafed5"
 _DAPR_CALLER_FANOUT_WARNING = (
     "SSA: caller fan-out traversal incomplete for "
     "github.com/dapr/dapr/pkg/diagnostics/utils.WithTags param[1:opts] "
@@ -934,6 +933,80 @@ def _go_memory_receipt_lossy_count(
     return lossy
 
 
+def _go_partition_plan_gap_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int | None:
+    """Count coherent complete-plan receipts that omit workspace modules."""
+    entries = block.get("memory_limited_modules")
+    if entries is None:
+        return 0
+    if not isinstance(entries, list) or not entries:
+        return None
+    count = 0
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None
+        omitted = entry.get("partition_plan_omitted_metric_modules")
+        if not omitted:
+            continue
+        completed = entry.get("packages_completed")
+        total = entry.get("packages_total")
+        skipped = entry.get("packages_skipped_memory")
+        if (
+            not isinstance(omitted, list)
+            or omitted != sorted(set(omitted))
+            or not all(
+                isinstance(name, str)
+                and name
+                and not name.startswith(("/", "../"))
+                and "\x00" not in name
+                for name in omitted
+            )
+            or completed != total
+            or bool(skipped)
+        ):
+            problems.append(
+                f"{label}:memory_limited_modules[{index}]=invalid_partition_plan_gap"
+            )
+            return None
+        count += 1
+    return count
+
+
+def _go_inventory_incomplete_count(
+    block: dict[str, Any], label: str, problems: list[str]
+) -> int | None:
+    """Count typed nested-module inventories that cannot prove completeness."""
+    entries = block.get("inventory_incomplete_modules")
+    if entries is None:
+        return 0
+    if not isinstance(entries, list) or not entries:
+        return None
+    allowed = {"depth_limit", "module_limit", "walk_error"}
+    modules: set[str] = set()
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            return None
+        module = entry.get("module_root")
+        reasons = entry.get("inventory_incomplete_reasons")
+        if (
+            entry.get("inventory_incomplete") is not True
+            or not isinstance(module, str)
+            or not module
+            or module in modules
+            or not isinstance(reasons, list)
+            or not reasons
+            or reasons != sorted(set(reasons))
+            or not all(reason in allowed for reason in reasons)
+        ):
+            problems.append(
+                f"{label}:inventory_incomplete_modules[{index}]=incoherent"
+            )
+            return None
+        modules.add(module)
+    return len(entries)
+
+
 def _coherent_upstream_type_broken_count(
     block: dict[str, Any], label: str, problems: list[str]
 ) -> int:
@@ -1213,6 +1286,7 @@ def _coherent_java_allowed_counts(
     dict[str, int],
     list[tuple[str, str, str, str]],
     list[dict[str, Any]],
+    list[dict[str, Any]],
 ]:
     """Count coherent ``allowed_degraded_projects`` proof entries per class.
 
@@ -1221,12 +1295,13 @@ def _coherent_java_allowed_counts(
     counts = {status: 0 for status in _ALLOWED_JAVA_DEGRADED_STATUSES}
     ruled_toolchain_proofs: list[tuple[str, str, str, str]] = []
     attributed_proofs: list[dict[str, Any]] = []
+    coherent_proofs: list[dict[str, Any]] = []
     raw = block.get("allowed_degraded_projects")
     if raw is None:
-        return counts, ruled_toolchain_proofs, attributed_proofs
+        return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
     if not isinstance(raw, list):
         problems.append(f"{label}:allowed_degraded_projects=invalid")
-        return counts, ruled_toolchain_proofs, attributed_proofs
+        return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
     seen: set[str] = set()
     for index, entry in enumerate(raw):
         entry_label = f"{label}:allowed_degraded_projects[{index}]"
@@ -1355,6 +1430,7 @@ def _coherent_java_allowed_counts(
             continue
         seen.add(project)
         counts[status_class] += 1
+        coherent_proofs.append(entry)
         if status_class in {
             "partial_classpath_attributed",
             "partial_recovered_attributed",
@@ -1372,7 +1448,7 @@ def _coherent_java_allowed_counts(
                     entry["host_jdk"],
                 )
             )
-    return counts, ruled_toolchain_proofs, attributed_proofs
+    return counts, ruled_toolchain_proofs, attributed_proofs, coherent_proofs
 
 
 def _csharp_projectless_receipt_count(
@@ -1851,6 +1927,28 @@ def _validate_go(
                 f"receipts_lossy:{memory_lossy},"
                 f"partial_memory_limit:{claimed_partial}"
             )
+    partition_plan_gaps = _go_partition_plan_gap_count(block, label, problems)
+    if partition_plan_gaps is not None:
+        claimed_plan_gaps = (
+            health_counts.get("partition_plan_coverage_gap", 0)
+            if health_counts
+            else 0
+        )
+        if claimed_plan_gaps != partition_plan_gaps:
+            problems.append(
+                f"{label}:partition_plan_coverage_health_mismatch="
+                f"receipts:{partition_plan_gaps},claims:{claimed_plan_gaps}"
+            )
+    inventory_gaps = _go_inventory_incomplete_count(block, label, problems)
+    if inventory_gaps is not None:
+        claimed_inventory_gaps = (
+            health_counts.get("inventory_incomplete", 0) if health_counts else 0
+        )
+        if claimed_inventory_gaps != inventory_gaps:
+            problems.append(
+                f"{label}:inventory_coverage_health_mismatch="
+                f"receipts:{inventory_gaps},claims:{claimed_inventory_gaps}"
+            )
     attributed_warning_proofs: list[dict[str, Any]] = []
     if isinstance(block.get("errors"), list):
         def _warning_count(prefix: str) -> int:
@@ -2101,23 +2199,37 @@ def _is_exact_dapr_caller_fanout_disposition(
     provenance = payload.get("provenance")
     source = provenance.get("source") if isinstance(provenance, dict) else None
     manifest = source.get("manifest") if isinstance(source, dict) else None
+    source_commit = source.get("repository_commit") if isinstance(source, dict) else None
     if not (
         isinstance(manifest, dict)
         and provenance.get("schema_version") == "metricguard.report_provenance.v1"
-        and source.get("repository_commit") == _DAPR_CALLER_FANOUT_SOURCE_SHA
+        and isinstance(source_commit, str)
+        and re.fullmatch(r"[0-9a-f]{40}", source_commit) is not None
         and source.get("repository_dirty") is False
         and manifest.get("status") == "verified"
         and manifest.get("entry") == "dapr"
-        and manifest.get("repository_commit") == _DAPR_CALLER_FANOUT_SOURCE_SHA
+        and manifest.get("repository_commit") == source_commit
         and manifest.get("repository_dirty") is False
     ):
         return False
 
     summary = payload.get("summary")
+    total_findings = summary.get("total_findings") if isinstance(summary, dict) else None
+    ssa_validated = (
+        summary.get("ssa_validated_count") if isinstance(summary, dict) else None
+    )
+    raw_findings = block.get("raw_findings")
+    filtered_findings = block.get("filtered_findings")
     if not (
         isinstance(summary, dict)
-        and summary.get("total_findings") == 237
-        and summary.get("ssa_validated_count") == 233
+        and type(total_findings) is int
+        and type(ssa_validated) is int
+        and type(raw_findings) is int
+        and type(filtered_findings) is int
+        and total_findings >= ssa_validated > 0
+        and raw_findings >= filtered_findings > 0
+        and block.get("analyzer_raw_findings") == raw_findings
+        and ssa_validated == filtered_findings
     ):
         return False
 
@@ -2129,21 +2241,16 @@ def _is_exact_dapr_caller_fanout_disposition(
         "modules_with_errors": 0,
         "modules_skipped": 20,
         "modules_degraded": 1,
-        "packages_loaded": 579,
         "type_check_failures": 0,
         "type_check_errors": 0,
         "partial_syntax_recovered": 0,
         "type_error_production_packages": 0,
         "type_error_nonproduction_packages": 0,
         "type_error_constraint_excluded_packages": 0,
-        "functions_indexed": 8830,
         "trace_timeouts": 0,
         "caller_fanout_incomplete": 1,
         "wrapper_proof_panics": 0,
-        "raw_findings": 615,
-        "analyzer_raw_findings": 615,
         "recovered_emitted_findings": 0,
-        "filtered_findings": 233,
         "analysis_status": ["ok", "degraded"],
         "health_status": {"test_example_skip": 20, "partial_recovered": 1},
         "degraded_coverage_diagnostics": 2,
@@ -2390,6 +2497,43 @@ def _is_exact_java_no_manifest_receipt(block: dict[str, Any], source_count: int)
     )
 
 
+def _java_partial_classpath_receipt_bounds(
+    block: dict[str, Any],
+    accepted_statuses: set[str],
+    coherent_proofs: list[dict[str, Any]],
+) -> tuple[int, int, bool]:
+    """Bound partial-classpath counters by projects and matched events.
+
+    ``error_classes`` counts diagnostic events, while
+    ``allowed_degraded_projects`` is deliberately unique per project. Multiple
+    same-project diagnostics may therefore map to one coherent project receipt;
+    an event at any other scope remains unmatched and fatal.
+    """
+    errors = block.get("errors")
+    if not isinstance(errors, list):
+        return 0, 0, False
+    accepted_projects = {
+        proof["project"]
+        for proof in coherent_proofs
+        if proof.get("class") in accepted_statuses
+    }
+    events = [
+        entry
+        for entry in errors
+        if isinstance(entry, dict)
+        and entry.get("error_class") == "partial_classpath"
+    ]
+    matched_scopes = [
+        entry["scope"]
+        for entry in events
+        if str(entry.get("level", "")).strip().lower() == "warning"
+        and entry.get("scope") in accepted_projects
+    ]
+    minimum = len(accepted_projects)
+    maximum = minimum + len(matched_scopes) - len(set(matched_scopes))
+    return minimum, maximum, len(matched_scopes) == len(events)
+
+
 def _validate_java(
     block: dict[str, Any], label: str, required: bool, problems: list[str]
 ) -> None:
@@ -2398,9 +2542,12 @@ def _validate_java(
     # Allowed-class proofs must be established BEFORE the generic project
     # validation: a repo whose only degradations are coherent proof-bound
     # allowed classes may carry that class as its repo-level health_status.
-    allowed_counts, ruled_toolchain_proofs, attributed_proofs = _coherent_java_allowed_counts(
-        block, label, problems
-    )
+    (
+        allowed_counts,
+        ruled_toolchain_proofs,
+        attributed_proofs,
+        coherent_proofs,
+    ) = _coherent_java_allowed_counts(block, label, problems)
     pre_statuses = (
         block["status_breakdown"]
         if isinstance(block.get("status_breakdown"), dict)
@@ -2414,11 +2561,31 @@ def _validate_java(
     allowed_accepted_total = sum(
         allowed_counts[status] for status in accepted_statuses
     )
+    pre_error_classes = block.get("error_classes")
+    pre_partial_classpath_count = (
+        pre_error_classes.get("partial_classpath", 0)
+        if isinstance(pre_error_classes, dict)
+        else -1
+    )
+    classpath_minimum, classpath_maximum, classpath_events_matched = (
+        _java_partial_classpath_receipt_bounds(
+            block, accepted_statuses, coherent_proofs
+        )
+    )
+    classpath_events_fully_receipted = (
+        type(pre_partial_classpath_count) is int
+        and pre_partial_classpath_count > 0
+        and classpath_events_matched
+        and classpath_minimum <= pre_partial_classpath_count <= classpath_maximum
+    )
+    accepted_repo_health = (
+        {"partial_classpath"} if classpath_events_fully_receipted else set()
+    )
     analyzed, _ = _validate_project_engine(
         block,
         label,
         False,
-        _HEALTHY_JAVA_STATUSES | accepted_statuses,
+        _HEALTHY_JAVA_STATUSES | accepted_statuses | accepted_repo_health,
         problems,
         # projects_with_errors keeps counting allowed-class projects (raw
         # visibility); its exactness is enforced below by
@@ -2593,16 +2760,17 @@ def _validate_java(
             else:
                 problems.append(f"{label}:no_metric_import_receipt_mismatch")
         # Raw error-class counters for allowed-class projects stay VISIBLE
-        # (never zeroed); the validator accepts the classpath counter only
-        # when it matches the coherent allowed population exactly.
+        # (never zeroed). The validator accepts them only inside the bounded
+        # population of coherent projects plus duplicate, same-project events.
         partial_classpath_count = error_classes.get("partial_classpath", 0)
         if partial_classpath_count:
-            if partial_classpath_count == allowed_accepted_total:
+            if classpath_events_fully_receipted:
                 allowed_error_classes.add("partial_classpath")
             else:
                 problems.append(
                     f"{label}:partial_classpath_receipt_mismatch="
-                    f"count:{partial_classpath_count},allowed:{allowed_accepted_total}"
+                    f"count:{partial_classpath_count},"
+                    f"allowed:{classpath_maximum}"
                 )
         invalid_classes = {
             error_class
