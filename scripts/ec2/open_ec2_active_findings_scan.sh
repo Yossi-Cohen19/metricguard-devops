@@ -1418,7 +1418,7 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #    Code tasks to tail without opening SSH; the terminal path later replaces
   #    it with the final log.
   #  * bootstrap FIRST, manifest SECOND (why: mg_create_source_manifest).
-  #  * the content-integrity gate is warn-only (why: the script's docstring).
+  #  * canonical source provenance is checked before starting the scan.
   #  * clone pins (MG_REPO_PINS_FILE) are applied in the clone loop before the
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   #  * P/D/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;

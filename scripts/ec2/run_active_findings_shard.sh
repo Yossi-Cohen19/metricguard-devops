@@ -64,7 +64,11 @@ for url in "${SHARD_REPOS[@]}"; do
     echo "[SKIP] $name"
   else
     echo "[CLONE] $name ..."
-    git clone --depth 1 "$url" "$dest" || echo "[FAIL] $name — clone failed"
+    git clone --depth 1 "$url" "$dest" || {
+      FAILURE_REASON="repository_clone_failed"
+      echo "ERROR: $name clone failed; scan not started"
+      exit 1
+    }
   fi
   pin=$(printf '%s\n' "$REPO_PINS" | awk -v n="$name" '$1==n {print $2; exit}')
   if [ -n "$pin" ]; then
@@ -114,7 +118,11 @@ bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh \
 export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
 mg_create_source_manifest \
   "$SHAS_FILE" /tmp/source_manifest.json "$REPOS_DIR" "$MG_SOURCE_MANIFEST_ID" \
-  "$SUBMOD_REC"
+  "$SUBMOD_REC" 1 "$SHARD_COUNT" || {
+    FAILURE_REASON="source_provenance_preflight_failed"
+    echo "ERROR: source state cannot be published canonically; scan not started"
+    exit 1
+  }
 chown -R ec2-user:ec2-user /opt/MetricGuard
 
 set +x

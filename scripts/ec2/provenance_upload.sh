@@ -16,19 +16,31 @@ mg_create_source_manifest() {
   local repos_dir="$3"
   local manifest_id="$4"
   local submodule_record="${5:-}"
+  local require_canonical_source="${6:-0}"
+  local expected_repositories="${7:-0}"
   local python_bin="${MG_PROVENANCE_PYTHON:-${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}}"
   python_bin="${python_bin:-python3}"
-  "$python_bin" - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" <<'PY'
+  "$python_bin" - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" "$require_canonical_source" "$expected_repositories" <<'PY'
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 from metricguard.core.provenance import source_line_ending_receipt
 
-shas_path, output_path, repos_dir, manifest_id, submodule_record = sys.argv[1:]
+shas_path, output_path, repos_dir, manifest_id, submodule_record, require_canonical, expected = sys.argv[1:]
+if require_canonical not in {"0", "1"}:
+    raise SystemExit("invalid canonical source preflight mode")
 with open(shas_path, encoding="utf-8") as handle:
     repo_shas = json.load(handle)
+if not isinstance(repo_shas, dict):
+    raise SystemExit("repository SHA map must be an object")
+evidence_errors = []
+if require_canonical == "1" and (
+    not expected.isdecimal() or int(expected) <= 0 or len(repo_shas) != int(expected)
+):
+    evidence_errors.append("repository count does not match expected shard membership")
 
 # submodules_by_repo stays {} when no record path was passed; it becomes a
 # populated mapping (possibly empty per repo) once the bootstrap has run.
@@ -43,11 +55,33 @@ if submodule_record:
         print(f"WARN: cannot read submodule record {submodule_record}: {exc}", file=sys.stderr)
     else:
         rows = parsed.get("submodules") if isinstance(parsed, dict) else None
-        if isinstance(rows, list):
+        if isinstance(rows, list) and parsed.get("schema_version") == "metricguard.go_local_replace_submodules.v1":
             record_status = "recorded"
             for row in rows:
-                if not isinstance(row, dict):
+                if (
+                    not isinstance(row, dict)
+                    or not isinstance(row.get("repo"), str)
+                    or row.get("repo") not in repo_shas
+                    or not isinstance(row.get("submodule_path"), str)
+                    or not row["submodule_path"]
+                    or row["submodule_path"] in {".", ".."}
+                    or Path(row["submodule_path"]).is_absolute()
+                    or ".." in Path(row["submodule_path"]).parts
+                    or not isinstance(row.get("url"), str) or not row["url"]
+                    or not isinstance(row.get("commit"), str)
+                    or re.fullmatch(r"[0-9a-fA-F]{40}", row["commit"]) is None
+                ):
+                    record_status = "malformed"
                     continue
+                if require_canonical == "1":
+                    submodule_head = subprocess.run(
+                        ["git", "-C", str(Path(repos_dir) / row["repo"] / row["submodule_path"]),
+                         "rev-parse", "HEAD"],
+                        check=False, capture_output=True, text=True,
+                    )
+                    if submodule_head.returncode or submodule_head.stdout.strip().lower() != row["commit"].lower():
+                        record_status = "malformed"
+                        continue
                 submodules_by_repo.setdefault(str(row.get("repo", "")), []).append(
                     {
                         "path": row.get("submodule_path"),
@@ -55,10 +89,25 @@ if submodule_record:
                         "commit": row.get("commit"),
                     }
                 )
+if require_canonical == "1" and record_status != "recorded":
+    evidence_errors.append("submodule record is absent, unreadable or malformed")
 
 entries = {}
+unpublishable = []
 for name, commit in sorted(repo_shas.items()):
+    if not isinstance(name, str) or not name or Path(name).name != name or name in {".", ".."}:
+        raise SystemExit("invalid repository name in SHA map")
     repo_path = Path(repos_dir) / name
+    head = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "HEAD"],
+        check=False, capture_output=True, text=True,
+    )
+    valid_commit = isinstance(commit, str) and re.fullmatch(r"[0-9a-fA-F]{40}", commit) is not None
+    if (
+        not valid_commit
+        or head.returncode != 0 or head.stdout.strip().lower() != commit.lower()
+    ):
+        evidence_errors.append(f"repository HEAD does not match full commit: {name}")
     status = subprocess.run(
         ["git", "-C", str(repo_path), "status", "--porcelain", "--untracked-files=all"],
         check=False,
@@ -68,8 +117,16 @@ for name, commit in sorted(repo_shas.items()):
     dirty = None if status.returncode else bool(status.stdout)
     normalization = (
         source_line_ending_receipt(repo_path, commit)
-        if dirty is True else None
+        if dirty is True and valid_commit else None
     )
+    if dirty is not False and normalization is None:
+        unpublishable.append(name)
+        print("SOURCE_PROVENANCE_UNPUBLISHABLE " + json.dumps({
+            "repository": name,
+            "git_status_returncode": status.returncode,
+            "status_paths": status.stdout.splitlines()[:100],
+            "status_paths_truncated": len(status.stdout.splitlines()) > 100,
+        }, sort_keys=True), file=sys.stderr)
     entries[name] = {
         "repository_commit": commit,
         "repository_dirty": dirty,
@@ -89,6 +146,8 @@ document = {
 with open(output_path, "w", encoding="utf-8") as handle:
     json.dump(document, handle, indent=2, sort_keys=True)
     handle.write("\n")
+if require_canonical == "1" and (unpublishable or evidence_errors):
+    raise SystemExit("canonical source preflight failed: " + "; ".join(unpublishable + evidence_errors))
 PY
 }
 
