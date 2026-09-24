@@ -66,6 +66,19 @@ fi
 # leg run on customer-sized hardware (e.g. c7g.2xlarge @ 6 workers ≈ a beefy
 # CI runner) to measure customer-perceived scan wall. Defaults unchanged.
 INSTANCE_TYPE="${MG_INSTANCE_TYPE:-c7g.8xlarge}"   # 32 vCPU, 64GB RAM, ARM64 Graviton3 (Yossi 2026-08-04: cheaper spot)
+# A one-shard diagnostic can opt into On-Demand to avoid Spot interruption.
+# Ordinary corpus launches remain Spot; invalid values fail before AWS calls.
+INSTANCE_MARKET="${MG_INSTANCE_MARKET:-spot}"
+case "$INSTANCE_MARKET" in
+  spot) INSTANCE_MARKET_OPTIONS='{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}' ;;
+  on-demand) INSTANCE_MARKET_OPTIONS="" ;;
+  *) echo "ERROR: MG_INSTANCE_MARKET must be spot or on-demand." >&2; exit 2 ;;
+esac
+if [ "$INSTANCE_MARKET" = "on-demand" ] && \
+   { [ -z "${MG_REPOS_FILE:-}" ] || [ "${MG_NUM_SHARDS:-}" != "1" ]; }; then
+  echo "ERROR: on-demand requires MG_REPOS_FILE and MG_NUM_SHARDS=1 (targeted single shard)." >&2
+  exit 2
+fi
 KEY_NAME="metricguard-benchmark"
 SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
 REGION="us-east-1"
@@ -137,10 +150,19 @@ DISK_SIZE=400
 # armed at BOOT (before the scan), so the instance self-terminates no
 # matter what wedges. 10h >> the ~3-6h expected shard wall (62-way
 # parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
-# observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
-INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
+# observed for round72. Targeted On-Demand diagnostics default to and cap at
+# 120m; the full Spot fleet keeps its existing 600m default.
+if [ "$INSTANCE_MARKET" = "on-demand" ]; then
+  INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-120}"
+else
+  INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
+fi
 if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
   echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
+  exit 2
+fi
+if [ "$INSTANCE_MARKET" = "on-demand" ] && [ "$INSTANCE_MAX_MINUTES" -gt 120 ]; then
+  echo "ERROR: on-demand diagnostic watchdog must be at most 120 minutes." >&2
   exit 2
 fi
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
@@ -1072,6 +1094,7 @@ echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by measured EC2 scan wall time)"
 echo "  Instance: ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} workers)"
+echo "  Market:   ${INSTANCE_MARKET} | Watchdog: ${INSTANCE_MAX_MINUTES}m"
 echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
 echo "  Est. wall time: ~3-6hr (2x r953-only baseline)"
@@ -1629,7 +1652,7 @@ USERDATA_EOF
     --region "$REGION" \
     --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" \
-    --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}' \
+    ${INSTANCE_MARKET_OPTIONS:+--instance-market-options "$INSTANCE_MARKET_OPTIONS"} \
     --key-name "$KEY_NAME" \
     --security-group-ids "$SG_ID" \
     --subnet-id "$SUBNET_ID" \
@@ -1695,10 +1718,11 @@ else
   echo "Skipped current_scan sidecar for probe/test corpus override."
 fi
 
-# Cost estimate at ~$0.60/hr spot for c7g.16xlarge × launched shards.
-# 5h estimated wall (vs r953-only 3.5h baseline).
-HOURLY=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc)")
-TOTAL=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc)")
+# The historical Spot estimate must not be presented as an On-Demand price.
+if [ "$INSTANCE_MARKET" = "spot" ]; then
+  HOURLY=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc)")
+  TOTAL=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60 * 5" | bc)")
+fi
 echo ""
 echo "================================================================"
 echo "  MetricGuard ${ROUND} — r953+r954+r955 Combined (${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} shards)"
@@ -1706,7 +1730,11 @@ echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} wor
 if [ -n "${LAUNCHED_SHARDS}" ]; then
   echo "  Launched shards: ${LAUNCHED_SHARDS}"
 fi
-echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
+if [ "$INSTANCE_MARKET" = "spot" ]; then
+  echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
+else
+  echo "  Cost: On-Demand billing for ${LAUNCHED_SHARD_COUNT} shard(s), bounded by ${INSTANCE_MAX_MINUTES}m watchdog per instance"
+fi
 echo "================================================================"
 
 declare -a SHARD_IPS
