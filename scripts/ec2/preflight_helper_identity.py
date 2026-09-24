@@ -10,7 +10,6 @@ This command never builds, re-attests, pushes, or calls AWS.
 from __future__ import annotations
 
 import argparse
-import importlib
 import re
 import shutil
 import subprocess
@@ -20,7 +19,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-identity = importlib.import_module("scripts.factory.helper_build_identity")
 
 
 def git(repo: Path, *args: str) -> str:
@@ -31,6 +29,8 @@ def git(repo: Path, *args: str) -> str:
 
 
 def preflight(repo: Path, sha: str) -> list[str]:
+    from scripts.factory import helper_build_identity as identity
+
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         return ["candidate must be a full lowercase commit SHA"]
     if git(repo, "rev-parse", f"{sha}^{{commit}}") != sha:
