@@ -2664,6 +2664,77 @@ def _java_partial_classpath_receipt_bounds(
     return minimum, maximum, len(matched_scopes) == len(events)
 
 
+def _java_attributed_timeout_receipts_match(
+    block: dict[str, Any],
+    accepted_statuses: set[str],
+    coherent_proofs: list[dict[str, Any]],
+    timeout_count: int,
+) -> bool:
+    """Accept only timeout events bound to exact attributed resolver failures.
+
+    A project proof quantifies the incomplete bindings; the native timeout
+    diagnostic must additionally prove that its resolver process tree ended.
+    A generic timeout or extra event cannot borrow a project's attribution.
+    """
+    attributed_statuses = {
+        "partial_classpath_attributed", "partial_recovered_attributed"
+    }
+    proofs = [
+        proof for proof in coherent_proofs
+        if proof.get("class") in accepted_statuses & attributed_statuses
+    ]
+    expected_pairs = {
+        (proof["project"], outcome["resolver"])
+        for proof in proofs
+        for outcome in proof["resolver_outcomes"]
+        if "dependency_timeout" in outcome["failure_kinds"]
+    }
+    errors = block.get("errors")
+    if not expected_pairs or not isinstance(errors, list):
+        return False
+    events = [
+        entry for entry in errors
+        if isinstance(entry, dict) and entry.get("error_class") == "dependency_timeout"
+    ]
+    if len(events) != len(expected_pairs):
+        return False
+    if any(
+        str(entry.get("level", "")).strip().lower() != "warning"
+        or entry.get("timed_out") is not True
+        or entry.get("process_tree_terminated") is not True
+        or (entry.get("scope"), entry.get("dependency_resolver")) not in expected_pairs
+        for entry in events
+    ):
+        return False
+    if {
+        (entry["scope"], entry["dependency_resolver"]) for entry in events
+    } != expected_pairs:
+        return False
+    if timeout_count != len({project for project, _resolver in expected_pairs}):
+        return False
+    # The per-project proof has already passed exact binding arithmetic in
+    # _coherent_java_allowed_counts. Also bind it to the aggregate transport
+    # counters, which must account for at least the proved project population.
+    for aggregate_key, proof_key in (
+        ("source_files", "source_files"),
+        ("binding_files_total", "binding_files_total"),
+        ("binding_files_resolved", "binding_files_resolved"),
+        ("binding_files_full", "binding_files_full"),
+        ("binding_files_source_only", "binding_files_source_only"),
+        ("binding_files_no_binding", "binding_files_no_binding"),
+        ("binding_files_skipped", "binding_files_skipped"),
+        ("sink_sites", "sink_sites"),
+        ("sink_sites_bound", "sink_sites_bound"),
+    ):
+        aggregate_value = block.get(aggregate_key)
+        proved_value = sum(int(proof[proof_key]) for proof in proofs)
+        if type(aggregate_value) is not int or aggregate_value < proved_value:
+            return False
+        if block.get("projects_analyzed") == len(proofs) and aggregate_value != proved_value:
+            return False
+    return True
+
+
 def _validate_java(
     block: dict[str, Any], label: str, required: bool, problems: list[str]
 ) -> None:
@@ -2902,6 +2973,14 @@ def _validate_java(
                     f"count:{partial_classpath_count},"
                     f"allowed:{classpath_maximum}"
                 )
+        timeout_count = error_classes.get("dependency_timeout", 0)
+        if timeout_count:
+            if _java_attributed_timeout_receipts_match(
+                block, accepted_statuses, coherent_proofs, timeout_count
+            ):
+                allowed_error_classes.add("dependency_timeout")
+            else:
+                problems.append(f"{label}:dependency_timeout_receipt_mismatch")
         invalid_classes = {
             error_class
             for error_class in error_classes
