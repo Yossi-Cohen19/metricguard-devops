@@ -526,6 +526,8 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     recorded_binaries = receipt.get("binaries")
     if not isinstance(recorded_binaries, dict):
         return problems + [f"{spec.name}: receipt binaries must be an object"]
+    if set(recorded_binaries) - set(spec.binaries):
+        problems.append(f"{spec.name}: receipt contains unknown binary outputs")
     for path in binaries:
         rel = str(path.relative_to(REPO_ROOT))
         if rel not in recorded_binaries:
