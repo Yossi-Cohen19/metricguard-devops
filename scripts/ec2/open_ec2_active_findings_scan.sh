@@ -216,7 +216,7 @@ else
 fi
 
 # ──────────────────────────────────────────────────────────────────
-# 439 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
+# 437 repos — union of repos_with_active_findings_r953/+_r954_part2/+_r955_part3/
 # minus the ratified exclusion manifest (16 basenames) and the R-1 duplicate-tree
 # dedupe (armon-go-metrics, zeebe). Dedup by repo name (case-sensitive). LPT
 # rebalances the actual shards below; the "── S<n> (N) ──" inline block headers
@@ -245,7 +245,6 @@ REPOS=(
   "https://github.com/openzipkin/zipkin.git"  # r954_part2
   # ── S4 (17) — proj 0h49m scan — ANCHOR: agent ──
   "https://github.com/grafana/agent.git"  # r953
-  "https://github.com/aws/aws-sdk-go-v2.git"  # r954_part2
   "https://github.com/bitnami/charts.git"  # r953
   "https://github.com/cyclops-ui/cyclops.git"  # r955_part3
   "https://github.com/apache/dubbo.git"  # r953
@@ -705,7 +704,7 @@ REPOS=(
 )
 
 # ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (439 values). Each value is the
+# ONE integer per REPOS[] entry, SAME ORDER (437 values). Each value is the
 # per-repo max SCAN_RESULT `elapsed=` across round1049 and round1054
 # (both c7g.8xlarge, 40 shards, 30 workers). Drives the LPT balancer below:
 # repos scan sequentially within a shard, so shard wall == sum of its repos'
@@ -776,12 +775,12 @@ REPOS=(
 # report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
 # surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
 REPO_WEIGHTS_SEC=(
-  # 438 entries (k3s removed 2026-09-02, ruling #7; was 439) — REGENERATED 2026-09-01: per-repo max of round1049 +
+  # 437 entries (k3s and aws-sdk-go-v2 removed by Yossi rulings) — REGENERATED 2026-09-01: per-repo max of round1049 +
   # round1054 (the two latest full-corpus rounds, both on the c7g.8xlarge /
   # 30-worker shape). Every entry is a measured SCAN_RESULT elapsed; no
-  # hand-edits. Kept in lockstep with REPOS above (439/439).
+  # hand-edits. Kept in lockstep with REPOS above (437/437).
   2550 119 39 12 32 74 45 108 889 113 61 27 22 14 94 32
-  27 168 422 45 35 110 82 20 29 58 111 84 30 215 51 50
+  27 168 45 35 110 82 20 29 58 111 84 30 215 51 50
   79 22 31 67 50 139 42 116 814 40 56 125 64 136 52 16
   51 548 18 265 618 61 97 62 412 56 186 173 27 90 145 51
   33 46 232 54 91 36 383 106 238 63 198 88 40 126 80 73
