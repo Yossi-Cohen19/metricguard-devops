@@ -138,16 +138,12 @@ MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
 # runtime, kubernetes/kubernetes, polkadot-sdk, etc.) so the 4h cap stays.
 SCAN_TIMEOUT=14400
 DISK_SIZE=400
-# Boot-time hard-deadline watchdog. The ONLY auto-terminate path is the
-# UserData reaching `shutdown -h now` at the end; a hung scan never gets
-# there and the spot instance runs forever. Kernel-level `shutdown -h +N`
-# armed at BOOT (before the scan), so the instance self-terminates no
-# matter what wedges. 10h >> the ~3-6h expected shard wall (62-way
-# parallel, 4h/repo cap) but still bounded vs the 29-40h orphan range
-# observed for round72. Override with MG_INSTANCE_MAX_MINUTES.
+# Boot-time hard-deadline watchdog. A positive limit arms it; explicit zero
+# leaves the shard to finish without a wall-clock deadline. Normal completion
+# still shuts down the instance, and EC2 terminates on instance shutdown.
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
-if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]]; then
-  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be a positive decimal integer." >&2
+if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^(0|[1-9][0-9]*)$ ]]; then
+  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be zero or a positive decimal integer." >&2
   exit 2
 fi
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
@@ -1421,6 +1417,15 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   #  * P/D/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
+  WATCHDOG_USER_DATA='echo "=== Watchdog disabled: shard runs to completion ==="'
+  if [ "$INSTANCE_MAX_MINUTES" -gt 0 ]; then
+    WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
+( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\\n' >"\$X"; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX:-\$F}" diagnostic-only failed || true; else cp3 "\$V" "\$F/shard_provenance.json"; fi; cp3 "\$X" "\$F/_FAILED"; cp3 "\$X" "\$P/_FAILED"; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+WATCHDOG_PID=\$!
+echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
+WATCHDOG_EOF
+)
+  fi
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 L=/var/log/metricguard-shard-S${SHARD}-active.log
@@ -1477,11 +1482,9 @@ trap active_shard_exit EXIT
   done ) &
 LIVE_LOG_UPLOAD_PID=\$!
 
-( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\n' >"\$X"; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX:-\$F}" diagnostic-only failed || true; else cp3 "\$V" "\$F/shard_provenance.json"; fi; cp3 "\$X" "\$F/_FAILED"; cp3 "\$X" "\$P/_FAILED"; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
-WATCHDOG_PID=\$!
+${WATCHDOG_USER_DATA}
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
-echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 
 PKGS="python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 dnf install -y -q \$PKGS > /dev/null 2>&1 || yum install -y -q \$PKGS > /dev/null 2>&1 || true
