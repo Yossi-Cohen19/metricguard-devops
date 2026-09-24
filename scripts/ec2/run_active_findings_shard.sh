@@ -196,8 +196,10 @@ if [ "$SCAN_EXIT" -eq 0 ] && \
 fi
 
 if [ "$SHARD_SUCCESS" -eq 1 ]; then
-  kill "$WATCHDOG_PID" 2>/dev/null || true
-  wait "$WATCHDOG_PID" 2>/dev/null || true
+  if [ -n "${WATCHDOG_PID:-}" ]; then
+    kill "$WATCHDOG_PID" 2>/dev/null || true
+    wait "$WATCHDOG_PID" 2>/dev/null || true
+  fi
   [ ! -e /tmp/mg_watchdog_fired ] || {
     FAILURE_REASON="watchdog_timeout"
     exit 124
