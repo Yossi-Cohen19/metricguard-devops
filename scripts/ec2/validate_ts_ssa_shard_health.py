@@ -2664,6 +2664,20 @@ def _java_partial_classpath_receipt_bounds(
     return minimum, maximum, len(matched_scopes) == len(events)
 
 
+def _java_timeout_event_candidate(entry: object) -> bool:
+    return bool(
+        isinstance(entry, dict)
+        and (
+            entry.get("error_class") == "dependency_timeout"
+            or entry.get("timed_out") is True
+            or re.search(
+                r"\b(?:timed out|dependency[_ -]?timeout)\b",
+                str(entry.get("message", "")), re.I,
+            )
+        )
+    )
+
+
 def _java_attributed_timeout_receipts_match(
     block: dict[str, Any],
     accepted_statuses: set[str],
@@ -2692,14 +2706,12 @@ def _java_attributed_timeout_receipts_match(
     errors = block.get("errors")
     if not expected_pairs or not isinstance(errors, list):
         return False
-    events = [
-        entry for entry in errors
-        if isinstance(entry, dict) and entry.get("error_class") == "dependency_timeout"
-    ]
+    events = [entry for entry in errors if _java_timeout_event_candidate(entry)]
     if len(events) != len(expected_pairs):
         return False
     if any(
-        str(entry.get("level", "")).strip().lower() != "warning"
+        entry.get("error_class") != "dependency_timeout"
+        or str(entry.get("level", "")).strip().lower() != "warning"
         or entry.get("timed_out") is not True
         or entry.get("process_tree_terminated") is not True
         or (entry.get("scope"), entry.get("dependency_resolver")) not in expected_pairs
@@ -2974,7 +2986,21 @@ def _validate_java(
                     f"allowed:{classpath_maximum}"
                 )
         timeout_count = error_classes.get("dependency_timeout", 0)
-        if timeout_count:
+        timeout_claimed = any(
+            proof.get("class") in accepted_statuses
+            and proof.get("class") in {
+                "partial_classpath_attributed", "partial_recovered_attributed"
+            }
+            and any(
+                "dependency_timeout" in outcome["failure_kinds"]
+                for outcome in proof["resolver_outcomes"]
+            )
+            for proof in coherent_proofs
+        )
+        timeout_observed = isinstance(block["errors"], list) and any(
+            _java_timeout_event_candidate(entry) for entry in block["errors"]
+        )
+        if timeout_claimed or timeout_count or timeout_observed:
             if _java_attributed_timeout_receipts_match(
                 block, accepted_statuses, coherent_proofs, timeout_count
             ):
