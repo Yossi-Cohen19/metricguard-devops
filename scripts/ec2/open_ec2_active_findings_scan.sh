@@ -1102,6 +1102,12 @@ fi
 # ──────────────────────────────────────────────────────────────────
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  python3 "$(dirname "$0")/preflight_helper_identity.py" "$BRANCH" || {
+    echo "ERROR: helper identity preflight failed; no AWS state was changed." >&2
+    exit 2
+  }
+fi
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
   AMI_ID="validation-only"
   VPC_ID="validation-only"

@@ -23,6 +23,9 @@ GO_SSA_VERSION="$("$GO_SSA_BIN" --version)"
 GO_SSA_SHA="$(sha256sum "$GO_SSA_BIN" | awk '{print $1}')"
 
 TS_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/typescript"
+# Verify the committed receipt before rebuilding; matching generated JS alone
+# does not attest a type-only source change or an old receipt (Round1057 R6).
+python3 "$REPO_ROOT/scripts/factory/helper_build_identity.py" verify --required ts_ssa
 cd "$TS_DIR"
 npm ci --include=dev --ignore-scripts --no-audit --no-fund --silent || {
   echo "ERROR: TS SSA npm ci failed" >&2; exit 1;
@@ -32,6 +35,7 @@ git diff --exit-code -- mg-ts-taint.js propagators.js sinks.js sources.js ts_typ
   echo "ERROR: generated TS SSA JavaScript differs from the pinned commit" >&2; exit 1;
 }
 [ -s mg-ts-taint.js ] || { echo "ERROR: generated TS SSA entrypoint missing" >&2; exit 1; }
+python3 "$REPO_ROOT/scripts/factory/helper_build_identity.py" verify --required ts_ssa
 TS_SSA_SHA="$(sha256sum mg-ts-taint.js | awk '{print $1}')"
 
 export JAVA_HOME=/usr/lib/jvm/java-21-amazon-corretto.aarch64

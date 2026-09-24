@@ -516,10 +516,9 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     for path in binaries:
         rel = str(path.relative_to(REPO_ROOT))
         if rel not in recorded_binaries:
-            if spec.tracked:
-                problems.append(
-                    f"{spec.name}: receipt does not attest required output {rel}"
-                )
+            problems.append(
+                f"{spec.name}: receipt does not attest required output {rel}"
+            )
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != recorded_binaries[rel]:
@@ -603,11 +602,17 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     return problems
 
 
-def verify(spec: HelperSpec) -> list[str]:
+def verify(spec: HelperSpec, *, required: bool = False) -> list[str]:
     """Return human-readable problems; empty means the helper is attested."""
     binaries = present_binaries(spec)
     if not binaries:
+        if required:
+            return [f"{spec.name}: required helper is absent"]
         return []
+    if required and not source_files(spec):
+        return [f"{spec.name}: required source set is empty"]
+    if required and any(path.stat().st_size == 0 for path in binaries):
+        return [f"{spec.name}: required helper is empty"]
     if spec.receipt_path is not None:
         return _verify_receipt(spec, binaries)
     return _verify_tracked(spec, binaries)
@@ -677,6 +682,7 @@ def main(argv: list[str] | None = None) -> int:
     build_rec.add_argument("helper", choices=["go_ssa", "ts_ssa"])
     ver = sub.add_parser("verify", help="verify helpers against the current source")
     ver.add_argument("helper", nargs="*", choices=sorted(HELPERS), default=None)
+    ver.add_argument("--required", action="store_true", help="fail on absent helpers")
     args = parser.parse_args(argv)
 
     if args.command == "record":
@@ -691,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
     names = args.helper or sorted(HELPERS)
     failed = False
     for name in names:
-        problems = verify(HELPERS[name])
+        problems = verify(HELPERS[name], required=args.required)
         if problems:
             failed = True
             for problem in problems:
