@@ -146,6 +146,18 @@ fi
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
+# Diagnostic-only process heartbeat in the repository scan wrapper. Keep the
+# opt-in as one marker creation in user data; the existing live-log uploader
+# carries its safe digest without adding another uploader or exposing argv.
+PROCESS_HEARTBEAT_OPT_IN="${MG_EC2_PROCESS_HEARTBEAT:-0}"
+if [ "$PROCESS_HEARTBEAT_OPT_IN" != "0" ] && [ "$PROCESS_HEARTBEAT_OPT_IN" != "1" ]; then
+  echo "ERROR: MG_EC2_PROCESS_HEARTBEAT must be 0 or 1." >&2
+  exit 2
+fi
+PROCESS_HEARTBEAT_BOOTSTRAP=""
+if [ "$PROCESS_HEARTBEAT_OPT_IN" = "1" ]; then
+  PROCESS_HEARTBEAT_BOOTSTRAP=": > /run/mg_ec2_process_heartbeat_enabled"
+fi
 # The scanner auto-tunes TS project fanout from process-visible CPU and memory,
 # so corpus hosts and customer machines use the same bounded policy. This is an
 # optional explicit override for controlled experiments and emergency rollback.
@@ -1499,6 +1511,7 @@ if [ "\$HEAD_SHA_NORMALIZED" != "\$ENGINE_REV" ]; then
 fi
 echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
 export MG_ENGINE_COMMIT="\${HEAD_SHA}"
+${PROCESS_HEARTBEAT_BOOTSTRAP}
 source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
 [ -r /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh ] || exit 1
 source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
