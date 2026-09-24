@@ -2,16 +2,14 @@
 """Verify all four helpers in an isolated checkout before requesting EC2 capacity.
 
 Tracked bytes come exclusively from the pinned commit. C# is not tracked, so
-copy the host's built outputs and receipt, then verify them against the pinned
-source. A missing or stale local C# build blocks launch just like stale JS.
-This command never builds, re-attests, pushes, or calls AWS.
+build and attest it from that clean source instead of trusting a host receipt.
+The verifier itself must match the pinned commit. Never pushes or calls AWS.
 """
 
 from __future__ import annotations
 
 import argparse
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +33,15 @@ def preflight(repo: Path, sha: str) -> list[str]:
         return ["candidate must be a full lowercase commit SHA"]
     if git(repo, "rev-parse", f"{sha}^{{commit}}") != sha:
         return ["candidate did not resolve to the requested commit"]
+    # Prevent a changed working-tree verifier from blessing an older candidate
+    # under different rules. Requiring both exact blobs also prevents a stale
+    # preflight implementation from skipping a newly added helper contract.
+    for relative, active in (
+        ("scripts/factory/helper_build_identity.py", Path(identity.__file__)),
+        ("scripts/ec2/preflight_helper_identity.py", Path(__file__)),
+    ):
+        if git(repo, "show", f"{sha}:{relative}") != active.read_text().strip():
+            return [f"verifier differs from candidate: {relative}"]
     with tempfile.TemporaryDirectory(prefix="mg-helper-preflight-") as temporary:
         checkout = Path(temporary) / "candidate"
         subprocess.run(
@@ -47,19 +54,15 @@ def preflight(repo: Path, sha: str) -> list[str]:
         git(checkout, "checkout", "--quiet", "--detach", sha)
         if git(checkout, "rev-parse", "HEAD") != sha or git(checkout, "status", "--porcelain"):
             return ["candidate checkout is not clean at the requested SHA"]
-        cs = identity.HELPERS["cs_ssa"]
-        assert cs.receipt_path is not None
-        for relative in (*cs.binaries, cs.receipt_path):
-            source = repo / relative
-            if source.is_file():
-                target = checkout / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, target)
         previous = identity.REPO_ROOT
         try:
             identity.REPO_ROOT = checkout
-            return [problem for name in sorted(identity.HELPERS)
-                    for problem in identity.verify(identity.HELPERS[name], required=True)]
+            problems = [problem for name in sorted(identity.HELPERS) if name != "cs_ssa"
+                        for problem in identity.verify(identity.HELPERS[name], required=True)]
+            if problems:
+                return problems
+            identity.build_and_record(identity.HELPERS["cs_ssa"])
+            return identity.verify(identity.HELPERS["cs_ssa"], required=True)
         finally:
             identity.REPO_ROOT = previous
 

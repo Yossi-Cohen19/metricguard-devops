@@ -34,6 +34,8 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -489,7 +491,12 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
     except (OSError, json.JSONDecodeError) as exc:
         problems.append(f"{spec.name}: unreadable receipt {spec.receipt_path}: {exc}")
         return problems
-    if receipt.get("schema_version") != spec.schema_version:
+    if not isinstance(receipt, dict):
+        return [f"{spec.name}: receipt must be an object"]
+    if receipt.get("helper") != spec.name:
+        problems.append(f"{spec.name}: receipt helper identity mismatch")
+    if (type(receipt.get("schema_version")) is not int
+            or receipt.get("schema_version") != spec.schema_version):
         problems.append(
             f"{spec.name}: receipt schema_version={receipt.get('schema_version')!r} "
             f"is not {spec.schema_version}"
@@ -497,8 +504,12 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
         return problems
 
     aggregate, per_file = source_aggregate(spec)
+    if receipt.get("source_files") != per_file:
+        problems.append(f"{spec.name}: receipt source_files differs from the exact source map")
     if receipt.get("source_aggregate_sha256") != aggregate:
-        recorded = receipt.get("source_files") or {}
+        recorded = receipt.get("source_files")
+        if not isinstance(recorded, dict):
+            recorded = {}
         changed = sorted(
             set(recorded) ^ set(per_file)
             | {name for name in set(recorded) & set(per_file)
@@ -512,7 +523,9 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
             f"rebuilt and re-recorded."
         )
 
-    recorded_binaries = receipt.get("binaries") or {}
+    recorded_binaries = receipt.get("binaries")
+    if not isinstance(recorded_binaries, dict):
+        return problems + [f"{spec.name}: receipt binaries must be an object"]
     for path in binaries:
         rel = str(path.relative_to(REPO_ROOT))
         if rel not in recorded_binaries:
@@ -629,6 +642,30 @@ def build_and_record(spec: HelperSpec) -> Path:
             timeout=300,
         )
         return record(spec)
+    if spec.name == "cs_ssa":
+        system = {"darwin": "osx", "linux": "linux"}.get(sys.platform)
+        architecture = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(
+            platform.machine().lower()
+        )
+        if system is None or architecture is None:
+            raise ValueError("cs_ssa: unsupported native build platform")
+        with tempfile.TemporaryDirectory(prefix="mg-cs-ssa-build-") as temporary:
+            output = Path(temporary) / "publish"
+            build_env = os.environ.copy()
+            build_env["DOTNET_CLI_HOME"] = str(Path(temporary) / "dotnet-home")
+            build_env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
+            subprocess.run(
+                ("dotnet", "publish", "-c", "Release", "--self-contained", "true",
+                 "-r", f"{system}-{architecture}", "-p:PublishSingleFile=true",
+                 "-p:PublishReadyToRun=false", "-o", str(output)),
+                cwd=REPO_ROOT / "metricguard/scanners/deep_scan/csharp",
+                env=build_env, check=True, timeout=600,
+            )
+            binary = output / "mg-cs-ssa"
+            if not binary.is_file() or binary.stat().st_size == 0:
+                raise FileNotFoundError("cs_ssa: publish did not produce a nonempty helper")
+            shutil.copy2(binary, REPO_ROOT / spec.binaries[0])
+        return record(spec)
     if spec.name == "go_ssa":
         if len(spec.binaries) != 2:
             raise ValueError("go_ssa: atomic build requires exactly two tracked outputs")
@@ -679,7 +716,7 @@ def main(argv: list[str] | None = None) -> int:
         "build-and-record",
         help="atomically build and attest a receipt-backed tracked helper",
     )
-    build_rec.add_argument("helper", choices=["go_ssa", "ts_ssa"])
+    build_rec.add_argument("helper", choices=["go_ssa", "ts_ssa", "cs_ssa"])
     ver = sub.add_parser("verify", help="verify helpers against the current source")
     ver.add_argument("helper", nargs="*", choices=sorted(HELPERS), default=None)
     ver.add_argument("--required", action="store_true", help="fail on absent helpers")
