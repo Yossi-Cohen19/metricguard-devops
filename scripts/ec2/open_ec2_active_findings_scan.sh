@@ -1,6 +1,6 @@
 #!/bin/bash
 # ──────────────────────────────────────────────────────────────────
-# MetricGuard — Active Findings Scan (CANONICAL, active corpus: 440 repos)
+# MetricGuard — Active Findings Scan (CANONICAL, active corpus: 437 repos)
 # Source: repos_with_active_findings/ — the consolidated full active-findings
 #   corpus (formerly the r953 + r954_part2 + r955_part3 subset trees, merged
 #   2026-06-17 per CLAUDE.md § Source-binding). Dedup by repo name.
@@ -777,8 +777,9 @@ REPOS=(
 REPO_WEIGHTS_SEC=(
   # 437 entries (k3s and aws-sdk-go-v2 removed by Yossi rulings) — REGENERATED 2026-09-01: per-repo max of round1049 +
   # round1054 (the two latest full-corpus rounds, both on the c7g.8xlarge /
-  # 30-worker shape). Every entry is a measured SCAN_RESULT elapsed; no
-  # hand-edits. Kept in lockstep with REPOS above (437/437).
+  # 30-worker shape). Every retained value is a measured SCAN_RESULT elapsed;
+  # only the ruled-out entries were removed, with no numeric values changed.
+  # Kept in lockstep with REPOS above (437/437).
   2550 119 39 12 32 74 45 108 889 113 61 27 22 14 94 32
   27 168 45 35 110 82 20 29 58 111 84 30 215 51 50
   79 22 31 67 50 139 42 116 814 40 56 125 64 136 52 16
