@@ -223,7 +223,8 @@ mg_finalize_report_provenance() {
   local completion_status="$3"
   python3 -m metricguard.core.provenance "$report_dir" \
     --artifact-status "$artifact_status" \
-    --completion-status "$completion_status"
+    --completion-status "$completion_status" \
+    --source-manifest /tmp/source_manifest.json
 }
 
 mg_publish_failed_attempt() {
