@@ -16,10 +16,15 @@ mg_create_source_manifest() {
   local repos_dir="$3"
   local manifest_id="$4"
   local submodule_record="${5:-}"
-  python3 - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" <<'PY'
+  local python_bin="${MG_PROVENANCE_PYTHON:-${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}}"
+  python_bin="${python_bin:-python3}"
+  "$python_bin" - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" <<'PY'
 import json
 import subprocess
 import sys
+from pathlib import Path
+
+from metricguard.core.provenance import source_line_ending_receipt
 
 shas_path, output_path, repos_dir, manifest_id, submodule_record = sys.argv[1:]
 with open(shas_path, encoding="utf-8") as handle:
@@ -53,15 +58,22 @@ if submodule_record:
 
 entries = {}
 for name, commit in sorted(repo_shas.items()):
+    repo_path = Path(repos_dir) / name
     status = subprocess.run(
-        ["git", "-C", repos_dir + "/" + name, "status", "--porcelain", "--untracked-files=all"],
+        ["git", "-C", str(repo_path), "status", "--porcelain", "--untracked-files=all"],
         check=False,
         capture_output=True,
         text=True,
     )
+    dirty = None if status.returncode else bool(status.stdout)
+    normalization = (
+        source_line_ending_receipt(repo_path, commit)
+        if dirty is True else None
+    )
     entries[name] = {
         "repository_commit": commit,
-        "repository_dirty": None if status.returncode else bool(status.stdout),
+        "repository_dirty": dirty,
+        "line_ending_normalization": normalization,
         "source_archive_status": "not_used",
         "submodules": sorted(
             submodules_by_repo.get(name, []),
