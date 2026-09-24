@@ -2671,7 +2671,7 @@ def _java_timeout_event_candidate(entry: object) -> bool:
             entry.get("error_class") == "dependency_timeout"
             or entry.get("timed_out") is True
             or re.search(
-                r"\b(?:timed out|dependency[_ -]?timeout)\b",
+                r"\b(?:timed out|time[- ]?out|timeout)\b",
                 str(entry.get("message", "")), re.I,
             )
         )
