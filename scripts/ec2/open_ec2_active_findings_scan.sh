@@ -67,7 +67,14 @@ fi
 # CI runner) to measure customer-perceived scan wall. Defaults unchanged.
 INSTANCE_TYPE="${MG_INSTANCE_TYPE:-c7g.8xlarge}"   # 32 vCPU, 64GB RAM, ARM64 Graviton3 (Yossi 2026-08-04: cheaper spot)
 KEY_NAME="metricguard-benchmark"
-SUBNET_ID="subnet-REDACTED00000001"   # metricguard-staging-public-us-east-1a
+# Explicit placement diversity for a targeted Spot diagnostic. These three
+# same-VPC public subnets were verified with an active IGW route; do not accept
+# arbitrary/private subnet IDs. The default remains the original 1a subnet.
+SUBNET_ID="${MG_SCAN_SUBNET_ID:-subnet-REDACTED00000001}"
+case "$SUBNET_ID" in
+  subnet-REDACTED00000001|subnet-REDACTED00000002|subnet-REDACTED00000003) ;;
+  *) echo "ERROR: MG_SCAN_SUBNET_ID must be one of the three verified public scan subnets." >&2; exit 2 ;;
+esac
 REGION="us-east-1"
 NUM_SHARDS=40
 WORKERS="${MG_WORKERS:-30}"   # 32 vCPU - 2 reserved for OS + SSA engines
