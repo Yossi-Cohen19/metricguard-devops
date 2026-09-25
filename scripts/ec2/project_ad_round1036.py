@@ -10,7 +10,7 @@ from pathlib import Path
 from validate_ts_ssa_shard_health import validate_single_report
 
 ROOT = Path(__file__).resolve().parents[2]
-RED_LIST = ROOT / "yossi-docs/fixes_for_1_9_2/fixtures/ROUND1036_RED_LIST.txt"
+RED_LIST = ROOT / "Reports/audits/fixes_for_1_9_2/fixtures/ROUND1036_RED_LIST.txt"
 ROW_RE = re.compile(
     r"^(?P<repo>[^:]+):(?P<engine>java|go|csharp):health_status=(?P<status>[^:]+)$"
 )
