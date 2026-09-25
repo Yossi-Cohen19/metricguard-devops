@@ -1,6 +1,34 @@
 #!/usr/bin/env bash
 # Durable artifact-upload helpers for the active-findings EC2 shard runner.
 
+# Report identity is decided by CONTENT, never by the ``.dev.json`` suffix:
+# trigger.dev's PUBLIC report is mg_trigger.dev.json and its developer report is
+# mg_trigger.dev.dev.json.  A public report declares schema_version + a
+# non-developer report_kind in its first bytes (the rule of
+# scripts/audit/public_report_corpus.py is_public_report_bytes).
+mg_is_public_report() {
+  python3 - "$1" <<'PY' >/dev/null 2>&1
+import re
+import sys
+
+with open(sys.argv[1], "rb") as handle:
+    prefix = handle.read(4096)
+kind = re.search(rb'"report_kind"\s*:\s*"([^"\\]*)"', prefix)
+public = b'"schema_version"' in prefix and kind is not None and b"developer" not in kind.group(1).lower()
+sys.exit(0 if public else 1)
+PY
+}
+
+# Number of public reports (one per scanned repository) in a report directory.
+mg_count_public_reports() {
+  local report_dir="$1" path count=0
+  for path in "$report_dir"/mg_*.json; do
+    [ -f "$path" ] || continue
+    mg_is_public_report "$path" && count=$((count + 1))
+  done
+  printf '%s\n' "$count"
+}
+
 mg_s3_cp_retry() {
   local source="$1" destination="$2" attempt
   for attempt in 1 2 3; do
@@ -50,13 +78,16 @@ mg_upload_completed_reports_once() {
   [ -d "$report_dir" ] || return 0
   for public in "$report_dir"/mg_*.json; do
     [ -f "$public" ] || continue
-    case "$public" in *.dev.json) continue ;; esac
+    # A developer report is never the public side of a pair; a dotted repo's
+    # public report (mg_trigger.dev.json) is.
+    case "$public" in *.dev.json) mg_is_public_report "$public" || continue ;; esac
     stem="${public%.json}"
     repo="$(basename "$stem")"
     repo="${repo#mg_}"
     grep -Fxq "$repo" "$state_file" && continue
     [ -s "${stem}.dev.json" ] && [ -s "${stem}_executive.md" ] && \
       [ -s "${stem}.scan_log" ] || continue
+    mg_is_public_report "${stem}.dev.json" && continue
     python3 -c 'import json,sys; json.load(open(sys.argv[1])); json.load(open(sys.argv[2]))' \
       "$public" "${stem}.dev.json" >/dev/null 2>&1 || continue
     uploaded=1
@@ -109,7 +140,7 @@ mg_publish_upload_failure() {
   local report_dir="$1" shard_prefix="$2" attempt_id="$3" stage="$4"
   local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-upload-failed"
   local report_count=0
-  report_count=$(find "$report_dir" -maxdepth 1 -name 'mg_*.dev.json' 2>/dev/null | wc -l | tr -d '[:space:]')
+  report_count=$(mg_count_public_reports "$report_dir")
   mg_write_local_artifact_evidence "$report_dir" /tmp/upload_evidence.tsv
   printf 'UPLOAD_FAILED shard=%s stage=%s reports=%s requested_engine=%s engine=%s map=%s attempt=%s evidence=%s/upload_evidence.tsv\n' \
     "${MG_SCAN_SHARD_ID:-unknown}" "$stage" "$report_count" \
