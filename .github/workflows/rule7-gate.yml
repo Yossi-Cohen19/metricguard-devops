@@ -45,10 +45,20 @@ jobs:
             python scripts/ci/lint_rule7_gates.py
           fi
 
+      - name: Reject new dev-report suffix selections
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_REF" ]; then
+            python scripts/ci/lint_dev_report_suffix.py --base-ref "$BASE_REF"
+          else
+            python scripts/ci/lint_dev_report_suffix.py
+          fi
+
       - name: Run Rule-7 regression pins
         run: |
           python -m pip install "pytest>=7,<9"
           # --noconftest: tests/conftest.py imports the whole engine (metricguard.cli -> yaml, pydantic, ...),
           # which this job does not install; the pins here are self-contained. Every run since 2026-08-14
           # had failed on `ModuleNotFoundError: No module named 'yaml'` from that import.
-          python -m pytest tests/test_lint_rule7_gates.py -q --noconftest
+          python -m pytest tests/test_lint_rule7_gates.py tests/test_lint_dev_report_suffix.py -q --noconftest

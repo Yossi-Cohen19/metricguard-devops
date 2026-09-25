@@ -78,9 +78,11 @@ mg_upload_completed_reports_once() {
   [ -d "$report_dir" ] || return 0
   for public in "$report_dir"/mg_*.json; do
     [ -f "$public" ] || continue
-    # A developer report is never the public side of a pair; a dotted repo's
-    # public report (mg_trigger.dev.json) is.
-    case "$public" in *.dev.json) mg_is_public_report "$public" || continue ;; esac
+    # mg_<repo>.json is the public side of a pair when its developer sibling
+    # mg_<repo>.dev.json exists and is not itself a public report (by content).
+    # No suffix test: a developer report has no .dev.json sibling of its own,
+    # and trigger.dev's PUBLIC report mg_trigger.dev.json pairs with
+    # mg_trigger.dev.dev.json.
     stem="${public%.json}"
     repo="$(basename "$stem")"
     repo="${repo#mg_}"

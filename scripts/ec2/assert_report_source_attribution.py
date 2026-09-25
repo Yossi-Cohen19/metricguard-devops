@@ -40,6 +40,13 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.audit.public_report_corpus import (  # noqa: E402
+    NON_REPORT_NAMES,
+    is_developer_envelope,
+)
+
 _PATH_KEYS = ("file", "file_path")
 
 
@@ -174,10 +181,13 @@ def main() -> int:
         print(f"repository directory does not exist: {args.repos_dir}", file=sys.stderr)
         return 2
 
+    # Public reports, identified by content (a developer report is the
+    # non-public .dev.json sibling of a public report): trigger.dev's PUBLIC
+    # report is mg_trigger.dev.json and is audited like every other.
     reports = sorted(
         path
         for path in args.report_dir.glob("mg_*.json")
-        if not path.name.endswith(".dev.json")
+        if path.name not in NON_REPORT_NAMES and not is_developer_envelope(path)
     )
     if not reports:
         print(f"no mg_<repo>.json reports found under {args.report_dir}", file=sys.stderr)
