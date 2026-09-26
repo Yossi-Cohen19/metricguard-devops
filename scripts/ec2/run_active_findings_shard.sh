@@ -242,8 +242,8 @@ if [ "$SHARD_SUCCESS" -eq 1 ]; then
     || true)
   [ -n "$COVERAGE_TALLIES" ] || COVERAGE_TALLIES="ssa_receipts=valid coverage=unreported"
   printf 'SHARD_S%s_COMPLETE reports=%s expected=%s %s ssa_health=healthy engine=%s map=%s attempt=%s\n' \
-    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES" "$HEAD_SHA" \
-    "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done
+    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES" \
+    "$HEAD_SHA" "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done
 else
   mg_publish_failed_attempt_retry "$REPORT_DIR" "$FAILURE_PREFIX" \
     "$FAILURE_PREFIX/reports/" || {
