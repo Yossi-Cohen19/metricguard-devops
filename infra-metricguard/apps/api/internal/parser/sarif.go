@@ -58,7 +58,53 @@ type ParseResult struct {
 	CostWithheldCount int // producer stated cost_withheld=true
 	CostUnknownCount  int // no cost-availability statement (legacy uploads)
 	PolicyPassed      *bool // nil if no policy in SARIF
+	// Baseline disclosure. BaselineSource is "" when no baseline applied,
+	// BaselineSourceUploadBranch when the upload's own branch had one, and
+	// BaselineSourceDefaultBranch when the upload fell back to the default
+	// branch's baseline. BaselineMatching names the matching contract of the
+	// applied baseline (per occurrence, or legacy fingerprint membership).
+	BaselineBranch     string
+	BaselineSource     string
+	BaselineMatching   string
+	BaselineSuppressed int
+	// BaselineLegacyFingerprintMatches counts findings suppressed by a legacy
+	// fingerprint-only baseline — every one may be a DIFFERENT sink of the
+	// same rule/metric/label than the one baselined, so a non-zero count is
+	// the signal to re-upload the baseline with occurrence keys.
+	BaselineLegacyFingerprintMatches int
+	// BaselineOccurrenceKeysStale: the applied row carries occurrence keys
+	// written by an EARLIER upload than its current fingerprint list (an API
+	// version without occurrence support upserted it since), so the keys were
+	// ignored and the row was matched as a legacy fingerprint baseline.
+	BaselineOccurrenceKeysStale bool
+	// BaselineRowsWithoutOccurrenceKey counts actionable rows that carried no
+	// occurrence key under an occurrence baseline: they can never match it.
+	BaselineRowsWithoutOccurrenceKey int
+	// No-baseline disclosure. BaselineMissed is true when the lookup ran
+	// cleanly and found no baseline for BaselineLookupBranch or the default
+	// branch; BaselineBranchesStored lists (sorted, at most
+	// baselineBranchesListed) the branches of this repository that DO have a
+	// baseline, and BaselineBranchesStoredTotal counts all of them.
+	BaselineMissed              bool
+	BaselineLookupBranch        string
+	BaselineBranchesStored      []string
+	BaselineBranchesStoredTotal int
 }
+
+// Baseline disclosure values carried on ParseResult.
+const (
+	BaselineSourceUploadBranch  = "upload_branch"
+	BaselineSourceDefaultBranch = "default_branch"
+
+	BaselineMatchingOccurrence        = "occurrence"
+	BaselineMatchingLegacyFingerprint = "legacy_fingerprint"
+)
+
+// Suppression reasons stamped by baseline matching.
+const (
+	baselineReasonOccurrence        = "baseline match"
+	baselineReasonLegacyFingerprint = "baseline match (legacy fingerprint)"
+)
 
 // sarifReport is the top-level SARIF 2.1.0 structure (subset we care about).
 type sarifReport struct {
@@ -172,7 +218,19 @@ type sarifResult struct {
 	Message    sarifMessage    `json:"message"`
 	Locations  []sarifLocation `json:"locations"`
 	Properties sarifProperties `json:"properties"`
+	// PartialFingerprints carries the per-sink occurrence identity. The CLI
+	// writes `primaryLocationLineHash` (metricguard/reporters/sarif_exporter.py,
+	// core/content_identity.primary_location_line_hash): a shift-stable content
+	// hash of the sink line, distinct per occurrence even for byte-identical
+	// sinks. It is the key baselines match on; properties.metricguard.fingerprint
+	// is line-agnostic and shared by the sinks of one rule/metric/label
+	// identity (per file when that identity is incomplete).
+	PartialFingerprints map[string]string `json:"partialFingerprints,omitempty"`
 }
+
+// sarifOccurrenceKeyName is the partialFingerprints key the CLI stamps with
+// the per-occurrence content hash.
+const sarifOccurrenceKeyName = "primaryLocationLineHash"
 
 type sarifMessage struct {
 	Text string `json:"text"`
@@ -612,7 +670,10 @@ func severityToLevel(severity string) string {
 // Parse extracts findings from raw SARIF JSON and inserts them into the DB.
 // Transaction-fatal failures roll back all extracted rows. Individual malformed
 // results are skipped, counted, and make the committed report needs_attention.
-func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository string, rawReport []byte) (*ParseResult, error) {
+//
+// branch is the upload's branch; it selects which baseline applies (the
+// branch's own, else the default branch's — never another branch's).
+func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository, branch string, rawReport []byte) (*ParseResult, error) {
 	report, err := decodeReport(rawReport)
 	if err != nil {
 		return nil, err
@@ -626,8 +687,27 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 
 	result := &ParseResult{}
 
-	// Load baseline fingerprints for this repo (if any)
-	baselineFingerprints := p.loadBaseline(ctx, orgID, repository)
+	// Load the baseline that applies to this upload's branch (if any).
+	baseline, lookupOK := p.loadBaseline(ctx, orgID, repository, branch)
+	if baseline != nil {
+		result.BaselineBranch = baseline.branch
+		result.BaselineSource = baseline.source
+		result.BaselineMatching = baseline.matching()
+		result.BaselineOccurrenceKeysStale = baseline.occurrenceKeysStale
+	} else if lookupOK {
+		// A clean miss. Say which branches DO have a baseline: the lookup
+		// never borrows another branch's row, so a repository whose baseline
+		// lives under e.g. master gets none on feature or branch-less uploads.
+		stored, total, err := p.listBaselineBranches(ctx, orgID, repository)
+		if err != nil {
+			p.log.Warn("baseline branch listing failed", "org_id", orgID, "repository", repository, "error", err)
+		} else {
+			result.BaselineMissed = true
+			result.BaselineLookupBranch, _ = baselineBranchCandidates(branch)
+			result.BaselineBranchesStored = stored
+			result.BaselineBranchesStoredTotal = total
+		}
+	}
 
 	for _, run := range report.Runs {
 		engineName := run.Tool.Driver.Name
@@ -648,7 +728,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		}
 
 		for _, r := range run.Results {
-			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion, baselineFingerprints)
+			finding, err := p.resultToFinding(r, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion, baseline)
 			if err != nil {
 				result.SkippedResults++
 				p.log.Warn("skipping malformed result", "rule_id", r.RuleID, "error", err)
@@ -681,6 +761,16 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 
 			if finding.Status == "suppressed" {
 				result.Suppressed++
+			}
+			switch finding.BaselineMatch {
+			case BaselineMatchingOccurrence:
+				result.BaselineSuppressed++
+			case BaselineMatchingLegacyFingerprint:
+				result.BaselineSuppressed++
+				result.BaselineLegacyFingerprintMatches++
+			}
+			if finding.BaselineUnkeyed {
+				result.BaselineRowsWithoutOccurrenceKey++
 			}
 
 			// Auto-upsert team from owner
@@ -723,6 +813,14 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository str
 		"skipped_results", result.SkippedResults,
 		"suppressed", result.Suppressed,
 		"teams", result.TeamsUpserted,
+		"baseline_branch", result.BaselineBranch,
+		"baseline_source", result.BaselineSource,
+		"baseline_matching", result.BaselineMatching,
+		"baseline_suppressed", result.BaselineSuppressed,
+		"baseline_legacy_fingerprint_matches", result.BaselineLegacyFingerprintMatches,
+		"baseline_occurrence_keys_stale", result.BaselineOccurrenceKeysStale,
+		"baseline_rows_without_occurrence_key", result.BaselineRowsWithoutOccurrenceKey,
+		"baseline_missed", result.BaselineMissed,
 	)
 
 	return result, nil
@@ -744,7 +842,7 @@ func levelToSeverity(level string) string {
 	}
 }
 
-func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion string, baselineFingerprints map[string]bool) (*findingRow, error) {
+func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository, engineName, engineVersion, runEngineCommit, runEngineVersion string, baseline *baselineSet) (*findingRow, error) {
 	if strings.TrimSpace(r.RuleID) == "" {
 		return nil, errors.New("result rule_id is required")
 	}
@@ -770,6 +868,10 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	if f.EngineVersion == "" {
 		f.EngineVersion = runEngineVersion
 	}
+
+	// Per-occurrence identity (SARIF partialFingerprints). Absent for native
+	// JSON uploads and for SARIF producers that do not stamp it.
+	f.OccurrenceKey = r.PartialFingerprints[sarifOccurrenceKeyName]
 
 	// Location
 	if len(r.Locations) > 0 {
@@ -922,10 +1024,16 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 		}
 	}
 
-	// Baseline suppression: if fingerprint matches baseline, mark as suppressed
-	if f.Fingerprint != "" && baselineFingerprints[f.Fingerprint] && f.Status != "suppressed" {
-		f.Status = "suppressed"
-		f.SuppressionReason = "baseline match"
+	// Baseline suppression. Only an actionable (not already suppressed) row
+	// is matched; see baselineSet.match for the contract.
+	if f.Status != "suppressed" {
+		if matching, reason, ok := baseline.match(f.Fingerprint, f.OccurrenceKey); ok {
+			f.Status = "suppressed"
+			f.SuppressionReason = reason
+			f.BaselineMatch = matching
+		} else if f.OccurrenceKey == "" && baseline.matching() == BaselineMatchingOccurrence {
+			f.BaselineUnkeyed = true
+		}
 	}
 
 	return f, nil
@@ -1015,7 +1123,17 @@ type findingRow struct {
 	// Empty means "scanner did not declare one" — the dashboard treats
 	// absent / unknown values as "medium" when ranking.
 	FixEffort string
-	CreatedAt time.Time
+	// OccurrenceKey is SARIF partialFingerprints.primaryLocationLineHash —
+	// the per-sink identity baselines match on. Empty persists as NULL
+	// (findings.occurrence_key, migration 051).
+	OccurrenceKey string
+	// BaselineMatch records which baseline contract suppressed this row
+	// ("" when none). Not persisted; Parse counts it into ParseResult.
+	BaselineMatch string
+	// BaselineUnkeyed: an occurrence baseline applied and this actionable row
+	// carried no occurrence key, so it could not be matched. Not persisted.
+	BaselineUnkeyed bool
+	CreatedAt       time.Time
 }
 
 func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRow) error {
@@ -1047,6 +1165,11 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 	var proofDepth any
 	if f.ProofDepth != "" {
 		proofDepth = f.ProofDepth
+	}
+	// Migration 051: NULL means "the upload carried no occurrence key".
+	var occurrenceKey any
+	if f.OccurrenceKey != "" {
+		occurrenceKey = f.OccurrenceKey
 	}
 	var impactArchetype, impactAssumptionSource, impactCardinalitySource any
 	var impactPlatform, impactPricingSource, impactPricingModel, impactRiskDescription any
@@ -1093,7 +1216,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			fix_effort,
 			proof_depth,
 			cost_withheld,
-			created_at
+			created_at,
+			occurrence_key
 		) VALUES (
 			$1, $2, $3, $4, $5, $6, $7, $8,
 			$9, $10, $11, $12, $13, $14,
@@ -1110,7 +1234,8 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 			$52,
 			$53,
 			$54,
-			$55
+			$55,
+			$56
 		)`,
 		f.ID, f.ReportID, f.OrgID, f.RuleID, f.Severity, f.Message, f.Repository, f.FilePath,
 		f.StartLine, f.EndLine, f.Confidence, f.EngineName, f.EngineVersion, f.DFATrace,
@@ -1128,6 +1253,7 @@ func (p *SARIFParser) insertFinding(ctx context.Context, tx pgx.Tx, f *findingRo
 		proofDepth,
 		f.CostWithheld,
 		f.CreatedAt,
+		occurrenceKey,
 	)
 	return err
 }
@@ -1153,24 +1279,208 @@ func (p *SARIFParser) upsertTeam(ctx context.Context, tx pgx.Tx, orgID, owner st
 	return err
 }
 
-func (p *SARIFParser) loadBaseline(ctx context.Context, orgID, repository string) map[string]bool {
-	fingerprints := make(map[string]bool)
+// baselineOccurrence is one baselined sink: (fingerprint, occurrence key).
+type baselineOccurrence struct {
+	fingerprint   string
+	occurrenceKey string
+}
 
-	var fps []string
+// baselineSet is the baseline applied to one upload.
+type baselineSet struct {
+	branch string // branch the baseline row is stored under
+	source string // BaselineSourceUploadBranch | BaselineSourceDefaultBranch
+	// occurrences is nil for a legacy fingerprint-only baseline. When non-nil
+	// it maps each baselined (fingerprint, occurrence key) pair to the number
+	// of matches it still has left (1 per stored pair; consumed on a match).
+	occurrences map[baselineOccurrence]int
+	// fingerprints is the legacy membership set; consulted ONLY when
+	// occurrences is nil.
+	fingerprints map[string]bool
+	// occurrenceKeysStale: the row carried occurrence keys that are not
+	// current (OccurrenceKeysCurrent), so it was built as a legacy baseline.
+	occurrenceKeysStale bool
+}
+
+// newBaselineSet builds the in-memory baseline for one stored row.
+// occurrences == nil marks a legacy fingerprint-only baseline; a non-nil
+// slice (the stored occurrence_keys column) makes the occurrence pairs the
+// only suppression authority. Pairs with an empty member are dropped: they
+// cannot name a sink.
+func newBaselineSet(branch, source string, fingerprints []string, occurrences []model.BaselineOccurrence) *baselineSet {
+	b := &baselineSet{branch: branch, source: source}
+	if occurrences != nil {
+		b.occurrences = make(map[baselineOccurrence]int, len(occurrences))
+		for _, o := range occurrences {
+			if o.Fingerprint == "" || o.OccurrenceKey == "" {
+				continue
+			}
+			b.occurrences[baselineOccurrence{o.Fingerprint, o.OccurrenceKey}] = 1
+		}
+		return b
+	}
+	b.fingerprints = make(map[string]bool, len(fingerprints))
+	for _, fp := range fingerprints {
+		if fp != "" {
+			b.fingerprints[fp] = true
+		}
+	}
+	return b
+}
+
+func (b *baselineSet) matching() string {
+	if b == nil {
+		return ""
+	}
+	if b.occurrences != nil {
+		return BaselineMatchingOccurrence
+	}
+	return BaselineMatchingLegacyFingerprint
+}
+
+// match reports whether a finding with this fingerprint and occurrence key is
+// suppressed by the baseline, returning the matching contract and the
+// suppression reason. A nil baseline matches nothing.
+//
+// Occurrence baseline: suppress ONLY on exact (fingerprint, occurrence key)
+// membership, consuming the pair so one baselined occurrence suppresses one
+// current row. There is no fingerprint or count fallback: a sink that shares
+// the fingerprint but was never baselined stays active, and so does a row
+// whose upload carried no occurrence key. This mirrors the CLI's v4 baseline
+// (metricguard/cli.py _apply_baseline: exact occurrence-key membership inside
+// the fingerprint's bucket, `slot.discard(key)` on a match).
+//
+// Legacy baseline (no occurrence keys stored): fingerprint membership, as
+// before, but disclosed — the reason names the legacy contract because the
+// match cannot tell the baselined sink from any other sink of the same
+// rule/metric/label.
+func (b *baselineSet) match(fingerprint, occurrenceKey string) (string, string, bool) {
+	if b == nil || fingerprint == "" {
+		return "", "", false
+	}
+	if b.occurrences != nil {
+		if occurrenceKey == "" {
+			return "", "", false
+		}
+		pair := baselineOccurrence{fingerprint, occurrenceKey}
+		if b.occurrences[pair] <= 0 {
+			return "", "", false
+		}
+		b.occurrences[pair]--
+		return BaselineMatchingOccurrence, baselineReasonOccurrence, true
+	}
+	if b.fingerprints[fingerprint] {
+		return BaselineMatchingLegacyFingerprint, baselineReasonLegacyFingerprint, true
+	}
+	return "", "", false
+}
+
+// baselineBranchCandidates returns the branch whose baseline an upload uses
+// first (its own; the default branch when it names none) and the fallback
+// (the default branch). Baselines are UNIQUE (org_id, repository, branch)
+// (migrations/015_baselines_unique.sql), so each candidate names at most one
+// row; any other branch's baseline is never applied.
+func baselineBranchCandidates(uploadBranch string) (string, string) {
+	primary := strings.TrimSpace(uploadBranch)
+	if primary == "" {
+		primary = model.DefaultBaselineBranch
+	}
+	return primary, model.DefaultBaselineBranch
+}
+
+// OccurrenceKeysCurrent reports whether a baseline row's stored occurrence
+// keys belong to its LATEST upload. The occurrence-aware writer
+// (handler.BaselineHandler.Upload) sets occurrence_keys_created_at and
+// created_at from one NOW() in one statement; a writer that predates
+// migration 051 (an old pod mid rolling deploy, or a rolled-back image)
+// upserts fingerprints and created_at only, leaving keys from an earlier
+// upload behind. Honouring those keys would suppress sinks the latest upload
+// dropped and ignore the fingerprints it added, so they count only while the
+// two timestamps are equal. The single rule for every reader of the column.
+func OccurrenceKeysCurrent(occurrenceKeys []byte, occurrenceKeysCreatedAt *time.Time, createdAt time.Time) bool {
+	return occurrenceKeys != nil && occurrenceKeysCreatedAt != nil && occurrenceKeysCreatedAt.Equal(createdAt)
+}
+
+// loadBaseline returns the baseline that applies to an upload on branch, or
+// nil when none does: the upload branch's own baseline, else the default
+// branch's (reported as BaselineSourceDefaultBranch) — never the newest row
+// of an arbitrary branch. lookupOK is false when the lookup itself failed
+// (nothing may then be claimed about which baselines exist).
+func (p *SARIFParser) loadBaseline(ctx context.Context, orgID, repository, branch string) (*baselineSet, bool) {
+	primary, fallback := baselineBranchCandidates(branch)
+	var (
+		storedBranch   string
+		fps            []string
+		rawOccurrences []byte
+		occCreatedAt   *time.Time
+		createdAt      time.Time
+	)
 	err := p.db.QueryRow(ctx, `
-		SELECT fingerprints FROM baselines
-		WHERE org_id = $1 AND repository = $2
-		ORDER BY created_at DESC LIMIT 1`,
-		orgID, repository,
-	).Scan(&fps)
+		SELECT branch, fingerprints, occurrence_keys, occurrence_keys_created_at, created_at
+		FROM baselines
+		WHERE org_id = $1 AND repository = $2 AND branch IN ($3, $4)
+		ORDER BY (branch = $3) DESC
+		LIMIT 1`,
+		orgID, repository, primary, fallback,
+	).Scan(&storedBranch, &fps, &rawOccurrences, &occCreatedAt, &createdAt)
 	if err != nil {
-		return fingerprints // empty map — no baseline
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, true
+		}
+		// Not "no baseline": the upload proceeds unsuppressed (fails toward
+		// reporting), but the cause must be visible.
+		p.log.Warn("baseline lookup failed; no baseline applied",
+			"org_id", orgID, "repository", repository, "branch", primary, "error", err)
+		return nil, false
 	}
 
-	for _, fp := range fps {
-		fingerprints[fp] = true
+	source := BaselineSourceUploadBranch
+	if storedBranch != strings.TrimSpace(branch) {
+		source = BaselineSourceDefaultBranch
 	}
-	return fingerprints
+
+	if rawOccurrences != nil && !OccurrenceKeysCurrent(rawOccurrences, occCreatedAt, createdAt) {
+		p.log.Warn("baseline occurrence_keys predate its latest upload; matched as a legacy fingerprint baseline",
+			"org_id", orgID, "repository", repository, "branch", storedBranch)
+		b := newBaselineSet(storedBranch, source, fps, nil)
+		b.occurrenceKeysStale = true
+		return b, true
+	}
+
+	var occurrences []model.BaselineOccurrence
+	if rawOccurrences != nil {
+		occurrences = []model.BaselineOccurrence{}
+		if err := json.Unmarshal(rawOccurrences, &occurrences); err != nil {
+			// A corrupt occurrence column must not silently widen matching to
+			// the legacy fingerprint contract: apply no baseline and say so.
+			p.log.Warn("baseline occurrence_keys unreadable; no baseline applied",
+				"org_id", orgID, "repository", repository, "branch", storedBranch, "error", err)
+			return nil, false
+		}
+	}
+	return newBaselineSet(storedBranch, source, fps, occurrences), true
+}
+
+// baselineBranchesListed caps how many stored baseline branches the
+// no-baseline disclosure names.
+const baselineBranchesListed = 10
+
+// listBaselineBranches returns the sorted branches of this repository that
+// have a baseline (at most baselineBranchesListed) and their total count.
+func (p *SARIFParser) listBaselineBranches(ctx context.Context, orgID, repository string) ([]string, int, error) {
+	var (
+		branches []string
+		total    int
+	)
+	err := p.db.QueryRow(ctx, `
+		SELECT COALESCE((array_agg(branch ORDER BY branch))[1:$3], '{}'::text[]), COUNT(*)
+		FROM baselines
+		WHERE org_id = $1 AND repository = $2`,
+		orgID, repository, baselineBranchesListed,
+	).Scan(&branches, &total)
+	if err != nil {
+		return nil, 0, err
+	}
+	return branches, total, nil
 }
 
 func (p *SARIFParser) parseRunProperties(ctx context.Context, tx pgx.Tx, reportID, orgID string, raw json.RawMessage, result *ParseResult) {

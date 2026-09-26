@@ -19,7 +19,11 @@ import (
 // rows plus status, tenant, owner, repository, and date-window siblings.
 func TestMonetaryMarkersAggregateEndpointsPostgres(t *testing.T) {
 	pool := b1TestPool(t)
-	defer pool.Close()
+	// Registered before the org cleanup below so it runs AFTER it (t.Cleanup
+	// is LIFO). A `defer pool.Close()` runs before every t.Cleanup, so the org
+	// delete used to fail silently on a closed pool, leaking an active
+	// 2,000,000,000-scan license that crowds the admin top-5 on every rerun.
+	t.Cleanup(pool.Close)
 	t.Setenv("STRIPE_SECRET_KEY", "")
 	t.Setenv("CLERK_SECRET_KEY", "")
 
@@ -65,7 +69,9 @@ func TestMonetaryMarkersAggregateEndpointsPostgres(t *testing.T) {
 		t.Fatalf("seed orgs: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id IN ($1, $2)`, orgA, orgB)
+		if _, err := pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id IN ($1, $2)`, orgA, orgB); err != nil {
+			t.Errorf("cleanup seeded orgs: %v", err)
+		}
 	})
 
 	if _, err := pool.Exec(ctx, `
