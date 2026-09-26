@@ -1291,7 +1291,7 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                         [
                           "Identity",
                           "rule_id, severity, classification, fingerprint, canonical_fingerprint",
-                          "Route and deduplicate. The canonical fingerprint is line-agnostic and survives refactors, which is what baselines match on.",
+                          "Route and deduplicate. Both fingerprints are line-agnostic and survive refactors: fingerprint is the semantic join key, shared by every sink of one rule, metric, and label, and canonical_fingerprint groups findings for display. Baselines match neither. They match each occurrence by its SARIF partialFingerprints.primaryLocationLineHash, so baselining one sink never hides another sink with the same fingerprint.",
                         ],
                         [
                           "Location",
@@ -1685,8 +1685,13 @@ docs/examples/**`}</CodeBlock>
               <div>
                 <h3 className="text-base font-semibold">Baseline (legacy debt)</h3>
                 <p className="mb-2 text-sm text-muted-foreground">
-                  Snapshot today&apos;s findings, then only fail on new ones. Fingerprints are
-                  line-agnostic and survive refactors.
+                  Snapshot today&apos;s findings, then only fail on new ones. A baseline records
+                  each occurrence by a content hash of its sink line (SARIF{" "}
+                  <code className="font-mono text-xs">partialFingerprints.primaryLocationLineHash</code>),
+                  which stays the same when lines above the sink are added or removed. A new sink that shares an existing
+                  finding&apos;s line-agnostic fingerprint is still reported. Dashboard baselines
+                  apply per branch: an upload uses its own branch&apos;s baseline, else the{" "}
+                  <code className="font-mono text-xs">main</code> baseline.
                 </p>
                 <CodeBlock>{`# First run on a legacy repo
 metricguard scan . --create-baseline --baseline metricguard-baseline.json
