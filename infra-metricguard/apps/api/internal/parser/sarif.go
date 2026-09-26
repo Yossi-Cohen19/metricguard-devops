@@ -271,16 +271,17 @@ type metricGuardProps struct {
 	// `metricguard` build time via -ldflags / setup.py). Older CLI
 	// builds without the embed write an empty string; the column
 	// DEFAULT '' on the SaaS side accepts that.
-	EngineCommit                string          `json:"engine_commit,omitempty"`
-	EconomicImpact              *economicImpact `json:"economic_impact,omitempty"`
-	DFATrace                    json.RawMessage `json:"dfa_trace,omitempty"`
-	Remediation                 *remediation    `json:"remediation,omitempty"`
-	RemediationHint             string          `json:"remediation_hint"`
-	Fingerprint                 string          `json:"fingerprint,omitempty"`
-	BaselineFingerprintPrevious string          `json:"baseline_fingerprint_previous,omitempty"`
-	FingerprintMigrationKind    string          `json:"fingerprint_migration_kind,omitempty"`
-	Owner                       string          `json:"owner,omitempty"`
-	MetricName                  string          `json:"metric_name,omitempty"`
+	EngineCommit                 string          `json:"engine_commit,omitempty"`
+	EconomicImpact               *economicImpact `json:"economic_impact,omitempty"`
+	DFATrace                     json.RawMessage `json:"dfa_trace,omitempty"`
+	Remediation                  *remediation    `json:"remediation,omitempty"`
+	RemediationHint              string          `json:"remediation_hint"`
+	Fingerprint                  string          `json:"fingerprint,omitempty"`
+	BaselineFingerprintPrevious  string          `json:"baseline_fingerprint_previous,omitempty"`
+	BaselineFingerprintsPrevious []string        `json:"baseline_fingerprints_previous,omitempty"`
+	FingerprintMigrationKind     string          `json:"fingerprint_migration_kind,omitempty"`
+	Owner                        string          `json:"owner,omitempty"`
+	MetricName                   string          `json:"metric_name,omitempty"`
 	// G1-02 / D1: the engine currently emits `label_or_tag_name` in SARIF
 	// (`metricguard/reporters/sarif_exporter.py`). Sprint 38 (D1) renames
 	// that field to `label_name` engine-side; until then we accept both
@@ -870,7 +871,7 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	if f.EngineVersion == "" {
 		f.EngineVersion = runEngineVersion
 	}
-	priorBaselineFingerprint := ""
+	var priorBaselineFingerprints []string
 
 	// Per-occurrence identity (SARIF partialFingerprints). Absent for native
 	// JSON uploads and for SARIF producers that do not stamp it.
@@ -947,10 +948,10 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			f.RemediationHint = mg.RemediationHint
 		}
 		f.Fingerprint = mg.Fingerprint
-		if validGoEmissionSlotPriorAlias(r.RuleID, mg.Fingerprint,
-			mg.BaselineFingerprintPrevious, mg.FingerprintMigrationKind) {
-			priorBaselineFingerprint = mg.BaselineFingerprintPrevious
-		}
+		priorBaselineFingerprints = validGoEmissionSlotPriorAliases(
+			r.RuleID, mg.Fingerprint, mg.BaselineFingerprintPrevious,
+			mg.BaselineFingerprintsPrevious, mg.FingerprintMigrationKind,
+		)
 		f.Owner = mg.Owner
 		f.MetricName = mg.MetricName
 		// Accept both `label_name` (Sprint 38+ engine) and
@@ -1035,8 +1036,11 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	// is matched; see baselineSet.match for the contract.
 	if f.Status != "suppressed" {
 		matching, reason, ok := baseline.match(f.Fingerprint, f.OccurrenceKey)
-		if !ok && priorBaselineFingerprint != "" {
-			matching, reason, ok = baseline.match(priorBaselineFingerprint, f.OccurrenceKey)
+		for _, previous := range priorBaselineFingerprints {
+			if ok {
+				break
+			}
+			matching, reason, ok = baseline.match(previous, f.OccurrenceKey)
 		}
 		if ok {
 			f.Status = "suppressed"
@@ -1062,10 +1066,26 @@ func isSemanticFingerprint(value string) bool {
 	return true
 }
 
-func validGoEmissionSlotPriorAlias(ruleID, current, previous, kind string) bool {
-	return strings.HasPrefix(ruleID, "MG-GO-SSA-") &&
-		kind == "go_emission_slot_v1" && current != previous &&
-		isSemanticFingerprint(current) && isSemanticFingerprint(previous)
+func validGoEmissionSlotPriorAliases(ruleID, current, singular string, plural []string,
+	kind string) []string {
+	if !strings.HasPrefix(ruleID, "MG-GO-SSA-") ||
+		kind != "go_emission_slot_v1" || !isSemanticFingerprint(current) {
+		return nil
+	}
+	if len(plural) == 0 {
+		plural = []string{singular}
+	}
+	if len(plural) > 4 || plural[0] != singular {
+		return nil
+	}
+	seen := map[string]bool{current: true}
+	for _, prior := range plural {
+		if !isSemanticFingerprint(prior) || seen[prior] {
+			return nil
+		}
+		seen[prior] = true
+	}
+	return plural
 }
 
 // findingRow holds all DB columns for a findings INSERT.

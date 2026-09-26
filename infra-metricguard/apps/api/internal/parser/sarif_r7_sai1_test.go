@@ -53,6 +53,31 @@ func TestR7GoEmissionSlotPriorLegacyBaseline(t *testing.T) {
 	}
 }
 
+func TestR7GoEmissionSlotSecondPriorOccurrenceBaseline(t *testing.T) {
+	retiredRecipeKey := "aaaaaaaaaaaaaaaa"
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, nil,
+		[]model.BaselineOccurrence{{Fingerprint: retiredRecipeKey, OccurrenceKey: goOccurrence}})
+	r := goMigratedResult("MG-GO-SSA-PARAM", goCurrentKey, goPriorKey,
+		"go_emission_slot_v1", goOccurrence)
+	r.Properties.MetricGuard.BaselineFingerprintsPrevious = []string{
+		goPriorKey, retiredRecipeKey,
+	}
+	f := toFindings(t, []sarifResult{r}, baseline)[0]
+	if f.Status != "suppressed" || f.Fingerprint != goCurrentKey ||
+		f.BaselineMatch != BaselineMatchingOccurrence {
+		t.Fatalf("second exact predecessor did not rebind: %#v", f)
+	}
+	r.Properties.MetricGuard.BaselineFingerprintsPrevious = []string{
+		retiredRecipeKey, goPriorKey,
+	}
+	bad := toFindings(t, []sarifResult{r}, newBaselineSet("main",
+		BaselineSourceUploadBranch, nil,
+		[]model.BaselineOccurrence{{Fingerprint: retiredRecipeKey, OccurrenceKey: goOccurrence}}))[0]
+	if bad.Status != "open" {
+		t.Fatalf("conflicting singular/plural migration aliases accepted: %#v", bad)
+	}
+}
+
 func TestR7GoEmissionSlotPriorRefusesMalformedOrUnscopedAliases(t *testing.T) {
 	for _, tc := range []struct{ name, rule, prior, kind, occurrence string }{
 		{"wrong_rule", "MG-JAVA-SSA-PARAM", goPriorKey, "go_emission_slot_v1", goOccurrence},
