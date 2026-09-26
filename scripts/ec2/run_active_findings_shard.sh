@@ -232,9 +232,18 @@ if [ "$SHARD_SUCCESS" -eq 1 ]; then
     printf '%s\n' reports > /tmp/mg_upload_failure_stage
     exit 1
   }
-  printf 'SHARD_S%s_COMPLETE reports=%s expected=%s ssa_health=healthy engine=%s map=%s attempt=%s\n' \
-    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$HEAD_SHA" "$EXPECTED_MAP_SHA" \
-    "$ATTEMPT_ID" > /tmp/shard_done
+  # The validator's exit 0 proves the SSA receipts are exact; it does not say
+  # coverage was complete. Print the coverage the public reports themselves
+  # state (the validator counts it with the same scan-health contract the
+  # reports are built from). `ssa_health=healthy` stays one round as a
+  # deprecated alias for tooling that still greps it.
+  COVERAGE_TALLIES=$(printf '%s\n' "$SSA_HEALTH_RESULT" | tail -n 1 | grep -oE \
+    'ssa_receipts=valid coverage_complete=[0-9]+ coverage_gaps_attributed=[0-9]+ coverage_gaps_unattributed=[0-9]+ public_degraded=[0-9]+' \
+    || true)
+  [ -n "$COVERAGE_TALLIES" ] || COVERAGE_TALLIES="ssa_receipts=valid coverage=unreported"
+  printf 'SHARD_S%s_COMPLETE reports=%s expected=%s %s ssa_health=healthy engine=%s map=%s attempt=%s\n' \
+    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES" \
+    "$HEAD_SHA" "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done
 else
   mg_publish_failed_attempt_retry "$REPORT_DIR" "$FAILURE_PREFIX" \
     "$FAILURE_PREFIX/reports/" || {
