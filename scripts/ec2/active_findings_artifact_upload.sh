@@ -4,8 +4,9 @@
 # Report identity is decided by CONTENT, never by the ``.dev.json`` suffix:
 # trigger.dev's PUBLIC report is mg_trigger.dev.json and its developer report is
 # mg_trigger.dev.dev.json.  A public report declares schema_version + a
-# non-developer report_kind in its first bytes (the rule of
-# scripts/audit/public_report_corpus.py is_public_report_bytes).
+# non-developer report_kind in its first bytes; the CLI's projection-failure
+# stub ({schema_version, error, provenance}) stands in for one (the rule of
+# scripts/audit/public_report_corpus.py public_state_bytes).
 mg_is_public_report() {
   python3 - "$1" <<'PY' >/dev/null 2>&1
 import re
@@ -15,7 +16,12 @@ with open(sys.argv[1], "rb") as handle:
     prefix = handle.read(4096)
 kind = re.search(rb'"report_kind"\s*:\s*"([^"\\]*)"', prefix)
 public = b'"schema_version"' in prefix and kind is not None and b"developer" not in kind.group(1).lower()
-sys.exit(0 if public else 1)
+stub = (
+    re.match(rb'^\s*\{\s*"schema_version"\s*:\s*"metricguard\.public_report\.[^"\\]*"\s*,\s*"error"\s*:', prefix)
+    and b'"report_kind"' not in prefix
+    and b'"findings"' not in prefix
+)
+sys.exit(0 if public or stub else 1)
 PY
 }
 
