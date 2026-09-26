@@ -55,8 +55,8 @@ type ParseResult struct {
 	// TotalCost sums only STATED estimates (withheld rows store 0), so it is
 	// a partial sum whenever either counter below is non-zero. Alert surfaces
 	// must disclose that instead of presenting the sum as complete.
-	CostWithheldCount int // producer stated cost_withheld=true
-	CostUnknownCount  int // no cost-availability statement (legacy uploads)
+	CostWithheldCount int   // producer stated cost_withheld=true
+	CostUnknownCount  int   // no cost-availability statement (legacy uploads)
 	PolicyPassed      *bool // nil if no policy in SARIF
 	// Baseline disclosure. BaselineSource is "" when no baseline applied,
 	// BaselineSourceUploadBranch when the upload's own branch had one, and
@@ -167,10 +167,10 @@ type nativeFinding struct {
 	LCFLStatus           string          `json:"lcfl_status,omitempty"`
 }
 
-// nativeEconomic mirrors the CLI's native JSON ``economic_impact`` block.
+// nativeEconomic mirrors the CLI's native JSON “economic_impact“ block.
 //
 // The monetary fields are POINTERS on purpose. The producer emits JSON
-// ``null`` for an estimate it deliberately WITHHELD. Decoding ``null`` into a
+// “null“ for an estimate it deliberately WITHHELD. Decoding “null“ into a
 // bare float64 does NOT error — encoding/json documents null as a no-op for
 // non-pointer targets, so the field silently keeps its zero value and the
 // withhold arrives as a confident $0.00 with no error anywhere to notice.
@@ -178,7 +178,7 @@ type nativeFinding struct {
 // "withheld" (nil) distinguishable from "priced at zero" (&0.0).
 // Same idiom as ObservedCardinality *int64 above.
 // The series/cardinality fields are pointers for the same reason: the
-// producer emits JSON ``null`` when the series estimate is WITHHELD, and a
+// producer emits JSON “null“ when the series estimate is WITHHELD, and a
 // bare int would silently collapse that null into a confident 0-series
 // blast radius. nil = withheld/absent; &0 = a genuine measured zero.
 type nativeEconomic struct {
@@ -271,14 +271,16 @@ type metricGuardProps struct {
 	// `metricguard` build time via -ldflags / setup.py). Older CLI
 	// builds without the embed write an empty string; the column
 	// DEFAULT '' on the SaaS side accepts that.
-	EngineCommit    string          `json:"engine_commit,omitempty"`
-	EconomicImpact  *economicImpact `json:"economic_impact,omitempty"`
-	DFATrace        json.RawMessage `json:"dfa_trace,omitempty"`
-	Remediation     *remediation    `json:"remediation,omitempty"`
-	RemediationHint string          `json:"remediation_hint"`
-	Fingerprint     string          `json:"fingerprint,omitempty"`
-	Owner           string          `json:"owner,omitempty"`
-	MetricName      string          `json:"metric_name,omitempty"`
+	EngineCommit                string          `json:"engine_commit,omitempty"`
+	EconomicImpact              *economicImpact `json:"economic_impact,omitempty"`
+	DFATrace                    json.RawMessage `json:"dfa_trace,omitempty"`
+	Remediation                 *remediation    `json:"remediation,omitempty"`
+	RemediationHint             string          `json:"remediation_hint"`
+	Fingerprint                 string          `json:"fingerprint,omitempty"`
+	BaselineFingerprintPrevious string          `json:"baseline_fingerprint_previous,omitempty"`
+	FingerprintMigrationKind    string          `json:"fingerprint_migration_kind,omitempty"`
+	Owner                       string          `json:"owner,omitempty"`
+	MetricName                  string          `json:"metric_name,omitempty"`
 	// G1-02 / D1: the engine currently emits `label_or_tag_name` in SARIF
 	// (`metricguard/reporters/sarif_exporter.py`). Sprint 38 (D1) renames
 	// that field to `label_name` engine-side; until then we accept both
@@ -339,9 +341,9 @@ type lcflProps struct {
 	Provider    string `json:"provider,omitempty"`
 }
 
-// economicImpact mirrors ``properties.metricguard.economic_impact`` in SARIF.
+// economicImpact mirrors “properties.metricguard.economic_impact“ in SARIF.
 // Monetary AND series/cardinality fields are pointers for the same reason as
-// nativeEconomic above: the exporter emits ``null`` for a WITHHELD estimate,
+// nativeEconomic above: the exporter emits “null“ for a WITHHELD estimate,
 // and nil must not be silently collapsed into a real $0 or 0-series count.
 type economicImpact struct {
 	EstimatedMonthlyCost *float64 `json:"estimated_monthly_cost"`
@@ -868,6 +870,7 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	if f.EngineVersion == "" {
 		f.EngineVersion = runEngineVersion
 	}
+	priorBaselineFingerprint := ""
 
 	// Per-occurrence identity (SARIF partialFingerprints). Absent for native
 	// JSON uploads and for SARIF producers that do not stamp it.
@@ -944,6 +947,10 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			f.RemediationHint = mg.RemediationHint
 		}
 		f.Fingerprint = mg.Fingerprint
+		if validGoEmissionSlotPriorAlias(r.RuleID, mg.Fingerprint,
+			mg.BaselineFingerprintPrevious, mg.FingerprintMigrationKind) {
+			priorBaselineFingerprint = mg.BaselineFingerprintPrevious
+		}
 		f.Owner = mg.Owner
 		f.MetricName = mg.MetricName
 		// Accept both `label_name` (Sprint 38+ engine) and
@@ -1027,7 +1034,11 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	// Baseline suppression. Only an actionable (not already suppressed) row
 	// is matched; see baselineSet.match for the contract.
 	if f.Status != "suppressed" {
-		if matching, reason, ok := baseline.match(f.Fingerprint, f.OccurrenceKey); ok {
+		matching, reason, ok := baseline.match(f.Fingerprint, f.OccurrenceKey)
+		if !ok && priorBaselineFingerprint != "" {
+			matching, reason, ok = baseline.match(priorBaselineFingerprint, f.OccurrenceKey)
+		}
+		if ok {
 			f.Status = "suppressed"
 			f.SuppressionReason = reason
 			f.BaselineMatch = matching
@@ -1037,6 +1048,24 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 	}
 
 	return f, nil
+}
+
+func isSemanticFingerprint(value string) bool {
+	if len(value) != 16 {
+		return false
+	}
+	for _, r := range value {
+		if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validGoEmissionSlotPriorAlias(ruleID, current, previous, kind string) bool {
+	return strings.HasPrefix(ruleID, "MG-GO-SSA-") &&
+		kind == "go_emission_slot_v1" && current != previous &&
+		isSemanticFingerprint(current) && isSemanticFingerprint(previous)
 }
 
 // findingRow holds all DB columns for a findings INSERT.
