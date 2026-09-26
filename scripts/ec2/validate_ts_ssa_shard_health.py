@@ -11,58 +11,35 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from metricguard.core import ssa_health_contract as _contract
 from metricguard.core.config import _DEFAULT_IGNORED_DIRS
 
+# The status vocabulary is owned by metricguard/core/ssa_health_contract.py,
+# the same module the public report decides scan_health from; these names are
+# kept for the validator's own legs and for the tooling that reads them.
 _TS_LANGUAGES = ("typescript", "javascript")
-_TS_INTENTIONAL_SKIP_REASONS = {
-    "generated_hashed_bundle",
-    "minified_line_density",
-}
-_TS_INTENTIONAL_SKIP_STATUS = "not_applicable_intentionally_skipped"
-_HEALTHY_TS_STATUSES = {
-    "no_sink_sites",
-    "sinks_found_no_taint_findings",
-    "findings_emitted",
-}
-_HEALTHY_GO_STATUSES = {
-    "healthy",
-    "not_applicable_no_module_root",
-    "no_metric_imports",
-    "test_example_skip",
-    "template_module_skip",
-    "nonproduction_build_tag_skip",
-}
-_BENIGN_GO_SKIP_STATUSES = {
-    "no_metric_imports",
-    "test_example_skip",
-    "template_module_skip",
-    "nonproduction_build_tag_skip",
-}
-_HEALTHY_JAVA_STATUSES = {
-    "not_applicable_no_project_root",
-    "not_applicable_no_metric_import",
-    "healthy",
-    "no_metric_import",
-    "no_sink_candidates",
-    "sink_candidates_no_flows",
-}
+_TS_INTENTIONAL_SKIP_REASONS = _contract._TS_INTENTIONAL_SKIP_REASONS
+_TS_INTENTIONAL_SKIP_STATUS = _contract._TS_INTENTIONAL_SKIP_STATUS
+_HEALTHY_TS_STATUSES = _contract.TS_COMPLETE_STATUSES
+_HEALTHY_GO_STATUSES = (
+    _contract.GO_COMPLETE_STATUSES | _contract.GO_NOT_APPLICABLE_STATUSES
+)
+_BENIGN_GO_SKIP_STATUSES = _contract.GO_BENIGN_SKIP_STATUSES
+_HEALTHY_JAVA_STATUSES = (
+    _contract.JAVA_NOT_APPLICABLE_STATUSES | _contract.JAVA_COMPLETE_STATUSES
+)
 # Round1033 allowed-class contract (C# precedent extended to Go/Java):
 # a proof-bound structured degradation stays VISIBLE (raw counters and named
 # status keep counting it) but validates healthy when — and only when — every
 # claimed unit carries a coherent proof entry. Near-miss (missing/invalid
 # proof field, count mismatch, duplicate unit) stays unhealthy.
-_ALLOWED_GO_DEGRADED_STATUSES = {
-    "upstream_type_broken",
-    "generated_sources_absent",
-    "production_analysis_failure_attributed",
-    # Ruling C (2026-09-01). The module's ONLY degradation signal is the
-    # analyzer's omitted-bodies receipt, stated per unit. It stays `degraded`
-    # and the receipt stays in the report — the census still sees the loss —
-    # but a disclosed, itemized, self-consistent coverage gap is a
-    # proof-carrying degradation, not the unattributed `partial_recovered`
-    # catch-all, so the SHARD validates healthy on it.
-    "source_coverage_gap_disclosed",
-}
+# `source_coverage_gap_disclosed` (Ruling C, 2026-09-01): the module's ONLY
+# degradation signal is the analyzer's omitted-bodies receipt, stated per unit.
+# It stays `degraded` and the receipt stays in the report — the census still
+# sees the loss — but a disclosed, itemized, self-consistent coverage gap is a
+# proof-carrying degradation, not the unattributed `partial_recovered`
+# catch-all, so the SHARD validates healthy on it.
+_ALLOWED_GO_DEGRADED_STATUSES = _contract.GO_ATTRIBUTED_GAP_STATUSES
 # The analyzer's own coverage-receipt diagnostic. It carries the words
 # "degraded coverage", so an accepted module's disclosure must be discounted
 # against its proof exactly as the upstream evidence warning is — otherwise the
@@ -163,12 +140,7 @@ _GO_ATTRIBUTED_PROOF_KINDS = {
     "parse-error": {"packages_parse_error"},
     "type-error": {"compiler_type_error"},
 }
-_ALLOWED_JAVA_DEGRADED_STATUSES = {
-    "reactor_unresolvable_cold_host",
-    "build_toolchain_unavailable",
-    "partial_classpath_attributed",
-    "partial_recovered_attributed",
-}
+_ALLOWED_JAVA_DEGRADED_STATUSES = _contract.JAVA_ATTRIBUTED_GAP_STATUSES
 # Java build-manifest census (D2).
 #
 # The Java SSA engine analyses at the PROJECT level: without a build manifest it
@@ -251,18 +223,10 @@ _SOURCE_FILE_SUFFIXES = {
 }
 _JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel", "ant", "sbt", "android"}
 _RULED_JAVA_TOOLCHAIN_BUILD_SYSTEMS = {"gradle", "bazel"}
-_HEALTHY_CSHARP_STATUSES = {
-    "healthy",
-    "not_applicable_no_project_root",
-    "no_sink_candidates",
-    "sink_candidates_no_flows",
-    "template_coverage_warning",
-    "nonproduction_coverage_warning",
-}
-_ALLOWED_CSHARP_DEGRADED_STATUSES = {
-    "complete_present_source_adhoc",
-    "degraded_build_attributed",
-}
+_HEALTHY_CSHARP_STATUSES = (
+    _contract.CSHARP_COMPLETE_STATUSES | _contract.CSHARP_NOT_APPLICABLE_STATUSES
+)
+_ALLOWED_CSHARP_DEGRADED_STATUSES = _contract.CSHARP_ATTRIBUTED_GAP_STATUSES
 _CSHARP_DEGRADED_BUILD_FAILURE_KINDS = {
     "non_csharp_project",
     "no_compile_target",
@@ -277,14 +241,7 @@ _ALLOWED_CSHARP_ADHOC_REASONS = {
     "msbuild_failure_adhoc",
     "legacy_project_adhoc",
 }
-_CSHARP_COVERAGE_WARNING_RE = re.compile(
-    r"^C# SSA coverage degraded: mode=(?P<mode>adhoc|mixed); "
-    r"reason=(?P<reason>[a-z0-9_]+); "
-    r"source_total=(?P<source_total>\d+); "
-    r"source_omitted=(?P<source_omitted>\d+); "
-    r"project_total=(?P<project_total>\d+); "
-    r"project_omitted=(?P<project_omitted>\d+)$"
-)
+_CSHARP_COVERAGE_WARNING_RE = _contract.CSHARP_COVERAGE_WARNING_RE
 _ALLOWED_CSHARP_ERROR_CLASSES = {
     "apphost_build_gap",
     "build_policy_diagnostic",
@@ -3837,12 +3794,47 @@ def _validate_ssa_payload(
     return validated
 
 
+def coverage_tally_text(healths: dict[str, _contract.RepositoryHealth]) -> str:
+    """The shard marker's coverage fields, from the public report's own verdict.
+
+    ``ssa_receipts=valid`` states what the gate checked: every SSA receipt in
+    the shard is exact (attributed gaps pass, unattributed or incoherent ones
+    fail — the Round1033 allowed-class contract). The coverage fields are then
+    counted by ``metricguard.core.ssa_health_contract.repository_health``, the
+    function each public report's ``summary.scan_health_status`` and
+    ``scan_health.degraded_components`` come from, so the marker and the
+    reports cannot disagree: ``coverage_complete`` / ``public_degraded`` count
+    REPORTS by status, ``coverage_gaps_attributed`` /
+    ``coverage_gaps_unattributed`` count the listed GAPS (published degraded
+    components) by whether the engine named where coverage was lost.
+    """
+    tallies = _contract.coverage_tallies(list(healths.values()))
+    return (
+        "ssa_receipts=valid "
+        f"coverage_complete={tallies['coverage_complete']} "
+        f"coverage_gaps_attributed={tallies['coverage_gaps_attributed']} "
+        f"coverage_gaps_unattributed={tallies['coverage_gaps_unattributed']} "
+        f"public_degraded={tallies['public_degraded']}"
+    )
+
+
 def validate(
     report_dir: Path,
     expected: int,
     source_root: Path | None = None,
 ) -> tuple[bool, str]:
+    healthy, message, _ = validate_with_health(report_dir, expected, source_root)
+    return healthy, message
+
+
+def validate_with_health(
+    report_dir: Path,
+    expected: int,
+    source_root: Path | None = None,
+) -> tuple[bool, str, dict[str, _contract.RepositoryHealth]]:
+    """:func:`validate`, plus each developer report's repository health."""
     problems: list[str] = []
+    healths: dict[str, _contract.RepositoryHealth] = {}
     executives = sorted(report_dir.glob("mg_*_executive.md"))
     if len(executives) != expected:
         problems.append(f"executive_reports={len(executives)} expected={expected}")
@@ -3865,6 +3857,7 @@ def validate(
         payload = _load_json(dev_path, problems)
         if payload is None:
             continue
+        healths[dev_path.name] = _contract.repository_health(payload)
         resolved_root, resolution_reason = (
             _report_source_root(dev_path, source_root)
             if source_root is not None
@@ -3896,8 +3889,13 @@ def validate(
         # repos from the shard receipt (verdict unaffected, census misled).
         # Keep a bound against pathological blowups, but far above any real
         # per-shard problem population.
-        return False, "unhealthy " + ";".join(problems[:200])
-    return True, f"healthy reports={len(executives)} ssa_blocks={ssa_blocks}"
+        return False, "unhealthy " + ";".join(problems[:200]), healths
+    return (
+        True,
+        f"healthy reports={len(executives)} ssa_blocks={ssa_blocks} "
+        f"{coverage_tally_text(healths)}",
+        healths,
+    )
 
 
 def validate_single_report(
@@ -3948,7 +3946,16 @@ def validate_developer_reports(
     report_dir: Path, expected: int | None = None
 ) -> tuple[bool, str]:
     """Replay a shard's SSA health from its immutable developer reports only."""
+    healthy, message, _ = validate_developer_reports_with_health(report_dir, expected)
+    return healthy, message
+
+
+def validate_developer_reports_with_health(
+    report_dir: Path, expected: int | None = None
+) -> tuple[bool, str, dict[str, _contract.RepositoryHealth]]:
+    """:func:`validate_developer_reports`, plus each report's repository health."""
     problems: list[str] = []
+    healths: dict[str, _contract.RepositoryHealth] = {}
     candidates = report_dir.glob("mg_*.dev.json")
     reports = sorted(
         (
@@ -3966,10 +3973,16 @@ def validate_developer_reports(
     for path in reports:
         payload = _load_json(path, problems)
         if payload is not None:
+            healths[path.name] = _contract.repository_health(payload)
             ssa_blocks += _validate_ssa_payload(payload, path.name, problems)
     if problems:
-        return False, "unhealthy " + ";".join(problems[:200])
-    return True, f"healthy developer_reports={len(reports)} ssa_blocks={ssa_blocks}"
+        return False, "unhealthy " + ";".join(problems[:200]), healths
+    return (
+        True,
+        f"healthy developer_reports={len(reports)} ssa_blocks={ssa_blocks} "
+        f"{coverage_tally_text(healths)}",
+        healths,
+    )
 
 
 def main() -> int:
