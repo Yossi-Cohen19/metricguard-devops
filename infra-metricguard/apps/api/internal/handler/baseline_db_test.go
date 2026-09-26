@@ -372,3 +372,62 @@ func TestBaseline_UploadOccurrencesRoundTrip(t *testing.T) {
 		t.Fatalf("legacy re-upload must clear occurrence_keys (NULL), it kept them")
 	}
 }
+
+// R7-015 conditions C1: the occurrence-aware writer stamps
+// occurrence_keys_created_at = created_at; after an old-image
+// fingerprints-only upsert (verbatim d372eda5f SQL) the keys are stale, so
+// List neither lists nor claims them and flags the row.
+func TestBaseline_OldWriterUpsertMarksOccurrenceKeysStale(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := newBaselineHandler(pool)
+	const org = "org_baseline_occ_stale"
+	seedBaselineOrg(t, pool, org)
+
+	rec := postBaseline(t, h, org, model.BaselineUploadRequest{
+		Repository: "owner/repo", Branch: "main",
+		Occurrences: []model.BaselineOccurrence{{Fingerprint: "fp1", OccurrenceKey: "k1"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("occurrence upload: %d %s", rec.Code, rec.Body.String())
+	}
+	var same bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT occurrence_keys_created_at = created_at FROM baselines WHERE org_id = $1`, org,
+	).Scan(&same); err != nil || !same {
+		t.Fatalf("writer must stamp occurrence_keys_created_at = created_at (same=%v err=%v)", same, err)
+	}
+
+	fpJSON, _ := json.Marshal([]string{"fp2"})
+	if _, err := pool.Exec(context.Background(), `
+		INSERT INTO baselines (org_id, repository, branch, fingerprints)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (org_id, repository, branch) DO UPDATE
+		   SET fingerprints = EXCLUDED.fingerprints,
+		       created_at   = NOW()`, org, "owner/repo", "main", fpJSON); err != nil {
+		t.Fatalf("old-writer upsert: %v", err)
+	}
+	var baselines []model.Baseline
+	if err := json.Unmarshal(getBaselines(t, h, org).Body.Bytes(), &baselines); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(baselines) != 1 || !baselines[0].OccurrenceKeysStale || len(baselines[0].Occurrences) != 0 {
+		t.Fatalf("after old-writer upsert: %+v; want one row, occurrence_keys_stale, no occurrences", baselines)
+	}
+
+	// A fresh occurrence upload makes the row current again.
+	rec = postBaseline(t, h, org, model.BaselineUploadRequest{
+		Repository: "owner/repo", Branch: "main",
+		Occurrences: []model.BaselineOccurrence{{Fingerprint: "fp2", OccurrenceKey: "k2"}},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("re-upload: %d %s", rec.Code, rec.Body.String())
+	}
+	baselines = nil
+	if err := json.Unmarshal(getBaselines(t, h, org).Body.Bytes(), &baselines); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(baselines) != 1 || baselines[0].OccurrenceKeysStale || len(baselines[0].Occurrences) != 1 {
+		t.Fatalf("after re-upload: %+v; want current occurrences", baselines)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/metricguard/api/internal/model"
 )
@@ -403,8 +404,9 @@ func TestProofDepthOutOfVocabularyIsDropped(t *testing.T) {
 // ---------------------------------------------------------------------------
 // R7-015 — baselines match per occurrence, not per line-agnostic fingerprint.
 //
-// properties.metricguard.fingerprint is shared by every sink of one
-// rule/metric/label (5,441 of 9,163 Round1057 R7 TRUE_DANGER rows share it
+// properties.metricguard.fingerprint is shared by the sinks of one
+// rule/metric/label identity, per file when that identity is incomplete
+// (5,441 of 9,163 Round1057 R7 TRUE_DANGER rows share it
 // with another sink). Suppressing on it hides every sink of the fingerprint
 // once one is baselined, including a sink added later. The per-occurrence key
 // is SARIF partialFingerprints.primaryLocationLineHash — the key the CLI's
@@ -558,5 +560,52 @@ func TestBaselineBranchCandidates(t *testing.T) {
 			t.Fatalf("baselineBranchCandidates(%q) = %q, %q; want %q, %q",
 				tc.upload, primary, fallback, tc.primary, tc.fallback)
 		}
+	}
+}
+
+// R7-015 conditions C1: occurrence keys count only while they belong to the
+// row's latest upload (same NOW() for occurrence_keys_created_at and
+// created_at). Any other state — no keys, no key timestamp, a key timestamp
+// from an earlier upload — is not current.
+func TestOccurrenceKeysCurrent(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	earlier := now.Add(-time.Second)
+	keys := []byte(`[{"fingerprint":"fp","occurrence_key":"k"}]`)
+	cases := []struct {
+		name      string
+		keys      []byte
+		keysAt    *time.Time
+		createdAt time.Time
+		want      bool
+	}{
+		{"same upload", keys, &now, now, true},
+		{"old writer moved created_at", keys, &earlier, now, false},
+		{"keys without timestamp", keys, nil, now, false},
+		{"legacy row (no keys)", nil, &now, now, false},
+	}
+	for _, tc := range cases {
+		if got := OccurrenceKeysCurrent(tc.keys, tc.keysAt, tc.createdAt); got != tc.want {
+			t.Fatalf("%s: OccurrenceKeysCurrent = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// R7-015 conditions C3: an actionable row with no occurrence key under an
+// occurrence baseline is flagged (it can never match); under a legacy
+// baseline, or when already suppressed, it is not.
+func TestUnkeyedRowFlaggedOnlyUnderOccurrenceBaseline(t *testing.T) {
+	noKey := mgResult("error", metricGuardProps{Fingerprint: "fp-shared", Classification: "true_danger", Status: "open"})
+	noise := mgResult("warning", metricGuardProps{Fingerprint: "fp-shared", Classification: "noise", Status: "suppressed"})
+	occ := newBaselineSet("main", BaselineSourceUploadBranch, nil, []model.BaselineOccurrence{
+		{Fingerprint: "fp-shared", OccurrenceKey: "occ-a"},
+	})
+	fs := toFindings(t, []sarifResult{noKey, noise}, occ)
+	if !fs[0].BaselineUnkeyed || fs[1].BaselineUnkeyed {
+		t.Fatalf("occurrence baseline: unkeyed flags = %v, %v; want true (actionable), false (already suppressed)",
+			fs[0].BaselineUnkeyed, fs[1].BaselineUnkeyed)
+	}
+	legacy := newBaselineSet("main", BaselineSourceUploadBranch, []string{"fp-other"}, nil)
+	if f := toFindings(t, []sarifResult{noKey}, legacy)[0]; f.BaselineUnkeyed {
+		t.Fatalf("legacy baseline must not flag unkeyed rows")
 	}
 }

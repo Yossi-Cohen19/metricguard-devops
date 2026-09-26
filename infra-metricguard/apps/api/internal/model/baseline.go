@@ -35,7 +35,12 @@ type Baseline struct {
 	Branch       string               `json:"branch"`
 	Fingerprints []string             `json:"fingerprints"`
 	Occurrences  []BaselineOccurrence `json:"occurrences,omitempty"`
-	CreatedAt    time.Time            `json:"created_at"`
+	// OccurrenceKeysStale: the row holds occurrence keys from an earlier
+	// upload than its fingerprint list (an API version without occurrence
+	// support upserted it since). They are not listed and not applied; the
+	// row is matched as a legacy fingerprint baseline until re-uploaded.
+	OccurrenceKeysStale bool      `json:"occurrence_keys_stale,omitempty"`
+	CreatedAt           time.Time `json:"created_at"`
 }
 
 // BaselineUploadRequest is the payload for uploading a baseline.

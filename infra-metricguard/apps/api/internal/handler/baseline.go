@@ -38,7 +38,8 @@ func (h *BaselineHandler) List(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	rows, err := h.db.Query(ctx, `
-		SELECT id, org_id, repository, branch, fingerprints, occurrence_keys, created_at
+		SELECT id, org_id, repository, branch, fingerprints, occurrence_keys,
+		       occurrence_keys_created_at, created_at
 		FROM baselines WHERE org_id = $1
 		ORDER BY created_at DESC LIMIT 50`,
 		orgID,
@@ -52,11 +53,29 @@ func (h *BaselineHandler) List(w http.ResponseWriter, r *http.Request) {
 
 	var baselines []model.Baseline
 	for rows.Next() {
-		var b model.Baseline
-		// occurrence_keys is NULL for a legacy fingerprint-only baseline;
-		// pgx scans NULL into a nil slice, which `omitempty` drops.
-		if err := rows.Scan(&b.ID, &b.OrgID, &b.Repository, &b.Branch, &b.Fingerprints, &b.Occurrences, &b.CreatedAt); err != nil {
+		var (
+			b              model.Baseline
+			rawOccurrences []byte
+			occCreatedAt   *time.Time
+		)
+		if err := rows.Scan(&b.ID, &b.OrgID, &b.Repository, &b.Branch, &b.Fingerprints,
+			&rawOccurrences, &occCreatedAt, &b.CreatedAt); err != nil {
 			continue
+		}
+		// List what the SARIF parser will apply: occurrence keys only while
+		// they belong to the row's latest upload (parser.OccurrenceKeysCurrent);
+		// NULL keys (a legacy baseline) list none.
+		if rawOccurrences != nil {
+			if parser.OccurrenceKeysCurrent(rawOccurrences, occCreatedAt, b.CreatedAt) {
+				if err := json.Unmarshal(rawOccurrences, &b.Occurrences); err != nil {
+					// The parser applies no baseline for such a row; list it
+					// without occurrences rather than hiding it.
+					h.log.Error("unreadable baseline occurrence_keys", "id", b.ID, "error", err)
+					b.Occurrences = nil
+				}
+			} else {
+				b.OccurrenceKeysStale = true
+			}
 		}
 		baselines = append(baselines, b)
 	}
@@ -227,14 +246,23 @@ func (h *BaselineHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// G4-17: UNIQUE (org_id, repository, branch) lets us upsert
 	// instead of always-INSERT. The parser reads exactly one row per
 	// (org, repository, branch) — DO UPDATE collapses replays in place.
+	//
+	// occurrence_keys_created_at and created_at come from the SAME NOW()
+	// (one statement, one transaction timestamp), so they are equal exactly
+	// when the keys belong to this upload. A writer without occurrence support
+	// (an old pod, a rolled-back image) moves created_at alone, and readers
+	// then ignore the keys (parser.OccurrenceKeysCurrent).
 	var id string
 	err = h.db.QueryRow(ctx, `
-		INSERT INTO baselines (org_id, repository, branch, fingerprints, occurrence_keys)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO baselines (org_id, repository, branch, fingerprints,
+		                       occurrence_keys, occurrence_keys_created_at, created_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb,
+		        CASE WHEN $5::jsonb IS NULL THEN NULL ELSE NOW() END, NOW())
 		ON CONFLICT (org_id, repository, branch) DO UPDATE
-		   SET fingerprints    = EXCLUDED.fingerprints,
-		       occurrence_keys = EXCLUDED.occurrence_keys,
-		       created_at      = NOW()
+		   SET fingerprints               = EXCLUDED.fingerprints,
+		       occurrence_keys            = EXCLUDED.occurrence_keys,
+		       occurrence_keys_created_at = EXCLUDED.occurrence_keys_created_at,
+		       created_at                 = EXCLUDED.created_at
 		RETURNING id`,
 		orgID, req.Repository, req.Branch, fingerprintsJSON, occurrencesJSON,
 	).Scan(&id)

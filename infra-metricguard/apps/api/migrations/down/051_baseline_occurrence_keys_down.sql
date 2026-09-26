@@ -7,6 +7,9 @@
 -- the upload handler always populates, so every baseline stays usable as a
 -- fingerprint-only baseline.
 ALTER TABLE baselines
+    DROP COLUMN IF EXISTS occurrence_keys_created_at;
+
+ALTER TABLE baselines
     DROP COLUMN IF EXISTS occurrence_keys;
 
 ALTER TABLE findings

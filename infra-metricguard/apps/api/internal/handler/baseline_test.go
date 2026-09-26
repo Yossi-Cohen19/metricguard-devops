@@ -85,8 +85,18 @@ func TestBaselineUpload_OccurrencesStoredDeduped(t *testing.T) {
 			t.Fatalf("stored occurrences = %v, want %v", occ, want)
 		}
 	}
-	if !strings.Contains(db.queryRowSQL, "occurrence_keys = EXCLUDED.occurrence_keys") {
-		t.Fatalf("upsert must overwrite occurrence_keys on conflict: %s", db.queryRowSQL)
+	// The upsert overwrites the keys, their timestamp and created_at together
+	// on conflict (whitespace-insensitive check of the bound statement).
+	flat := strings.Join(strings.Fields(db.queryRowSQL), " ")
+	for _, want := range []string{
+		"occurrence_keys = EXCLUDED.occurrence_keys",
+		"occurrence_keys_created_at = EXCLUDED.occurrence_keys_created_at",
+		"created_at = EXCLUDED.created_at",
+		"CASE WHEN $5::jsonb IS NULL THEN NULL ELSE NOW() END, NOW()",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Fatalf("upsert missing %q: %s", want, flat)
+		}
 	}
 }
 
@@ -203,6 +213,57 @@ func TestBaselineDisclosure(t *testing.T) {
 	}
 	if got := baselineDisclosure(&parser.ParseResult{BaselineBranch: "main", BaselineSource: parser.BaselineSourceDefaultBranch}, ""); !strings.Contains(got, "upload named no branch") {
 		t.Fatalf("empty upload branch: %q", got)
+	}
+}
+
+// R7-015 conditions C2: a clean miss is disclosed with the branches that do
+// have a baseline (the change from "newest row of any branch" must not be
+// silent for repositories baselined under master/develop/trunk).
+func TestBaselineDisclosureMiss(t *testing.T) {
+	stored := &parser.ParseResult{BaselineMissed: true, BaselineLookupBranch: "feature/x",
+		BaselineBranchesStored: []string{"develop", "master"}, BaselineBranchesStoredTotal: 2}
+	if got, want := baselineDisclosure(stored, "feature/x"),
+		`; no baseline applied: none for branch "feature/x" or default branch "main" (baselines exist for "develop", "master")`; got != want {
+		t.Fatalf("feature miss:\n got %q\nwant %q", got, want)
+	}
+	branchless := &parser.ParseResult{BaselineMissed: true, BaselineLookupBranch: "main",
+		BaselineBranchesStored: []string{"master"}, BaselineBranchesStoredTotal: 1}
+	if got, want := baselineDisclosure(branchless, ""),
+		`; no baseline applied: upload named no branch and default branch "main" has none (baselines exist for "master")`; got != want {
+		t.Fatalf("branch-less miss:\n got %q\nwant %q", got, want)
+	}
+	none := &parser.ParseResult{BaselineMissed: true, BaselineLookupBranch: "main"}
+	if got, want := baselineDisclosure(none, "main"),
+		`; no baseline applied: none for branch "main" (none stored for this repository)`; got != want {
+		t.Fatalf("no baselines:\n got %q\nwant %q", got, want)
+	}
+	many := &parser.ParseResult{BaselineMissed: true, BaselineLookupBranch: "x",
+		BaselineBranchesStored: []string{"a", "b"}, BaselineBranchesStoredTotal: 14}
+	if got := baselineDisclosure(many, "x"); !strings.Contains(got, `"a", "b" and 12 more`) {
+		t.Fatalf("truncated list: %q", got)
+	}
+	// A failed lookup claims nothing.
+	if got := baselineDisclosure(&parser.ParseResult{}, "x"); got != "" {
+		t.Fatalf("unknown state must not be disclosed as a miss: %q", got)
+	}
+}
+
+// R7-015 conditions C1/C3: stale occurrence keys and unkeyed rows are
+// disclosed.
+func TestBaselineDisclosureStaleKeysAndUnkeyedRows(t *testing.T) {
+	stale := &parser.ParseResult{BaselineBranch: "main", BaselineSource: parser.BaselineSourceUploadBranch,
+		BaselineMatching: parser.BaselineMatchingLegacyFingerprint, BaselineOccurrenceKeysStale: true,
+		BaselineLegacyFingerprintMatches: 1}
+	got := baselineDisclosure(stale, "main")
+	for _, want := range []string{"occurrence keys predate its latest upload", "matched by fingerprint only", "1 suppressed by a legacy fingerprint-only baseline"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("stale disclosure %q missing %q", got, want)
+		}
+	}
+	unkeyed := &parser.ParseResult{BaselineBranch: "main", BaselineSource: parser.BaselineSourceUploadBranch,
+		BaselineMatching: parser.BaselineMatchingOccurrence, BaselineRowsWithoutOccurrenceKey: 3}
+	if got := baselineDisclosure(unkeyed, "main"); !strings.Contains(got, "3 findings carry no occurrence key") {
+		t.Fatalf("unkeyed disclosure: %q", got)
 	}
 }
 
