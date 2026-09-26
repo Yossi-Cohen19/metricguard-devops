@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/metricguard/api/internal/model"
 )
 
 // Golden-fixture integration tests for SARIFParser.Parse. These exercise
@@ -98,7 +99,7 @@ func TestParseGolden_Minimal(t *testing.T) {
 	})
 
 	p := newGoldenParser(pool)
-	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "minimal.sarif.json"))
+	result, err := p.Parse(context.Background(), reportID, org, repo, "", loadFixture(t, "minimal.sarif.json"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -107,6 +108,9 @@ func TestParseGolden_Minimal(t *testing.T) {
 	}
 	if result.CriticalCount != 1 {
 		t.Fatalf("CriticalCount = %d, want 1", result.CriticalCount)
+	}
+	if result.ParseState != model.ReportParseStateFindings {
+		t.Fatalf("ParseState = %q, want findings", result.ParseState)
 	}
 
 	// Verify the row landed with the expected fingerprint.
@@ -119,6 +123,96 @@ func TestParseGolden_Minimal(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("expected 1 finding row with fp_minimal_one, got %d", count)
+	}
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT parse_state FROM sarif_reports WHERE id = $1`, reportID,
+	).Scan(&parseState); err != nil {
+		t.Fatalf("select parse_state: %v", err)
+	}
+	if parseState != string(model.ReportParseStateFindings) {
+		t.Fatalf("stored parse_state = %q, want findings", parseState)
+	}
+}
+
+func TestParseGolden_MixedMalformedNeedsAttention(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_mixed_" + uuid.NewString()[:8]
+	repo := "metricguard/mixed-malformed"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	result, err := newGoldenParser(pool).Parse(
+		context.Background(), reportID, org, repo, "", loadFixture(t, "mixed_malformed.sarif.json"),
+	)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 1 || result.SkippedResults != 1 {
+		t.Fatalf("FindingsInserted=%d SkippedResults=%d, want 1 and 1",
+			result.FindingsInserted, result.SkippedResults)
+	}
+	if result.ParseState != model.ReportParseStateNeedsAttention {
+		t.Fatalf("ParseState=%q, want needs_attention", result.ParseState)
+	}
+
+	var findingCount int
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(f.id), r.parse_state
+		 FROM sarif_reports r
+		 LEFT JOIN findings f ON f.report_id = r.id AND f.org_id = r.org_id
+		 WHERE r.id = $1
+		 GROUP BY r.parse_state`, reportID,
+	).Scan(&findingCount, &parseState); err != nil {
+		t.Fatalf("read mixed parse result: %v", err)
+	}
+	if findingCount != 1 || parseState != string(model.ReportParseStateNeedsAttention) {
+		t.Fatalf("stored count=%d state=%q, want 1 and needs_attention", findingCount, parseState)
+	}
+}
+
+func TestParseGolden_AllMalformedNeedsAttention(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := "org_pg_malformed_" + uuid.NewString()[:8]
+	repo := "metricguard/all-malformed"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(), `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+
+	raw := []byte(`{"runs":[{"tool":{"driver":{"name":"MetricGuard"}},"results":[{"message":{"text":"missing rule identifier"}}]}]}`)
+	result, err := newGoldenParser(pool).Parse(context.Background(), reportID, org, repo, "", raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 0 || result.SkippedResults != 1 {
+		t.Fatalf("FindingsInserted=%d SkippedResults=%d, want 0 and 1",
+			result.FindingsInserted, result.SkippedResults)
+	}
+	if result.ParseState != model.ReportParseStateNeedsAttention {
+		t.Fatalf("ParseState=%q, want needs_attention", result.ParseState)
+	}
+
+	var findingCount int
+	var parseState string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT COUNT(f.id), r.parse_state
+		 FROM sarif_reports r
+		 LEFT JOIN findings f ON f.report_id = r.id AND f.org_id = r.org_id
+		 WHERE r.id = $1
+		 GROUP BY r.parse_state`, reportID,
+	).Scan(&findingCount, &parseState); err != nil {
+		t.Fatalf("read malformed parse result: %v", err)
+	}
+	if findingCount != 0 || parseState != string(model.ReportParseStateNeedsAttention) {
+		t.Fatalf("stored count=%d state=%q, want 0 and needs_attention", findingCount, parseState)
 	}
 }
 
@@ -137,7 +231,7 @@ func TestParseGolden_PolicyResults(t *testing.T) {
 	})
 
 	p := newGoldenParser(pool)
-	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "policy_results.sarif.json"))
+	result, err := p.Parse(context.Background(), reportID, org, repo, "", loadFixture(t, "policy_results.sarif.json"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -191,7 +285,7 @@ func TestParseGolden_Baselined(t *testing.T) {
 	}
 
 	p := newGoldenParser(pool)
-	result, err := p.Parse(ctx, reportID, org, repo, loadFixture(t, "baselined.sarif.json"))
+	result, err := p.Parse(ctx, reportID, org, repo, "", loadFixture(t, "baselined.sarif.json"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -241,7 +335,7 @@ func TestParseGolden_MultiEngine(t *testing.T) {
 	})
 
 	p := newGoldenParser(pool)
-	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "multi_engine.sarif.json"))
+	result, err := p.Parse(context.Background(), reportID, org, repo, "", loadFixture(t, "multi_engine.sarif.json"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -271,5 +365,215 @@ func TestParseGolden_MultiEngine(t *testing.T) {
 	// Run-level commit fills in for the one that omits it.
 	if got["fp_multi_run_fallback"] != "run_level_fallback_commit" {
 		t.Errorf("run-level engine_commit fallback did not apply: got %q want run_level_fallback_commit", got["fp_multi_run_fallback"])
+	}
+}
+
+// ---------------------------------------------------------------------------
+// R7-015 — per-occurrence, branch-scoped baselines (DB-backed).
+// ---------------------------------------------------------------------------
+
+type goldenBaselineSeed struct {
+	branch       string
+	fingerprints []string
+	occurrences  []model.BaselineOccurrence // nil → legacy (occurrence_keys NULL)
+	createdAt    time.Time
+}
+
+func seedGoldenBaseline(t *testing.T, pool *pgxpool.Pool, org, repo string, b goldenBaselineSeed) {
+	t.Helper()
+	var occ any
+	if b.occurrences != nil {
+		occ = b.occurrences
+	}
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO baselines (org_id, repository, branch, fingerprints, occurrence_keys, created_at)
+		 VALUES ($1, $2, $3, $4, $5, $6)`,
+		org, repo, b.branch, b.fingerprints, occ, b.createdAt,
+	); err != nil {
+		t.Fatalf("seed baseline %s: %v", b.branch, err)
+	}
+}
+
+// goldenFindingStates returns occurrence_key -> (status, suppression_reason)
+// for one report.
+func goldenFindingStates(t *testing.T, pool *pgxpool.Pool, reportID string) map[string][2]string {
+	t.Helper()
+	rows, err := pool.Query(context.Background(),
+		`SELECT COALESCE(occurrence_key, ''), status, COALESCE(suppression_reason, '')
+		 FROM findings WHERE report_id = $1`, reportID,
+	)
+	if err != nil {
+		t.Fatalf("select findings: %v", err)
+	}
+	defer rows.Close()
+	got := map[string][2]string{}
+	for rows.Next() {
+		var key, status, reason string
+		if err := rows.Scan(&key, &status, &reason); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		got[key] = [2]string{status, reason}
+	}
+	return got
+}
+
+func goldenOrg(t *testing.T, pool *pgxpool.Pool, prefix string) string {
+	t.Helper()
+	org := prefix + uuid.NewString()[:8]
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO orgs (org_id) VALUES ($1) ON CONFLICT DO NOTHING`, org,
+	); err != nil {
+		t.Fatalf("seed org: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx := context.Background()
+		_, _ = pool.Exec(ctx, `DELETE FROM findings WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM sarif_reports WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM baselines WHERE org_id = $1`, org)
+		_, _ = pool.Exec(ctx, `DELETE FROM orgs WHERE org_id = $1`, org)
+	})
+	return org
+}
+
+func TestParseGolden_OccurrenceBaselineSuppressesOnlyBaselinedSink(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := goldenOrg(t, pool, "org_pg_occ_")
+	repo := "metricguard/occurrence"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	seedGoldenBaseline(t, pool, org, repo, goldenBaselineSeed{
+		branch:       "main",
+		fingerprints: []string{"fp_occ_shared"},
+		occurrences:  []model.BaselineOccurrence{{Fingerprint: "fp_occ_shared", OccurrenceKey: "occ_a"}},
+		createdAt:    time.Now().UTC(),
+	})
+
+	result, err := newGoldenParser(pool).Parse(context.Background(), reportID, org, repo, "main",
+		loadFixture(t, "occurrence_baseline.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.FindingsInserted != 3 || result.Suppressed != 1 || result.BaselineSuppressed != 1 ||
+		result.BaselineLegacyFingerprintMatches != 0 {
+		t.Fatalf("inserted=%d suppressed=%d baseline_suppressed=%d legacy=%d; want 3/1/1/0",
+			result.FindingsInserted, result.Suppressed, result.BaselineSuppressed, result.BaselineLegacyFingerprintMatches)
+	}
+	if result.BaselineBranch != "main" || result.BaselineSource != BaselineSourceUploadBranch ||
+		result.BaselineMatching != BaselineMatchingOccurrence {
+		t.Fatalf("baseline disclosure = %q/%q/%q; want main/upload_branch/occurrence",
+			result.BaselineBranch, result.BaselineSource, result.BaselineMatching)
+	}
+	got := goldenFindingStates(t, pool, reportID)
+	if got["occ_a"] != [2]string{"suppressed", "baseline match"} {
+		t.Fatalf("occ_a = %v; want suppressed / baseline match", got["occ_a"])
+	}
+	if got["occ_b"][0] != "open" || got["occ_c"][0] != "open" {
+		t.Fatalf("occ_b=%v occ_c=%v; want both open (occ_b shares the fingerprint but was never baselined)",
+			got["occ_b"], got["occ_c"])
+	}
+	if len(got) != 3 {
+		t.Fatalf("persisted occurrence keys = %v; want occ_a, occ_b, occ_c", got)
+	}
+}
+
+func TestParseGolden_LegacyBaselineMatchesDisclosed(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := goldenOrg(t, pool, "org_pg_legacy_")
+	repo := "metricguard/legacy"
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	seedGoldenBaseline(t, pool, org, repo, goldenBaselineSeed{
+		branch: "main", fingerprints: []string{"fp_occ_shared"}, createdAt: time.Now().UTC(),
+	})
+
+	// The upload names no branch: the default branch's baseline applies and
+	// is reported as a default-branch fallback.
+	result, err := newGoldenParser(pool).Parse(context.Background(), reportID, org, repo, "",
+		loadFixture(t, "occurrence_baseline.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.Suppressed != 2 || result.BaselineLegacyFingerprintMatches != 2 ||
+		result.BaselineMatching != BaselineMatchingLegacyFingerprint ||
+		result.BaselineSource != BaselineSourceDefaultBranch || result.BaselineBranch != "main" {
+		t.Fatalf("suppressed=%d legacy=%d matching=%q source=%q branch=%q; want 2/2/legacy_fingerprint/default_branch/main",
+			result.Suppressed, result.BaselineLegacyFingerprintMatches, result.BaselineMatching,
+			result.BaselineSource, result.BaselineBranch)
+	}
+	got := goldenFindingStates(t, pool, reportID)
+	for _, key := range []string{"occ_a", "occ_b"} {
+		if got[key] != [2]string{"suppressed", "baseline match (legacy fingerprint)"} {
+			t.Fatalf("%s = %v; want suppressed / baseline match (legacy fingerprint)", key, got[key])
+		}
+	}
+}
+
+// A baseline stored for another branch is never applied: the upload's own
+// branch wins, else the default branch's baseline (reported as such), else
+// none — never the newest row of an arbitrary branch.
+func TestParseGolden_BaselineIsBranchScoped(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := goldenOrg(t, pool, "org_pg_branch_")
+	repo := "metricguard/branch"
+	now := time.Now().UTC()
+	seedGoldenBaseline(t, pool, org, repo, goldenBaselineSeed{
+		branch: "main", fingerprints: []string{"fp_occ_other"}, createdAt: now.Add(-time.Hour),
+	})
+	// Newer than main's: the pre-fix query (newest row of any branch) picks it.
+	seedGoldenBaseline(t, pool, org, repo, goldenBaselineSeed{
+		branch: "release", fingerprints: []string{"fp_occ_shared"}, createdAt: now,
+	})
+	p := newGoldenParser(pool)
+
+	featureReport, cleanupFeature := seedGoldenRun(t, pool, org, repo)
+	defer cleanupFeature()
+	feature, err := p.Parse(context.Background(), featureReport, org, repo, "feature/x",
+		loadFixture(t, "occurrence_baseline.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse feature/x: %v", err)
+	}
+	if feature.BaselineBranch != "main" || feature.BaselineSource != BaselineSourceDefaultBranch || feature.Suppressed != 1 {
+		t.Fatalf("feature/x upload: baseline %q/%q suppressed=%d; want main/default_branch/1 (release baseline must not apply)",
+			feature.BaselineBranch, feature.BaselineSource, feature.Suppressed)
+	}
+	got := goldenFindingStates(t, pool, featureReport)
+	if got["occ_c"][0] != "suppressed" || got["occ_a"][0] != "open" || got["occ_b"][0] != "open" {
+		t.Fatalf("feature/x rows = %v; want only occ_c (main's fp_occ_other) suppressed", got)
+	}
+
+	releaseReport, cleanupRelease := seedGoldenRun(t, pool, org, repo)
+	defer cleanupRelease()
+	release, err := p.Parse(context.Background(), releaseReport, org, repo, "release",
+		loadFixture(t, "occurrence_baseline.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse release: %v", err)
+	}
+	if release.BaselineBranch != "release" || release.BaselineSource != BaselineSourceUploadBranch || release.Suppressed != 2 {
+		t.Fatalf("release upload: baseline %q/%q suppressed=%d; want release/upload_branch/2",
+			release.BaselineBranch, release.BaselineSource, release.Suppressed)
+	}
+}
+
+func TestParseGolden_NoDefaultBranchBaselineAppliesNothing(t *testing.T) {
+	pool := goldenTestPool(t)
+	defer pool.Close()
+	org := goldenOrg(t, pool, "org_pg_nodefault_")
+	repo := "metricguard/nodefault"
+	seedGoldenBaseline(t, pool, org, repo, goldenBaselineSeed{
+		branch: "release", fingerprints: []string{"fp_occ_shared", "fp_occ_other"}, createdAt: time.Now().UTC(),
+	})
+	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
+	defer cleanup()
+	result, err := newGoldenParser(pool).Parse(context.Background(), reportID, org, repo, "feature/x",
+		loadFixture(t, "occurrence_baseline.sarif.json"))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if result.Suppressed != 0 || result.BaselineSource != "" || result.BaselineBranch != "" {
+		t.Fatalf("suppressed=%d source=%q branch=%q; want 0 and no baseline (only another branch has one)",
+			result.Suppressed, result.BaselineSource, result.BaselineBranch)
 	}
 }

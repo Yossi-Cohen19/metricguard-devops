@@ -315,3 +315,60 @@ func TestBaseline_ListRoundTripsDeduped(t *testing.T) {
 		}
 	}
 }
+
+// R7-015 — an upload with occurrences round-trips through List, and a later
+// legacy (fingerprint-only) upload for the same branch clears the stored
+// occurrence keys rather than leaving them to outrank the new set.
+func TestBaseline_UploadOccurrencesRoundTrip(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	h := newBaselineHandler(pool)
+	const org = "org_baseline_occurrences"
+	seedBaselineOrg(t, pool, org)
+
+	rec := postBaseline(t, h, org, model.BaselineUploadRequest{
+		Repository: "owner/repo",
+		Branch:     "main",
+		Occurrences: []model.BaselineOccurrence{
+			{Fingerprint: "fp1", OccurrenceKey: "k1"},
+			{Fingerprint: "fp1", OccurrenceKey: "k1"},
+			{Fingerprint: "fp1", OccurrenceKey: "k2"},
+		},
+	})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("occurrence upload: %d %s", rec.Code, rec.Body.String())
+	}
+	list := getBaselines(t, h, org)
+	var baselines []model.Baseline
+	if err := json.Unmarshal(list.Body.Bytes(), &baselines); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(baselines) != 1 {
+		t.Fatalf("baselines = %d, want 1", len(baselines))
+	}
+	got := baselines[0]
+	if len(got.Occurrences) != 2 || got.Occurrences[0] != (model.BaselineOccurrence{Fingerprint: "fp1", OccurrenceKey: "k1"}) ||
+		got.Occurrences[1] != (model.BaselineOccurrence{Fingerprint: "fp1", OccurrenceKey: "k2"}) {
+		t.Fatalf("listed occurrences = %v, want [fp1/k1 fp1/k2]", got.Occurrences)
+	}
+	if len(got.Fingerprints) != 1 || got.Fingerprints[0] != "fp1" {
+		t.Fatalf("listed fingerprints = %v, want [fp1]", got.Fingerprints)
+	}
+
+	legacy := postBaseline(t, h, org, model.BaselineUploadRequest{
+		Repository: "owner/repo", Branch: "main", Fingerprints: []string{"fp2"},
+	})
+	if legacy.Code != http.StatusCreated {
+		t.Fatalf("legacy re-upload: %d %s", legacy.Code, legacy.Body.String())
+	}
+	var stillHasKeys bool
+	if err := pool.QueryRow(context.Background(),
+		`SELECT occurrence_keys IS NOT NULL FROM baselines WHERE org_id = $1 AND repository = $2 AND branch = $3`,
+		org, "owner/repo", "main",
+	).Scan(&stillHasKeys); err != nil {
+		t.Fatalf("read occurrence_keys: %v", err)
+	}
+	if stillHasKeys {
+		t.Fatalf("legacy re-upload must clear occurrence_keys (NULL), it kept them")
+	}
+}

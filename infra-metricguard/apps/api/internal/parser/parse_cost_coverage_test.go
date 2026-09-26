@@ -26,7 +26,7 @@ func TestParseGolden_CostCoverageCounters(t *testing.T) {
 	})
 
 	p := newGoldenParser(pool)
-	result, err := p.Parse(context.Background(), reportID, org, repo, loadFixture(t, "cost_coverage.sarif.json"))
+	result, err := p.Parse(context.Background(), reportID, org, repo, "", loadFixture(t, "cost_coverage.sarif.json"))
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}

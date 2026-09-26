@@ -187,7 +187,7 @@ type SARIFHandler struct {
 
 type sarifUploadParser interface {
 	Parse(
-		ctx context.Context, reportID, orgID, repository string, rawReport []byte,
+		ctx context.Context, reportID, orgID, repository, branch string, rawReport []byte,
 	) (*parser.ParseResult, error)
 }
 
@@ -499,7 +499,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// r.Context() (above) so re-inject org_id, or scoped writes fail closed.
 	parseCtx = context.WithValue(parseCtx, orgIDKey, orgID)
 
-	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
+	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, req.Branch, rawReport)
 	if parseErr != nil {
 		// Report row is durably stored but findings extraction failed —
 		// we still respond 201 (the data is not lost), so the metric
@@ -532,6 +532,9 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		"skipped_results", parseResult.SkippedResults,
 		"suppressed", parseResult.Suppressed,
 		"teams", parseResult.TeamsUpserted,
+		"baseline_branch", parseResult.BaselineBranch,
+		"baseline_source", parseResult.BaselineSource,
+		"baseline_legacy_fingerprint_matches", parseResult.BaselineLegacyFingerprintMatches,
 	)
 
 	// Increment scan_count on the license. rank=72: the outer ctx was created
@@ -604,6 +607,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	if parseResult.ParseState == model.ReportParseStateNeedsAttention {
 		message = fmt.Sprintf("report stored, %d findings ready; some results need attention", parseResult.FindingsInserted)
 	}
+	message += baselineDisclosure(parseResult, req.Branch)
 	response := model.SARIFUploadResponse{
 		ID:      reportID,
 		Message: message,
@@ -617,6 +621,29 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, response)
+}
+
+// baselineDisclosure is the upload-response clause that reports how the
+// baseline was chosen and matched (R7-015). It is part of the message, not a
+// separate field, so an idempotent replay (which stores only the message)
+// returns the same disclosure. Empty when nothing needs saying: no baseline,
+// or the upload branch's own occurrence baseline.
+func baselineDisclosure(r *parser.ParseResult, uploadBranch string) string {
+	if r == nil || r.BaselineSource == "" {
+		return ""
+	}
+	var out string
+	if r.BaselineSource == parser.BaselineSourceDefaultBranch {
+		if strings.TrimSpace(uploadBranch) == "" {
+			out = fmt.Sprintf("; baseline of default branch %q applied (upload named no branch)", r.BaselineBranch)
+		} else {
+			out = fmt.Sprintf("; baseline of default branch %q applied (branch %q has none)", r.BaselineBranch, uploadBranch)
+		}
+	}
+	if r.BaselineLegacyFingerprintMatches > 0 {
+		out += fmt.Sprintf("; %d suppressed by a legacy fingerprint-only baseline, which cannot tell sinks of one rule/metric/label apart — re-upload the baseline with occurrences", r.BaselineLegacyFingerprintMatches)
+	}
+	return out
 }
 
 func (h *SARIFHandler) prepareUploadIdempotency(

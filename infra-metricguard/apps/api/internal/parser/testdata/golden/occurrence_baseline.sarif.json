@@ -1,0 +1,33 @@
+{
+  "runs": [
+    {
+      "tool": {"driver": {"name": "MetricGuard", "version": "1.9.2"}},
+      "results": [
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "sink A of a shared fingerprint (baselined occurrence)"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "pkg/metrics/a.go"}, "region": {"startLine": 10, "endLine": 10}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "occ_a"},
+          "properties": {"metricguard": {"severity": "high", "fingerprint": "fp_occ_shared", "classification": "true_danger", "status": "open"}}
+        },
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "error",
+          "message": {"text": "sink B of the same fingerprint (never baselined, must stay open)"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "pkg/other/b.go"}, "region": {"startLine": 20, "endLine": 20}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "occ_b"},
+          "properties": {"metricguard": {"severity": "high", "fingerprint": "fp_occ_shared", "classification": "true_danger", "status": "open"}}
+        },
+        {
+          "ruleId": "MG-GO-SSA-PARAM",
+          "level": "warning",
+          "message": {"text": "a different fingerprint"},
+          "locations": [{"physicalLocation": {"artifactLocation": {"uri": "pkg/metrics/c.go"}, "region": {"startLine": 30, "endLine": 30}}}],
+          "partialFingerprints": {"primaryLocationLineHash": "occ_c"},
+          "properties": {"metricguard": {"severity": "medium", "fingerprint": "fp_occ_other", "classification": "needs_review", "status": "open"}}
+        }
+      ]
+    }
+  ]
+}

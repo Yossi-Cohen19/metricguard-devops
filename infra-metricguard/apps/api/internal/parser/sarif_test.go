@@ -6,6 +6,8 @@ import (
 	"io"
 	"log/slog"
 	"testing"
+
+	"github.com/metricguard/api/internal/model"
 )
 
 func newTestParser() *SARIFParser {
@@ -395,5 +397,166 @@ func TestProofDepthOutOfVocabularyIsDropped(t *testing.T) {
 	)
 	if f.ProofDepth != "" {
 		t.Fatalf("unknown proof_depth must be dropped, got %q", f.ProofDepth)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// R7-015 — baselines match per occurrence, not per line-agnostic fingerprint.
+//
+// properties.metricguard.fingerprint is shared by every sink of one
+// rule/metric/label (5,441 of 9,163 Round1057 R7 TRUE_DANGER rows share it
+// with another sink). Suppressing on it hides every sink of the fingerprint
+// once one is baselined, including a sink added later. The per-occurrence key
+// is SARIF partialFingerprints.primaryLocationLineHash — the key the CLI's
+// v4 baseline matches on (cli.py _apply_baseline, exact occurrence-key
+// membership, no count or fingerprint fallback).
+// ---------------------------------------------------------------------------
+
+// twoSinksOneFingerprint decodes a real SARIF document so the pins also cover
+// the JSON key the CLI writes (`partialFingerprints.primaryLocationLineHash`).
+func twoSinksOneFingerprint(t *testing.T) []sarifResult {
+	t.Helper()
+	raw := []byte(`{"runs":[{"tool":{"driver":{"name":"MetricGuard","version":"1.9.2"}},"results":[
+	  {"ruleId":"MG-GO-SSA-PARAM","level":"error","message":{"text":"sink a"},
+	   "locations":[{"physicalLocation":{"artifactLocation":{"uri":"pkg/a.go"},"region":{"startLine":10}}}],
+	   "partialFingerprints":{"primaryLocationLineHash":"occ-a"},
+	   "properties":{"metricguard":{"fingerprint":"fp-shared","classification":"true_danger","status":"open"}}},
+	  {"ruleId":"MG-GO-SSA-PARAM","level":"error","message":{"text":"sink b"},
+	   "locations":[{"physicalLocation":{"artifactLocation":{"uri":"pkg/b.go"},"region":{"startLine":20}}}],
+	   "partialFingerprints":{"primaryLocationLineHash":"occ-b"},
+	   "properties":{"metricguard":{"fingerprint":"fp-shared","classification":"true_danger","status":"open"}}}
+	]}]}`)
+	report, err := decodeReport(raw)
+	if err != nil {
+		t.Fatalf("decodeReport: %v", err)
+	}
+	if len(report.Runs) != 1 || len(report.Runs[0].Results) != 2 {
+		t.Fatalf("unexpected report shape: %+v", report)
+	}
+	return report.Runs[0].Results
+}
+
+func toFindings(t *testing.T, results []sarifResult, baseline *baselineSet) []*findingRow {
+	t.Helper()
+	p := newTestParser()
+	out := make([]*findingRow, 0, len(results))
+	for _, r := range results {
+		f, err := p.resultToFinding(r, "rep", "org", "repo", "MetricGuard", "1.9.2", "", "", baseline)
+		if err != nil {
+			t.Fatalf("resultToFinding: %v", err)
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+func TestOccurrenceKeyParsedFromPartialFingerprints(t *testing.T) {
+	fs := toFindings(t, twoSinksOneFingerprint(t), nil)
+	if fs[0].OccurrenceKey != "occ-a" || fs[1].OccurrenceKey != "occ-b" {
+		t.Fatalf("occurrence keys = %q, %q; want occ-a, occ-b", fs[0].OccurrenceKey, fs[1].OccurrenceKey)
+	}
+	if fs[0].Fingerprint != "fp-shared" || fs[1].Fingerprint != "fp-shared" {
+		t.Fatalf("fingerprints = %q, %q; want fp-shared twice", fs[0].Fingerprint, fs[1].Fingerprint)
+	}
+}
+
+func TestOccurrenceBaselineSuppressesOnlyTheBaselinedSink(t *testing.T) {
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, nil, []model.BaselineOccurrence{
+		{Fingerprint: "fp-shared", OccurrenceKey: "occ-a"},
+	})
+	fs := toFindings(t, twoSinksOneFingerprint(t), baseline)
+	if fs[0].Status != "suppressed" || fs[0].SuppressionReason != "baseline match" ||
+		fs[0].BaselineMatch != BaselineMatchingOccurrence {
+		t.Fatalf("baselined sink: status=%q reason=%q match=%q; want suppressed / baseline match / occurrence",
+			fs[0].Status, fs[0].SuppressionReason, fs[0].BaselineMatch)
+	}
+	if fs[1].Status != "open" || fs[1].SuppressionReason != "" || fs[1].BaselineMatch != "" {
+		t.Fatalf("never-baselined sink sharing the fingerprint must stay active: status=%q reason=%q match=%q",
+			fs[1].Status, fs[1].SuppressionReason, fs[1].BaselineMatch)
+	}
+}
+
+func TestLegacyFingerprintBaselineSuppressesEverySinkAndDisclosesIt(t *testing.T) {
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, []string{"fp-shared"}, nil)
+	fs := toFindings(t, twoSinksOneFingerprint(t), baseline)
+	for i, f := range fs {
+		if f.Status != "suppressed" || f.SuppressionReason != "baseline match (legacy fingerprint)" ||
+			f.BaselineMatch != BaselineMatchingLegacyFingerprint {
+			t.Fatalf("row %d: status=%q reason=%q match=%q; want suppressed / baseline match (legacy fingerprint) / legacy_fingerprint",
+				i, f.Status, f.SuppressionReason, f.BaselineMatch)
+		}
+	}
+}
+
+// No count or fingerprint fallback: a row whose occurrence key is missing (a
+// native-JSON upload) or belongs to another fingerprint is not suppressed by
+// an occurrence baseline, even though its fingerprint is baselined.
+func TestOccurrenceBaselineHasNoFingerprintFallback(t *testing.T) {
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, nil, []model.BaselineOccurrence{
+		{Fingerprint: "fp-shared", OccurrenceKey: "occ-a"},
+	})
+	noKey := mgResult("error", metricGuardProps{Fingerprint: "fp-shared", Classification: "true_danger", Status: "open"})
+	otherFP := mgResult("error", metricGuardProps{Fingerprint: "fp-other", Classification: "true_danger", Status: "open"})
+	otherFP.PartialFingerprints = map[string]string{sarifOccurrenceKeyName: "occ-a"}
+	for i, f := range toFindings(t, []sarifResult{noKey, otherFP}, baseline) {
+		if f.Status != "open" || f.BaselineMatch != "" {
+			t.Fatalf("row %d: status=%q match=%q; want open (no fallback)", i, f.Status, f.BaselineMatch)
+		}
+	}
+}
+
+// Mirrors the CLI's slot.discard: one baselined occurrence suppresses one
+// current row, so a literal duplicate of the same (fingerprint, key) pair in
+// the same upload is reported rather than absorbed.
+func TestOccurrenceBaselineConsumesEachPairOnce(t *testing.T) {
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, nil, []model.BaselineOccurrence{
+		{Fingerprint: "fp-shared", OccurrenceKey: "occ-a"},
+	})
+	results := twoSinksOneFingerprint(t)
+	dup := results[0]
+	fs := toFindings(t, []sarifResult{results[0], dup}, baseline)
+	if fs[0].Status != "suppressed" || fs[1].Status != "open" {
+		t.Fatalf("duplicate pair: statuses %q, %q; want suppressed, open", fs[0].Status, fs[1].Status)
+	}
+}
+
+// A row the producer already suppressed keeps its own reason and does not
+// spend the baselined occurrence.
+func TestOccurrenceBaselineSkipsAlreadySuppressedRows(t *testing.T) {
+	baseline := newBaselineSet("main", BaselineSourceUploadBranch, nil, []model.BaselineOccurrence{
+		{Fingerprint: "fp-shared", OccurrenceKey: "occ-a"},
+	})
+	results := twoSinksOneFingerprint(t)
+	noise := results[0]
+	mg := *noise.Properties.MetricGuard
+	mg.Status = "suppressed"
+	mg.Classification = "noise"
+	mg.SuppressionReason = "Go DFA: bounded enum"
+	noise.Properties.MetricGuard = &mg
+	fs := toFindings(t, []sarifResult{noise, results[0]}, baseline)
+	if fs[0].SuppressionReason != "Go DFA: bounded enum" || fs[0].BaselineMatch != "" {
+		t.Fatalf("noise row: reason=%q match=%q; want its own reason, no baseline match", fs[0].SuppressionReason, fs[0].BaselineMatch)
+	}
+	if fs[1].Status != "suppressed" || fs[1].BaselineMatch != BaselineMatchingOccurrence {
+		t.Fatalf("baselined actionable row: status=%q match=%q; want suppressed / occurrence", fs[1].Status, fs[1].BaselineMatch)
+	}
+}
+
+func TestBaselineBranchCandidates(t *testing.T) {
+	cases := []struct {
+		upload, primary, fallback string
+	}{
+		{"feature/x", "feature/x", model.DefaultBaselineBranch},
+		{"release", "release", model.DefaultBaselineBranch},
+		{"", model.DefaultBaselineBranch, model.DefaultBaselineBranch},
+		{"  ", model.DefaultBaselineBranch, model.DefaultBaselineBranch},
+		{model.DefaultBaselineBranch, model.DefaultBaselineBranch, model.DefaultBaselineBranch},
+	}
+	for _, tc := range cases {
+		primary, fallback := baselineBranchCandidates(tc.upload)
+		if primary != tc.primary || fallback != tc.fallback {
+			t.Fatalf("baselineBranchCandidates(%q) = %q, %q; want %q, %q",
+				tc.upload, primary, fallback, tc.primary, tc.fallback)
+		}
 	}
 }
