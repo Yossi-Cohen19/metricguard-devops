@@ -16,7 +16,6 @@ import (
 // economic_impact block at all.
 func TestParseGolden_CostCoverageCounters(t *testing.T) {
 	pool := goldenTestPool(t)
-	defer pool.Close()
 	org := "org_pg_ccov_" + uuid.NewString()[:8]
 	repo := "metricguard/cost-coverage"
 	reportID, cleanup := seedGoldenRun(t, pool, org, repo)
