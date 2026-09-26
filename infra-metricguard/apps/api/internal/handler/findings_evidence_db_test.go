@@ -85,7 +85,7 @@ func TestFindingsEvidenceRoundTrip(t *testing.T) {
 	}`
 
 	p := parser.NewSARIFParser(pool, quiet)
-	res, err := p.Parse(ctx, reportID, org, "acme/widgets", []byte(sarif))
+	res, err := p.Parse(ctx, reportID, org, "acme/widgets", "", []byte(sarif))
 	if err != nil {
 		t.Fatalf("parse/insert failed (INSERT alignment?): %v", err)
 	}

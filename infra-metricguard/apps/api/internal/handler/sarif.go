@@ -187,7 +187,7 @@ type SARIFHandler struct {
 
 type sarifUploadParser interface {
 	Parse(
-		ctx context.Context, reportID, orgID, repository string, rawReport []byte,
+		ctx context.Context, reportID, orgID, repository, branch string, rawReport []byte,
 	) (*parser.ParseResult, error)
 }
 
@@ -499,7 +499,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	// r.Context() (above) so re-inject org_id, or scoped writes fail closed.
 	parseCtx = context.WithValue(parseCtx, orgIDKey, orgID)
 
-	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, rawReport)
+	parseResult, parseErr := h.parser.Parse(parseCtx, reportID, orgID, req.Repository, req.Branch, rawReport)
 	if parseErr != nil {
 		// Report row is durably stored but findings extraction failed —
 		// we still respond 201 (the data is not lost), so the metric
@@ -532,6 +532,9 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		"skipped_results", parseResult.SkippedResults,
 		"suppressed", parseResult.Suppressed,
 		"teams", parseResult.TeamsUpserted,
+		"baseline_branch", parseResult.BaselineBranch,
+		"baseline_source", parseResult.BaselineSource,
+		"baseline_legacy_fingerprint_matches", parseResult.BaselineLegacyFingerprintMatches,
 	)
 
 	// Increment scan_count on the license. rank=72: the outer ctx was created
@@ -604,6 +607,7 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 	if parseResult.ParseState == model.ReportParseStateNeedsAttention {
 		message = fmt.Sprintf("report stored, %d findings ready; some results need attention", parseResult.FindingsInserted)
 	}
+	message += baselineDisclosure(parseResult, req.Branch)
 	response := model.SARIFUploadResponse{
 		ID:      reportID,
 		Message: message,
@@ -617,6 +621,65 @@ func (h *SARIFHandler) Upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, response)
+}
+
+// baselineDisclosure is the upload-response clause that reports how the
+// baseline was chosen and matched (R7-015). It is part of the message, not a
+// separate field, so an idempotent replay (which stores only the message)
+// returns the same disclosure. Empty only when nothing needs saying: the
+// upload branch's own, current occurrence baseline matched every keyed row.
+func baselineDisclosure(r *parser.ParseResult, uploadBranch string) string {
+	if r == nil {
+		return ""
+	}
+	branch := strings.TrimSpace(uploadBranch)
+	if r.BaselineSource == "" {
+		if !r.BaselineMissed {
+			return ""
+		}
+		// Baselines are never borrowed from another branch, so say which
+		// branches have one: a repository baselined under e.g. master gets
+		// none on feature-branch or branch-less (detached-HEAD CI) uploads.
+		var where string
+		switch {
+		case branch == "":
+			where = fmt.Sprintf("upload named no branch and default branch %q has none", r.BaselineLookupBranch)
+		case branch == model.DefaultBaselineBranch:
+			where = fmt.Sprintf("none for branch %q", branch)
+		default:
+			where = fmt.Sprintf("none for branch %q or default branch %q", branch, model.DefaultBaselineBranch)
+		}
+		stored := "none stored for this repository"
+		if r.BaselineBranchesStoredTotal > 0 {
+			quoted := make([]string, len(r.BaselineBranchesStored))
+			for i, b := range r.BaselineBranchesStored {
+				quoted[i] = fmt.Sprintf("%q", b)
+			}
+			stored = "baselines exist for " + strings.Join(quoted, ", ")
+			if more := r.BaselineBranchesStoredTotal - len(r.BaselineBranchesStored); more > 0 {
+				stored += fmt.Sprintf(" and %d more", more)
+			}
+		}
+		return fmt.Sprintf("; no baseline applied: %s (%s)", where, stored)
+	}
+	var out string
+	if r.BaselineSource == parser.BaselineSourceDefaultBranch {
+		if branch == "" {
+			out = fmt.Sprintf("; baseline of default branch %q applied (upload named no branch)", r.BaselineBranch)
+		} else {
+			out = fmt.Sprintf("; baseline of default branch %q applied (branch %q has none)", r.BaselineBranch, uploadBranch)
+		}
+	}
+	if r.BaselineOccurrenceKeysStale {
+		out += "; the baseline's occurrence keys predate its latest upload (stored by an API version without occurrence support), so it was matched by fingerprint only"
+	}
+	if r.BaselineLegacyFingerprintMatches > 0 {
+		out += fmt.Sprintf("; %d suppressed by a legacy fingerprint-only baseline, which cannot tell sinks of one rule/metric/label apart — re-upload the baseline with occurrences", r.BaselineLegacyFingerprintMatches)
+	}
+	if r.BaselineRowsWithoutOccurrenceKey > 0 {
+		out += fmt.Sprintf("; %d findings carry no occurrence key (partialFingerprints.primaryLocationLineHash; native JSON reports have none) and cannot match the occurrence baseline", r.BaselineRowsWithoutOccurrenceKey)
+	}
+	return out
 }
 
 func (h *SARIFHandler) prepareUploadIdempotency(

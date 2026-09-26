@@ -1,8 +1,8 @@
 // Audit batch rank=26 (R934-followup infra-metricguard audit, HIGH).
 //
 // End-to-end SARIFHandler.Upload coverage: drives the actual httptest path
-// (decode → MaxBytesReader → scoped INSERT → reservation lifecycle → parser →
-// 201) so the metered / billedAtGate / refund / release / body-cap branches
+// (decode → MaxBytesReader → atomic storage/billing → parser → 201) so the
+// receipt, supplied-reservation, standalone-metering, and body-cap branches
 // all run together. The dedicated reservation unit tests
 // (sarif_reservation_db_test.go) cover the three tx helpers in isolation;
 // these tests cover the integration between the deferred-cleanup logic and
@@ -17,10 +17,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -28,6 +30,14 @@ import (
 	"github.com/metricguard/api/internal/integration"
 	"github.com/metricguard/api/internal/parser"
 )
+
+type failingUploadParser struct{}
+
+func (failingUploadParser) Parse(
+	context.Context, string, string, string, string, []byte,
+) (*parser.ParseResult, error) {
+	return nil, errors.New("parser detail includes secret-value-that-must-not-leak")
+}
 
 // newUploadHandler builds a SARIFHandler whose db + scoped + parser all share
 // the master pool. The integration-config tables stay empty for these tests,
@@ -96,15 +106,11 @@ func uploadRequestBody(t *testing.T, repo string, report any, padBytes int) []by
 
 // uploadCtx threads the org / reservation / tier values that the production
 // middleware chain stamps onto r.Context() before SARIFHandler.Upload runs.
-// reservationID="" mirrors a non-CLI upload; billed=true mirrors the
-// gate-already-deducted (INFRA-001 race-safe) path.
-func uploadCtx(orgID, reservationID string, billed bool, tier string) context.Context {
+// reservationID="" mirrors an upload without a supplied scan reservation.
+func uploadCtx(orgID, reservationID string, _ bool, tier string) context.Context {
 	ctx := context.WithValue(context.Background(), orgIDKey, orgID)
 	if reservationID != "" {
 		ctx = context.WithValue(ctx, reservationIDKey, reservationID)
-	}
-	if billed {
-		ctx = context.WithValue(ctx, reservationBilledKey, true)
 	}
 	if tier != "" {
 		ctx = context.WithValue(ctx, tierKey, tier)
@@ -113,13 +119,18 @@ func uploadCtx(orgID, reservationID string, billed bool, tier string) context.Co
 }
 
 // uploadCtxWithReceipt mirrors the receipt path after RequireCreditOrPro has
-// already redeemed X-MG-Scan-Receipt and stamped the receipt id onto context.
+// validated X-MG-Scan-Receipt and stamped the receipt id onto context.
 func uploadCtxWithReceipt(orgID, receiptID, tier string) context.Context {
 	ctx := uploadCtx(orgID, "", false, tier)
 	if receiptID != "" {
 		ctx = context.WithValue(ctx, uploadReceiptIDKey, receiptID)
 	}
 	return ctx
+}
+
+func uploadCtxMetered(orgID string) context.Context {
+	ctx := uploadCtx(orgID, "", false, "credits")
+	return context.WithValue(ctx, uploadMeteredKey, true)
 }
 
 // doUpload runs SARIFHandler.Upload synchronously against an httptest
@@ -139,6 +150,18 @@ func doUploadWithContentType(h *SARIFHandler, ctx context.Context, body []byte, 
 
 func doUpload(h *SARIFHandler, ctx context.Context, body []byte) *httptest.ResponseRecorder {
 	return doUploadWithContentType(h, ctx, body, "application/json")
+}
+
+func doIdempotentUpload(
+	h *SARIFHandler, ctx context.Context, body []byte, key string,
+) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/sarif/upload", bytes.NewReader(body))
+	req = req.WithContext(ctx)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-MG-Idempotency-Key", key)
+	rr := httptest.NewRecorder()
+	h.Upload(rr, req)
+	return rr
 }
 
 // waitForScanError polls scan_errors for up to ~2s waiting for the async
@@ -198,6 +221,18 @@ func sarifReportCount(t *testing.T, pool *pgxpool.Pool, orgID string) int {
 	return n
 }
 
+func latestReportParseState(t *testing.T, pool *pgxpool.Pool, orgID string) string {
+	t.Helper()
+	var state string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT parse_state FROM sarif_reports WHERE org_id = $1 ORDER BY created_at DESC LIMIT 1`,
+		orgID,
+	).Scan(&state); err != nil {
+		t.Fatalf("read report parse state: %v", err)
+	}
+	return state
+}
+
 func deeplyNestedReport(depth int) any {
 	var node any = map[string]any{"leaf": "x"}
 	for i := 0; i < depth; i++ {
@@ -233,10 +268,8 @@ func uploadReceiptStateOf(t *testing.T, pool *pgxpool.Pool, id string) (status s
 // (1) Metered happy path — credits=5/reserved=1 + valid SARIF →
 // 201, credits=4, reserved=0, reservation 'completed'.
 //
-// This proves the metered (no-header) reservation lifecycle: the gate didn't
-// pre-deduct, so SARIFHandler.Upload's completeReservation runs after a
-// durable insert. Mirrors the live PaymentRequired-free CLI path used by
-// pay-as-you-go customers without the `--reservation-id` header.
+// This proves a supplied reservation is claimed and deducted in the same
+// transaction as the durable report insert.
 func TestSarifUpload_MeteredHappyPath(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
@@ -261,15 +294,60 @@ func TestSarifUpload_MeteredHappyPath(t *testing.T) {
 	}
 }
 
-// (2) billedAtGate happy path — credits=4 + billedKey=true + valid SARIF
-// → 201, credits stay at 4 (NO double-deduct), reservation stays 'completed'.
-//
-// Proves the INFRA-001 race-safe path: the middleware atomically claimed +
-// deducted at the gate (so credits=4 is already-post-deduction, reservation
-// already 'completed'), so SARIFHandler.Upload must NOT call
-// completeReservation again. Without the billedAtGate guard the wallet
-// would dip to 3 here.
-func TestSarifUpload_BilledAtGateHappyPath(t *testing.T) {
+func TestSarifUpload_StandaloneMetersAtomicallyAtStorage(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_standalone_atomic"
+	seedResvWallet(t, pool, org, 2, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	h := newUploadHandler(t, pool)
+
+	body := uploadRequestBody(t, "acme/standalone", minimalValidSARIFReport(), 0)
+	rr := doUpload(h, uploadCtxMetered(org), body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	}
+	if c, r := walletOf(t, pool, org); c != 1 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 1/0", c, r)
+	}
+	var completed int
+	if err := pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM scan_reservations
+		 WHERE org_id = $1 AND status = 'completed'`, org,
+	).Scan(&completed); err != nil {
+		t.Fatalf("count completed reservation: %v", err)
+	}
+	if completed != 1 || sarifReportCount(t, pool, org) != 1 {
+		t.Fatalf("completed reservations=%d reports=%d, want 1/1",
+			completed, sarifReportCount(t, pool, org))
+	}
+}
+
+func TestSarifUpload_StandalonePreStorageFailureDoesNotCharge(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_standalone_pre_storage"
+	seedResvWallet(t, pool, org, 2, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	h := newUploadHandler(t, pool)
+
+	rr := doUpload(h, uploadCtxMetered(org), []byte("not-json"))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s, want 400", rr.Code, rr.Body.String())
+	}
+	if c, r := walletOf(t, pool, org); c != 2 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 2/0", c, r)
+	}
+	if sarifReportCount(t, pool, org) != 0 {
+		t.Fatal("pre-storage failure stored a report")
+	}
+}
+
+// A previously consumed reservation is never accepted as a fresh upload
+// identity and never falls back to standalone metering.
+func TestSarifUpload_ConsumedReservationRejectedWithoutSecondCharge(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	const org = "org_sarif_upload_gate_happy"
@@ -282,8 +360,8 @@ func TestSarifUpload_BilledAtGateHappyPath(t *testing.T) {
 	body := uploadRequestBody(t, "acme/foo", minimalValidSARIFReport(), 0)
 	rr := doUpload(h, uploadCtx(org, resID, true, "credits"), body)
 
-	if rr.Code != http.StatusCreated {
-		t.Fatalf("status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("status=%d body=%s, want 409", rr.Code, rr.Body.String())
 	}
 	if c, r := walletOf(t, pool, org); c != 4 || r != 0 {
 		t.Fatalf("wallet=%d/%d, want 4/0 (no double-deduct)", c, r)
@@ -293,15 +371,9 @@ func TestSarifUpload_BilledAtGateHappyPath(t *testing.T) {
 	}
 }
 
-// (3) billedAtGate pre-storage failure — malformed body + billedKey=true
-// → 400, credits refunded +1 (4→5), reservation 'expired'.
-//
-// Proves the gate-spent-credit refund path: when the gate already deducted
-// but the upload fails before sarif_reports is durably written, the deferred
-// cleanup must REFUND (credits+=1, reservation→expired), not release (which
-// only frees a hold the gate path never took). A regression here turns
-// every malformed CLI upload into a stranded credit.
-func TestSarifUpload_BilledAtGatePreStorageFailureRefunds(t *testing.T) {
+// Validation and malformed-body handling cannot mutate a reservation that was
+// already consumed by another request.
+func TestSarifUpload_PreStorageFailureDoesNotMutateConsumedReservation(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	const org = "org_sarif_upload_gate_fail"
@@ -316,18 +388,18 @@ func TestSarifUpload_BilledAtGatePreStorageFailureRefunds(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s, want 400", rr.Code, rr.Body.String())
 	}
-	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
-		t.Fatalf("wallet=%d/%d, want 5/0 (gate credit refunded)", c, r)
+	if c, r := walletOf(t, pool, org); c != 4 || r != 0 {
+		t.Fatalf("wallet=%d/%d, want 4/0 (validation/storage made no mutation)", c, r)
 	}
-	if s := resvStatusOf(t, pool, resID); s != "expired" {
-		t.Fatalf("reservation status=%q, want expired", s)
+	if s := resvStatusOf(t, pool, resID); s != "completed" {
+		t.Fatalf("reservation status=%q, want completed", s)
 	}
 	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
 		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
 	}
 }
 
-func TestSarifUpload_RestoresReceiptOnPreStorageFailureAndRetryFree(t *testing.T) {
+func TestSarifUpload_PreStorageFailureLeavesReceiptPendingForRetry(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	const org = "org_sarif_upload_receipt_restore"
@@ -335,7 +407,7 @@ func TestSarifUpload_RestoresReceiptOnPreStorageFailureAndRetryFree(t *testing.T
 	clearScanErrors(t, pool, org)
 	clearSarifReports(t, pool, org)
 	resID := newResvRow(t, pool, org, "completed")
-	receipt := newUploadReceiptRow(t, pool, org, resID, "redeemed")
+	receipt := newUploadReceiptRow(t, pool, org, resID, "pending")
 	h := newUploadHandler(t, pool)
 
 	rr := doUpload(h, uploadCtxWithReceipt(org, receipt, "credits"), []byte("not-json"))
@@ -354,18 +426,7 @@ func TestSarifUpload_RestoresReceiptOnPreStorageFailureAndRetryFree(t *testing.T
 		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
 	}
 
-	// Simulate the retry passing through RequireCreditOrPro again: the restored
-	// receipt is redeemable, the handler stores the report, and no reservation
-	// or wallet mutation is needed for the already-paid scan.
-	if _, err := pool.Exec(context.Background(),
-		`UPDATE upload_receipts
-		 SET status = 'redeemed', redeemed_at = NOW()
-		 WHERE id = $1 AND org_id = $2 AND status = 'pending'`,
-		receipt, org,
-	); err != nil {
-		t.Fatalf("redeem restored receipt for retry: %v", err)
-	}
-
+	// The same pending receipt is consumed atomically with report storage.
 	body := uploadRequestBody(t, "acme/foo", minimalValidSARIFReport(), 0)
 	rr = doUpload(h, uploadCtxWithReceipt(org, receipt, "credits"), body)
 
@@ -381,15 +442,129 @@ func TestSarifUpload_RestoresReceiptOnPreStorageFailureAndRetryFree(t *testing.T
 	}
 }
 
-// (4) Metered pre-storage failure — malformed body, no billed
-// → 400, reserved floored to 0, reservation 'expired'.
-//
-// Mirrors the no-header CLI flow when SARIF decode fails: the gate placed
-// a hold (reserved=1) but did not bill, so the deferred cleanup must
-// release the hold (reserved → 0) without touching the spendable credits
-// balance. A regression that double-paths into refund would CREDIT the
-// caller a free credit they never paid for.
-func TestSarifUpload_MeteredPreStorageFailureReleases(t *testing.T) {
+func TestSarifUpload_ReceiptStorageAndIdempotencyAreOneTransaction(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_receipt_atomic"
+	const key = "mgu_eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	const owner = "00000000-0000-0000-0000-000000000906"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	resID := newResvRow(t, pool, org, "completed")
+	receipt := newUploadReceiptRow(t, pool, org, resID, "pending")
+	if _, err := pool.Exec(context.Background(),
+		`INSERT INTO sarif_upload_idempotency
+		 (org_id, idempotency_key, owner_token, lease_expires_at)
+		 VALUES ($1, $2, $3, NOW() + INTERVAL '30 seconds')`,
+		org, key, owner,
+	); err != nil {
+		t.Fatalf("seed idempotency: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Exec(context.Background(),
+			`DELETE FROM sarif_upload_idempotency WHERE org_id = $1`, org)
+	})
+	h := newUploadHandler(t, pool)
+	ctx := uploadCtxWithReceipt(org, receipt, "credits")
+	ctx = context.WithValue(ctx, uploadIdempotencyOwnerKey, owner)
+	body := uploadRequestBody(t, "acme/receipt-atomic", minimalValidSARIFReport(), 0)
+	rr := doIdempotentUpload(h, ctx, body, key)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201", rr.Code, rr.Body.String())
+	}
+	status, redeemedAtNull := uploadReceiptStateOf(t, pool, receipt)
+	if status != "redeemed" || redeemedAtNull {
+		t.Fatalf("receipt state=%q redeemed_at_null=%v, want redeemed/false", status, redeemedAtNull)
+	}
+	var idemState, reportID string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT state, report_id::text FROM sarif_upload_idempotency
+		 WHERE org_id = $1 AND idempotency_key = $2`, org, key,
+	).Scan(&idemState, &reportID); err != nil {
+		t.Fatalf("read idempotency: %v", err)
+	}
+	if idemState != "completed" || reportID == "" || sarifReportCount(t, pool, org) != 1 {
+		t.Fatalf("state=%q report_id=%q reports=%d", idemState, reportID, sarifReportCount(t, pool, org))
+	}
+}
+
+func TestSarifUpload_ParserFailureIsPartialSuccessWithoutSecretLeak(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_parser_partial"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearScanErrors(t, pool, org)
+	clearSarifReports(t, pool, org)
+	resID := newResvRow(t, pool, org, "completed")
+	receipt := newUploadReceiptRow(t, pool, org, resID, "pending")
+	h := newUploadHandler(t, pool)
+	h.parser = failingUploadParser{}
+
+	body := uploadRequestBody(t, "acme/parser-partial", minimalValidSARIFReport(), 0)
+	rr := doUpload(h, uploadCtxWithReceipt(org, receipt, "credits"), body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s, want 201 partial success", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), "finding extraction was incomplete") {
+		t.Fatalf("safe partial-success message missing: %s", rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "secret-value-that-must-not-leak") {
+		t.Fatalf("raw parser detail leaked: %s", rr.Body.String())
+	}
+	status, _ := uploadReceiptStateOf(t, pool, receipt)
+	if status != "redeemed" || sarifReportCount(t, pool, org) != 1 {
+		t.Fatalf("receipt=%q reports=%d, want redeemed/1",
+			status, sarifReportCount(t, pool, org))
+	}
+	if state := latestReportParseState(t, pool, org); state != "needs_attention" {
+		t.Fatalf("parse_state=%q, want needs_attention", state)
+	}
+}
+
+func TestSarifUpload_IdempotencyRowCascadesWithRetainedReport(t *testing.T) {
+	pool := b1TestPool(t)
+	defer pool.Close()
+	const org = "org_sarif_upload_retention_cascade"
+	const reportID = "00000000-0000-0000-0000-000000000907"
+	const key = "mgu_ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+	seedResvWallet(t, pool, org, 0, 0)
+	clearSarifReports(t, pool, org)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_reports
+		 (id, org_id, repository, commit_sha, branch, tool_name, raw_report)
+		 VALUES ($1, $2, 'acme/retention', '', '', 'metricguard', '{}'::jsonb)`,
+		reportID, org,
+	); err != nil {
+		t.Fatalf("insert report: %v", err)
+	}
+	if _, err := pool.Exec(ctx,
+		`INSERT INTO sarif_upload_idempotency
+		 (org_id, idempotency_key, state, report_id, response_status)
+		 VALUES ($1, $2, 'completed', $3, 201)`,
+		org, key, reportID,
+	); err != nil {
+		t.Fatalf("insert idempotency: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM sarif_reports WHERE id = $1`, reportID); err != nil {
+		t.Fatalf("retention delete report: %v", err)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx,
+		`SELECT count(*) FROM sarif_upload_idempotency
+		 WHERE org_id = $1 AND idempotency_key = $2`, org, key,
+	).Scan(&rows); err != nil {
+		t.Fatalf("count idempotency after retention: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("idempotency rows after report retention delete=%d, want 0", rows)
+	}
+}
+
+// A malformed upload never reaches the atomic claim, so a supplied scan
+// reservation remains pending and retryable.
+func TestSarifUpload_SuppliedReservationPreStorageFailureLeavesRetryable(t *testing.T) {
 	pool := b1TestPool(t)
 	defer pool.Close()
 	const org = "org_sarif_upload_metered_fail"
@@ -404,11 +579,11 @@ func TestSarifUpload_MeteredPreStorageFailureReleases(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("status=%d body=%s, want 400", rr.Code, rr.Body.String())
 	}
-	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
-		t.Fatalf("wallet=%d/%d, want 5/0 (hold released, credits untouched)", c, r)
+	if c, r := walletOf(t, pool, org); c != 5 || r != 1 {
+		t.Fatalf("wallet=%d/%d, want 5/1 (retryable hold untouched)", c, r)
 	}
-	if s := resvStatusOf(t, pool, resID); s != "expired" {
-		t.Fatalf("reservation status=%q, want expired", s)
+	if s := resvStatusOf(t, pool, resID); s != "pending" {
+		t.Fatalf("reservation status=%q, want pending", s)
 	}
 	if n := waitForScanError(t, pool, org, "decode"); n != 1 {
 		t.Fatalf("scan_errors[decode] rows=%d, want 1", n)
@@ -437,11 +612,11 @@ func TestSarifUpload_UnrecognizedFormatRejectedBeforeStoreAndReleases(t *testing
 	if got := sarifReportCount(t, pool, org); got != 0 {
 		t.Fatalf("sarif_reports rows=%d, want 0", got)
 	}
-	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
-		t.Fatalf("wallet=%d/%d, want 5/0 (junk upload hold released)", c, r)
+	if c, r := walletOf(t, pool, org); c != 5 || r != 1 {
+		t.Fatalf("wallet=%d/%d, want 5/1 (junk upload leaves retryable hold)", c, r)
 	}
-	if s := resvStatusOf(t, pool, resID); s != "expired" {
-		t.Fatalf("reservation status=%q, want expired", s)
+	if s := resvStatusOf(t, pool, resID); s != "pending" {
+		t.Fatalf("reservation status=%q, want pending", s)
 	}
 	if n := waitForScanError(t, pool, org, "parse"); n != 1 {
 		t.Fatalf("scan_errors[parse] rows=%d, want 1", n)
@@ -467,11 +642,11 @@ func TestSarifUpload_WrongContentTypeRejectedBeforeStoreAndReleases(t *testing.T
 	if got := sarifReportCount(t, pool, org); got != 0 {
 		t.Fatalf("sarif_reports rows=%d, want 0", got)
 	}
-	if c, r := walletOf(t, pool, org); c != 5 || r != 0 {
-		t.Fatalf("wallet=%d/%d, want 5/0 (unsupported media type hold released)", c, r)
+	if c, r := walletOf(t, pool, org); c != 5 || r != 1 {
+		t.Fatalf("wallet=%d/%d, want 5/1 (unsupported media type leaves hold)", c, r)
 	}
-	if s := resvStatusOf(t, pool, resID); s != "expired" {
-		t.Fatalf("reservation status=%q, want expired", s)
+	if s := resvStatusOf(t, pool, resID); s != "pending" {
+		t.Fatalf("reservation status=%q, want pending", s)
 	}
 	if n := waitForScanError(t, pool, org, "other"); n != 1 {
 		t.Fatalf("scan_errors[other] rows=%d, want 1", n)
@@ -521,6 +696,9 @@ func TestSarifUpload_EmptyNativeReportAccepted(t *testing.T) {
 	}
 	if got := sarifReportCount(t, pool, org); got != 1 {
 		t.Fatalf("sarif_reports rows=%d, want 1", got)
+	}
+	if state := latestReportParseState(t, pool, org); state != "clean" {
+		t.Fatalf("parse_state=%q, want clean", state)
 	}
 }
 
