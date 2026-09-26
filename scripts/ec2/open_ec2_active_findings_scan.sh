@@ -1110,11 +1110,14 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   # R7-008 / Q18: every accepted input in RULINGS_REGISTER.json accepted_inputs
   # must be in the candidate (ancestor, or a checkable superseded / re-implemented
   # / dropped / priced disposition); a pending row never passes. The only
-  # override is MG_INTEGRATION_WAIVER=<register ruling id> -- the checker
-  # refuses any value that is not a ruling/decision id in the register, and a
-  # waived or passing outcome is recorded in Reports/scans/<round>/ROUND_MANIFEST.json.
+  # override is MG_INTEGRATION_WAIVER=<register waiver id>: the checker accepts
+  # only a register entry that explicitly waives integration completeness for
+  # THIS candidate SHA or THIS round and names every failing input it waives;
+  # anything else is refused. A passing or waived outcome is recorded in
+  # Reports/scans/<round>/ROUND_MANIFEST.json.
   _round_record_dir="$(cd "$(dirname "$0")/../.." && pwd)/Reports/scans/${ROUND}"
   python3 "$(dirname "$0")/preflight_integration_completeness.py" "$BRANCH" \
+    --round "$ROUND" \
     --json "${_round_record_dir}/integration_completeness.json" \
     --round-manifest "${_round_record_dir}/ROUND_MANIFEST.json" \
     --waiver "${MG_INTEGRATION_WAIVER:-}" || {
