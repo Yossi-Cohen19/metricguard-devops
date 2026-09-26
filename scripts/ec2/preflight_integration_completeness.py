@@ -24,9 +24,12 @@ typed ``disposition``:
   union to the lane's own code.  An optional ``sha`` on a plain integrated row
   (the merge that brought the input in) must itself be an ancestor.
 * ``re_implemented`` (``shas``) / ``superseded_by`` (``sha`` or ``shas`` +
-  ``equivalence_check``) -- every named commit is an ancestor, and
-  ``required_identifiers`` (mandatory) are all present while every
-  ``absent_identifiers`` entry is absent at the candidate.
+  ``equivalence_check``) -- every named commit is an ancestor of the
+  candidate and NOT an ancestor of the accepted head (an earlier version of
+  the input cannot stand in for the accepted one); ``required_identifiers``
+  (mandatory) are all present at the candidate and absent where the accepted
+  tip and each named commit fork; every ``absent_identifiers`` entry is absent
+  at the candidate.
 * ``dropped`` (``ruling_id``) / ``priced`` (``lock_table_row`` + ``ruling_id``)
   -- the ruling id must exist in the register's ``rulings`` or ``decisions``.
 * ``pending`` -- never passes.  An integration lane that leaves inputs "not
@@ -414,6 +417,44 @@ def _check_union(git: Git, row: dict[str, Any], union: str, tip: str, result: Ro
             )
 
 
+def _check_successor(
+    git: Git, row: dict[str, Any], head: str, tip: str, shas: list[Any], result: RowResult, what: str
+) -> None:
+    """A superseding / re-implementing commit must come after the accepted input.
+
+    An ancestor of the accepted head is an EARLIER version of the input (review
+    1's blocked head, say) and cannot stand in for the accepted one; and every
+    required identifier must be absent where the accepted line and that commit
+    fork, so a name the old version already had proves nothing about the new
+    behaviour (the same rule as union rows).
+    """
+    parsed = _parse_identifiers(row, result)
+    if parsed is None:
+        return
+    required, _absent = parsed
+    head_sha = git.resolve(head)
+    for sha in shas:
+        full = git.resolve(sha) if isinstance(sha, str) and _SHA_RE.fullmatch(sha) else None
+        if full is None or head_sha is None:
+            continue  # _require_commits already failed the row
+        if git.is_ancestor(full, head_sha):
+            result.fail(
+                f"{what} commit {sha} is an ancestor of the accepted head {head}: an earlier "
+                "version of the input cannot stand in for the accepted one"
+            )
+            continue
+        fork = git.merge_base(tip, full)
+        if fork is None:
+            result.fail(f"{what} commit {sha} shares no history with the accepted tip {tip}")
+            continue
+        for ident in required:
+            if git.count(fork, ident):
+                result.fail(
+                    f"required identifier {ident.label()} is already present where the accepted tip "
+                    f"and {sha} fork ({fork[:9]}), so it cannot show {sha} carries the accepted behaviour"
+                )
+
+
 def check_row(
     git: Git, candidate: str, index: int, row: dict[str, Any], ids: set[str]
 ) -> RowResult:
@@ -496,6 +537,7 @@ def check_row(
             result.fail("re_implemented needs the non-empty list of re-implementing shas")
         else:
             _require_commits(git, candidate, shas, result, "re-implementation")
+            _check_successor(git, row, head, tip, shas, result, "re-implementation")
     elif kind == "superseded_by":
         shas = disposition.get("shas")
         if shas is None and disposition.get("sha") is not None:
@@ -504,6 +546,7 @@ def check_row(
             result.fail("superseded_by needs the superseding sha(s)")
         else:
             _require_commits(git, candidate, shas, result, "superseding")
+            _check_successor(git, row, head, tip, shas, result, "superseding")
         if not (
             isinstance(disposition.get("equivalence_check"), str)
             and disposition["equivalence_check"]
