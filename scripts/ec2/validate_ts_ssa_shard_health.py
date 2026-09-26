@@ -7,6 +7,7 @@ import argparse
 import json
 import os
 import re
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -1024,7 +1025,7 @@ def _go_partition_inventory_overlap(
             seen_memory_roots.add(root)
         if not (has_plan_gap or has_inventory_gap):
             continue
-        if not valid_root(root):
+        if not isinstance(root, str) or not valid_root(root):
             problems.append(f"{label}:memory_limited_modules[{index}]=invalid_or_duplicate_root")
             return None
         inventory = inventory_by_root.get(root)
@@ -2288,7 +2289,9 @@ def _is_exact_dapr_caller_fanout_disposition(
     manifest = source.get("manifest") if isinstance(source, dict) else None
     source_commit = source.get("repository_commit") if isinstance(source, dict) else None
     if not (
-        isinstance(manifest, dict)
+        isinstance(provenance, dict)
+        and isinstance(source, dict)
+        and isinstance(manifest, dict)
         and provenance.get("schema_version") == "metricguard.report_provenance.v1"
         and isinstance(source_commit, str)
         and re.fullmatch(r"[0-9a-f]{40}", source_commit) is not None
@@ -2396,7 +2399,9 @@ def _is_exact_alloy_invalid_local_replacement_disposition(
     source = provenance.get("source") if isinstance(provenance, dict) else None
     manifest = source.get("manifest") if isinstance(source, dict) else None
     if not (
-        isinstance(manifest, dict)
+        isinstance(provenance, dict)
+        and isinstance(source, dict)
+        and isinstance(manifest, dict)
         and provenance.get("schema_version") == "metricguard.report_provenance.v1"
         and source.get("repository_commit")
         == _ALLOY_INVALID_LOCAL_REPLACEMENT_SOURCE_SHA
@@ -2471,7 +2476,7 @@ def _validate_project_engine(
     block: dict[str, Any],
     label: str,
     required: bool,
-    healthy_statuses: set[str],
+    healthy_statuses: AbstractSet[str],
     problems: list[str],
     *,
     allow_project_errors: bool = False,
