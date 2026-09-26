@@ -1291,7 +1291,7 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                         [
                           "Identity",
                           "rule_id, severity, classification, fingerprint, canonical_fingerprint",
-                          "Route and deduplicate. Both fingerprints are line-agnostic and survive refactors: fingerprint is the semantic join key, shared by every sink of one rule, metric, and label, and canonical_fingerprint groups findings for display. Baselines match neither. They match each occurrence by its SARIF partialFingerprints.primaryLocationLineHash, so baselining one sink never hides another sink with the same fingerprint.",
+                          "Route and deduplicate. Both fingerprints are line-agnostic and survive refactors: fingerprint is the semantic join key, shared by the sinks of one rule, metric, and label identity (per file when that identity is incomplete), and canonical_fingerprint groups findings for display. Baselines match neither. They match each occurrence by its SARIF partialFingerprints.primaryLocationLineHash, so baselining one sink never hides another sink with the same fingerprint.",
                         ],
                         [
                           "Location",
