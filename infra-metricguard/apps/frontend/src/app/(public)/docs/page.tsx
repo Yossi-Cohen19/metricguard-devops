@@ -1220,8 +1220,14 @@ metricguard upload --last --license-key "$MG_LICENSE_KEY"`}</CodeBlock>
                   <CardContent>
                     <p className="text-xs text-muted-foreground">
                       A row-complete sidecar written next to a file-backed JSON report for
-                      support and debugging. One entry per raw observation, before issue
-                      grouping. Suppress it with{" "}
+                      support and debugging (the primary file&apos;s name without{" "}
+                      <code className="font-mono text-[11px]">.json</code>, plus{" "}
+                      <code className="font-mono text-[11px]">.dev.json</code>). One entry per
+                      raw observation, before issue grouping. Identify it by its{" "}
+                      <code className="font-mono text-[11px]">report_kind</code>, not its file
+                      name; its{" "}
+                      <code className="font-mono text-[11px]">field_descriptions</code> block
+                      describes every key. Suppress it with{" "}
                       <code className="font-mono text-[11px]">--no-dev-json</code>.
                     </p>
                   </CardContent>
