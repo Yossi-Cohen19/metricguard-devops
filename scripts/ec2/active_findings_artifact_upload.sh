@@ -3,35 +3,68 @@
 
 # Report identity is decided by CONTENT, never by the ``.dev.json`` suffix:
 # trigger.dev's PUBLIC report is mg_trigger.dev.json and its developer report is
-# mg_trigger.dev.dev.json.  A public report declares schema_version + a
-# non-developer report_kind in its first bytes; the CLI's projection-failure
-# stub ({schema_version, error, provenance}) stands in for one (the rule of
-# scripts/audit/public_report_corpus.py public_state_bytes).
+# mg_trigger.dev.dev.json.  A public report declares schema_version + the
+# public report_kind (its FIRST report_kind: the developer report and the raw
+# envelope declare kinds of their own) in its first bytes; the CLI's
+# projection-failure stub ({schema_version, error, provenance}) stands in for
+# one.  A report_kind no writer emits is an error, never skipped and never
+# public (the rule of scripts/audit/public_report_corpus.py public_state).
+# Exit 0 public, 1 not public (or unreadable), 2 unrecognised report_kind.
 mg_is_public_report() {
-  python3 - "$1" <<'PY' >/dev/null 2>&1
+  python3 - "$1" <<'PY' >/dev/null
 import re
 import sys
 
-with open(sys.argv[1], "rb") as handle:
-    prefix = handle.read(4096)
-kind = re.search(rb'"report_kind"\s*:\s*"([^"\\]*)"', prefix)
-public = b'"schema_version"' in prefix and kind is not None and b"developer" not in kind.group(1).lower()
-stub = (
-    re.match(rb'^\s*\{\s*"schema_version"\s*:\s*"metricguard\.public_report\.[^"\\]*"\s*,\s*"error"\s*:', prefix)
-    and b'"report_kind"' not in prefix
-    and b'"findings"' not in prefix
-)
-sys.exit(0 if public or stub else 1)
+KNOWN_REPORT_KINDS = {
+    "metricguard_cardinality_public_report",
+    "metricguard_cardinality_developer_report",
+    "metricguard_cardinality_raw_envelope",
+}
+
+
+def classify(path):
+    """public / other / unrecognised: the rule of public_report_corpus.public_state."""
+    try:
+        with open(path, "rb") as handle:
+            prefix = handle.read(4096)
+    except OSError:
+        return "other"
+    kind = re.search(rb'"report_kind"\s*:\s*"([^"\\]*)"', prefix)
+    if kind is not None:
+        value = kind.group(1).decode("utf-8", "replace")
+        if value not in KNOWN_REPORT_KINDS:
+            print(f"unrecognised report_kind '{value}' in {path}", file=sys.stderr)
+            return "unrecognised"
+        public = b'"schema_version"' in prefix and value == "metricguard_cardinality_public_report"
+        return "public" if public else "other"
+    # The CLI's projection-failure stub stands in for the public report.
+    stub = (
+        re.match(rb'^\s*\{\s*"schema_version"\s*:\s*"metricguard\.public_report\.[^"\\]*"\s*,\s*"error"\s*:', prefix)
+        and b'"report_kind"' not in prefix
+        and b'"findings"' not in prefix
+    )
+    return "public" if stub else "other"
+
+
+sys.exit({"public": 0, "other": 1, "unrecognised": 2}[classify(sys.argv[1])])
 PY
 }
 
 # Number of public reports (one per scanned repository) in a report directory.
+# Prints nothing and returns 2 when a report carries an unrecognised report_kind
+# (each one is named on stderr): the count is not trustworthy then.
 mg_count_public_reports() {
-  local report_dir="$1" path count=0
+  local report_dir="$1" path count=0 unrecognised=0 rc
   for path in "$report_dir"/mg_*.json; do
     [ -f "$path" ] || continue
-    mg_is_public_report "$path" && count=$((count + 1))
+    rc=0
+    mg_is_public_report "$path" || rc=$?
+    case "$rc" in
+      0) count=$((count + 1)) ;;
+      2) unrecognised=$((unrecognised + 1)) ;;
+    esac
   done
+  [ "$unrecognised" -eq 0 ] || return 2
   printf '%s\n' "$count"
 }
 
@@ -78,7 +111,7 @@ mg_write_local_artifact_evidence() {
 
 mg_upload_completed_reports_once() {
   local report_dir="$1" destination="$2" state_file="$3" evidence_file="$4"
-  local failure_file="$5" public stem repo file uploaded
+  local failure_file="$5" public stem repo file uploaded rc side_rc failure_line
   mkdir -p "$(dirname "$state_file")"
   touch "$state_file" "$failure_file"
   [ -d "$report_dir" ] || return 0
@@ -96,6 +129,18 @@ mg_upload_completed_reports_once() {
     [ -s "${stem}.dev.json" ] && [ -s "${stem}_executive.md" ] && \
       [ -s "${stem}.scan_log" ] || continue
     mg_is_public_report "${stem}.dev.json" && continue
+    rc=$?
+    # rc 1 = not public; 2 = an unrecognised report_kind. An unrecognised kind
+    # on either side is recorded as a failure and the pair is not uploaded
+    # incrementally (never paired as if the kind were known).
+    side_rc=0
+    mg_is_public_report "$public" || side_rc=$?
+    if [ "$rc" -eq 2 ] || [ "$side_rc" -eq 2 ]; then
+      failure_line="$(printf '%s\tunrecognised_report_kind' "$repo")"
+      grep -Fxq "$failure_line" "$failure_file" || \
+        printf '%s\n' "$failure_line" >> "$failure_file"
+      continue
+    fi
     python3 -c 'import json,sys; json.load(open(sys.argv[1])); json.load(open(sys.argv[2]))' \
       "$public" "${stem}.dev.json" >/dev/null 2>&1 || continue
     uploaded=1
@@ -148,7 +193,8 @@ mg_publish_upload_failure() {
   local report_dir="$1" shard_prefix="$2" attempt_id="$3" stage="$4"
   local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-upload-failed"
   local report_count=0
-  report_count=$(mg_count_public_reports "$report_dir")
+  report_count=$(mg_count_public_reports "$report_dir") || \
+    report_count="unrecognised_report_kind"
   mg_write_local_artifact_evidence "$report_dir" /tmp/upload_evidence.tsv
   printf 'UPLOAD_FAILED shard=%s stage=%s reports=%s requested_engine=%s engine=%s map=%s attempt=%s evidence=%s/upload_evidence.tsv\n' \
     "${MG_SCAN_SHARD_ID:-unknown}" "$stage" "$report_count" \
