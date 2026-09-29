@@ -84,6 +84,14 @@ class HelperSpec:
     exclude_suffixes: tuple[str, ...] = field(default=())
     # Receipt schema this helper's attestation is written and verified against.
     schema_version: int = _DEFAULT_SCHEMA_VERSION
+    # Binaries that are copies of ONE build product and must therefore be
+    # byte-identical whenever more than one is present. A copy that differs was
+    # not produced by the build the receipt records, so recording refuses it
+    # and verification reports it (R7 Wave 3, 2026-09-29: `build-and-record
+    # cs_ssa` refreshed only the canonical `mg-cs-ssa`, and a stale
+    # `bin/Release/net10.0/<rid>/publish/mg-cs-ssa` left by an earlier
+    # `dotnet publish` was hashed into the receipt as current).
+    identical_outputs: tuple[str, ...] = field(default=())
 
 
 HELPERS: dict[str, HelperSpec] = {
@@ -157,6 +165,12 @@ HELPERS: dict[str, HelperSpec] = {
         exclude_segments=("bin", "obj"),
         tracked=False,
         receipt_path=f"metricguard/scanners/deep_scan/csharp/{RECEIPT_NAME}",
+        # The canonical helper is a copy of the single-file publish output.
+        identical_outputs=(
+            "metricguard/scanners/deep_scan/csharp/mg-cs-ssa",
+            "metricguard/scanners/deep_scan/csharp/bin/Release/net10.0/"
+            "osx-arm64/publish/mg-cs-ssa",
+        ),
     ),
 }
 
@@ -229,6 +243,27 @@ def source_aggregate(spec: HelperSpec) -> tuple[str, dict[str, str]]:
 
 def present_binaries(spec: HelperSpec) -> list[Path]:
     return [REPO_ROOT / rel for rel in spec.binaries if (REPO_ROOT / rel).is_file()]
+
+
+def _identical_output_problems(spec: HelperSpec, binaries: list[Path]) -> list[str]:
+    """Copies of one build product that do not carry the same bytes."""
+    digests = {
+        str(path.relative_to(REPO_ROOT)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in binaries
+        if str(path.relative_to(REPO_ROOT)) in spec.identical_outputs
+    }
+    if len(set(digests.values())) <= 1:
+        return []
+    reference, reference_digest = next(iter(digests.items()))
+    return [
+        f"{spec.name}: {relative} sha256 {digest[:12]} differs from {reference} "
+        f"{reference_digest[:12]}; both are copies of one build product, so one of "
+        f"them was not produced by the build being attested. Rebuild with "
+        f"`python scripts/factory/helper_build_identity.py build-and-record "
+        f"{spec.name}` or remove the stale copy."
+        for relative, digest in digests.items()
+        if digest != reference_digest
+    ]
 
 
 def _go_binary_build_metadata(path: Path) -> dict[str, object]:
@@ -392,6 +427,9 @@ def record(spec: HelperSpec) -> Path:
         raise FileNotFoundError(
             f"{spec.name}: generated outputs missing after build: {', '.join(missing)}"
         )
+    divergent = _identical_output_problems(spec, binaries)
+    if divergent:
+        raise RuntimeError("refusing to attest: " + "; ".join(divergent))
     aggregate, per_file = source_aggregate(spec)
     receipt = {
         "schema_version": spec.schema_version,
@@ -523,6 +561,9 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
             f"rebuilt and re-recorded."
         )
 
+    # A receipt that hashes every present copy cannot tell a stale copy from a
+    # fresh one; copies of one product must agree with each other as well.
+    problems.extend(_identical_output_problems(spec, binaries))
     recorded_binaries = receipt.get("binaries")
     if not isinstance(recorded_binaries, dict):
         return problems + [f"{spec.name}: receipt binaries must be an object"]
@@ -633,6 +674,31 @@ def verify(spec: HelperSpec, *, required: bool = False) -> list[str]:
     return _verify_tracked(spec, binaries)
 
 
+def _host_dotnet_rid() -> str:
+    """The .NET runtime identifier `build-and-record cs_ssa` publishes for."""
+    system = {"darwin": "osx", "linux": "linux"}.get(sys.platform)
+    architecture = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(
+        platform.machine().lower()
+    )
+    if system is None or architecture is None:
+        raise ValueError("cs_ssa: unsupported native build platform")
+    return f"{system}-{architecture}"
+
+
+def _cs_bundle_targets(spec: HelperSpec, rid: str) -> list[str]:
+    """Where one `rid` publish is installed: the canonical path, plus every
+    present copy of the bundle that lives in that RID's output directory."""
+    canonical = spec.binaries[0]
+    return [canonical] + [
+        relative
+        for relative in spec.identical_outputs
+        if relative != canonical
+        and relative in spec.binaries
+        and f"/{rid}/" in relative
+        and (REPO_ROOT / relative).is_file()
+    ]
+
+
 def build_and_record(spec: HelperSpec) -> Path:
     """Build a receipt-backed tracked helper and attest the exact result."""
     if spec.name == "ts_ssa":
@@ -645,12 +711,7 @@ def build_and_record(spec: HelperSpec) -> Path:
         )
         return record(spec)
     if spec.name == "cs_ssa":
-        system = {"darwin": "osx", "linux": "linux"}.get(sys.platform)
-        architecture = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x64"}.get(
-            platform.machine().lower()
-        )
-        if system is None or architecture is None:
-            raise ValueError("cs_ssa: unsupported native build platform")
+        rid = _host_dotnet_rid()
         with tempfile.TemporaryDirectory(prefix="mg-cs-ssa-build-") as temporary:
             output = Path(temporary) / "publish"
             build_env = os.environ.copy()
@@ -658,7 +719,7 @@ def build_and_record(spec: HelperSpec) -> Path:
             build_env["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1"
             subprocess.run(
                 ("dotnet", "publish", "-c", "Release", "--self-contained", "true",
-                 "-r", f"{system}-{architecture}", "-p:PublishSingleFile=true",
+                 "-r", rid, "-p:PublishSingleFile=true",
                  "-p:PublishReadyToRun=false", "-o", str(output)),
                 cwd=REPO_ROOT / "metricguard/scanners/deep_scan/csharp",
                 env=build_env, check=True, timeout=600,
@@ -666,7 +727,23 @@ def build_and_record(spec: HelperSpec) -> Path:
             binary = output / "mg-cs-ssa"
             if not binary.is_file() or binary.stat().st_size == 0:
                 raise FileNotFoundError("cs_ssa: publish did not produce a nonempty helper")
-            shutil.copy2(binary, REPO_ROOT / spec.binaries[0])
+            # Every present copy of the bundle for this RID is refreshed from
+            # this one publish, so the receipt attests bytes this run built.
+            for relative in _cs_bundle_targets(spec, rid):
+                shutil.copy2(binary, REPO_ROOT / relative)
+        # The build step writes this RID's output directory; any attested
+        # output outside it (another RID's leftovers) was not built here.
+        foreign = [
+            str(path.relative_to(REPO_ROOT))
+            for path in present_binaries(spec)
+            if str(path.relative_to(REPO_ROOT)) != spec.binaries[0]
+            and f"/{rid}/" not in str(path.relative_to(REPO_ROOT))
+        ]
+        if foreign:
+            raise RuntimeError(
+                f"cs_ssa: refusing to attest outputs this {rid} build did not "
+                f"produce: {', '.join(foreign)}"
+            )
         return record(spec)
     if spec.name == "go_ssa":
         if len(spec.binaries) != 2:
