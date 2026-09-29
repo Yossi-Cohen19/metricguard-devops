@@ -71,7 +71,7 @@ export const SCAN_FLAG_GROUPS: FlagGroup[] = [
       {
         flag: "--previous-scan",
         help:
-          "Path to a previous MetricGuard JSON report. Computes a delta block (new/resolved findings, cost change, regressions) and adds a 'What's New Since Last Scan' section to the executive report.",
+          "Path to a previous MetricGuard report: the JSON report (its .dev.json developer report from the same scan is used when it sits beside it), the .dev.json itself, or the SARIF output. Computes a delta block (new/resolved findings, cost change, regressions) and adds a 'What's New Since Last Scan' section to the executive report. A file that cannot be used is reported on stderr and in the developer report's delta_status. Compare reports of the same format for an exact delta.",
       },
     ],
   },
