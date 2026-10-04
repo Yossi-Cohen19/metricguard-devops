@@ -694,7 +694,7 @@ def _resolve_nm_dependency() -> _ScannerDependency:
         if not stat.S_ISREG(metadata.st_mode):
             return _unavailable_nm("selected nm is not a regular file", path=path)
         binary_sha = _sha256_file(path)
-        result = subprocess.run(  # noqa: S603 -- fixed absolute system-tool path.
+        result = subprocess.run(
             [str(path), "--version"],
             check=False,
             capture_output=True,
@@ -733,7 +733,7 @@ def _verify_nm_dependency(dependency: _ScannerDependency) -> None:
     try:
         before_metadata = dependency.path.stat()
         binary_sha = _sha256_file(dependency.path)
-        result = subprocess.run(  # noqa: S603 -- fixed absolute system-tool path.
+        result = subprocess.run(
             [str(dependency.path), "--version"],
             check=False,
             capture_output=True,
