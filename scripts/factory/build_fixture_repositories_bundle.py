@@ -71,8 +71,8 @@ try:
     )
 except ImportError:  # direct script execution outside the repo package context
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import offline_dependency_bundle as odb  # type: ignore[no-redef]  # noqa: E402
-    from build_offline_dependency_bundle import (  # type: ignore[no-redef]  # noqa: E402
+    import offline_dependency_bundle as odb  # type: ignore[no-redef]
+    from build_offline_dependency_bundle import (  # type: ignore[no-redef]
         ProducerError,
         _run,
         _sha256_file,
