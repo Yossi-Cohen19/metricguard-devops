@@ -66,7 +66,7 @@ try:
     from scripts.factory import offline_dependency_bundle as odb
 except ImportError:  # direct script execution outside the repo package context
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    import offline_dependency_bundle as odb  # type: ignore[no-redef]  # noqa: E402
+    import offline_dependency_bundle as odb  # type: ignore[no-redef]
 
 # Mirrors phase3_candidate_build._DEPENDENCY_SOURCE_BINDINGS /
 # _DEPENDENCY_CLOSURE_POLICIES / _CONSUMER_OUTPUT_DIRECTORIES.  Kept as one

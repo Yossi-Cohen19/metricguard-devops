@@ -770,7 +770,7 @@ def _has_exported_pyinit(fpath: Path, marker: bytes) -> bool:
     else:
         return False
     try:
-        result = subprocess.run(  # noqa: S603 -- fixed nm argv; no shell
+        result = subprocess.run(  # fixed nm argv; no shell
             command,
             check=False,
             capture_output=True,

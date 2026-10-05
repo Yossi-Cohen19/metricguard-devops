@@ -42,7 +42,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from scripts.audit.public_report_corpus import (  # noqa: E402
+from scripts.audit.public_report_corpus import (
     NON_REPORT_NAMES,
     is_developer_envelope,
 )
