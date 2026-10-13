@@ -11911,7 +11911,7 @@
         {
           "id": "MG-SQL-005",
           "anchor": "mg-sql-005",
-          "title": "UUID generation used in metric dimension.",
+          "title": "UUID function output appears near monitoring-related text.",
           "severity": "critical",
           "severityMode": "fixed"
         },
