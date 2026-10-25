@@ -35,6 +35,12 @@ jobs:
         with:
           python-version: "3.11"
 
+      # The lint's no-PyYAML fallback is a bare bracket/quote counter; it reads
+      # regex patterns and apostrophes inside plain YAML scalars as unbalanced
+      # flow delimiters and rejected every rule pack (red since 2026-10-17).
+      - name: Install the YAML parser the Rule-7 lint reads rule packs with
+        run: python -m pip install "PyYAML>=6.0.1,<7.0.0"
+
       - name: Reject new Rule-7 predicates
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
