@@ -681,6 +681,9 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository, br
 	if err != nil {
 		return nil, err
 	}
+	if err := refuseGoPeerAliasCollisions(report.Runs); err != nil {
+		return nil, err
+	}
 
 	tx, err := p.db.Begin(ctx)
 	if err != nil {
@@ -1040,6 +1043,12 @@ func (p *SARIFParser) resultToFinding(r sarifResult, reportID, orgID, repository
 			if ok {
 				break
 			}
+			// Peer aliases never add fingerprint-only suppression authority.
+			if r.Properties.MetricGuard != nil &&
+				r.Properties.MetricGuard.FingerprintMigrationKind == "go_peer_tuple_v1" &&
+				baseline.matching() != BaselineMatchingOccurrence {
+				break
+			}
 			matching, reason, ok = baseline.match(previous, f.OccurrenceKey)
 		}
 		if ok {
@@ -1068,8 +1077,9 @@ func isSemanticFingerprint(value string) bool {
 
 func validGoEmissionSlotPriorAliases(ruleID, current, singular string, plural []string,
 	kind string) []string {
-	if !strings.HasPrefix(ruleID, "MG-GO-SSA-") ||
-		kind != "go_emission_slot_v1" || !isSemanticFingerprint(current) {
+	validKind := kind == "go_emission_slot_v1" && strings.HasPrefix(ruleID, "MG-GO-SSA-") ||
+		kind == "go_peer_tuple_v1" && strings.HasPrefix(ruleID, "MG-GO-")
+	if !validKind || !isSemanticFingerprint(current) {
 		return nil
 	}
 	if len(plural) == 0 {
@@ -1086,6 +1096,49 @@ func validGoEmissionSlotPriorAliases(ruleID, current, singular string, plural []
 		seen[prior] = true
 	}
 	return plural
+}
+
+// Inspect the whole upload before baseline consumption or database writes.
+// Equal successors cannot legitimize a predecessor shared across verdicts.
+func refuseGoPeerAliasCollisions(runs []sarifRun) error {
+	type claim struct{ current, verdict, occurrence string }
+	groups := map[string][]claim{}
+	affected := map[string]bool{}
+	for _, run := range runs {
+		for _, r := range run.Results {
+			mg := r.Properties.MetricGuard
+			if mg == nil {
+				continue
+			}
+			keys := []string{mg.Fingerprint}
+			if mg.FingerprintMigrationKind == "go_peer_tuple_v1" {
+				aliases := validGoEmissionSlotPriorAliases(r.RuleID, mg.Fingerprint,
+					mg.BaselineFingerprintPrevious, mg.BaselineFingerprintsPrevious,
+					mg.FingerprintMigrationKind)
+				if len(aliases) == 0 || r.PartialFingerprints[sarifOccurrenceKeyName] == "" {
+					return errors.New("Go peer identity aliases require valid occurrence continuity")
+				}
+				keys = append(keys, aliases...)
+				for _, key := range keys {
+					affected[key] = true
+				}
+			}
+			for _, key := range keys {
+				groups[key] = append(groups[key], claim{mg.Fingerprint,
+					strings.ToLower(strings.TrimSpace(mg.Classification)),
+					r.PartialFingerprints[sarifOccurrenceKeyName]})
+			}
+		}
+	}
+	for key := range affected {
+		claims := groups[key]
+		for _, other := range claims[1:] {
+			if other != claims[0] || other.verdict == "" || other.occurrence == "" {
+				return fmt.Errorf("Go peer identity collision for %s", key)
+			}
+		}
+	}
+	return nil
 }
 
 // findingRow holds all DB columns for a findings INSERT.
