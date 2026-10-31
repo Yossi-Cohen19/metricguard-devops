@@ -55,7 +55,7 @@ func TestNativeGoPeerOccurrenceTransport(t *testing.T) {
 	f := nativeFinding{RuleID: "MG-GO-229", Fingerprint: goCurrentKey,
 		OccurrenceKey: goOccurrence, BaselineFingerprintPrevious: goPriorKey,
 		BaselineFingerprintsPrevious: []string{goPriorKey},
-		FingerprintMigrationKind: "go_peer_tuple_v1", SignalClassification: "true_danger"}
+		FingerprintMigrationKind:     "go_peer_tuple_v1", SignalClassification: "true_danger"}
 	raw, err := json.Marshal(nativeReport{Findings: []nativeFinding{f}})
 	if err != nil {
 		t.Fatal(err)

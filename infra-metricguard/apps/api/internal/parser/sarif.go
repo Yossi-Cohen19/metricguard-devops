@@ -1,12 +1,12 @@
 package parser
 
 import (
-	"sort"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -43,17 +43,17 @@ func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 // ParseResult contains the outcome of a SARIF parsing operation.
 type ParseResult struct {
 	IdentityAliasRefusals []string
-	FindingsInserted int
-	SkippedResults   int
-	ParseState       model.ReportParseState
-	TeamsUpserted    int
-	Suppressed       int
-	CriticalCount    int
-	HighCount        int
-	MediumCount      int
-	LowCount         int
-	InfoCount        int
-	TotalCost        float64
+	FindingsInserted      int
+	SkippedResults        int
+	ParseState            model.ReportParseState
+	TeamsUpserted         int
+	Suppressed            int
+	CriticalCount         int
+	HighCount             int
+	MediumCount           int
+	LowCount              int
+	InfoCount             int
+	TotalCost             float64
 	// TotalCost sums only STATED estimates (withheld rows store 0), so it is
 	// a partial sum whenever either counter below is non-zero. Alert surfaces
 	// must disclose that instead of presenting the sum as complete.
@@ -121,56 +121,56 @@ type nativeReport struct {
 }
 
 type nativeFinding struct {
-	RuleID               string          `json:"rule_id"`
-	Severity             string          `json:"severity"`
-	Message              string          `json:"message"`
-	FilePath             string          `json:"file_path"`
-	LineNumber           int             `json:"line_number"`
-	EndLine              int             `json:"end_line"`
-	CodeSnippet          string          `json:"code_snippet,omitempty"`
-	OffendingCodeSnippet string          `json:"offending_code_snippet,omitempty"`
-	Confidence           float64         `json:"confidence"`
-	ConfidenceScore      float64         `json:"confidence_score"`
-	Engine               string          `json:"engine,omitempty"`
-	EngineVersion        string          `json:"engine_version,omitempty"`
-	EngineCommit         string          `json:"engine_commit,omitempty"`
-	EconomicImpact       *nativeEconomic `json:"economic_impact,omitempty"`
-	DFATrace             json.RawMessage `json:"dfa_trace,omitempty"`
-	Remediation          *remediation    `json:"remediation,omitempty"`
-	RemediationHint      string          `json:"remediation_hint,omitempty"`
-	Fingerprint          string          `json:"fingerprint,omitempty"`
-	OccurrenceKey                string   `json:"occurrence_key,omitempty"`
-	BaselineFingerprintPrevious  string   `json:"baseline_fingerprint_previous,omitempty"`
-	BaselineFingerprintsPrevious []string `json:"baseline_fingerprints_previous,omitempty"`
-	FingerprintMigrationKind     string   `json:"fingerprint_migration_kind,omitempty"`
-	Owner                string          `json:"owner,omitempty"`
-	MetricName           string          `json:"metric_name,omitempty"`
-	LabelName            string          `json:"label_name,omitempty"`
-	LabelOrTagName       string          `json:"label_or_tag_name,omitempty"`
-	ScanTier             string          `json:"scan_tier,omitempty"`
-	Category             string          `json:"category,omitempty"`
-	IsSuppressed         bool            `json:"is_suppressed,omitempty"`
-	BaselineSuppressed   bool            `json:"baseline_suppressed,omitempty"`
-	InlineSuppressed     bool            `json:"inline_suppressed,omitempty"`
-	SuppressionReason    string          `json:"suppression_reason,omitempty"`
-	FalsePositiveReason  string          `json:"false_positive_reason,omitempty"`
-	DFAFPReason          string          `json:"dfa_fp_reason,omitempty"`
-	Classification       string          `json:"classification,omitempty"`
-	SignalClassification string          `json:"signal_classification,omitempty"`
-	Status               string          `json:"status,omitempty"`
-	SSASink              string          `json:"ssa_sink,omitempty"`
-	TaintPath            json.RawMessage `json:"taint_path,omitempty"`
-	MatchedGate          string          `json:"matched_gate,omitempty"`
-	APIHint              string          `json:"api_hint,omitempty"`
-	CardinalityClass     string          `json:"cardinality_class,omitempty"`
-	EngineConfidence     string          `json:"engine_confidence,omitempty"`
-	WhyRisky             string          `json:"why_risky,omitempty"`
-	Evidence             json.RawMessage `json:"evidence,omitempty"`
-	FixEffort            string          `json:"fix_effort,omitempty"`
-	ObservedCardinality  *int64          `json:"observed_cardinality,omitempty"`
-	ObservedWindow       string          `json:"observed_window,omitempty"`
-	ObservedProvider     string          `json:"observed_provider,omitempty"`
-	LCFLStatus           string          `json:"lcfl_status,omitempty"`
+	RuleID                       string          `json:"rule_id"`
+	Severity                     string          `json:"severity"`
+	Message                      string          `json:"message"`
+	FilePath                     string          `json:"file_path"`
+	LineNumber                   int             `json:"line_number"`
+	EndLine                      int             `json:"end_line"`
+	CodeSnippet                  string          `json:"code_snippet,omitempty"`
+	OffendingCodeSnippet         string          `json:"offending_code_snippet,omitempty"`
+	Confidence                   float64         `json:"confidence"`
+	ConfidenceScore              float64         `json:"confidence_score"`
+	Engine                       string          `json:"engine,omitempty"`
+	EngineVersion                string          `json:"engine_version,omitempty"`
+	EngineCommit                 string          `json:"engine_commit,omitempty"`
+	EconomicImpact               *nativeEconomic `json:"economic_impact,omitempty"`
+	DFATrace                     json.RawMessage `json:"dfa_trace,omitempty"`
+	Remediation                  *remediation    `json:"remediation,omitempty"`
+	RemediationHint              string          `json:"remediation_hint,omitempty"`
+	Fingerprint                  string          `json:"fingerprint,omitempty"`
+	OccurrenceKey                string          `json:"occurrence_key,omitempty"`
+	BaselineFingerprintPrevious  string          `json:"baseline_fingerprint_previous,omitempty"`
+	BaselineFingerprintsPrevious []string        `json:"baseline_fingerprints_previous,omitempty"`
+	FingerprintMigrationKind     string          `json:"fingerprint_migration_kind,omitempty"`
+	Owner                        string          `json:"owner,omitempty"`
+	MetricName                   string          `json:"metric_name,omitempty"`
+	LabelName                    string          `json:"label_name,omitempty"`
+	LabelOrTagName               string          `json:"label_or_tag_name,omitempty"`
+	ScanTier                     string          `json:"scan_tier,omitempty"`
+	Category                     string          `json:"category,omitempty"`
+	IsSuppressed                 bool            `json:"is_suppressed,omitempty"`
+	BaselineSuppressed           bool            `json:"baseline_suppressed,omitempty"`
+	InlineSuppressed             bool            `json:"inline_suppressed,omitempty"`
+	SuppressionReason            string          `json:"suppression_reason,omitempty"`
+	FalsePositiveReason          string          `json:"false_positive_reason,omitempty"`
+	DFAFPReason                  string          `json:"dfa_fp_reason,omitempty"`
+	Classification               string          `json:"classification,omitempty"`
+	SignalClassification         string          `json:"signal_classification,omitempty"`
+	Status                       string          `json:"status,omitempty"`
+	SSASink                      string          `json:"ssa_sink,omitempty"`
+	TaintPath                    json.RawMessage `json:"taint_path,omitempty"`
+	MatchedGate                  string          `json:"matched_gate,omitempty"`
+	APIHint                      string          `json:"api_hint,omitempty"`
+	CardinalityClass             string          `json:"cardinality_class,omitempty"`
+	EngineConfidence             string          `json:"engine_confidence,omitempty"`
+	WhyRisky                     string          `json:"why_risky,omitempty"`
+	Evidence                     json.RawMessage `json:"evidence,omitempty"`
+	FixEffort                    string          `json:"fix_effort,omitempty"`
+	ObservedCardinality          *int64          `json:"observed_cardinality,omitempty"`
+	ObservedWindow               string          `json:"observed_window,omitempty"`
+	ObservedProvider             string          `json:"observed_provider,omitempty"`
+	LCFLStatus                   string          `json:"lcfl_status,omitempty"`
 }
 
 // nativeEconomic mirrors the CLI's native JSON “economic_impact“ block.
@@ -571,37 +571,37 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		suppressionReason = f.DFAFPReason
 	}
 	mg := &metricGuardProps{
-		Confidence:        confidence,
-		Engine:            f.Engine,
-		EngineVersion:     f.EngineVersion,
-		EngineCommit:      f.EngineCommit,
-		DFATrace:          f.DFATrace,
-		Remediation:       f.Remediation,
-		RemediationHint:   f.RemediationHint,
-		Fingerprint:       f.Fingerprint,
-		BaselineFingerprintPrevious: f.BaselineFingerprintPrevious,
+		Confidence:                   confidence,
+		Engine:                       f.Engine,
+		EngineVersion:                f.EngineVersion,
+		EngineCommit:                 f.EngineCommit,
+		DFATrace:                     f.DFATrace,
+		Remediation:                  f.Remediation,
+		RemediationHint:              f.RemediationHint,
+		Fingerprint:                  f.Fingerprint,
+		BaselineFingerprintPrevious:  f.BaselineFingerprintPrevious,
 		BaselineFingerprintsPrevious: f.BaselineFingerprintsPrevious,
-		FingerprintMigrationKind: f.FingerprintMigrationKind,
-		Owner:             f.Owner,
-		MetricName:        f.MetricName,
-		LabelName:         f.LabelName,
-		LabelOrTagName:    f.LabelOrTagName,
-		ScanTier:          f.ScanTier,
-		Category:          f.Category,
-		IsSuppressed:      isSuppressed,
-		SuppressionReason: suppressionReason,
-		Severity:          strings.ToLower(f.Severity),
-		Classification:    classification,
-		Status:            status,
-		SSASink:           f.SSASink,
-		TaintPath:         f.TaintPath,
-		MatchedGate:       f.MatchedGate,
-		APIHint:           f.APIHint,
-		CardinalityClass:  f.CardinalityClass,
-		EngineConfidence:  f.EngineConfidence,
-		WhyRisky:          f.WhyRisky,
-		Evidence:          f.Evidence,
-		FixEffort:         f.FixEffort,
+		FingerprintMigrationKind:     f.FingerprintMigrationKind,
+		Owner:                        f.Owner,
+		MetricName:                   f.MetricName,
+		LabelName:                    f.LabelName,
+		LabelOrTagName:               f.LabelOrTagName,
+		ScanTier:                     f.ScanTier,
+		Category:                     f.Category,
+		IsSuppressed:                 isSuppressed,
+		SuppressionReason:            suppressionReason,
+		Severity:                     strings.ToLower(f.Severity),
+		Classification:               classification,
+		Status:                       status,
+		SSASink:                      f.SSASink,
+		TaintPath:                    f.TaintPath,
+		MatchedGate:                  f.MatchedGate,
+		APIHint:                      f.APIHint,
+		CardinalityClass:             f.CardinalityClass,
+		EngineConfidence:             f.EngineConfidence,
+		WhyRisky:                     f.WhyRisky,
+		Evidence:                     f.Evidence,
+		FixEffort:                    f.FixEffort,
 	}
 	if f.EconomicImpact != nil {
 		// Prefer whichever monetary key the producer actually SET. A nil
@@ -662,7 +662,7 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 				Region:           region,
 			},
 		}},
-		Properties: sarifProperties{MetricGuard: mg},
+		Properties:          sarifProperties{MetricGuard: mg},
 		PartialFingerprints: map[string]string{sarifOccurrenceKeyName: f.OccurrenceKey},
 	}
 }
