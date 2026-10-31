@@ -1,6 +1,7 @@
 package parser
 
 import (
+	"sort"
 	"context"
 	"encoding/json"
 	"errors"
@@ -41,6 +42,7 @@ func NewSARIFParser(db DB, log *slog.Logger) *SARIFParser {
 
 // ParseResult contains the outcome of a SARIF parsing operation.
 type ParseResult struct {
+	IdentityAliasRefusals []string
 	FindingsInserted int
 	SkippedResults   int
 	ParseState       model.ReportParseState
@@ -137,6 +139,10 @@ type nativeFinding struct {
 	Remediation          *remediation    `json:"remediation,omitempty"`
 	RemediationHint      string          `json:"remediation_hint,omitempty"`
 	Fingerprint          string          `json:"fingerprint,omitempty"`
+	OccurrenceKey                string   `json:"occurrence_key,omitempty"`
+	BaselineFingerprintPrevious  string   `json:"baseline_fingerprint_previous,omitempty"`
+	BaselineFingerprintsPrevious []string `json:"baseline_fingerprints_previous,omitempty"`
+	FingerprintMigrationKind     string   `json:"fingerprint_migration_kind,omitempty"`
 	Owner                string          `json:"owner,omitempty"`
 	MetricName           string          `json:"metric_name,omitempty"`
 	LabelName            string          `json:"label_name,omitempty"`
@@ -573,6 +579,9 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 		Remediation:       f.Remediation,
 		RemediationHint:   f.RemediationHint,
 		Fingerprint:       f.Fingerprint,
+		BaselineFingerprintPrevious: f.BaselineFingerprintPrevious,
+		BaselineFingerprintsPrevious: f.BaselineFingerprintsPrevious,
+		FingerprintMigrationKind: f.FingerprintMigrationKind,
 		Owner:             f.Owner,
 		MetricName:        f.MetricName,
 		LabelName:         f.LabelName,
@@ -654,6 +663,7 @@ func nativeFindingToSARIFResult(f nativeFinding) sarifResult {
 			},
 		}},
 		Properties: sarifProperties{MetricGuard: mg},
+		PartialFingerprints: map[string]string{sarifOccurrenceKeyName: f.OccurrenceKey},
 	}
 }
 
@@ -681,8 +691,9 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository, br
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseGoPeerAliasCollisions(report.Runs); err != nil {
-		return nil, err
+	aliasRefusals := refuseGoPeerAliasCollisions(report.Runs)
+	for _, diagnostic := range aliasRefusals {
+		p.log.Warn("identity predecessor alias withheld", "diagnostic", diagnostic)
 	}
 
 	tx, err := p.db.Begin(ctx)
@@ -691,7 +702,7 @@ func (p *SARIFParser) Parse(ctx context.Context, reportID, orgID, repository, br
 	}
 	defer tx.Rollback(ctx)
 
-	result := &ParseResult{}
+	result := &ParseResult{IdentityAliasRefusals: aliasRefusals}
 
 	// Load the baseline that applies to this upload's branch (if any).
 	baseline, lookupOK := p.loadBaseline(ctx, orgID, repository, branch)
@@ -1098,12 +1109,16 @@ func validGoEmissionSlotPriorAliases(ruleID, current, singular string, plural []
 	return plural
 }
 
-// Inspect the whole upload before baseline consumption or database writes.
-// Equal successors cannot legitimize a predecessor shared across verdicts.
-func refuseGoPeerAliasCollisions(runs []sarifRun) error {
-	type claim struct{ current, verdict, occurrence string }
+// Withhold shared mixed-verdict aliases before baseline consumption. Every
+// successor result is retained, and same-verdict occurrences remain distinct.
+func refuseGoPeerAliasCollisions(runs []sarifRun) []string {
+	type claim struct {
+		props   *metricGuardProps
+		verdict string
+	}
 	groups := map[string][]claim{}
 	affected := map[string]bool{}
+	diagnostics := []string{}
 	for _, run := range runs {
 		for _, r := range run.Results {
 			mg := r.Properties.MetricGuard
@@ -1111,34 +1126,60 @@ func refuseGoPeerAliasCollisions(runs []sarifRun) error {
 				continue
 			}
 			keys := []string{mg.Fingerprint}
+			aliases := validGoEmissionSlotPriorAliases(r.RuleID, mg.Fingerprint,
+				mg.BaselineFingerprintPrevious, mg.BaselineFingerprintsPrevious,
+				mg.FingerprintMigrationKind)
 			if mg.FingerprintMigrationKind == "go_peer_tuple_v1" {
-				aliases := validGoEmissionSlotPriorAliases(r.RuleID, mg.Fingerprint,
-					mg.BaselineFingerprintPrevious, mg.BaselineFingerprintsPrevious,
-					mg.FingerprintMigrationKind)
-				if len(aliases) == 0 || r.PartialFingerprints[sarifOccurrenceKeyName] == "" {
-					return errors.New("Go peer identity aliases require valid occurrence continuity")
+				if len(aliases) > 0 && r.PartialFingerprints[sarifOccurrenceKeyName] == "" {
+					diagnostics = append(diagnostics, "Go peer aliases withheld: occurrence continuity unavailable")
+					mg.BaselineFingerprintPrevious = ""
+					mg.BaselineFingerprintsPrevious = nil
+					aliases = nil
 				}
-				keys = append(keys, aliases...)
-				for _, key := range keys {
+				for _, key := range append(keys, aliases...) {
 					affected[key] = true
 				}
 			}
+			keys = append(keys, aliases...)
 			for _, key := range keys {
-				groups[key] = append(groups[key], claim{mg.Fingerprint,
-					strings.ToLower(strings.TrimSpace(mg.Classification)),
-					r.PartialFingerprints[sarifOccurrenceKeyName]})
+				groups[key] = append(groups[key], claim{mg,
+					strings.ToLower(strings.TrimSpace(mg.Classification))})
 			}
 		}
 	}
+	keys := make([]string, 0, len(affected))
 	for key := range affected {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
 		claims := groups[key]
-		for _, other := range claims[1:] {
-			if other != claims[0] || other.verdict == "" || other.occurrence == "" {
-				return fmt.Errorf("Go peer identity collision for %s", key)
+		verdicts := map[string]bool{}
+		for _, c := range claims {
+			verdicts[c.verdict] = true
+		}
+		if len(verdicts) <= 1 && !verdicts[""] {
+			continue
+		}
+		diagnostics = append(diagnostics, fmt.Sprintf("Go peer mixed-verdict alias %s withheld", key))
+		for _, c := range claims {
+			mg := c.props
+			kept := []string{}
+			for _, prior := range mg.BaselineFingerprintsPrevious {
+				if prior != key {
+					kept = append(kept, prior)
+				}
+			}
+			mg.BaselineFingerprintsPrevious = kept
+			if mg.BaselineFingerprintPrevious == key {
+				mg.BaselineFingerprintPrevious = ""
+				if len(kept) > 0 {
+					mg.BaselineFingerprintPrevious = kept[0]
+				}
 			}
 		}
 	}
-	return nil
+	return diagnostics
 }
 
 // findingRow holds all DB columns for a findings INSERT.
