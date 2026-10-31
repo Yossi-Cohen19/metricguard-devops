@@ -5093,7 +5093,7 @@ def _run_oci_smoke(
             "state_files": state_files,
             "cleanup": "image-tag-and-state-volume-removed",
         }
-    except Exception as exc:  # cleanup must run before propagating a controlled gate failure
+    except Exception as exc:  # noqa: BLE001 -- held until cleanup has run, then re-raised; if cleanup fails too, the gate fails on the cleanup error instead
         failure = exc
     finally:
         if tag_loaded:

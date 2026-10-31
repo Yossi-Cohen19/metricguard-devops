@@ -164,7 +164,7 @@ def cmd_embed(args: argparse.Namespace) -> int:
             _die(f"--rulepack not found: {pack}")
         try:
             manifest = rp.verify_rulepack(pack, pubkey, obfuscation_key=obfkey)
-        except Exception as exc:
+        except (OSError, rp.RulepackError) as exc:
             _die(f"--rulepack failed verification with the supplied keys: {exc}")
         lock = rp.locked_expectations_from_manifest(manifest)
         # The pack must be the one this build was asked to produce; a silent
