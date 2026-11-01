@@ -11,19 +11,25 @@
   exit 1
 }
 
+ATTEMPT_ID="${ATTEMPT_ID:?launcher attempt required}"
+
 # shellcheck source=active_findings_artifact_upload.sh
 source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
 
-python3.11 -m venv .venv
+mg_guard engine-install "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash -c '
+python3.11 -m venv .venv && source .venv/bin/activate && {
+pip install -q --no-cache-dir --upgrade pip && {
+pip install -q --no-cache-dir -e ".[pro]" ||
+pip install -q --no-cache-dir -e ".[semgrep,rich]" ||
+pip install -q --no-cache-dir -e .; }; }'
 # shellcheck source=/dev/null
 source .venv/bin/activate
-pip install -q --no-cache-dir --upgrade pip
-pip install -q --no-cache-dir -e ".[pro]" || \
-  pip install -q --no-cache-dir -e ".[semgrep,rich]" || \
-  pip install -q --no-cache-dir -e .
 echo "=== pip install done ==="
-
-/opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
+mg_guard engine-build "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
+  /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
+mkdir -p /tmp/mg_guard/bin
+printf '#!/bin/sh\nexec python3 /tmp/mg_stall_guard.py timeout "$@"\n' > /tmp/mg_guard/bin/timeout
+chmod 755 /tmp/mg_guard/bin/timeout
 MG_RULE_REVISION=$(python3 -c 'from metricguard.core.rulepack import get_active_rules_snapshot; print(get_active_rules_snapshot().content_root)')
 export MG_RULE_REVISION
 
@@ -64,7 +70,8 @@ for url in "${SHARD_REPOS[@]}"; do
     echo "[SKIP] $name"
   else
     echo "[CLONE] $name ..."
-    git clone --depth 1 "$url" "$dest" || {
+    mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+      git clone --depth 1 "$url" "$dest" || {
       FAILURE_REASON="repository_clone_failed"
       echo "ERROR: $name clone failed; scan not started"
       exit 1
@@ -77,12 +84,12 @@ for url in "${SHARD_REPOS[@]}"; do
       exit 1
     fi
     echo "[PIN] $name -> $pin"
-    if ! git -C "$dest" fetch --depth 1 origin "$pin" 2>/dev/null; then
+    if ! mg_guard "pin-fetch-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --depth 1 origin "$pin" 2>/dev/null; then
       echo "[PIN] shallow fetch missed $pin; unshallowing $name"
-      git -C "$dest" fetch --unshallow 2>/dev/null || \
-        git -C "$dest" fetch --all || true
+      mg_guard "pin-unshallow-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --unshallow 2>/dev/null || \
+        mg_guard "pin-all-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --all || true
     fi
-    git -C "$dest" checkout --detach "$pin" || {
+    mg_guard "pin-checkout-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" checkout --detach "$pin" || {
       echo "ERROR: $name cannot check out pinned commit $pin"
       exit 1
     }
@@ -109,25 +116,26 @@ echo "}" >> "$SHAS_FILE"
 echo "=== Repos cloned: $(ls -d "$REPOS_DIR"/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
 SUBMOD_REC=/tmp/mg_submodules.json
-bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh \
+mg_guard source-dependencies "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh \
   "$REPOS_DIR" "$SUBMOD_REC" || {
     echo "ERROR: required SSA build dependency bootstrap failed"
     exit 1
   }
 
 export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
-mg_create_source_manifest \
+mg_guard source-manifest "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
+  bash -c 'source /opt/MetricGuard/scripts/ec2/provenance_upload.sh; mg_create_source_manifest "$@"' bash \
   "$SHAS_FILE" /tmp/source_manifest.json "$REPOS_DIR" "$MG_SOURCE_MANIFEST_ID" \
   "$SUBMOD_REC" 1 "$SHARD_COUNT" || {
     FAILURE_REASON="source_provenance_preflight_failed"
     echo "ERROR: source state cannot be published canonically; scan not started"
     exit 1
   }
-chown -R ec2-user:ec2-user /opt/MetricGuard
+mg_guard source-ownership "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" chown -R ec2-user:ec2-user /opt/MetricGuard
 
 set +x
 ACT_STATUS=secret_fetch_failed
-aws secretsmanager get-secret-value --region "$REGION" \
+timeout 120 aws secretsmanager get-secret-value --region "$REGION" \
   --secret-id metricguard/prelaunch-smoke-prod \
   --query SecretString --output text 2>/dev/null \
   | python3 -c 'import sys,json;print(json.load(sys.stdin).get("enterprise_license_key",""))' \
@@ -135,7 +143,7 @@ aws secretsmanager get-secret-value --region "$REGION" \
 chown ec2-user:ec2-user /home/ec2-user/.mg_ent_key 2>/dev/null || true
 chmod 600 /home/ec2-user/.mg_ent_key 2>/dev/null || true
 if [ -s /home/ec2-user/.mg_ent_key ]; then
-  if su - ec2-user -c \
+  if timeout 120 su - ec2-user -c \
     'cd /opt/MetricGuard && source .venv/bin/activate && metricguard activate < ~/.mg_ent_key' \
     > /tmp/mg_activate.log 2>&1; then
     ACT_STATUS=activated
@@ -170,15 +178,20 @@ set +e
 # internal ip-10-0-*.ec2.internal hostname (Round1057 R7-189); it must ride this list, as the
 # login shell below inherits nothing else.
 # 2026-09-10 (coordinator, gomodflags C3): this `su -` login-shell boundary and its closed re-export allowlist are LOAD-BEARING — the root shell above exports GOFLAGS=-mod=mod for the private-module clone, and an ambient -mod=mod reaching a workspace-mode `go list` zeroes Go SSA on every multi-module repo (Mattermost: 183 findings → 0, 638 type errors). The allowlist omits GOFLAGS by accident; keep it omitted (never `sudo -E`, never `su` without the dash). The engine now also strips `-mod=` itself in workspace mode (go_scanner.py, `_GO_MOD_FLAG_RE`).
-su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=$?
 set -e
 echo "=== Scan exit: ${SCAN_EXIT} ==="
+GUARD_STATE=FAILED
+[ "$SCAN_EXIT" -ne 0 ] || GUARD_STATE=STARTED
+python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" "$GUARD_STATE"
+mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
+mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
 mg_stop_incremental_report_uploader "$REPORT_DIR" "$REPORT_PROGRESS_PREFIX"
 
 REPORT_COUNT=$(find "$REPORT_DIR" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
 set +e
-SSA_HEALTH_RESULT=$(python3 scripts/ec2/validate_ts_ssa_shard_health.py \
+SSA_HEALTH_RESULT=$(mg_guard health-validation 300 1800 python3 scripts/ec2/validate_ts_ssa_shard_health.py \
   "$REPORT_DIR" "$SHARD_COUNT" --source-root "$REPOS_DIR")
 SSA_HEALTH_EXIT=$?
 set -e
@@ -192,7 +205,7 @@ set +e
 # ls-tree against those repos as dubious ownership, so audit as their owner.
 printf -v ATTRIBUTION_REPORT_DIR '%q' "$REPORT_DIR"
 printf -v ATTRIBUTION_REPOS_DIR '%q' "$REPOS_DIR"
-su - ec2-user -c "cd /opt/MetricGuard && .venv/bin/python scripts/ec2/assert_report_source_attribution.py ${ATTRIBUTION_REPORT_DIR} ${ATTRIBUTION_REPOS_DIR} --warn-only" 2>&1
+mg_guard source-attribution 300 1800 su - ec2-user -c "cd /opt/MetricGuard && .venv/bin/python scripts/ec2/assert_report_source_attribution.py ${ATTRIBUTION_REPORT_DIR} ${ATTRIBUTION_REPOS_DIR} --warn-only" 2>&1
 echo "### SOURCE ATTRIBUTION exit=$? ###"
 set -e
 
@@ -207,10 +220,6 @@ if [ "$SCAN_EXIT" -eq 0 ] && \
 fi
 
 if [ "$SHARD_SUCCESS" -eq 1 ]; then
-  if [ -n "${WATCHDOG_PID:-}" ]; then
-    kill "$WATCHDOG_PID" 2>/dev/null || true
-    wait "$WATCHDOG_PID" 2>/dev/null || true
-  fi
   [ ! -e /tmp/mg_watchdog_fired ] || {
     FAILURE_REASON="watchdog_timeout"
     exit 124
@@ -269,12 +278,24 @@ if [ -n "$MG_M2_S3_CACHE" ] && [ -d /home/ec2-user/.m2/repository ]; then
   timeout 900 aws s3 sync /home/ec2-user/.m2/repository "$MG_M2_S3_CACHE" \
     --size-only --region "$REGION" --quiet || echo "WARN: m2 cache sync-back failed"
 fi
+python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" DONE
+mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
+mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
+[ ! -e /tmp/mg_watchdog_fired ] || exit 124
 mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" || {
-  FAILURE_REASON="done_marker_upload_failed"
+  export FAILURE_REASON="done_marker_upload_failed"
   printf '%s\n' done_marker > /tmp/mg_upload_failure_stage
   exit 1
 }
 
+trap - EXIT
+touch /tmp/mg_deadline_cancelled
+# Cancel the preparatory uploader by its recorded sleep PID. The independent
+# hard shutdown arm stays alive until the machine actually terminates.
+if [ -r /run/mg_ec2_watchdog_sleep.pid ]; then
+  kill "$(cat /run/mg_ec2_watchdog_sleep.pid)" 2>/dev/null || true
+fi
+wait "${WATCHDOG_PID:-}" 2>/dev/null || true
 kill "${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
 wait "${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
 kill "${SPOT_WATCH_PID:-}" 2>/dev/null || true

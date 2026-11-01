@@ -71,7 +71,7 @@ mg_count_public_reports() {
 mg_s3_cp_retry() {
   local source="$1" destination="$2" attempt
   for attempt in 1 2 3; do
-    aws s3 cp "$source" "$destination" --region "$REGION" --only-show-errors && return 0
+    timeout 45 aws s3 cp "$source" "$destination" --region "$REGION" --only-show-errors && return 0
     sleep "$attempt"
   done
   return 1
@@ -80,7 +80,7 @@ mg_s3_cp_retry() {
 mg_s3_sync_retry() {
   local source="$1" destination="$2" attempt
   for attempt in 1 2 3; do
-    aws s3 sync "$source" "$destination" --exclude "oss_round*/*" \
+    timeout 90 aws s3 sync "$source" "$destination" --exclude "oss_round*/*" \
       --region "$REGION" --only-show-errors && return 0
     sleep "$attempt"
   done
@@ -261,7 +261,7 @@ mg_start_spot_interruption_monitor() {
       break
     done
   ) &
-  SPOT_WATCH_PID=$!
+  export SPOT_WATCH_PID=$!
 }
 
 if [ "${1:-}" = "spot-interrupted" ] && [ "$#" -eq 8 ]; then

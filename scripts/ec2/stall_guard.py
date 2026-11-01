@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Bound shard steps and scan groups without changing scanner output.
+
+Embedded before clone. CPU proves liveness; hard bounds also stop busy loops.
+Coverage requires the OSS wrapper's validated SCAN_RESULT status=OK receipt.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+
+def state_dir() -> Path:
+    return Path(os.environ["MG_GUARD_DIR"])
+
+
+def write_json(path: Path, value: dict[str, Any]) -> None:
+    temp = path.with_suffix(f".{os.getpid()}.tmp")
+    temp.write_text(json.dumps(value, sort_keys=True) + "\n")
+    temp.replace(path)
+
+
+def load_manifest() -> dict[str, Any]:
+    value = json.loads((state_dir() / "repo_status.json").read_text())
+    if not isinstance(value, dict):
+        raise ValueError("invalid repository manifest")
+    return value
+
+
+def update_repo(repo: str, **updates: Any) -> None:
+    manifest = load_manifest()
+    matches = [row for row in manifest["repos"] if row["name"] == repo]
+    if len(matches) != 1:
+        raise ValueError(f"repo outside shard inventory: {repo}")
+    matches[0].update(updates)
+    write_json(state_dir() / "repo_status.json", manifest)
+
+
+def heartbeat(
+    state: str, repo: str, phase: str, elapsed: float, age: float, cpu_available: bool | None = None
+) -> None:
+    manifest = load_manifest()
+    if phase == "shard-wrapper" and state == "STARTED":
+        previous = json.loads((state_dir() / "heartbeat.json").read_text())
+        if previous.get("repo") and time.time() - previous["updated_at"] < 25:
+            return  # the per-repo guard owns heartbeat while the scanner runs
+    write_json(
+        state_dir() / "heartbeat.json",
+        {
+            **{key: manifest[key] for key in ("engine", "round", "shard", "attempt")},
+            "schema_version": "metricguard.shard_heartbeat.v1",
+            "state": state,
+            "repo": repo,
+            "phase": phase,
+            "elapsed_seconds": round(elapsed, 3),
+            "last_progress_age_seconds": round(age, 3),
+            "updated_at": time.time(),
+            "cpu_observation_available": cpu_available,
+        },
+    )
+
+
+def initialize(urls: list[str], collisions: str) -> None:
+    root = state_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for url in urls:
+        name = url.rsplit("/", 1)[-1].removesuffix(".git")
+        if name in collisions.split():
+            name = url.rstrip("/").split("/")[-2] + "-" + name
+        rows.append({"url": url, "name": name, "status": "NOT_REACHED", "scanned": False})
+    if len({row["name"] for row in rows}) != len(rows):
+        raise ValueError("ambiguous shard names")
+    write_json(
+        root / "repo_status.json",
+        {
+            "schema_version": "metricguard.repo_status.v1",
+            "engine": os.environ["MG_SCAN_REQUESTED_ENGINE"],
+            "round": os.environ["MG_SCAN_ROUND"],
+            "shard": os.environ["MG_SCAN_SHARD_ID"],
+            "attempt": os.environ["MG_SCAN_ATTEMPT_ID"],
+            "repos": rows,
+        },
+    )
+    (root / "repos.txt").write_text("".join(url + "\n" for url in urls))
+    seconds = float(os.environ.get("MG_INSTANCE_MAX_MINUTES", "600")) * 60
+    (root / "deadline").write_text(str(time.time() + seconds - 120))
+    heartbeat("STARTED", "", "boot", 0, 0)
+
+
+def process_tree(root: int) -> dict[int, tuple[int, int, float]]:
+    # ps time is cumulative user+system CPU; no argv, environment or comm.
+    result = subprocess.run(
+        ["ps", "-axo", "pid=,ppid=,pgid=,time="],
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
+    )
+    rows = {}
+    for line in result.stdout.splitlines():
+        pid, parent, group, clock = line.split()
+        days, _, clock = clock.rpartition("-")
+        fields = list(map(float, clock.split(":")))
+        cpu = sum(value * 60**index for index, value in enumerate(reversed(fields)))
+        rows[int(pid)] = (int(parent), int(group), cpu + float(days or 0) * 86400)
+    selected = {root}
+    while True:
+        more = selected | {pid for pid, row in rows.items() if row[0] in selected}
+        if more == selected:
+            return {pid: rows[pid] for pid in selected if pid in rows}
+        selected = more
+
+
+def group_signal(group: int, sig: int) -> None:
+    try:
+        os.killpg(group, sig)
+    except ProcessLookupError:
+        return
+
+
+def stop_tree(
+    child: subprocess.Popen[bytes],
+    known: dict[int, tuple[int, int, float]],
+    grace: float,
+    evidence: Path,
+    gentle: bool = True,
+) -> None:
+    # Signal only the handler registered by our python-entry bootstrap. Never
+    # guess which signal an arbitrary child supports (SIGQUIT kills Python).
+    evidence.write_text(
+        json.dumps(
+            {"pid": child.pid, "processes": known, "captured_at": time.time()}, sort_keys=True
+        )
+        + "\n"
+    )
+    ready = state_dir() / f"stack-ready-{child.pid}"
+    if ready.exists():
+        try:
+            os.kill(child.pid, signal.SIGUSR1)
+            time.sleep(0.1)
+        except ProcessLookupError:
+            pass
+    else:
+        # Boot programs have no Python handler. Capture available kernel stacks
+        # without invoking a debugger or inspecting command lines.
+        with evidence.open("a") as stream:
+            for pid in known:
+                try:
+                    stack = Path(f"/proc/{pid}/stack").read_text()
+                except OSError as error:
+                    stack = f"unavailable: {error.__class__.__name__}"
+                stream.write(f"pid={pid} kernel_stack={stack}\n")
+    groups = {child.pid} | {row[1] for row in known.values()}
+    groups.discard(os.getpgrp())
+    if not gentle:
+        # The legacy OSS shell's TERM trap uses host-wide pkill patterns. Never
+        # invoke it: the wrapper guard kills only its observed process groups.
+        for group in groups:
+            group_signal(group, signal.SIGKILL)
+        child.wait()
+        return
+    for group in groups:
+        group_signal(group, signal.SIGTERM)
+    end = time.monotonic() + grace
+    while child.poll() is None and time.monotonic() < end:
+        time.sleep(min(0.1, grace))
+    for group in groups:
+        group_signal(group, signal.SIGKILL)
+    child.wait()
+
+
+def run_step(
+    phase: str, repo: str, log: Path, idle: float, maximum: float, command: list[str]
+) -> int:
+    if idle <= 0 or maximum <= 0:
+        raise ValueError("guard windows must be positive")
+    start = last = time.monotonic()
+    deadline = float((state_dir() / "deadline").read_text())
+    if time.time() >= deadline:
+        heartbeat("FAILED", repo, "instance_deadline", 0, 0)
+        return 124
+    if repo:
+        update_repo(repo, status="RUNNING", scanned=False, phase=phase)
+    heartbeat("STARTED", repo, phase, 0, 0)
+    child = subprocess.Popen(command, start_new_session=True)
+    totals: dict[int, float] = {}
+    known: dict[int, tuple[int, int, float]] = {}
+    previous_cpu = 0.0
+    previous_size = 0
+    cursor = 0
+    current_phase = phase
+    stopped = ""
+    interrupted = False
+
+    def request_stop(_sig: int, _frame: Any) -> None:
+        nonlocal interrupted
+        interrupted = True
+
+    old_term = signal.signal(signal.SIGTERM, request_stop)
+    old_int = signal.signal(signal.SIGINT, request_stop)
+    poll = float(os.environ.get("MG_GUARD_POLL_SECONDS", "10"))
+    grace = float(os.environ.get("MG_GUARD_KILL_GRACE_SECONDS", "30"))
+    try:
+        while child.poll() is None:
+            now = time.monotonic()
+            try:
+                tree = process_tree(child.pid)
+                known.update(tree)
+                for pid, row in tree.items():
+                    totals[pid] = max(totals.get(pid, 0), row[2])
+                cpu = sum(totals.values())
+                cpu_available = child.pid in tree
+            except (subprocess.SubprocessError, ValueError, OSError):
+                cpu = previous_cpu  # unavailable CPU never fabricates progress
+                cpu_available = False
+            size = log.stat().st_size if log.exists() else 0
+            if size > previous_size or cpu > previous_cpu:
+                last = now
+            if size < cursor:
+                cursor = 0
+            if size > cursor:
+                with log.open("rb") as stream:
+                    stream.seek(max(cursor, size - 65536))
+                    text = stream.read(65536).decode(errors="replace")
+                phases = re.findall(
+                    r"^SCAN_PHASE(?:_PROGRESS)?(?: timestamp=[0-9TZ:.+\-]+)? "
+                    r"phase=(?:'([A-Za-z0-9 _.-]{1,80})'|([A-Za-z0-9_.-]{1,80}))",
+                    text,
+                    re.M,
+                )
+                if phases and phase != "shard-wrapper":
+                    current_phase = phases[-1][0] or phases[-1][1]
+                cursor = size
+            previous_cpu, previous_size = cpu, size
+            elapsed, age = now - start, now - last
+            if interrupted:
+                stopped = "INTERRUPTED"
+            elif time.time() >= deadline:
+                stopped = "INSTANCE_DEADLINE"
+            elif elapsed >= maximum:
+                stopped = "TIMED_OUT"
+            elif age >= idle and cpu_available:
+                stopped = "STALLED"
+            heartbeat(stopped or "STARTED", repo, current_phase, elapsed, age, cpu_available)
+            if stopped:
+                evidence = state_dir() / f"{repo or phase}.stacks.json"
+                stop_tree(child, known, grace, evidence, phase != "shard-wrapper")
+                if repo:
+                    update_repo(
+                        repo,
+                        status=stopped,
+                        scanned=False,
+                        evidence=str(evidence),
+                        elapsed_seconds=round(elapsed, 3),
+                        exit_code=124,
+                    )
+                return 124
+            time.sleep(
+                min(poll, maximum - elapsed, max(0.01, idle - age) if cpu_available else poll)
+            )
+        rc = child.wait()
+        # Reap remaining group members even when the leader exited early.
+        for group in {child.pid} | {row[1] for row in known.values()}:
+            if group != os.getpgrp():
+                group_signal(group, signal.SIGKILL)
+        if repo:
+            update_repo(
+                repo,
+                status="EXITED" if rc in (0, 1, 4) else "FAILED",
+                scanned=False,
+                exit_code=rc,
+                elapsed_seconds=round(time.monotonic() - start, 3),
+            )
+        heartbeat(
+            "STARTED" if rc == 0 or (repo and rc in (1, 4)) else "FAILED",
+            repo,
+            current_phase,
+            time.monotonic() - start,
+            time.monotonic() - last,
+        )
+        return rc if rc >= 0 else 128 - rc
+    finally:
+        signal.signal(signal.SIGTERM, old_term)
+        signal.signal(signal.SIGINT, old_int)
+        if child.poll() is None:
+            stop_tree(
+                child,
+                known,
+                grace,
+                state_dir() / "guard_error.stacks.json",
+                phase != "shard-wrapper",
+            )
+
+
+def finalize(wrapper_log: Path, state: str) -> None:
+    manifest = load_manifest()
+    previous = json.loads((state_dir() / "heartbeat.json").read_text())
+    if previous["state"] not in ("STARTED", "DONE"):
+        manifest["step_failure"] = previous
+    text = wrapper_log.read_text(errors="replace") if wrapper_log.exists() else ""
+    successes = set(re.findall(r"^SCAN_RESULT repo=(\S+).*? status=OK\b", text, re.M))
+    for row in manifest["repos"]:
+        if row["status"] == "EXITED" and row["name"] in successes:
+            row.update(status="SCANNED", scanned=True)
+        elif row["status"] in ("RUNNING", "EXITED"):
+            row.update(status="FAILED" if state == "STARTED" else state, scanned=False)
+    manifest["not_scanned"] = [row["url"] for row in manifest["repos"] if not row["scanned"]]
+    write_json(state_dir() / "repo_status.json", manifest)
+    heartbeat(state, "", "finalize", 0, 0)
+    if state == "DONE" and manifest["not_scanned"]:
+        raise ValueError("DONE requires an earned scan receipt for every repository")
+
+
+def timeout_shim(arguments: list[str]) -> int:
+    # Intercept exactly the OSS wrapper's scanner invocation. Toolchain uses
+    # of timeout retain the system command's semantics.
+    args = list(arguments)
+    while args and args[0].startswith("--"):
+        args.pop(0)
+    if len(args) < 3 or args[1:3] != ["metricguard", "scan"]:
+        return subprocess.run(["/usr/bin/timeout", *arguments], check=False).returncode
+    maximum = float(args.pop(0))
+    repo = Path(args[2]).name
+    output = Path(args[args.index("--output") + 1])
+    log = output.with_suffix(".scan_log")
+    script = shutil.which("metricguard")
+    if script and "python" in Path(script).open().readline():
+        args = [sys.executable, __file__, "python-entry", repo, script, *args[1:]]
+    return run_step(
+        "scan", repo, log, float(os.environ.get("MG_REPO_IDLE_SECONDS", "600")), maximum, args
+    )
+
+
+def main() -> int:
+    if len(sys.argv) > 1 and sys.argv[1] == "probe":
+        try:
+            available = os.getpid() in process_tree(os.getpid())
+        except (subprocess.SubprocessError, ValueError, OSError):
+            available = False
+        if not available:
+            heartbeat("FAILED", "", "cpu_observation_unavailable", 0, 0, False)
+            print("CPU observation unavailable; refusing to start shard", file=sys.stderr)
+        return 0 if available else 2
+    if len(sys.argv) > 1 and sys.argv[1] == "python-entry":
+        import faulthandler
+        import runpy
+
+        repo, script = sys.argv[2:4]
+        with (state_dir() / f"{repo}.python-stacks.txt").open("w") as stream:
+            faulthandler.register(signal.SIGUSR1, file=stream, all_threads=True)
+            (state_dir() / f"stack-ready-{os.getpid()}").touch()
+            sys.argv = [script, *sys.argv[4:]]
+            sys.path[0] = str(Path(script).parent)
+            runpy.run_path(script, run_name="__main__")
+        return 0
+    if len(sys.argv) > 1 and sys.argv[1] == "timeout":
+        return timeout_shim(sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="action", required=True)
+    init = sub.add_parser("init")
+    init.add_argument("--collisions", default="")
+    init.add_argument("urls", nargs="+")
+    run = sub.add_parser("run")
+    run.add_argument("--phase", required=True)
+    run.add_argument("--repo", default="")
+    run.add_argument("--log", type=Path, required=True)
+    run.add_argument("--idle", type=float, required=True)
+    run.add_argument("--maximum", type=float, required=True)
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    end = sub.add_parser("finalize")
+    end.add_argument("log", type=Path)
+    end.add_argument("state")
+    args = parser.parse_args()
+    if args.action == "init":
+        initialize(args.urls, args.collisions)
+        return 0
+    if args.action == "finalize":
+        finalize(args.log, args.state)
+        return 0
+    command = args.command
+    if command and command[0] == "--":
+        command = command[1:]
+    return run_step(args.phase, args.repo, args.log, args.idle, args.maximum, command)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
