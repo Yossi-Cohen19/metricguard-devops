@@ -21,6 +21,14 @@ import time
 from pathlib import Path
 from typing import Any
 
+try:
+    from scripts.audit.public_report_corpus import scan_artifact_names
+except ModuleNotFoundError as exc:
+    if exc.name != "scripts":
+        raise
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from scripts.audit.public_report_corpus import scan_artifact_names
+
 Json = dict[str, Any]
 TERMINAL = {"DONE", "FAILED", "SPOT_INTERRUPTED"}
 MARKERS = (
@@ -164,9 +172,7 @@ def annotate_artifacts(
         name = row.get("name") or row["url"].rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
         if not isinstance(name, str) or not name or "/" in name or name in {".", ".."}:
             raise ValueError("invalid repository artifact name")
-        filenames = [
-            f"mg_{name}{suffix}" for suffix in (".json", ".dev.json", "_executive.md", ".scan_log")
-        ]
+        filenames = scan_artifact_names(name)
         artifact_prefix = next(
             (
                 candidate
