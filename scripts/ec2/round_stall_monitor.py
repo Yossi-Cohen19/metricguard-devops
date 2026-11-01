@@ -1,0 +1,513 @@
+#!/usr/bin/env python3
+"""Observe every shard and prepare exact-SHA, non-overlapping recovery manifests.
+
+Monitoring only reads S3. Reruns use a fresh round prefix and the launcher's
+MG_REPOS_FILE override. ``join`` joins coverage receipts, never report rows;
+report artifacts remain at their original immutable attempt prefixes. SCANNED
+means the process completed operationally; it grants no engine-health or round
+acceptance. Artifact status names the publication rail, not review acceptance.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+Json = dict[str, Any]
+TERMINAL = {"DONE", "FAILED", "SPOT_INTERRUPTED"}
+MARKERS = (
+    ("_SPOT_INTERRUPTED", "SPOT_INTERRUPTED"),
+    ("_UPLOAD_FAILED", "FAILED"),
+    ("_FAILED", "FAILED"),
+    ("_DONE", "DONE"),
+)
+
+
+def object_json(text: str) -> Json:
+    value = json.loads(text)
+    if not isinstance(value, dict):
+        raise ValueError("expected a JSON object")
+    return value
+
+
+def identities(text: str) -> dict[str, str]:
+    return dict(re.findall(r"(?:^|\s)([a-z_]+)=([^\s]+)", text))
+
+
+def check_sha(value: str) -> str:
+    if not re.fullmatch(r"[0-9a-f]{40}", value):
+        raise ValueError("engine must be a full lowercase 40-character SHA")
+    return value
+
+
+def write_json(path: Path, value: Json) -> None:
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def validate_manifest(manifest: Json, engine: str) -> dict[str, Json]:
+    if manifest.get("engine") != engine:
+        raise ValueError("manifest engine does not match requested SHA")
+    rows = manifest.get("repos")
+    if not isinstance(rows, list):
+        raise ValueError("manifest has no repository inventory")
+    result: dict[str, Json] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("url"), str):
+            raise ValueError("invalid repository receipt")
+        url = row["url"]
+        if not url.startswith("https://") or any(char.isspace() for char in url):
+            raise ValueError("repository URL must be a whitespace-free https URL")
+        if url in result:
+            raise ValueError(f"duplicate repository receipt: {url}")
+        if not isinstance(row.get("scanned"), bool):
+            raise ValueError(f"missing explicit scanned boolean: {url}")
+        if row["scanned"] != (row.get("status") == "SCANNED"):
+            raise ValueError(f"status and scanned boolean disagree: {url}")
+        result[url] = row
+    return result
+
+
+def require_artifact_references(rows: dict[str, Json]) -> None:
+    for url, row in rows.items():
+        if not row["scanned"]:
+            continue
+        if (
+            not isinstance(row.get("artifact_prefix"), str)
+            or not row["artifact_prefix"].startswith("s3://")
+            or row.get("artifact_status") not in {"canonical", "diagnostic-only"}
+        ):
+            raise ValueError(f"scanned coverage lacks explicit artifact location/status: {url}")
+
+
+class S3Reader:
+    def __init__(self, bucket: str, round_id: str, region: str, request_timeout: float):
+        self.bucket = bucket.removeprefix("s3://").rstrip("/")
+        self.round_id = round_id
+        self.region = region
+        self.request_timeout = request_timeout
+
+    def run(self, args: list[str]) -> str:
+        result = subprocess.run(
+            ["aws", *args, "--region", self.region],
+            capture_output=True,
+            text=True,
+            timeout=self.request_timeout,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError(f"S3 read failed (exit {result.returncode}): {result.stderr.strip()}")
+        return result.stdout
+
+    def keys(self) -> set[str]:
+        value = json.loads(
+            self.run(
+                [
+                    "s3api",
+                    "list-objects-v2",
+                    "--bucket",
+                    self.bucket,
+                    "--prefix",
+                    f"{self.round_id}/",
+                    "--query",
+                    "Contents[].Key",
+                    "--output",
+                    "json",
+                ]
+            )
+        )
+        if value is None:
+            return set()
+        if not isinstance(value, list) or not all(isinstance(key, str) for key in value):
+            raise ValueError("invalid S3 key listing")
+        return set(value)
+
+    def read(self, key: str) -> str:
+        return self.run(["s3", "cp", f"s3://{self.bucket}/{key}", "-", "--only-show-errors"])
+
+
+def annotate_artifacts(
+    reader: S3Reader,
+    keys: set[str],
+    manifest: Json | None,
+    prefix: str,
+    attempt: str,
+    marker: str | None = None,
+) -> None:
+    if manifest is None:
+        return
+    progress = f"{prefix}attempt-{attempt}-in-progress/reports/"
+    terminal_prefixes = {
+        "_FAILED": f"{prefix}attempt-{attempt}-failed/",
+        "_UPLOAD_FAILED": f"{prefix}attempt-{attempt}-upload-failed/",
+        "_SPOT_INTERRUPTED": f"{prefix}attempt-{attempt}-spot-interrupted/",
+    }
+    terminal_prefix = terminal_prefixes.get(marker or "")
+    candidates = [progress]
+    if terminal_prefix is not None:
+        candidates.insert(0, terminal_prefix + "reports/")
+        failed = terminal_prefixes["_FAILED"] + "reports/"
+        if failed not in candidates:
+            candidates.insert(1, failed)
+    if marker == "_DONE":
+        candidates.insert(0, prefix)
+    for row in manifest["repos"]:
+        if not row["scanned"]:
+            continue
+        name = row.get("name") or row["url"].rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+        if not isinstance(name, str) or not name or "/" in name or name in {".", ".."}:
+            raise ValueError("invalid repository artifact name")
+        filenames = [
+            f"mg_{name}{suffix}" for suffix in (".json", ".dev.json", "_executive.md", ".scan_log")
+        ]
+        artifact_prefix = next(
+            (
+                candidate
+                for candidate in candidates
+                if all(candidate + filename in keys for filename in filenames)
+            ),
+            None,
+        )
+        row["execution_status"] = row["status"]
+        row["acceptance"] = "not_evaluated"
+        if terminal_prefix:
+            row["terminal_evidence_prefix"] = f"s3://{reader.bucket}/{terminal_prefix}"
+        if artifact_prefix is None:
+            row.update(
+                {
+                    "status": "ARTIFACT_UNAVAILABLE",
+                    "scanned": False,
+                    "artifact_status": "diagnostic-only",
+                    "artifact_diagnostic": "No complete four-file result set was listed under this attempt",
+                    "missing_artifacts_by_prefix": {
+                        f"s3://{reader.bucket}/{candidate}": [
+                            filename for filename in filenames if candidate + filename not in keys
+                        ]
+                        for candidate in candidates
+                    },
+                }
+            )
+            row.pop("artifact_prefix", None)
+        else:
+            row.update(
+                {
+                    "artifact_prefix": f"s3://{reader.bucket}/{artifact_prefix}",
+                    "artifact_status": "canonical"
+                    if marker == "_DONE" and artifact_prefix == prefix
+                    else "diagnostic-only",
+                    "artifact_files": filenames,
+                }
+            )
+    manifest.update(
+        {
+            "coverage_scope": "operational_only",
+            "acceptance": "not_evaluated",
+            "engine_health": "not_evaluated",
+        }
+    )
+
+
+def observe_shard(
+    reader: S3Reader, keys: set[str], shard: str, engine: str, now: float, silent_seconds: float
+) -> tuple[str, Json, Json | None]:
+    prefix = f"{reader.round_id}/shard-{shard}/"
+    launch_key = prefix + "_LAUNCH"
+    if launch_key not in keys:
+        return "SILENT", {"reason": "launch_manifest_missing"}, None
+    launch = identities(reader.read(launch_key))
+    if any(
+        launch.get(key) != expected
+        for key, expected in (("engine", engine), ("round", reader.round_id), ("shard", shard))
+    ):
+        raise ValueError(f"{shard}: launch identity mismatch")
+    attempt = launch.get("attempt")
+    if not attempt:
+        raise ValueError(f"{shard}: launch attempt is missing")
+    manifest = None
+    manifest_key = prefix + "repo_status.json"
+    if manifest_key in keys:
+        manifest = object_json(reader.read(manifest_key))
+        if (manifest.get("round"), manifest.get("shard"), manifest.get("attempt")) != (
+            reader.round_id,
+            shard,
+            attempt,
+        ):
+            raise ValueError(f"{shard}: repository manifest identity mismatch")
+        rows = validate_manifest(manifest, engine)
+        urls_text = "".join(url + "\n" for url in rows)
+        if len(rows) != int(launch["expected"]) or hashlib.sha256(
+            urls_text.encode()
+        ).hexdigest() != launch.get("map"):
+            raise ValueError(f"{shard}: repository manifest map/count mismatch")
+    elif prefix + "repos.txt" in keys:
+        urls_text = reader.read(prefix + "repos.txt")
+        if hashlib.sha256(urls_text.encode()).hexdigest() != launch.get("map"):
+            raise ValueError(f"{shard}: repository inventory map mismatch")
+        manifest = {
+            "engine": engine,
+            "round": reader.round_id,
+            "shard": shard,
+            "attempt": attempt,
+            "repos": [
+                {"url": url, "status": "NOT_REACHED", "scanned": False}
+                for url in urls_text.splitlines()
+                if url
+            ],
+        }
+        if len(validate_manifest(manifest, engine)) != int(launch["expected"]):
+            raise ValueError(f"{shard}: repository inventory count mismatch")
+    for marker, state in MARKERS:
+        if prefix + marker in keys:
+            body = identities(reader.read(prefix + marker))
+            marker_engine = body.get("engine")
+            if state != "DONE" and marker_engine in (None, "unverified"):
+                marker_engine = body.get("requested_engine")
+            if body.get("attempt") != attempt or marker_engine != engine:
+                raise ValueError(f"{shard}: terminal marker identity mismatch")
+            annotate_artifacts(reader, keys, manifest, prefix, attempt, marker)
+            if state == "DONE" and (
+                manifest is None
+                or not all(
+                    row["scanned"] and row.get("artifact_status") == "canonical"
+                    for row in manifest["repos"]
+                )
+            ):
+                return "FAILED", {"reason": "done_without_complete_canonical_results"}, manifest
+            return state, {"marker": marker, "attempt": attempt}, manifest
+    annotate_artifacts(reader, keys, manifest, prefix, attempt)
+    hb_key = prefix + "heartbeat.json"
+    if hb_key not in keys:
+        return "SILENT", {"reason": "heartbeat_missing", "attempt": attempt}, manifest
+    heartbeat = object_json(reader.read(hb_key))
+    if (
+        heartbeat.get("engine"),
+        heartbeat.get("round"),
+        heartbeat.get("shard"),
+        heartbeat.get("attempt"),
+    ) != (engine, reader.round_id, shard, attempt):
+        raise ValueError(f"{shard}: heartbeat identity mismatch")
+    age = max(0.0, now - float(heartbeat["updated_at"]))
+    if age > silent_seconds:
+        state = "SILENT"
+    elif heartbeat.get("state") == "STALLED":
+        state = "STALLED"
+    else:
+        state = "STARTED"
+    return (
+        state,
+        {
+            "repo": heartbeat.get("repo"),
+            "phase": heartbeat.get("phase"),
+            "heartbeat_age_seconds": round(age, 1),
+            "attempt": attempt,
+        },
+        manifest,
+    )
+
+
+def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: list[str]) -> Json:
+    rows: dict[str, Json] = {}
+    for manifest in manifests:
+        manifest_rows = validate_manifest(manifest, engine)
+        require_artifact_references(manifest_rows)
+        for url, row in manifest_rows.items():
+            if url in rows:
+                raise ValueError(f"repository assigned to multiple shards: {url}")
+            rows[url] = {
+                **row,
+                "round": manifest["round"],
+                "shard": manifest["shard"],
+                "attempt": manifest["attempt"],
+            }
+    missing_shards = sorted(set(shards) - {str(m["shard"]) for m in manifests})
+    return {
+        "schema_version": "metricguard.round_coverage.v1",
+        "coverage_scope": "operational_only",
+        "acceptance": "not_evaluated",
+        "engine_health": "not_evaluated",
+        "engine": engine,
+        "round": round_id,
+        "repos": list(rows.values()),
+        "missing_inventory_shards": missing_shards,
+        "scanned": sum(row["scanned"] for row in rows.values()),
+        "not_scanned": sum(not row["scanned"] for row in rows.values()),
+        "complete": not missing_shards and all(row["scanned"] for row in rows.values()),
+    }
+
+
+def save_plan(plan: Json, directory: Path, supplement_round: str) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    write_json(directory / "round_coverage.json", plan)
+    affected = sorted(row["url"] for row in plan["repos"] if not row["scanned"])
+    repo_file = (directory / "rerun_repos.txt").resolve()
+    repo_file.write_text("".join(url + "\n" for url in affected))
+    value = {
+        "engine": plan["engine"],
+        "original_round": plan["round"],
+        "supplement_round": supplement_round,
+        "repos": affected,
+        "missing_inventory_shards": plan["missing_inventory_shards"],
+    }
+    if affected and not plan["missing_inventory_shards"]:
+        value["command"] = (
+            f"MG_SCAN_BRANCH={shlex.quote(plan['engine'])} "
+            f"MG_REPOS_FILE={shlex.quote(str(repo_file))} "
+            f"MG_NUM_SHARDS={min(40, len(affected))} "
+            "bash scripts/ec2/open_ec2_active_findings_scan.sh "
+            f"{shlex.quote(supplement_round)}"
+        )
+        print(f"RERUN {value['command']}", flush=True)
+    elif plan["missing_inventory_shards"]:
+        print(
+            "RERUN BLOCKED: missing authoritative repo inventories for "
+            + ",".join(plan["missing_inventory_shards"]),
+            flush=True,
+        )
+    write_json(directory / "rerun_plan.json", value)
+
+
+def join_coverage(base: Json, supplements: list[Json]) -> Json:
+    engine = check_sha(str(base.get("engine", "")))
+    rows = validate_manifest(base, engine)
+    require_artifact_references(rows)
+    if base.get("missing_inventory_shards"):
+        raise ValueError("cannot join a round with missing repository inventories")
+    joined = {url: {**row, "acceptance": "not_evaluated"} for url, row in rows.items()}
+    for supplement in supplements:
+        if not supplement.get("round") or supplement["round"] == base.get("round"):
+            raise ValueError("supplement must use a different, fresh round")
+        if supplement.get("missing_inventory_shards"):
+            raise ValueError("supplement has missing repository inventories")
+        extra = validate_manifest(supplement, engine)
+        require_artifact_references(extra)
+        for url, row in extra.items():
+            if url not in joined:
+                raise ValueError(f"supplement repository was not in original round: {url}")
+            if row["scanned"]:
+                if joined[url]["scanned"]:
+                    raise ValueError(f"duplicate successful scan: {url}")
+                joined[url] = {**row, "acceptance": "not_evaluated"}
+    return {
+        **base,
+        "coverage_scope": "operational_only",
+        "acceptance": "not_evaluated",
+        "engine_health": "not_evaluated",
+        "repos": list(joined.values()),
+        "scanned": sum(row["scanned"] for row in joined.values()),
+        "not_scanned": sum(not row["scanned"] for row in joined.values()),
+        "complete": all(row["scanned"] for row in joined.values()),
+    }
+
+
+def monitor(args: argparse.Namespace) -> int:
+    check_sha(args.engine)
+    shards = args.shards.split(",")
+    if not shards or any(not re.fullmatch(r"S[1-9][0-9]*", shard) for shard in shards):
+        raise ValueError("--shards must be comma-separated S1,S2,... identifiers")
+    if len(set(shards)) != len(shards):
+        raise ValueError("duplicate shard identifier")
+    if args.supplement_round == args.round:
+        raise ValueError("reruns require a fresh supplement round")
+    reader = S3Reader(args.bucket, args.round, args.region, args.request_timeout)
+    states: dict[str, str] = {}
+    reported_stalls: set[tuple[str, str, str]] = set()
+    manifests: dict[str, Json] = {}
+    started = time.monotonic()
+    while True:
+        keys = reader.keys()
+        for shard in shards:
+            state, detail, manifest = observe_shard(
+                reader, keys, shard, args.engine, time.time(), args.silent_seconds
+            )
+            if manifest is not None:
+                manifests[shard] = manifest
+                # A repo can stall and the next one start between polls. Persisted
+                # receipts ensure that transition is still printed exactly once.
+                for row in manifest["repos"]:
+                    event = (shard, str(manifest["attempt"]), row["url"])
+                    if row["status"] == "STALLED" and event not in reported_stalls:
+                        print(
+                            f"{shard} STALLED "
+                            + json.dumps(
+                                {"repo": row["url"], "attempt": manifest["attempt"]}, sort_keys=True
+                            ),
+                            flush=True,
+                        )
+                        reported_stalls.add(event)
+                        states[shard] = "STALLED"
+            if states.get(shard) != state:
+                print(f"{shard} {state} {json.dumps(detail, sort_keys=True)}", flush=True)
+                states[shard] = state
+        terminal = all(states.get(shard) in TERMINAL for shard in shards)
+        expired = time.monotonic() - started >= args.max_wait_seconds
+        if terminal or expired or args.once:
+            plan = recovery_plan(list(manifests.values()), args.engine, args.round, shards)
+            save_plan(plan, args.output, args.supplement_round)
+            if expired and not terminal:
+                print("MONITOR_TIMEOUT: shards remain nonterminal", file=sys.stderr)
+                return 2
+            return (
+                0
+                if terminal
+                and all(state == "DONE" for state in states.values())
+                and plan["complete"]
+                else 1
+            )
+        time.sleep(args.poll_seconds)
+
+
+def positive(value: str) -> float:
+    number = float(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError("must be positive")
+    return number
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    watch = commands.add_parser("monitor")
+    watch.add_argument("round")
+    watch.add_argument("--engine", required=True)
+    watch.add_argument("--shards", required=True)
+    watch.add_argument("--bucket", default="metricguard-mega-scans-REDACTED")
+    watch.add_argument("--region", default="us-east-1")
+    watch.add_argument("--poll-seconds", type=positive, default=30)
+    watch.add_argument("--silent-seconds", type=positive, default=180)
+    watch.add_argument("--request-timeout", type=positive, default=15)
+    watch.add_argument("--max-wait-seconds", type=positive, default=36600)
+    watch.add_argument("--output", type=Path, required=True)
+    watch.add_argument("--supplement-round", required=True)
+    watch.add_argument("--once", action="store_true")
+    join = commands.add_parser("join")
+    join.add_argument("base", type=Path)
+    join.add_argument("supplements", type=Path, nargs="+")
+    join.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "monitor":
+            return monitor(args)
+        value = join_coverage(
+            object_json(args.base.read_text()),
+            [object_json(path.read_text()) for path in args.supplements],
+        )
+        write_json(args.output, value)
+        print(
+            f"operational_scanned={value['scanned']} not_scanned={value['not_scanned']} "
+            "acceptance=not_evaluated engine_health=not_evaluated"
+        )
+        return 0 if value["complete"] else 1
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

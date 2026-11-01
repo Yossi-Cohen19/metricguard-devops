@@ -136,23 +136,21 @@ MG_M2_S3_CACHE="${MG_M2_S3_CACHE:-}"
 # monorepos (aspnetcore, elasticsearch, grafana, ToolJet, ray, tensorflow,
 # vllm, …); the combined corpus pulls in even more (apache/spark, dotnet/
 # runtime, kubernetes/kubernetes, polkadot-sdk, etc.) so the 4h cap stays.
-SCAN_TIMEOUT=14400
+SCAN_TIMEOUT="${MG_SCAN_TIMEOUT:-14400}"
 DISK_SIZE=400
-# Boot-time hard-deadline watchdog. A positive limit arms it; explicit zero
-# leaves the shard to finish without a wall-clock deadline. Normal completion
-# still shuts down the instance, and EC2 terminates on instance shutdown.
+# The hard deadline is mandatory, including two minutes for partial upload.
+# Its shutdown arm remains alive after _DONE until the machine terminates.
 INSTANCE_MAX_MINUTES="${MG_INSTANCE_MAX_MINUTES:-600}"
-if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^(0|[1-9][0-9]*)$ ]]; then
-  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be zero or a positive decimal integer." >&2
+if ! [[ "$INSTANCE_MAX_MINUTES" =~ ^[1-9][0-9]*$ ]] || [ "$INSTANCE_MAX_MINUTES" -lt 3 ]; then
+  echo "ERROR: MG_INSTANCE_MAX_MINUTES must be at least 3 (including upload reserve)." >&2
   exit 2
 fi
 # Emit per-phase scanner timing by default for EC2 corpus rounds. Override with
 # MG_SCAN_PHASE_TIMING=0 only for intentionally quiet runs.
 SCAN_PHASE_TIMING="${MG_SCAN_PHASE_TIMING:-1}"
-# Diagnostic-only process heartbeat in the repository scan wrapper. Keep the
-# opt-in as one marker creation in user data; the existing live-log uploader
-# carries its safe digest without adding another uploader or exposing argv.
-PROCESS_HEARTBEAT_OPT_IN="${MG_EC2_PROCESS_HEARTBEAT:-0}"
+# Process digests default on for corpus rounds; explicit zero omits the digest.
+# Structured guard heartbeats always ride the existing uploader, without argv.
+PROCESS_HEARTBEAT_OPT_IN="${MG_EC2_PROCESS_HEARTBEAT:-1}"
 if [ "$PROCESS_HEARTBEAT_OPT_IN" != "0" ] && [ "$PROCESS_HEARTBEAT_OPT_IN" != "1" ]; then
   echo "ERROR: MG_EC2_PROCESS_HEARTBEAT must be 0 or 1." >&2
   exit 2
@@ -178,18 +176,45 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" 
   exit 2
 fi
 USER_DATA_REPORT="${MG_USER_DATA_REPORT:-}"
+USER_DATA_DIR="${MG_USER_DATA_DIR:-}"
+if [ -n "$USER_DATA_DIR" ]; then
+  [ "$VALIDATE_USER_DATA_ONLY" = "1" ] || { echo "ERROR: MG_USER_DATA_DIR requires validation-only." >&2; exit 2; }
+  mkdir -p "$USER_DATA_DIR" || exit 2
+fi
 if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo "ERROR: MG_USER_DATA_REPORT requires MG_VALIDATE_USER_DATA_ONLY=1." >&2
   exit 2
 fi
 USER_DATA_LIMIT_BYTES=16384
-USER_DATA_INTERNAL_BUDGET_BYTES=8000
+# The same stdlib guard must exist BEFORE clone. Its compressed source costs
+# ~6KB; retain a separate budget below EC2's hard 16KiB ceiling.
+USER_DATA_INTERNAL_BUDGET_BYTES=15000
 USER_DATA_WARNING_PERCENT=90
 # Ceiling of limit * 90%, so the warning starts at the first integer byte that
 # reaches the configured percentage without weakening the EC2 hard stop.
 USER_DATA_WARNING_BYTES=$((
   (USER_DATA_LIMIT_BYTES * USER_DATA_WARNING_PERCENT + 99) / 100
 ))
+
+# Embed the actual guard, rather than a second bootstrap implementation.
+GUARD_PAYLOAD=$(python3 - "$(dirname "$0")/stall_guard.py" <<'PY'
+import base64, io, pathlib, sys, tokenize, zlib
+source = pathlib.Path(sys.argv[1]).read_text()
+tokens = [t for t in tokenize.generate_tokens(io.StringIO(source).readline) if t.type != tokenize.COMMENT]
+source = "\n".join(line for line in tokenize.untokenize(tokens).splitlines() if line.strip())
+print(base64.b64encode(zlib.compress(source.encode(), 9)).decode())
+PY
+) || exit 2
+for _guard_limit in MG_REPO_IDLE_SECONDS MG_BOOT_IDLE_SECONDS MG_BOOT_MAX_SECONDS \
+  MG_CLONE_IDLE_SECONDS MG_CLONE_MAX_SECONDS MG_BUILD_IDLE_SECONDS MG_BUILD_MAX_SECONDS; do
+  _guard_value="${!_guard_limit:-}"
+  if [ -n "$_guard_value" ] && ! [[ "$_guard_value" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: $_guard_limit must be a positive integer." >&2; exit 2
+  fi
+done
+if ! [[ "$SCAN_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: MG_SCAN_TIMEOUT must be a positive integer." >&2; exit 2
+fi
 ATTEMPT_ID="${MG_SCAN_ATTEMPT_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$$}"
 if ! [[ "$ATTEMPT_ID" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
   echo "ERROR: MG_SCAN_ATTEMPT_ID contains unsupported characters." >&2
@@ -1075,7 +1100,7 @@ echo "  MetricGuard r953+r954+r955 Combined Corpus Scan Launcher"
 echo "  Commit:  ${GIT_COMMIT} (${GIT_BRANCH})"
 echo "  ${TOTAL_REPOS} repos across ${NUM_SHARDS} shards (LPT-balanced by measured EC2 scan wall time)"
 echo "  Instance: ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} workers)"
-echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo (4hr)"
+echo "  Workers: ${WORKERS} | Timeout: ${SCAN_TIMEOUT}s/repo"
 echo "  S3 output: ${S3_BUCKET}/${ROUND}/"
 echo "  Est. wall time: ~3-6hr (2x r953-only baseline)"
 if [ -n "${V8_DEMOTION_LOGIC}" ]; then
@@ -1440,15 +1465,11 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   #  * P/D/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
-  WATCHDOG_USER_DATA='echo "=== Watchdog disabled: shard runs to completion ==="'
-  if [ "$INSTANCE_MAX_MINUTES" -gt 0 ]; then
-    WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
-( sleep $(( INSTANCE_MAX_MINUTES * 60 )); touch /tmp/mg_watchdog_fired; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\\n' >"\$X"; if [ -r /opt/MetricGuard/scripts/ec2/provenance_upload.sh ]; then bash /opt/MetricGuard/scripts/ec2/provenance_upload.sh publish-sidecars "\${PROVENANCE_EXIT_PREFIX:-\$F}" diagnostic-only failed || true; else cp3 "\$V" "\$F/shard_provenance.json"; fi; cp3 "\$X" "\$F/_FAILED"; cp3 "\$X" "\$P/_FAILED"; /sbin/shutdown -h now || true; sleep 120; halt -f ) &
+  WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
+( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] || exit; touch /tmp/mg_watchdog_fired; python3 /tmp/mg_stall_guard.py finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\\n' >"\$X"; cp3 /tmp/mg_guard/repo_status.json "\$P/repo_status.json"; cp3 /tmp/mg_guard/heartbeat.json "\$P/heartbeat.json"; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
 WATCHDOG_PID=\$!
-echo "=== Watchdog armed: hard ${INSTANCE_MAX_MINUTES}m deadline ==="
 WATCHDOG_EOF
 )
-  fi
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 L=/var/log/metricguard-shard-S${SHARD}-active.log
@@ -1470,7 +1491,9 @@ export REGION="${REGION}" MG_SCAN_ROUND="${ROUND}" MG_SCAN_SHARD_ID="S${SHARD}" 
   MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}}\n' \
   "\$ENGINE_REV" "S${SHARD}" "\$A" "${ROUND}" "\$M" > "\$V"
-cp3() { aws s3 cp "\$1" "\$2" --region "\$REGION" || true; }
+cp3() { timeout 20 aws s3 cp "\$1" "\$2" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
+( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
+HARD_DEADLINE_PID=\$!
 active_shard_exit() {
   _exit_rc=\$?
   trap - EXIT
@@ -1493,14 +1516,38 @@ active_shard_exit() {
     cp3 "\$X" "\$_exit_prefix/_FAILED"
     cp3 "\$X" "\$P/_FAILED"
   fi
+  python3 /tmp/mg_stall_guard.py finalize "\$L" FAILED || true
+  cp3 /tmp/mg_guard/repo_status.json "\$P/repo_status.json"
+  cp3 /tmp/mg_guard/heartbeat.json "\$P/heartbeat.json"
   shutdown -h now || true
 }
 trap active_shard_exit EXIT
+export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR=/tmp/mg_guard
+export MG_REPO_IDLE_SECONDS="${MG_REPO_IDLE_SECONDS:-600}"
+python3 -c 'import base64,zlib;open("/tmp/mg_stall_guard.py","wb").write(zlib.decompress(base64.b64decode("${GUARD_PAYLOAD}")))'
+SHARD_REPOS=(
+${SHARD_REPO_LIST}
+)
+python3 /tmp/mg_stall_guard.py init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
+python3 /tmp/mg_stall_guard.py probe
+chmod -R a+rwX /tmp/mg_guard
+mg_guard() {
+  _phase=\$1; _idle=\$2; _max=\$3; shift 3
+  _log="/tmp/mg_guard/\$_phase.log"
+  _rc=0
+  python3 /tmp/mg_stall_guard.py run --phase "\$_phase" --idle "\$_idle" --maximum "\$_max" --log "\$_log" -- "\$@" >"\$_log" 2>&1 || _rc=\$?
+  cat "\$_log"
+  return "\$_rc"
+}
+
 
 ( set +x
   while true; do
-    aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
+    timeout 20 aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
       --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
+    for _sidecar in /tmp/mg_guard/heartbeat.json /tmp/mg_guard/repo_status.json /tmp/mg_guard/*.stacks.json /tmp/mg_guard/*.python-stacks.txt; do
+      [ -f "\$_sidecar" ] && cp3 "\$_sidecar" "\$P/\${_sidecar##*/}"
+    done
     sleep 10
   done ) &
 LIVE_LOG_UPLOAD_PID=\$!
@@ -1510,32 +1557,32 @@ ${WATCHDOG_USER_DATA}
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 
 PKGS="python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
-dnf install -y -q \$PKGS > /dev/null 2>&1 || yum install -y -q \$PKGS > /dev/null 2>&1 || true
+mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
 echo "=== dnf/yum install done ==="
 
-curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
+mg_guard boot-go ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz'
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 echo "Go: \$(go version)"
 
-curl -sSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet
+mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet'
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 export DOTNET_ROOT=/usr/share/dotnet
 
 REGION="us-east-1"
 set +x
-GH_TOKEN=\$(aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
+GH_TOKEN=\$(timeout 120 aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
 echo "=== cloning pinned MetricGuard commit \$ENGINE_REV ==="
-git clone \\
+mg_guard engine-clone ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git clone \\
   -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
   "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
 cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
 ${ENGINE_BUNDLE_BOOTSTRAP}
-git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
+mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
 HEAD_SHA=\$(git rev-parse HEAD)
 HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
 if [ "\$HEAD_SHA_NORMALIZED" != "\$ENGINE_REV" ]; then
@@ -1574,11 +1621,12 @@ TS_SSA_PROJECT_PARALLEL="${TS_SSA_PROJECT_PARALLEL}"
 V8_ENV_PREFIX="${V8_ENV_PREFIX}"
 SCAN_PHASE_TIMING="${SCAN_PHASE_TIMING}"
 SCAN_TIMEOUT="${SCAN_TIMEOUT}"
+MG_CLONE_IDLE_SECONDS="${MG_CLONE_IDLE_SECONDS:-180}"
+MG_CLONE_MAX_SECONDS="${MG_CLONE_MAX_SECONDS:-900}"
+MG_BUILD_IDLE_SECONDS="${MG_BUILD_IDLE_SECONDS:-600}"
+MG_BUILD_MAX_SECONDS="${MG_BUILD_MAX_SECONDS:-3600}"
 WORKERS="${WORKERS}"
 
-SHARD_REPOS=(
-${SHARD_REPO_LIST}
-)
 COLLISION_NAMES="${COLLISION_NAMES}"
 REPO_PINS="${SHARD_PIN_LIST}"
 
@@ -1587,6 +1635,10 @@ source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
 )
 
+  if [ -n "$USER_DATA_DIR" ]; then
+    printf '%s\n' "$USER_DATA" > "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
+    bash -n "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
+  fi
   USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
   echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes"
   USER_DATA_PERCENT=$(awk -v bytes="$USER_DATA_BYTES" -v limit="$USER_DATA_LIMIT_BYTES" \
@@ -1643,6 +1695,8 @@ USERDATA_EOF
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
     }
+  for i in ${SHARD_MEMBER_IDX}; do printf '%s\n' "${REPOS[$i]}"; done \
+    | aws s3 cp - "${SHARD_S3_PREFIX}/repos.txt" --region "$REGION" >/dev/null || exit 2
   if [ -n "$PRIOR_ATTEMPT" ]; then
     aws s3 rm "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to quarantine prior S${SHARD} terminal marker." >&2
