@@ -16,6 +16,33 @@ ATTEMPT_ID="${ATTEMPT_ID:?launcher attempt required}"
 # shellcheck source=active_findings_artifact_upload.sh
 source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
 
+# The launcher has already fetched and hash-verified the round pins before
+# cloning the engine. Validate the complete object and this shard's coverage
+# before any source-repository clone; a missing pin must never scan branch HEAD.
+if [ -n "${MG_REPO_PINS_SHA256:-}" ]; then
+  FAILURE_REASON=repository_pins_invalid_or_missing
+  python3 - "$REPO_PINS" "$COLLISION_NAMES" "${SHARD_REPOS[@]}" <<'PY_PINS'
+import re
+import sys
+
+lines, collisions, *urls = sys.argv[1:]
+pins = {}
+for line in lines.splitlines():
+    fields = line.split()
+    if (len(fields) != 2 or not re.fullmatch(r"[A-Za-z0-9._-]+", fields[0])
+            or not re.fullmatch(r"[0-9a-f]{40}", fields[1]) or fields[0] in pins):
+        sys.exit("ERROR: invalid repository pin line: " + repr(line))
+    pins[fields[0]] = fields[1]
+for url in urls:
+    name = url.rsplit("/", 1)[-1].removesuffix(".git")
+    if name in collisions.split():
+        name = url.rsplit("/", 2)[-2] + "-" + name
+    if name not in pins:
+        sys.exit("ERROR: missing repository pin: " + name)
+PY_PINS
+  FAILURE_REASON=bootstrap_or_upload_failure
+fi
+
 mg_guard engine-install "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash -c '
 python3.11 -m venv .venv && source .venv/bin/activate && {
 pip install -q --no-cache-dir --upgrade pip && {

@@ -184,7 +184,8 @@ document = {
         "revision": engine_revision or None,
     },
     "rules": {"content_root": os.environ.get("MG_RULE_REVISION") or None},
-    "scan_options": {"source_namespace_memo": os.environ.get("MG_SOURCE_NAMESPACE_MEMO")},
+    "scan_options": {"source_namespace_memo": os.environ.get("MG_SOURCE_NAMESPACE_MEMO"),
+                     "repo_pins_sha256": os.environ.get("MG_REPO_PINS_SHA256")},
     "source_manifest": {
         "status": manifest_status,
         "identity": os.environ.get("MG_SOURCE_MANIFEST_ID") or None,
