@@ -447,8 +447,12 @@ def save_plan(
         value["blocked_reason"] = blocked
         print(f"RERUN BLOCKED: {blocked}", flush=True)
     elif affected:
-        # Explicit unsets prevent the operator's shell from changing either arm.
-        environment = "env -u MG_SOURCE_NAMESPACE_MEMO -u MG_REPO_PINS_FILE "
+        # A supplement has new shard numbers. Clear inherited placement too,
+        # including a conflicting spread/explicit-subnet pair from the shell.
+        environment = (
+            "env -u MG_SOURCE_NAMESPACE_MEMO -u MG_REPO_PINS_FILE "
+            "-u MG_SCAN_SUBNET_SPREAD -u MG_SCAN_SUBNET_ID "
+        )
         if options["source_namespace_memo"] != "default":
             environment += f"MG_SOURCE_NAMESPACE_MEMO={options['source_namespace_memo']} "
         if value["repo_pins_file"] is not None:

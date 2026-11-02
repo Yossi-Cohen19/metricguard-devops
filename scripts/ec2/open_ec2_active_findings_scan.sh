@@ -70,11 +70,40 @@ KEY_NAME="metricguard-benchmark"
 # Explicit placement diversity for a targeted Spot diagnostic. These three
 # same-VPC public subnets were verified with an active IGW route; do not accept
 # arbitrary/private subnet IDs. The default remains the original 1a subnet.
+SUBNET_SPREAD="${MG_SCAN_SUBNET_SPREAD-0}"
+case "$SUBNET_SPREAD" in
+  0|1) ;;
+  *) echo "ERROR: MG_SCAN_SUBNET_SPREAD must be 0 or 1." >&2; exit 2 ;;
+esac
+if [ "$SUBNET_SPREAD" = "1" ] && [ "${MG_SCAN_SUBNET_ID+x}" = "x" ]; then
+  echo "ERROR: MG_SCAN_SUBNET_SPREAD=1 cannot be combined with MG_SCAN_SUBNET_ID." >&2
+  echo "For recovery placement, unset spread (or set 0) and set MG_SCAN_SUBNET_ID." >&2
+  exit 2
+fi
+SCAN_SUBNET_IDS=(subnet-REDACTED00000001 subnet-REDACTED00000002 subnet-REDACTED00000003)
+SCAN_SUBNET_AZS=(us-east-1a us-east-1b us-east-1c)
 SUBNET_ID="${MG_SCAN_SUBNET_ID:-subnet-REDACTED00000001}"
 case "$SUBNET_ID" in
   subnet-REDACTED00000001|subnet-REDACTED00000002|subnet-REDACTED00000003) ;;
   *) echo "ERROR: MG_SCAN_SUBNET_ID must be one of the three verified public scan subnets." >&2; exit 2 ;;
 esac
+# Placement depends on the original shard number, including MG_ONLY_SHARDS
+# recovery. Explicit recovery placement can choose any verified subnet with
+# spread disabled; subnet/AZ are operational metadata, not recovery identity.
+select_shard_subnet() {
+  local _subnet_index
+  if [ "$SUBNET_SPREAD" = "1" ]; then
+    _subnet_index=$(( ($1 - 1) % 3 ))
+  else
+    case "$SUBNET_ID" in
+      subnet-REDACTED00000001) _subnet_index=0 ;;
+      subnet-REDACTED00000002) _subnet_index=1 ;;
+      subnet-REDACTED00000003) _subnet_index=2 ;;
+    esac
+  fi
+  SHARD_SUBNET_ID="${SCAN_SUBNET_IDS[$_subnet_index]}"
+  SHARD_AZ="${SCAN_SUBNET_AZS[$_subnet_index]}"
+}
 REGION="us-east-1"
 NUM_SHARDS=40
 WORKERS="${MG_WORKERS:-30}"   # 32 vCPU - 2 reserved for OS + SSA engines
@@ -1511,7 +1540,8 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
     SHARD_PIN_ASSIGNMENT="REPO_PINS=\$(cat /tmp/mg_pins)"
   fi
 
-  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan)"
+  select_shard_subnet "$SHARD"
+  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan) subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
   SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
 
   # UserData notes (kept OUT of the heredoc: every byte inside it counts
@@ -1756,8 +1786,8 @@ USERDATA_EOF
         exit 2
       }
   fi
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s repo_pins_sha256=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" \
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
@@ -1786,7 +1816,7 @@ USERDATA_EOF
     --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}' \
     --key-name "$KEY_NAME" \
     --security-group-ids "$SG_ID" \
-    --subnet-id "$SUBNET_ID" \
+    --subnet-id "$SHARD_SUBNET_ID" \
     --associate-public-ip-address \
     ${PROFILE_ARN:+--iam-instance-profile "Arn=$PROFILE_ARN"} \
     --block-device-mappings "[{\"DeviceName\":\"/dev/xvda\",\"Ebs\":{\"VolumeSize\":${DISK_SIZE},\"VolumeType\":\"gp3\",\"Iops\":6000,\"Throughput\":400,\"Encrypted\":true}}]" \
@@ -1800,7 +1830,7 @@ USERDATA_EOF
   if echo "$INSTANCE_ID" | grep -q "^i-"; then
     INSTANCE_IDS+=("$INSTANCE_ID")
     INSTANCE_SHARDS+=("$SHARD")
-    echo "  Launched: $INSTANCE_ID"
+    echo "  Launched: $INSTANCE_ID subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
   else
     echo "  FAILED S${SHARD}: $INSTANCE_ID"
     printf 'SHARD_S%s_FAILED reason=instance_launch_failed exit=2 expected=%s requested_engine=%s engine=unverified map=%s attempt=%s\n' \
