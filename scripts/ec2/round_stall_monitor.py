@@ -47,7 +47,7 @@ def object_json(text: str) -> Json:
 
 
 def identities(text: str) -> dict[str, str]:
-    return dict(re.findall(r"(?:^|\s)([a-z_]+)=([^\s]+)", text))
+    return dict(re.findall(r"(?:^|\s)([a-z_][a-z_0-9]*)=([^\s]+)", text))
 
 
 def check_sha(value: str) -> str:
@@ -106,13 +106,16 @@ class S3Reader:
         result = subprocess.run(
             ["aws", *args, "--region", self.region],
             capture_output=True,
-            text=True,
             timeout=self.request_timeout,
             check=False,
         )
         if result.returncode:
-            raise ValueError(f"S3 read failed (exit {result.returncode}): {result.stderr.strip()}")
-        return result.stdout
+            raise ValueError(
+                f"S3 read failed (exit {result.returncode}): "
+                + result.stderr.decode(errors="replace").strip()
+            )
+        # Preserve object bytes (not universal-newline translation) for pins hashes.
+        return result.stdout.decode("utf-8")
 
     def keys(self) -> set[str]:
         value = json.loads(
@@ -348,7 +351,71 @@ def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: lis
     }
 
 
-def save_plan(plan: Json, directory: Path, supplement_round: str) -> None:
+def rerun_scan_options(
+    reader: S3Reader, keys: set[str], shards: list[str], engine: str
+) -> tuple[dict[str, str], dict[str, str] | None]:
+    options: dict[str, str] = {}
+    for shard in shards:
+        key = f"{reader.round_id}/shard-{shard}/_LAUNCH"
+        if key not in keys:
+            raise ValueError(f"{shard}: launch manifest missing; scan options unknown")
+        launch_text = reader.read(key)
+        launch = identities(launch_text)
+        if any(
+            launch.get(name) != expected
+            for name, expected in (("engine", engine), ("round", reader.round_id), ("shard", shard))
+        ):
+            raise ValueError(f"{shard}: launch identity mismatch")
+        current = {}
+        for name, default in (("source_namespace_memo", "default"), ("repo_pins_sha256", "")):
+            values = re.findall(rf"(?:^|\s){name}=([^\s]*)", launch_text)
+            if len(values) > 1 or values == [""]:
+                raise ValueError(f"{shard}: invalid or duplicate {name} value")
+            current[name] = values[0] if values else default
+        if current["source_namespace_memo"] not in {"0", "1", "default"}:
+            raise ValueError(f"{shard}: invalid source_namespace_memo value")
+        digest = current["repo_pins_sha256"]
+        if not digest:
+            raise ValueError(
+                f"{shard}: pre-L109 manifest has no repo_pins_sha256; "
+                "pins status is unknown and pre-L109 inline pins cannot be reproduced from S3"
+            )
+        if digest != "none" and not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError(f"{shard}: invalid repo_pins_sha256 value")
+        for name, value in current.items():
+            if name in options and options[name] != value:
+                raise ValueError(f"shards disagree on {name}")
+        options = current
+    if not options:
+        raise ValueError("no launch manifests; scan options unknown")
+    if options["repo_pins_sha256"] == "none":
+        return options, None
+    key = f"{reader.round_id}/_repo_pins.txt"
+    if key not in keys:
+        raise ValueError(f"round pins object missing: {key}")
+    body = reader.read(key)
+    if hashlib.sha256(body.encode("utf-8")).hexdigest() != options["repo_pins_sha256"]:
+        raise ValueError(f"round pins object SHA-256 mismatch: {key}")
+    pins: dict[str, str] = {}
+    for line in body.splitlines():
+        match = re.fullmatch(r"([A-Za-z0-9._-]+) ([0-9a-f]{40})", line)
+        if match is None or match[1] in pins:
+            raise ValueError("round pins object has invalid or duplicate launcher pins")
+        pins[match[1]] = match[2]
+    canonical = "".join(f"{name} {sha}\n" for name, sha in sorted(pins.items()))
+    if not pins or canonical != body:
+        raise ValueError("round pins object is not canonical; launcher would change its hash")
+    return options, pins
+
+
+def save_plan(
+    plan: Json,
+    directory: Path,
+    supplement_round: str,
+    reader: S3Reader,
+    keys: set[str],
+    shards: list[str],
+) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     write_json(directory / "round_coverage.json", plan)
     affected = sorted(row["url"] for row in plan["repos"] if not row["scanned"])
@@ -361,21 +428,39 @@ def save_plan(plan: Json, directory: Path, supplement_round: str) -> None:
         "repos": affected,
         "missing_inventory_shards": plan["missing_inventory_shards"],
     }
-    if affected and not plan["missing_inventory_shards"]:
+    blocked = None
+    try:
+        options, pins = rerun_scan_options(reader, keys, shards, plan["engine"])
+        value.update(options)
+        value["repo_pins_file"] = None
+        if pins is not None:
+            pins_file = (directory / "rerun_repo_pins.json").resolve()
+            write_json(pins_file, pins)
+            value["repo_pins_file"] = str(pins_file)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        blocked = str(exc)
+    if plan["missing_inventory_shards"]:
+        blocked = "missing authoritative repo inventories for " + ",".join(
+            plan["missing_inventory_shards"]
+        )
+    if blocked is not None:
+        value["blocked_reason"] = blocked
+        print(f"RERUN BLOCKED: {blocked}", flush=True)
+    elif affected:
+        # Explicit unsets prevent the operator's shell from changing either arm.
+        environment = "env -u MG_SOURCE_NAMESPACE_MEMO -u MG_REPO_PINS_FILE "
+        if options["source_namespace_memo"] != "default":
+            environment += f"MG_SOURCE_NAMESPACE_MEMO={options['source_namespace_memo']} "
+        if value["repo_pins_file"] is not None:
+            environment += f"MG_REPO_PINS_FILE={shlex.quote(value['repo_pins_file'])} "
         value["command"] = (
-            f"MG_SCAN_BRANCH={shlex.quote(plan['engine'])} "
+            environment + f"MG_SCAN_BRANCH={shlex.quote(plan['engine'])} "
             f"MG_REPOS_FILE={shlex.quote(str(repo_file))} "
             f"MG_NUM_SHARDS={min(40, len(affected))} "
             "bash scripts/ec2/open_ec2_active_findings_scan.sh "
             f"{shlex.quote(supplement_round)}"
         )
         print(f"RERUN {value['command']}", flush=True)
-    elif plan["missing_inventory_shards"]:
-        print(
-            "RERUN BLOCKED: missing authoritative repo inventories for "
-            + ",".join(plan["missing_inventory_shards"]),
-            flush=True,
-        )
     write_json(directory / "rerun_plan.json", value)
 
 
@@ -455,7 +540,7 @@ def monitor(args: argparse.Namespace) -> int:
         expired = time.monotonic() - started >= args.max_wait_seconds
         if terminal or expired or args.once:
             plan = recovery_plan(list(manifests.values()), args.engine, args.round, shards)
-            save_plan(plan, args.output, args.supplement_round)
+            save_plan(plan, args.output, args.supplement_round, reader, keys, shards)
             if expired and not terminal:
                 print("MONITOR_TIMEOUT: shards remain nonterminal", file=sys.stderr)
                 return 2
