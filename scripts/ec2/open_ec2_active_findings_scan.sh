@@ -15,12 +15,10 @@
 # Uses c7g.8xlarge (32 vCPU, 64GB RAM) — ARM64 Graviton3.
 # 40 shards × 32 vCPU = 1,280 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 30 per shard (32 cores, 2 reserved for OS + SSA engines).
-# Sharding: LPT (longest-processing-time) bin-packing by MEASURED per-repo
-#   EC2 scan wall time (REPO_WEIGHTS_SEC, per-repo max of round1049 and
-#   round1054 — BOTH measured on this same c7g.8xlarge / 32-vCPU / 30-worker
-#   shape, so the absolute seconds are directly comparable to the shape this
-#   launcher runs; the old "read printed figures as ~1.5-2x" caveat applied to
-#   the retired 16xlarge @ 62-worker source rounds and no longer holds).
+# Sharding: LPT (longest-processing-time) bin-packing by per-repo baseline
+#   EC2 wall plus forecast classification (REPO_WEIGHTS_SEC; round1057 rows
+#   and L112 measured host means scaled to EC2). See the regeneration recipe
+#   above the table. Estimates must be refreshed when classifier costs change.
 #   Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -32,9 +30,10 @@
 #   2026-07-29 "28 stays" ruling which bound the 16xlarge shape): cheaper
 #   spot fleet — 40 × 8xlarge costs ~29% less per hour than 28 × 16xlarge
 #   while keeping MORE shards for repository isolation / failure blast
-#   radius. The unsplittable dotnet/runtime floor (3,192s @ 62 workers,
-#   likely ~1.5-2x on 30 workers) still dominates the makespan, so extra
-#   shards cost idle time, not wall time. The aggregators/monitors are
+#   radius. Unsplittable heavy repos dominate the makespan; inspect the current
+#   MG_PRINT_SPLIT forecast because their identities change with classifier cost.
+#   Extra shards can cost idle time without reducing the heaviest repo's wall.
+#   The aggregators/monitors are
 #   shard-count-agnostic (per-shard exact `_DONE` keys; census tools glob
 #   shard dirs) — the only shard-count authority is NUM_SHARDS here; keep
 #   monitoring expectations in sync with it (40 `_DONE` markers expected).
@@ -50,8 +49,8 @@
 # pins 33fb4db65, 57cccf687, 87d9bdc85, and b23a5dec4 predate that helper; the
 # in-user-data readability guard below makes those launcher/engine mismatches
 # fail loudly before ``source`` rather than hanging or uploading a false green.
-# Est. scan wall: ~1.3-1.8h (dotnet/runtime floor @ 30 workers) plus
-#   clone/build/bootstrap time.
+# Est. scan wall: use MG_PRINT_SPLIT with the current cost-based weights,
+#   plus clone/build/bootstrap time. Historical 1.3-1.8h estimates are stale.
 # Disk: 400GB gp3 (large repos + clone + scan artifacts).
 # Usage: bash scripts/ec2/open_ec2_active_findings_scan.sh [round_number]
 # ──────────────────────────────────────────────────────────────────
@@ -769,111 +768,83 @@ REPOS=(
   "https://github.com/RocketChat/Rocket.Chat.git"  # r953
 )
 
-# ── REPO_WEIGHTS_SEC — measured per-repo EC2 scan wall time (seconds) ───
-# ONE integer per REPOS[] entry, SAME ORDER (437 values). Each value is the
-# per-repo max SCAN_RESULT `elapsed=` across round1049 and round1054
-# (both c7g.8xlarge, 40 shards, 30 workers). Drives the LPT balancer below:
-# repos scan sequentially within a shard, so shard wall == sum of its repos'
-# scan times. Keep in sync with REPOS — on count mismatch the balancer logs a
-# warning and falls back to the old even-by-count split.
+# ── REPO_WEIGHTS_SEC — scan + classification forecast (seconds) ─────────
+# ONE integer per REPOS[] entry, SAME ORDER (437 values). Repos run
+# sequentially inside a shard; LPT sums these scheduling estimates, which are
+# NOT new EC2 measurements. Regenerated 2026-11-02 after classifier slowdown.
+# Formula: ceil(round1057 SCAN_RESULT elapsed + estimated classification).
+# Keep the old classification inside the baseline wall as conservative overhead.
 #
-# REGENERATED 2026-09-01 (round1055 launcher prep; coordinator ruling — Yossi,
-# 2026-09-01) from the two most recent full-corpus rounds — round1049 (engine
-# 33fb4db65) and round1054 (engine 138c21ef3) — per-repo max of SCAN_RESULT
-# elapsed; 439/439 resolved, zero fallbacks, zero measurements that did not
-# bind to a REPOS[] entry. This SUPERSEDES the 2026-08-12 r1048+r1049 table:
-# round1048 is now two rounds stale, and every r1048-sourced value it carried
-# has been replaced by an r1049/r1054 measurement.
-#   * round1049 resolved entirely from the 40 ROOT shard logs (439 SCAN_RESULT
-#     lines, no duplicates). The 2026-08-12 header's "39/40 + S21 via its
-#     attempt log" workaround is NO LONGER NEEDED: S21's successful retry wrote
-#     a root shard-S21.log carrying all 12 of its repos, and root wins over the
-#     archived attempt-*-failed/ tree.
-#   * round1054 resolved from the 40 root shard logs as well; S1 (runtime) and
-#     S2 (kibana) were still mid-scan when the local report mirror was synced,
-#     so their FINAL logs were pulled from S3 (both status=OK, not TIMEOUT).
-# The table sums to 63,872s (was 49,832s); the LPT floor is `runtime`
-# (dotnet/runtime) at 3,600s (was 3,511s); kibana is second at 2,550s.
-# 383 of 439 weights rose, 22 fell, 34 are unchanged — round1054 is broadly
-# slower than round1049 per repo, which is what lifts the sum by ~28%.
-# The C#-heavy slowdown cluster first registered as CAMPAIGN ROW D-PERF
-# (2026-07-29, coordinator-owned — do NOT investigate from this file) persists;
-# the historical transition numbers (runtime 538s -> 3,192s, 5.93x, plus
-# orleans/semantic-kernel/aspire/marten/EventStore/MySqlConnector/signoz/
-# opentelemetry-go) are recorded in git history of this header.
-# Digest of the single-space-joined values:
-# 0027127fcd5596aae6a70c97b33dc2dee0ead1ca5549e184a70f7c73216695ac
-# (previous table: b117e11de7b76d10a2bb40743f1ec374a4b9fd724a32e39b11708a38b69fdd59).
-# The 2026-08-30 kibana hand-edit (entry 1, 1656 -> 2584, the accepted C4
-# exact-shape canary wall) is SUPERSEDED and gone: kibana now carries its
-# MEASURED round1054 wall of 2,550s. No hand-edited value survives in this
-# table — every one of the 439 entries is a measured SCAN_RESULT elapsed.
+# Cost input: L112 continuation_c/cost-and-projection.json plus L112D head
+# C++ costs via projections.host_language_costs and pooled_language_host_costs.
+# Use each measured repo/language mean; other C++ repos use the higher mean
+# (mongo, 0.010851602498053883 host s/row). The derived cost input retains
+# source paths and hashes; incomplete later TS/Python samples stay unknown
+# and retain the earlier L112c rates. Convert host mean
+# seconds/row with ec2_to_host_ratio. Precedence: same-repo language sample
+# (projections.host_language_costs), same-repo final total / classified
+# (repo_costs), pooled_language_host_costs.host_mean_seconds, then the highest
+# measured mean in the cost file, only for still-unmeasured languages.
+# The last case is explicitly flagged in the
+# generated manifest, never treated as zero. Refused sample rows are extrapolated
+# at the evaluable mean and remain disclosed; small ordered samples are forecasts.
 #
-# DISCLOSURE (read before trusting these as a round1055 forecast): NEITHER
-# round1049 NOR round1054 contains the probe-tax fix, which lands only in the
-# round1055 candidate. These are therefore the best available ESTIMATE of
-# relative per-repo cost, not a prediction of round1055 wall times; expect the
-# absolute seconds — and hence the printed makespan/ETA — to come in HIGH.
-# LPT only needs the relative ordering, which the fix should not reshuffle.
+# Regenerate when classifier costs change; COST_FILE is the derived input
+# retaining L112c costs plus the later measured C++ rates:
+#   python3 scripts/ec2/generate_active_findings_weights.py \
+#     --cost-file "$COST_FILE" \
+#     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
+#     --round "$REPORTS/scans/round1057-r7-s25-main-035864bfe-20260925T0723Z" \
+#     --pins-file "$ROUND1057_PINS" --manifest "$OUTPUT/weights.json" \
+#     --write-launcher
+# REPORTS is the main checkout's Reports directory; a source-only lane must use
+# that absolute path. The manifest retains every report path, hash, source commit,
+# language count, baseline wall, chosen rate, uncertainty and shard assignment.
+# Read only terminal ROOT shard-S<N>.log, not .live.log or attempt-* archives.
+# Report rows come from the matching mg_<repo>.dev.json findings (not grouped
+# public projections); bind provenance.source.repository_commit to the pins.
+# Names follow COLLISION_NAMES and PINNED_COLLISION_NAMES below: in particular
+# hashicorp-go-metrics stays prefixed and trigger.dev keeps its dotted basename.
+# Missing/duplicate terminal results, row-count or source-pin mismatches refuse
+# generation. The emitted count must equal REPOS before writing the table.
 #
-# NOTE (fleet shape): with a 3,600s unsplittable repo the makespan floor at ANY
-# shard count is 3,600s, while total/40 is only 1,596s — the 40-shard ideal
-# load sits far UNDER the floor. NUM_SHARDS ~18 (63,872/3,600) hits the same
-# makespan; the 1044-1054 rounds ran 40 shards as a capacity/isolation hedge —
-# the shape remains a Yossi/coordinator call.
-#
-# Regenerate after editing REPOS (or after any big engine perf change) by
-# re-extracting from the two latest full-corpus rounds, in REPOS order:
-#   grep -ho 'SCAN_RESULT repo=[^ ]* elapsed=[0-9]*s' \
-#     Reports/scans/<round>/shard-S*/shard-S*.log \
-#     | sed -E 's/.*repo=([^ ]+) elapsed=([0-9]+)s/\1 \2/'
-# then take the per-repo max of the two rounds. Use the ROOT shard-S<N>.log
-# (attempt-*/ trees are archived prior attempts — root wins where both exist),
-# and note that an older round's logs may survive only in S3, and that a local
-# report mirror synced before a round finished will be missing the SCAN_RESULT
-# lines of whichever shards were still running (S3 has the finals).
-# Assert the emitted count == ${#REPOS[@]} before committing: a count mismatch
-# makes the balancer silently fall back to an even-by-count split.
-# NOTE the repo key is the
-# COLLISION-PREFIXED basename (newrelic-helm-charts, hashicorp-go-metrics, ...),
-# matching the clone loop's naming — see COLLISION_NAMES below. R-1 dedupe
-# removed armon/go-metrics, so `go-metrics` no longer AUTO-collides; per the R-1
-# report-name-stability ruling it is held in PINNED_COLLISION_NAMES so the
-# surviving hashicorp copy keeps reporting as `hashicorp-go-metrics`.
+# Launch limits are explicit overrides, not silent changes to existing defaults.
+# Recompute from the manifest: >=1.5x heaviest repo for MG_SCAN_TIMEOUT;
+# >=1.5x shard makespan plus bootstrap/clone/build and upload reserves for
+# MG_INSTANCE_MAX_MINUTES. Baseline counts do not predict newly emitted rows.
+# Re-render with the exact round/attempt ids and optional flags before launch:
+# their lengths consume the existing 15,000-byte internal user-data budget.
 REPO_WEIGHTS_SEC=(
-  # 437 entries (k3s and aws-sdk-go-v2 removed by Yossi rulings) — REGENERATED 2026-09-01: per-repo max of round1049 +
-  # round1054 (the two latest full-corpus rounds, both on the c7g.8xlarge /
-  # 30-worker shape). Every retained value is a measured SCAN_RESULT elapsed;
-  # only the ruled-out entries were removed, with no numeric values changed.
-  # Kept in lockstep with REPOS above (437/437).
-  2550 119 39 12 32 74 45 108 889 113 61 27 22 14 94 32
-  27 168 45 35 110 82 20 29 58 111 84 30 215 51 50
-  79 22 31 67 50 139 42 116 814 40 56 125 64 136 52 16
-  51 548 18 265 618 61 97 62 412 56 186 173 27 90 145 51
-  33 46 232 54 91 36 383 106 238 63 198 88 40 126 80 73
-  84 20 23 60 9 155 51 89 630 88 20 38 69 44 77 99
-  15 205 18 33 21 97 1089 90 151 185 39 67 36 114 49 52
-  20 43 49 376 34 39 189 55 41 28 100 149 114 20 221 51
-  278 40 361 15 213 101 68 120 44 42 96 85 81 100 3600 44
-  34 152 63 75 665 161 54 9 138 50 26 85 41 54 15 47
-  78 160 189 79 113 65 43 58 34 32 64 19 622 34 12 1052
-  77 67 18 54 62 239 294 60 18 28 179 59 77 22 156 1044
-  41 63 47 16 55 46 81 109 18 60 437 12 74 11 61 170
-  57 35 45 54 53 104 231 191 238 29 146 133 118 17 34 72
-  155 168 192 35 18 22 86 37 18 80 343 365 460 191 91 111
-  21 37 16 22 316 414 27 97 37 71 89 137 43 254 58
-  152 35 158 43 126 116 44 323 12 283 33 108 12 162 95 62
-  34 170 89 71 28 36 116 51 70 1025 22 37 47 93 53 39
-  200 19 57 20 26 384 191 62 193 40 1000 41 16 54 93 176
-  16 45 40 53 45 162 326 341 148 1163 734 145 362 385 91 21
-  34 72 84 171 520 31 144 54 185 126 49 30 136 188 311 29
-  699 170 29 60 13 112 64 93 80 19 31 43 263 55 44 15
-  60 285 190 337 100 1093 71 124 48 33 28 53 63 150 15 114
-  19 22 206 120 119 53 61 178 227 96 68 53 298 123 677 34
-  122 41 191 41 64 90 448 90 41 225 63 109 258 260 58 71
-  123 20 44 17 394 54 51 161 169 25 150 75 821 55 139 68
-  292 279 61 28 49 109 36 103 105 23 68 34 59 93 27 243
-  548 570 87 41 23 39 240
+  # 437 positional forecasts; generated by generate_active_findings_weights.py.
+  # Single-space-joined SHA256: 7529403a9851a9d43827823629d804f3d564955c79a0f78fda14d3fb6d95d105
+  11582 130 352 13 119 115 65 230 2278 317 217 32 31 24 191 311
+  170 464 48 37 125 515 28 83 246 549 71 34 225 359 115 576
+  1109 45 612 98 1670 1219 3398 2533 446 109 743 98 151 240 427 285
+  874 19 1352 3153 257 235 112 559 67 740 927 301 339 319 167 44
+  1337 1568 224 355 77 839 684 1600 1138 280 146 101 804 203 135 386
+  40 174 86 109 231 74 253 3249 612 13 38 141 168 1399 116 43
+  1948 1193 65 24 188 2126 185 441 192 168 118 95 446 148 107 21
+  46 105 921 52 4094 581 55 36 1019 538 280 400 35 251 100 545
+  57 4166 21 276 103 77 840 313 117 169 145 148 389 3603 82 61
+  225 184 105 3867 220 58 12 932 103 31 258 54 75 17 238 690
+  4609 1122 373 155 94 67 186 603 47 72 344 2773 50 22 2009 159
+  211 20 114 77 290 1094 69 59 31 490 608 481 38 576 2042 89
+  666 102 39 163 84 134 183 41 56 929 48 148 10 235 3866 344
+  55 180 1116 98 1198 1585 199 2079 38 932 229 321 17 49 123 200
+  144 180 79 21 25 173 875 280 256 1030 1485 1445 985 225 1635 51
+  49 14 1328 1135 1819 149 246 77 101 697 646 66 1602 99 788 71
+  1085 1006 259 304 1043 311 22 861 88 483 95 198 133 119 254 196
+  558 304 110 138 264 82 288 12984 170 570 71 468 105 261 1009 48
+  112 62 32 1075 1263 218 661 159 1075 394 23 100 132 873 697 73
+  67 177 164 157 697 351 1425 1402 4452 280 902 909 448 33 56 60
+  85 182 1746 81 287 172 275 181 124 39 178 973 542 106 1112 460
+  47 96 15 618 112 138 139 28 103 730 1204 206 190 85 198 935
+  180 464 217 21318 103 2128 143 117 67 84 64 705 19 141 25 24
+  223 282 473 759 117 330 217 1018 62 94 684 665 2149 411 215 333
+  2663 154 76 120 885 1515 39 239 74 320 1322 1184 100 95 569 289
+  64 70 1908 539 208 228 177 106 574 138 5493 90 3164 83 887 382
+  198 123 692 490 45 3411 184 37 130 33 90 755 79 1341 8677 7448
+  196 30 235 223 1793
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -991,7 +962,7 @@ TOTAL_REPOS=${#REPOS[@]}
 # would be misaligned fiction. Gate every weight-derived readout on this.
 LPT_WEIGHTED=0
 # ── Shard balancer (default corpus) ────────────────────────────────────────
-# LPT bin-pack by measured per-repo scan time (REPO_WEIGHTS_SEC). Builds
+# LPT bin-pack by forecast per-repo scan time (REPO_WEIGHTS_SEC). Builds
 # SHARD_MEMBERS[k] = space-separated REPOS[] indices for shard k. The
 # MG_REPOS_FILE override keeps its contiguous even split (converted to
 # SHARD_MEMBERS in the unify block just below). Pure awk/sort — bash-3.2 safe.
@@ -1066,7 +1037,7 @@ fi
 # BEFORE any AWS call / launch. Lets you eyeball the balance for a given
 # NUM_SHARDS without spending a cent.
 if [ -n "${MG_PRINT_SPLIT:-}" ]; then
-  echo ">>> Shard plan: ${TOTAL_REPOS} repos / ${NUM_SHARDS} shards (LPT by measured scan time)"
+  echo ">>> Shard plan: ${TOTAL_REPOS} repos / ${NUM_SHARDS} shards (LPT by forecast scan time)"
   _tot=0; _maxm=0; _minm=999999; _summ=0
   for ((_k=0; _k<NUM_SHARDS; _k++)); do
     _c=0; for _x in ${SHARD_MEMBERS[$_k]}; do _c=$(( _c + 1 )); done
