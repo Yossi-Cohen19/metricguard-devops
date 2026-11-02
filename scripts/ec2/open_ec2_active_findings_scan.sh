@@ -894,6 +894,12 @@ fi
 # different tree than its expectations is worse than a canary that does not run.
 # Unset => byte-identical behaviour to before this knob existed (clone HEAD).
 REPO_PIN_LINES=""
+REPO_PINS_SHA256=""
+REPO_PINS_KEY="${ROUND}/_repo_pins.txt"
+REPO_PINS_PROVENANCE=""
+REPO_PINS_PROVENANCE_ARG=""
+REPO_PINS_ENV=""
+REPO_PIN_BOOTSTRAP=""
 if [ -n "${MG_REPO_PINS_FILE:-}" ]; then
   [ -r "${MG_REPO_PINS_FILE}" ] || { echo "ERROR: MG_REPO_PINS_FILE not readable: ${MG_REPO_PINS_FILE}" >&2; exit 2; }
   REPO_PIN_LINES="$(python3 -c '
@@ -908,6 +914,16 @@ for name, sha in sorted(raw.items()):
         sys.exit(f"MG_REPO_PINS_FILE: unsafe repo name {name!r}")
     print(f"{name} {sha}")
 ' "${MG_REPO_PINS_FILE}")" || exit 2
+  REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | shasum -a 256 | awk '{print $1}')
+  REPO_PINS_ENV=$'\n'"export MG_REPO_PINS_SHA256=$REPO_PINS_SHA256"
+  REPO_PINS_PROVENANCE='"repo_pins_sha256":"%s",'
+  REPO_PINS_PROVENANCE_ARG=" \"\$MG_REPO_PINS_SHA256\""
+  # Fetch before even the engine clone, under the existing bootstrap guard.
+  # The key is round-scoped and fixed across recovery attempts.
+  REPO_PIN_BOOTSTRAP=$'\n'"$(cat <<PINS_EOF
+mg_guard repo-pins ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} bash -o pipefail -c 'aws s3 cp "\$1" /tmp/mg_pins --region "\$REGION" --only-show-errors && echo "\$2  /tmp/mg_pins" | sha256sum -c -' bash "\${P%/*}/_repo_pins.txt" "\$MG_REPO_PINS_SHA256" || { FAILURE_REASON=repository_pins_fetch_or_hash_failed; exit 1; }
+PINS_EOF
+)"
   echo ">>> MG_REPO_PINS_FILE: $(printf '%s\n' "${REPO_PIN_LINES}" | grep -c .) clone pins (exact-commit re-scan)"
 fi
 
@@ -1351,6 +1367,10 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
           *) echo "ERROR: recovery _LAUNCH identity mismatch (${_required_identity}): $_launch_body" >&2; exit 2 ;;
         esac
       done
+      _prior_pins_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* repo_pins_sha256=\([^ ]*\).*/\1/p')
+      if [ "${_prior_pins_sha:-none}" != "${REPO_PINS_SHA256:-none}" ]; then
+        echo "ERROR: recovery _LAUNCH repository pins hash mismatch" >&2; exit 2
+      fi
       _launch_attempt=$(printf '%s\n' "$_launch_body" | sed -n 's/.* attempt=\([^ ]*\).*/\1/p')
       if [ -z "$_launch_attempt" ]; then
         echo "ERROR: recovery _LAUNCH is missing its attempt identity: $_launch_body" >&2
@@ -1439,6 +1459,37 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   done
 fi
 
+# Resolve the round's one immutable pins object before any launch/quarantine.
+# Recovery reads and verifies it, and never replaces it. The per-shard _LAUNCH
+# identities below bind even an unpinned recovery to the original pins state.
+if [ -n "$REPO_PINS_SHA256" ]; then
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    echo "Repository pins: would write ${S3_BUCKET}/${REPO_PINS_KEY} sha256=${REPO_PINS_SHA256} (recovery: verify only)"
+  elif [ -n "$ONLY_SHARDS" ]; then
+    _pins_tmp=$(mktemp) || exit 2
+    _pins_rc=0
+    aws s3 cp "${S3_BUCKET}/${REPO_PINS_KEY}" "$_pins_tmp" --region "$REGION" --only-show-errors || _pins_rc=$?
+    _round_pins_sha=$(shasum -a 256 "$_pins_tmp" | awk '{print $1}')
+    rm -f "$_pins_tmp"
+    [ "$_pins_rc" -eq 0 ] || {
+      echo "ERROR: repository_pins_fetch_failed: ${REPO_PINS_KEY}" >&2; exit 2;
+    }
+    [ "$_round_pins_sha" = "$REPO_PINS_SHA256" ] || {
+      echo "ERROR: repository_pins_hash_mismatch: ${REPO_PINS_KEY}" >&2; exit 2;
+    }
+  else
+    _pins_tmp=$(mktemp) || exit 2
+    printf '%s\n' "$REPO_PIN_LINES" > "$_pins_tmp" || { rm -f "$_pins_tmp"; exit 2; }
+    _pins_rc=0
+    aws s3api put-object --bucket "$S3_BUCKET_NAME" --key "$REPO_PINS_KEY" \
+      --body "$_pins_tmp" --if-none-match '*' --region "$REGION" >/dev/null || _pins_rc=$?
+    rm -f "$_pins_tmp"
+    [ "$_pins_rc" -eq 0 ] || {
+      echo "ERROR: repository_pins_publish_failed: ${REPO_PINS_KEY}; no shard launched" >&2; exit 2;
+    }
+  fi
+fi
+
 for SHARD in $(seq 1 "$NUM_SHARDS"); do
   if [ -n "${ONLY_SHARDS}" ]; then
     _want=0
@@ -1449,20 +1500,16 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   SHARD_MEMBER_IDX="${SHARD_MEMBERS[$idx]}"
   SHARD_COUNT=0
   SHARD_REPO_LIST=""
-  SHARD_PIN_LIST=""
   for i in ${SHARD_MEMBER_IDX}; do
     SHARD_REPO_LIST="${SHARD_REPO_LIST}  \"${REPOS[$i]}\""$'\n'
     SHARD_COUNT=$(( SHARD_COUNT + 1 ))
-    # Carry only THIS shard's pins into its UserData (the 16 KB cap is per
-    # instance). Match on the bare basename and on the org-prefixed form, since
-    # the collision rename happens shard-side.
-    if [ -n "${REPO_PIN_LINES}" ]; then
-      _bn="$(basename "${REPOS[$i]}" .git)"
-      _org="$(printf '%s\n' "${REPOS[$i]}" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
-      _hit="$(printf '%s\n' "${REPO_PIN_LINES}" | awk -v a="${_bn}" -v b="${_org}-${_bn}" '$1==a || $1==b')"
-      [ -n "${_hit}" ] && SHARD_PIN_LIST="${SHARD_PIN_LIST}${_hit}"$'\n'
-    fi
   done
+
+  # Expand the empty legacy assignment exactly as before on unpinned runs.
+  SHARD_PIN_ASSIGNMENT='REPO_PINS=""'
+  if [ -n "$REPO_PINS_SHA256" ]; then
+    SHARD_PIN_ASSIGNMENT="REPO_PINS=\$(cat /tmp/mg_pins)"
+  fi
 
   echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan)"
   SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
@@ -1500,12 +1547,12 @@ V=/tmp/shard_provenance.json
 X=/tmp/shard_failed
 F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
-${SOURCE_NAMESPACE_MEMO_ENV}
+${SOURCE_NAMESPACE_MEMO_ENV}${REPO_PINS_ENV}
 export REGION="${REGION}" MG_SCAN_ROUND="${ROUND}" MG_SCAN_SHARD_ID="S${SHARD}" \
   MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
   MG_SCAN_SHARD_MAP_SHA256="\$M"
-printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}}\n' \
-  "\$ENGINE_REV" "S${SHARD}" "\$A" "${ROUND}" "\$M" > "\$V"
+printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}${REPO_PINS_PROVENANCE:+,}${REPO_PINS_PROVENANCE%,}}\n' \
+  "\$ENGINE_REV" "S${SHARD}" "\$A" "${ROUND}" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
 cp3() { timeout 20 aws s3 cp "\$1" "\$2" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
 ( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
 HARD_DEADLINE_PID=\$!
@@ -1567,7 +1614,7 @@ mg_guard() {
   done ) &
 LIVE_LOG_UPLOAD_PID=\$!
 
-${WATCHDOG_USER_DATA}
+${WATCHDOG_USER_DATA}${REPO_PIN_BOOTSTRAP}
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 
@@ -1643,13 +1690,18 @@ MG_BUILD_MAX_SECONDS="${MG_BUILD_MAX_SECONDS:-3600}"
 WORKERS="${WORKERS}"
 
 COLLISION_NAMES="${COLLISION_NAMES}"
-REPO_PINS="${SHARD_PIN_LIST}"
+${SHARD_PIN_ASSIGNMENT}
 
 [ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
 )
 
+  if [ -n "$REPO_PINS_SHA256" ]; then
+    # The guarded download is constant-size; trim cosmetic whitespace only in
+    # pinned payloads to retain headroom below the internal budget.
+    USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d')
+  fi
   if [ -n "$USER_DATA_DIR" ]; then
     printf '%s\n' "$USER_DATA" > "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
     bash -n "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
@@ -1704,8 +1756,8 @@ USERDATA_EOF
         exit 2
       }
   fi
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" \
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s repo_pins_sha256=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
