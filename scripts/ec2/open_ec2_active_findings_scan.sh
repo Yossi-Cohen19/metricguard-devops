@@ -105,6 +105,18 @@ fi
 # Normalize once so local validation, remote checkout, S3 markers, and EC2 tags
 # all carry one exact engine identity.
 BRANCH="$(printf '%s' "${BRANCH}" | tr 'A-F' 'a-f')"
+# Keep an unset override distinct from an explicit value in launch receipts.
+# Validate before rendering or any AWS preflight; empty is not an unset value.
+SOURCE_NAMESPACE_MEMO="${MG_SOURCE_NAMESPACE_MEMO-default}"
+case "$SOURCE_NAMESPACE_MEMO" in
+  0|1) SOURCE_NAMESPACE_MEMO_ENV="export MG_SOURCE_NAMESPACE_MEMO=${SOURCE_NAMESPACE_MEMO}" ;;
+  default)
+    [ "${MG_SOURCE_NAMESPACE_MEMO+x}" != "x" ] || {
+      echo "ERROR: MG_SOURCE_NAMESPACE_MEMO must be 0 or 1 when set." >&2; exit 2;
+    }
+    SOURCE_NAMESPACE_MEMO_ENV="unset MG_SOURCE_NAMESPACE_MEMO" ;;
+  *) echo "ERROR: MG_SOURCE_NAMESPACE_MEMO must be 0 or 1 when set." >&2; exit 2 ;;
+esac
 # A correction-lane canary must exercise an unpushed commit without weakening
 # the pinned-SHA contract. When set, the immutable git bundle is fetched from
 # S3, hash-verified, and used only to materialize BRANCH after the ordinary
@@ -1107,6 +1119,7 @@ if [ -n "${V8_DEMOTION_LOGIC}" ]; then
   echo "  MG_V8_DEMOTION_LOGIC=${V8_DEMOTION_LOGIC}  *** BASELINE GATE — NOT a scoring run ***"
 fi
 echo "  MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING}"
+echo "  MG_SOURCE_NAMESPACE_MEMO=${SOURCE_NAMESPACE_MEMO}"
 echo "  MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL:-auto}"
 echo "================================================================"
 echo ""
@@ -1331,7 +1344,8 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
         "shard=S${_preflight_shard}" \
         "expected=${_expected_count}" \
         "engine=${BRANCH}" \
-        "map=${_expected_map_sha}"; do
+        "map=${_expected_map_sha}" \
+        "source_namespace_memo=${SOURCE_NAMESPACE_MEMO}"; do
         case " $_launch_body " in
           *" ${_required_identity} "*) ;;
           *) echo "ERROR: recovery _LAUNCH identity mismatch (${_required_identity}): $_launch_body" >&2; exit 2 ;;
@@ -1486,6 +1500,7 @@ V=/tmp/shard_provenance.json
 X=/tmp/shard_failed
 F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
+${SOURCE_NAMESPACE_MEMO_ENV}
 export REGION="${REGION}" MG_SCAN_ROUND="${ROUND}" MG_SCAN_SHARD_ID="S${SHARD}" \
   MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
   MG_SCAN_SHARD_MAP_SHA256="\$M"
@@ -1689,8 +1704,8 @@ USERDATA_EOF
         exit 2
       }
   fi
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
