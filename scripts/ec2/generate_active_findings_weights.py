@@ -14,8 +14,13 @@ import hashlib
 import json
 import math
 import re
+import sys
 from collections import Counter
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.audit.public_report_corpus import developer_reports
 
 
 def digest(path: Path) -> str:
@@ -59,6 +64,9 @@ def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
 
     No attempt trees, live logs, public/grouped projections or arbitrary glob
     precedence. Overlapping successful repo results are ambiguous and refused.
+    The raw (developer) report is the round resolver's content-paired selection
+    (scripts/audit/public_report_corpus.py), never a file-name suffix; it must
+    sit beside the terminal log that names its repository.
     """
     result = {}
     for root in rounds:
@@ -66,6 +74,7 @@ def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
         terminal = [p for p in logs if p.name == f"{p.parent.name}.log"]
         if not terminal:
             raise ValueError(f"no root shard logs in {root}")
+        paired = developer_reports(root)
         for log in terminal:
             for line in log.read_text(errors="replace").splitlines():
                 if not line.startswith("SCAN_RESULT "):
@@ -81,7 +90,12 @@ def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
                 wall = re.fullmatch(r"([0-9]+)s", fields.get("elapsed", ""))
                 if wall is None or int(wall[1]) < 1:
                     raise ValueError(f"missing positive elapsed: {name}")
-                report = log.parent / f"mg_{name}.dev.json"
+                record = paired.get(name)
+                if record is None or record["developer"] is None:
+                    raise ValueError(f"no content-paired raw report for {name} (terminal log {log})")
+                report = record["developer"]
+                if report.parent != log.parent:
+                    raise ValueError(f"raw report for {name} is not beside its terminal log {log}: {report}")
                 data = json.loads(report.read_text())
                 findings = data.get("findings")
                 if not isinstance(findings, list) or len(findings) != int(fields["findings"]):
