@@ -16,6 +16,25 @@ ATTEMPT_ID="${ATTEMPT_ID:?launcher attempt required}"
 # shellcheck source=active_findings_artifact_upload.sh
 source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
 
+# User data fetched repos.txt and verified it against the shard map hash M.
+# Before any clone, require every listed repository to be in the round corpus
+# object the launcher published and read back (L118d); fail closed otherwise.
+# preflight_shard_helper_contract.py hashes the block between these markers and
+# requires it before the first clone; edit both together.
+# mg-shard-contract: repo-list-corpus-v1 begin
+_prior_failure_reason="${FAILURE_REASON:-bootstrap_or_upload_failure}"
+FAILURE_REASON=repo_corpus_fetch_failed
+timeout 120 aws s3 cp "${ACTIVE_SHARD_PREFIX%/*}/_corpus.txt" /tmp/mg_corpus \
+  --region "$REGION" --only-show-errors || exit 1
+[ -s /tmp/mg_corpus ] || exit 1
+FAILURE_REASON=repo_list_outside_corpus
+[ "${#SHARD_REPOS[@]}" -gt 0 ] || exit 1
+_outside_rc=0
+printf '%s\n' "${SHARD_REPOS[@]}" | grep -qvxF -f /tmp/mg_corpus || _outside_rc=$?
+[ "$_outside_rc" = 1 ] || exit 1
+FAILURE_REASON="$_prior_failure_reason"
+# mg-shard-contract: repo-list-corpus-v1 end
+
 # The launcher has already fetched and hash-verified the round pins before
 # cloning the engine. Validate the complete object and this shard's coverage
 # before any source-repository clone; a missing pin must never scan branch HEAD.

@@ -224,7 +224,13 @@ def annotate_artifacts(
 
 
 def observe_shard(
-    reader: S3Reader, keys: set[str], shard: str, engine: str, now: float, silent_seconds: float
+    reader: S3Reader,
+    keys: set[str],
+    shard: str,
+    engine: str,
+    now: float,
+    silent_seconds: float,
+    seen: Json | None = None,
 ) -> tuple[str, Json, Json | None]:
     prefix = f"{reader.round_id}/shard-{shard}/"
     launch_key = prefix + "_LAUNCH"
@@ -303,6 +309,18 @@ def observe_shard(
     ) != (engine, reader.round_id, shard, attempt):
         raise ValueError(f"{shard}: heartbeat identity mismatch")
     age = max(0.0, now - float(heartbeat["updated_at"]))
+    if seen is not None:
+        # Observation-only facts for the OVERDUE signal; never printed as state.
+        seen.update(
+            {
+                "attempt": attempt,
+                "repo": heartbeat.get("repo"),
+                "updated_at": float(heartbeat["updated_at"]),
+                # stall_guard.heartbeat(): seconds since the guarded command for
+                # this repo started (stall_guard.py run loop: elapsed = now - start).
+                "elapsed_seconds": heartbeat.get("elapsed_seconds"),
+            }
+        )
     if age > silent_seconds:
         state = "SILENT"
     elif heartbeat.get("state") == "STALLED":
@@ -367,13 +385,25 @@ def rerun_scan_options(
         ):
             raise ValueError(f"{shard}: launch identity mismatch")
         current = {}
-        for name, default in (("source_namespace_memo", "default"), ("repo_pins_sha256", "")):
+        for name, default in (
+            ("source_namespace_memo", "default"),
+            ("repo_pins_sha256", ""),
+            # Absent on pre-L118c manifests: no threshold, spread not recorded.
+            ("ondemand_min_est_minutes", "none"),
+            ("subnet_spread", "unrecorded"),
+        ):
             values = re.findall(rf"(?:^|\s){name}=([^\s]*)", launch_text)
             if len(values) > 1 or values == [""]:
                 raise ValueError(f"{shard}: invalid or duplicate {name} value")
             current[name] = values[0] if values else default
         if current["source_namespace_memo"] not in {"0", "1", "default"}:
             raise ValueError(f"{shard}: invalid source_namespace_memo value")
+        if current["ondemand_min_est_minutes"] != "none" and not re.fullmatch(
+            r"[1-9][0-9]{0,5}", current["ondemand_min_est_minutes"]
+        ):
+            raise ValueError(f"{shard}: invalid ondemand_min_est_minutes value")
+        if current["subnet_spread"] not in {"0", "1", "unrecorded"}:
+            raise ValueError(f"{shard}: invalid subnet_spread value")
         digest = current["repo_pins_sha256"]
         if not digest:
             raise ValueError(
@@ -449,10 +479,17 @@ def save_plan(
     elif affected:
         # A supplement has new shard numbers. Clear inherited placement too,
         # including a conflicting spread/explicit-subnet pair from the shell.
+        # The recorded on-demand threshold and a recorded spread are then set
+        # again after the prefix, so the supplement keeps the original's market
+        # policy and placement diversity (by its own new shard numbers).
         environment = (
             "env -u MG_SOURCE_NAMESPACE_MEMO -u MG_REPO_PINS_FILE "
-            "-u MG_SCAN_SUBNET_SPREAD -u MG_SCAN_SUBNET_ID "
+            "-u MG_SCAN_SUBNET_SPREAD -u MG_SCAN_SUBNET_ID -u MG_ONDEMAND_MIN_EST_MINUTES "
         )
+        if options["subnet_spread"] == "1":
+            environment += "MG_SCAN_SUBNET_SPREAD=1 "
+        if options["ondemand_min_est_minutes"] != "none":
+            environment += f"MG_ONDEMAND_MIN_EST_MINUTES={options['ondemand_min_est_minutes']} "
         if options["source_namespace_memo"] != "default":
             environment += f"MG_SOURCE_NAMESPACE_MEMO={options['source_namespace_memo']} "
         if value["repo_pins_file"] is not None:
@@ -501,6 +538,80 @@ def join_coverage(base: Json, supplements: list[Json]) -> Json:
     }
 
 
+OVERDUE_FACTOR = 1.5
+OVERDUE_GRACE_SECONDS = 1800
+
+
+def load_plan(path: Path, engine: str, shards: list[str]) -> dict[tuple[str, str], float]:
+    """Per-(shard, repo) estimated seconds from the launcher's MG_PRINT_SPLIT_JSON."""
+    plan = object_json(path.read_text())
+    if plan.get("schema_version") != "metricguard.round_plan.v1":
+        raise ValueError("--plan is not a metricguard.round_plan.v1 document")
+    if plan.get("engine") != engine:
+        raise ValueError("--plan engine does not match requested SHA")
+    estimates: dict[tuple[str, str], float] = {}
+    planned = set()
+    for row in plan.get("shards") or []:
+        shard = row.get("shard") if isinstance(row, dict) else None
+        if not isinstance(shard, str) or shard in planned:
+            raise ValueError("--plan has an invalid or duplicate shard")
+        planned.add(shard)
+        for repo in row.get("repos") or []:
+            name, estimate = repo.get("name"), repo.get("estimate_seconds")
+            if not isinstance(name, str) or (shard, name) in estimates:
+                raise ValueError(f"--plan has an invalid or duplicate repo in {shard}")
+            if estimate is None:
+                continue  # unknown forecast: no OVERDUE bound, never zero
+            if (
+                isinstance(estimate, bool)
+                or not isinstance(estimate, (int, float))
+                or estimate <= 0
+            ):
+                raise ValueError(f"--plan has an invalid estimate for {shard} {name}")
+            estimates[shard, name] = float(estimate)
+    missing = sorted(set(shards) - planned)
+    if missing:
+        raise ValueError("--plan lacks shards: " + ",".join(missing))
+    return estimates
+
+
+class OverdueTracker:
+    """Observation only: prints OVERDUE once per repo; never a state or a rerun.
+
+    A repo's start is the heartbeat's updated_at minus its elapsed_seconds (the
+    producer's time since the repo's guarded command began), so a restarted or
+    --once monitor sees the true runtime; without a usable elapsed_seconds it is
+    the first observed heartbeat naming that repo. The earliest start wins.
+    """
+
+    def __init__(self, estimates: dict[tuple[str, str], float]):
+        self.estimates = estimates
+        self.starts: dict[tuple[str, str, str], float] = {}
+        self.reported: set[tuple[str, str, str]] = set()
+
+    def observe(self, shard: str, seen: Json, now: float) -> str | None:
+        repo = seen.get("repo")
+        if not isinstance(repo, str) or (shard, repo) not in self.estimates:
+            return None
+        key = (shard, str(seen.get("attempt")), repo)
+        start = float(seen["updated_at"])
+        elapsed_seconds = seen.get("elapsed_seconds")
+        if (
+            isinstance(elapsed_seconds, (int, float))
+            and not isinstance(elapsed_seconds, bool)
+            and elapsed_seconds >= 0
+        ):
+            start -= float(elapsed_seconds)
+        start = min(self.starts.get(key, start), start)
+        self.starts[key] = start
+        estimate = self.estimates[shard, repo]
+        elapsed = now - float(start)
+        if key in self.reported or elapsed <= OVERDUE_FACTOR * estimate + OVERDUE_GRACE_SECONDS:
+            return None
+        self.reported.add(key)
+        return f"OVERDUE {shard} {repo} elapsed={int(elapsed)} estimate={int(estimate)}"
+
+
 def monitor(args: argparse.Namespace) -> int:
     check_sha(args.engine)
     shards = args.shards.split(",")
@@ -511,6 +622,9 @@ def monitor(args: argparse.Namespace) -> int:
     if args.supplement_round == args.round:
         raise ValueError("reruns require a fresh supplement round")
     reader = S3Reader(args.bucket, args.round, args.region, args.request_timeout)
+    overdue = (
+        OverdueTracker(load_plan(args.plan, args.engine, shards)) if args.plan is not None else None
+    )
     states: dict[str, str] = {}
     reported_stalls: set[tuple[str, str, str]] = set()
     manifests: dict[str, Json] = {}
@@ -518,9 +632,15 @@ def monitor(args: argparse.Namespace) -> int:
     while True:
         keys = reader.keys()
         for shard in shards:
+            seen: Json = {}
+            now = time.time()
             state, detail, manifest = observe_shard(
-                reader, keys, shard, args.engine, time.time(), args.silent_seconds
+                reader, keys, shard, args.engine, now, args.silent_seconds, seen
             )
+            if overdue is not None and seen and state in {"STARTED", "STALLED"}:
+                line = overdue.observe(shard, seen, now)
+                if line is not None:
+                    print(line, flush=True)
             if manifest is not None:
                 manifests[shard] = manifest
                 # A repo can stall and the next one start between polls. Persisted
@@ -581,6 +701,12 @@ def main() -> int:
     watch.add_argument("--output", type=Path, required=True)
     watch.add_argument("--supplement-round", required=True)
     watch.add_argument("--once", action="store_true")
+    watch.add_argument(
+        "--plan",
+        type=Path,
+        help="MG_PRINT_SPLIT_JSON plan; prints OVERDUE when a repo runs past "
+        "1.5 x its estimate + 30 min (observation only)",
+    )
     join = commands.add_parser("join")
     join.add_argument("base", type=Path)
     join.add_argument("supplements", type=Path, nargs="+")

@@ -135,12 +135,33 @@ def generate(source: str, costs: dict, baseline: dict, pins: dict | None = None)
                 raise ValueError(f"duplicate repo-language measurement: {key}")
             positive(sample["evaluable_sample_rows"])
             repo_languages[key] = positive(sample["mean_seconds"])
+    # Explicit per-(repo, language) proxies for unmeasured repos expected to be
+    # at least as costly as a measured one. They are flagged upper bounds, never
+    # measurements: same-repo measurements win, and proxies never feed fallback.
+    proxies = {}
+    for sample in costs.get("repo_language_upper_bound_proxies", []):
+        key = (sample["repo"], sample["language"])
+        if key in proxies:
+            raise ValueError(f"duplicate upper-bound proxy: {key}")
+        if not isinstance(sample.get("proxy_source"), str) or not sample["proxy_source"]:
+            raise ValueError(f"upper-bound proxy lacks its measured source: {key}")
+        proxies[key] = {"rate": positive(sample["host_mean_seconds"]),
+                        "proxy_source": sample["proxy_source"]}
     # Highest measured mean anywhere in the supplied file, including repo
-    # means: never assign an unmeasured language zero or a cheaper proxy.
-    fallback = max(
-        [*pooled.values(), *repo_languages.values(),
-         *(r["host_mean_seconds"] for r in repo_rates.values())]
-    )
+    # means: never assign an unmeasured language zero or a cheaper proxy. A cost
+    # file may instead pin the fallback explicitly, with its stated basis.
+    fallback_policy = "highest measured mean across pooled, repo and repo-language costs"
+    explicit = costs.get("fallback_host_seconds_per_row")
+    if explicit is not None:
+        if not isinstance(explicit.get("basis"), str) or not explicit["basis"]:
+            raise ValueError("explicit fallback requires a stated basis")
+        fallback = positive(explicit["host_mean_seconds"])
+        fallback_policy = "explicit cost-file fallback: " + explicit["basis"]
+    else:
+        fallback = max(
+            [*pooled.values(), *repo_languages.values(),
+             *(r["host_mean_seconds"] for r in repo_rates.values())]
+        )
     rows = []
     for index, (url, name) in enumerate(zip(urls, names, strict=True)):
         base = baseline[name]
@@ -152,6 +173,8 @@ def generate(source: str, costs: dict, baseline: dict, pins: dict | None = None)
                 rate, basis = repo_languages[name, lang], "same_repo_language_sample"
             elif name in repo_rates:
                 rate, basis = repo_rates[name]["host_mean_seconds"], "same_repo_mean"
+            elif (name, lang) in proxies:
+                rate, basis = proxies[name, lang]["rate"], "conservative_upper_bound_proxy"
             elif lang in pooled:
                 rate, basis = pooled[lang], "pooled_language_mean"
             else:
@@ -161,6 +184,9 @@ def generate(source: str, costs: dict, baseline: dict, pins: dict | None = None)
                 "host_seconds_per_row": rate, "ec2_seconds_per_row": rate * ratio,
                 "classification_seconds": count * rate * ratio,
                 "unmeasured_language": basis == "unmeasured_language_maximum_mean",
+                **({"conservative_upper_bound": True,
+                    "proxy_source": proxies[name, lang]["proxy_source"]}
+                   if basis == "conservative_upper_bound_proxy" else {}),
             })
         estimate = sum(c["classification_seconds"] for c in components)
         rows.append({
@@ -185,7 +211,7 @@ def generate(source: str, costs: dict, baseline: dict, pins: dict | None = None)
     return {
         "formula": "ceil(round1057 SCAN_RESULT elapsed + forecast classification)",
         "ec2_to_host_ratio": ratio, "fallback_host_seconds_per_row": fallback,
-        "fallback_policy": "highest measured mean across pooled, repo and repo-language costs",
+        "fallback_policy": fallback_policy,
         "weight_count": len(weights), "total_rows": sum(r["rows"] for r in rows),
         "total_weight_seconds": sum(weights),
         "weights_sha256": hashlib.sha256(" ".join(map(str, weights)).encode()).hexdigest(),

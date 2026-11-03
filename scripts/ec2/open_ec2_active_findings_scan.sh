@@ -103,6 +103,34 @@ select_shard_subnet() {
   SHARD_SUBNET_ID="${SCAN_SUBNET_IDS[$_subnet_index]}"
   SHARD_AZ="${SCAN_SUBNET_AZS[$_subnet_index]}"
 }
+# Opt-in on-demand market for long shards. A shard whose planned load (the
+# REPO_WEIGHTS_SEC sum shown as "~Nm est scan") is at least this many minutes
+# launches without --instance-market-options; others stay one-time spot.
+# Unset or empty keeps every shard spot with byte-identical run-instances argv
+# and user data. Spot reclaims long shards (4 of 6 in 1-4 h, us-east-1a,
+# 2026-11-02); the on-demand Standard quota is 600 vCPU (18 x c7g.8xlarge).
+ONDEMAND_MIN_EST_MINUTES="${MG_ONDEMAND_MIN_EST_MINUTES:-}"
+if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] && ! [[ "$ONDEMAND_MIN_EST_MINUTES" =~ ^[1-9][0-9]{0,5}$ ]]; then
+  echo "ERROR: MG_ONDEMAND_MIN_EST_MINUTES must be empty or an integer from 1 to 999999." >&2
+  exit 2
+fi
+# Cost-line constants (USD per instance-hour). ON-DEMAND: c7g.8xlarge Linux
+# on-demand list price in us-east-1 as recorded 2026-11-03 (no live price API
+# call). SPOT: the launcher's existing flat spot estimate, unchanged.
+ONDEMAND_HOURLY_USD="1.1562"
+SPOT_HOURLY_USD="0.60"
+# Instance reserves in minutes, named once: bootstrap, engine clone/build and
+# source clones before the first scan (the weights manifest's
+# bootstrap_clone_build_reserve_seconds), and the final upload before the deadline.
+BOOTSTRAP_RESERVE_MINUTES=60
+UPLOAD_RESERVE_MINUTES=2
+# Weight for repos outside the corpus weight table (e.g. canary-only repos).
+# A launch refuses any unsized repo unless this gives it a weight.
+UNSIZED_REPO_SECONDS="${MG_UNSIZED_REPO_SECONDS:-}"
+if [ -n "$UNSIZED_REPO_SECONDS" ] && ! [[ "$UNSIZED_REPO_SECONDS" =~ ^[1-9][0-9]{0,6}$ ]]; then
+  echo "ERROR: MG_UNSIZED_REPO_SECONDS must be empty or a positive integer of seconds." >&2
+  exit 2
+fi
 REGION="us-east-1"
 NUM_SHARDS=40
 WORKERS="${MG_WORKERS:-30}"   # 32 vCPU - 2 reserved for OS + SSA engines
@@ -213,6 +241,11 @@ fi
 VALIDATE_USER_DATA_ONLY="${MG_VALIDATE_USER_DATA_ONLY:-0}"
 if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
+  exit 2
+fi
+PRINT_SPLIT_JSON="${MG_PRINT_SPLIT_JSON:-}"
+if [ -n "$PRINT_SPLIT_JSON" ] && [ -z "${MG_PRINT_SPLIT:-}" ]; then
+  echo "ERROR: MG_PRINT_SPLIT_JSON requires MG_PRINT_SPLIT=1." >&2
   exit 2
 fi
 USER_DATA_REPORT="${MG_USER_DATA_REPORT:-}"
@@ -771,26 +804,32 @@ REPOS=(
 # ── REPO_WEIGHTS_SEC — scan + classification forecast (seconds) ─────────
 # ONE integer per REPOS[] entry, SAME ORDER (437 values). Repos run
 # sequentially inside a shard; LPT sums these scheduling estimates, which are
-# NOT new EC2 measurements. Regenerated 2026-11-02 after classifier slowdown.
+# NOT new EC2 measurements. Regenerated 2026-11-03 (L118c) for the merged engine.
 # Formula: ceil(round1057 SCAN_RESULT elapsed + estimated classification).
 # Keep the old classification inside the baseline wall as conservative overhead.
 #
 # Cost input: L112 continuation_c/cost-and-projection.json plus L112D head
 # C++ costs via projections.host_language_costs and pooled_language_host_costs.
 # Use each measured repo/language mean; other C++ repos use the higher mean
-# (mongo, 0.010851602498053883 host s/row). The derived cost input retains
-# source paths and hashes; incomplete later TS/Python samples stay unknown
-# and retain the earlier L112c rates. Convert host mean
+# (mongo, 0.010851602498053883 host s/row). vscode uses its merged-engine mean
+# (L112E, 22.2136 host s/row on its first 31 classified rows, repo_costs). The
+# TypeScript rows of every TypeScript repo above the pooled TS sample's largest
+# repo (opentelemetry-js-contrib, 125 round1057 TS rows) use vscode's mean via
+# repo_language_upper_bound_proxies, flagged conservative_upper_bound; smaller
+# TS repos keep the pooled mean. The derived cost input retains source paths
+# and hashes; other incomplete later samples retain the earlier L112c rates.
+# Convert host mean
 # seconds/row with ec2_to_host_ratio. Precedence: same-repo language sample
 # (projections.host_language_costs), same-repo final total / classified
-# (repo_costs), pooled_language_host_costs.host_mean_seconds, then the highest
-# measured mean in the cost file, only for still-unmeasured languages.
-# The last case is explicitly flagged in the
+# (repo_costs), upper-bound proxy, pooled_language_host_costs.host_mean_seconds,
+# then the fallback, only for still-unmeasured languages: the highest measured
+# mean, or an explicit cost-file fallback with its basis (L118c keeps L118b's
+# 6.468180052856311). The last case is explicitly flagged in the
 # generated manifest, never treated as zero. Refused sample rows are extrapolated
 # at the evaluable mean and remain disclosed; small ordered samples are forecasts.
 #
 # Regenerate when classifier costs change; COST_FILE is the derived input
-# retaining L112c costs plus the later measured C++ rates:
+# retaining L112c costs plus the later measured C++ and vscode rates:
 #   python3 scripts/ec2/generate_active_findings_weights.py \
 #     --cost-file "$COST_FILE" \
 #     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
@@ -816,35 +855,35 @@ REPOS=(
 # their lengths consume the existing 15,000-byte internal user-data budget.
 REPO_WEIGHTS_SEC=(
   # 437 positional forecasts; generated by generate_active_findings_weights.py.
-  # Single-space-joined SHA256: 7529403a9851a9d43827823629d804f3d564955c79a0f78fda14d3fb6d95d105
-  11582 130 352 13 119 115 65 230 2278 317 217 32 31 24 191 311
+  # Single-space-joined SHA256: f4f09d988981a8c5a97602e16531a6d09c8a62982f480e971d7ece29c07e9edb
+  36780 130 352 13 119 115 65 230 2278 317 217 32 31 24 191 311
   170 464 48 37 125 515 28 83 246 549 71 34 225 359 115 576
   1109 45 612 98 1670 1219 3398 2533 446 109 743 98 151 240 427 285
-  874 19 1352 3153 257 235 112 559 67 740 927 301 339 319 167 44
-  1337 1568 224 355 77 839 684 1600 1138 280 146 101 804 203 135 386
-  40 174 86 109 231 74 253 3249 612 13 38 141 168 1399 116 43
+  874 19 4410 3153 257 235 112 559 67 740 927 301 339 319 167 44
+  1337 1568 224 355 77 839 684 1600 4009 280 146 101 804 203 135 386
+  40 174 86 109 231 74 253 10511 612 13 38 141 168 1399 116 43
   1948 1193 65 24 188 2126 185 441 192 168 118 95 446 148 107 21
   46 105 921 52 4094 581 55 36 1019 538 280 400 35 251 100 545
-  57 4166 21 276 103 77 840 313 117 169 145 148 389 3603 82 61
-  225 184 105 3867 220 58 12 932 103 31 258 54 75 17 238 690
-  4609 1122 373 155 94 67 186 603 47 72 344 2773 50 22 2009 159
+  57 14528 21 276 103 77 840 313 117 169 145 148 389 3603 82 61
+  225 184 105 7009 220 58 12 932 103 31 258 54 75 17 238 690
+  16948 1122 373 155 94 67 186 603 47 72 344 2773 50 22 2009 159
   211 20 114 77 290 1094 69 59 31 490 608 481 38 576 2042 89
-  666 102 39 163 84 134 183 41 56 929 48 148 10 235 3866 344
-  55 180 1116 98 1198 1585 199 2079 38 932 229 321 17 49 123 200
-  144 180 79 21 25 173 875 280 256 1030 1485 1445 985 225 1635 51
-  49 14 1328 1135 1819 149 246 77 101 697 646 66 1602 99 788 71
-  1085 1006 259 304 1043 311 22 861 88 483 95 198 133 119 254 196
-  558 304 110 138 264 82 288 12984 170 570 71 468 105 261 1009 48
+  666 102 39 163 84 134 183 41 56 929 48 148 10 235 13958 344
+  55 180 1116 98 1198 1585 199 6698 38 932 229 321 17 49 123 200
+  144 180 79 21 25 173 875 280 256 1030 4585 1445 985 225 1635 51
+  49 14 1328 1135 1819 149 246 77 101 697 646 66 5327 99 788 71
+  1085 1006 259 304 3811 311 22 861 88 483 95 198 133 119 254 196
+  558 304 110 138 264 82 288 42572 170 570 71 468 105 261 1009 48
   112 62 32 1075 1263 218 661 159 1075 394 23 100 132 873 697 73
   67 177 164 157 697 351 1425 1402 4452 280 902 909 448 33 56 60
   85 182 1746 81 287 172 275 181 124 39 178 973 542 106 1112 460
   47 96 15 618 112 138 139 28 103 730 1204 206 190 85 198 935
-  180 464 217 21318 103 2128 143 117 67 84 64 705 19 141 25 24
+  180 464 217 78071 103 2128 143 117 67 84 64 705 19 141 25 24
   223 282 473 759 117 330 217 1018 62 94 684 665 2149 411 215 333
-  2663 154 76 120 885 1515 39 239 74 320 1322 1184 100 95 569 289
+  8593 154 76 120 885 5448 39 239 74 320 1322 1184 100 95 569 289
   64 70 1908 539 208 228 177 106 574 138 5493 90 3164 83 887 382
-  198 123 692 490 45 3411 184 37 130 33 90 755 79 1341 8677 7448
-  196 30 235 223 1793
+  198 123 692 490 45 12400 184 37 130 33 90 755 79 1341 30900 7448
+  196 30 235 223 5975
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED
@@ -856,6 +895,10 @@ REPO_WEIGHTS_SEC=(
 # so every repo produces a unique output and is scanned exactly once in one shard.
 # Auto-detection is unioned with PINNED_COLLISION_NAMES (below) so that removing
 # one side of a collision cannot silently rename the survivor's report.
+
+# The default corpus and its positional weights, kept for the on-demand market
+# decision on an MG_REPOS_FILE supplement (a rerun names corpus URLs).
+CORPUS_REPOS=("${REPOS[@]}")
 
 # ── MG_REPOS_FILE override (targeted scans, e.g. a Java-only confirm run) ──
 # When MG_REPOS_FILE points at a newline-separated list of git URLs, REPLACE the
@@ -882,6 +925,17 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
     SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
   done
 fi
+
+# ── Repository lists travel through S3, not user data (L118d) ──
+# Each shard's repos.txt is uploaded and read back before its launch; the
+# instance downloads it and checks its SHA-256 against M (the shard map hash)
+# before anything else, so the payload no longer grows with the repo count.
+# The round corpus object (the final REPOS, after any MG_REPOS_FILE override)
+# lets the sourced shard helper refuse a list naming a repository outside the
+# round before any clone (run_active_findings_shard.sh); keeping that check out
+# of user data keeps the payload under the 90% line with 40-character rounds.
+CORPUS_KEY="${ROUND}/_corpus.txt"
+CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | shasum -a 256 | awk '{print $1}')
 
 # ── MG_REPO_PINS_FILE — pin each clone to an exact commit (default: OFF) ──
 # A round that must reproduce an EARLIER round's exact source lines (a re-scan
@@ -1033,6 +1087,47 @@ if [ -n "${MG_REPOS_FILE:-}" ]; then
   done
 fi
 
+# Forecast seconds for one repo URL from the default-corpus weight table, or
+# empty when the URL is outside it (or the table is not index-aligned).
+repo_weight_seconds() {
+  local _url="$1" _w=0
+  [ "${#REPO_WEIGHTS_SEC[@]}" -eq "${#CORPUS_REPOS[@]}" ] || return 0
+  while [ "${_w}" -lt "${#CORPUS_REPOS[@]}" ]; do
+    if [ "${CORPUS_REPOS[$_w]}" = "${_url}" ]; then
+      printf '%s' "${REPO_WEIGHTS_SEC[$_w]}"; return 0
+    fi
+    _w=$(( _w + 1 ))
+  done
+}
+
+# Choose shard k's market (0-based index). Sets SHARD_MARKET (spot|on-demand)
+# and SHARD_PLANNED_MIN (planned minutes, or "unknown"). The default LPT path
+# uses SHARD_EST_MIN (floor of the summed weights / 60), so ">= m minutes" is
+# exactly "summed weights >= 60*m seconds". An MG_REPOS_FILE supplement sums the
+# same corpus weights by URL; a URL outside the corpus leaves the load unknown
+# and the shard stays spot (printed). Unset threshold: always spot.
+select_shard_market() {
+  local _k="$1" _sum=0 _x _wt
+  SHARD_MARKET="spot"
+  SHARD_PLANNED_MIN="${SHARD_EST_MIN[$_k]:-0}"
+  [ -n "$ONDEMAND_MIN_EST_MINUTES" ] || return 0
+  if [ -n "${MG_REPOS_FILE:-}" ]; then
+    for _x in ${SHARD_MEMBERS[$_k]}; do
+      _wt="$(repo_weight_seconds "${REPOS[$_x]}")"
+      if [ -z "${_wt}" ]; then
+        SHARD_PLANNED_MIN="unknown"
+        echo "WARN: S$(( _k + 1 )) planned load unknown (${REPOS[$_x]} has no corpus weight); market=spot" >&2
+        return 0
+      fi
+      _sum=$(( _sum + _wt ))
+    done
+    SHARD_PLANNED_MIN=$(( _sum / 60 ))
+  fi
+  if [ "${SHARD_PLANNED_MIN}" -ge "${ONDEMAND_MIN_EST_MINUTES}" ]; then
+    SHARD_MARKET="on-demand"
+  fi
+}
+
 # MG_PRINT_SPLIT — preview the shard plan (counts + est scan minutes) and exit
 # BEFORE any AWS call / launch. Lets you eyeball the balance for a given
 # NUM_SHARDS without spending a cent.
@@ -1045,10 +1140,78 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
     [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
     [ "${_m}" -lt "${_minm}" ] && _minm=${_m}
     _summ=$(( _summ + _m ))
-    printf '    S%-3d %3d repos  ~%3sm\n' "$(( _k + 1 ))" "${_c}" "${_m}"
+    if [ -n "$ONDEMAND_MIN_EST_MINUTES" ]; then
+      select_shard_market "${_k}"
+      printf '    S%-3d %3d repos  ~%3sm  market=%s\n' "$(( _k + 1 ))" "${_c}" "${_m}" "${SHARD_MARKET}"
+    else
+      printf '    S%-3d %3d repos  ~%3sm\n' "$(( _k + 1 ))" "${_c}" "${_m}"
+    fi
     _tot=$(( _tot + _c ))
   done
   echo ">>> placed ${_tot} repos"
+  if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] || [ -n "$PRINT_SPLIT_JSON" ]; then
+    # One line per (shard, repo) for the market summary and the plan JSON.
+    _plan_rows="$(
+      for ((_k=0; _k<NUM_SHARDS; _k++)); do
+        select_shard_market "${_k}" 2>/dev/null
+        for _x in ${SHARD_MEMBERS[$_k]}; do
+          printf '%s\t%s\t%s\t%s\t%s\n' "$(( _k + 1 ))" "${SHARD_MARKET}" \
+            "${SHARD_PLANNED_MIN}" "${REPOS[$_x]}" "$(repo_weight_seconds "${REPOS[$_x]}")"
+        done
+      done
+    )"
+    printf '%s\n' "${_plan_rows}" | python3 -c '
+import json, re, sys
+threshold, instance, od_rate, spot_rate, collisions, out, engine, round_id, reserve = sys.argv[1:10]
+shards = {}
+for line in sys.stdin.read().splitlines():
+    if not line:
+        continue
+    shard, market, planned, url, weight = line.split("\t")
+    org = re.sub(r".*github\.com/([^/]+)/.*", r"\1", url)
+    base = url.rsplit("/", 1)[-1].removesuffix(".git")
+    name = f"{org}-{base}" if base in collisions.split() else base
+    row = shards.setdefault(int(shard), {"shard": f"S{shard}", "market": market,
+                                         "planned_minutes": None if planned == "unknown" else int(planned),
+                                         "planned_seconds": 0, "repos": []})
+    row["repos"].append({"name": name, "url": url,
+                         "estimate_seconds": int(weight) if weight else None})
+    if weight and row["planned_seconds"] is not None:
+        row["planned_seconds"] += int(weight)
+    else:
+        row["planned_seconds"] = None
+markets = {"spot": [0, 0.0], "on-demand": [0, 0.0]}
+for row in shards.values():
+    # Instance-hours: planned scan minutes plus the 60-minute bootstrap/clone/
+    # build reserve used for MG_INSTANCE_MAX_MINUTES. Unknown loads price at 0.
+    hours = ((row["planned_minutes"] or 0) + int(reserve)) / 60
+    rate = float(od_rate if row["market"] == "on-demand" else spot_rate)
+    markets[row["market"]][0] += 1
+    markets[row["market"]][1] += hours * rate
+vcpu = 32 if instance == "c7g.8xlarge" else None
+if threshold:
+    od, spot = markets["on-demand"], markets["spot"]
+    od_vcpu = str(od[0] * vcpu) if vcpu else "unknown"
+    print(f">>> market split (MG_ONDEMAND_MIN_EST_MINUTES={threshold}): on-demand {od[0]} shards"
+          f" ({od_vcpu} vCPU) | spot {spot[0]} shards")
+    print(f">>> cost estimate (planned minutes + {reserve} min reserve per shard): on-demand ~USD {od[1]:.2f}"
+          f" @ USD {od_rate}/h (c7g.8xlarge us-east-1 on-demand list, 2026-11-03) | spot ~USD"
+          f" {spot[1]:.2f} @ USD {spot_rate}/h (launcher flat spot estimate) | total ~USD"
+          f" {od[1] + spot[1]:.2f}")
+    if instance != "c7g.8xlarge":
+        print(f">>> WARN: the on-demand constant prices c7g.8xlarge, not {instance}.")
+if out:
+    plan = {"schema_version": "metricguard.round_plan.v1", "round": round_id, "engine": engine,
+            "instance_type": instance, "ondemand_min_est_minutes": int(threshold) if threshold else None,
+            "estimate_unit": "seconds; REPO_WEIGHTS_SEC forecasts, not measurements",
+            "shards": [shards[k] for k in sorted(shards)]}
+    with open(out, "w") as stream:
+        json.dump(plan, stream, indent=2, sort_keys=True)
+        stream.write("\n")
+    print(f">>> plan JSON: {out}")
+' "$ONDEMAND_MIN_EST_MINUTES" "$INSTANCE_TYPE" "$ONDEMAND_HOURLY_USD" "$SPOT_HOURLY_USD" \
+      "$COLLISION_NAMES" "$PRINT_SPLIT_JSON" "$BRANCH" "$ROUND" "$BOOTSTRAP_RESERVE_MINUTES" || exit 2
+  fi
   # Floor stats require a weight table that is index-aligned with REPOS — see
   # LPT_WEIGHTED above. Unweighted paths (MG_REPOS_FILE override, count-mismatch
   # fallback) print the counts only rather than a misaligned "heaviest repo".
@@ -1118,6 +1281,69 @@ if [ -n "${ONLY_SHARDS_RAW}" ]; then
   fi
   ONLY_SHARDS="${_validated_only_shards% }"
   echo ">>> MG_ONLY_SHARDS set — launching ONLY shards: ${ONLY_SHARDS}"
+fi
+
+# The out-of-corpus repo-list check runs from the engine checkout's shard
+# helper; refuse an engine commit that predates it (L118e C1). No AWS call.
+SHARD_HELPER_CONTRACT_ARGS=()
+[ "$VALIDATE_USER_DATA_ONLY" != "1" ] || SHARD_HELPER_CONTRACT_ARGS=(--validation-only)
+python3 "$(dirname "$0")/preflight_shard_helper_contract.py" "$BRANCH" \
+  ${SHARD_HELPER_CONTRACT_ARGS[@]+"${SHARD_HELPER_CONTRACT_ARGS[@]}"} || {
+  echo "ERROR: shard helper contract preflight failed; no AWS state was changed." >&2
+  exit 2
+}
+
+# Limits versus the weight plan (L118e C3, L118f): every selected repo must fit
+# MG_SCAN_TIMEOUT and every selected shard's planned minutes plus the bootstrap
+# and upload reserves must fit MG_INSTANCE_MAX_MINUTES. MG_REPOS_FILE uses its
+# repos' corpus weights; a repo without one needs MG_UNSIZED_REPO_SECONDS or the
+# launch refuses. A launch refuses undersized limits before any AWS call unless
+# MG_ALLOW_UNDERSIZED_LIMITS=1 (warned, and recorded in _LAUNCH); a render warns.
+UNDERSIZED_LIMITS_OVERRIDE="${MG_ALLOW_UNDERSIZED_LIMITS:-0}"
+case "$UNDERSIZED_LIMITS_OVERRIDE" in
+  0|1) ;;
+  *) echo "ERROR: MG_ALLOW_UNDERSIZED_LIMITS must be 0 or 1." >&2; exit 2 ;;
+esac
+_need_repo_seconds=0; _need_instance_minutes=0; _unsized_repos=0
+for ((_k=0; _k<NUM_SHARDS; _k++)); do
+  if [ -n "$ONLY_SHARDS" ]; then
+    case " $ONLY_SHARDS " in *" $(( _k + 1 )) "*) ;; *) continue ;; esac
+  fi
+  _shard_load=0
+  for _x in ${SHARD_MEMBERS[$_k]}; do
+    if [ "$LPT_WEIGHTED" = "1" ]; then _wt="${REPO_WEIGHTS_SEC[$_x]}"; else _wt="$(repo_weight_seconds "${REPOS[$_x]}")"; fi
+    if [ -z "$_wt" ]; then
+      _unsized_repos=$(( _unsized_repos + 1 ))
+      [ -n "$UNSIZED_REPO_SECONDS" ] || continue
+      _wt="$UNSIZED_REPO_SECONDS"
+    fi
+    [ "$_wt" -le "$_need_repo_seconds" ] || _need_repo_seconds=$_wt
+    _shard_load=$(( _shard_load + _wt ))
+  done
+  _shard_minutes=$(( (_shard_load + 59) / 60 + BOOTSTRAP_RESERVE_MINUTES + UPLOAD_RESERVE_MINUTES ))
+  [ "$_shard_minutes" -le "$_need_instance_minutes" ] || _need_instance_minutes=$_shard_minutes
+done
+echo "Limits check: needs MG_SCAN_TIMEOUT>=${_need_repo_seconds} (set ${SCAN_TIMEOUT}) MG_INSTANCE_MAX_MINUTES>=${_need_instance_minutes} (set ${INSTANCE_MAX_MINUTES}; planned minutes + ${BOOTSTRAP_RESERVE_MINUTES} bootstrap + ${UPLOAD_RESERVE_MINUTES} upload)"
+if [ "$_unsized_repos" -gt 0 ]; then
+  if [ -n "$UNSIZED_REPO_SECONDS" ]; then
+    echo "Unsized repos: ${_unsized_repos} selected repos without a corpus weight are sized at MG_UNSIZED_REPO_SECONDS=${UNSIZED_REPO_SECONDS}"
+  elif [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    echo "WARNING: ${_unsized_repos} selected repos have no corpus weight; a launch refuses without MG_UNSIZED_REPO_SECONDS=<seconds>." >&2
+  else
+    echo "ERROR: ${_unsized_repos} selected repos have no corpus weight; set MG_UNSIZED_REPO_SECONDS=<seconds> to size them. No AWS state was changed." >&2
+    exit 2
+  fi
+fi
+if [ "$_need_repo_seconds" -gt "$SCAN_TIMEOUT" ] || [ "$_need_instance_minutes" -gt "$INSTANCE_MAX_MINUTES" ]; then
+  _limits_message="limits below the weight plan: need MG_SCAN_TIMEOUT>=${_need_repo_seconds} and MG_INSTANCE_MAX_MINUTES>=${_need_instance_minutes}"
+  if [ "$UNDERSIZED_LIMITS_OVERRIDE" = "1" ]; then
+    echo "WARNING: ${_limits_message}; accepted by MG_ALLOW_UNDERSIZED_LIMITS=1." >&2
+  elif [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    echo "WARNING: ${_limits_message}; a launch refuses without MG_ALLOW_UNDERSIZED_LIMITS=1." >&2
+  else
+    echo "ERROR: ${_limits_message}. Raise them or set MG_ALLOW_UNDERSIZED_LIMITS=1; no AWS state was changed." >&2
+    exit 2
+  fi
 fi
 
 GIT_COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "unknown")
@@ -1257,6 +1483,8 @@ fi
 # ──────────────────────────────────────────────────────────────────
 declare -a INSTANCE_IDS
 declare -a INSTANCE_SHARDS
+declare -a INSTANCE_MARKETS
+declare -a INSTANCE_PLANNED_MIN
 declare -a FAILED_SHARDS
 declare -a RECOVERY_PRIOR_ATTEMPTS
 declare -a RECOVERY_PRIOR_MARKERS
@@ -1273,6 +1501,12 @@ if [ -n "$USER_DATA_REPORT" ]; then
 fi
 
 # MG_ONLY_SHARDS was normalized and validated before AWS preflight above.
+
+shard_repo_list() {
+  for _list_member in ${SHARD_MEMBERS[$(( $1 - 1 ))]}; do
+    printf '%s\n' "${REPOS[$_list_member]}"
+  done
+}
 
 shard_map_sha() {
   _map_shard="$1"
@@ -1459,6 +1693,36 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   done
 fi
 
+# Resolve the round corpus object before any launch. A fresh run publishes it;
+# recovery verifies the original, or publishes it when an earlier launcher left
+# none. Either way it is read back and hashed; any mismatch launches nothing.
+if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  echo "Repository corpus: would write ${S3_BUCKET}/${CORPUS_KEY} sha256=${CORPUS_SHA256} (${#REPOS[@]} repos)"
+  if [ -n "$USER_DATA_DIR" ]; then
+    mkdir -p "$USER_DATA_DIR/repo-lists" && printf '%s\n' "${REPOS[@]}" > "$USER_DATA_DIR/repo-lists/_corpus.txt" || exit 2
+  fi
+else
+  _corpus_present=0
+  if [ -n "$ONLY_SHARDS" ]; then
+    _corpus_listing=$(aws s3 ls "${S3_BUCKET}/${CORPUS_KEY}" --region "$REGION" 2>&1)
+    _corpus_rc=$?
+    if [ "$_corpus_rc" -ne 0 ] && [ -n "$_corpus_listing" ]; then
+      echo "ERROR: unable to inspect ${S3_BUCKET}/${CORPUS_KEY}: ${_corpus_listing}" >&2; exit 2
+    fi
+    [ -z "$_corpus_listing" ] || _corpus_present=1
+  fi
+  if [ "$_corpus_present" = "0" ]; then
+    printf '%s\n' "${REPOS[@]}" | aws s3 cp - "${S3_BUCKET}/${CORPUS_KEY}" --region "$REGION" >/dev/null || {
+      echo "ERROR: repo_corpus_publish_failed: ${CORPUS_KEY}; no shard launched" >&2; exit 2;
+    }
+  fi
+  _corpus_readback=$(aws s3 cp "${S3_BUCKET}/${CORPUS_KEY}" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  [ "$_corpus_readback" = "$CORPUS_SHA256" ] || {
+    echo "ERROR: repo_corpus_unverified: ${CORPUS_KEY} read back as ${_corpus_readback}, expected ${CORPUS_SHA256}; no shard launched" >&2
+    exit 2
+  }
+fi
+
 # Resolve the round's one immutable pins object before any launch/quarantine.
 # Recovery reads and verifies it, and never replaces it. The per-shard _LAUNCH
 # identities below bind even an unpinned recovery to the original pins state.
@@ -1499,9 +1763,7 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   idx=$(( SHARD - 1 ))
   SHARD_MEMBER_IDX="${SHARD_MEMBERS[$idx]}"
   SHARD_COUNT=0
-  SHARD_REPO_LIST=""
   for i in ${SHARD_MEMBER_IDX}; do
-    SHARD_REPO_LIST="${SHARD_REPO_LIST}  \"${REPOS[$i]}\""$'\n'
     SHARD_COUNT=$(( SHARD_COUNT + 1 ))
   done
 
@@ -1512,7 +1774,8 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   fi
 
   select_shard_subnet "$SHARD"
-  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan) subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
+  select_shard_market "$idx"
+  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan) market=${SHARD_MARKET} subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
   SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
 
   # UserData notes (kept OUT of the heredoc: every byte inside it counts
@@ -1588,9 +1851,11 @@ trap active_shard_exit EXIT
 export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR=/tmp/mg_guard
 export MG_REPO_IDLE_SECONDS="${MG_REPO_IDLE_SECONDS:-600}"
 python3 -c 'import base64,zlib;open("/tmp/mg_stall_guard.py","wb").write(zlib.decompress(base64.b64decode("${GUARD_PAYLOAD}")))'
-SHARD_REPOS=(
-${SHARD_REPO_LIST}
-)
+_rf(){ FAILURE_REASON=repo_list_\$1;exit 1;}
+timeout 120 aws s3 cp "\$P/repos.txt" /tmp/mg_repos --region "\$REGION"||_rf fetch_failed
+echo "\$M  /tmp/mg_repos"|sha256sum -c --quiet -||_rf hash_mismatch
+[ -s /tmp/mg_repos ]||_rf empty
+SHARD_REPOS=();while read -r u;do SHARD_REPOS+=("\$u");done</tmp/mg_repos
 python3 /tmp/mg_stall_guard.py init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
 python3 /tmp/mg_stall_guard.py probe
 chmod -R a+rwX /tmp/mg_guard
@@ -1742,6 +2007,10 @@ USERDATA_EOF
     USER_DATA_WARNING_ROWS+=("S${SHARD}=${USER_DATA_BYTES}")
   fi
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    if [ -n "$USER_DATA_DIR" ]; then
+      mkdir -p "$USER_DATA_DIR/repo-lists" && shard_repo_list "$SHARD" > "$USER_DATA_DIR/repo-lists/shard-S${SHARD}.txt" || exit 2
+    fi
+    echo "  Repo list: repos.txt sha256=$(shard_repo_list "$SHARD" | shasum -a 256 | awk '{print $1}') (${SHARD_COUNT} repos) user data sha256=$(printf '%s' "$USER_DATA" | shasum -a 256 | awk '{print $1}')"
     continue
   fi
 
@@ -1757,14 +2026,35 @@ USERDATA_EOF
         exit 2
       }
   fi
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" \
+  # market/ondemand_min_est_minutes/subnet_spread are operational metadata
+  # (like subnet/az): recovery identity does not bind them; the round monitor
+  # carries the threshold and spread into its supplement command.
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
     }
-  for i in ${SHARD_MEMBER_IDX}; do printf '%s\n' "${REPOS[$i]}"; done \
-    | aws s3 cp - "${SHARD_S3_PREFIX}/repos.txt" --region "$REGION" >/dev/null || exit 2
+  # The instance trusts only a repos.txt whose SHA-256 equals M: upload it,
+  # read it back and hash it before run-instances. Unverified -> this shard
+  # does not launch; it gets a terminal _FAILED for its own attempt, so
+  # MG_ONLY_SHARDS can recover it (a prior marker is already archived above).
+  _list_readback=""
+  if shard_repo_list "$SHARD" | aws s3 cp - "${SHARD_S3_PREFIX}/repos.txt" --region "$REGION" >/dev/null; then
+    _list_readback=$(aws s3 cp "${SHARD_S3_PREFIX}/repos.txt" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  fi
+  if [ "$_list_readback" != "$SHARD_MAP_SHA" ]; then
+    echo "  FAILED S${SHARD}: repo_list_upload_unverified (repos.txt read back as ${_list_readback:-unreadable}, map ${SHARD_MAP_SHA}); not launched"
+    if [ -n "$PRIOR_ATTEMPT" ]; then
+      aws s3 rm "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" --region "$REGION" >/dev/null || true
+    fi
+    printf 'SHARD_S%s_FAILED reason=repo_list_upload_unverified exit=2 expected=%s requested_engine=%s engine=unverified map=%s attempt=%s\n' \
+      "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
+      | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
+        echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
+    FAILED_SHARDS+=("$SHARD")
+    continue
+  fi
   if [ -n "$PRIOR_ATTEMPT" ]; then
     aws s3 rm "${SHARD_S3_PREFIX}/${PRIOR_MARKER}" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to quarantine prior S${SHARD} terminal marker." >&2
@@ -1780,11 +2070,15 @@ USERDATA_EOF
     fi
   fi
 
+  # On-demand omits the market option entirely; spot argv is unchanged. The
+  # empty-array guard keeps bash 3.2 `set -u` from rejecting an empty expansion.
+  MARKET_ARGS=(--instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}')
+  [ "${SHARD_MARKET:-spot}" != "on-demand" ] || MARKET_ARGS=()
   INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
     --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" \
-    --instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}' \
+    ${MARKET_ARGS[@]+"${MARKET_ARGS[@]}"} \
     --key-name "$KEY_NAME" \
     --security-group-ids "$SG_ID" \
     --subnet-id "$SHARD_SUBNET_ID" \
@@ -1801,6 +2095,8 @@ USERDATA_EOF
   if echo "$INSTANCE_ID" | grep -q "^i-"; then
     INSTANCE_IDS+=("$INSTANCE_ID")
     INSTANCE_SHARDS+=("$SHARD")
+    INSTANCE_MARKETS+=("${SHARD_MARKET:-spot}")
+    INSTANCE_PLANNED_MIN+=("${SHARD_PLANNED_MIN:-0}")
     echo "  Launched: $INSTANCE_ID subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
   else
     echo "  FAILED S${SHARD}: $INSTANCE_ID"
@@ -1861,7 +2157,16 @@ echo "  ${TOTAL_REPOS} repos | ${INSTANCE_TYPE} (ARM64 Graviton3, ${WORKERS} wor
 if [ -n "${LAUNCHED_SHARDS}" ]; then
   echo "  Launched shards: ${LAUNCHED_SHARDS}"
 fi
+if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+  # Price each launched shard by its market: planned minutes + bootstrap reserve.
+  printf '%s\n' "${INSTANCE_MARKETS[@]}" | paste - <(printf '%s\n' "${INSTANCE_PLANNED_MIN[@]}") \
+    | awk -F '\t' -v od="$ONDEMAND_HOURLY_USD" -v sp="$SPOT_HOURLY_USD" -v t="$ONDEMAND_MIN_EST_MINUTES" -v b="$BOOTSTRAP_RESERVE_MINUTES" '
+      { m = ($2 ~ /^[0-9]+$/) ? $2 : 0; h = (m + b) / 60
+        if ($1 == "on-demand") { n_od++; c_od += h * od; r_od += od } else { n_sp++; c_sp += h * sp; r_sp += sp } }
+      END { printf "  Cost (MG_ONDEMAND_MIN_EST_MINUTES=%s): on-demand %d x $%s/h (c7g.8xlarge us-east-1 on-demand list, 2026-11-03) = $%.2f/hr ~$%.2f | spot %d x $%s/h = $%.2f/hr ~$%.2f | ~$%.2f total (planned minutes + %d min per shard)\n", t, n_od, od, r_od, c_od, n_sp, sp, r_sp, c_sp, c_od + c_sp, b }'
+else
 echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
+fi
 echo "================================================================"
 
 declare -a SHARD_IPS
@@ -1895,7 +2200,10 @@ echo ""
 echo "Check done:  aws s3 ls ${S3_BUCKET}/${ROUND}/ --recursive | grep _DONE"
 echo "Upload loss: ${S3_BUCKET}/${ROUND}/shard-S*/_UPLOAD_FAILED"
 echo "Spot loss:   ${S3_BUCKET}/${ROUND}/shard-S*/_SPOT_INTERRUPTED"
-echo "Recover terminal shards only: MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
+RECOVERY_KEEP=""
+[ -z "$ONDEMAND_MIN_EST_MINUTES" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_ONDEMAND_MIN_EST_MINUTES=${ONDEMAND_MIN_EST_MINUTES} "
+[ "$SUBNET_SPREAD" != "1" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_SCAN_SUBNET_SPREAD=1 "
+echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"
