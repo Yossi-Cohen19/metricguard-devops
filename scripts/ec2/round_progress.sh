@@ -75,7 +75,9 @@ while true; do
 
   echo "RUNNING:"
   for s in $running; do
-    newest=$(echo "$listing" | grep "/${s}/" | sort -k1,2 | tail -1)
+    # || true: a shard that has synced nothing yet must not end the dashboard
+    # (grep's no-match status would trip set -e through pipefail).
+    newest=$(echo "$listing" | grep "/${s}/" | sort -k1,2 | tail -1 || true)
     if [ -z "$newest" ]; then
       echo "  $s  — no artifacts synced yet"
       continue
