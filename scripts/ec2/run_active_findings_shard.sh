@@ -35,6 +35,58 @@ printf '%s\n' "${SHARD_REPOS[@]}" | grep -qvxF -f /tmp/mg_corpus || _outside_rc=
 FAILURE_REASON="$_prior_failure_reason"
 # mg-shard-contract: repo-list-corpus-v1 end
 
+# Profile credentials were needed for the clone. Confirm IMDSv2 sees the role,
+# then clear the SSM agent's credential retry back-off before building engines.
+set +x
+_ssm_role=""
+for _ssm_try in {1..12}; do
+  _ssm_token=$(curl -fsS --connect-timeout 1 --max-time 2 -X PUT \
+    -H 'X-aws-ec2-metadata-token-ttl-seconds: 60' http://169.254.169.254/latest/api/token) || _ssm_token=""
+  if [ -n "$_ssm_token" ]; then
+    _ssm_role=$(curl -fsS --connect-timeout 1 --max-time 2 \
+      -H "X-aws-ec2-metadata-token: $_ssm_token" \
+      http://169.254.169.254/latest/meta-data/iam/security-credentials/) || _ssm_role=""
+  fi
+  [ -z "$_ssm_role" ] || break
+  sleep 1
+done
+if [ -n "$_ssm_role" ]; then
+  systemctl restart amazon-ssm-agent || true
+else
+  echo "WARNING: SSM profile credentials not visible in IMDSv2"
+fi
+unset _ssm_token _ssm_role
+echo "SSM agent: $(systemctl is-active amazon-ssm-agent || true)"
+set -x
+
+# The pinned checkout holds the same positional weight table as the launcher.
+# Record per-repository forecasts without spending user-data bytes. Unknown
+# probe repositories retain the guard's 1800-second minimum overdue threshold.
+python3 - <<'PY_WEIGHTS' || echo "WARNING: forecast weights unavailable; overdue floor 1800 s" >&2
+import json
+import os
+import re
+from pathlib import Path
+
+source = Path("scripts/ec2/open_ec2_active_findings_scan.sh").read_text()
+repos = re.findall(r'^\s*"(https://github\.com/[^"\s]+\.git)"',
+                   source.split("\nREPOS=(", 1)[1].split("\n)", 1)[0], re.M)
+table = source.split("\nREPO_WEIGHTS_SEC=(", 1)[1].split("\n)", 1)[0]
+weights = [int(n) for line in table.splitlines() if not line.strip().startswith("#")
+           for n in line.split()]
+assert len(repos) == len(weights), "forecast table must match corpus"
+# Boot Python can be 3.9; the length check supplies zip strictness.
+estimates = dict(zip(repos, weights))
+path = Path(os.environ["MG_GUARD_DIR"]) / "repo_status.json"
+manifest = json.loads(path.read_text())
+for row in manifest["repos"]:
+    row["estimate_seconds"] = estimates.get(row["url"])
+temp = path.with_suffix(".weights.tmp")
+temp.write_text(json.dumps(manifest, sort_keys=True) + "\n")
+temp.replace(path)
+PY_WEIGHTS
+
+
 # The launcher has already fetched and hash-verified the round pins before
 # cloning the engine. Validate the complete object and this shard's coverage
 # before any source-repository clone; a missing pin must never scan branch HEAD.
@@ -62,12 +114,14 @@ PY_PINS
   FAILURE_REASON=bootstrap_or_upload_failure
 fi
 
+
 mg_guard engine-install "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash -c '
 python3.11 -m venv .venv && source .venv/bin/activate && {
 pip install -q --no-cache-dir --upgrade pip && {
 pip install -q --no-cache-dir -e ".[pro]" ||
 pip install -q --no-cache-dir -e ".[semgrep,rich]" ||
-pip install -q --no-cache-dir -e .; }; }'
+pip install -q --no-cache-dir -e .; }; } && {
+pip install -q --no-cache-dir py-spy || echo "WARNING: optional py-spy install failed"; }'
 # shellcheck source=/dev/null
 source .venv/bin/activate
 echo "=== pip install done ==="

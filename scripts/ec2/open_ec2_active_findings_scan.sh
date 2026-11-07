@@ -271,10 +271,20 @@ USER_DATA_WARNING_BYTES=$((
 
 # Embed the actual guard, rather than a second bootstrap implementation.
 GUARD_PAYLOAD=$(python3 - "$(dirname "$0")/stall_guard.py" <<'PY'
-import base64, io, pathlib, sys, tokenize, zlib
-source = pathlib.Path(sys.argv[1]).read_text()
-tokens = [t for t in tokenize.generate_tokens(io.StringIO(source).readline) if t.type != tokenize.COMMENT]
-source = "\n".join(line for line in tokenize.untokenize(tokens).splitlines() if line.strip())
+import ast, base64, pathlib, sys, zlib
+# The pre-clone copy needs executable code, not type metadata. Keep the typed
+# source in the checkout; AST unparse also removes comments and blank lines.
+class RuntimeOnly(ast.NodeTransformer):
+    def visit_arg(self, node):
+        node.annotation = None
+        return node
+    def visit_FunctionDef(self, node):
+        node.returns = None
+        return self.generic_visit(node)
+    def visit_AnnAssign(self, node):
+        return ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
+tree = RuntimeOnly().visit(ast.parse(pathlib.Path(sys.argv[1]).read_text()))
+source = ast.unparse(ast.fix_missing_locations(tree))
 print(base64.b64encode(zlib.compress(source.encode(), 9)).decode())
 PY
 ) || exit 2
@@ -1474,6 +1484,8 @@ if [ -z "$PROFILE_ARN" ] || [ "$PROFILE_ARN" = "None" ]; then
     --policy-arn arn:aws:iam::aws:policy/AmazonS3FullAccess 2>/dev/null || true
   aws iam attach-role-policy --role-name "$PROFILE_NAME" \
     --policy-arn arn:aws:iam::aws:policy/SecretsManagerReadWrite 2>/dev/null || true
+  aws iam attach-role-policy --role-name "$PROFILE_NAME" \
+    --policy-arn arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore 2>/dev/null || true
   aws iam create-instance-profile --instance-profile-name "$PROFILE_NAME" > /dev/null 2>&1 || true
   aws iam add-role-to-instance-profile --instance-profile-name "$PROFILE_NAME" --role-name "$PROFILE_NAME" 2>/dev/null || true
   echo "Waiting 10s for IAM propagation..."
@@ -1896,6 +1908,7 @@ echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM
 PKGS="python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
 echo "=== dnf/yum install done ==="
+systemctl enable --now amazon-ssm-agent || true
 
 mg_guard boot-go ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz'
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
@@ -2155,6 +2168,61 @@ else
   echo "Skipped current_scan sidecar for probe/test corpus override."
 fi
 
+# mg-ssm-registration begin
+# Bound both elapsed time and attempts (including when sleep is stubbed in QA).
+SSM_STATUS_FILE=$(mktemp) || exit 2
+LAUNCH_LOG="${MG_LAUNCH_LOG:-${TMPDIR:-/tmp}/metricguard-${ROUND}-launch.log}"
+SSM_ONLINE=""
+SSM_END=$(( SECONDS + 600 ))
+if [ "$LAUNCHED_SHARD_COUNT" -gt 0 ]; then
+  for _ssm_attempt in $(seq 1 61); do
+    for _ssm_id in "${INSTANCE_IDS[@]}"; do
+      printf '%s\n' "$SSM_ONLINE" | grep -xF -- "$_ssm_id" >/dev/null && continue
+      _ssm_remaining=$(( SSM_END - SECONDS ))
+      [ "$_ssm_remaining" -gt 0 ] || break
+      _ssm_rows=$(AWS_MAX_ATTEMPTS=1 python3 - "$_ssm_remaining" \
+        aws ssm describe-instance-information \
+        --region "$REGION" --filters "Key=InstanceIds,Values=${_ssm_id}" \
+        --query 'InstanceInformationList[].[InstanceId,PingStatus]' --output text \
+        --cli-connect-timeout 5 --cli-read-timeout 10 2>/dev/null <<'PY_SSM'
+import subprocess, sys
+try:
+    result = subprocess.run(sys.argv[2:], capture_output=True, text=True,
+                            timeout=int(sys.argv[1]), check=False)
+except subprocess.TimeoutExpired:
+    sys.exit(1)
+sys.stdout.write(result.stdout)
+sys.exit(result.returncode)
+PY_SSM
+      ) || _ssm_rows=""
+      # Isolate an unregistered id/API error; retain each positive receipt.
+      if printf '%s\n' "$_ssm_rows" | awk -v id="$_ssm_id" '$1 == id && $2 == "Online" {ok=1} END {exit !ok}'; then
+        SSM_ONLINE="${SSM_ONLINE}${_ssm_id}
+"
+      fi
+    done
+    _ssm_missing=0
+    for _ssm_id in "${INSTANCE_IDS[@]}"; do
+      printf '%s\n' "$SSM_ONLINE" | grep -xF -- "$_ssm_id" >/dev/null || _ssm_missing=1
+    done
+    [ "$_ssm_missing" = 1 ] && [ "$SECONDS" -lt "$SSM_END" ] || break
+    [ "$_ssm_attempt" -lt 61 ] || break
+    _ssm_sleep=$(( SSM_END - SECONDS ))
+    [ "$_ssm_sleep" -gt 10 ] && _ssm_sleep=10
+    [ "$_ssm_sleep" -le 0 ] || sleep "$_ssm_sleep"
+  done
+  for ((_ssm_i=0; _ssm_i<LAUNCHED_SHARD_COUNT; _ssm_i++)); do
+    _ssm_status=NOT-REGISTERED
+    printf '%s\n' "$SSM_ONLINE" | grep -xF -- "${INSTANCE_IDS[$_ssm_i]}" >/dev/null && _ssm_status=Online
+    printf 'SSM S%s %s %s\n' "${INSTANCE_SHARDS[$_ssm_i]}" "${INSTANCE_IDS[$_ssm_i]}" "$_ssm_status"
+  done | tee -a "$LAUNCH_LOG" > "$SSM_STATUS_FILE"
+  cat "$SSM_STATUS_FILE"
+  echo "SSM registration log: $LAUNCH_LOG"
+  aws s3 cp "$SSM_STATUS_FILE" "${S3_BUCKET}/${ROUND}/_ssm_status.txt" \
+    --region "$REGION" --only-show-errors || echo "WARNING: SSM status upload failed" >&2
+fi
+# mg-ssm-registration end
+
 # Cost estimate at ~$0.60/hr spot for c7g.16xlarge × launched shards.
 # 5h estimated wall (vs r953-only 3.5h baseline).
 HOURLY=$(printf '%.2f' "$(echo "${LAUNCHED_SHARD_COUNT} * 0.60" | bc)")
@@ -2191,7 +2259,10 @@ for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
   SHARD_IPS[i]="$PUBLIC_IP"
   echo ""
   echo "  Shard S${SHARD}: ${IID} — ${PUBLIC_IP}"
-  echo "    SSH: ssh -o StrictHostKeyChecking=no -i ~/.ssh/${KEY_NAME}.pem ec2-user@${PUBLIC_IP}"
+  echo "    SSH: bash scripts/ec2/ssh_shard.sh --round ${ROUND} ${SHARD}"
+  if ! printf '%s\n' "$SSM_ONLINE" | grep -xF -- "$IID" >/dev/null; then
+    echo "    WARNING: SSM NOT-REGISTERED; check amazon-ssm-agent and AmazonSSMManagedInstanceCore, then retry: bash scripts/ec2/ssh_shard.sh --round ${ROUND} ${SHARD}"
+  fi
   echo "    Log: sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log"
 done
 fi
@@ -2201,9 +2272,10 @@ echo "Tail logs:"
 if [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
 for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
   SHARD="${INSTANCE_SHARDS[$i]}"
-  echo "  S${SHARD}: ssh -o StrictHostKeyChecking=no -o ServerAliveInterval=60 -o ServerAliveCountMax=10 -i ~/.ssh/${KEY_NAME}.pem ec2-user@${SHARD_IPS[$i]} \"sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log\""
+  echo "  S${SHARD}: bash scripts/ec2/ssh_shard.sh --round ${ROUND} ${SHARD} sudo tail -f /var/log/metricguard-shard-S${SHARD}-active.log"
 done
 fi
+rm -f "$SSM_STATUS_FILE"
 
 echo ""
 echo "Check done:  aws s3 ls ${S3_BUCKET}/${ROUND}/ --recursive | grep _DONE"

@@ -47,7 +47,8 @@ def update_repo(repo: str, **updates: Any) -> None:
 
 
 def heartbeat(
-    state: str, repo: str, phase: str, elapsed: float, age: float, cpu_available: bool | None = None
+    state: str, repo: str, phase: str, elapsed: float, age: float, cpu_available: bool | None = None,
+    stacks: str = "",
 ) -> None:
     manifest = load_manifest()
     if phase == "shard-wrapper" and state == "STARTED":
@@ -66,6 +67,7 @@ def heartbeat(
             "last_progress_age_seconds": round(age, 3),
             "updated_at": time.time(),
             "cpu_observation_available": cpu_available,
+            "stacks": stacks,
         },
     )
 
@@ -129,12 +131,62 @@ def group_signal(group: int, sig: int) -> None:
         return
 
 
+class StackSampler:
+    # Signal only our registered child; serialize dumps before termination.
+    def __init__(self, pid: int, repo: str) -> None:
+        self.pid, self.repo = pid, repo
+        self.samples = 0
+        self.last = float("-inf")
+        self.utc = "never"
+        self.next_sample = 0.0
+
+    def overdue_tick(self, elapsed: float, estimate: float) -> bool:
+        # Reserve the twelfth sample for termination, even on a very long run.
+        if elapsed < max(2 * estimate, 1800, self.next_sample) or self.samples >= 11:
+            return False
+        if self.sample(time.monotonic()):
+            self.next_sample = elapsed + 600
+            return True
+        return False
+
+    def sample(self, now: float, *, killing: bool = False) -> bool:
+        if self.samples >= 12 or not (state_dir() / f"stack-ready-{self.pid}").exists():
+            return False
+        if now - self.last < 0.5:
+            if not killing:
+                return False
+            time.sleep(0.5 - (now - self.last))
+        path = state_dir() / f"{self.repo}.python-stacks.txt"
+        before = path.stat().st_size if path.exists() else 0
+        try:
+            os.kill(self.pid, signal.SIGUSR1)
+        except ProcessLookupError:
+            return False
+        self.last = time.monotonic()
+        self.samples += 1
+        self.utc = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        # A kill must wait for the handler's write, rather than racing TERM.
+        end = self.last + (2 if killing else 0.5)
+        size = before
+        while time.monotonic() < end:
+            time.sleep(min(0.05, max(0, end - time.monotonic())))
+            current = path.stat().st_size if path.exists() else 0
+            if current > before and current == size:
+                break
+            size = current
+        return True
+
+    def line(self) -> str:
+        return f"STACKS repo={self.repo} samples={self.samples} last={self.utc}"
+
+
 def stop_tree(
     child: subprocess.Popen[bytes],
     known: dict[int, tuple[int, int, float]],
     grace: float,
     evidence: Path,
     gentle: bool = True,
+    sampler: StackSampler | None = None,
 ) -> None:
     # Signal only the handler registered by our python-entry bootstrap. Never
     # guess which signal an arbitrary child supports (SIGQUIT kills Python).
@@ -146,11 +198,9 @@ def stop_tree(
     )
     ready = state_dir() / f"stack-ready-{child.pid}"
     if ready.exists():
-        try:
-            os.kill(child.pid, signal.SIGUSR1)
-            time.sleep(0.1)
-        except ProcessLookupError:
-            pass
+        (sampler or StackSampler(child.pid, evidence.name.removesuffix(".stacks.json"))).sample(
+            time.monotonic(), killing=True
+        )
     else:
         # Boot programs have no Python handler. Capture available kernel stacks
         # without invoking a debugger or inspecting command lines.
@@ -193,7 +243,12 @@ def run_step(
     if repo:
         update_repo(repo, status="RUNNING", scanned=False, phase=phase)
     heartbeat("STARTED", repo, phase, 0, 0)
+    estimate = next(
+        (row.get("estimate_seconds") or 0 for row in load_manifest()["repos"] if row["name"] == repo),
+        0,
+    )
     child = subprocess.Popen(command, start_new_session=True)
+    sampler = StackSampler(child.pid, repo)
     totals: dict[int, float] = {}
     known: dict[int, tuple[int, int, float]] = {}
     previous_cpu = 0.0
@@ -252,10 +307,15 @@ def run_step(
                 stopped = "TIMED_OUT"
             elif age >= idle and cpu_available:
                 stopped = "STALLED"
-            heartbeat(stopped or "STARTED", repo, current_phase, elapsed, age, cpu_available)
+            if repo and not stopped:
+                sampler.overdue_tick(elapsed, estimate)
+            heartbeat(stopped or "STARTED", repo, current_phase, elapsed, age, cpu_available,
+                      sampler.line() if repo else "")
             if stopped:
                 evidence = state_dir() / f"{repo or phase}.stacks.json"
-                stop_tree(child, known, grace, evidence, phase != "shard-wrapper")
+                stop_tree(child, known, grace, evidence, phase != "shard-wrapper", sampler)
+                heartbeat(stopped, repo, current_phase, elapsed, age, cpu_available,
+                          sampler.line() if repo else "")
                 if repo:
                     update_repo(
                         repo,
@@ -288,6 +348,7 @@ def run_step(
             current_phase,
             time.monotonic() - start,
             time.monotonic() - last,
+            stacks=sampler.line() if repo else "",
         )
         return rc if rc >= 0 else 128 - rc
     finally:
@@ -300,6 +361,7 @@ def run_step(
                 grace,
                 state_dir() / "guard_error.stacks.json",
                 phase != "shard-wrapper",
+                sampler,
             )
 
 
@@ -357,7 +419,7 @@ def main() -> int:
         import runpy
 
         repo, script = sys.argv[2:4]
-        with (state_dir() / f"{repo}.python-stacks.txt").open("w") as stream:
+        with (state_dir() / f"{repo}.python-stacks.txt").open("a") as stream:
             faulthandler.register(signal.SIGUSR1, file=stream, all_threads=True)
             (state_dir() / f"stack-ready-{os.getpid()}").touch()
             sys.argv = [script, *sys.argv[4:]]
