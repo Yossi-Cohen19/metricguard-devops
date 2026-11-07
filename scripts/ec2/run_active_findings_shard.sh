@@ -219,6 +219,25 @@ SHARD_PREFIX="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
 FAILURE_PREFIX="${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-failed"
 REPORT_PROGRESS_PREFIX="${SHARD_PREFIX}/attempt-${ATTEMPT_ID}-in-progress/reports"
 mg_start_incremental_report_uploader "$REPORT_DIR" "$REPORT_PROGRESS_PREFIX"
+# This helper runs from the pinned checkout: zero added user-data bytes.
+mg_stop_live_scan_uploader() {
+  if [ -n "${SCAN_LIVE_UPLOAD_PID:-}" ]; then
+    kill -TERM "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || true
+    # A broken optional observer must never hold up _DONE or the EXIT trap.
+    local poll
+    for poll in {1..100}; do
+      kill -0 "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || true
+    wait "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || true
+    SCAN_LIVE_UPLOAD_PID=""
+  fi
+}
+python3 scripts/ec2/live_scan_uploader.py "$SHARD_PREFIX" "$REGION" \
+  </dev/null >/dev/null 2>&1 &
+SCAN_LIVE_UPLOAD_PID=$!
+
 set +e
 # The login shell drops the root environment, so forward this switch explicitly.
 # Unset keeps the pinned engine's default, including on recovery launches.
@@ -232,6 +251,12 @@ fi
 # 2026-09-10 (coordinator, gomodflags C3): this `su -` login-shell boundary and its closed re-export allowlist are LOAD-BEARING — the root shell above exports GOFLAGS=-mod=mod for the private-module clone, and an ambient -mod=mod reaching a workspace-mode `go list` zeroes Go SSA on every multi-module repo (Mattermost: 183 findings → 0, 638 type errors). The allowlist omits GOFLAGS by accident; keep it omitted (never `sudo -E`, never `su` without the dash). The engine now also strips `-mod=` itself in workspace mode (go_scanner.py, `_GO_MOD_FLAG_RE`).
 python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${SOURCE_NAMESPACE_MEMO_ENV} && ${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=$?
+mg_stop_live_scan_uploader
+# Attempt the terminal snapshot while mandatory validation/publication runs.
+# This never blocks that work; teardown below cancels a still-running copy.
+python3 scripts/ec2/live_scan_uploader.py "$SHARD_PREFIX" "$REGION" --once \
+  </dev/null >/dev/null 2>&1 &
+SCAN_LIVE_UPLOAD_PID=$!
 set -e
 echo "=== Scan exit: ${SCAN_EXIT} ==="
 GUARD_STATE=FAILED
@@ -323,8 +348,8 @@ fi
 mg_s3_cp_retry /var/log/metricguard-shard-S"${SHARD}"-active.log \
   "$SHARD_PREFIX/shard-S${SHARD}.log" || true
 if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
-  aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
-    "$SHARD_PREFIX/scan_task_slow_census.jsonl" --region "$REGION" || true
+  timeout 15 aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
+    "$SHARD_PREFIX/scan_task_slow_census.jsonl" --region "$REGION" --only-show-errors || true
 fi
 if [ -n "$MG_M2_S3_CACHE" ] && [ -d /home/ec2-user/.m2/repository ]; then
   timeout 900 aws s3 sync /home/ec2-user/.m2/repository "$MG_M2_S3_CACHE" \
@@ -334,6 +359,9 @@ python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-ac
 mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
 mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
 [ ! -e /tmp/mg_watchdog_fired ] || exit 124
+if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
+  mg_stop_live_scan_uploader
+fi
 mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" || {
   export FAILURE_REASON="done_marker_upload_failed"
   printf '%s\n' done_marker > /tmp/mg_upload_failure_stage

@@ -35,6 +35,8 @@ metricguard_terminal_shard_marker() {
 
 metricguard_filter_live_log() {
   sed -E \
+    -e '/^Completed [0-9.]+ [A-Za-z]+\/[0-9.]+ [A-Za-z]+ .*remaining[[:space:]]*upload: .*$/d' \
+    -e '/^upload: .+ to s3:\/\/.+$/d' \
     -e '/^\+ true$/d' \
     -e '/^\+ sleep 10$/d' \
     -e '/^\+ aws s3 cp .*\/shard-S[0-9]+\.live\.log --region [^ ]+ --only-show-errors$/d' \
@@ -126,7 +128,7 @@ metricguard_monitor_shard_via_s3() {
   download=$(mktemp "/tmp/metricguard-${shard_id}-tail.XXXXXX") || return 2
 
   while true; do
-    metricguard_repaint_live_frame \
+    metricguard_emit_s3_log_delta \
       "${live_log}" "${region}" "${download}" "${cursor}"
     cursor="${METRICGUARD_LOG_CURSOR}"
     live_log_available="${METRICGUARD_LOG_AVAILABLE}"

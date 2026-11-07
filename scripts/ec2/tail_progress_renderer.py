@@ -20,7 +20,7 @@ import re
 import sys
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][0-9A-Za-z]|\x1bc")
-_TOKEN_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=([^\s]+)")
+_TOKEN_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=('(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|[^\s]+)")
 _BANNER_RE = re.compile(r"\[(\d+)/(\d+)\]\s+Scanning:\s+(\S+)")
 
 
@@ -69,10 +69,11 @@ class ShardState:
         if (
             "SCAN_WRAPPER_HEARTBEAT" in line
             or "SCAN_WRAPPER_PHASE" in line
+            or "SCAN_PROGRESS" in line
             or "SCAN_PHASE" in line
             or "SCAN_RESULT" in line
         ):
-            toks = dict(_TOKEN_RE.findall(line))
+            toks = {key: value.strip("\"\'") for key, value in _TOKEN_RE.findall(line)}
         if not toks:
             return False
 
@@ -81,6 +82,15 @@ class ShardState:
             self.repo = repo
             changed = True
 
+        if "SCAN_PROGRESS" in line:
+            self.phase = "Scanning"
+            changed = True
+        completed = toks.get("completed", "")
+        if "/" in completed:
+            done, total = completed.split("/", 1)
+            if _to_int(done) is not None and _to_int(total) is not None:
+                self.completed, self.tasks_total = int(done), int(total)
+                changed = True
         phase = toks.get("phase")
         if phase:
             self.phase = phase

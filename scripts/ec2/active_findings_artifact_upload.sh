@@ -183,7 +183,16 @@ mg_stop_incremental_report_uploader() {
   local report_dir="$1" destination="$2"
   touch "$MG_REPORT_UPLOAD_STOP"
   pkill -P "${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
-  wait "${REPORT_UPLOAD_PID:-}" 2>/dev/null || true
+  if [ -n "${REPORT_UPLOAD_PID:-}" ]; then
+    kill -TERM "$REPORT_UPLOAD_PID" 2>/dev/null || true
+    local poll
+    for poll in {1..100}; do
+      kill -0 "$REPORT_UPLOAD_PID" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL "$REPORT_UPLOAD_PID" 2>/dev/null || true
+    wait "$REPORT_UPLOAD_PID" 2>/dev/null || true
+  fi
   mg_upload_completed_reports_once "$report_dir" "$destination" \
     "$MG_REPORT_UPLOAD_STATE" "$MG_REPORT_UPLOAD_EVIDENCE" \
     "$MG_REPORT_UPLOAD_FAILURES" || true
@@ -208,6 +217,17 @@ mg_publish_upload_failure() {
 
 mg_publish_active_shard_failure() {
   local report_dir="$1" exit_prefix="$2" shard_prefix="$3" attempt_id="$4"
+  # The sourced shard helper owns this optional process; bootstrap failures
+  # before it starts have no function/PID. Preserve the launcher's EXIT trap.
+  if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
+    mg_stop_live_scan_uploader
+  fi
+  if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
+    timeout -k 1 15 aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
+      "${shard_prefix}/scan_task_slow_census.jsonl" --region "$REGION" \
+      --only-show-errors || true
+  fi
+
   if [ -d "$report_dir" ] && \
      find "$report_dir" -maxdepth 1 -name 'mg_*.json' -print -quit 2>/dev/null | grep -q .; then
     mg_finalize_report_provenance "$report_dir" diagnostic-only failed || true

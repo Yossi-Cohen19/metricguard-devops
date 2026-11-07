@@ -93,7 +93,21 @@ while true; do
       --region "${REGION:-us-east-1}" 2>/dev/null | tr -c '[:print:]\n' '\n' || true)
     repo=$(echo "$tailbuf" | grep -aoE "repo=[a-zA-Z0-9._-]+" | tail -1 | cut -d= -f2 || true)
     pos=$(echo "$tailbuf" | grep -aoE "\[[0-9]+/[0-9]+\] Scanning: [a-zA-Z0-9._-]+" | tail -1 || true)
-    echo "  $s  last sync ${age_min}m ago  →  ${pos:-scanning: ${repo:-<bootstrapping>}}"
+    heartbeat=$(aws s3 cp "$BUCKET/$ROUND/$s/heartbeat.json" - \
+      --region "${REGION:-us-east-1}" --only-show-errors 2>/dev/null | python3 -c '
+import json, sys
+try:
+    h = json.load(sys.stdin)
+    age = h.get("last_progress_age_seconds", "unknown")
+    try:
+        flag = " NO PROGRESS >=10 min" if float(age) >= 600 else ""
+    except (ValueError, TypeError):
+        flag = ""
+    print("phase={} last_progress_age_seconds={}{}".format(h.get("phase", "unknown"), age, flag))
+except (ValueError, TypeError, AttributeError):
+    print("phase=unknown last_progress_age_seconds=unknown")
+' || true)
+    echo "  $s  last sync ${age_min}m ago  →  ${pos:-scanning: ${repo:-<bootstrapping>}}  ${heartbeat}"
   done
   sleep 30
 done
