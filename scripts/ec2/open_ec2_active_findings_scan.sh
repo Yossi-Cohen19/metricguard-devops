@@ -1905,7 +1905,7 @@ ${WATCHDOG_USER_DATA}${REPO_PIN_BOOTSTRAP}
 
 echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
 
-PKGS="python3.11 python3.11-pip git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
+PKGS="python3.14 python3.14-pip python3.14-devel git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
 echo "=== dnf/yum install done ==="
 systemctl enable --now amazon-ssm-agent || true
@@ -2246,7 +2246,6 @@ echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~
 fi
 echo "================================================================"
 
-declare -a SHARD_IPS
 if [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
 for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
   SHARD="${INSTANCE_SHARDS[$i]}"
@@ -2256,7 +2255,6 @@ for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
     --instance-ids "$IID" \
     --query 'Reservations[0].Instances[0].PublicIpAddress' \
     --output text 2>/dev/null || echo "pending")
-  SHARD_IPS[i]="$PUBLIC_IP"
   echo ""
   echo "  Shard S${SHARD}: ${IID} — ${PUBLIC_IP}"
   echo "    SSH: bash scripts/ec2/ssh_shard.sh --round ${ROUND} ${SHARD}"

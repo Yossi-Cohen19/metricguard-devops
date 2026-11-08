@@ -16,7 +16,7 @@ SUBMODULE_RECORD="${2:-/tmp/mg_submodules.json}"
 # foreign source it drops into the scan tree is provenance-bound: the parent
 # repository's commit does not describe it and a pinned submodule leaves the
 # parent's `git status --porcelain` clean.
-python3.11 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
+python3.14 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
   "$REPOS_DIR" --output "$SUBMODULE_RECORD" \
   || { echo "ERROR: required Go local-replace submodule bootstrap failed"; exit 1; }
 
@@ -118,7 +118,7 @@ if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; the
         "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip" \
         -o "$gradle_zip" \
       || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
-      || ! python3.11 -m zipfile -e "$gradle_zip" /opt; then
+      || ! python3.14 -m zipfile -e "$gradle_zip" /opt; then
       echo "WARN: Gradle $gradle_version install failed; Java SSA retains honest classpath health"
     elif ! chmod 0755 "$gradle_dir/bin/gradle"; then
       # Python's zipfile extractor does not reliably restore Unix executable

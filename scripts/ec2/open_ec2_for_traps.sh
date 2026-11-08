@@ -282,7 +282,7 @@ CORES=$(nproc)
 echo "Detected $CORES cores"
 echo "Arch: $(uname -m)"
 echo "RAM: $(free -h | awk '/Mem:/{print $2}')"
-PKGS="python3.11 python3.11-pip git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu"
+PKGS="python3.14 python3.14-pip python3.14-devel git jq nodejs npm gcc gcc-c++ make java-21-amazon-corretto-devel maven icu libicu"
 dnf install -y $PKGS 2>/dev/null || yum install -y $PKGS 2>/dev/null || \
 echo "WARN: package install had issues, continuing..."
 curl -sSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz
@@ -317,10 +317,11 @@ unset GH_TOKEN GH_AUTH
 set -x
 echo "=== cloned ref ${SCAN_REF} @ commit ${HEAD_SHA} ==="
 echo build > "$PHASE"
-python3.11 -m venv .venv
+python3.14 -m venv .venv
+.venv/bin/python scripts/ec2/check_scan_python.py
 source .venv/bin/activate
 pip install --no-cache-dir --upgrade pip
-pip install --no-cache-dir -e ".[pro]" || pip install --no-cache-dir -e ".[semgrep,rich]" || pip install --no-cache-dir -e .
+pip install --no-cache-dir -e ".[pro]"
 export HOME=/root
 export GOPATH=/root/go
 export GOMODCACHE=/root/go/pkg/mod

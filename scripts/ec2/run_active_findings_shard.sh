@@ -116,11 +116,11 @@ fi
 
 
 mg_guard engine-install "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash -c '
-python3.11 -m venv .venv && source .venv/bin/activate && {
-pip install -q --no-cache-dir --upgrade pip && {
-pip install -q --no-cache-dir -e ".[pro]" ||
-pip install -q --no-cache-dir -e ".[semgrep,rich]" ||
-pip install -q --no-cache-dir -e .; }; } && {
+python3.14 -m venv .venv &&
+.venv/bin/python scripts/ec2/check_scan_python.py &&
+source .venv/bin/activate && {
+pip install -q --no-cache-dir --upgrade pip &&
+pip install -q --no-cache-dir -e ".[pro]"; } && {
 pip install -q --no-cache-dir py-spy || echo "WARNING: optional py-spy install failed"; }'
 # shellcheck source=/dev/null
 source .venv/bin/activate
@@ -278,8 +278,8 @@ mg_stop_live_scan_uploader() {
   if [ -n "${SCAN_LIVE_UPLOAD_PID:-}" ]; then
     kill -TERM "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || true
     # A broken optional observer must never hold up _DONE or the EXIT trap.
-    local poll
-    for poll in {1..100}; do
+    local _poll
+    for _poll in {1..100}; do
       kill -0 "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || break
       sleep 0.1
     done
