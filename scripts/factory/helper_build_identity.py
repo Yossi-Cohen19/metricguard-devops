@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bind every compiled SSA helper to the source tree it was built from.
+"""Bind compiled SSA helpers to controlled builds and measured reader behaviour.
 
 Phase 3, 2026-07-22.  The C# offline-source-health merge landed new
 ``Program.cs`` behaviour while the locally built, gitignored ``mg-cs-ssa``
@@ -31,16 +31,20 @@ edit would produce false failures and train people to ignore this gate.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
 import platform
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from zipfile import ZipFile
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RECEIPT_NAME = "helper_build_identity.json"
@@ -50,9 +54,15 @@ RECEIPT_NAME = "helper_build_identity.json"
 # target/CGO and VCS metadata only, so a dependency swap — the exact axis the
 # x/tools v0.46 -> v0.47 pin lives on — changed the shipped bytes without
 # changing anything the receipt attested. Bumping every helper in lockstep would
-# invalidate ts_ssa's receipt for a surface it does not have.
+# invalidate ts_ssa's receipt for a surface it does not have. Schema 3 requires
+# the factory's controlled environment and content-bound GOROOT provenance.
+# Schema 4 added a verified private module snapshot as defence in depth.
+# Schema 5 states the accidental/environmental drift threat model and requires
+# a real-loader capability receipt for the exact installed native binary.
+# Before/after file hashes cannot attest bytes read by a compiler against an
+# adversary running as the builder's own user who changes and restores inputs.
 _DEFAULT_SCHEMA_VERSION = 1
-_GO_SSA_SCHEMA_VERSION = 2
+_GO_SSA_SCHEMA_VERSION = 5
 # Dependencies whose exact embedded version is part of the engine contract and
 # must therefore be attested, cross-checked against go.mod, and pinned in go.sum.
 # x/tools supplies the SSA constructor itself: v0.47.0 is what rejects
@@ -62,6 +72,490 @@ _GO_SSA_SCHEMA_VERSION = 2
 _GO_ATTESTED_DEPENDENCIES: tuple[str, ...] = ("golang.org/x/tools",)
 _GO_ANALYZER_GO_MOD = "metricguard/scanners/deep_scan/go/analyzer/go.mod"
 _GO_ANALYZER_GO_SUM = "metricguard/scanners/deep_scan/go/analyzer/go.sum"
+_GO_READER_EVIDENCE = "metricguard/data/go_reader_probe.json"
+_GO_READER_VERSIONS = {"1.27.0": 4, "1.27.1": 4, "1.27.2": 5, "1.27.3": 5}
+_GO_THREAT_MODEL = {
+    "scope": "accidental_and_environmental_drift",
+    "guards": ["stale_outputs", "wrong_toolchain", "unverified_or_changed_modules", "inherited_flags_and_overlays"],
+    "excludes": ["adversary_running_as_builder_user_editing_and_restoring_inputs_mid_compile"],
+    "limitation": "File-based provenance cannot prove which bytes a same-user adversary fed the compiler.",
+}
+
+# Closed input policy, derived from Go's internal/cfg.KnownEnv and `help build`.
+# All nonrecipe GOFLAGS are refused (including future flags), rather than
+# attempting to enumerate just the currently known source substitutions.
+_GO_FLAGS = "-mod=readonly"
+_GO_FIXED_ENV = {
+    "GOFLAGS": _GO_FLAGS, "GOENV": "off", "GOTOOLCHAIN": "local",
+    "GOWORK": "off", "GO111MODULE": "on", "GOEXPERIMENT": "",
+    "GOFIPS140": "off", "GODEBUG": "", "GOCACHEPROG": "",
+    "CGO_ENABLED": "0", "GOPROXY": "off", "GOSUMDB": "off",
+    "GOTELEMETRY": "off",
+}
+_GO_LOCATION_ENV = {"GOCACHE", "GOMODCACHE", "GOPATH", "GOTMPDIR"}
+_GO_TRANSPORT_ENV = {
+    "GOAUTH", "GOBIN", "GOINSECURE", "GONOPROXY", "GONOSUMDB", "GOPRIVATE",
+    "GOPROXY", "GOSUMDB", "GOVCS", "GOENV", "GOTELEMETRY", "GO_BIN", "GONOSUMCHECK",
+} | _GO_LOCATION_ENV
+_GO_NATIVE_TOOLS = {"AR", "CC", "CXX", "FC", "PKG_CONFIG", "GCCGO", "GCCGOTOOLDIR"}
+
+
+def _go_refuse_inputs(values: dict, defaults: dict, origin: str) -> None:
+    """Check raw settings too: an environment override must not hide a GOENV input."""
+    for key, value in values.items():
+        if not value or key in _GO_TRANSPORT_ENV:
+            continue
+        if origin == "go env" and key == "GOGCCFLAGS":
+            # Informational output contains a fresh random go-build TMPDIR;
+            # it is never forwarded and both actual builds disable CGO.
+            continue
+        if key == "GOFLAGS":
+            allowed = value in ("-mod=mod", _GO_FLAGS)
+        elif key in _GO_FIXED_ENV:
+            allowed = value == _GO_FIXED_ENV[key] or (
+                origin == "go env" and key == "CGO_ENABLED" and value == defaults.get(key)
+            )
+        elif key.startswith(("GO", "CGO_")) or key in _GO_NATIVE_TOOLS:
+            allowed = key in defaults and value == defaults[key]
+        else:
+            continue
+        if not allowed:
+            raise RuntimeError(f"go_ssa: controlled build refuses {origin} {key}={value!r}")
+
+
+def _go_root_identity(root: Path) -> dict:
+    """Bind compiler, linker, assembler, standard-library source and root defaults.
+
+    Include names and bytes (including symlink targets); reject links leaving
+    the installation. No machine-local timestamps or build-cache entries.
+    """
+    digest = hashlib.sha256()
+    for name in ("VERSION", "go.env", "bin", "pkg", "src", "lib"):
+        base = root / name
+        paths = [base] if base.is_file() else sorted(base.rglob("*"))
+        for path in paths:
+            if not path.resolve().is_relative_to(root):
+                raise RuntimeError(f"go_ssa: GOROOT input escapes installation: {path}")
+            if path.is_symlink():
+                digest.update(str(path.relative_to(root)).encode() + b"\0link\0" + os.readlink(path).encode() + b"\0")
+            if path.is_file():
+                digest.update(str(path.relative_to(root)).encode() + b"\0")
+                digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return {"version": (root / "VERSION").read_text().splitlines()[0], "sha256": digest.hexdigest()}
+
+
+def _go_boundary_policy(root: Path) -> dict:
+    return {
+        "schema_version": 1,
+        "recipe": "go_factory_modules_and_reader_probe_v3",
+        "threat_model": _GO_THREAT_MODEL,
+        "script_sha256": hashlib.sha256((root / "scripts/build_go_ssa.sh").read_bytes()).hexdigest(),
+        "fixed_environment": _GO_FIXED_ENV,
+        "arguments": ["-trimpath", "-pgo=off", "-buildvcs=true", "-ldflags=-s -w -X main.Version=<project.version>", "."],
+    }
+
+
+def _prepare_go_build() -> tuple[dict[str, str], dict]:
+    # This first check needs no subprocess; in particular the review overlay
+    # refuses before either output or its receipt can be touched.
+    _go_refuse_inputs({"GOFLAGS": os.environ.get("GOFLAGS", "")}, {}, "inherited environment")
+    selected = shutil.which(os.environ.get("GO_BIN", "go"))
+    if not selected:
+        raise RuntimeError("go_ssa: selected Go executable is unavailable")
+    executable = Path(selected).resolve()
+    root = executable.parent.parent
+    base = {key: os.environ[key] for key in ("HOME", "TMPDIR", "TMP", "TEMP") if key in os.environ}
+    base["PATH"] = f"{executable.parent}:/usr/bin:/bin:/usr/sbin:/sbin"
+    query_env = base | {"GOENV": "off", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off"}
+
+    def query(env: dict) -> dict:
+        result = subprocess.run(
+            (str(executable), "env", "-json"), cwd=REPO_ROOT / Path(_GO_ANALYZER_GO_MOD).parent,
+            env=env, check=True, capture_output=True, text=True, timeout=30,
+        )
+        return json.loads(result.stdout)
+
+    defaults = query(query_env)
+    _go_refuse_inputs(defaults, defaults, "go env")
+    if Path(defaults["GOROOT"]).resolve() != root:
+        raise RuntimeError("go_ssa: selected Go executable does not use its own GOROOT")
+    # Recheck inherited native target/root settings against the selected tool.
+    _go_refuse_inputs(dict(os.environ), defaults, "inherited environment")
+    effective = query(base | {key: value for key, value in os.environ.items() if key.startswith(("GO", "CGO_")) or key in _GO_NATIVE_TOOLS} | {"GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "GOPROXY": "off"})
+    env_file = effective.get("GOENV")
+    if env_file and env_file != "off" and Path(env_file).exists():
+        for line in Path(env_file).read_text().splitlines():
+            if not line.strip() or line.startswith("#"):
+                continue
+            key, separator, value = line.partition("=")
+            if not separator:
+                raise RuntimeError("go_ssa: malformed GOENV file")
+            _go_refuse_inputs({key: value}, defaults, "GOENV file")
+    # Effective defaults include settings from GOROOT/go.env, even GOENV=off.
+    _go_refuse_inputs(effective, defaults, "go env")
+    for manifest in (_GO_ANALYZER_GO_MOD, _GO_ANALYZER_GO_SUM):
+        if _git("show", f"HEAD:{manifest}").encode() != (REPO_ROOT / manifest).read_bytes():
+            raise RuntimeError(f"go_ssa: controlled build requires committed {manifest}; uncommitted replacements/inputs refused")
+    analyzer = REPO_ROOT / Path(_GO_ANALYZER_GO_MOD).parent
+    if any((parent / "vendor").exists() for parent in (analyzer, *analyzer.parents) if parent.is_relative_to(REPO_ROOT)):
+        raise RuntimeError("go_ssa: controlled build refuses vendor/ inputs")
+    env = base | {key: os.environ[key] for key in _GO_LOCATION_ENV if key in os.environ} | _GO_FIXED_ENV | {
+        "GOROOT": str(root), "GO_BIN": str(executable),
+        "GOOS": defaults["GOHOSTOS"], "GOARCH": defaults["GOHOSTARCH"],
+    }
+    # The live cache is only a snapshot source, never a compile input.
+    controlled = query(env)
+    if controlled["GOROOT"] != str(root):
+        raise RuntimeError("go_ssa: controlled GOROOT differs")
+    _go_refuse_inputs(controlled, defaults, "go env")
+    env["GOMODCACHE"] = controlled["GOMODCACHE"]
+    return env, {
+        "policy": _go_boundary_policy(REPO_ROOT), "goroot": _go_root_identity(root),
+        "host_target": [defaults["GOHOSTOS"], defaults["GOHOSTARCH"]],
+        "discarded_transport_environment": {
+            key: value for key, value in sorted(os.environ.items())
+            if key in _GO_TRANSPORT_ENV - _GO_LOCATION_ENV - {"GO_BIN"}
+        },
+    }
+
+
+def _go_h1(files: dict[str, bytes]) -> str:
+    """Go x/mod/sumdb/dirhash.Hash1, also used for go.mod checksums."""
+    digest = hashlib.sha256()
+    for name, content in sorted(files.items()):
+        if "\n" in name:
+            raise RuntimeError("go_ssa: newline in module input filename")
+        digest.update(f"{hashlib.sha256(content).hexdigest()}  {name}\n".encode())
+    return "h1:" + base64.b64encode(digest.digest()).decode()
+
+
+def _go_cache_escape(value: str) -> str:
+    return "".join("!" + char.lower() if char.isupper() else char for char in value)
+
+
+def _go_module_list(env: dict[str, str]) -> list[dict]:
+    # The full module graph includes dependencies of dependency TESTS, which
+    # need not be downloaded/pinned by this build. Enumerate actual packages
+    # for BOTH outputs instead, without compiling or downloading anything.
+    modules = {}
+    for target in (env, env | {"GOOS": "linux", "GOARCH": "amd64"}):
+        result = subprocess.run(
+            (env["GO_BIN"], "list", "-deps", "-json", "."),
+            cwd=REPO_ROOT / Path(_GO_ANALYZER_GO_MOD).parent,
+            env=target, check=True, capture_output=True, text=True, timeout=120,
+        )
+        remaining = result.stdout.lstrip()
+        while remaining:
+            package, end = json.JSONDecoder().raw_decode(remaining)
+            remaining = remaining[end:].lstrip()
+            module = package.get("Module", {})
+            if module.get("Replace") or package.get("Error"):
+                raise RuntimeError("go_ssa: replaced or unavailable build module")
+            if module and not module.get("Main"):
+                modules[module["Path"]] = {"path": module["Path"], "version": module["Version"]}
+    if not modules:
+        raise RuntimeError("go_ssa: empty build module set")
+    return [modules[path] for path in sorted(modules)]
+
+
+def _go_module_binding(cache: Path, modules: list[dict]) -> dict:
+    """Verify BOTH actual zip contents and extracted trees, never ziphash hints.
+
+    Go reuses extracted directories without hashing them at compile time.
+    Hash the private copies again after both compiles, before publishing output.
+    """
+    pins = {}
+    for line in (REPO_ROOT / _GO_ANALYZER_GO_SUM).read_text().splitlines():
+        path, version, checksum = line.split()
+        pins[path, version] = checksum
+    records = []
+    for module in modules:
+        path, version = module["path"], module["version"]
+        escaped_path, escaped_version = _go_cache_escape(path), _go_cache_escape(version)
+        tree = cache / f"{escaped_path}@{escaped_version}"
+        archive = cache / "cache/download" / escaped_path / "@v" / f"{escaped_version}.zip"
+        mod_file = archive.with_suffix(".mod")
+        # Cache entries cannot redirect compilation outside the snapshot.
+        for base in (tree, archive, mod_file, archive.with_suffix(".info")):
+            if base.is_symlink() or not base.resolve().is_relative_to(cache.resolve()) or not base.exists():
+                raise RuntimeError(f"go_ssa: missing or redirected module input: {base}")
+        files = {}
+        prefix = f"{path}@{version}/"
+        for source in sorted(tree.rglob("*")):
+            mode = source.lstat().st_mode
+            if stat.S_ISDIR(mode):
+                continue
+            if not stat.S_ISREG(mode):
+                raise RuntimeError(f"go_ssa: nonregular module input: {source}")
+            files[prefix + source.relative_to(tree).as_posix()] = source.read_bytes()
+        tree_h1 = _go_h1(files)
+        with ZipFile(archive) as zipped:
+            names = zipped.namelist()
+            if len(names) != len(set(names)) or any(not name.startswith(prefix) for name in names):
+                raise RuntimeError(f"go_ssa: malformed module archive: {archive}")
+            zip_h1 = _go_h1({name: zipped.read(name) for name in names})
+        mod_h1 = _go_h1({"go.mod": mod_file.read_bytes()})
+        if tree_h1 != pins.get((path, version)) or zip_h1 != tree_h1 or mod_h1 != pins.get((path, version + "/go.mod")):
+            raise RuntimeError(f"go_ssa: module zip/tree differs from go.sum: {path}@{version}")
+        records.append({"path": path, "version": version, "tree_h1": tree_h1, "zip_h1": zip_h1, "go_mod_h1": mod_h1})
+    return {
+        "modules": records,
+        "sha256": hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+    }
+
+
+def _snapshot_go_modules(env: dict[str, str], private: Path) -> dict:
+    modules = _go_module_list(env)
+    cache = Path(env["GOMODCACHE"])
+    verified = _go_module_binding(cache, modules)
+    private.mkdir()
+    for module in modules:
+        path, version = _go_cache_escape(module["path"]), _go_cache_escape(module["version"])
+        tree = Path(f"{path}@{version}")
+        shutil.copytree(cache / tree, private / tree, symlinks=True)
+        for extension in ("mod", "info", "zip", "ziphash"):
+            relative = Path("cache/download") / path / "@v" / f"{version}.{extension}"
+            target = private / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            # ziphash is only a Go cache hint; write our verified value.
+            if extension == "ziphash":
+                target.write_text(next(row["tree_h1"] for row in verified["modules"] if row["path"] == module["path"]))
+            else:
+                shutil.copyfile(cache / relative, target, follow_symlinks=False)
+    if _go_module_binding(private, modules) != verified:
+        raise RuntimeError("go_ssa: module inputs changed while snapshotting")
+    for entry in sorted(private.rglob("*"), reverse=True):
+        entry.chmod(0o555 if entry.is_dir() else 0o444)
+    private.chmod(0o555)
+    return verified
+
+
+def _go_module_binding_problems(root: Path, binding: dict) -> list[str]:
+    """Portable receipt validation: the builder's temporary cache is gone."""
+    try:
+        records = binding["modules"]
+        if not isinstance(records, list) or not records:
+            return ["go: missing module content binding"]
+        if records != sorted(records, key=lambda row: row["path"]) or len({row["path"] for row in records}) != len(records):
+            return ["go: invalid module content set"]
+        pins = {tuple(line.split()[:2]): line.split()[2] for line in (root / _GO_ANALYZER_GO_SUM).read_text().splitlines()}
+        for row in records:
+            if set(row) != {"path", "version", "tree_h1", "zip_h1", "go_mod_h1"} or (
+                row["tree_h1"] != pins.get((row["path"], row["version"]))
+                or row["zip_h1"] != row["tree_h1"]
+                or row["go_mod_h1"] != pins.get((row["path"], row["version"] + "/go.mod"))
+            ):
+                return ["go: module content binding differs from go.sum"]
+        if hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest() != binding["sha256"]:
+            return ["go: module content set digest differs"]
+    except (OSError, KeyError, TypeError, ValueError):
+        return ["go: missing or malformed module content binding"]
+    return []
+
+
+def _go_reader_archives(root: Path) -> tuple[str, list[dict]]:
+    """Validate the retained compiler bytes, independently of reported success."""
+    raw = (root / _GO_READER_EVIDENCE).read_bytes()
+    evidence = json.loads(raw)
+    rows = []
+    for compiler, version in _GO_READER_VERSIONS.items():
+        archive = base64.b64decode(evidence["archives"][compiler], validate=True)
+        offset = archive.index(b"\n$$B\nu") + 6
+        digest = hashlib.sha256(archive).hexdigest()
+        measured = next(row for row in evidence["probe_results"] if row["compiler"] == compiler)
+        if (
+            int.from_bytes(archive[offset:offset + 4], "little") != version
+            or measured["archive_sha256"] != digest
+            or measured["export_data_version"] != version
+            or not re.search(rb"go object [^\n]+ go" + re.escape(compiler.encode()) + rb" ", archive)
+        ):
+            raise ValueError(f"go_ssa: retained compiler archive differs: {compiler}")
+        rows.append({"compiler": compiler, "export_data_version": version, "archive_sha256": digest, "archive": archive})
+    return hashlib.sha256(raw).hexdigest(), rows
+
+
+def _go_reader_stats_pass(result: dict, *, negative: bool) -> bool:
+    if type(result.get("exit")) is not int or result["exit"] != 0:
+        return False
+    stats = result.get("stats")
+    if not isinstance(stats, dict) or any(type(stats.get(key)) is not int for key in (
+        "packages_loaded", "type_check_errors", "production_analysis_failure_count",
+    )) or stats["packages_loaded"] <= 0:
+        return False
+    if negative:
+        return stats["type_check_errors"] > 0 and stats["production_analysis_failure_count"] > 0
+    return stats.get("analysis_status") == "ok" and stats["type_check_errors"] == 0 and stats["production_analysis_failure_count"] == 0
+
+
+def _go_reader_probe_problems(root: Path, binary: Path, probe: dict) -> list[str]:
+    """Admission is for these installed bytes, never for an earlier link stamp."""
+    try:
+        evidence_sha, archives = _go_reader_archives(root)
+        if (
+            probe["schema_version"] != 1 or probe["protocol"] != "retained_archives_real_loader_v1"
+            or probe["binary_sha256"] != hashlib.sha256(binary.read_bytes()).hexdigest()
+            or probe["evidence_sha256"] != evidence_sha
+        ):
+            return ["go: reader behavioural receipt identity differs from installed binary/evidence"]
+        rows = probe["results"]
+        if not isinstance(rows, list) or len(rows) != len(archives):
+            return ["go: reader behavioural receipt is incomplete"]
+        for row, archive in zip(rows, archives, strict=True):
+            if any(row.get(key) != archive[key] for key in ("compiler", "export_data_version", "archive_sha256")):
+                return ["go: reader behavioural receipt archive identity differs"]
+            if not _go_reader_stats_pass(row["load"], negative=False) or (
+                row["negative_control"]["export_data_version"] != 1000
+                or not _go_reader_stats_pass(row["negative_control"], negative=True)
+            ):
+                return [f"go: reader behavioural probe failed: {archive['compiler']}"]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        return [f"go: missing or malformed reader behavioural receipt: {exc}"]
+    return []
+
+
+def _probe_go_reader(binary: Path, env: dict[str, str]) -> dict:
+    """Exercise the production loader on all retained V4/V5 compiler archives.
+
+    The package driver supplies an ExportFile, never a source fallback. A
+    per-archive version-1000 arm must produce import/type failures, proving the
+    real loader consumed the retained stream. Exit 0 alone proves nothing.
+    Only the native output executes here. Cross outputs retain build hashes;
+    installing different bytes requires their own native behavioural receipt.
+    """
+    evidence_sha, archives = _go_reader_archives(REPO_ROOT)
+    before = hashlib.sha256(binary.read_bytes()).hexdigest()
+    rows = []
+    with tempfile.TemporaryDirectory(prefix="mg-go-reader-") as temporary:
+        work = Path(temporary)
+        driver = work / "driver"
+        driver.write_text(
+            f"#!{sys.executable}\nimport os, pathlib, sys\nsys.stdin.read()\n"
+            'sys.stdout.write(pathlib.Path(os.environ["MG_GO_READER_RESPONSE"]).read_text())\n'
+        )
+        driver.chmod(0o755)
+        for archive in archives:
+            compiler = archive["compiler"]
+            fixture = work / compiler
+            fixture.mkdir()
+            retained = fixture / "dep.a"
+            retained.write_bytes(archive["archive"])
+            # The middle retained archives expose a different package/API.
+            middle = compiler in ("1.27.1", "1.27.2")
+            dependency = "frontier.test/dep" if middle else "example.com/exportprobe/dep"
+            app = "frontier.test/readerprobe"
+            (fixture / "go.mod").write_text(f"module {app}\n\ngo 1.27.0\n")
+            expression = "func Consume() string { return dep.Label().Label }" if middle else "func Consume(v dep.Label) dep.Label { return dep.Value(v) }"
+            source = fixture / "app.go"
+            source.write_text(f'package readerprobe\nimport "{dependency}"\n{expression}\n')
+            response = fixture / "response.json"
+            response.write_text(json.dumps({
+                "Compiler": "gc", "Arch": env["GOARCH"], "GoVersion": 27, "Roots": [app],
+                "Packages": [
+                    {"ID": app, "Name": "readerprobe", "PkgPath": app,
+                     "GoFiles": [str(source)], "CompiledGoFiles": [str(source)],
+                     "Imports": {dependency: dependency},
+                     "Module": {"Path": app, "Dir": str(fixture), "GoVersion": "1.27.0"}},
+                    {"ID": dependency, "Name": "dep", "PkgPath": dependency,
+                     "ExportFile": str(retained), "Imports": {}},
+                ],
+            }))
+            row = {key: archive[key] for key in ("compiler", "export_data_version", "archive_sha256")}
+            for negative in (False, True):
+                if negative:
+                    corrupted = bytearray(archive["archive"])
+                    offset = corrupted.index(b"\n$$B\nu") + 6
+                    corrupted[offset:offset + 4] = (1000).to_bytes(4, "little")
+                    retained.write_bytes(corrupted)
+                result = subprocess.run(
+                    (str(binary), "--strict-module-load", "--max-analysis-time-ms=60000", str(fixture)),
+                    env=env | {"GOPACKAGESDRIVER": str(driver), "MG_GO_READER_RESPONSE": str(response)},
+                    cwd=fixture, capture_output=True, text=True, check=False, timeout=120,
+                )
+                try:
+                    stats = json.loads(result.stdout)["stats"]
+                    measured = {"exit": result.returncode, "stats": {
+                        key: stats[key] for key in ("analysis_status", "packages_loaded", "type_check_errors", "production_analysis_failure_count")
+                    }}
+                    if not _go_reader_stats_pass(measured, negative=negative):
+                        raise ValueError(f"unsuccessful loader stats: {measured}")
+                except (ValueError, KeyError, TypeError) as exc:
+                    raise RuntimeError(f"go_ssa: reader behavioural probe failed: {compiler}, negative={negative}: {exc}; stderr={result.stderr[-2000:]}") from exc
+                if negative:
+                    measured["export_data_version"] = 1000
+                row["negative_control" if negative else "load"] = measured
+            rows.append(row)
+    if hashlib.sha256(binary.read_bytes()).hexdigest() != before:
+        raise RuntimeError("go_ssa: binary changed during reader behavioural probe")
+    return {"schema_version": 1, "protocol": "retained_archives_real_loader_v1",
+            "binary_sha256": before, "evidence_sha256": evidence_sha, "results": rows}
+
+
+def go_factory_provenance_problems(root: Path, expected: dict) -> list[str]:
+    """Portable admission: local builder paths need not exist on the verifier."""
+    try:
+        spec = HELPERS["go_ssa"]
+        receipt = json.loads((root / str(spec.receipt_path)).read_text())
+        boundary = receipt["go_build_provenance"]["build_input_boundary"]
+        if not isinstance(boundary, dict):
+            return ["go: malformed controlled build boundary"]
+        if receipt["schema_version"] != _GO_SSA_SCHEMA_VERSION or boundary["policy"] != _go_boundary_policy(root):
+            return ["go: controlled build policy differs; rebuild and record"]
+        problems = _go_reader_probe_problems(root, root / spec.binaries[0], receipt["go_build_provenance"].get("reader_probe", {}))
+        if problems:
+            return problems
+        if {key: boundary[key] for key in ("policy", "goroot", "host_target", "module_binding")} != expected:
+            return ["go: controlled build boundary differs from declaration"]
+        problems = _go_module_binding_problems(root, boundary["module_binding"])
+        if problems:
+            return problems
+        discarded = boundary["discarded_transport_environment"]
+        if not isinstance(discarded, dict) or any(
+            key not in _GO_TRANSPORT_ENV - _GO_LOCATION_ENV - {"GO_BIN"} or not isinstance(value, str)
+            for key, value in discarded.items()
+        ):
+            return ["go: invalid discarded transport environment"]
+        if not re.fullmatch(r"[0-9a-f]{64}", boundary["goroot"]["sha256"]):
+            return ["go: invalid controlled GOROOT identity"]
+        envs = boundary["environments"]
+        if not isinstance(envs, dict):
+            return ["go: malformed controlled build environments"]
+        if set(envs) != set(spec.binaries):
+            return ["go: controlled build environments are incomplete"]
+        for relative, env in envs.items():
+            if not isinstance(env, dict):
+                return ["go: malformed controlled build environment"]
+            if any(not isinstance(key, str) or not isinstance(value, str) for key, value in env.items()):
+                return ["go: controlled build environment must contain strings"]
+            if set(env) - (set(_GO_FIXED_ENV) | _GO_LOCATION_ENV | {"HOME", "TMPDIR", "TMP", "TEMP", "PATH", "GO_BIN", "GOROOT", "GOOS", "GOARCH"}):
+                return ["go: unexpected controlled build environment input"]
+            if any(env.get(key) != value for key, value in _GO_FIXED_ENV.items()):
+                return ["go: controlled build environment differs from recipe"]
+            if not Path(env.get("GOMODCACHE", "")).is_absolute() or not env["GOMODCACHE"].endswith("/modules"):
+                return ["go: missing private module cache environment"]
+            if not Path(env["GO_BIN"]).is_absolute() or str(Path(env["GO_BIN"]).parent.parent) != env["GOROOT"]:
+                return ["go: controlled GOROOT does not belong to selected executable"]
+            if env.get("PATH") != f"{Path(env['GO_BIN']).parent}:/usr/bin:/bin:/usr/sbin:/sbin":
+                return ["go: controlled executable search path differs"]
+            if relative.endswith("linux-amd64") and (env["GOOS"], env["GOARCH"]) != ("linux", "amd64"):
+                return ["go: controlled cross-build target differs"]
+            if not relative.endswith("linux-amd64") and [env["GOOS"], env["GOARCH"]] != boundary["host_target"]:
+                return ["go: controlled host-build target differs"]
+            if hashlib.sha256((root / relative).read_bytes()).hexdigest() != receipt["binaries"][relative]:
+                return ["go: binary was built outside the receipted controlled build"]
+            metadata = receipt["go_build_provenance"]["outputs"][relative]
+            if not isinstance(metadata, dict):
+                return ["go: malformed controlled build metadata"]
+            if metadata["go_version"] != boundary["goroot"]["version"] or any(metadata.get(key) != env[key] for key in ("GOOS", "GOARCH", "CGO_ENABLED")):
+                return ["go: binary metadata differs from controlled build environment"]
+            modules = {row["path"]: row["version"] for row in boundary["module_binding"]["modules"]}
+            dependencies = metadata.get("dependencies")
+            if not isinstance(dependencies, dict) or not dependencies or any(modules.get(path) != version for path, version in dependencies.items()):
+                return ["go: compiled dependencies missing from module content binding"]
+        if len({env["GOMODCACHE"] for env in envs.values()}) != 1:
+            return ["go: compiles did not share one private module snapshot"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return [f"go: missing or malformed controlled build provenance: {exc}"]
+    return []
 
 
 @dataclass(frozen=True)
@@ -414,10 +908,12 @@ def _go_build_provenance(spec: HelperSpec, binaries: list[Path]) -> dict[str, ob
     }
 
 
-def record(spec: HelperSpec) -> Path:
+def record(spec: HelperSpec, *, go_boundary: dict | None = None, go_reader_probe: dict | None = None) -> Path:
     """Write the build-identity receipt immediately after a successful build."""
     if spec.receipt_path is None:
         raise ValueError(f"{spec.name} has no receipt path")
+    if spec.name == "go_ssa" and go_boundary is None:
+        raise RuntimeError("go_ssa: only a controlled build can record Go provenance")
     binaries = present_binaries(spec)
     if not binaries:
         raise FileNotFoundError(f"{spec.name}: no built binary to attest")
@@ -444,7 +940,12 @@ def record(spec: HelperSpec) -> Path:
         },
     }
     if spec.name == "go_ssa":
+        problems = _go_reader_probe_problems(REPO_ROOT, REPO_ROOT / spec.binaries[0], go_reader_probe or {})
+        if problems:
+            raise RuntimeError("; ".join(problems))
         receipt["go_build_provenance"] = _go_build_provenance(spec, binaries)
+        receipt["go_build_provenance"]["build_input_boundary"] = go_boundary
+        receipt["go_build_provenance"]["reader_probe"] = go_reader_probe
     out = REPO_ROOT / spec.receipt_path
     out.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return out
@@ -590,6 +1091,11 @@ def _verify_receipt(spec: HelperSpec, binaries: list[Path]) -> list[str]:
                 "go_ssa: receipt lacks embedded Go build/VCS provenance"
             )
             return problems
+        boundary = provenance.get("build_input_boundary")
+        if not isinstance(boundary, dict):
+            return problems + ["go_ssa: receipt lacks controlled build provenance"]
+        expected = {key: boundary.get(key) for key in ("policy", "goroot", "host_target", "module_binding")}
+        problems.extend(go_factory_provenance_problems(REPO_ROOT, expected))
         source_revision = provenance.get("source_vcs_revision")
         recorded_outputs = provenance.get("outputs")
         if not isinstance(source_revision, str) or not isinstance(
@@ -749,12 +1255,14 @@ def build_and_record(spec: HelperSpec) -> Path:
         if len(spec.binaries) != 2:
             raise ValueError("go_ssa: atomic build requires exactly two tracked outputs")
         build_script = REPO_ROOT / "scripts/build_go_ssa.sh"
+        base_env, boundary = _prepare_go_build()
         with tempfile.TemporaryDirectory(prefix="mg-go-ssa-build-") as temporary:
             temporary_dir = Path(temporary)
+            private_cache = temporary_dir / "modules"
+            boundary["module_binding"] = _snapshot_go_modules(base_env, private_cache)
+            base_env = base_env | {"GOMODCACHE": str(private_cache)}
             host_output = temporary_dir / "mg-go-ssa"
             linux_output = temporary_dir / "mg-go-ssa-linux-amd64"
-            base_env = os.environ.copy()
-            base_env.setdefault("GOTOOLCHAIN", "local")
             subprocess.run(
                 (str(build_script), str(host_output)),
                 cwd=REPO_ROOT,
@@ -777,9 +1285,25 @@ def build_and_record(spec: HelperSpec) -> Path:
             outputs = (host_output, linux_output)
             if any(not output.is_file() or output.stat().st_size == 0 for output in outputs):
                 raise FileNotFoundError("go_ssa: build did not produce both non-empty outputs")
+            if _go_root_identity(Path(base_env["GOROOT"])) != boundary["goroot"]:
+                raise RuntimeError("go_ssa: GOROOT inputs changed during controlled build")
+            modules = boundary["module_binding"]["modules"]
+            if _go_module_list(base_env) != [{"path": row["path"], "version": row["version"]} for row in modules] or _go_module_binding(private_cache, modules) != boundary["module_binding"]:
+                raise RuntimeError("go_ssa: private module inputs changed during hermetic build")
+            boundary["environments"] = dict(zip(spec.binaries, (base_env, linux_env), strict=True))
+            reader_probe = _probe_go_reader(host_output, base_env)
             for output, relative_target in zip(outputs, spec.binaries, strict=True):
-                os.replace(output, REPO_ROOT / relative_target)
-        return record(spec)
+                # TMPDIR can be tmpfs on AL2023. Stage beside the destination
+                # so the final rename is atomic and cannot fail with EXDEV.
+                target = REPO_ROOT / relative_target
+                with tempfile.NamedTemporaryFile(prefix=".mg-go-install-", dir=target.parent, delete=False) as staged:
+                    staged_path = Path(staged.name)
+                try:
+                    shutil.copy2(output, staged_path)
+                    os.replace(staged_path, target)
+                finally:
+                    staged_path.unlink(missing_ok=True)
+        return record(spec, go_boundary=boundary, go_reader_probe=reader_probe)
     raise ValueError(f"{spec.name}: no atomic build-and-record recipe")
 
 

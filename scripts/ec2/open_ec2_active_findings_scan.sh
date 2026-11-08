@@ -2246,7 +2246,6 @@ echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~
 fi
 echo "================================================================"
 
-declare -a SHARD_IPS
 if [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
 for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
   SHARD="${INSTANCE_SHARDS[$i]}"
@@ -2256,7 +2255,6 @@ for i in $(seq 0 $((LAUNCHED_SHARD_COUNT - 1))); do
     --instance-ids "$IID" \
     --query 'Reservations[0].Instances[0].PublicIpAddress' \
     --output text 2>/dev/null || echo "pending")
-  SHARD_IPS[i]="$PUBLIC_IP"
   echo ""
   echo "  Shard S${SHARD}: ${IID} — ${PUBLIC_IP}"
   echo "    SSH: bash scripts/ec2/ssh_shard.sh --round ${ROUND} ${SHARD}"
