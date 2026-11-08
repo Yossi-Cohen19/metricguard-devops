@@ -127,6 +127,14 @@ source .venv/bin/activate
 echo "=== pip install done ==="
 mg_guard engine-build "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
   /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
+FAILURE_REASON=go_build_declaration_failed
+mg_guard go-build-declaration "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
+  python3 /opt/MetricGuard/scripts/ec2/generate_toolchain_support.py \
+    --check --go-only --declaration /tmp/mg_toolchain_support.json || {
+      echo "ERROR: Go helper build declaration check failed; shard scan not started" >&2
+      exit 1
+    }
+FAILURE_REASON=bootstrap_or_upload_failure
 mkdir -p /tmp/mg_guard/bin
 printf '#!/bin/sh\nexec python3 /tmp/mg_stall_guard.py timeout "$@"\n' > /tmp/mg_guard/bin/timeout
 chmod 755 /tmp/mg_guard/bin/timeout

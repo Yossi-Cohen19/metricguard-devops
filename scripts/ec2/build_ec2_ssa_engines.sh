@@ -3,13 +3,28 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
-export GOPATH="$REPO_ROOT/.go"
-export GOMODCACHE="$REPO_ROOT/.gomodcache"
-export GOCACHE="$REPO_ROOT/.gocache"
+# Cache writes must not make the pinned source checkout dirty before Go reads
+# VCS status. The scanner's later repository caches are a separate concern.
+GO_FACTORY_CACHE_ROOT="${MG_GO_FACTORY_CACHE_ROOT:-/var/cache/metricguard/go-factory}"
+export GOPATH="$GO_FACTORY_CACHE_ROOT/gopath"
+export GOMODCACHE="$GO_FACTORY_CACHE_ROOT/modules"
+export GOCACHE="$GO_FACTORY_CACHE_ROOT/build"
+mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
 
 GO_SSA_BIN="$REPO_ROOT/metricguard/scanners/deep_scan/go/analyzer/mg-go-ssa"
-rm -f "$GO_SSA_BIN"
-"$REPO_ROOT/scripts/build_go_ssa.sh" "$GO_SSA_BIN"
+# Provision only MetricGuard's own modules before entering the offline recipe.
+# Source repositories have not been cloned yet. Ignore launch transport settings
+# for this public, go.sum-checked download; the factory records discarded inputs.
+(
+  cd "$REPO_ROOT/metricguard/scanners/deep_scan/go/analyzer"
+  GOENV=off GOWORK=off GOFLAGS=-mod=readonly GOTOOLCHAIN=local \
+    GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org \
+    GONOSUMDB='' GOPRIVATE='' GONOPROXY='' GOINSECURE='' go mod download
+)
+python3 "$REPO_ROOT/scripts/factory/helper_build_identity.py" build-and-record go_ssa
+python3 "$REPO_ROOT/scripts/factory/helper_build_identity.py" verify --required go_ssa
+python3 "$REPO_ROOT/scripts/ec2/generate_toolchain_support.py" \
+  --write-local-go-build --go-only --declaration /tmp/mg_toolchain_support.json
 [ -x "$GO_SSA_BIN" ] && [ -s "$GO_SSA_BIN" ] || {
   echo "ERROR: fresh Go SSA binary missing" >&2
   exit 1
