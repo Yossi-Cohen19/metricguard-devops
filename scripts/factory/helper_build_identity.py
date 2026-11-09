@@ -1544,16 +1544,16 @@ _CS_REVIEWED_PACKAGE_LOGIC: dict[str, dict[str, str]] = {
         "content_hash": "tvhuT1D2OwPROdL1kRWtaTJliQo0WdyhvwDpd8RM997G7m3Hya5nhbYhNTS75x6Vu+ypSOgL5qxDCn8IROtCxw==",
         "reviewed_logic": "Compatibility-warning targets for older frameworks; net6.0/net8.0 _._ groups select no target for net11.0.",
     },
-    "system.security.cryptography.pkcs/10.0.10": {
-        "content_hash": "KG8t5RHczdgB3IWvRndpI0nE1DSo7ikDYSDbITxfgRFyIvnYiKzuPjaZOsPnwFQ1aOGUl9sEulJul9wlHLEUoA==",
+    "system.security.cryptography.pkcs/10.0.13": {
+        "content_hash": "a+EovgC1fBnwdlQ6cn3j4JFBfKqiFaFvoAhjisOoSvazLAcIznaBzPQP0oYnvccmeXfqUH1KebVZOxSeH6rMaw==",
         "reviewed_logic": "Compatibility-warning targets for older frameworks; net6.0/net8.0 _._ groups select no target for net11.0.",
     },
     "system.security.cryptography.protecteddata/9.0.6": {
         "content_hash": "yErfw/3pZkJE/VKza/Cm5idTpIKOy/vsmVi59Ta5SruPVtubzxb8CtnE8tyUpzs5pr0Y28GUFfSVzAhCLN3F/Q==",
         "reviewed_logic": "Compatibility-warning targets for older frameworks; net6.0/net8.0 _._ groups select no target for net11.0.",
     },
-    "system.security.cryptography.xml/10.0.10": {
-        "content_hash": "Mz6Y+s+uMQKj1H2BUF0OhlmaOQkLgSG34/IrUaBDirYBQ6bgwcFvO/XtXWcoDlBLFoFB0uKqDNhybHOd+fQK1A==",
+    "system.security.cryptography.xml/10.0.13": {
+        "content_hash": "v6/GHhLaHkuN/ISgbKzBeyC7TP7S6Qm/dVyKA+p0ay9nlJyLif+spozjAGclY/FRIv2TC+KNQCo7dSNmupvWtQ==",
         "reviewed_logic": "Compatibility-warning targets for older frameworks; net6.0/net8.0 _._ groups select no target for net11.0.",
     },
     "system.security.permissions/8.0.0": {
