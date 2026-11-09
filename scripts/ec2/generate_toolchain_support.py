@@ -69,6 +69,22 @@ def _manifest_value(text: str, name: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _cs_target_framework(root: Path, project: str) -> str:
+    """Resolve the factory override from the receipt checked before admission.
+
+    The source default is not the framework compiled by the selected SDK.
+    Required factory verification below binds this value to the installed DLL,
+    build inputs and native capability; --write publishes only after it passes.
+    """
+    framework = _manifest_value(project, "TargetFramework")
+    if framework == "$(MgCsSsaTargetFramework)":
+        receipt = json.loads((root / CS_PROJ.parent / "helper_build_identity.json").read_text())
+        framework = receipt["cs_build_inputs"]["framework"]
+    if not isinstance(framework, str) or not re.fullmatch(r"net\d+\.\d+", framework):
+        raise ValueError("dotnet: helper framework is missing or not bound to a literal build target")
+    return framework
+
+
 def compiler_options(root: Path = ROOT) -> dict:
     """Read accepted enum spellings from the compiler actually loaded by SSA."""
     script = """
@@ -101,7 +117,7 @@ process.stdout.write(JSON.stringify(ts.optionDeclarations.map(x => x.name).sort(
     return json.loads(result.stdout)
 
 
-def engine_sources(root: Path = ROOT) -> dict:
+def engine_sources(root: Path = ROOT, *, go_only: bool = False) -> dict:
     """Return stable identities, excluding machine-local installed versions."""
     go_mod = _text(root, GO_MOD)
     go_language = re.search(r"(?m)^go\s+(\S+)", go_mod)
@@ -127,6 +143,8 @@ def engine_sources(root: Path = ROOT) -> dict:
     if f"golang.org/x/tools {binary_tools.group(1)} {binary_tools.group(2)}" not in _text(root, GO_SUM).splitlines():
         raise ValueError("Go analyzer binary x/tools checksum is not pinned in go.sum")
     cs = _text(root, CS_PROJ)
+    # EC2 admits Go before C# is built; only full admission resolves its receipt.
+    cs_framework = _manifest_value(cs, "TargetFramework") if go_only else _cs_target_framework(root, cs)
     ts_package = json.loads(_text(root, TS_DIR / "package.json"))
     ts_lock = json.loads(_text(root, TS_DIR / "package-lock.json"))
     java_pom = _text(root, JAVA_DIR / "pom.xml")
@@ -135,7 +153,7 @@ def engine_sources(root: Path = ROOT) -> dict:
         for dep in re.findall(r"<dependency>(.*?)</dependency>", java_pom, re.S)
         if _manifest_value(dep, "artifactId") == "org.eclipse.jdt.core"
     ), None)
-    if not jdt or not _manifest_value(cs, "TargetFramework"):
+    if not jdt or not cs_framework:
         raise ValueError("JDT dependency or C# helper framework declaration is missing")
     with ZipFile(root / JAVA_DIR / "mg-java-ssa.jar") as archive:
         java_core = archive.read("org/eclipse/jdt/core/JavaCore.class")
@@ -175,7 +193,7 @@ def engine_sources(root: Path = ROOT) -> dict:
         },
         "dotnet": {
             "path": str(CS_PROJ),
-            "target_framework": _manifest_value(cs, "TargetFramework"),
+            "target_framework": cs_framework,
             "roll_forward": _manifest_value(cs, "RollForward") or "default",
             "self_contained": _manifest_value(cs, "SelfContained"),
             "manifest_sha256": _sha256(root, CS_PROJ),
@@ -201,6 +219,19 @@ def engine_sources(root: Path = ROOT) -> dict:
         },
         "semgrep": {"path": "pyproject.toml", "requirement": semgrep},
     }
+
+
+def _cs_factory_problems(root: Path) -> list[str]:
+    """C# support requires measured SDK loading for the installed helper bytes."""
+    result = subprocess.run(
+        [sys.executable, str(root / "scripts/factory/helper_build_identity.py"),
+         "verify", "cs_ssa", "--required"],
+        cwd=root, text=True, capture_output=True, check=False, timeout=120,
+    )
+    if result.returncode != 0:
+        return ["dotnet: required C# build/capability receipt failed: "
+                + (result.stderr or result.stdout).strip()]
+    return []
 
 
 def validate_go_evidence(go: dict, source: dict, root: Path) -> list[str]:
@@ -314,7 +345,9 @@ def validate_declaration(declaration: dict, root: Path = ROOT, *, go_only: bool 
     problems = []
     if declaration.get("schema_version") != 1:
         problems.append("unsupported declaration schema_version")
-    actual = engine_sources(root)
+    actual = engine_sources(root, go_only=go_only)
+    if not go_only:
+        problems.extend(_cs_factory_problems(root))
     problems.extend(_go_factory_problems(
         root, declaration.get("toolchains", {}).get("go", {}).get("factory_build_boundary", {}),
     ))
@@ -390,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.write_local_go_build:
             declaration = local_go_declaration(args.root, declaration)
         if args.write:
-            sources = engine_sources(args.root)
+            sources = engine_sources(args.root, go_only=args.go_only)
             # These limits were established by compiler/loader and shaded-JDT
             # probes. An identity refresh must not bless replacement readers.
             for name in ("go", "java"):
