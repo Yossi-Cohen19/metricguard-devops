@@ -260,7 +260,7 @@ if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
 fi
 USER_DATA_LIMIT_BYTES=16384
 # The same stdlib guard must exist BEFORE clone. Its compressed source costs
-# ~6KB; retain a separate budget below EC2's hard 16KiB ceiling.
+# ~7KB; retain a separate budget below EC2's hard 16KiB ceiling.
 USER_DATA_INTERNAL_BUDGET_BYTES=15000
 USER_DATA_WARNING_PERCENT=90
 # Ceiling of limit * 90%, so the warning starts at the first integer byte that
@@ -271,21 +271,40 @@ USER_DATA_WARNING_BYTES=$((
 
 # Embed the actual guard, rather than a second bootstrap implementation.
 GUARD_PAYLOAD=$(python3 - "$(dirname "$0")/stall_guard.py" <<'PY'
-import ast, base64, pathlib, sys, zlib
-# The pre-clone copy needs executable code, not type metadata. Keep the typed
-# source in the checkout; AST unparse also removes comments and blank lines.
-class RuntimeOnly(ast.NodeTransformer):
-    def visit_arg(self, node):
-        node.annotation = None
-        return node
+import ast, base64, pathlib, sys, bz2
+
+# Type annotations are diagnostic-only here. Omit them from the embedded
+# bootstrap to retain the existing user-data headroom; keep executable bodies.
+class Bootstrap(ast.NodeTransformer):
     def visit_FunctionDef(self, node):
+        self.generic_visit(node)
         node.returns = None
-        return self.generic_visit(node)
+        for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+            arg.annotation = None
+        for arg in (node.args.vararg, node.args.kwarg):
+            if arg is not None:
+                arg.annotation = None
+        return node
+
     def visit_AnnAssign(self, node):
-        return ast.copy_location(ast.Assign(targets=[node.target], value=node.value), node)
-tree = RuntimeOnly().visit(ast.parse(pathlib.Path(sys.argv[1]).read_text()))
-source = ast.unparse(ast.fix_missing_locations(tree))
-print(base64.b64encode(zlib.compress(source.encode(), 9)).decode())
+        return ast.copy_location(
+            ast.Assign(targets=[node.target], value=node.value) if node.value is not None else ast.Pass(), node,
+        )
+
+tree = Bootstrap().visit(ast.parse(pathlib.Path(sys.argv[1]).read_text()))
+tree.body = [node for node in tree.body if not (
+    isinstance(node, ast.ImportFrom) and node.module in ("typing", "__future__")
+)]
+# Bootstrap never serves CLI help. Omit documentation strings as well as
+# annotations; retain every executable statement and the unchanged hard cap.
+for node in ast.walk(tree):
+    if (isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)):
+        node.body = node.body[1:] or [ast.Pass()]
+source = ast.unparse(tree)
+print(base64.b85encode(bz2.compress(source.encode(), 9)).decode())
 PY
 ) || exit 2
 for _guard_limit in MG_REPO_IDLE_SECONDS MG_BOOT_IDLE_SECONDS MG_BOOT_MAX_SECONDS \
@@ -1507,6 +1526,7 @@ declare -a INSTANCE_SHARDS
 declare -a INSTANCE_MARKETS
 declare -a INSTANCE_PLANNED_MIN
 declare -a FAILED_SHARDS
+declare -a RECOVERY_SEQUENCE_BASES
 declare -a RECOVERY_PRIOR_ATTEMPTS
 declare -a RECOVERY_PRIOR_MARKERS
 declare -a RECOVERY_PRIOR_ARCHIVES
@@ -1635,6 +1655,12 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
         echo "ERROR: recovery attempt ID must differ from prior attempt ${_launch_attempt}." >&2
         exit 2
       fi
+      # Reserve a disjoint sequence range from the verified prior launch.
+      # This orders attempts even when recovery replaces the whole instance.
+      _prior_base=$(printf '%s\n' "$_launch_body" | sed -n 's/.* sequence_base=\([^ ]*\).*/\1/p')
+      _prior_base="${_prior_base:-0}"
+      [[ "$_prior_base" =~ ^[0-9]+$ ]] || { echo "ERROR: invalid prior shard sequence base" >&2; exit 2; }
+      RECOVERY_SEQUENCE_BASES[_preflight_shard]=$(python3 -c 'import sys; print(int(sys.argv[1]) + 4294967296)' "$_prior_base")
       RECOVERY_PRIOR_ATTEMPTS[_preflight_shard]="$_launch_attempt"
       _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
       _s3_rc=$?
@@ -1676,6 +1702,20 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
         echo "ERROR: unable to read ${_preflight_prefix}/${_terminal_marker}: ${_terminal_body}" >&2
         exit 2
       fi
+      _terminal_body=$(printf '%s' "$_terminal_body" | python3 -c '
+import json, sys
+body = sys.stdin.read()
+if body.lstrip().startswith("{"):
+    value = json.loads(body)
+    identity = value["attempt_identity"]
+    if not (value.get("schema_version") == "metricguard.shard_terminal.v1"
+            and isinstance(identity, dict) and isinstance(identity.get("repo"), str) and identity["repo"]
+            and all(type(identity.get(k)) is int and identity[k] > 0 for k in ("attempt", "sequence"))
+            and isinstance(value.get("message"), str)):
+        raise ValueError("invalid versioned terminal marker")
+    body = value["message"]
+print(body, end="")
+') || { echo "ERROR: invalid recovery terminal marker" >&2; exit 2; }
       case " $_terminal_body " in
           *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
           *) echo "ERROR: recovery engine does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
@@ -1775,6 +1815,10 @@ if [ -n "$REPO_PINS_SHA256" ]; then
   fi
 fi
 
+stamp_bootstrap_terminal() {
+  python3 -c 'import json, sys; json.dump({"schema_version": "metricguard.shard_terminal.v1", "attempt_identity": {"repo": "__bootstrap__", "attempt": 1, "sequence": int(sys.argv[1])}, "message": sys.stdin.read(), "final_log": {"status": "not_started"}}, sys.stdout)' "$SHARD_SEQUENCE_BASE"
+}
+
 for SHARD in $(seq 1 "$NUM_SHARDS"); do
   if [ -n "${ONLY_SHARDS}" ]; then
     _want=0
@@ -1798,6 +1842,7 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   select_shard_market "$idx"
   echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan) market=${SHARD_MARKET} subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
   SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
+  SHARD_SEQUENCE_BASE="${RECOVERY_SEQUENCE_BASES[$SHARD]:-1}"
 
   # UserData notes (kept OUT of the heredoc: every byte inside it counts
   # against EC2's 16384-byte UserData limit, and the shard runs at ~99% of it):
@@ -1809,10 +1854,10 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #  * canonical source provenance is checked before starting the scan.
   #  * clone pins (MG_REPO_PINS_FILE) are applied in the clone loop before the
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
-  #  * P/D/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
+  #  * P/D/G/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
   WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
-( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] || exit; touch /tmp/mg_watchdog_fired; python3 /tmp/mg_stall_guard.py finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=${BRANCH} map=${SHARD_MAP_SHA} attempt=${ATTEMPT_ID}\\n' >"\$X"; cp3 /tmp/mg_guard/repo_status.json "\$P/repo_status.json"; cp3 /tmp/mg_guard/heartbeat.json "\$P/heartbeat.json"; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
+( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] || exit; touch /tmp/mg_watchdog_fired; sg finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A" >"\$X.watchdog"; sg stamp-marker "\$X.watchdog" "\$X"; cp3 "\$G"/repo_status.json "\$P/repo_status.json"; cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
 WATCHDOG_PID=\$!
 WATCHDOG_EOF
 )
@@ -1823,63 +1868,70 @@ exec > "\$L" 2>&1
 set -euo pipefail
 set -x
 
+ROUND="${ROUND}"
+SHARD="${SHARD}"
+SHARD_COUNT="${SHARD_COUNT}"
+S3_BUCKET="${S3_BUCKET}"
 ENGINE_REV="${BRANCH}"
-P="${S3_BUCKET}/${ROUND}/shard-S${SHARD}"
-D="/opt/MetricGuard/Reports/oss_${ROUND}"
+P="\$S3_BUCKET/\$ROUND/shard-S\$SHARD"
+D="/opt/MetricGuard/Reports/oss_\$ROUND"
 M="${SHARD_MAP_SHA}"
 A="${ATTEMPT_ID}"
+G=/tmp/mg_guard
 V=/tmp/shard_provenance.json
 X=/tmp/shard_failed
 F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
 ${SOURCE_NAMESPACE_MEMO_ENV}${REPO_PINS_ENV}
-export REGION="${REGION}" MG_SCAN_ROUND="${ROUND}" MG_SCAN_SHARD_ID="S${SHARD}" \
-  MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
-  MG_SCAN_SHARD_MAP_SHA256="\$M"
+export REGION="${REGION}" MG_SCAN_ROUND="\$ROUND" MG_SCAN_SHARD_ID="S\$SHARD" \
+MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_SEQUENCE_BASE="${SHARD_SEQUENCE_BASE}" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
+MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}${REPO_PINS_PROVENANCE:+,}${REPO_PINS_PROVENANCE%,}}\n' \
-  "\$ENGINE_REV" "S${SHARD}" "\$A" "${ROUND}" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
+"\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
 cp3() { timeout 20 aws s3 cp "\$1" "\$2" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
 ( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
 HARD_DEADLINE_PID=\$!
+sg(){ python3 /tmp/mg_stall_guard.py "\$@"; }
 active_shard_exit() {
-  _exit_rc=\$?
+  _r=\$?
   trap - EXIT
-  [ "\$_exit_rc" -ne 0 ] || return
+  [ "\$_r" -ne 0 ] || return
   set +e
   kill "\${WATCHDOG_PID:-}" "\${LIVE_LOG_UPLOAD_PID:-}" \
-    "\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
+"\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
   wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
   [ ! -e /tmp/mg_spot_interrupted ] || return
-  _exit_engine="\${HEAD_SHA:-unverified}"
-  _exit_map="\${EXPECTED_MAP_SHA:-\$M}"
-  _exit_prefix="\${PROVENANCE_EXIT_PREFIX:-\$F}"
-  printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=${BRANCH} engine=%s map=%s attempt=${ATTEMPT_ID}\n' \
-    "\$FAILURE_REASON" "\$_exit_rc" "\$_exit_engine" "\$_exit_map" > "\$X"
+  _e="\${HEAD_SHA:-unverified}"
+  _m="\${EXPECTED_MAP_SHA:-\$M}"
+  _p="\${PROVENANCE_EXIT_PREFIX:-\$F}"
+  printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=%s engine=%s map=%s attempt=%s\n' \
+"\$FAILURE_REASON" "\$_r" "\$ENGINE_REV" "\$_e" "\$_m" "\$A" > "\$X.exit"
+  sg stamp-marker "\$X.exit" "\$X" || return
   if declare -F mg_publish_active_shard_failure >/dev/null 2>&1; then
-    mg_publish_active_shard_failure "\$D" "\$_exit_prefix" "\$P" "\$A"
+    mg_publish_active_shard_failure "\$D" "\$_p" "\$P" "\$A"
   else
-    cp3 "\$V" "\$_exit_prefix/shard_provenance.json"
+    cp3 "\$V" "\$_p/shard_provenance.json"
     cp3 "\$L" "\$P/shard-S${SHARD}.log"
-    cp3 "\$X" "\$_exit_prefix/_FAILED"
+    cp3 "\$X" "\$_p/_FAILED"
     cp3 "\$X" "\$P/_FAILED"
   fi
-  python3 /tmp/mg_stall_guard.py finalize "\$L" FAILED || true
-  cp3 /tmp/mg_guard/repo_status.json "\$P/repo_status.json"
-  cp3 /tmp/mg_guard/heartbeat.json "\$P/heartbeat.json"
+  sg finalize "\$L" FAILED || true
+  cp3 "\$G"/repo_status.json "\$P/repo_status.json"
+  cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"
   shutdown -h now || true
 }
 trap active_shard_exit EXIT
 export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR=/tmp/mg_guard
 export MG_REPO_IDLE_SECONDS="${MG_REPO_IDLE_SECONDS:-600}"
-python3 -c 'import base64,zlib;open("/tmp/mg_stall_guard.py","wb").write(zlib.decompress(base64.b64decode("${GUARD_PAYLOAD}")))'
+python3 -c 'import base64,bz2;open("/tmp/mg_stall_guard.py","wb").write(bz2.decompress(base64.b85decode("${GUARD_PAYLOAD}")))'
 _rf(){ FAILURE_REASON=repo_list_\$1;exit 1;}
 timeout 120 aws s3 cp "\$P/repos.txt" /tmp/mg_repos --region "\$REGION"||_rf fetch_failed
 echo "\$M  /tmp/mg_repos"|sha256sum -c --quiet -||_rf hash_mismatch
 [ -s /tmp/mg_repos ]||_rf empty
 SHARD_REPOS=();while read -r u;do SHARD_REPOS+=("\$u");done</tmp/mg_repos
-python3 /tmp/mg_stall_guard.py init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
-python3 /tmp/mg_stall_guard.py probe
-chmod -R a+rwX /tmp/mg_guard
+sg init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
+sg probe
+chmod -R a+rwX "\$G"
 mg_guard() {
   _phase=\$1; _idle=\$2; _max=\$3; shift 3
   _log="/tmp/mg_guard/\$_phase.log"
@@ -1893,8 +1945,8 @@ mg_guard() {
 ( set +x
   while true; do
     timeout 20 aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
-      --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
-    for _sidecar in /tmp/mg_guard/heartbeat.json /tmp/mg_guard/repo_status.json /tmp/mg_guard/*.stacks.json /tmp/mg_guard/*.python-stacks.txt; do
+--region ${REGION} --only-show-errors >/dev/null 2>&1 || true
+    for _sidecar in "\$G"/heartbeat.json "\$G"/repo_status.json "\$G"/*.stacks.json "\$G"/*.python-stacks.txt; do
       [ -f "\$_sidecar" ] && cp3 "\$_sidecar" "\$P/\${_sidecar##*/}"
     done
     sleep 10
@@ -1903,7 +1955,7 @@ LIVE_LOG_UPLOAD_PID=\$!
 
 ${WATCHDOG_USER_DATA}${REPO_PIN_BOOTSTRAP}
 
-echo "=== MetricGuard ${ROUND} — r953+r954+r955 Combined Shard S${SHARD}/${NUM_SHARDS} (${SHARD_COUNT} repos) ==="
+echo "=== MetricGuard \$ROUND — r953+r954+r955 Combined Shard S\$SHARD/${NUM_SHARDS} (\$SHARD_COUNT repos) ==="
 
 PKGS="python3.14 python3.14-pip python3.14-devel git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
@@ -1918,7 +1970,6 @@ mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} b
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 export DOTNET_ROOT=/usr/share/dotnet
 
-REGION="us-east-1"
 set +x
 GH_TOKEN=\$(timeout 120 aws secretsmanager get-secret-value --secret-id metricguard/staging/github-token --region "\$REGION" --query SecretString --output text)
 [ -z "\$GH_TOKEN" ] && { echo "ERROR: No GitHub token"; exit 1; }
@@ -1928,8 +1979,8 @@ cd /opt
 GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
 echo "=== cloning pinned MetricGuard commit \$ENGINE_REV ==="
 mg_guard engine-clone ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git clone \\
-  -c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
-  "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
+-c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
+"https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
 cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
 ${ENGINE_BUNDLE_BOOTSTRAP}
 mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
@@ -1942,18 +1993,14 @@ fi
 echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
 export MG_ENGINE_COMMIT="\${HEAD_SHA}"
 ${PROCESS_HEARTBEAT_BOOTSTRAP}
-source /opt/MetricGuard/scripts/ec2/provenance_upload.sh
-[ -r /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh ] || exit 1
-source /opt/MetricGuard/scripts/ec2/active_findings_artifact_upload.sh
+source "\$PWD/scripts/ec2/provenance_upload.sh"
+[ -r "\$PWD/scripts/ec2/active_findings_artifact_upload.sh" ] || exit 1
+source "\$PWD/scripts/ec2/active_findings_artifact_upload.sh"
 EXPECTED_MAP_SHA="\$M"
 mg_start_spot_interruption_monitor "\$P" "\$A" "\$D" "\$L" "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
 unset GH_TOKEN GH_AUTH
 set -x
 
-ROUND="${ROUND}"
-SHARD="${SHARD}"
-SHARD_COUNT="${SHARD_COUNT}"
-S3_BUCKET="${S3_BUCKET}"
 ACTIVE_SHARD_PREFIX="\$P"
 REPORT_DIR="\$D"
 ATTEMPT_ID="\$A"
@@ -1985,11 +2032,9 @@ source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
 USERDATA_EOF
 )
 
-  if [ -n "$REPO_PINS_SHA256" ]; then
-    # The guarded download is constant-size; trim cosmetic whitespace only in
-    # pinned payloads to retain headroom below the internal budget.
-    USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d')
-  fi
+  # Shell indentation and blank lines are cosmetic. The embedded Python is
+  # compressed, so trimming all modes preserves its indentation and behavior.
+  USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d')
   if [ -n "$USER_DATA_DIR" ]; then
     printf '%s\n' "$USER_DATA" > "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
     bash -n "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
@@ -2051,8 +2096,8 @@ USERDATA_EOF
   # market/ondemand_min_est_minutes/subnet_spread are operational metadata
   # (like subnet/az): recovery identity does not bind them; the round monitor
   # carries the threshold and spread into its supplement command.
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" \
+  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
@@ -2072,7 +2117,7 @@ USERDATA_EOF
     fi
     printf 'SHARD_S%s_FAILED reason=repo_list_upload_unverified exit=2 expected=%s requested_engine=%s engine=unverified map=%s attempt=%s\n' \
       "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
-      | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
+      | stamp_bootstrap_terminal | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
         echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
     FAILED_SHARDS+=("$SHARD")
     continue
@@ -2124,7 +2169,7 @@ USERDATA_EOF
     echo "  FAILED S${SHARD}: $INSTANCE_ID"
     printf 'SHARD_S%s_FAILED reason=instance_launch_failed exit=2 expected=%s requested_engine=%s engine=unverified map=%s attempt=%s\n' \
       "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
-      | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
+      | stamp_bootstrap_terminal | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
         echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
     FAILED_SHARDS+=("$SHARD")
   fi

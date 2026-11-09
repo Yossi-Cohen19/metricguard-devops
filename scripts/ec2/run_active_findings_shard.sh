@@ -287,7 +287,7 @@ mg_stop_live_scan_uploader() {
     kill -TERM "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || true
     # A broken optional observer must never hold up _DONE or the EXIT trap.
     local _poll
-    for _poll in {1..100}; do
+    for ((_poll = 0; _poll < 100; _poll++)); do
       kill -0 "$SCAN_LIVE_UPLOAD_PID" 2>/dev/null || break
       sleep 0.1
     done
@@ -311,7 +311,7 @@ fi
 # internal ip-10-0-*.ec2.internal hostname (Round1057 R7-189); it must ride this list, as the
 # login shell below inherits nothing else.
 # 2026-09-10 (coordinator, gomodflags C3): this `su -` login-shell boundary and its closed re-export allowlist are LOAD-BEARING — the root shell above exports GOFLAGS=-mod=mod for the private-module clone, and an ambient -mod=mod reaching a workspace-mode `go list` zeroes Go SSA on every multi-module repo (Mattermost: 183 findings → 0, 638 type errors). The allowlist omits GOFLAGS by accident; keep it omitted (never `sudo -E`, never `su` without the dash). The engine now also strips `-mod=` itself in workspace mode (go_scanner.py, `_GO_MOD_FLAG_RE`).
-python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${SOURCE_NAMESPACE_MEMO_ENV} && ${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_SCAN_SEQUENCE_BASE=${MG_SCAN_SEQUENCE_BASE:-1} MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && ${SOURCE_NAMESPACE_MEMO_ENV} && ${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=$?
 mg_stop_live_scan_uploader
 # Attempt the terminal snapshot while mandatory validation/publication runs.
@@ -394,7 +394,8 @@ if [ "$SHARD_SUCCESS" -eq 1 ]; then
   [ -n "$COVERAGE_TALLIES" ] || COVERAGE_TALLIES="ssa_receipts=valid coverage=unreported"
   printf 'SHARD_S%s_COMPLETE reports=%s expected=%s %s ssa_health=healthy engine=%s map=%s attempt=%s\n' \
     "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES" \
-    "$HEAD_SHA" "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done
+    "$HEAD_SHA" "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done.message
+  mg_stamp_terminal_marker /tmp/shard_done.message /tmp/shard_done || exit 1
 else
   mg_publish_failed_attempt_retry "$REPORT_DIR" "$FAILURE_PREFIX" \
     "$FAILURE_PREFIX/reports/" || {

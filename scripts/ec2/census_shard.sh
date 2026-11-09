@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# S3-only census: full running scan log plus pinned liveness/slow-task header.
+# SSM-first census with S3 fallback: scan log and liveness/slow-task header.
 set -uo pipefail
 SHARD="${1:?usage: census_shard.sh <shard-number>}"
 SHARD="${SHARD#[RrSs]}"

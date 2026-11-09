@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from scripts.audit.public_report_corpus import scan_artifact_names
+    from scripts.audit.public_report_corpus import scan_artifact_names, shard_marker_message
 except ModuleNotFoundError as exc:
     if exc.name != "scripts":
         raise
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from scripts.audit.public_report_corpus import scan_artifact_names
+    from scripts.audit.public_report_corpus import scan_artifact_names, shard_marker_message
 
 Json = dict[str, Any]
 TERMINAL = {"DONE", "FAILED", "SPOT_INTERRUPTED"}
@@ -280,7 +280,7 @@ def observe_shard(
             raise ValueError(f"{shard}: repository inventory count mismatch")
     for marker, state in MARKERS:
         if prefix + marker in keys:
-            body = identities(reader.read(prefix + marker))
+            body = identities(shard_marker_message(reader.read(prefix + marker)))
             marker_engine = body.get("engine")
             if state != "DONE" and marker_engine in (None, "unverified"):
                 marker_engine = body.get("requested_engine")

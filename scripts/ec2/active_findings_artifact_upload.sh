@@ -77,6 +77,16 @@ mg_s3_cp_retry() {
   return 1
 }
 
+mg_stamp_terminal_marker() {
+  local guard=/tmp/mg_stall_guard.py
+  if [ ! -f "$guard" ]; then
+    guard="$(dirname "${BASH_SOURCE[0]}")/stall_guard.py"
+    [ -f "$guard" ] || guard=scripts/ec2/stall_guard.py
+  fi
+  MG_GUARD_DIR="${MG_GUARD_DIR:-/tmp/mg_guard}" \
+    python3 "$guard" stamp-marker "$1" "$2"
+}
+
 mg_s3_sync_retry() {
   local source="$1" destination="$2" attempt
   for attempt in 1 2 3; do
@@ -186,7 +196,7 @@ mg_stop_incremental_report_uploader() {
   if [ -n "${REPORT_UPLOAD_PID:-}" ]; then
     kill -TERM "$REPORT_UPLOAD_PID" 2>/dev/null || true
     local poll
-    for poll in {1..100}; do
+    for ((poll = 0; poll < 100; poll++)); do
       kill -0 "$REPORT_UPLOAD_PID" 2>/dev/null || break
       sleep 0.1
     done
@@ -209,7 +219,8 @@ mg_publish_upload_failure() {
     "${MG_SCAN_SHARD_ID:-unknown}" "$stage" "$report_count" \
     "${MG_SCAN_REQUESTED_ENGINE:-unknown}" "${HEAD_SHA:-unverified}" \
     "${MG_SCAN_SHARD_MAP_SHA256:-unknown}" "$attempt_id" "$attempt_prefix" \
-    > /tmp/shard_upload_failed
+    > /tmp/shard_upload_failed.message
+  mg_stamp_terminal_marker /tmp/shard_upload_failed.message /tmp/shard_upload_failed || return 1
   mg_s3_cp_retry /tmp/shard_upload_failed "${attempt_prefix}/_UPLOAD_FAILED" || true
   mg_s3_cp_retry /tmp/upload_evidence.tsv "${attempt_prefix}/upload_evidence.tsv" || true
   mg_s3_cp_retry /tmp/shard_upload_failed "${shard_prefix}/_UPLOAD_FAILED" || true
@@ -239,6 +250,7 @@ mg_publish_active_shard_failure() {
     mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" \
       "$(cat /tmp/mg_upload_failure_stage)"
   else
+    mg_stamp_terminal_marker /tmp/shard_failed /tmp/shard_failed || return 1
     mg_s3_cp_retry /tmp/shard_failed "${exit_prefix}/_FAILED" || true
     mg_s3_cp_retry /tmp/shard_failed "${shard_prefix}/_FAILED" || true
   fi
@@ -251,7 +263,8 @@ mg_publish_spot_interruption() {
   touch /tmp/mg_spot_interrupted
   printf 'SPOT_INTERRUPTED shard=%s requested_engine=%s engine=%s map=%s attempt=%s notice=%s evidence=%s/spot_evidence.tsv\n' \
     "${MG_SCAN_SHARD_ID:-unknown}" "$engine" "${HEAD_SHA:-unverified}" "$map_sha" \
-    "$attempt_id" "$notice" "$attempt_prefix" > /tmp/shard_spot_interrupted
+    "$attempt_id" "$notice" "$attempt_prefix" > /tmp/shard_spot_interrupted.message
+  mg_stamp_terminal_marker /tmp/shard_spot_interrupted.message /tmp/shard_spot_interrupted || return 1
   # Marker first: even a short interruption window remains distinguishable.
   mg_s3_cp_retry /tmp/shard_spot_interrupted "${shard_prefix}/_SPOT_INTERRUPTED" || true
   mg_s3_cp_retry /tmp/shard_spot_interrupted "${attempt_prefix}/_SPOT_INTERRUPTED" || true
