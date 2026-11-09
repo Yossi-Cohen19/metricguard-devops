@@ -8,13 +8,16 @@ Coverage requires the OSS wrapper's validated SCAN_RESULT status=OK receipt.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
+import runpy
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -25,9 +28,110 @@ def state_dir() -> Path:
 
 
 def write_json(path: Path, value: dict[str, Any]) -> None:
-    temp = path.with_suffix(f".{os.getpid()}.tmp")
-    temp.write_text(json.dumps(value, sort_keys=True) + "\n")
-    temp.replace(path)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        # Preserve the original shared-reader mode across atomic replacement;
+        # root and ec2-user both consume these non-secret guard sidecars.
+        os.fchmod(stream.fileno(), 0o644)
+        stream.write(json.dumps(value, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+
+
+def attempt_identity(value: Any) -> dict[str, Any] | None:
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("repo"), str)
+        and value["repo"]
+        and all(type(value.get(key)) is int and value[key] > 0 for key in ("attempt", "sequence"))
+    ):
+        return {key: value[key] for key in ("repo", "attempt", "sequence")}
+    return None
+
+
+def current_identity() -> dict[str, Any]:
+    pointer_path = state_dir() / "current_scan_log.json"
+    try:
+        encoded = pointer_path.read_text()
+    except FileNotFoundError:
+        encoded = None
+    except OSError as exc:
+        print(f"Shard attempt pointer unavailable: {exc}", file=sys.stderr)
+        raise ValueError("retry unavailable shard attempt pointer") from exc
+    if encoded is not None:
+        try:
+            pointer = json.loads(encoded)
+            identity = attempt_identity(pointer.get("attempt_identity"))
+            if identity is not None and identity["repo"] == pointer.get("repo"):
+                return identity
+        except (ValueError, TypeError, AttributeError) as exc:
+            print(f"Shard attempt pointer invalid: {exc}", file=sys.stderr)
+            raise ValueError("retry invalid shard attempt pointer") from exc
+        raise ValueError("retry unbound shard attempt pointer")
+    root = state_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    with (root / "bootstrap-identity.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path = root / "bootstrap-identity.json"
+        if path.exists():
+            identity = attempt_identity(json.loads(path.read_text()))
+            if identity is None:
+                raise ValueError("invalid bootstrap attempt identity")
+            return identity
+        identity = {
+            "repo": "__bootstrap__",
+            "attempt": 1,
+            "sequence": int(os.environ.get("MG_SCAN_SEQUENCE_BASE", "1")),
+        }
+        if identity["sequence"] < 1:
+            raise ValueError("invalid bootstrap sequence base")
+        write_json(path, identity)
+        return identity
+
+
+def final_log_receipt(identity: dict[str, Any]) -> dict[str, Any]:
+    """Bind terminal coverage to one stable attempt-owned log snapshot."""
+    if identity["repo"] == "__bootstrap__":
+        return {"status": "not_started"}
+    try:
+        helper = Path(__file__).with_name("live_scan_uploader.py")
+        if not helper.is_file():
+            helper = Path("/opt/MetricGuard/scripts/ec2/live_scan_uploader.py")
+        # Bootstrap embeds this guard before clone. Log hashing is needed only
+        # after clone, and stays in the shipped uploader to bound user-data size.
+        return runpy.run_path(str(helper))["final_log_receipt"](state_dir(), identity)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, ImportError) as exc:
+        # A missing/torn log is evidence unavailability, never zero bytes.
+        return {"status": "unavailable", "reason": str(exc)}
+
+
+def stamp_marker(source: Path, destination: Path) -> None:
+    message = source.read_text()
+    identity = None
+    try:
+        previous = json.loads(message)
+    except ValueError:
+        # Legacy message bodies are wrapped once, preserving their exact text.
+        previous = None
+    if isinstance(previous, dict) and (
+        "attempt_identity" in previous
+        or previous.get("schema_version") == "metricguard.shard_terminal.v1"
+    ):
+        identity = attempt_identity(previous.get("attempt_identity"))
+        if identity is None or not isinstance(previous.get("message"), str):
+            raise ValueError("invalid versioned terminal marker")
+        message = previous["message"]
+    bound = identity or current_identity()
+    receipt = previous.get("final_log") if identity is not None else final_log_receipt(bound)
+    write_json(
+        destination,
+        {
+            "schema_version": "metricguard.shard_terminal.v1",
+            "attempt_identity": bound,
+            "message": message,
+            "final_log": receipt,
+        },
+    )
 
 
 def load_manifest() -> dict[str, Any]:
@@ -54,18 +158,26 @@ def heartbeat(
         previous = json.loads((state_dir() / "heartbeat.json").read_text())
         if previous.get("repo") and time.time() - previous["updated_at"] < 25:
             return  # the per-repo guard owns heartbeat while the scanner runs
+    bound = None
+    if repo and os.environ.get("MG_SCAN_ARTIFACT_ID"):
+        bound = attempt_identity(json.loads(os.environ["MG_SCAN_ARTIFACT_ID"]))
+        if bound is None or bound["repo"] != repo:
+            raise ValueError("heartbeat attempt identity does not match repository")
+    elif not repo:
+        bound = current_identity()
     write_json(
         state_dir() / "heartbeat.json",
         {
             **{key: manifest[key] for key in ("engine", "round", "shard", "attempt")},
             "schema_version": "metricguard.shard_heartbeat.v1",
             "state": state,
-            "repo": repo,
+            "repo": bound["repo"] if bound is not None else repo,
             "phase": phase,
             "elapsed_seconds": round(elapsed, 3),
             "last_progress_age_seconds": round(age, 3),
             "updated_at": time.time(),
             "cpu_observation_available": cpu_available,
+            **({"attempt_identity": bound} if bound is not None else {}),
         },
     )
 
@@ -381,12 +493,18 @@ def main() -> int:
     end = sub.add_parser("finalize")
     end.add_argument("log", type=Path)
     end.add_argument("state")
+    marker = sub.add_parser("stamp-marker")
+    marker.add_argument("source", type=Path)
+    marker.add_argument("destination", type=Path)
     args = parser.parse_args()
     if args.action == "init":
         initialize(args.urls, args.collisions)
         return 0
     if args.action == "finalize":
         finalize(args.log, args.state)
+        return 0
+    if args.action == "stamp-marker":
+        stamp_marker(args.source, args.destination)
         return 0
     command = args.command
     if command and command[0] == "--":

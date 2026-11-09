@@ -1,34 +1,44 @@
 #!/usr/bin/env python3
-"""S3-only dashboard and census viewers, including legacy-round fallback."""
+"""Shard viewers: prefer SSH over SSM, with durable S3 fallback and markers."""
 
 from __future__ import annotations
 
 import argparse
+import base64
+import codecs
 import contextlib
 import hashlib
 import importlib
 import io
 import json
 import os
+import queue
 import re
+import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 try:
+    shard_marker_message = importlib.import_module("scripts.audit.public_report_corpus").shard_marker_message
     metricguard = importlib.import_module("metricguard")
     assert Path(metricguard.__file__).resolve().is_relative_to(ROOT)
     render_dashboard = importlib.import_module("metricguard.ux.ui_state").render_dashboard
 except Exception as exc:  # noqa: BLE001 - import/bootstrap failures are viewer crashes too
     print(f"ERROR: shard viewer: {type(exc).__name__}: {exc}", file=sys.stderr)
     raise SystemExit(3) from exc
+
+# Paths on the Linux shard, independent of the viewer host's TMPDIR.
+REMOTE_GUARD = PurePosixPath("/", "tmp", "mg_guard")
 
 ANSI = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*?(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[78c]"
@@ -60,6 +70,19 @@ def mapping(data: bytes | None) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
     except (ValueError, UnicodeError):
         return {}
+
+
+def history_log_key(version: tuple[str, int, int], offset: int) -> str:
+    return f"attempt-{version[2]}-{version[1]}.{offset}.scan_log"
+
+
+def log_window(data: bytes, pointer: dict[str, Any], offset: int, key: str) -> bytes:
+    return json.dumps({
+        "schema_version": "metricguard.log_window.v1",
+        "metadata": {"repo": pointer["repo"], "attempt_identity": pointer["attempt_identity"],
+                     "offset": offset, "log_key": key, "sha256": hashlib.sha256(data).hexdigest()},
+        "data_base64": base64.b64encode(data).decode("ascii"),
+    }, sort_keys=True).encode()
 
 
 class ObjectCache:
@@ -122,7 +145,7 @@ class ObjectCache:
             if isinstance(row, dict)
             and isinstance(row.get("Key"), str)
             and row["Key"].startswith(self.prefix)
-            and "/" not in row["Key"][len(self.prefix) :]
+            and ("/" not in row["Key"][len(self.prefix) :] or row["Key"].endswith(".scan_log"))
         }
         changed = objects != self.objects
         self.objects = objects
@@ -159,41 +182,1359 @@ class ObjectCache:
         self.seen[key] = stamp
         return self.data[key]
 
+    def scan_pair(
+        self, current: tuple[str, int, int] | None = None
+    ) -> tuple[bytes | None, dict[str, Any]]:
+        meta = mapping(self.get("current.scan_log.meta.json"))
+        sources = [
+            meta,
+            mapping(self.get("current_scan_log.json")),
+            mapping(self.get("heartbeat.json")),
+            mapping(self.get("ui_state.json")),
+        ]
+        versions = [
+            version for value in sources if (version := artifact_attempt(value)) is not None
+        ]
+        if current is not None:
+            versions.append(current)
+        if versions or "attempt_identity" in meta:
+            if versions:
+                version = max(versions, key=lambda value: value[2])
+                key = bound_log_key(version)
+                # Only the active window needs a byte cache. Old attempt
+                # objects remain evidence in S3, not 8 MiB each in host RAM.
+                for old in list(self.data):
+                    if old.startswith("attempt-") and old.endswith(".scan_log") and old != key:
+                        self.data.pop(old, None)
+                        self.seen.pop(old, None)
+                window = mapping(self.get(key))
+                owned = window.get("metadata")
+                encoded = window.get("data_base64")
+                if (
+                    window.get("schema_version") == "metricguard.log_window.v1"
+                    and isinstance(owned, dict)
+                    and artifact_attempt(owned) == version
+                    and owned.get("log_key") == key
+                    and valid_offset(owned) is not None
+                    and isinstance(encoded, str)
+                ):
+                    try:
+                        data = base64.b64decode(encoded, validate=True)
+                    except ValueError:
+                        data = None  # torn/invalid window retries without retirement
+                    if coherent_log(data, owned):
+                        return data, owned
+            # The compatibility object has no atomic position binding. Keep
+            # its readable bytes for an unpositioned terminal drain.
+            return self.get("current.scan_log"), {"unbound_position": True}
+        return self.get("current.scan_log"), meta
+
+    def retry_bound_log_pair(
+        self, current: tuple[str, int, int]
+    ) -> tuple[bytes | None, dict[str, Any]]:
+        return self.retry_log_pair(current)
+
+    def retry_log_pair(
+        self, current: tuple[str, int, int] | None = None
+    ) -> tuple[bytes | None, dict[str, Any]]:
+        # A log window can precede its separately published sidecar. Bypass
+        # both cache stamps and the attempt's own log object on each retry.
+        self.poll()
+        for key in list(self.seen):
+            if key in (
+                "current.scan_log",
+                "current.scan_log.meta.json",
+                "current_scan_log.json",
+                "heartbeat.json",
+            ) or (key.startswith("attempt-") and key.endswith(".scan_log")):
+                self.seen.pop(key, None)
+        return self.scan_pair(current)
+
+
+class ShardTransport:
+    """Cache reachability for a minute, including failed probes and failed reads."""
+
+    def __init__(self, shard: str, round_name: str, region: str) -> None:
+        if not re.fullmatch(r"[SR][1-9][0-9]*", shard):
+            raise ValueError(f"invalid shard: {shard}")
+        self.round, self.region = round_name, region
+        self.shard = shard
+        # PATH permits offline stubs; the sibling is used in normal VS Code tasks.
+        self.helper = shutil.which("ssh_shard.sh") or str(ROOT / "scripts/ec2/ssh_shard.sh")
+        self.next_probe = 0.0
+        self.reachable = False
+        self.reason = "SSM unavailable"
+        self.transport = ""
+        self.stop_event: threading.Event | None = None
+
+    def command(self, *args: str) -> list[str]:
+        # OpenSSH joins arguments into a remote shell command. Quote values here.
+        return [
+            self.helper,
+            "--round",
+            self.round,
+            self.shard[1:],
+            *(shlex.quote(arg) for arg in args),
+        ]
+
+    def environment(self) -> dict[str, str]:
+        # --round skips the helper's mutable current_scan sidecar, including
+        # its REGION assignment. Pin both values for every child, also tail -F.
+        return os.environ | {"REGION": self.region}
+
+    def read(self, *args: str) -> bytes | None:
+        if self.stop_event is not None and self.stop_event.is_set():
+            return None
+        child = None
+        failed = False
+        try:
+            child = subprocess.Popen(
+                self.command(*args),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
+                start_new_session=True,
+                env=self.environment(),
+            )
+            stdout, _ = child.communicate(timeout=8)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            failed = True
+            self.reason = f"SSM {type(exc).__name__}"
+            return None
+        finally:
+            if child is not None and (failed or child.poll() is None):
+                # The helper may still be resolving tags, or SSH may own an
+                # aws start-session proxy. Bound the entire process group.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.communicate(timeout=1)
+        if child.returncode:
+            self.reason = f"SSM {'probe' if args == ('true',) else 'read'} exit {child.returncode}"
+            return None
+        return stdout
+
+    def probe(self) -> bool:
+        if self.shard.startswith("R"):
+            # The helper's N interface resolves S<N> tags, never R<N>.
+            self.reason = "SSH helper resolves canonical S shards only"
+            return False
+        now = time.monotonic()
+        if now >= self.next_probe:
+            self.reachable = self.read("true") is not None
+            self.next_probe = time.monotonic() + 60
+        return self.reachable
+
+    def report(self, transport: str) -> None:
+        if transport != self.transport:
+            suffix = f" ({self.reason})" if transport == "s3" else ""
+            print(f"{self.shard}: transport={transport}{suffix}", file=sys.stderr, flush=True)
+            self.transport = transport
+
+    def snapshot(self) -> dict[str, bytes] | None:
+        data = {}
+        for key, path in (
+            ("ui_state.json", str(REMOTE_GUARD / "ui_state.json")),
+            ("current_scan_log.json", str(REMOTE_GUARD / "current_scan_log.json")),
+        ):
+            payload = self.read("cat", path)
+            if payload is None:
+                if key == "ui_state.json":
+                    continue
+                self.reachable = False
+                return None
+            data[key] = payload
+        pointer = mapping(data["current_scan_log.json"])
+        if "attempt_identity" not in pointer:
+            data.pop("current_scan_log.json")  # legacy uploader publishes only metadata
+        path = str(pointer.get("path", ""))
+        if (
+            not path.startswith(("/opt/MetricGuard/Reports/", str(REMOTE_GUARD / "logs") + "/"))
+            or not path.endswith(".scan_log")
+            or ".." in Path(path).parts
+            or "repo" not in pointer
+            or "started_at" not in pointer
+        ):
+            self.reason, self.reachable = "invalid current scan log pointer", False
+            return None
+        log = self.read("cat", path)
+        if log is None:
+            # The valid pointer already observed a successor. Preserve that
+            # signal even when its file is not readable yet; falling back to
+            # an older S3 pair must not bring back the predecessor's frame.
+            self.reachable = False
+            meta = {"repo": pointer["repo"], "started_at": pointer["started_at"]}
+        else:
+            # Match live_scan_uploader.py's exact payload and metadata contract.
+            limit = 8 * 1024 * 1024
+            offset = max(0, len(log) - limit)
+            data["current.scan_log"] = log[offset:]
+            if (version := artifact_attempt(pointer)) is not None:
+                for start in range(0, offset, limit):
+                    key = history_log_key(version, start)
+                    data[key] = log_window(log[start:start + limit], pointer, start, key)
+            meta = {
+                "repo": pointer["repo"],
+                "started_at": pointer["started_at"],
+                "offset": offset,
+                "total_bytes": len(log),
+                "limit_bytes": limit,
+                "sha256": hashlib.sha256(log[offset:]).hexdigest(),
+            }
+        if "attempt_identity" in pointer:
+            if artifact_attempt(pointer) is None:
+                return data  # torn/malformed identity is retried, never downgraded
+            after = mapping(self.read("cat", str(REMOTE_GUARD / "current_scan_log.json")))
+            if after != pointer:
+                data.pop("current.scan_log", None)
+                if artifact_attempt(after) is not None:
+                    pointer = after
+                    data["current_scan_log.json"] = json.dumps(after).encode()
+                meta = {"repo": pointer["repo"], "started_at": pointer["started_at"]}
+            meta["attempt_identity"] = pointer["attempt_identity"]
+            version = artifact_attempt(pointer)
+            assert version is not None
+            meta["log_key"] = bound_log_key(version)
+            if "current.scan_log" in data:
+                data[meta["log_key"]] = json.dumps(
+                    {
+                        "schema_version": "metricguard.log_window.v1",
+                        "metadata": meta,
+                        "data_base64": base64.b64encode(data["current.scan_log"]).decode("ascii"),
+                    },
+                    sort_keys=True,
+                ).encode()
+        data["current.scan_log.meta.json"] = json.dumps(meta, sort_keys=True).encode()
+        # These sidecars may not exist until the first heartbeat/slow task.
+        for key, path in (
+            ("scan_task_slow_census.jsonl", "/opt/MetricGuard/scan_task_slow_census.jsonl"),
+            ("heartbeat.json", str(REMOTE_GUARD / "heartbeat.json")),
+            ("repo_status.json", str(REMOTE_GUARD / "repo_status.json")),
+        ):
+            payload = self.read("cat", path)
+            if payload is not None:
+                data[key] = payload
+        return data
+
+
+def stop_child(child: subprocess.Popen[bytes] | None) -> None:
+    if child is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGTERM)
+        try:
+            child.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
+            child.wait(timeout=2)
+
+
+def tail_wrapper(args: argparse.Namespace, cache: ObjectCache, transport: ShardTransport) -> int:
+    """Serialize arriving wrapper and scan-log events through one footer writer."""
+    events: queue.Queue[Any] = queue.Queue()
+    stopped = threading.Event()
+    transport.stop_event = stopped
+    renderer = None
+    child = None
+    workers: list[threading.Thread] = []
+    wrapper_delta = LogDelta()
+    scan = ScanLines(os.environ.get("MG_TAIL_FILTER", "all"), prefix=True)
+    received = b""
+    last_activity = time.monotonic()
+    missing_polls = 0
+    previous: Any = None
+    line_open = False
+
+    def wrapper_reader() -> None:
+        assert child is not None and child.stdout is not None
+        try:
+            while chunk := child.stdout.read1(65536):
+                events.put(("wrapper", chunk))
+            events.put(("disconnect", child.wait()))
+        except OSError as exc:
+            events.put(("error", exc))
+
+    def poller() -> None:
+        try:
+            while not stopped.is_set():
+                cache.poll()
+                if stopped.is_set():
+                    return
+                direct = transport.snapshot() if transport.probe() else None
+                transport.report("ssm" if direct is not None else "s3")
+                data = (
+                    direct
+                    if direct is not None
+                    else {
+                        key: cache.get(key)
+                        for key in (
+                            "current.scan_log",
+                            "current_scan_log.json",
+                            "current.scan_log.meta.json",
+                            "heartbeat.json",
+                            "ui_state.json",
+                        )
+                    }
+                )
+                if direct is None and hasattr(cache, "scan_pair"):
+                    log, meta = cache.scan_pair(scan.stream.version)
+                    data["current.scan_log"] = log
+                    data["current.scan_log.meta.json"] = json.dumps(meta).encode()
+                wrapper = None
+                if child is None or child.poll() is not None:
+                    wrapper = cache.get(f"shard-{args.shard}.live.log")
+                    if wrapper is None:
+                        wrapper = cache.get(f"shard-{args.shard}.log")
+                terminal = next(
+                    ((name, code) for name, code in MARKERS if name in cache.objects), None
+                )
+                inventory = dict(cache.objects)
+                marker_bodies = {name: cache.get(name) for name, _ in MARKERS if name in inventory}
+                acknowledged = threading.Event()
+                events.put(
+                    ("poll", (data, wrapper, terminal, inventory, marker_bodies, acknowledged))
+                )
+                # The queue owns acceptance order. Do not mutate the cache
+                # while its captured observation is being matched/refetched.
+                while not stopped.is_set() and not acknowledged.wait(0.05):
+                    pass
+                if stopped.wait(args.poll):
+                    return
+        except Exception as exc:  # noqa: BLE001 - propagate worker failure to viewer crash exit
+            events.put(("error", exc))
+
+    try:
+        if sys.stdout.isatty():
+            renderer = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(ROOT / "scripts/ec2/tail_progress_renderer.py"),
+                    "--shard",
+                    args.shard,
+                ],
+                stdin=subprocess.PIPE,
+                start_new_session=True,
+            )
+
+        def emit(text: str) -> None:
+            nonlocal line_open
+            if text:
+                line_open = not text.endswith("\n")
+            if renderer is not None and renderer.stdin is not None:
+                renderer.stdin.write(text.encode())
+                renderer.stdin.flush()
+            else:
+                sys.stdout.write(text)
+                sys.stdout.flush()
+
+        if transport.probe():
+            transport.report("ssm")
+            child = subprocess.Popen(
+                transport.command(
+                    "sudo",
+                    "tail",
+                    "-n",
+                    "+1",
+                    "-F",
+                    f"/var/log/metricguard-shard-{args.shard}-active.log",
+                ),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                start_new_session=True,
+                env=os.environ | {"REGION": args.region},
+            )
+            workers.append(threading.Thread(target=wrapper_reader, daemon=True))
+            workers[-1].start()
+        workers.append(threading.Thread(target=poller, daemon=True))
+        workers[-1].start()
+        while True:
+            try:
+                kind, payload = events.get(timeout=1)
+            except queue.Empty:
+                if renderer is not None and renderer.poll() is not None:
+                    raise RuntimeError("tail renderer exited while streaming") from None
+                continue
+            if renderer is not None and renderer.poll() is not None:
+                raise RuntimeError("tail renderer exited while streaming")
+            if kind == "error":
+                raise payload
+            if kind == "disconnect":
+                transport.reason = f"SSM tail exit {payload}"
+                transport.reachable = False
+                continue
+            if kind == "wrapper":
+                received += payload
+                emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
+                last_activity = time.monotonic()
+                continue
+            data, wrapper, terminal, inventory, marker_bodies, acknowledged = payload
+            signature = (data, wrapper, inventory)
+            if signature != previous:
+                last_activity = time.monotonic()
+                previous = signature
+            if wrapper is not None:
+                emit(
+                    filter_lines(
+                        wrapper_delta.feed(wrapper, "wrapper"),
+                        scan.filter,
+                    )
+                )
+            log, meta = (
+                data.get("current.scan_log"),
+                mapping(data.get("current.scan_log.meta.json")),
+            )
+            scan.stream.observe(
+                meta,
+                mapping(data.get("heartbeat.json")),
+                mapping(data.get("ui_state.json")),
+                pointer=mapping(data.get("current_scan_log.json")),
+            )
+            terminal = scan.stream.terminal(cache, inventory=inventory, bodies=marker_bodies)
+            if terminal is not None:
+                # Reconcile in queue order: all preceding observations must be
+                # accepted/retired before a terminal retry can replace bytes.
+                log, meta = terminal_log_pair(cache, log, meta, scan.stream)
+                scan.stream.match(meta, advance=True)
+                terminal = scan.stream.terminal(cache, inventory=inventory, bodies=marker_bodies)
+            emit(scan.feed_ordered(cache, log, meta, direct=data, final=terminal is not None))
+            if terminal is not None:
+                # Finish bytes already delivered by SSH before publishing status.
+                stop_child(child)
+                for worker in workers[:1] if child is not None else []:
+                    worker.join(timeout=2)
+                while not events.empty():
+                    event, chunk = events.get_nowait()
+                    if event == "wrapper":
+                        received += chunk
+                        emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
+                emit(filter_lines(wrapper_delta.flush(), scan.filter))
+                emit(("\n" if line_open else "") + f"{args.shard}: {terminal[0]}\n")
+                if scan.stream.coverage_status == "unavailable":
+                    print("Terminal log coverage unavailable: session gap or unreconciled final receipt.", file=sys.stderr)
+                    return 2
+                if scan.stream.coverage_status == "unknown":
+                    print("Terminal log coverage unknown: legacy producer has no final receipt.", file=sys.stderr)
+                return terminal[1]
+            quiet = time.monotonic() - last_activity >= float(
+                os.environ.get("MG_TAIL_MISSING_MARKER_SECONDS", "900")
+            )
+            missing_polls = missing_polls + 1 if quiet else 0
+            acknowledged.set()
+            if missing_polls >= 3:
+                emit(filter_lines(wrapper_delta.flush(), scan.filter))
+                emit(scan.finish())
+                print(
+                    f"ERROR: {args.shard}: ended without a terminal S3 marker (status unavailable).",
+                    file=sys.stderr,
+                )
+                return 2
+    finally:
+        stopped.set()
+        stop_child(child)
+        for worker in workers:
+            worker.join(timeout=15)
+        if renderer is not None:
+            if renderer.stdin is not None:
+                renderer.stdin.close()
+            # EOF must drain every accepted line, including an 8 MiB catch-up.
+            # A short shutdown timer can kill a healthy renderer mid-output.
+            renderer.wait()
+            if renderer.returncode:
+                raise RuntimeError(f"tail renderer exit {renderer.returncode}")
+
+
+def stacks(cache: ObjectCache, transport: ShardTransport) -> int:
+    """View the latest sample for the running repository, without requesting one."""
+    reachable = transport.probe()
+    pointer = (
+        mapping(transport.read("cat", str(REMOTE_GUARD / "current_scan_log.json")))
+        if reachable
+        else {}
+    )
+    cache.poll()
+    heartbeat = mapping(cache.get("heartbeat.json"))
+    meta = mapping(cache.get("current.scan_log.meta.json"))
+    repo = str(pointer.get("repo") or heartbeat.get("repo") or meta.get("repo", ""))
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", repo):
+        print("ERROR: running repository unavailable", file=sys.stderr)
+        return 2
+    key = f"{repo}.python-stacks.txt"
+    data = transport.read("sudo", "cat", str(REMOTE_GUARD / key)) if reachable else None
+    if data is not None:
+        transport.report("ssm")
+    else:
+        transport.report("s3")
+        data = cache.get(key)
+    if data is None:
+        print(f"ERROR: stack sample unavailable for {repo}", file=sys.stderr)
+        return 2
+    sys.stdout.buffer.write(data)
+    return 0
+
 
 class LogDelta:
-    """Track uploaded byte offsets; also handle legacy full files and rolling tails."""
+    """Track attempt watermarks and observed rotation windows across transports.
+
+    Retired attempts never become current again. Within the current attempt,
+    conflicting absolute-byte overlaps identify rotations; keep their windows
+    until the attempt ends so an older upload cannot rotate the stream back.
+    This compares byte positions, never sets of line contents.
+    """
 
     def __init__(self) -> None:
         self.identity = ""
         self.previous = b""
+        self.head = b""
+        self.offset = 0
         self.end = 0
         self.pending = b""
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self.deferred: dict[int, bytes] = {}
+        self.gapped = False
+        # Session-wide loss survives every attempt/generation watermark reset.
+        self.coverage_lost = False
+        self.transcript_replaced = False
+        self.transcript_digest = hashlib.sha256()
+        self.accepted_ranges: list[tuple[int, int]] = []
+        self.accepted_chunks: list[tuple[int, int, bytes]] = []
+        self.retired_identities: set[str] = set()
+        self.snapshots: set[tuple[int, int, bytes]] = set()
+        self.retired_windows: list[tuple[bytes, int, bytes, set[tuple[int, int, bytes]]]] = []
+        self.retired_attempt_windows: list[
+            tuple[bytes, int, bytes, set[tuple[int, int, bytes]]]
+        ] = []
+
+    @staticmethod
+    def matches(
+        data: bytes, offset: int, previous: bytes, previous_offset: int, head: bytes
+    ) -> bool | None:
+        """True/False for known absolute overlaps, None for a disjoint window."""
+        matched = False
+        for known, start in ((previous, previous_offset), (head, 0)):
+            left, right = max(offset, start), min(offset + len(data), start + len(known))
+            if left < right:
+                if data[left - offset : right - offset] != known[left - start : right - start]:
+                    return False
+                matched = True
+        return True if matched else None
+
+    def flush(self) -> str:
+        text, self.pending = self.pending, b""
+        decoded = self.decoder.decode(text, final=True)
+        self.decoder.reset()
+        return clean(decoded) + ("\n" if decoded and not decoded.endswith("\n") else "")
+
+    def finish_gaps(self) -> str:
+        """Retained bytes are a disclosed partial transcript, never completion."""
+        text = self.flush()
+        for offset, data in sorted(self.deferred.items()):
+            if offset > self.end:
+                self.gapped = True
+                self.coverage_lost = True
+                text += f"[log bytes {self.end}..{offset} unavailable: live upload retains the last 8 MiB]\n"
+                self.end = offset
+            text += self.feed(data, self.identity, offset, final=True)
+        self.deferred.clear()
+        return text
+
+    def terminal_offset(self, data: bytes, offset: int | None) -> tuple[bool, int | None]:
+        """Locate unverified bytes in observed windows before the final drain.
+
+        A torn sidecar cannot establish an offset alone. Preserve it when its
+        overlap agrees with an observed window; exact snapshot hashes also
+        identify retired uploads whose sidecar is missing altogether.
+        """
+        if (
+            offset is not None
+            and self.matches(data, offset, self.previous, self.offset, self.head) is True
+        ):
+            return False, offset
+        if (
+            self.previous
+            and offset in (None, self.offset)
+            and (data.startswith(self.previous) or self.previous.startswith(data))
+        ):
+            offset = self.offset
+        if (
+            offset is not None
+            and self.matches(data, offset, self.previous, self.offset, self.head) is True
+        ):
+            return False, offset
+        digest = hashlib.sha256(data).digest()
+        for previous, start, head, snapshots in (
+            *self.retired_windows,
+            *self.retired_attempt_windows,
+        ):
+            if any(
+                (offset is None or offset == position) and length == len(data) and digest == sha
+                for position, length, sha in snapshots
+            ):
+                return True, None
+            if offset is not None and self.matches(data, offset, previous, start, head) is True:
+                return True, None
+        # Without a matching observed window the sidecar's position is unproved.
+        return False, None
 
     def feed(
         self, data: bytes, identity: str, offset: int | None = None, *, final: bool = False
     ) -> str:
+        prefix = ""
         if identity != self.identity:
-            self.identity, self.previous, self.end, self.pending = identity, b"", 0, b""
+            if identity in self.retired_identities:
+                return self.flush() if final else ""
+            prefix = self.finish_gaps()
+            if self.identity:
+                self.retired_identities.add(self.identity)
+                # Retain position-bound signatures and small overlap samples,
+                # rather than one entire 8 MiB payload per finished repository.
+                self.retired_attempt_windows.extend(
+                    (previous[:65536], start, head, snapshots)
+                    for previous, start, head, snapshots in self.retired_windows
+                )
+                self.retired_attempt_windows.append(
+                    (self.previous[:65536], self.offset, self.head, self.snapshots)
+                )
+            self.retired_windows = []
+            self.snapshots = set()
+            self.accepted_ranges = []
+            self.accepted_chunks = []
+            self.deferred.clear()
+            self.gapped = False
+            self.transcript_digest = hashlib.sha256()
+            self.identity, self.previous, self.head, self.offset, self.end = (
+                identity,
+                b"",
+                b"",
+                0,
+                0,
+            )
         if offset is not None:
-            if offset > self.end and self.previous:
-                gap = f"[log bytes {self.end}..{offset} unavailable: live upload retains the last 8 MiB]\n".encode()
-                self.pending += gap
-            start = max(0, self.end - offset)
-            addition = data[start:]
-            self.end = offset + len(data)
+            snapshot = (offset, len(data), hashlib.sha256(data).digest())
+            current = self.matches(data, offset, self.previous, self.offset, self.head)
+            if current is not True and any(
+                snapshot in snapshots or self.matches(data, offset, previous, start, head) is True
+                for previous, start, head, snapshots in self.retired_windows
+            ):
+                return prefix + (self.flush() if final else "")
+            rotated = current is False
+            if rotated:
+                prefix += self.finish_gaps()
+                self.retired_windows.append((self.previous, self.offset, self.head, self.snapshots))
+                self.snapshots = set()
+                prefix += self.flush()
+                self.previous, self.head, self.offset, self.end = b"", b"", 0, 0
+                self.accepted_ranges = []
+                self.accepted_chunks = []
+                self.deferred.clear()
+                self.transcript_replaced = True  # Earlier-generation text stays visible.
+                self.gapped = False  # The successor generation starts a fresh byte proof.
+                self.transcript_digest = hashlib.sha256()
+            if offset == 0 and len(data) > len(self.head):
+                self.head = data[:65536]
+            if offset + len(data) >= self.offset + len(self.previous):
+                self.previous, self.offset = data, offset
+            self.snapshots.add(snapshot)
+            if offset > self.end:
+                # No suffix is decoded or emitted while its prefix is missing.
+                # Keep a bounded retained window; canonical/history reads can
+                # subsequently recover all omitted bytes in absolute order.
+                self.deferred[offset] = data
+                while sum(map(len, self.deferred.values())) > 8 * 1024 * 1024 and len(self.deferred) > 1:
+                    del self.deferred[min(self.deferred)]
+                return prefix + (self.finish_gaps() if final else "")
+            additions = [(self.end, data[max(0, self.end - offset):])]
+            cursor = self.end + len(additions[0][1])
+            for start, held in sorted(self.deferred.items()):
+                if start <= cursor:
+                    chunk = held[max(0, cursor - start):]
+                    additions.append((cursor, chunk))
+                    cursor += len(chunk)
+            self.deferred = {start: held for start, held in self.deferred.items() if start > cursor}
+            for start, chunk in additions:
+                if chunk:
+                    self.accepted_chunks.append((start, len(chunk), hashlib.sha256(chunk).digest()))
+                    self.transcript_digest.update(chunk)
+            addition = b"".join(chunk for _, chunk in additions)
+            self.end = cursor
+            self.accepted_ranges = [(0, self.end)] if self.end else []
         elif data.startswith(self.previous):
             addition = data[len(self.previous) :]
-        elif data == self.previous:
+            self.previous = data
+        elif self.previous.startswith(data):
             addition = b""
         else:
-            anchor = self.previous[-65536:]
-            overlap = data.find(anchor) if anchor else -1
-            addition = data[overlap + len(anchor) :] if overlap >= 0 else data
-        self.previous = data
+            # Legacy snapshots without absolute metadata: use the longest
+            # suffix/prefix overlap, rather than matching an interior line.
+            overlap = min(len(self.previous), len(data), 65536)
+            while overlap and self.previous[-overlap:] != data[:overlap]:
+                overlap -= 1
+            if not overlap:
+                prefix += self.flush()
+            addition, self.previous = data[overlap:], data
         self.pending += addition
         split = len(self.pending) if final else self.pending.rfind(b"\n") + 1
         emitted, self.pending = self.pending[:split], self.pending[split:]
-        return clean(emitted.decode("utf-8", errors="replace"))
+        decoded = self.decoder.decode(emitted, final=final)
+        if final:
+            self.decoder.reset()
+        return prefix + clean(decoded)
+
+
+WARNING = re.compile(r"\b(?:WARNING|WARN|ERROR|CRITICAL|FATAL)\b", re.IGNORECASE)
+PHASE = re.compile(r"\bSCAN_PHASE(?:_PROGRESS)?\b")
+
+
+def filter_lines(text: str, mode: str) -> str:
+    if mode not in ("errors", "phases"):
+        return text
+    return "".join(
+        line
+        for line in text.splitlines(keepends=True)
+        if WARNING.search(line) or (mode == "phases" and PHASE.search(line))
+    )
+
+
+def coherent_log(data: bytes | None, meta: dict[str, Any]) -> bool:
+    return (
+        data is not None
+        and bool(meta.get("repo"))
+        and ("attempt_identity" not in meta or artifact_attempt(meta) is not None)
+        and meta.get("sha256") == hashlib.sha256(data).hexdigest()
+    )
+
+
+def artifact_attempt(value: dict[str, Any]) -> tuple[str, int, int] | None:
+    """The producer's immutable identity; clocks and repository names cannot order it."""
+    identity = value.get("attempt_identity")
+    if not isinstance(identity, dict):
+        return None
+    repo, attempt, sequence = (identity.get(k) for k in ("repo", "attempt", "sequence"))
+    if (
+        not isinstance(repo, str)
+        or not repo
+        or type(attempt) is not int
+        or attempt < 1
+        or type(sequence) is not int
+        or sequence < 1
+        or ("repo" in value and value["repo"] != repo)
+        or ("target" in value and value["target"] != repo)
+    ):
+        return None
+    return repo, attempt, sequence
+
+
+def bound_log_key(version: tuple[str, int, int]) -> str:
+    """A shard sequence is unique across repositories; retries have their own key."""
+    return f"attempt-{version[2]}-{version[1]}.scan_log"
+
+
+def valid_offset(meta: dict[str, Any]) -> int | None:
+    offset = meta.get("offset")
+    return offset if type(offset) is int and offset >= 0 else None
+
+
+def current_dashboard(state: dict[str, Any], meta: dict[str, Any]) -> bool:
+    if state.get("target") != meta.get("repo"):
+        return False
+    if "started_at" not in state or "started_at" not in meta:
+        return True  # Older states rely on the paired log's accepted attempt.
+    try:
+        # UI start is ISO UTC; the log pointer is epoch seconds, written before
+        # the scan starts. This also rejects an old frame on a same-repo retry.
+        return datetime.fromisoformat(
+            state["started_at"].replace("Z", "+00:00")
+        ).timestamp() >= float(meta["started_at"])
+    except (ValueError, TypeError, AttributeError):
+        return False
+
+
+def attempt_key(meta: dict[str, Any]) -> tuple[str, str]:
+    version = artifact_attempt(meta)
+    if version is not None:
+        return version[0], f"v1:{version[2]}:{version[1]}"
+    return str(meta.get("repo") or ""), str(meta.get("started_at", ""))
+
+
+def attempt_identity(key: tuple[str, str]) -> str:
+    return ":".join(key)
+
+
+class ViewerStream:
+    """One repository/attempt authority, independent of transport arrival order.
+
+    Only a versioned successor retires the preceding observation. Legacy
+    sidecars nominate provisional states without retiring an attempt.
+    Until the successor's own log and frame arrive it is advancing, with no
+    visible frame. LogDelta owns byte positions and retired rotation windows;
+    its retirement set also governs pointers, frames and terminal refetches.
+    """
+
+    def __init__(self) -> None:
+        self.delta = LogDelta()
+        self.key = ("", "")
+        self.retired_repositories: set[str] = set()
+        self.frame: dict[str, Any] = {}
+        self.paired = False
+        self.legacy = False
+        self.latest_start: float | None = None
+        self.version: tuple[str, int, int] | None = None
+        self.ambiguous = False
+        self.accepted_key = ("", "")
+        self.legacy_signals: set[str] = set()
+        self.conflicting_sequence: int | None = None
+        self.terminal_body: dict[str, Any] = {}
+        self._coverage_status = "unknown"
+
+    @property
+    def coverage_status(self) -> str:
+        """A later receipt cannot repair a gap in the already emitted session."""
+        if self.delta.coverage_lost or (
+            self._coverage_status == "complete" and self.delta.transcript_replaced
+        ):
+            return "unavailable"
+        # Without a receipt, a legacy rotation still has unknown coverage.
+        return self._coverage_status
+
+    @coverage_status.setter
+    def coverage_status(self, status: str) -> None:
+        self._coverage_status = status
+
+    @property
+    def terminal_log_complete(self) -> bool:
+        """The current receipt owns terminal UI even after an earlier gap."""
+        return self._coverage_status == "complete"
+
+    @property
+    def phase(self) -> str:
+        return (
+            "current"
+            if self.frame and (self.paired or self.legacy) and not self.ambiguous
+            else "advancing"
+        )
+
+    @property
+    def shown_frame(self) -> dict[str, Any]:
+        return self.frame if self.phase == "current" else {}
+
+    def retired(self, key: tuple[str, str]) -> bool:
+        if not key[1] and key[0] == self.key[0]:
+            return False  # An unversioned UI/heartbeat may describe this retry.
+        try:
+            older = (
+                self.latest_start is not None and bool(key[1]) and float(key[1]) < self.latest_start
+            )
+        except ValueError:
+            older = False
+        return (
+            older
+            or attempt_identity(key) in self.delta.retired_identities
+            or (not key[1] and key[0] != self.key[0] and key[0] in self.retired_repositories)
+        )
+
+    def advance(
+        self, key: tuple[str, str], *, next_attempt: bool = False, bound: bool = False
+    ) -> bool:
+        if not key[0] or self.retired(key):
+            return False
+        if key == self.key and not next_attempt:
+            return True
+        if key[0] == self.key[0] and not key[1] and not next_attempt:
+            return True  # A heartbeat without an attempt cannot weaken a pointer.
+        refining = key[0] == self.key[0] and not self.key[1] and not next_attempt
+        if not refining:
+            self.frame = {}
+        self.key, self.paired, self.legacy = key, False, False
+        if key[1] and bound:
+            try:
+                start = float(key[1])
+                self.latest_start = (
+                    max(start, self.latest_start) if self.latest_start is not None else start
+                )
+            except ValueError:
+                pass  # Non-numeric legacy attempt tokens still use exact retirement.
+        if self.frame and not self.frame_matches(self.frame):
+            self.frame = {}
+        return True
+
+    def metadata(self) -> dict[str, Any]:
+        repo, attempt = self.key
+        return {"repo": repo, **({"started_at": attempt} if attempt else {})}
+
+    def frame_matches(self, state: dict[str, Any]) -> bool:
+        if self.version is not None:
+            return artifact_attempt(state) == self.version
+        if "attempt_identity" in state:
+            return False
+        if not current_dashboard(state, self.metadata()):
+            return False
+        # An unversioned first frame is supported for legacy rounds. Once a
+        # prior attempt of this repository is known, its name alone cannot
+        # bind an old UI snapshot to the retry's newly accepted log.
+        return (
+            bool(state.get("started_at"))
+            or not self.key[1]
+            or self.key[0] not in self.retired_repositories
+        )
+
+    def match(self, value: dict[str, Any], *, advance: bool = False) -> bool:
+        """Only a complete, strictly ordered producer identity can retire a version."""
+        version = artifact_attempt(value)
+        if version is None:
+            return False
+        if version[2] == self.conflicting_sequence:
+            return False
+        if self.version == version:
+            return True
+        if self.version is not None and version[2] <= self.version[2]:
+            return False
+        if not advance:
+            return False
+        key = attempt_key(value)
+        # No timestamp conversion or sidecar precedence participates here.
+        if self.key[0]:
+            self.delta.retired_identities.add(attempt_identity(self.key))
+            self.retired_repositories.add(self.key[0])
+        self.version, self.key = version, key
+        self.frame, self.paired, self.legacy = {}, False, False
+        self.ambiguous = False
+        return True
+
+    def observe(
+        self,
+        meta: dict[str, Any],
+        heartbeat: dict[str, Any],
+        state: dict[str, Any],
+        fallback_repo: str = "",
+        pointer: dict[str, Any] | None = None,
+    ) -> None:
+        values = [meta, heartbeat, state, pointer or {}]
+        versions = [value for value in values if artifact_attempt(value) is not None]
+        if self.version is not None or versions:
+            # Select by the producer's per-shard sequence, independent of the
+            # transport and read order. Equal-sequence conflicting IDs retry.
+            newest = max(versions, key=lambda v: artifact_attempt(v)[2]) if versions else {}
+            identity = artifact_attempt(newest)
+            conflict = identity is not None and any(
+                artifact_attempt(v)[2] == identity[2] and artifact_attempt(v) != identity
+                for v in versions
+            )
+            self.conflicting_sequence = identity[2] if conflict and identity is not None else None
+            if not conflict:
+                self.match(newest, advance=True)
+            self.ambiguous = conflict
+            if self.frame_matches(state):
+                self.frame = state
+            return
+
+        # Compatibility for in-flight producers. Unbound observations may
+        # withhold a frame and nominate a pending repository, but cannot add
+        # an attempt to the retired set or advance its ordering watermark.
+        self.ambiguous = False
+        pointer_key = attempt_key(meta) if "attempt_identity" not in meta else ("", "")
+        retired_snapshot = self.retired(pointer_key)
+        self.advance(pointer_key)
+        if not retired_snapshot or heartbeat.get("repo") != pointer_key[0]:
+            self.advance(attempt_key(heartbeat))
+        target = str(state.get("target") or "") if "attempt_identity" not in state else ""
+        if (
+            target
+            and (not retired_snapshot or target != pointer_key[0])
+            and self.advance((target, ""))
+        ):
+            old_start, new_start = self.frame.get("started_at"), state.get("started_at")
+            if old_start and new_start and old_start != new_start:
+                try:
+                    newer = datetime.fromisoformat(
+                        new_start.replace("Z", "+00:00")
+                    ) > datetime.fromisoformat(old_start.replace("Z", "+00:00"))
+                except (ValueError, TypeError, AttributeError):
+                    newer = False
+                if newer:
+                    self.advance((target, ""), next_attempt=True)
+            if self.frame_matches(state):
+                self.frame = state
+        signals = {str(v) for v in (pointer_key[0], heartbeat.get("repo"), target) if v}
+        # Previously established stale observations do not make a current
+        # pair ambiguous; a late join with unseen conflicting signals does.
+        self.legacy_signals = signals
+        signals = signals - (self.retired_repositories - {self.key[0]})
+        self.ambiguous = len(signals) > 1
+        if not self.key[0] and fallback_repo != "unknown":
+            self.advance((fallback_repo, ""))
+        self.legacy = not self.delta.identity and not meta.get("repo")
+
+    def accept_log(self, meta: dict[str, Any]) -> bool:
+        if self.version is not None or "attempt_identity" in meta:
+            version = artifact_attempt(meta)
+            if (
+                version is not None and self.version is not None
+                and version[2] < self.version[2]
+                and self.delta.identity == attempt_identity(attempt_key(meta))
+            ):
+                # A successor signal withholds the old frame immediately, but
+                # does not consume the unread suffix of its still-open byte rail.
+                return True
+            if not self.match(meta, advance=True):
+                return False
+            self.paired = True
+            return True
+        key = attempt_key(meta)
+        # A heartbeat-first pending successor withholds the already accepted
+        # predecessor. This is provisional, so a late join can still recover.
+        if self.key[0] != key[0] and self.delta.identity == attempt_identity(key):
+            return False
+        if not self.advance(key, bound=True):
+            return False
+        if self.accepted_key[0] and key != self.accepted_key:
+            self.retired_repositories.add(self.accepted_key[0])
+        self.accepted_key = key
+        self.ambiguous = len(self.legacy_signals - (self.retired_repositories - {key[0]})) > 1
+        try:
+            start = float(key[1])
+            self.latest_start = (
+                max(start, self.latest_start) if self.latest_start is not None else start
+            )
+        except ValueError:
+            pass  # Legacy opaque attempt tokens have no numeric ordering.
+        if self.frame and not self.frame_matches(self.frame):
+            self.frame = {}
+        self.paired = True
+        return True
+
+    def accepts_refetch(self, meta: dict[str, Any]) -> bool:
+        if self.version is not None or "attempt_identity" in meta:
+            version = artifact_attempt(meta)
+            return version is not None and (
+                self.version is None or version == self.version or version[2] > self.version[2]
+            )
+        key = attempt_key(meta)
+        return bool(key[0]) and not self.retired(key)
+
+    def own_offset(self, meta: dict[str, Any]) -> int | None:
+        if attempt_key(meta) != self.key or self.retired(attempt_key(meta)):
+            return None
+        if self.version is not None and artifact_attempt(meta) != self.version:
+            return None
+        return valid_offset(meta)
+
+    def terminal(
+        self,
+        cache: ObjectCache,
+        *,
+        inventory: dict[str, Any] | None = None,
+        bodies: dict[str, bytes | None] | None = None,
+    ) -> tuple[str, int] | None:
+        objects = cache.objects if inventory is None else inventory
+        for name, code in MARKERS:
+            if name not in objects:
+                continue
+            body = mapping(cache.get(name) if bodies is None else bodies.get(name))
+            if "schema_version" in body:
+                try:
+                    shard_marker_message(json.dumps(body))
+                except ValueError:
+                    continue  # Retry invalid/torn terminal publications.
+            if "attempt_identity" in body or self.version is not None:
+                if not self.match(body, advance=True):
+                    continue
+            self.terminal_body = body
+            return name, code
+        return None
+
+
+def terminal_log_pair(
+    cache: ObjectCache,
+    data: bytes | None,
+    meta: dict[str, Any],
+    stream: ViewerStream | None = None,
+) -> tuple[bytes | None, dict[str, Any]]:
+    """Two bounded S3 refetches, then let the stream drain unattributed bytes.
+
+    Keep the terminal bytes already available if a refetch fails or returns a
+    shorter stale object. A coherent retry of those bytes can restore their
+    attribution. Each refetch uses the existing bounded S3 command deadlines.
+    """
+    receipt = stream.terminal_body.get("final_log") if stream is not None else None
+    if isinstance(receipt, dict):
+        return receipt_log_pair(cache, data, meta, stream, receipt)
+    if stream is not None and stream.terminal_body.get("schema_version") == "metricguard.shard_terminal.v1":
+        stream.coverage_status = "unavailable"
+        return None, {"coverage_unavailable": True}
+    coherent = coherent_log(data, meta)
+    obsolete = coherent and stream is not None and not stream.accepts_refetch(meta)
+    retry = getattr(cache, "retry_log_pair", None)
+    retry_arguments: tuple[Any, ...] = ()
+    bound_retry = getattr(cache, "retry_bound_log_pair", None)
+    if stream is not None and stream.version is not None and bound_retry is not None:
+        retry, retry_arguments = bound_retry, (stream.version,)
+    if retry is not None:
+        for _ in range(2):
+            candidate, candidate_meta = retry(*retry_arguments)
+            # Length alone says nothing about identity or coverage. A retry
+            # may replace readable bytes only if it represents all of them in
+            # the same attempt and at compatible absolute byte positions.
+            allowed = coherent_log(candidate, candidate_meta) and (
+                stream is None or stream.accepts_refetch(candidate_meta)
+            )
+            available_key = attempt_key(meta)
+            available_offset = valid_offset(meta) or 0
+            if stream is not None and (
+                not available_key[0] or stream.retired(available_key) or available_key != stream.key
+            ):
+                available_key = stream.key
+                available_offset = 0  # A retired attempt's position cannot label these bytes.
+                if data is not None and stream.delta.identity == attempt_identity(stream.key):
+                    _, observed_offset = stream.delta.terminal_offset(data, stream.own_offset(meta))
+                    available_offset = (
+                        observed_offset if observed_offset is not None else available_offset
+                    )
+            candidate_key = attempt_key(candidate_meta)
+            compatible = bool(available_key[0]) and (
+                candidate_key == available_key
+                or (
+                    stream is not None
+                    and not available_key[1]
+                    and candidate_key[0] == available_key[0]
+                )
+            )
+            # Without stream history an unchanged sidecar cannot establish
+            # which payload is stale. Preserve the initially readable bytes;
+            # only a fresh, compatible pair can reconcile their attribution.
+            if stream is None and candidate_meta.get("sha256") == meta.get("sha256"):
+                compatible = False
+            start = available_offset - (valid_offset(candidate_meta) or 0)
+            covered = (
+                data is not None
+                and candidate is not None
+                and (
+                    (start >= 0 and candidate[start : start + len(data)] == data)
+                    or (meta.get("unbound_position") is True and candidate == data)
+                )
+            )
+            if allowed and (data is None or obsolete or (compatible and covered)):
+                data, meta = candidate, candidate_meta
+            if coherent_log(data, meta) and (stream is None or stream.accepts_refetch(meta)):
+                break
+    return data, meta
+
+
+def receipt_log_pair(
+    cache: ObjectCache,
+    data: bytes | None,
+    meta: dict[str, Any],
+    stream: ViewerStream,
+    receipt: dict[str, Any],
+) -> tuple[bytes | None, dict[str, Any]]:
+    """Verify the terminal byte boundary, falling back to the canonical log.
+
+    A coherent live window proves identity, not final coverage. Only the full
+    digest in the producer receipt authorizes completion or position zero.
+    """
+    stream.coverage_status = "unavailable"
+    if receipt.get("status") == "not_started" and stream.version and stream.version[0] == "__bootstrap__":
+        stream.coverage_status = "complete"
+        return None, {}
+    count, digest, key = (receipt.get(k) for k in ("total_bytes", "sha256", "canonical_log"))
+    if not (
+        receipt.get("status") == "available"
+        and type(count) is int and count >= 0
+        and isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+        and isinstance(key, str) and PurePosixPath(key).name == key and key.endswith(".scan_log")
+        and stream.version is not None
+    ):
+        return None, {"coverage_unavailable": True}
+
+    verified_payload: bytes | None = None
+
+    def verified(payload: bytes | None) -> bool:
+        nonlocal verified_payload
+        if payload is None or len(payload) != count:
+            return False
+        # Bytes are immutable. Reuse this receipt check only for the same
+        # object within this reconciliation; a new fetch must prove its digest.
+        if payload is verified_payload:
+            return True
+        if hashlib.sha256(payload).hexdigest() != digest:
+            return False
+        verified_payload = payload
+        return True
+
+    candidates = [key]
+    launch = receipt.get("shard_attempt", "")
+    if isinstance(launch, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", launch):
+        candidates += [
+            f"attempt-{launch}-{kind}/reports/{key}"
+            for kind in ("failed", "spot-interrupted", "upload-failed", "in-progress")
+        ]
+    payload = data if valid_offset(meta) == 0 and coherent_log(data, meta) and stream.match(meta) else None
+    if not verified(payload):
+        for candidate in candidates:
+            # A failed GET may have left an earlier coherent cache entry.
+            if hasattr(cache, "seen"):
+                cache.seen.pop(candidate, None)
+            possible = cache.get(candidate)
+            if verified(possible):
+                payload = possible
+                break
+    if not verified(payload):
+        retry = getattr(cache, "retry_bound_log_pair", None)
+        if retry is not None:
+            for _ in range(2):
+                possible, owned = retry(stream.version)
+                if stream.match(owned) and valid_offset(owned) == 0 and verified(possible):
+                    payload = possible
+                    break
+                # The final canonical publication may have become visible on
+                # this inventory refresh even while its optional window failed.
+                for candidate in candidates:
+                    if hasattr(cache, "seen"):
+                        cache.seen.pop(candidate, None)
+                    possible = cache.get(candidate)
+                    if verified(possible):
+                        payload = possible
+                        break
+                if verified(payload):
+                    break
+    if not verified(payload):
+        return None, {"coverage_unavailable": True}
+    if stream.delta.identity == attempt_identity(stream.key) and any(
+        start + length > count or hashlib.sha256(payload[start:start + length]).digest() != sha
+        for start, length, sha in stream.delta.accepted_chunks
+    ):
+        return None, {"coverage_unavailable": True}
+    if stream.delta.identity == attempt_identity(stream.key) and stream.delta.gapped:
+        return None, {"coverage_unavailable": True}
+    stream.coverage_status = "complete"
+    return payload, {
+        "repo": stream.version[0],
+        "attempt_identity": dict(zip(("repo", "attempt", "sequence"), stream.version, strict=True)),
+        "offset": 0, "total_bytes": count, "sha256": digest, "final_receipt": True,
+    }
+
+
+class ScanLines:
+    """Validate paired uploads; preserve pending lines before a repo separator."""
+
+    def __init__(self, mode: str = "all", *, prefix: bool = False, separators: bool = True) -> None:
+        self.stream = ViewerStream()
+        self.delta = self.stream.delta
+        self.filter = mode
+        self.prefix = prefix
+        self.repo = ""
+        self.separators = separators
+
+    def feed_ordered(
+        self, cache: ObjectCache, data: bytes | None, meta: dict[str, Any],
+        *, direct: dict[str, bytes] | None = None, final: bool = False,
+    ) -> str:
+        text = ""
+        version, offset = artifact_attempt(meta), valid_offset(meta)
+        if version is not None and offset is not None and coherent_log(data, meta):
+            cursor = self.delta.end if self.delta.identity == attempt_identity(attempt_key(meta)) else 0
+            limit = 8 * 1024 * 1024
+            for start in range(cursor // limit * limit, offset, limit):
+                key = history_log_key(version, start)
+                window = mapping(direct[key] if direct is not None and key in direct else cache.get(key))
+                owned, encoded = window.get("metadata"), window.get("data_base64")
+                if not (
+                    window.get("schema_version") == "metricguard.log_window.v1"
+                    and isinstance(owned, dict) and artifact_attempt(owned) == version
+                    and owned.get("log_key") == key and valid_offset(owned) == start
+                    and isinstance(encoded, str)
+                ):
+                    break
+                try:
+                    chunk = base64.b64decode(encoded, validate=True)
+                except ValueError:
+                    break  # Retry a torn history object before consuming its suffix.
+                if len(chunk) != limit or not coherent_log(chunk, owned):
+                    break
+                text += self.feed(chunk, owned)
+                # History remains durable remotely; retain only its watermark here.
+                if hasattr(cache, "data"):
+                    cache.data.pop(key, None)
+                    cache.seen.pop(key, None)
+        return text + self.feed(data, meta, final=final)
+
+    def format(self, text: str) -> str:
+        text = filter_lines(text, self.filter)
+        return (
+            "".join(f"[{self.repo}] {line}" for line in text.splitlines(keepends=True))
+            if self.prefix
+            else text
+        )
+
+    def finish(self) -> str:
+        return self.format(self.delta.finish_gaps())
+
+    def feed(self, data: bytes | None, meta: dict[str, Any], *, final: bool = False) -> str:
+        if not coherent_log(data, meta):
+            if not final or data is None:
+                if final and meta.get("coverage_unavailable"):
+                    self.stream.coverage_status = "unavailable"
+                    return self.format(self.delta.finish_gaps())
+                return self.finish() if final else ""
+            identity = (
+                attempt_identity(self.stream.key)
+                if self.stream.key[0]
+                else self.delta.identity or "terminal:unknown"
+            )
+            text = ""
+            drain_delta = self.delta
+            if self.stream.version is not None and meta.get("unbound_position") is True:
+                # Without a published position, equal bytes do not prove an
+                # old window. Preserve every available byte under unknown position.
+                text, offset = self.finish(), None
+                # Compatibility-only producers have no terminal receipt. An
+                # extending observed byte window can share its overlap, while
+                # equal/disjoint windows remain explicitly unpositioned. This
+                # never establishes terminal coverage for the v1 receipt rail.
+                if self.delta.previous and len(data) > len(self.delta.previous) and data.startswith(self.delta.previous):
+                    _, offset = self.delta.terminal_offset(data, None)
+                if offset is None:
+                    drain_delta = LogDelta()
+                    identity = "terminal:unpositioned"
+            elif identity == self.delta.identity:
+                retired, offset = self.delta.terminal_offset(data, self.stream.own_offset(meta))
+                if retired:
+                    return self.finish()
+            else:
+                # A successor may terminate before its first paired upload.
+                # Its bytes cannot consume the predecessor's offsets, even
+                # when both attempts contain the very same prefix/lines.
+                text, offset = self.finish(), None
+            # Final best-effort uploads may permanently outlive their sidecar.
+            # Preserve the observed-byte overlap, but make no repository claim
+            # for these unverified bytes (including any pending partial line).
+            self.repo = "unknown"
+            print(
+                "Terminal log metadata unavailable or inconsistent after bounded retries; "
+                "draining available bytes with unknown repository/attempt attribution.",
+                file=sys.stderr,
+            )
+            addition = drain_delta.feed(data, identity, offset, final=True)
+            if addition and not addition.endswith("\n"):
+                addition += "\n"
+            return text + self.format(addition)
+        assert data is not None
+        repo = str(meta["repo"])
+        identity = attempt_identity(attempt_key(meta))
+        if not self.stream.accept_log(meta):
+            return self.finish() if final else ""
+        text = ""
+        if identity != self.delta.identity:
+            text = self.finish()
+            if self.separators and self.repo and repo != self.repo:
+                text += f"--- repository: {repo} ---\n"
+            self.repo = repo
+        addition = self.delta.feed(data, identity, valid_offset(meta), final=final)
+        if final and addition and not addition.endswith("\n") and not meta.get("final_receipt"):
+            addition += "\n"
+        if meta.get("final_receipt") and (
+            self.delta.gapped or self.delta.end != meta["total_bytes"]
+            or self.delta.transcript_digest.hexdigest() != meta["sha256"]
+        ):
+            self.stream.coverage_status = "unavailable"
+        return text + self.format(addition)
 
 
 def slowest(data: bytes | None, repo: str) -> list[dict[str, Any]]:
@@ -309,9 +1650,11 @@ def draw_header(lines: list[str], *, initial: bool = False) -> None:
 
 def main() -> int:
     from rich.console import Console
+    from rich.live import Live
+    from rich.text import Text
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("dashboard", "census"))
+    parser.add_argument("mode", choices=("dashboard", "census", "tail", "stacks"))
     parser.add_argument("round")
     parser.add_argument("region")
     parser.add_argument("shard")
@@ -332,9 +1675,20 @@ def main() -> int:
         parser.error("MG_TAIL_MISSING_MARKER_SECONDS must be positive")
     prefix = f"s3://{args.bucket}/{args.round}/shard-{args.shard}"
     cache = ObjectCache(prefix, args.region)
-    current_delta, wrapper_delta = LogDelta(), LogDelta()
+    transport = ShardTransport(args.shard, args.round, args.region)
+    if args.mode == "tail":
+        return tail_wrapper(args, cache, transport)
+    if args.mode == "stacks":
+        return stacks(cache, transport)
+    direct_previous: dict[str, bytes] = {}
+    wrapper_delta = LogDelta()
+    scan_lines = ScanLines(
+        os.environ.get("MG_TAIL_FILTER", "all") if args.mode == "dashboard" else "all",
+        separators=args.mode != "census",
+    )
+    live = None
+    live_console = Console()
     header = CensusHeader()
-    last_state: dict[str, Any] = {}
     fallback_shown = False
     initial = True
     last_terminal_size = None
@@ -350,37 +1704,74 @@ def main() -> int:
         if fallback_renderer.stdin is not None:
             with contextlib.suppress(OSError):
                 fallback_renderer.stdin.close()
-        try:
-            fallback_renderer.wait(timeout=2)
-        except subprocess.TimeoutExpired:
-            fallback_renderer.kill()
-            fallback_renderer.wait(timeout=2)
+        # Drain logs accepted before the first dashboard snapshot as well.
+        fallback_renderer.wait()
         fallback_renderer = None
 
     try:
         while True:
             if cache.poll():
                 last_activity = time.monotonic()
-            state_bytes = cache.get("ui_state.json")
-            last_state = mapping(state_bytes) or last_state
-            heartbeat = mapping(cache.get("heartbeat.json"))
-            status = mapping(cache.get("repo_status.json"))
-            wrapper = cache.get(f"shard-{args.shard}.live.log")
+            direct = transport.snapshot() if transport.probe() else None
+            transport.report("ssm" if direct is not None else "s3")
+            if direct is not None and direct != direct_previous:
+                last_activity = time.monotonic()
+            direct_previous = direct or {}
+
+            def get(key: str) -> bytes | None:
+                return direct[key] if direct is not None and key in direct else cache.get(key)
+
+            state = mapping(get("ui_state.json"))
+            heartbeat = mapping(get("heartbeat.json"))
+            status = mapping(get("repo_status.json"))
+            wrapper = get(f"shard-{args.shard}.live.log")
             if wrapper is None:
-                wrapper = cache.get(f"shard-{args.shard}.log")
+                wrapper = get(f"shard-{args.shard}.log")
             wrapper_text = clean((wrapper or b"").decode("utf-8", errors="replace"))
             banners = list(BANNER.finditer(wrapper_text))
             position = (
                 f"[{banners[-1][1]}/{banners[-1][2]}]" if banners else "[position unavailable]"
             )
             repo = heartbeat.get("repo") or (
-                banners[-1][3] if banners else last_state.get("target", "unknown")
+                banners[-1][3] if banners else state.get("target", "unknown")
             )
             marker, result = "", None
             for name, code in MARKERS:
                 if name in cache.objects:
                     marker, result = name, code
                     break
+            if direct is None and hasattr(cache, "scan_pair"):
+                log_data, log_meta = cache.scan_pair(scan_lines.stream.version)
+            else:
+                log_data = get("current.scan_log")
+                log_meta = mapping(get("current.scan_log.meta.json"))
+            scan_lines.stream.observe(
+                log_meta, heartbeat, state, str(repo), mapping(get("current_scan_log.json"))
+            )
+            terminal = scan_lines.stream.terminal(cache)
+            marker, result = terminal if terminal is not None else ("", None)
+            if result is not None:
+                log_data, log_meta = terminal_log_pair(cache, log_data, log_meta, scan_lines.stream)
+                scan_lines.stream.match(log_meta, advance=True)
+                terminal = scan_lines.stream.terminal(cache)
+                marker, result = terminal if terminal is not None else ("", None)
+            feed_meta = log_meta
+            if args.mode == "census" and log_data is not None and not log_meta and result is None:
+                # Preserve legacy census support, before the shared byte drain.
+                feed_meta = {"repo": repo, "sha256": hashlib.sha256(log_data).hexdigest()}
+            scan_text = scan_lines.feed_ordered(
+                cache, log_data, feed_meta, direct=direct, final=result is not None
+            )
+            repo = scan_lines.stream.key[0] or repo
+            if (
+                heartbeat.get("repo") != repo
+                or scan_lines.stream.retired(attempt_key(heartbeat))
+                or (
+                    scan_lines.stream.version is not None and not scan_lines.stream.match(heartbeat)
+                )
+            ):
+                heartbeat = {}
+            last_state = scan_lines.stream.shown_frame
             if args.mode == "dashboard" and last_state:
                 stop_fallback_renderer()
                 stream = io.StringIO()
@@ -390,25 +1781,48 @@ def main() -> int:
                     force_terminal=sys.stdout.isatty(),
                     color_system="auto",
                 )
-                console.print(
-                    f"{args.shard} {position} current repository: {repo} {marker}", markup=False
+                # The producer's typed summary is captured after printing to
+                # the scan log. That log owns final presentation; the retained
+                # dashboard may show status, but must not replay the summary.
+                completed_summary = (
+                    bool(scan_lines.delta.deferred)
+                    or (result is not None and scan_lines.stream.terminal_log_complete)
+                    or last_state.get("state") in ("finished", "failed")
+                    and isinstance(last_state.get("summary"), dict)
                 )
-                if repo != last_state.get("target"):
+                if not completed_summary:
                     console.print(
-                        f"Last dashboard: {last_state.get('target', 'unknown')} (between repositories)",
-                        markup=False,
+                        f"{args.shard} {position} current repository: {repo} {marker}", markup=False
                     )
-                render_dashboard(last_state, console)
+                    render_dashboard(last_state, console)
+                text = scan_text
                 if sys.stdout.isatty():
-                    sys.stdout.write("\x1b[2J\x1b[H")
-                sys.stdout.write(stream.getvalue())
+                    if live is None:
+                        live = Live(
+                            console=live_console,
+                            auto_refresh=False,
+                            redirect_stdout=False,
+                            redirect_stderr=False,
+                            vertical_overflow="crop",
+                            transient=True,
+                        )
+                        live.start()
+                    if text:
+                        live_console.print(Text(text, end=""), end="", soft_wrap=True)
+                    live.update(Text.from_ansi(stream.getvalue().rstrip("\n")), refresh=True)
+                else:
+                    sys.stdout.write(text + stream.getvalue())
             elif args.mode == "dashboard":
+                if live is not None:
+                    live.update(Text(""), refresh=True)
                 if not fallback_shown:
                     print(
                         "ui_state.json unavailable (older round or first repository not started); showing S3 log fallback."
                     )
                     fallback_shown = True
-                text = wrapper_delta.feed(wrapper or b"", "wrapper", final=result is not None)
+                text = scan_text + wrapper_delta.feed(
+                    wrapper or b"", "wrapper", final=result is not None
+                )
                 text = "\n".join(line for line in text.splitlines() if not CHATTER.match(line)) + (
                     "\n" if text else ""
                 )
@@ -436,17 +1850,20 @@ def main() -> int:
                 else:
                     sys.stdout.write(text)
             else:
-                data = cache.get("current.scan_log")
-                meta = mapping(cache.get("current.scan_log.meta.json"))
-                census = cache.get("scan_task_slow_census.jsonl")
+                data, meta = log_data, log_meta
+                census = get("scan_task_slow_census.jsonl")
                 log = (
                     clean((data or b"").decode("utf-8", errors="replace"))
                     if data is not None
                     else wrapper_text
                 )
-                valid = not meta or meta.get("sha256") == hashlib.sha256(data or b"").hexdigest()
+                valid = (not meta or coherent_log(data, meta)) and (
+                    scan_lines.stream.version is None or scan_lines.stream.match(meta)
+                )
                 source_repo = str(meta.get("repo", repo))
-                current_log = data is None or (valid and source_repo == str(repo))
+                current_log = (data is None and scan_lines.stream.version is None) or (
+                    valid and source_repo == str(repo)
+                )
                 lines = header.lines(
                     args.shard,
                     heartbeat,
@@ -468,20 +1885,9 @@ def main() -> int:
                 terminal_size = shutil.get_terminal_size((80, 24))
                 draw_header(lines, initial=initial or terminal_size != last_terminal_size)
                 last_terminal_size = terminal_size
-                if data is not None:
-                    if valid:
-                        identity = f"{meta.get('repo', repo)}:{meta.get('started_at', '')}"
-                        text = current_delta.feed(
-                            data, identity, meta.get("offset"), final=result is not None
-                        )
-                        sys.stdout.write(text)
-                    elif result is not None:
-                        # A best-effort final copy may outlive its metadata.
-                        # Flush available terminal bytes by content overlap;
-                        # do not attribute that unverified log to the new repo.
-                        identity = current_delta.identity or f"{repo}:terminal-log"
-                        sys.stdout.write(current_delta.feed(data, identity, final=True))
-                else:
+                # Drain accepted pending bytes even if the final log is absent.
+                sys.stdout.write(scan_text)
+                if data is None:
                     text = wrapper_delta.feed(wrapper or b"", "wrapper", final=result is not None)
                     sys.stdout.write(
                         "\n".join(
@@ -504,7 +1910,17 @@ def main() -> int:
             initial = False
             if result is not None:
                 stop_fallback_renderer()
+                if live is not None:
+                    live.stop()
+                    live = None
+                if scan_text and not scan_text.endswith("\n"):
+                    sys.stdout.write("\n")  # Status separator, outside the canonical transcript.
                 print(f"{args.shard}: {marker}")
+                if scan_lines.stream.coverage_status == "unavailable":
+                    print("Terminal log coverage unavailable: session gap or unreconciled final receipt.", file=sys.stderr)
+                    return 2
+                if scan_lines.stream.coverage_status == "unknown":
+                    print("Terminal log coverage unknown: legacy producer has no final receipt.", file=sys.stderr)
                 return result
             # Finalize may precede marker publication by minutes of bounded
             # retries. Only an unchanged source generation starts this grace.
@@ -520,6 +1936,8 @@ def main() -> int:
             time.sleep(args.poll)
     finally:
         stop_fallback_renderer()
+        if live is not None:
+            live.stop()
         if args.mode == "census" and sys.stdout.isatty():
             sys.stdout.write("\x1b[r\x1b[999;1H\n")
             sys.stdout.flush()

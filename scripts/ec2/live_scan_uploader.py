@@ -9,6 +9,7 @@ copy can keep the shard's log pipe open. A failed copy is retried next poll.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -22,10 +23,51 @@ from typing import Any
 LOG_LIMIT = 8 * 1024 * 1024
 
 
+def attempt_identity(value: Any) -> dict[str, Any] | None:
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("repo"), str)
+        and value["repo"]
+        and all(type(value.get(key)) is int and value[key] > 0 for key in ("attempt", "sequence"))
+    ):
+        return {key: value[key] for key in ("repo", "attempt", "sequence")}
+    return None
+
+
+def final_log_receipt(guard: Path, identity: dict[str, Any]) -> dict[str, Any]:
+    """Hash one stable final log, including bytes outside the live window."""
+    path = guard / "current_scan_log.json"
+    before = path.read_bytes()
+    pointer = json.loads(before)
+    if attempt_identity(pointer.get("attempt_identity")) != identity:
+        raise ValueError("terminal log identity changed")
+    with Path(pointer["path"]).open("rb") as stream:
+        first = os.fstat(stream.fileno())
+        digest = hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+        last = os.fstat(stream.fileno())
+    if (
+        any(getattr(first, k) != getattr(last, k) for k in
+            ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns"))
+        or path.read_bytes() != before
+    ):
+        raise ValueError("terminal log changed while hashing")
+    key = pointer.get("canonical_log", f"mg_{identity['repo']}.scan_log")
+    if not isinstance(key, str) or Path(key).name != key or not key.endswith(".scan_log"):
+        raise ValueError("invalid canonical log name")
+    return {
+        "status": "available", "canonical_log": key,
+        "total_bytes": last.st_size, "sha256": digest.hexdigest(),
+        "shard_attempt": os.environ.get("MG_SCAN_ATTEMPT_ID", ""),
+    }
+
+
 class LiveUploader:
     def __init__(self, prefix: str, region: str, guard: Path, census: Path) -> None:
         self.prefix, self.region, self.guard, self.census = prefix, region, guard, census
         self.sent: dict[str, str] = {}
+        self.history: dict[tuple[int, int], int] = {}
         self.stopping = False
         self.child: subprocess.Popen[bytes] | None = None
 
@@ -100,13 +142,46 @@ class LiveUploader:
             except OSError:
                 continue
         try:
-            pointer = json.loads((self.guard / "current_scan_log.json").read_text())
+            pointer_path = self.guard / "current_scan_log.json"
+            pointer_bytes = pointer_path.read_bytes()
+            pointer = json.loads(pointer_bytes)
+            if not isinstance(pointer, dict):
+                return  # malformed snapshot: retry on the next poll
+            identity = attempt_identity(pointer.get("attempt_identity"))
+            if "attempt_identity" in pointer and (
+                identity is None or identity["repo"] != pointer["repo"]
+            ):
+                return
             path = Path(pointer["path"])
             with path.open("rb") as stream:
                 size = os.fstat(stream.fileno()).st_size
                 offset = max(0, size - LOG_LIMIT)
                 stream.seek(offset)
                 data = stream.read(LOG_LIMIT)
+            if pointer_path.read_bytes() != pointer_bytes:
+                return  # retry; never pair bytes with a successor's identity
+            if identity is not None:
+                # Publish immutable, attempt-bound blocks before the moving
+                # window. Each historical byte is read/uploaded once, allowing
+                # arbitrary late joins to begin at zero without quadratic sync.
+                history_id = (identity["sequence"], identity["attempt"])
+                for start in range(self.history.get(history_id, 0), offset, LOG_LIMIT):
+                    key = f"attempt-{identity['sequence']}-{identity['attempt']}.{start}.scan_log"
+                    with path.open("rb") as source:
+                        source.seek(start)
+                        chunk = source.read(LOG_LIMIT)
+                    if len(chunk) != LOG_LIMIT or pointer_path.read_bytes() != pointer_bytes:
+                        return
+                    historical = json.dumps({
+                        "schema_version": "metricguard.log_window.v1",
+                        "metadata": {"repo": identity["repo"], "attempt_identity": identity,
+                                     "offset": start, "log_key": key,
+                                     "sha256": hashlib.sha256(chunk).hexdigest()},
+                        "data_base64": base64.b64encode(chunk).decode("ascii"),
+                    }, sort_keys=True).encode()
+                    if not self.upload(key, historical):
+                        break  # Retry the missing block first on the next poll.
+                    self.history[history_id] = start + LOG_LIMIT
             metadata = json.dumps(
                 {
                     "repo": pointer["repo"],
@@ -115,9 +190,40 @@ class LiveUploader:
                     "total_bytes": offset + len(data),
                     "sha256": hashlib.sha256(data).hexdigest(),
                     "limit_bytes": LOG_LIMIT,
+                    **(
+                        {
+                            "attempt_identity": identity,
+                            "log_key": f"attempt-{identity['sequence']}-{identity['attempt']}.scan_log",
+                        }
+                        if identity is not None
+                        else {}
+                    ),
                 },
                 sort_keys=True,
             ).encode()
+            if identity is not None:
+                self.upload("current_scan_log.json", pointer_bytes)
+                try:
+                    heartbeat_bytes = (self.guard / "heartbeat.json").read_bytes()
+                except OSError:
+                    # The guard may not have published its first heartbeat yet.
+                    heartbeat_bytes = None
+                if heartbeat_bytes is not None:
+                    self.upload("heartbeat.json", heartbeat_bytes)
+            if identity is not None:
+                # The object key binds bytes to their attempt atomically with
+                # the PUT. Equal bytes from another attempt cannot satisfy it.
+                key = f"attempt-{identity['sequence']}-{identity['attempt']}.scan_log"
+                window = json.dumps(
+                    {
+                        "schema_version": "metricguard.log_window.v1",
+                        "metadata": json.loads(metadata),
+                        "data_base64": base64.b64encode(data).decode("ascii"),
+                    },
+                    sort_keys=True,
+                ).encode()
+                if not self.upload(key, window):
+                    return
             if self.upload("current.scan_log", data):
                 self.upload("current.scan_log.meta.json", metadata)
         except (OSError, ValueError, KeyError, TypeError):

@@ -203,11 +203,11 @@ def main() -> int:
         console=console,
         refresh_per_second=4,
         vertical_overflow="visible",
+        transient=True,
     ) as live:
         for raw in sys.stdin:
             line = _clean(raw)
-            if line:
-                live.console.print(line, markup=False, highlight=False)
+            live.console.print(line, markup=False, highlight=False, soft_wrap=True)
             if state.feed(line):
                 refresh()
     return 0

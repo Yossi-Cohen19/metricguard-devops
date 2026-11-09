@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Render a shard dashboard from S3, with legacy-round log fallback.
+# Scroll scan logs above a pinned shard dashboard over SSM, falling back to S3.
 #
 # Polls ui_state.json every five seconds and uses the checkout's shared Rich
 # dashboard renderer. Pre-snapshot fleets stream their S3 wrapper log.
@@ -27,8 +27,8 @@ source "$SIDECAR"
 : "${ROUND:?ROUND not set in $SIDECAR}"
 : "${REGION:?REGION not set in $SIDECAR}"
 : "${SHARD_PREFIX:=S}"
-# S3-only dashboard, imported from this checkout. Older fleets fall back to
-# the wrapper log inside the viewer; no SSH timeout precedes the first frame.
+# SSM is probed at most once a minute (8 s bound); S3 serves unreachable
+# instances and older fleets fall back to the wrapper log inside the viewer.
 PYBIN="${MG_TAIL_PYTHON:-${SCRIPT_DIR}/../../.venv/bin/python}"
 [ -x "$PYBIN" ] || PYBIN="$(command -v python3)"
 exec "$PYBIN" "$SCRIPT_DIR/shard_view.py" dashboard "$ROUND" "$REGION" "${SHARD_PREFIX}${SHARD}"
