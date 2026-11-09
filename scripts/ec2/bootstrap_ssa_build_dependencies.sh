@@ -207,3 +207,11 @@ if [ -s "$SDK_VERSIONS_FILE" ]; then
     echo "WARN: dotnet-install unavailable; C# SSA will retain honest SDK-gap health"
   fi
 fi
+
+# A self-contained helper built before these SDK installs still embeds the old
+# runtime. Rebuild on the final SDK frontier so in-process MSBuild can load its
+# System.Runtime. A failed rebuild is fatal; never scan with the stale bundle.
+bash "$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh" --csharp-only || {
+  echo "ERROR: C# SSA rebuild after source SDK bootstrap failed"
+  exit 1
+}
