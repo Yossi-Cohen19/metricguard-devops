@@ -8,6 +8,64 @@ REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 # Record of submodule-supplied source, consumed by mg_create_source_manifest.
 SUBMODULE_RECORD="${2:-/tmp/mg_submodules.json}"
 
+# Network bounds. This step runs under the shard's stall guard, which stops it
+# after 600 s with no new output and no CPU growth and then aborts the shard. A
+# peer that accepts a connection and never answers must therefore end each
+# call well inside that window: every download prints a progress line first
+# and runs through mg_fetch (a connect timeout, a 30 s floor of 1 KiB/s, a
+# per-attempt --max-time sized to its payload and two retries), and every
+# installer runs under `timeout`. curl sleeps out a 408/429/5xx answer's
+# Retry-After before it retries, silently and outside --max-time, so mg_fetch
+# also passes --retry-max-time: curl retries only while that window is open and
+# gives up at once on a Retry-After that would end past it. Worst case per
+# download: the window, one 5 s retry delay and one last attempt, 2 x max-time
+# + 5 s (345 s for the largest). dotnet-install.sh's own curl retries the same
+# way without that window; the SDK install's `timeout` bounds it. A call that
+# hits its bound takes the path its failure already took: WARN-and-continue for
+# optional tools, a clear shard-fatal ERROR for a required one. Success needs a
+# 2xx final status as well as curl's exit 0: curl 8.20.0 exits 0 (curl 8.7.1
+# exits 22) when it gives up on a Retry-After past the window, and any curl
+# exits 0 on a final 3xx it does not follow (a 304 leaves the -o file as it
+# was). Each download's file is removed before its fetch, so nothing an earlier
+# run left there can pass for this download. The overrides exist only so tests
+# can shorten the bounds; EC2 sets none of them.
+mg_bound_seconds() {  # mg_bound_seconds <value> <default>: 1-9999 s, else the default
+  if [[ "$1" =~ ^[1-9][0-9]{0,3}$ ]]; then echo "$1"; else echo "$2"; fi
+}
+MG_FETCH_CONNECT_TIMEOUT_S=$(mg_bound_seconds "${MG_FETCH_CONNECT_TIMEOUT_S:-}" 20)
+MG_FETCH_MAX_TIME_S=$(mg_bound_seconds "${MG_FETCH_MAX_TIME_S:-}" "")
+MG_PACKAGE_INSTALL_TIMEOUT_S=$(mg_bound_seconds "${MG_PACKAGE_INSTALL_TIMEOUT_S:-}" 300)
+MG_DOTNET_INSTALL_TIMEOUT_S=$(mg_bound_seconds "${MG_DOTNET_INSTALL_TIMEOUT_S:-}" 480)
+
+# mg_fetch <max-time-s> <label> <curl arguments...> -o <file>
+# Every caller writes its body with -o: stdout carries the final HTTP status
+# (-w), printed once after the last attempt. -q comes first so no curl config
+# file (~/.curlrc, $CURL_HOME, $XDG_CONFIG_HOME) adds options. Returns curl's
+# own non-zero exit, or 22 (curl's HTTP-error code) for a zero exit whose final
+# status is not 2xx, so each caller takes its existing failure path.
+mg_fetch() {
+  local max_time="${MG_FETCH_MAX_TIME_S:-$1}" label="$2" http_code
+  shift 2
+  echo "Downloading $label (at most 3 attempts of ${max_time} s)" >&2
+  http_code=$(curl -q -fsSL --connect-timeout "$MG_FETCH_CONNECT_TIMEOUT_S" --max-time "$max_time" \
+    --speed-limit 1024 --speed-time 30 --retry 2 --retry-delay 5 --retry-connrefused \
+    --retry-max-time "$max_time" -w '%{http_code}' "$@") || return
+  [[ "$http_code" =~ ^2[0-9][0-9]$ ]] && return 0
+  echo "mg_fetch: $label ended with HTTP status ${http_code:-none} and exit 0; treated as a failed download" >&2
+  return 22
+}
+
+# mg_install_packages <package...>: dnf, else yum; each attempt is bounded.
+mg_install_packages() {
+  local manager
+  for manager in dnf yum; do
+    echo "Installing optional resolver packages with $manager (bound ${MG_PACKAGE_INSTALL_TIMEOUT_S} s): $*"
+    timeout -s INT -k 30 "$MG_PACKAGE_INSTALL_TIMEOUT_S" \
+      "$manager" install -y -q "$@" > /dev/null 2>&1 && return 0
+  done
+  return 1
+}
+
 # Full recursive submodule clones are both expensive and unnecessarily broad.
 # Initialize only missing Git submodules that parsed Go replacement directives
 # require as local source. A failure is shard-fatal because scanning without a
@@ -25,14 +83,19 @@ python3.14 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.p
 # remain visible in the Java SSA health envelope; a required system Gradle that
 # cannot be installed is shard-fatal so the fleet never records known-degraded
 # coverage as a completed validation round.
-dnf install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
-  || yum install -y -q ant openssl-libs krb5-libs zlib > /dev/null 2>&1 \
-  || true
-curl -fsSL https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
-  | tar -C /opt -xz \
+mg_install_packages ant openssl-libs krb5-libs zlib \
+  || echo "WARN: optional resolver packages (ant openssl-libs krb5-libs zlib) not installed; Java SSA retains honest classpath health"
+# Downloaded to a file, not piped into tar: a retried attempt then restarts the
+# file instead of appending a second stream to the first.
+rm -f /tmp/mg-sbt.tgz
+mg_fetch 120 "SBT 1.10.7 launcher" \
+  https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
+  -o /tmp/mg-sbt.tgz \
+  && tar -C /opt -xzf /tmp/mg-sbt.tgz \
   && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt \
   || echo "WARN: SBT launcher install failed; SBT projects retain honest classpath health"
-curl -fsSL \
+rm -f /tmp/mg-sbt.tgz
+mg_fetch 120 "Bazelisk 1.26.0" \
   https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-arm64 \
   -o /usr/local/bin/bazelisk \
   && chmod 0755 /usr/local/bin/bazelisk \
@@ -99,9 +162,17 @@ if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; the
     gradle_dir="/opt/gradle-$gradle_version"
     [ -x "$gradle_dir/bin/gradle" ] && continue
     gradle_zip="/tmp/gradle-$gradle_version-bin.zip"
-    published_sha=$(curl -fsSL \
+    # The checksum goes to a file, not to captured stdout, so a retried attempt
+    # restarts it instead of appending to a partial first body. What the last
+    # attempt left is read as stdout was: empty means no published digest, and
+    # anything else must match below (fail-closed).
+    gradle_sha_file="$gradle_zip.sha256"
+    rm -f "$gradle_sha_file"
+    mg_fetch 30 "Gradle $gradle_version checksum" \
       "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip.sha256" \
-      || true)
+      -o "$gradle_sha_file" || true
+    published_sha=$(cat "$gradle_sha_file" 2>/dev/null)
+    rm -f "$gradle_sha_file"
     expected_sha="$published_sha"
     if [ "$gradle_version" = "$GRADLE_FALLBACK_VERSION" ]; then
       # The fallback digest is pinned in-repo, so a transient checksum-endpoint
@@ -113,8 +184,10 @@ if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; the
       }
       expected_sha="$GRADLE_FALLBACK_SHA256"
     fi
+    # A distribution is on the order of 130 MB; 170 s per attempt needs < 1 MB/s.
+    rm -f "$gradle_zip"
     if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]] \
-      || ! curl -fsSL \
+      || ! mg_fetch 170 "Gradle $gradle_version distribution" \
         "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip" \
         -o "$gradle_zip" \
       || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
@@ -191,22 +264,83 @@ done < <(
 )
 sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE"
 
+# dotnet-install.sh retries its own downloads but never bounds a transfer, so
+# each install runs under `timeout` (SIGINT, then SIGKILL 30 s later). An
+# install stopped by that bound means the SDK feed is not answering: the
+# remaining installs are skipped with one WARN each instead of each waiting out
+# the bound in turn, which several pins would stretch past the phase maximum.
+# Only the installer this run downloaded is ever run: the file is removed before
+# the fetch, and an empty answer counts as no installer.
 if [ -s "$SDK_VERSIONS_FILE" ]; then
-  if curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/mg-dotnet-install.sh; then
+  rm -f /tmp/mg-dotnet-install.sh
+  if mg_fetch 60 "dotnet-install.sh" \
+    https://dot.net/v1/dotnet-install.sh -o /tmp/mg-dotnet-install.sh \
+    && [ -s /tmp/mg-dotnet-install.sh ]; then
+    sdk_install_stopped=""
     while IFS= read -r sdk_version; do
       if dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version"; then
         echo "C# SSA SDK already installed: $sdk_version"
         continue
       fi
-      echo "Installing source-requested C# SSA SDK: $sdk_version"
-      bash /tmp/mg-dotnet-install.sh --version "$sdk_version" \
+      if [ -n "$sdk_install_stopped" ]; then
+        echo "WARN: SDK $sdk_version not installed: the SDK $sdk_install_stopped install hit its ${MG_DOTNET_INSTALL_TIMEOUT_S} s bound; C# SSA will use honest fallback"
+        continue
+      fi
+      echo "Installing source-requested C# SSA SDK: $sdk_version (bound ${MG_DOTNET_INSTALL_TIMEOUT_S} s)"
+      sdk_install_rc=0
+      timeout -s INT -k 30 "$MG_DOTNET_INSTALL_TIMEOUT_S" \
+        bash /tmp/mg-dotnet-install.sh --version "$sdk_version" \
         --install-dir /usr/share/dotnet --skip-non-versioned-files --no-path \
-        || echo "WARN: SDK $sdk_version unavailable; C# SSA will use honest fallback"
+        || sdk_install_rc=$?
+      if [ "$sdk_install_rc" -ne 0 ]; then
+        echo "WARN: SDK $sdk_version unavailable (dotnet-install exit $sdk_install_rc; 124 or 137 = stopped by the ${MG_DOTNET_INSTALL_TIMEOUT_S} s bound); C# SSA will use honest fallback"
+        case "$sdk_install_rc" in
+          124|137) sdk_install_stopped="$sdk_version" ;;
+        esac
+      fi
     done < "$SDK_VERSIONS_FILE"
   else
-    echo "WARN: dotnet-install unavailable; C# SSA will retain honest SDK-gap health"
+    sdk_not_installed=""
+    while IFS= read -r sdk_version; do
+      dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version" \
+        || sdk_not_installed="${sdk_not_installed:+$sdk_not_installed, }$sdk_version"
+    done < "$SDK_VERSIONS_FILE"
+    echo "WARN: dotnet-install unavailable; C# SSA will retain honest SDK-gap health (SDKs not installed: ${sdk_not_installed:-none})"
   fi
 fi
+
+# Directory units are analysed without a project restore, so the SDK resolves
+# framework references only from /usr/share/dotnet/packs (its default
+# NetCoreTargetingPackRoot). Provision exactly the targeting packs that each
+# installed SDK's BundledVersions.props requests for the frameworks this
+# shard's sources declare, verified against nuget.org's published hash.
+# netstandard2.0 has no targeting pack: the same step provisions the
+# NETStandard.Library version each SDK makes implicit into
+# /usr/share/dotnet/packs/NETStandard.Library/<version>, which only the C#
+# helper's pinned reference fallback reads (the SDK never does).
+# Present packs are kept, so a rerun is idempotent. A pack that cannot be
+# provisioned is logged and its units keep honest degraded health.
+# nuget.org must never abort the bootstrap (the stall guard stops a step that
+# prints nothing for 600 s). The provisioner prints a line before each pack,
+# waits at most 30 s per connect or read, and stops fetching after its first
+# network failure. This hard bound stops it in any case: SIGINT lets it record
+# what it did not fetch and remove its staging directory; SIGKILL follows 30 s
+# later. Any non-zero exit, the bound's 124 included, takes the same
+# WARN-and-continue path, so the helper rebuild below always runs.
+MG_CS_PACKS_PROVISION_TIMEOUT_S="${MG_CS_PACKS_PROVISION_TIMEOUT_S:-300}"
+[[ "$MG_CS_PACKS_PROVISION_TIMEOUT_S" =~ ^[1-9][0-9]{0,3}$ ]] \
+  || MG_CS_PACKS_PROVISION_TIMEOUT_S=300
+provision_rc=0
+timeout -s INT -k 30 "$MG_CS_PACKS_PROVISION_TIMEOUT_S" \
+  python3.14 "$(dirname "${BASH_SOURCE[0]}")/provision_dotnet_targeting_packs.py" \
+  --dotnet-root /usr/share/dotnet --repos-dir "$REPOS_DIR" \
+  --record /tmp/mg_cs_targeting_packs.json \
+  || provision_rc=$?
+case "$provision_rc" in
+  0) ;;
+  124|137) echo "WARN: C# targeting packs incomplete (provisioner exit $provision_rc; stopped by the ${MG_CS_PACKS_PROVISION_TIMEOUT_S} s bound); affected C# units keep honest degraded health" ;;
+  *) echo "WARN: C# targeting packs incomplete (provisioner exit $provision_rc); affected C# units keep honest degraded health" ;;
+esac
 
 # A self-contained helper built before these SDK installs still embeds the old
 # runtime. Rebuild on the final SDK frontier so in-process MSBuild can load its
