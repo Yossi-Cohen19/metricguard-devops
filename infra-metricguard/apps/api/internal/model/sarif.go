@@ -27,19 +27,28 @@ type SARIFReport struct {
 
 // RecentReportMemoryLimitedModule is the bounded customer-safe projection of
 // one Go SSA memory-limit degradation receipt. Absolute module roots and the
-// native package skip list are intentionally absent from uploaded SARIF; the
-// recent-uploads endpoint needs only counts and the exact customer message.
+// native package skip list are intentionally absent from uploaded SARIF. The
+// versioned receipt uses a fixed diagnostic class and numeric facts; Module is
+// populated only for validated legacy uploads.
 type RecentReportMemoryLimitedModule struct {
-	Module            string `json:"module"`
-	PackagesCompleted int    `json:"packages_completed"`
-	PackagesTotal     int    `json:"packages_total"`
-	Message           string `json:"message"`
+	Module                 string `json:"module,omitempty"`
+	Engine                 string `json:"engine,omitempty"`
+	ErrorClass             string `json:"exc_type,omitempty"`
+	CoverageDegraded       *bool  `json:"coverage_degraded,omitempty"`
+	PackagesCompleted      int    `json:"packages_completed"`
+	PackagesTotal          int    `json:"packages_total"`
+	PackagesSkippedMemory  *int   `json:"packages_skipped_memory,omitempty"`
+	MemoryLimitMB          *int   `json:"memory_limit_mb,omitempty"`
+	MemoryPeakRSSMB        *int   `json:"memory_peak_rss_mb,omitempty"`
+	MemoryPartitionBatches *int   `json:"memory_partition_batches,omitempty"`
+	Message                string `json:"message"`
 }
 
 // RecentReportScanHealth is deliberately orthogonal to ParseState. A SARIF
 // report can parse every result successfully while the scanner reports partial
 // engine coverage.
 type RecentReportScanHealth struct {
+	SchemaVersion        string                            `json:"schema_version,omitempty"`
 	CoverageDegraded     bool                              `json:"coverage_degraded"`
 	MemoryLimitedModules []RecentReportMemoryLimitedModule `json:"memory_limited_modules,omitempty"`
 }
