@@ -11,8 +11,10 @@
 #                    (Roslyn assemblies bundled, no .NET runtime needed
 #                    in the runtime stage).
 #   3. py-builder  — installs the metricguard [pro] extra (semgrep cap
-#                    <1.158.0 + 13 tree-sitter grammar wheels + rich)
-#                    into /opt/venv via pip.
+#                    <1.158.0 + the tree-sitter runtime and 16 grammar
+#                    wheels: 14 from [deep_scan] plus tree-sitter-go and
+#                    tree-sitter-hcl from the core dependencies; + rich)
+#                    into /opt/venv via pip. pyproject.toml is the list.
 #   4. ts-builder  — node:20-slim runs `npm ci --omit=dev` against the TS
 #                    engine's package-lock.json so the runtime image
 #                    carries node_modules/typescript (~80 MB). The TS SSA
@@ -188,7 +190,7 @@ ENV JAVA_HOME=/opt/java/openjdk \
 
 RUN groupadd --system appgroup && useradd --system --gid appgroup appuser
 
-# Python venv with [pro] extras (semgrep + 13 tree-sitter wheels + rich).
+# Python venv with [pro] extras (semgrep + tree-sitter and 16 grammar wheels + rich).
 COPY --from=py-builder /opt/venv /opt/venv
 
 # Source + binaries. The Go and C# binaries come from the dedicated builder
