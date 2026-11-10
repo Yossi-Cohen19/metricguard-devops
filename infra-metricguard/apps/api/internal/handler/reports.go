@@ -20,6 +20,7 @@ const recentReportsLimit = 10
 const (
 	recentReportMemoryModuleLimit  = 64
 	recentReportScanHealthMaxBytes = 1 << 20
+	diagnosticHealthSchemaV1       = "metricguard.diagnostic_health.v1"
 )
 
 var (
@@ -110,13 +111,47 @@ type rawRecentReportMemoryLimitedModule struct {
 	Message                string `json:"message"`
 }
 
+type rawRecentReportTypedScanHealth struct {
+	CoverageDegraded     bool              `json:"coverage_degraded"`
+	MemoryLimitedModules []json.RawMessage `json:"memory_limited_modules"`
+}
+
+type rawRecentReportTypedMemoryLimitedModule struct {
+	Engine                 string          `json:"engine"`
+	ErrorClass             string          `json:"exc_type"`
+	CoverageDegraded       *bool           `json:"coverage_degraded"`
+	PackagesCompleted      *int            `json:"packages_completed"`
+	PackagesTotal          *int            `json:"packages_total"`
+	PackagesSkippedMemory  *int            `json:"packages_skipped_memory"`
+	MemoryLimitMB          json.RawMessage `json:"memory_limit_mb"`
+	MemoryPeakRSSMB        json.RawMessage `json:"memory_peak_rss_mb"`
+	MemoryPartitionBatches json.RawMessage `json:"memory_partition_batches"`
+}
+
 // recentReportScanHealth validates and projects the scanner-owned SARIF run
 // property. Untrusted or legacy uploads fail closed to "unavailable" (field
 // omitted); they never manufacture a healthy receipt and never alter the
 // independent finding-extraction ParseState.
 func recentReportScanHealth(raw []byte) *model.RecentReportScanHealth {
-	if len(raw) == 0 || string(raw) == "null" {
+	if len(raw) == 0 || len(raw) > recentReportScanHealthMaxBytes || string(raw) == "null" {
 		return nil
+	}
+	var discriminator struct {
+		SchemaVersion json.RawMessage `json:"schema_version"`
+	}
+	if err := json.Unmarshal(raw, &discriminator); err != nil {
+		return nil
+	}
+	if len(discriminator.SchemaVersion) != 0 {
+		var version string
+		if err := json.Unmarshal(discriminator.SchemaVersion, &version); err != nil || version != diagnosticHealthSchemaV1 {
+			return nil
+		}
+		var receipt rawRecentReportTypedScanHealth
+		if err := json.Unmarshal(raw, &receipt); err != nil || !receipt.CoverageDegraded {
+			return nil
+		}
+		return recentReportTypedScanHealth(receipt)
 	}
 	var receipt rawRecentReportScanHealth
 	if err := json.Unmarshal(raw, &receipt); err != nil || !receipt.CoverageDegraded {
@@ -169,6 +204,74 @@ func recentReportScanHealth(raw []byte) *model.RecentReportScanHealth {
 		CoverageDegraded:     true,
 		MemoryLimitedModules: modules,
 	}
+}
+
+// Versioned receipts carry fixed diagnostic classes and numeric coverage facts.
+// Module names and producer prose are neither required nor copied. Equal rows
+// can describe different modules after identity removal, so retain each row.
+func recentReportTypedScanHealth(receipt rawRecentReportTypedScanHealth) *model.RecentReportScanHealth {
+	modules := make([]model.RecentReportMemoryLimitedModule, 0)
+	for _, rawComponent := range receipt.MemoryLimitedModules {
+		if len(modules) >= recentReportMemoryModuleLimit {
+			break
+		}
+		var component rawRecentReportTypedMemoryLimitedModule
+		if err := json.Unmarshal(rawComponent, &component); err != nil {
+			continue
+		}
+		if component.Engine != "go-ssa" || component.ErrorClass != "memory_limit" ||
+			component.CoverageDegraded == nil || !*component.CoverageDegraded ||
+			component.PackagesCompleted == nil || component.PackagesTotal == nil {
+			continue
+		}
+		memoryLimit, limitOK := recentReportOptionalMemoryFact(component.MemoryLimitMB, 32)
+		memoryPeak, peakOK := recentReportOptionalMemoryFact(component.MemoryPeakRSSMB, 0)
+		memoryBatches, batchesOK := recentReportOptionalMemoryFact(component.MemoryPartitionBatches, 1)
+		if !limitOK || !peakOK || !batchesOK {
+			continue
+		}
+		completed, total := *component.PackagesCompleted, *component.PackagesTotal
+		skipped := 0
+		if component.PackagesSkippedMemory != nil {
+			skipped = *component.PackagesSkippedMemory
+		}
+		if completed < 0 || total <= 0 || completed > total || skipped < 0 || skipped > total ||
+			(completed == total && skipped == 0) {
+			continue
+		}
+		modules = append(modules, model.RecentReportMemoryLimitedModule{
+			Engine:                 "go-ssa",
+			ErrorClass:             "memory_limit",
+			CoverageDegraded:       component.CoverageDegraded,
+			PackagesCompleted:      completed,
+			PackagesTotal:          total,
+			PackagesSkippedMemory:  component.PackagesSkippedMemory,
+			MemoryLimitMB:          memoryLimit,
+			MemoryPeakRSSMB:        memoryPeak,
+			MemoryPartitionBatches: memoryBatches,
+			Message: "SSA coverage partial: " + strconv.Itoa(completed) + " of " +
+				strconv.Itoa(total) + " packages, reason: memory limit",
+		})
+	}
+	if len(modules) == 0 {
+		return nil
+	}
+	return &model.RecentReportScanHealth{
+		SchemaVersion:        diagnosticHealthSchemaV1,
+		CoverageDegraded:     true,
+		MemoryLimitedModules: modules,
+	}
+}
+
+func recentReportOptionalMemoryFact(raw json.RawMessage, minimum int) (*int, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	var value *int
+	if err := json.Unmarshal(raw, &value); err != nil || value == nil || *value < minimum {
+		return nil, false
+	}
+	return value, true
 }
 
 func safeCoverageModule(value string) bool {
