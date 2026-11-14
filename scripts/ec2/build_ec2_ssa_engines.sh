@@ -4,14 +4,27 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
+CS_SSA_STATUS_FIELD=""
+
 build_csharp_ssa() {
   local sdk_version sdk_major
   local CS_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/csharp"
   cd "$CS_DIR"
+  # The launcher's base .NET SDK install is not fatal: a failed or guard-
+  # stopped install leaves no runnable dotnet. The shard then continues with
+  # C# reported unavailable (no helper is built, so every C# unit records the
+  # analyzer as unavailable and fails its own health gate) instead of
+  # aborting every other repository's scan.
+  if ! sdk_version="$(dotnet --version 2>/dev/null)"; then
+    rm -f mg-cs-ssa
+    echo "WARN: no runnable .NET SDK on this host; C# SSA helper not built, C# units report the analyzer unavailable" >&2
+    CS_SSA_SHA=""
+    CS_SSA_STATUS_FIELD=',"csharp_status":"unavailable"'
+    return 0
+  fi
   # The self-contained runtime hosts MSBuild in-process. Building net10 with
   # an SDK 11+ compiler still bundles runtime 10 and cannot load that SDK's
   # System.Runtime. Match the selected SDK's major, including preview SDKs.
-  sdk_version="$(dotnet --version)"
   [[ "$sdk_version" =~ ^([0-9]+)\. ]] || {
     echo "ERROR: cannot determine C# helper SDK runtime: $sdk_version" >&2
     return 1
@@ -136,7 +149,7 @@ JAVA_SSA_SHA="$(sha256sum mg-java-ssa.jar | awk '{print $1}')"
 
 build_csharp_ssa
 
-printf '{"engine_source":"%s","go_binary_sha256":"%s","ts_js_sha256":"%s","java_jar_sha256":"%s","csharp_binary_sha256":"%s"}\n' \
+printf '{"engine_source":"%s","go_binary_sha256":"%s","ts_js_sha256":"%s","java_jar_sha256":"%s","csharp_binary_sha256":"%s"%s}\n' \
   "$(git -C "$REPO_ROOT" rev-parse HEAD)" \
-  "$GO_SSA_SHA" "$TS_SSA_SHA" "$JAVA_SSA_SHA" "$CS_SSA_SHA" \
+  "$GO_SSA_SHA" "$TS_SSA_SHA" "$JAVA_SSA_SHA" "$CS_SSA_SHA" "$CS_SSA_STATUS_FIELD" \
   > /tmp/ssa_build_provenance.json

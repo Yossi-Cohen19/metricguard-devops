@@ -239,6 +239,17 @@ GRADLE_DISPATCH_EOF
   fi
 fi
 
+# Everything below is C#. When the launcher's base .NET SDK install failed or
+# was stopped (not fatal there), no dotnet runs and the engine build skipped
+# the helper: skip the SDK pins, targeting packs and the helper rebuild too,
+# so the shard scans every repository with C# reported unavailable (each C#
+# unit records the analyzer as unavailable), the way an SDK gap below keeps
+# honest health. Keep this the last section of the script.
+if ! dotnet --version > /dev/null 2>&1; then
+  echo "WARN: no runnable .NET SDK; C# SDK pins, targeting packs and the helper rebuild skipped; C# SSA reported unavailable"
+  exit 0
+fi
+
 # Install every valid, source-requested global.json SDK side-by-side. The C#
 # engine asks the dotnet host to resolve global.json authoritatively; the base
 # channel-10 SDK alone cannot satisfy older LTS or preview source pins.
