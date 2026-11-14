@@ -326,8 +326,10 @@ def stop_tree(
     groups = {child.pid} | {row[1] for row in known.values()}
     groups.discard(os.getpgrp())
     if not gentle:
-        # The legacy OSS shell's TERM trap uses host-wide pkill patterns. Never
-        # invoke it: the wrapper guard kills only its observed process groups.
+        # The shard wrapper gets SIGKILL only, sent to its observed process
+        # groups. A TERM would run the OSS wrapper's own INT/TERM trap instead:
+        # it stops only the wrapper's process tree (never by pattern), but may
+        # first wait out its stop grace and its scan launcher's escalation.
         for group in groups:
             group_signal(group, signal.SIGKILL)
         child.wait()
