@@ -1966,7 +1966,7 @@ mg_guard boot-go ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash 
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
 echo "Go: \$(go version)"
 
-mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://dot.net/v1/dotnet-install.sh | bash /dev/stdin --channel 10.0 --install-dir /usr/share/dotnet'
+mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'curl -fsSL -m 60 --retry 2 -o /tmp/d https://dot.net/v1/dotnet-install.sh&&timeout 480 bash /tmp/d -c 10.0 -i /usr/share/dotnet'||:
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
 export DOTNET_ROOT=/usr/share/dotnet
 
