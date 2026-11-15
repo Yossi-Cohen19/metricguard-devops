@@ -1760,11 +1760,15 @@ def sync_round(round_name: str) -> Path:
     # AWS matches paths relative to the round root. In fnmatch, '*' spans '/',
     # so '*/name' covers shard roots AND nested attempt-*/reports/name objects.
     # Only specific telemetry JSON names are allowed; never scan reports.
+    # Every report, public or developer, is named ``mg_<repo>...json``: the
+    # first pattern excludes them under any shard or attempt directory and the
+    # second at the round root.  Reports are selected by that name prefix, never
+    # by a developer-report suffix (scripts/ci/lint_dev_report_suffix.py, R7-106).
     command += [
         "--exclude",
         "*/mg_*.json",
         "--exclude",
-        "*.dev.json",
+        "mg_*.json",
         "--exclude",
         "*_executive.md",
     ]
