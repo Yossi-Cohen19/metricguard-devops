@@ -115,6 +115,9 @@ PY_PINS
 fi
 
 
+# Each engine step names itself in the shard's _FAILED marker, as the build
+# declaration check below does.
+FAILURE_REASON=engine_install_failed
 mg_guard engine-install "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash -c '
 python3.14 -m venv .venv &&
 .venv/bin/python scripts/ec2/check_scan_python.py &&
@@ -125,6 +128,7 @@ pip install -q --no-cache-dir py-spy || echo "WARNING: optional py-spy install f
 # shellcheck source=/dev/null
 source .venv/bin/activate
 echo "=== pip install done ==="
+FAILURE_REASON=engine_build_failed
 mg_guard engine-build "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
   /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
 FAILURE_REASON=go_build_declaration_failed

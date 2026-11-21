@@ -1,5 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# cloud-init runs the instance set-up as root with HOME unset, and Go cannot
+# locate its build cache without HOME or GOCACHE (the helper factory's first
+# `go env` query forwards HOME but not GOCACHE). Take HOME from the running
+# user's passwd entry only when it is unset or empty; a set HOME is kept.
+# Export it either way: a shell may hold HOME without exporting it to children.
+if [ -z "${HOME:-}" ]; then
+  HOME="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.geteuid()).pw_dir)')"
+  [ -n "$HOME" ] || {
+    echo "ERROR: HOME is unset and the running user's passwd entry names no home directory" >&2
+    exit 1
+  }
+fi
+export HOME
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
