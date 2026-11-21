@@ -3,7 +3,7 @@ replicaCount: 2
 
 image:
   repository: 123456789012.dkr.ecr.us-east-1.amazonaws.com/metricguard-api
-  tag: v0.2.0-f524cb25
+  tag: v0.2.0-28d2fd7c
   pullPolicy: Always
 
 environment: staging
