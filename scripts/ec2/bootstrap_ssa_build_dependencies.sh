@@ -7,12 +7,12 @@ set -uo pipefail
 REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 # Record of submodule-supplied source, consumed by mg_create_source_manifest.
 SUBMODULE_RECORD="${2:-/tmp/mg_submodules.json}"
-BOOTSTRAP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ -d "$BOOTSTRAP_DIR/../../metricguard/scanners/deep_scan/csharp/.mg-cs-ssa-transaction" ]; then
-  bash "$BOOTSTRAP_DIR/build_ec2_ssa_engines.sh" --csharp-recover \
-    /tmp/ssa_build_provenance.json /tmp/mg-cs-sdk-versions.txt /tmp/mg_cs_helper_rebuild.json \
-    || echo "ERROR: C# helper attestation unavailable after recovery" >&2
-fi
+bootstrap_mode="${3:-all}"
+case "$bootstrap_mode" in
+  all|--required-only|--optional-only) ;;
+  *) echo "ERROR: unknown source dependency bootstrap mode: $bootstrap_mode" >&2; exit 2 ;;
+esac
+optional_started=$SECONDS
 
 # Network bounds. This step runs under the shard's stall guard, which stops it
 # after 600 s with no new output and no CPU growth and then aborts the shard. A
@@ -72,6 +72,59 @@ mg_install_packages() {
   return 1
 }
 
+GRADLE_FALLBACK_VERSION=8.14.3
+GRADLE_FALLBACK_SHA256=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
+GRADLE_VERSIONS_FILE=/tmp/mg-gradle-versions.txt
+
+install_gradle_distribution() {
+  local gradle_version="$1" gradle_dir gradle_zip gradle_sha_file published_sha expected_sha
+  gradle_dir="/opt/gradle-$gradle_version"
+  [ -x "$gradle_dir/bin/gradle" ] && return 0
+  gradle_zip="/tmp/gradle-$gradle_version-bin.zip"
+  # The checksum goes to a file, not to captured stdout, so a retried attempt
+  # restarts it instead of appending to a partial first body. What the last
+  # attempt left is read as stdout was: empty means no published digest, and
+  # anything else must match below (fail-closed).
+  gradle_sha_file="$gradle_zip.sha256"
+  rm -f "$gradle_sha_file"
+  mg_fetch 30 "Gradle $gradle_version checksum" \
+    "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip.sha256" \
+    -o "$gradle_sha_file" || true
+  published_sha=$(cat "$gradle_sha_file" 2>/dev/null)
+  rm -f "$gradle_sha_file"
+  expected_sha="$published_sha"
+  if [ "$gradle_version" = "$GRADLE_FALLBACK_VERSION" ]; then
+    # The fallback digest is pinned in-repo, so a transient checksum-endpoint
+    # outage must not disable Java SSA bootstrap.  A conflicting published
+    # digest is still fail-closed.
+    [ -z "$published_sha" ] || [ "$published_sha" = "$GRADLE_FALLBACK_SHA256" ] || {
+      echo "WARN: Gradle $gradle_version checksum metadata mismatch; skipping"
+      return 1
+    }
+    expected_sha="$GRADLE_FALLBACK_SHA256"
+  fi
+  # A distribution is on the order of 130 MB; 170 s per attempt needs < 1 MB/s.
+  rm -f "$gradle_zip"
+  local rc=0
+  if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]] \
+    || ! mg_fetch 170 "Gradle $gradle_version distribution" \
+      "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip" \
+      -o "$gradle_zip" \
+    || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
+    || ! python3.14 -m zipfile -e "$gradle_zip" /opt; then
+    echo "WARN: Gradle $gradle_version install failed; Java SSA retains honest classpath health"
+    rc=1
+  elif ! chmod 0755 "$gradle_dir/bin/gradle"; then
+    # Python's zipfile extractor does not reliably restore Unix executable
+    # mode bits.  Without this explicit chmod every verified distribution can
+    # be present on disk yet fail the -x dispatcher readiness check.
+    echo "WARN: Gradle $gradle_version launcher is not executable; Java SSA retains honest classpath health"
+    rc=1
+  fi
+  rm -f "$gradle_zip"
+  return "$rc"
+}
+
 # Full recursive submodule clones are both expensive and unnecessarily broad.
 # Initialize only missing Git submodules that parsed Go replacement directives
 # require as local source. A failure is shard-fatal because scanning without a
@@ -80,136 +133,66 @@ mg_install_packages() {
 # foreign source it drops into the scan tree is provenance-bound: the parent
 # repository's commit does not describe it and a pinned submodule leaves the
 # parent's `git status --porcelain` clean.
-python3.14 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
-  "$REPOS_DIR" --output "$SUBMODULE_RECORD" \
-  || { echo "ERROR: required Go local-replace submodule bootstrap failed"; exit 1; }
+if [ "$bootstrap_mode" != --optional-only ]; then
+  python3.14 /opt/MetricGuard/scripts/ec2/initialize_go_local_replace_submodules.py \
+    "$REPOS_DIR" --output "$SUBMODULE_RECORD" \
+    || { echo "ERROR: required Go local-replace submodule bootstrap failed"; exit 1; }
 
-# Maven is installed by the parent launcher. These resolvers are consulted only
-# when the corresponding project manifest exists. Optional resolver failures
-# remain visible in the Java SSA health envelope; a required system Gradle that
-# cannot be installed is shard-fatal so the fleet never records known-degraded
-# coverage as a completed validation round.
-mg_install_packages ant openssl-libs krb5-libs zlib \
-  || echo "WARN: optional resolver packages (ant openssl-libs krb5-libs zlib) not installed; Java SSA retains honest classpath health"
-# Downloaded to a file, not piped into tar: a retried attempt then restarts the
-# file instead of appending a second stream to the first.
-rm -f /tmp/mg-sbt.tgz
-mg_fetch 120 "SBT 1.10.7 launcher" \
-  https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
-  -o /tmp/mg-sbt.tgz \
-  && tar -C /opt -xzf /tmp/mg-sbt.tgz \
-  && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt \
-  || echo "WARN: SBT launcher install failed; SBT projects retain honest classpath health"
-rm -f /tmp/mg-sbt.tgz
-mg_fetch 120 "Bazelisk 1.26.0" \
-  https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-arm64 \
-  -o /usr/local/bin/bazelisk \
-  && chmod 0755 /usr/local/bin/bazelisk \
-  || echo "WARN: Bazelisk install failed; Bazel projects retain honest classpath health"
+  # Some source archives retain gradle/wrapper/gradle-wrapper.properties but omit
+  # the POSIX gradlew script; a few projects have no wrapper at all. The Java SSA
+  # resolver correctly falls back to `gradle` for those projects, so install only
+  # the official versions actually requested by this shard. Projects without a
+  # version pin use the final Gradle 8 maintenance release, which runs on the
+  # Corretto 21 host and avoids a Gradle 9 compatibility jump for legacy builds.
+  # Every distribution is checksum-verified against Gradle's official checksum
+  # endpoint before extraction. The dispatcher selects the nearest source pin at
+  # scan time and otherwise uses the shard-local fallback.
+  : > "$GRADLE_VERSIONS_FILE"
+  needs_system_gradle=0
+  while IFS= read -r -d '' build_file; do
+    current_dir=$(dirname "$build_file")
+    wrapper_found=0
+    wrapper_properties=""
+    while [[ "$current_dir" == "$REPOS_DIR"/* ]]; do
+      if [ -f "$current_dir/gradlew" ]; then
+        wrapper_found=1
+        break
+      fi
+      if [ -z "$wrapper_properties" ] \
+        && [ -f "$current_dir/gradle/wrapper/gradle-wrapper.properties" ]; then
+        wrapper_properties="$current_dir/gradle/wrapper/gradle-wrapper.properties"
+      fi
+      if [ -e "$current_dir/.git" ]; then
+        break
+      fi
+      current_dir=$(dirname "$current_dir")
+    done
+    [ "$wrapper_found" -eq 0 ] || continue
+    needs_system_gradle=1
+    requested_version=""
+    if [ -n "$wrapper_properties" ]; then
+      requested_version=$(sed -nE \
+        's#.*gradle-([0-9]+[.][0-9]+([.][0-9]+)?)-(bin|all)[.]zip.*#\1#p' \
+        "$wrapper_properties" | head -1)
+    fi
+    printf '%s\n' "${requested_version:-$GRADLE_FALLBACK_VERSION}" \
+      >> "$GRADLE_VERSIONS_FILE"
+  done < <(
+    find "$REPOS_DIR" -type f \
+      \( -name build.gradle -o -name build.gradle.kts \) \
+      -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
+  )
 
-# Some source archives retain gradle/wrapper/gradle-wrapper.properties but omit
-# the POSIX gradlew script; a few projects have no wrapper at all. The Java SSA
-# resolver correctly falls back to `gradle` for those projects, so install only
-# the official versions actually requested by this shard. Projects without a
-# version pin use the final Gradle 8 maintenance release, which runs on the
-# Corretto 21 host and avoids a Gradle 9 compatibility jump for legacy builds.
-# Every distribution is checksum-verified against Gradle's official checksum
-# endpoint before extraction. The dispatcher selects the nearest source pin at
-# scan time and otherwise uses the shard-local fallback.
-GRADLE_FALLBACK_VERSION=8.14.3
-GRADLE_FALLBACK_SHA256=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
-GRADLE_VERSIONS_FILE=/tmp/mg-gradle-versions.txt
-: > "$GRADLE_VERSIONS_FILE"
-needs_system_gradle=0
-while IFS= read -r -d '' build_file; do
-  current_dir=$(dirname "$build_file")
-  wrapper_found=0
-  wrapper_properties=""
-  while [[ "$current_dir" == "$REPOS_DIR"/* ]]; do
-    if [ -f "$current_dir/gradlew" ]; then
-      wrapper_found=1
-      break
-    fi
-    if [ -z "$wrapper_properties" ] \
-      && [ -f "$current_dir/gradle/wrapper/gradle-wrapper.properties" ]; then
-      wrapper_properties="$current_dir/gradle/wrapper/gradle-wrapper.properties"
-    fi
-    if [ -e "$current_dir/.git" ]; then
-      break
-    fi
-    current_dir=$(dirname "$current_dir")
-  done
-  [ "$wrapper_found" -eq 0 ] || continue
-  needs_system_gradle=1
-  requested_version=""
-  if [ -n "$wrapper_properties" ]; then
-    requested_version=$(sed -nE \
-      's#.*gradle-([0-9]+[.][0-9]+([.][0-9]+)?)-(bin|all)[.]zip.*#\1#p' \
-      "$wrapper_properties" | head -1)
-  fi
-  printf '%s\n' "${requested_version:-$GRADLE_FALLBACK_VERSION}" \
-    >> "$GRADLE_VERSIONS_FILE"
-done < <(
-  find "$REPOS_DIR" -type f \
-    \( -name build.gradle -o -name build.gradle.kts \) \
-    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
-)
-
-if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; then
-  # The dispatcher must always have a known-good default.  A shard can request
-  # an old Gradle release whose distribution is no longer reachable; choosing
-  # the first sorted source pin as the default then left /usr/local/bin/gradle
-  # absent even when another requested version installed successfully.
-  printf '%s\n' "$GRADLE_FALLBACK_VERSION" >> "$GRADLE_VERSIONS_FILE"
-  sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE"
-  default_gradle_version="$GRADLE_FALLBACK_VERSION"
-  while IFS= read -r gradle_version; do
-    [ -n "$gradle_version" ] || continue
-    gradle_dir="/opt/gradle-$gradle_version"
-    [ -x "$gradle_dir/bin/gradle" ] && continue
-    gradle_zip="/tmp/gradle-$gradle_version-bin.zip"
-    # The checksum goes to a file, not to captured stdout, so a retried attempt
-    # restarts it instead of appending to a partial first body. What the last
-    # attempt left is read as stdout was: empty means no published digest, and
-    # anything else must match below (fail-closed).
-    gradle_sha_file="$gradle_zip.sha256"
-    rm -f "$gradle_sha_file"
-    mg_fetch 30 "Gradle $gradle_version checksum" \
-      "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip.sha256" \
-      -o "$gradle_sha_file" || true
-    published_sha=$(cat "$gradle_sha_file" 2>/dev/null)
-    rm -f "$gradle_sha_file"
-    expected_sha="$published_sha"
-    if [ "$gradle_version" = "$GRADLE_FALLBACK_VERSION" ]; then
-      # The fallback digest is pinned in-repo, so a transient checksum-endpoint
-      # outage must not disable Java SSA bootstrap.  A conflicting published
-      # digest is still fail-closed.
-      [ -z "$published_sha" ] || [ "$published_sha" = "$GRADLE_FALLBACK_SHA256" ] || {
-        echo "WARN: Gradle $gradle_version checksum metadata mismatch; skipping"
-        continue
-      }
-      expected_sha="$GRADLE_FALLBACK_SHA256"
-    fi
-    # A distribution is on the order of 130 MB; 170 s per attempt needs < 1 MB/s.
-    rm -f "$gradle_zip"
-    if [[ ! "$expected_sha" =~ ^[0-9a-f]{64}$ ]] \
-      || ! mg_fetch 170 "Gradle $gradle_version distribution" \
-        "https://services.gradle.org/distributions/gradle-$gradle_version-bin.zip" \
-        -o "$gradle_zip" \
-      || ! printf '%s  %s\n' "$expected_sha" "$gradle_zip" | sha256sum -c - \
-      || ! python3.14 -m zipfile -e "$gradle_zip" /opt; then
-      echo "WARN: Gradle $gradle_version install failed; Java SSA retains honest classpath health"
-    elif ! chmod 0755 "$gradle_dir/bin/gradle"; then
-      # Python's zipfile extractor does not reliably restore Unix executable
-      # mode bits.  Without this explicit chmod every verified distribution can
-      # be present on disk yet fail the -x dispatcher readiness check.
-      echo "WARN: Gradle $gradle_version launcher is not executable; Java SSA retains honest classpath health"
-    fi
-    rm -f "$gradle_zip"
-  done < "$GRADLE_VERSIONS_FILE"
-
-  if [ -x "/opt/gradle-$default_gradle_version/bin/gradle" ]; then
-    cat > /usr/local/bin/gradle <<'GRADLE_DISPATCH_EOF'
+  if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; then
+    # The dispatcher must always have a known-good default.  A shard can request
+    # an old Gradle release whose distribution is no longer reachable; choosing
+    # the first sorted source pin as the default then left /usr/local/bin/gradle
+    # absent even when another requested version installed successfully.
+    printf '%s\n' "$GRADLE_FALLBACK_VERSION" >> "$GRADLE_VERSIONS_FILE"
+    sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE"
+    default_gradle_version="$GRADLE_FALLBACK_VERSION"
+    if install_gradle_distribution "$default_gradle_version"; then
+      cat > /usr/local/bin/gradle <<'GRADLE_DISPATCH_EOF'
 #!/bin/bash
 set -u
 default_version="__MG_DEFAULT_GRADLE_VERSION__"
@@ -230,71 +213,161 @@ while [ "$current_dir" != "/" ]; do
 done
 exec "/opt/gradle-$default_version/bin/gradle" "$@"
 GRADLE_DISPATCH_EOF
-    sed -i "s/__MG_DEFAULT_GRADLE_VERSION__/$default_gradle_version/" \
-      /usr/local/bin/gradle
-    chmod 0755 /usr/local/bin/gradle
-    gradle_ready_version=$(gradle --version 2>/dev/null | awk '/^Gradle /{print $2; exit}')
-    if [ -z "$gradle_ready_version" ]; then
-      echo "ERROR: verified Gradle fallback cannot start; refusing a degraded Java SSA shard"
+      sed -i "s/__MG_DEFAULT_GRADLE_VERSION__/$default_gradle_version/" \
+        /usr/local/bin/gradle
+      chmod 0755 /usr/local/bin/gradle
+      gradle_ready_version=$(gradle --version 2>/dev/null | awk '/^Gradle /{print $2; exit}')
+      if [ -z "$gradle_ready_version" ]; then
+        echo "ERROR: verified Gradle fallback cannot start; refusing a degraded Java SSA shard"
+        exit 1
+      fi
+      echo "Java SSA system Gradle ready: $gradle_ready_version"
+    else
+      echo "ERROR: verified Gradle fallback unavailable; refusing a degraded Java SSA shard"
       exit 1
     fi
-    echo "Java SSA system Gradle ready: $gradle_ready_version"
   else
-    echo "ERROR: verified Gradle fallback unavailable; refusing a degraded Java SSA shard"
-    exit 1
+    : > "$GRADLE_VERSIONS_FILE"
   fi
+fi
+[ "$bootstrap_mode" != --required-only ] || exit 0
+
+# Maven is installed by the parent launcher. These resolvers are consulted only
+# when the corresponding project manifest exists. Optional resolver failures
+# remain visible in the Java SSA health envelope; a required system Gradle that
+# cannot be installed is handled in the required phase above.
+mg_install_packages ant openssl-libs krb5-libs zlib \
+  || echo "WARN: optional resolver packages (ant openssl-libs krb5-libs zlib) not installed; Java SSA retains honest classpath health"
+# Downloaded to a file, not piped into tar: a retried attempt then restarts the
+# file instead of appending a second stream to the first.
+rm -f /tmp/mg-sbt.tgz
+mg_fetch 120 "SBT 1.10.7 launcher" \
+  https://github.com/sbt/sbt/releases/download/v1.10.7/sbt-1.10.7.tgz \
+  -o /tmp/mg-sbt.tgz \
+  && tar -C /opt -xzf /tmp/mg-sbt.tgz \
+  && ln -sf /opt/sbt/bin/sbt /usr/local/bin/sbt \
+  || echo "WARN: SBT launcher install failed; SBT projects retain honest classpath health"
+rm -f /tmp/mg-sbt.tgz
+mg_fetch 120 "Bazelisk 1.26.0" \
+  https://github.com/bazelbuild/bazelisk/releases/download/v1.26.0/bazelisk-linux-arm64 \
+  -o /usr/local/bin/bazelisk \
+  && chmod 0755 /usr/local/bin/bazelisk \
+  || echo "WARN: Bazelisk install failed; Bazel projects retain honest classpath health"
+
+# The dispatcher can use additional source versions if their installs succeed.
+if [ -r "$GRADLE_VERSIONS_FILE" ]; then
+  while IFS= read -r gradle_version; do
+    [ -n "$gradle_version" ] && [ "$gradle_version" != "$GRADLE_FALLBACK_VERSION" ] || continue
+    install_gradle_distribution "$gradle_version" || true
+  done < "$GRADLE_VERSIONS_FILE"
 fi
 
 # Install every valid, source-requested global.json SDK side-by-side. The C#
 # engine asks the dotnet host to resolve global.json authoritatively; the base
 # channel-10 SDK alone cannot satisfy older LTS or preview source pins.
 SDK_VERSIONS_FILE=/tmp/mg-cs-sdk-versions.txt
-sdk_inventory_status=complete
-sdk_paths="$SDK_VERSIONS_FILE.paths"
-# Capture the producer status as well as files found before an error.
-if ! find "$REPOS_DIR" -type f -name global.json \
-    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 > "$sdk_paths"; then
-  sdk_inventory_status=incomplete
-  echo "WARN: C# source SDK inventory walk incomplete" >&2
-fi
-: > "$SDK_VERSIONS_FILE"
-while IFS= read -r -d '' global_json; do
-  # sdk.version is the public schema. tools.dotnet is also used by Arcade.
-  if ! pins=$(jq -er '(.sdk.version? // ""), (.tools.dotnet? // "")' "$global_json"); then
-    sdk_inventory_status=incomplete
-    printf 'WARN: C# source SDK inventory could not read %s\n' "$global_json" >&2
-    continue
-  fi
-  while IFS= read -r sdk_version; do
-    if [[ "$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-      printf '%s\n' "$sdk_version" >> "$SDK_VERSIONS_FILE" || sdk_inventory_status=incomplete
-    elif [ -n "$sdk_version" ]; then
-      echo "WARN: ignoring invalid global.json SDK version in $global_json"
-    fi
-  done <<< "$pins"
-done < "$sdk_paths"
-rm -f "$sdk_paths"
-sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE" || sdk_inventory_status=incomplete
-printf '%s\n' "$sdk_inventory_status" > "$SDK_VERSIONS_FILE.status"
+optional_remaining() {
+  echo "$((MG_SOURCE_OPTIONAL_MAX_SECONDS - (SECONDS - optional_started)))"
+}
 
-rebuild_csharp_helper() {
-  local builder
+csharp_step_fits() {
+  [ -n "${MG_SOURCE_OPTIONAL_MAX_SECONDS:-}" ] || return 0
+  [ "$(optional_remaining)" -gt "$1" ] && return 0
+  printf 'WARN: optional C# %s skipped reason=insufficient_time_budget\n' "$2" >&2
+  return 1
+}
+
+collect_sdk_pins() {
+  local global_json pins sdk_version
+  while IFS= read -r -d '' global_json; do
+    # sdk.version is the public schema. tools.dotnet is also used by Arcade.
+    if ! pins=$(jq -er '(.sdk.version? // ""), (.tools.dotnet? // "")' "$global_json"); then
+      sdk_inventory_status=incomplete
+      printf 'WARN: C# source SDK inventory could not read %s\n' "$global_json" >&2
+      continue
+    fi
+    while IFS= read -r sdk_version; do
+      if [[ "$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
+        printf '%s\n' "$sdk_version" || return 1
+      elif [ -n "$sdk_version" ]; then
+        invalid_sdk_pins=1
+        echo "WARN: ignoring invalid global.json SDK version in $global_json" >&2
+      fi
+    done <<< "$pins"
+  done
+}
+
+record_sdk_inventory() {
+  local sdk_inventory_status=complete invalid_sdk_pins=0
+  local sdk_paths="$SDK_VERSIONS_FILE.paths" status="$SDK_VERSIONS_FILE.status"
+  # Retire the previous status before changing the list, including on the
+  # verification box that calls this bootstrap for more than one batch.
+  rm -f -- "$status" && printf 'inventory_io_error\n' > "$status" || return 1
+  if ! find "$REPOS_DIR" -type f -name global.json \
+      -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 > "$sdk_paths"; then
+    sdk_inventory_status=incomplete
+    echo "WARN: C# source SDK inventory walk incomplete" >&2
+  fi
+  [ -f "$sdk_paths" ] && [ -r "$sdk_paths" ] || return 1
+  collect_sdk_pins < "$sdk_paths" > "$SDK_VERSIONS_FILE" || return 1
+  rm -f "$sdk_paths"
+  sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE" || return 1
+  if [ "$invalid_sdk_pins" -eq 1 ]; then
+    case "$sdk_inventory_status" in
+      complete) sdk_inventory_status=invalid_pins ;;
+      incomplete) sdk_inventory_status=incomplete_with_invalid_pins ;;
+    esac
+  fi
+  printf '%s\n' "$sdk_inventory_status" > "$status"
+}
+
+sdk_inventory_readable=1
+if ! record_sdk_inventory; then
+  sdk_inventory_readable=0
+  echo "WARN: C# source SDK inventory I/O failed; SDK installs skipped" >&2
+fi
+
+finish_csharp_setup() {
+  local builder reason="${1:-}"
   builder="$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh"
-  if ! bash "$builder" --csharp-only \
-    /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json; then
-    echo "WARN: C# SSA rebuild interrupted or failed; reconciling installed helper before continuing source bootstrap" >&2
-    bash "$builder" --csharp-recover \
-      /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json \
-      || echo "ERROR: C# helper attestation unavailable after recovery" >&2
+  if [ -z "$reason" ]; then
+    if csharp_step_fits 30 'helper rebuild'; then
+      if [ -n "${MG_SOURCE_OPTIONAL_MAX_SECONDS:-}" ]; then
+        export MG_CS_REBUILD_MAX_SECONDS
+        MG_CS_REBUILD_MAX_SECONDS="$(optional_remaining)"
+      fi
+      bash "$builder" --csharp-only \
+        /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json \
+        || {
+          printf 'WARN: optional C# helper builder exited %s\n' "$?" >&2
+          reason=rebuild_failed
+        }
+    else
+      reason=rebuild_insufficient_time_budget
+    fi
+  fi
+  if [ "${bootstrap_mode:-all}" = all ]; then
+    # Standalone callers (including the current verification kit).
+    bash "$builder" --csharp-check \
+      /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json "$reason" \
+      || echo "ERROR: C# pre-scan helper verification did not complete" >&2
+  elif [ -n "$reason" ]; then
+    printf 'WARN: optional C# helper setup ended reason=%s\n' "$reason" >&2
+    [ "$reason" != rebuild_insufficient_time_budget ] || return 75
+    return 1
   fi
 }
 
 # With no base SDK, keep the initial helper state and record the requested
 # majors. Skip provisioning, whose SDK discovery requires a runnable dotnet.
+if ! csharp_step_fits 30 'SDK discovery'; then
+  finish_csharp_setup rebuild_insufficient_time_budget
+  exit $?
+fi
 if ! timeout -s INT -k 10 20 dotnet --version > /dev/null 2>&1; then
   echo "WARN: no runnable .NET SDK; C# SDK pins and targeting packs skipped"
-  if [ "${3:-}" != --prepare-only ]; then rebuild_csharp_helper; fi
-  exit 0
+  finish_csharp_setup
+  exit $?
 fi
 
 # dotnet-install.sh retries its own downloads but never bounds a transfer, so
@@ -304,13 +377,15 @@ fi
 # the bound in turn, which several pins would stretch past the phase maximum.
 # Only the installer this run downloaded is ever run: the file is removed before
 # the fetch, and an empty answer counts as no installer.
-if [ -s "$SDK_VERSIONS_FILE" ]; then
+if [ "$sdk_inventory_readable" -eq 1 ] && [ -s "$SDK_VERSIONS_FILE" ] \
+  && csharp_step_fits 125 'SDK installer download'; then
   rm -f /tmp/mg-dotnet-install.sh
   if mg_fetch 60 "dotnet-install.sh" \
     https://dot.net/v1/dotnet-install.sh -o /tmp/mg-dotnet-install.sh \
     && [ -s /tmp/mg-dotnet-install.sh ]; then
     sdk_install_stopped=""
     while IFS= read -r sdk_version; do
+      csharp_step_fits 30 "SDK $sdk_version discovery" || break
       if timeout -s INT -k 10 20 dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version"; then
         echo "C# SSA SDK already installed: $sdk_version"
         continue
@@ -319,6 +394,7 @@ if [ -s "$SDK_VERSIONS_FILE" ]; then
         echo "WARN: SDK $sdk_version not installed: the SDK $sdk_install_stopped install hit its ${MG_DOTNET_INSTALL_TIMEOUT_S} s bound; C# SSA will use honest fallback"
         continue
       fi
+      csharp_step_fits "$((MG_DOTNET_INSTALL_TIMEOUT_S + 30))" "SDK $sdk_version install" || break
       echo "Installing source-requested C# SSA SDK: $sdk_version (bound ${MG_DOTNET_INSTALL_TIMEOUT_S} s)"
       sdk_install_rc=0
       timeout -s INT -k 30 "$MG_DOTNET_INSTALL_TIMEOUT_S" \
@@ -335,11 +411,13 @@ if [ -s "$SDK_VERSIONS_FILE" ]; then
   else
     sdk_not_installed=""
     while IFS= read -r sdk_version; do
+      csharp_step_fits 30 "SDK $sdk_version discovery" || break
       timeout -s INT -k 10 20 dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version" \
         || sdk_not_installed="${sdk_not_installed:+$sdk_not_installed, }$sdk_version"
     done < "$SDK_VERSIONS_FILE"
     echo "WARN: dotnet-install unavailable; C# SSA will retain honest SDK-gap health (SDKs not installed: ${sdk_not_installed:-none})"
   fi
+  rm -f /tmp/mg-dotnet-install.sh || echo "WARN: could not clean the SDK installer" >&2
 fi
 
 # Directory units are analysed without a project restore, so the SDK resolves
@@ -364,11 +442,13 @@ MG_CS_PACKS_PROVISION_TIMEOUT_S="${MG_CS_PACKS_PROVISION_TIMEOUT_S:-300}"
 [[ "$MG_CS_PACKS_PROVISION_TIMEOUT_S" =~ ^[1-9][0-9]{0,3}$ ]] \
   || MG_CS_PACKS_PROVISION_TIMEOUT_S=300
 provision_rc=0
-timeout -s INT -k 30 "$MG_CS_PACKS_PROVISION_TIMEOUT_S" \
-  python3.14 "$(dirname "${BASH_SOURCE[0]}")/provision_dotnet_targeting_packs.py" \
-  --dotnet-root /usr/share/dotnet --repos-dir "$REPOS_DIR" \
-  --record /tmp/mg_cs_targeting_packs.json \
-  || provision_rc=$?
+if csharp_step_fits "$((MG_CS_PACKS_PROVISION_TIMEOUT_S + 30))" 'targeting packs'; then
+  timeout -s INT -k 30 "$MG_CS_PACKS_PROVISION_TIMEOUT_S" \
+    python3.14 "$(dirname "${BASH_SOURCE[0]}")/provision_dotnet_targeting_packs.py" \
+    --dotnet-root /usr/share/dotnet --repos-dir "$REPOS_DIR" \
+    --record /tmp/mg_cs_targeting_packs.json \
+    || provision_rc=$?
+fi
 case "$provision_rc" in
   0) ;;
   124|137) echo "WARN: C# targeting packs incomplete (provisioner exit $provision_rc; stopped by the ${MG_CS_PACKS_PROVISION_TIMEOUT_S} s bound); affected C# units keep honest degraded health" ;;
@@ -378,4 +458,4 @@ esac
 # A self-contained helper built before these SDK installs still embeds the old
 # runtime. Rebuild on the final SDK frontier so in-process MSBuild can load its
 # System.Runtime. The builder retains the first helper if a fresh build fails.
-if [ "${3:-}" != --prepare-only ]; then rebuild_csharp_helper; fi
+finish_csharp_setup
