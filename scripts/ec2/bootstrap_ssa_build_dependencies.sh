@@ -225,12 +225,28 @@ GRADLE_DISPATCH_EOF
       sed -i "s/__MG_DEFAULT_GRADLE_VERSION__/$default_gradle_version/" \
         /usr/local/bin/gradle
       chmod 0755 /usr/local/bin/gradle
-      gradle_ready_version=$(gradle --version 2>/dev/null | awk '/^Gradle /{print $2; exit}')
-      if [ -z "$gradle_ready_version" ]; then
+      # Wait for Gradle to finish before parsing its stdout banner. Keep stderr
+      # separate so an error message cannot supply the version.
+      if ! gradle_ready_stderr=$(mktemp "${GRADLE_VERSIONS_FILE}.ready.XXXXXX"); then
         echo "ERROR: verified Gradle fallback cannot start; refusing a degraded Java SSA shard"
         exit 1
       fi
-      echo "Java SSA system Gradle ready: $gradle_ready_version"
+      gradle_ready_rc=0
+      gradle_ready_version=$(gradle --version 2>"$gradle_ready_stderr") || gradle_ready_rc=$?
+      gradle_parsed_version=""
+      if [ "$gradle_ready_rc" -eq 0 ]; then
+        gradle_parsed_version=$(awk '/^Gradle /{print $2; exit}' <<< "$gradle_ready_version")
+      fi
+      if [ -z "$gradle_parsed_version" ]; then
+        gradle_ready_error=$(head -c 256 "$gradle_ready_stderr")
+        rm -f -- "$gradle_ready_stderr"
+        printf 'ERROR: Gradle version probe exited %s stdout=%q stderr=%q\n' \
+          "$gradle_ready_rc" "${gradle_ready_version:0:256}" "$gradle_ready_error" >&2
+        echo "ERROR: verified Gradle fallback cannot start; refusing a degraded Java SSA shard"
+        exit 1
+      fi
+      rm -f -- "$gradle_ready_stderr"
+      echo "Java SSA system Gradle ready: $gradle_parsed_version"
     else
       echo "ERROR: verified Gradle fallback unavailable; refusing a degraded Java SSA shard"
       exit 1
