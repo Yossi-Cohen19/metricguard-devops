@@ -76,6 +76,11 @@ GRADLE_FALLBACK_VERSION=8.14.3
 GRADLE_FALLBACK_SHA256=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
 GRADLE_VERSIONS_FILE=/tmp/mg-gradle-versions.txt
 
+required_gradle_inventory_failed() {
+  printf 'ERROR: required_gradle_inventory_failed step=%s\n' "$1" >&2
+  exit 1
+}
+
 install_gradle_distribution() {
   local gradle_version="$1" gradle_dir gradle_zip gradle_sha_file published_sha expected_sha
   gradle_dir="/opt/gradle-$gradle_version"
@@ -147,7 +152,12 @@ if [ "$bootstrap_mode" != --optional-only ]; then
   # Every distribution is checksum-verified against Gradle's official checksum
   # endpoint before extraction. The dispatcher selects the nearest source pin at
   # scan time and otherwise uses the shard-local fallback.
-  : > "$GRADLE_VERSIONS_FILE"
+  : > "$GRADLE_VERSIONS_FILE" || required_gradle_inventory_failed initialize
+  gradle_paths="$GRADLE_VERSIONS_FILE.paths"
+  find "$REPOS_DIR" -type f \
+    \( -name build.gradle -o -name build.gradle.kts \) \
+    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 > "$gradle_paths" \
+    || required_gradle_inventory_failed walk
   needs_system_gradle=0
   while IFS= read -r -d '' build_file; do
     current_dir=$(dirname "$build_file")
@@ -176,20 +186,19 @@ if [ "$bootstrap_mode" != --optional-only ]; then
         "$wrapper_properties" | head -1)
     fi
     printf '%s\n' "${requested_version:-$GRADLE_FALLBACK_VERSION}" \
-      >> "$GRADLE_VERSIONS_FILE"
-  done < <(
-    find "$REPOS_DIR" -type f \
-      \( -name build.gradle -o -name build.gradle.kts \) \
-      -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
-  )
+      >> "$GRADLE_VERSIONS_FILE" || required_gradle_inventory_failed append
+  done < "$gradle_paths" || required_gradle_inventory_failed read
+  rm -f -- "$gradle_paths" || required_gradle_inventory_failed cleanup
 
   if [ "$needs_system_gradle" -eq 1 ] && ! command -v gradle > /dev/null 2>&1; then
     # The dispatcher must always have a known-good default.  A shard can request
     # an old Gradle release whose distribution is no longer reachable; choosing
     # the first sorted source pin as the default then left /usr/local/bin/gradle
     # absent even when another requested version installed successfully.
-    printf '%s\n' "$GRADLE_FALLBACK_VERSION" >> "$GRADLE_VERSIONS_FILE"
-    sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE"
+    printf '%s\n' "$GRADLE_FALLBACK_VERSION" >> "$GRADLE_VERSIONS_FILE" \
+      || required_gradle_inventory_failed append_fallback
+    sort -Vu "$GRADLE_VERSIONS_FILE" -o "$GRADLE_VERSIONS_FILE" \
+      || required_gradle_inventory_failed sort
     default_gradle_version="$GRADLE_FALLBACK_VERSION"
     if install_gradle_distribution "$default_gradle_version"; then
       cat > /usr/local/bin/gradle <<'GRADLE_DISPATCH_EOF'
@@ -227,7 +236,7 @@ GRADLE_DISPATCH_EOF
       exit 1
     fi
   else
-    : > "$GRADLE_VERSIONS_FILE"
+    : > "$GRADLE_VERSIONS_FILE" || required_gradle_inventory_failed clear
   fi
 fi
 [ "$bootstrap_mode" != --required-only ] || exit 0
@@ -281,7 +290,20 @@ collect_sdk_pins() {
   local global_json pins sdk_version
   while IFS= read -r -d '' global_json; do
     # sdk.version is the public schema. tools.dotnet is also used by Arcade.
-    if ! pins=$(jq -er '(.sdk.version? // ""), (.tools.dotnet? // "")' "$global_json"); then
+    if ! pins=$(jq -er '
+      def pin($section; $key):
+        if type != "object" then "invalid"
+        elif (has($section) | not) then ""
+        else .[$section] |
+          if type != "object" then "invalid"
+          elif (has($key) | not) then ""
+          else .[$key] |
+            if type == "string" and test("\\A[0-9]+\\.[0-9]+\\.[0-9]+([+-][0-9A-Za-z.-]+)?\\z")
+            then . else "invalid" end
+          end
+        end;
+      pin("sdk"; "version"), pin("tools"; "dotnet")
+    ' "$global_json"); then
       sdk_inventory_status=incomplete
       printf 'WARN: C# source SDK inventory could not read %s\n' "$global_json" >&2
       continue
@@ -329,6 +351,11 @@ fi
 
 finish_csharp_setup() {
   local builder reason="${1:-}"
+  local provenance="${MG_SSA_BUILD_PROVENANCE_WORK_FILE:-/tmp/ssa_build_provenance.json}"
+  local outcome=/tmp/mg_cs_helper_rebuild.json
+  if [ -n "${MG_SSA_BUILD_PROVENANCE_WORK_FILE:-}" ]; then
+    outcome="$provenance.attempt.json"
+  fi
   builder="$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh"
   if [ -z "$reason" ]; then
     if csharp_step_fits 30 'helper rebuild'; then
@@ -337,7 +364,7 @@ finish_csharp_setup() {
         MG_CS_REBUILD_MAX_SECONDS="$(optional_remaining)"
       fi
       bash "$builder" --csharp-only \
-        /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json \
+        "$provenance" "$SDK_VERSIONS_FILE" "$outcome" \
         || {
           printf 'WARN: optional C# helper builder exited %s\n' "$?" >&2
           reason=rebuild_failed
@@ -348,9 +375,13 @@ finish_csharp_setup() {
   fi
   if [ "${bootstrap_mode:-all}" = all ]; then
     # Standalone callers (including the current verification kit).
+    local check_rc=0
     bash "$builder" --csharp-check \
-      /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json "$reason" \
-      || echo "ERROR: C# pre-scan helper verification did not complete" >&2
+      "$provenance" "$SDK_VERSIONS_FILE" "$outcome" "$reason" || check_rc=$?
+    case "$check_rc" in
+      0|3) ;;
+      *) echo "ERROR: C# pre-scan helper verification failed rc=$check_rc" >&2 ;;
+    esac
   elif [ -n "$reason" ]; then
     printf 'WARN: optional C# helper setup ended reason=%s\n' "$reason" >&2
     [ "$reason" != rebuild_insufficient_time_budget ] || return 75

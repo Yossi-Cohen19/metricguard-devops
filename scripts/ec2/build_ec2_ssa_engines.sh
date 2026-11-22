@@ -98,6 +98,8 @@ cs_helper_state() {
   python3 - "$@" <<'PYTHON'
 import json
 import os
+import platform
+import re
 import shutil
 import stat
 import subprocess
@@ -206,14 +208,39 @@ def inventory():
     return majors, status
 
 
+def resolver_candidates():
+    # Keep both Release layouts and the host RID in sync with cs_scanner.
+    yield binary
+    yield binary.with_name(binary.name + ".exe")
+    system = {"linux": "linux", "darwin": "osx", "windows": "win"}.get(platform.system().lower())
+    arch = {"aarch64": "arm64", "arm64": "arm64", "amd64": "x64", "x86_64": "x64"}.get(
+        platform.machine().lower()
+    )
+    if system and arch:
+        release = Path("bin/Release")
+        rid = f"{system}-{arch}"
+        yield from release.glob(f"*/{rid}/publish/mg-cs-ssa")
+        yield from release.glob(f"*/{rid}/mg-cs-ssa")
+
+
 def disable():
-    # Match cs_scanner._resolve_binary, including both Release apphosts.
-    # The login shell clears MG_CS_SSA_BINARY separately.
-    for path in (binary, binary.with_suffix(".exe"),
-                 *Path("bin/Release").glob("*/*/mg-cs-ssa"),
-                 *Path("bin/Release").glob("*/*/publish/mg-cs-ssa")):
-        if path.is_file() or path.is_symlink():
-            path.unlink()
+    failed = False
+    for path in resolver_candidates():
+        try:
+            if path.is_file() or path.is_symlink():
+                path.unlink()
+        except OSError as exc:
+            print(f"ERROR: C# helper removal failed for {path}: {exc}", file=sys.stderr)
+            failed = True
+    for path in resolver_candidates():
+        try:
+            if path.is_file():
+                print(f"ERROR: C# helper remains selectable at {path}", file=sys.stderr)
+                failed = True
+        except OSError as exc:
+            print(f"ERROR: C# helper removal could not be verified for {path}: {exc}", file=sys.stderr)
+            failed = True
+    return not failed
 
 
 def clean_stage():
@@ -223,6 +250,22 @@ def clean_stage():
                 subprocess.run(["rm", "-rf", "--", str(path)], timeout=5, check=True)
             except (OSError, subprocess.SubprocessError) as exc:
                 print(f"WARN: C# staging cleanup failed: {exc}", file=sys.stderr)
+
+
+def optional_downloads(directory):
+    yield directory / "mg-sbt.tgz"
+    try:
+        gradle_versions = (directory / "mg-gradle-versions.txt").read_text().splitlines()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        print(f"WARN: optional Gradle download paths unreadable: {exc}", file=sys.stderr)
+        return
+    for version in gradle_versions:
+        if re.fullmatch(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?", version):
+            archive = directory / f"gradle-{version}-bin.zip"
+            yield archive
+            yield archive.with_suffix(".zip.sha256")
 
 
 if mode == "initial":
@@ -273,7 +316,6 @@ if mode == "check":
         print(f"WARN: C# installed helper check failed: {exc}", file=sys.stderr)
         unavailable = "helper_not_runnable"
     if unavailable:
-        disable()
         sha256, reason = "", unavailable
 
 majors, inventory_status = inventory()
@@ -302,6 +344,7 @@ outcome = {
     "installed_target": installed_target,
 }
 data["csharp_helper_rebuild"] = outcome
+provenance_failed = False
 try:
     write_json(provenance, data)
 except OSError as exc:
@@ -310,6 +353,8 @@ except OSError as exc:
     print(f"ERROR: C# build provenance publication failed: {exc}", file=sys.stderr)
     if mode != "check":
         sys.exit(1)
+    provenance_failed = True
+disable_failed = mode == "check" and unavailable and not disable()
 try:
     write_json(record, outcome)
 except OSError as exc:
@@ -322,11 +367,18 @@ if mode == "check":
                        for pending in path.parent.glob(f".{path.name}.*")]
     if versions:
         pending_records.extend((Path(versions + ".paths"), Path(versions).with_name("mg-dotnet-install.sh")))
+        pending_records.extend(optional_downloads(Path(versions).parent))
     for temporary in pending_records:
         try:
             temporary.unlink(missing_ok=True)
         except OSError as exc:
             print(f"WARN: C# setup scratch cleanup failed: {exc}", file=sys.stderr)
+    if provenance_failed:
+        sys.exit(5)
+    if disable_failed:
+        sys.exit(4)
+    if unavailable:
+        sys.exit(3)
 PYTHON
 }
 
@@ -448,7 +500,17 @@ JAVA_SSA_SHA="$(sha256sum mg-java-ssa.jar | awk '{print $1}')"
 
 build_csharp_ssa
 
+build_source="$(git -C "$REPO_ROOT" rev-parse HEAD)"
+if [ -n "${MG_SSA_BUILD_PROVENANCE_WORK_FILE:-}" ]; then
+  # The fleet exposes this safe record to all upload paths until the guarded
+  # check completes. Optional setup only updates the private build record.
+  unverified='{"schema_version":1,"requested_sdk_majors":[],"sdk_inventory_status":"unknown","selected_sdk":null,"attempted_target":null,"target_built":null,"reason":"helper_gate_unverified","helper_in_place":"unavailable","installed_sha256":"","installed_sdk":null,"installed_target":null}'
+  printf '{"engine_source":"%s","go_binary_sha256":"%s","ts_js_sha256":"%s","java_jar_sha256":"%s","csharp_binary_sha256":"","csharp_status":"unavailable","csharp_helper_rebuild":%s}\n' \
+    "$build_source" "$GO_SSA_SHA" "$TS_SSA_SHA" "$JAVA_SSA_SHA" "$unverified" \
+    > /tmp/ssa_build_provenance.json
+  printf '%s\n' "$unverified" > /tmp/mg_cs_helper_rebuild.json
+fi
 printf '{"engine_source":"%s","go_binary_sha256":"%s","ts_js_sha256":"%s","java_jar_sha256":"%s","csharp_binary_sha256":"%s"%s}\n' \
-  "$(git -C "$REPO_ROOT" rev-parse HEAD)" \
+  "$build_source" \
   "$GO_SSA_SHA" "$TS_SSA_SHA" "$JAVA_SSA_SHA" "$CS_SSA_SHA" "$CS_SSA_STATUS_FIELD" \
-  > /tmp/ssa_build_provenance.json
+  > "${MG_SSA_BUILD_PROVENANCE_WORK_FILE:-/tmp/ssa_build_provenance.json}"

@@ -129,6 +129,8 @@ pip install -q --no-cache-dir py-spy || echo "WARNING: optional py-spy install f
 source .venv/bin/activate
 echo "=== pip install done ==="
 FAILURE_REASON=engine_build_failed
+# Only the pre-scan gate may promote a C# digest to the uploaded build record.
+export MG_SSA_BUILD_PROVENANCE_WORK_FILE=/tmp/mg_ssa_build_unverified.json
 mg_guard engine-build "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
   /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
 FAILURE_REASON=go_build_declaration_failed
@@ -228,6 +230,25 @@ echo "}" >> "$SHAS_FILE"
 echo "=== Repos cloned: $(ls -d "$REPOS_DIR"/*/ 2>/dev/null | wc -l), SHAs captured ==="
 
 SUBMOD_REC=/tmp/mg_submodules.json
+# Use the same clock and absolute deadline as stall_guard.py. Each guarded
+# phase can also use its stop grace and time for a final process poll/reap.
+source_guard_budget() {
+  python3 - "${MG_GUARD_DIR:-/tmp/mg_guard}/deadline" "$@" <<'PY_BUDGET'
+import math
+import os
+import sys
+import time
+from pathlib import Path
+
+deadline, maximum, reserve, stops = sys.argv[1:]
+grace = float(os.environ.get("MG_GUARD_KILL_GRACE_SECONDS", "30"))
+stop_allowance = math.ceil(max(0, grace)) + 15
+remaining = math.floor(float(Path(deadline).read_text()) - time.time())
+print(max(0, min(int(maximum), remaining - int(reserve) - int(stops) * stop_allowance)))
+PY_BUDGET
+}
+cs_gate_maximum=60
+scan_start_reserve=30
 _prior_failure_reason="${FAILURE_REASON:-bootstrap_or_upload_failure}"
 FAILURE_REASON=source_dependencies_bootstrap_failed
 source_deps_started=$SECONDS
@@ -238,14 +259,24 @@ mg_guard source-dependencies "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" ba
   }
 FAILURE_REASON="$_prior_failure_reason"
 
-# Optional source dependencies share the time left after the required phase.
-# An expired optional guard has no shard-fatal caller.
+# Leave both required guards (source manifest and ownership) their full
+# windows, then reserve the C# gate, two 120 s activation calls, 90 s for
+# manifest publication overhead, and the scan's startup. The manifest is
+# created here and uploaded by the terminal provenance publisher.
 source_optional_remaining=$((MG_BUILD_MAX_SECONDS - (SECONDS - source_deps_started)))
-cs_setup_reason=rebuild_insufficient_time_budget
-if [ "$source_optional_remaining" -gt 0 ]; then
-  cs_setup_reason=""
-  MG_SOURCE_OPTIONAL_MAX_SECONDS="$source_optional_remaining" MG_CS_REBUILD_IDLE_SECONDS="$MG_BUILD_IDLE_SECONDS" \
-    mg_guard source-dependencies-optional "$MG_BUILD_IDLE_SECONDS" "$source_optional_remaining" \
+source_optional_reserve=$((2 * MG_BUILD_MAX_SECONDS + cs_gate_maximum + 240 + 90 + scan_start_reserve))
+source_optional_max=0
+cs_setup_reason=""
+if [ "$source_optional_remaining" -le 0 ]; then
+  cs_setup_reason=rebuild_insufficient_time_budget
+elif ! source_optional_max=$(source_guard_budget "$source_optional_remaining" "$source_optional_reserve" 4); then
+  cs_setup_reason=rebuild_instance_deadline_unreadable
+elif [ "$source_optional_max" -eq 0 ]; then
+  cs_setup_reason=rebuild_insufficient_instance_budget
+fi
+if [ -z "$cs_setup_reason" ]; then
+  MG_SOURCE_OPTIONAL_MAX_SECONDS="$source_optional_max" MG_CS_REBUILD_IDLE_SECONDS="$MG_BUILD_IDLE_SECONDS" \
+    mg_guard source-dependencies-optional "$MG_BUILD_IDLE_SECONDS" "$source_optional_max" \
       bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh "$REPOS_DIR" "$SUBMOD_REC" --optional-only || {
         optional_rc=$?
         cs_setup_reason=rebuild_guard_failed
@@ -296,11 +327,48 @@ printf '{"shard":"S%s","round":"%s","activation_status":"%s","licensed_run":%s}\
   "$SHARD" "$ROUND" "$ACT_STATUS" \
   "$([ "$ACT_STATUS" = "activated" ] && echo true || echo false)" \
   > /tmp/mg_activation_status.json
-# Verify once after source setup and before the first scan. The checker also
-# removes the fallback files when the canonical helper is unavailable.
-bash /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh --csharp-check \
-  /tmp/ssa_build_provenance.json /tmp/mg-cs-sdk-versions.txt /tmp/mg_cs_helper_rebuild.json "$cs_setup_reason" \
-  || echo "ERROR: C# pre-scan helper verification did not complete" >&2
+# Verify once after source setup and before the first scan. All timeout,
+# refusal and storage failures start the scan with the C# resolver disabled.
+cs_gate_rc=0
+cs_checked_outcome="$MG_SSA_BUILD_PROVENANCE_WORK_FILE.checked.json"
+if cs_gate_budget=$(source_guard_budget "$cs_gate_maximum" "$scan_start_reserve" 1) &&
+    [ "$cs_gate_budget" -gt 0 ]; then
+  mg_guard csharp-pre-scan "$cs_gate_budget" "$cs_gate_budget" \
+    bash /opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh --csharp-check \
+    "$MG_SSA_BUILD_PROVENANCE_WORK_FILE" /tmp/mg-cs-sdk-versions.txt "$cs_checked_outcome" "$cs_setup_reason" \
+    || cs_gate_rc=$?
+else
+  cs_gate_rc=125
+fi
+case "$cs_gate_rc" in
+  0|3|4)
+    # Same-directory rename after the whole checker exits. On any failure
+    # the terminal and EXIT publishers still read the prewritten safe file.
+    if mv -f -- "$MG_SSA_BUILD_PROVENANCE_WORK_FILE" /tmp/ssa_build_provenance.json; then
+      if [ -f "$cs_checked_outcome" ]; then
+        mv -f -- "$cs_checked_outcome" /tmp/mg_cs_helper_rebuild.json \
+          || echo "WARN: C# diagnostic outcome promotion failed" >&2
+      fi
+    else
+      cs_gate_rc=6
+    fi
+    ;;
+esac
+CS_SSA_DISABLE_ENV=:
+case "$cs_gate_rc" in
+  0) cs_gate_reason="" ;;
+  3) cs_gate_reason=helper_refused ;;
+  4) cs_gate_reason=helper_disable_failed ;;
+  5) cs_gate_reason=helper_provenance_write_failed ;;
+  6) cs_gate_reason=helper_provenance_promotion_failed ;;
+  124) cs_gate_reason=helper_gate_timed_out ;;
+  125) cs_gate_reason=helper_gate_deadline_unavailable ;;
+  *) cs_gate_reason=helper_gate_incomplete ;;
+esac
+if [ -n "$cs_gate_reason" ]; then
+  CS_SSA_DISABLE_ENV="export MG_CS_SSA_DISABLED=1"
+  echo "WARN: C# pre-scan helper verification rc=$cs_gate_rc reason=$cs_gate_reason; scan environment MG_CS_SSA_DISABLED=1" >&2
+fi
 mg_write_shard_provenance diagnostic-only in_progress
 echo "=== Enterprise activation: $ACT_STATUS (fallback env: '$MG_LIC_ENV') ==="
 tail -3 /tmp/mg_activate.log 2>/dev/null | grep -vi 'key' || true
@@ -342,7 +410,7 @@ fi
 # internal ip-10-0-*.ec2.internal hostname (Round1057 R7-189); it must ride this list, as the
 # login shell below inherits nothing else.
 # 2026-09-10 (coordinator, gomodflags C3): this `su -` login-shell boundary and its closed re-export allowlist are LOAD-BEARING — the root shell above exports GOFLAGS=-mod=mod for the private-module clone, and an ambient -mod=mod reaching a workspace-mode `go list` zeroes Go SSA on every multi-module repo (Mattermost: 183 findings → 0, 638 type errors). The allowlist omits GOFLAGS by accident; keep it omitted (never `sudo -E`, never `su` without the dash). The engine now also strips `-mod=` itself in workspace mode (go_scanner.py, `_GO_MOD_FLAG_RE`).
-python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_SCAN_SEQUENCE_BASE=${MG_SCAN_SEQUENCE_BASE:-1} MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && unset MG_CS_SSA_BINARY && ${SOURCE_NAMESPACE_MEMO_ENV} && ${MG_TS_SSA_MAX_OLD_SPACE_MB:+MG_TS_SSA_MAX_OLD_SPACE_MB=$MG_TS_SSA_MAX_OLD_SPACE_MB }${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
+python3 /tmp/mg_stall_guard.py run --phase shard-wrapper --idle 600 --maximum "$((MG_INSTANCE_MAX_MINUTES * 60))" --log "/var/log/metricguard-shard-S${SHARD}-active.log" -- su - ec2-user -c "cd /opt/MetricGuard && source .venv/bin/activate && export PATH=/tmp/mg_guard/bin:/usr/local/go/bin:/usr/share/dotnet:\$PATH DOTNET_ROOT=/usr/share/dotnet MG_GUARD_DIR=/tmp/mg_guard MG_SCAN_SEQUENCE_BASE=${MG_SCAN_SEQUENCE_BASE:-1} MG_REPO_IDLE_SECONDS=${MG_REPO_IDLE_SECONDS} GOMODCACHE=/opt/MetricGuard/.gomodcache GOCACHE=/opt/MetricGuard/.gocache FORCE_COLOR=1 FORCE_TERMINAL=1 TERM=xterm-256color TZ=Asia/Jerusalem MG_JAVA_AUTO_RESOLVE_DEPS=${MG_JAVA_AUTO_RESOLVE_DEPS} MG_JAVA_MAVEN_TIMEOUT=2400 MG_CS_AUTO_RESTORE_DEPS=${MG_CS_AUTO_RESTORE_DEPS} MG_EC2_UPLOAD=${MG_EC2_UPLOAD} MG_SEMGREP_EXPERIMENTAL=${MG_SEMGREP_EXPERIMENTAL} MG_GO_CLOSED_SET_INDEX=${MG_GO_CLOSED_SET_INDEX} MG_GO_TRACE_PARALLEL=${MG_GO_TRACE_PARALLEL} MG_COFIRE_TIE_DEBUG=${MG_COFIRE_TIE_DEBUG} MG_SCAN_TASK_SLOW_FILE=/opt/MetricGuard/scan_task_slow_census.jsonl MG_SEMGREP_FILE_BUDGET_S=${MG_SEMGREP_FILE_BUDGET_S} MG_TS_SSA_PROJECT_PARALLEL=${TS_SSA_PROJECT_PARALLEL} && unset MG_CS_SSA_BINARY MG_CS_SSA_DISABLED && ${CS_SSA_DISABLE_ENV:-:} && ${SOURCE_NAMESPACE_MEMO_ENV} && ${MG_TS_SSA_MAX_OLD_SPACE_MB:+MG_TS_SSA_MAX_OLD_SPACE_MB=$MG_TS_SSA_MAX_OLD_SPACE_MB }${V8_ENV_PREFIX}${MG_LIC_ENV} MG_INTERNAL_SCAN_TIMING=1 MG_SCAN_PHASE_TIMING=${SCAN_PHASE_TIMING} MG_SCAN_ROUND=${ROUND} MG_SCAN_SHARD_ID=S${SHARD} MG_SCAN_HOST=shard-S${SHARD} MG_SCAN_ATTEMPT_ID=${ATTEMPT_ID} MG_SCAN_COMPLETION_STATUS=in_progress MG_REPORT_ARTIFACT_STATUS=diagnostic-only MG_SOURCE_MANIFEST_PATH=/tmp/source_manifest.json MG_SOURCE_MANIFEST_ID=${MG_SOURCE_MANIFEST_ID} MG_ENGINE_COMMIT=${HEAD_SHA} MG_RULE_REVISION=${MG_RULE_REVISION} MG_SCAN_TIMEOUT=${SCAN_TIMEOUT} script -q -e -f -c 'bash scripts/oss_scan_simple.sh ${WORKERS}' /dev/null"
 SCAN_EXIT=$?
 mg_stop_live_scan_uploader
 # Attempt the terminal snapshot while mandatory validation/publication runs.
