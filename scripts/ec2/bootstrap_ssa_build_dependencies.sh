@@ -239,17 +239,6 @@ GRADLE_DISPATCH_EOF
   fi
 fi
 
-# Everything below is C#. When the launcher's base .NET SDK install failed or
-# was stopped (not fatal there), no dotnet runs and the engine build skipped
-# the helper: skip the SDK pins, targeting packs and the helper rebuild too,
-# so the shard scans every repository with C# reported unavailable (each C#
-# unit records the analyzer as unavailable), the way an SDK gap below keeps
-# honest health. Keep this the last section of the script.
-if ! dotnet --version > /dev/null 2>&1; then
-  echo "WARN: no runnable .NET SDK; C# SDK pins, targeting packs and the helper rebuild skipped; C# SSA reported unavailable"
-  exit 0
-fi
-
 # Install every valid, source-requested global.json SDK side-by-side. The C#
 # engine asks the dotnet host to resolve global.json authoritatively; the base
 # channel-10 SDK alone cannot satisfy older LTS or preview source pins.
@@ -274,6 +263,21 @@ done < <(
     -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
 )
 sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE"
+
+rebuild_csharp_helper() {
+  bash "$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh" --csharp-only \
+    /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json || {
+      echo "WARN: C# SSA rebuild outcome could not be finalized; continuing source bootstrap" >&2
+    }
+}
+
+# With no base SDK, keep the initial helper state and record the requested
+# majors. Skip provisioning, whose SDK discovery requires a runnable dotnet.
+if ! dotnet --version > /dev/null 2>&1; then
+  echo "WARN: no runnable .NET SDK; C# SDK pins and targeting packs skipped"
+  rebuild_csharp_helper
+  exit 0
+fi
 
 # dotnet-install.sh retries its own downloads but never bounds a transfer, so
 # each install runs under `timeout` (SIGINT, then SIGKILL 30 s later). An
@@ -355,8 +359,5 @@ esac
 
 # A self-contained helper built before these SDK installs still embeds the old
 # runtime. Rebuild on the final SDK frontier so in-process MSBuild can load its
-# System.Runtime. A failed rebuild is fatal; never scan with the stale bundle.
-bash "$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh" --csharp-only || {
-  echo "ERROR: C# SSA rebuild after source SDK bootstrap failed"
-  exit 1
-}
+# System.Runtime. The builder retains the first helper if a fresh build fails.
+rebuild_csharp_helper
