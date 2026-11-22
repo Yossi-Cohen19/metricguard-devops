@@ -18,7 +18,36 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPO_ROOT"
 
 CS_SSA_STATUS_FIELD=""
+CS_SSA_SHA="" CS_SDK_VERSION="" CS_TARGET="" CS_REBUILD_REASON=""
+CS_REBUILD_IDLE="" CS_REBUILD_MAX="" CS_REBUILD_STARTED=0
 CS_DIR="$REPO_ROOT/metricguard/scanners/deep_scan/csharp"
+
+# The other stages and the guard need time to reap a child and verify
+# publication. A quiet child can consume its whole timeout plus escalation.
+cs_rebuild_has_budget() {
+  local quiet=$1 tail=$2
+  [ -n "$CS_REBUILD_IDLE" ] || return 0
+  CS_REBUILD_REASON=rebuild_insufficient_idle_budget
+  [ "$CS_REBUILD_IDLE" -gt "$((quiet + 10))" ] || return 1
+  CS_REBUILD_REASON=rebuild_insufficient_time_budget
+  [ "$((CS_REBUILD_MAX - (SECONDS - CS_REBUILD_STARTED)))" -gt "$((quiet + tail + 10))" ]
+}
+
+get_csharp_sdk() {
+  local version_rc=0
+  printf 'C# SSA querying selected SDK version\n'
+  CS_SDK_VERSION="$(timeout -s INT -k 10 20 dotnet --version 2>/dev/null)" || version_rc=$?
+  case "$version_rc" in
+    0)
+      [[ "$CS_SDK_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]] && return 0
+      CS_REBUILD_REASON=unsupported_sdk_version
+      ;;
+    124|137) CS_REBUILD_REASON=sdk_version_query_timed_out ;;
+    *) CS_REBUILD_REASON=no_runnable_sdk ;;
+  esac
+  CS_SDK_VERSION=""
+  return 1
+}
 
 stage_csharp_ssa() {
   local sdk_major sdk_maximum smoke_output smoke_rc
@@ -32,9 +61,11 @@ stage_csharp_ssa() {
 
   # Ask the selected SDK for the limit that NETSDK1045 uses. A preview
   # version's SDK major can advance before its framework support does.
+  cs_rebuild_has_budget 45 0 || return 1
   CS_REBUILD_REASON=sdk_capability_probe_failed
+  printf 'C# SSA querying framework capability for SDK %s\n' "$CS_SDK_VERSION"
   sdk_maximum="$(DOTNET_NOLOGO=1 timeout -s INT -k 15 30 dotnet msbuild MgCsSsa.csproj \
-    -nologo -getProperty:NETCoreAppMaximumVersion "-p:MgCsSsaTargetFramework=$CS_TARGET" 2>&1)" || {
+    -nologo -getProperty:NETCoreAppMaximumVersion "-p:MgCsSsaTargetFramework=$CS_TARGET")" || {
     printf 'ERROR: C# SDK framework capability probe failed: %s\n' "$sdk_maximum" >&2
     return 1
   }
@@ -50,6 +81,7 @@ stage_csharp_ssa() {
 
   # Put the staging directory on the same filesystem as the live helper so
   # installation can use rename. The live file is untouched by publish.
+  cs_rebuild_has_budget 465 30 || return 1
   CS_REBUILD_REASON=publish_staging_failed
   CS_PUBLISH_DIR="$(mktemp -d "$CS_DIR/.mg-cs-ssa-publish.XXXXXX")" || return 1
   trap 'rm -rf -- "$CS_PUBLISH_DIR"' EXIT
@@ -60,11 +92,15 @@ stage_csharp_ssa() {
     -p:PublishSingleFile=true -p:PublishReadyToRun=false \
     -o "$CS_PUBLISH_DIR" || return 1
 
+  CS_REBUILD_REASON=artifact_not_regular
+  [ ! -L "$CS_PUBLISH_DIR/mg-cs-ssa" ] || return 1
+  [ ! -e "$CS_PUBLISH_DIR/mg-cs-ssa" ] || [ -f "$CS_PUBLISH_DIR/mg-cs-ssa" ] || return 1
   CS_REBUILD_REASON=artifact_missing
   [ -x "$CS_PUBLISH_DIR/mg-cs-ssa" ] && [ -s "$CS_PUBLISH_DIR/mg-cs-ssa" ] || return 1
   # The helper's no-argument usage path returns 1 once the native host and
   # managed entry point have run. It needs neither a source tree nor restore.
   CS_REBUILD_REASON=artifact_not_runnable
+  printf 'C# SSA checking staged helper startup\n'
   smoke_rc=0
   smoke_output="$(timeout -s KILL 30 "$CS_PUBLISH_DIR/mg-cs-ssa" 2>&1)" || smoke_rc=$?
   if [ "$smoke_rc" -ne 1 ] || [[ "$smoke_output" != 'Usage: mg-cs-ssa '* ]]; then
@@ -81,7 +117,7 @@ build_csharp_ssa() {
   cd "$CS_DIR"
   # The launcher's base .NET SDK install is optional. Without it, remove
   # any leftover canonical helper from a previous initial build.
-  if ! CS_SDK_VERSION="$(dotnet --version 2>/dev/null)"; then
+  if ! get_csharp_sdk; then
     rm -f mg-cs-ssa
     echo "WARN: no runnable .NET SDK on this host; C# SSA helper not built, C# units report the analyzer unavailable" >&2
     CS_SSA_SHA=""
@@ -92,96 +128,341 @@ build_csharp_ssa() {
     printf 'ERROR: C# SSA initial build with SDK %s failed (%s)\n' "$CS_SDK_VERSION" "$CS_REBUILD_REASON" >&2
     return 1
   }
-  mv -f -- "$CS_PUBLISH_DIR/mg-cs-ssa" mg-cs-ssa
+  mv -f -- "$CS_PUBLISH_DIR/mg-cs-ssa" mg-cs-ssa || return
+  CS_SSA_STATUS_FIELD=',"csharp_sdk_version":"'"$CS_SDK_VERSION"'","csharp_target_framework":"'"$CS_TARGET"'"'
 }
 
-# Source SDKs arrive after the initial engine build. Retain that build if the
-# final SDK frontier cannot host a fresh bundle. Bound the optional publish
-# below the shard's default 600-second idle guard.
-if [ "${1:-}" = "--csharp-only" ]; then
-  cd "$CS_DIR"
-  CS_SDK_VERSION="" CS_TARGET="" CS_PUBLISH_DIR="" CS_SSA_SHA="" CS_REBUILD_REASON=no_runnable_sdk
-  if CS_SDK_VERSION="$(dotnet --version 2>/dev/null)" && stage_csharp_ssa timeout -s INT -k 15 450; then
-    candidate="$CS_PUBLISH_DIR/mg-cs-ssa"
-  else
-    candidate=""
-    printf 'WARN: C# SSA rebuild skipped or failed with SDK %s (%s); retaining the existing helper state\n' \
-      "${CS_SDK_VERSION:-unavailable}" "$CS_REBUILD_REASON" >&2
-  fi
-
-  python3 - "${2:-/tmp/ssa_build_provenance.json}" "${3:-}" "${4:-/tmp/mg_cs_helper_rebuild.json}" \
-    "$CS_SDK_VERSION" "$CS_TARGET" "$CS_REBUILD_REASON" "$candidate" "$CS_SSA_SHA" <<'PYTHON'
+# The stage belongs to the shell EXIT trap. The journal belongs to recovery:
+# its hard link keeps the previous helper alive across a killed finalizer.
+cs_helper_state() {
+  python3 - "$@" <<'PYTHON'
+import hashlib
 import json
 import os
+import shutil
+import stat
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory, mkdtemp
 
-provenance, versions, record, sdk, target, reason, candidate, sha256 = sys.argv[1:]
+mode, provenance, versions, record, sdk, target, reason, candidate, sha256 = sys.argv[1:]
 provenance = Path(provenance)
 record = Path(record)
 binary = Path("mg-cs-ssa")
-data = json.loads(provenance.read_text())
-previous = data.get("csharp_helper_rebuild", {}).get("helper_in_place", "first_build")
-helper_in_place = previous if binary.is_file() and os.access(binary, os.X_OK) else "unavailable"
-if candidate:
-    data["csharp_binary_sha256"] = sha256
-    data.pop("csharp_status", None)
-    helper_in_place = "rebuilt"
+journal = Path(".mg-cs-ssa-transaction")
 
-outcome = {
-    "schema_version": 1,
-    "requested_sdk_majors": sorted({
-        int(version.split(".", 1)[0]) for version in Path(versions).read_text().splitlines()
-    }) if versions else [],
-    "selected_sdk": sdk or None,
-    "target_built": target if candidate else None,
-    "reason": reason or None,
-    "helper_in_place": helper_in_place,
-}
-data["csharp_helper_rebuild"] = outcome
 
-def write_staged(path, content):
-    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-        try:
-            json.dump(content, stream)
-            stream.write("\n")
-        except OSError:
-            temporary.unlink()
-            raise
-    return temporary
-
-# Prepare the two records before changing the executable. If publishing the
-# build provenance fails, restore the previous file (or previous absence).
-pending_provenance = write_staged(provenance, data)
-try:
-    pending_record = write_staged(record, outcome)
+def read_object(path):
     try:
-        if candidate:
-            backup = Path(candidate).with_name("previous-helper")
-            had_binary = binary.is_file()
-            if had_binary:
-                os.link(binary, backup)
-            os.replace(candidate, binary)
-        try:
-            os.replace(pending_provenance, provenance)
-        except OSError:
-            if candidate:
-                if had_binary:
-                    os.replace(backup, binary)
-                else:
-                    binary.unlink()
-            raise
-        os.replace(pending_record, record)
-    finally:
-        pending_record.unlink(missing_ok=True)
-finally:
-    pending_provenance.unlink(missing_ok=True)
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
-print(f"C# SSA helper rebuild outcome: {json.dumps(outcome, sort_keys=True)}")
+
+def digest(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return ""
+    if not stat.S_ISREG(info.st_mode) or not info.st_size or not info.st_mode & 0o111:
+        return ""
+    hasher = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def write_json(path, data):
+    if read_object(path) == data:
+        return
+    with NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        pending = Path(stream.name)
+        try:
+            json.dump(data, stream)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(pending, path)
+            sync_directory(path.parent)
+        finally:
+            pending.unlink(missing_ok=True)
+
+
+def attested(data):
+    expected = data["csharp_binary_sha256"]
+    return (
+        data["csharp_helper_rebuild"]["installed_sha256"] == expected
+        and read_object(provenance) == data
+        and read_object(record) == data["csharp_helper_rebuild"]
+        and (digest(binary) == expected if expected else not os.path.lexists(binary))
+    )
+
+
+def commit(data):
+    write_json(provenance, data)
+    write_json(record, data["csharp_helper_rebuild"])
+    if not attested(data):
+        raise ValueError("helper and records disagree after publication")
+
+
+def outcome_for(prior, installed_sha, installed, installed_sdk, installed_target, refusal, built=None):
+    data = dict(prior)
+    data["csharp_binary_sha256"] = installed_sha
+    if installed_sha:
+        data.pop("csharp_status", None)
+    else:
+        data["csharp_status"] = "unavailable"
+    for key, value in (("csharp_sdk_version", installed_sdk), ("csharp_target_framework", installed_target)):
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    data["csharp_helper_rebuild"] = {
+        "schema_version": 1,
+        "requested_sdk_majors": majors,
+        "sdk_inventory_status": inventory,
+        "selected_sdk": sdk or None,
+        "attempted_target": target or None,
+        "target_built": built,
+        "reason": refusal or None,
+        "helper_in_place": installed,
+        "installed_sha256": installed_sha,
+        "installed_sdk": installed_sdk,
+        "installed_target": installed_target,
+    }
+    return data
+
+
+def quarantine():
+    if not os.path.lexists(binary):
+        return
+    holding = Path(mkdtemp(prefix=".mg-cs-ssa-unattested.", dir="."))
+    os.replace(binary, holding / binary.name)
+    sync_directory(binary.parent)
+
+
+def restore_previous(data):
+    expected = data["csharp_binary_sha256"]
+    if expected and digest(binary) != expected:
+        backup = journal / "previous-helper"
+        if digest(backup) != expected:
+            raise ValueError("previous helper cannot be verified")
+        restore = journal / "rollback-helper"
+        restore.unlink(missing_ok=True)
+        os.link(backup, restore)
+        os.replace(restore, binary)
+        sync_directory(binary.parent)
+    elif not expected:
+        quarantine()
+    commit(data)
+
+
+def recoup(intent):
+    if attested(intent["published"]):
+        return intent["published"]
+    restore_previous(intent["rollback"])
+    return intent["rollback"]
+
+
+def clear_journal():
+    # Rename away the completed intent before deleting its contents, so an
+    # interruption during deletion never leaves an active half-journal.
+    with TemporaryDirectory(prefix=".mg-cs-ssa-settled.", dir=".") as directory:
+        os.rename(journal, Path(directory) / "settled")
+        sync_directory(binary.parent)
+
+
+def make_intent(prior, published, stage):
+    with TemporaryDirectory(prefix=".mg-cs-ssa-intent.", dir=".") as directory:
+        draft = Path(directory) / "intent"
+        draft.mkdir()
+        if prior["csharp_binary_sha256"]:
+            os.link(binary, draft / "previous-helper")
+        write_json(draft / "state.json", {"rollback": prior, "published": published, "stage": stage})
+        os.rename(draft, journal)
+        sync_directory(binary.parent)
+
+
+def retained(prior, refusal):
+    actual = digest(binary)
+    expected = prior.get("csharp_binary_sha256", "")
+    previous = prior.get("csharp_helper_rebuild", {})
+    if not isinstance(previous, dict):
+        previous = {}
+    if actual and actual == expected:
+        installed = "rebuilt" if previous.get("helper_in_place") == "rebuilt" else "first_build"
+        if installed == "rebuilt":
+            # Legacy records only identified the installed SDK on success.
+            prior_target = previous.get("target_built")
+            prior_sdk = previous.get("selected_sdk") if prior_target else None
+        else:
+            prior_sdk = prior.get("csharp_sdk_version")
+            prior_target = prior.get("csharp_target_framework")
+        return outcome_for(
+            prior, actual, installed, previous.get("installed_sdk", prior_sdk),
+            previous.get("installed_target", prior_target), refusal,
+        )
+    if os.path.lexists(binary):
+        refusal = "helper_drifted"
+    elif expected:
+        refusal = "helper_missing"
+    return outcome_for(prior, "", "unavailable", None, None, refusal)
+
+
+def finish(data):
+    if data["csharp_helper_rebuild"]["helper_in_place"] == "unavailable":
+        quarantine()
+    commit(data)
+    return data
+
+
+def withdraw(prior, error):
+    # Recovery itself can encounter a permanently unwritable destination.
+    # Keep the journal and backups for another run, and withdraw the live
+    # entry and any stale mirror. Preserve unrelated build provenance fields.
+    print(f"ERROR: C# helper attestation unavailable: {error}", file=sys.stderr)
+    quarantine()
+    data = outcome_for(prior, "", "unavailable", None, None, "helper_attestation_unavailable")
+    for path, content in ((provenance, data), (record, data["csharp_helper_rebuild"])):
+        try:
+            write_json(path, content)
+        except OSError as exc:
+            print(f"ERROR: cannot publish unavailable C# attestation at {path}: {exc}", file=sys.stderr)
+            # Retire a stale file without deleting diagnostic evidence. A
+            # directory at the record path can never act as a receipt.
+            if path.is_file() or path.is_symlink():
+                holding = Path(mkdtemp(prefix=".mg-cs-attestation.", dir=path.parent))
+                os.rename(path, holding / path.name)
+                sync_directory(path.parent)
+    return data
+
+
+majors = []
+inventory = "unknown"
+if versions:
+    try:
+        version_file = Path(versions)
+        majors = sorted({int(line.split(".", 1)[0]) for line in version_file.read_text().splitlines()})
+    except (OSError, ValueError):
+        inventory = "incomplete"
+    else:
+        try:
+            status = version_file.with_suffix(version_file.suffix + ".status").read_text().strip()
+        except FileNotFoundError:
+            pass  # Legacy direct invocations supplied only the version list.
+        except OSError:
+            inventory = "incomplete"
+        else:
+            inventory = "complete" if status == "complete" else "incomplete"
+
+if journal.is_dir():
+    intent = read_object(journal / "state.json")
+    try:
+        if intent is None:
+            raise ValueError("unfinished transaction has no readable intent")
+        data = recoup(intent)
+    except (OSError, ValueError) as exc:
+        if mode != "recover":
+            raise
+        data = withdraw(read_object(provenance) or {}, exc)
+    else:
+        stage = Path(intent["stage"])
+        if stage.name == str(stage) and stage.name.startswith(".mg-cs-ssa-publish.") and not stage.is_symlink():
+            try:
+                shutil.rmtree(stage)
+            except FileNotFoundError:
+                pass
+        clear_journal()
+    print("C# SSA helper rebuild outcome: " + json.dumps(data["csharp_helper_rebuild"], sort_keys=True))
+    sys.exit(3 if mode == "before" else 0)
+
+if mode == "before":
+    sys.exit(0)
+
+prior = read_object(provenance)
+if prior is None:
+    reason = "helper_provenance_unreadable"
+    prior = {}
+if not candidate:
+    data = retained(prior, reason)
+    try:
+        finish(data)
+    except (OSError, ValueError) as exc:
+        if mode != "recover":
+            raise
+        data = withdraw(prior, exc)
+else:
+    candidate = Path(candidate)
+    if not sha256 or digest(candidate) != sha256:
+        raise ValueError("staged helper changed before publication")
+    with candidate.open("rb") as stream:
+        os.fsync(stream.fileno())
+    old = retained(prior, "helper_replacement_recovered")
+    data = outcome_for(prior, sha256, "rebuilt", sdk, target, None, target)
+    make_intent(old, data, candidate.parent.name)
+    try:
+        os.replace(candidate, binary)
+        sync_directory(binary.parent)
+        commit(data)
+    except (OSError, ValueError) as exc:
+        print(f"WARN: C# helper publication failed; restoring previous helper: {exc}", file=sys.stderr)
+        restore_previous(old)
+        data = old
+    clear_journal()
+
+print("C# SSA helper rebuild outcome: " + json.dumps(data["csharp_helper_rebuild"], sort_keys=True))
 PYTHON
+}
+
+# Source SDKs arrive after the initial engine build. Recover interrupted
+# replacements before probing a new SDK. The shard may call recovery alone
+# after its optional guard stopped the child, or skipped it for lack of time.
+if [[ "${1:-}" == --csharp-only || "${1:-}" == --csharp-recover ]]; then
+  cd "$CS_DIR"
+  CS_PROVENANCE="${2:-/tmp/ssa_build_provenance.json}"
+  CS_VERSIONS="${3:-}"
+  CS_OUTCOME="${4:-/tmp/mg_cs_helper_rebuild.json}"
+  if [ "$1" = --csharp-recover ]; then
+    cs_helper_state recover "$CS_PROVENANCE" "$CS_VERSIONS" "$CS_OUTCOME" "" "" "${5:-rebuild_guard_failed}" "" ""
+    exit 0
+  fi
+  before_rc=0
+  cs_helper_state before "$CS_PROVENANCE" "$CS_VERSIONS" "$CS_OUTCOME" "" "" "" "" "" || before_rc=$?
+  case "$before_rc" in
+    0) ;;
+    3) exit 0 ;;  # A verified recovery is this invocation's outcome.
+    *) exit "$before_rc" ;;
+  esac
+  CS_REBUILD_IDLE="${MG_CS_REBUILD_IDLE_SECONDS:-600}"
+  CS_REBUILD_MAX="${MG_CS_REBUILD_MAX_SECONDS:-3600}"
+  CS_REBUILD_STARTED=$SECONDS
+  if cs_rebuild_has_budget 30 0 && get_csharp_sdk &&
+    stage_csharp_ssa timeout -s INT -k 15 450; then
+    candidate="$CS_PUBLISH_DIR/mg-cs-ssa"
+  else
+    candidate=""
+    printf 'WARN: C# SSA rebuild skipped or failed with SDK %s (%s); retaining the verified helper if available\n' \
+      "${CS_SDK_VERSION:-unavailable}" "$CS_REBUILD_REASON" >&2
+  fi
+  cs_helper_state publish "$CS_PROVENANCE" "$CS_VERSIONS" "$CS_OUTCOME" \
+    "$CS_SDK_VERSION" "$CS_TARGET" "$CS_REBUILD_REASON" "$candidate" "$CS_SSA_SHA"
   exit 0
+fi
+
+if [ -d "$CS_DIR/.mg-cs-ssa-transaction" ]; then
+  cd "$CS_DIR"
+  cs_helper_state recover /tmp/ssa_build_provenance.json "" /tmp/mg_cs_helper_rebuild.json "" "" "" "" ""
+  cd "$REPO_ROOT"
 fi
 
 # Cache writes must not make the pinned source checkout dirty before Go reads

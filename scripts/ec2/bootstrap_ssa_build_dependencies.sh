@@ -7,6 +7,12 @@ set -uo pipefail
 REPOS_DIR="${1:-/opt/MetricGuard/repos}"
 # Record of submodule-supplied source, consumed by mg_create_source_manifest.
 SUBMODULE_RECORD="${2:-/tmp/mg_submodules.json}"
+BOOTSTRAP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -d "$BOOTSTRAP_DIR/../../metricguard/scanners/deep_scan/csharp/.mg-cs-ssa-transaction" ]; then
+  bash "$BOOTSTRAP_DIR/build_ec2_ssa_engines.sh" --csharp-recover \
+    /tmp/ssa_build_provenance.json /tmp/mg-cs-sdk-versions.txt /tmp/mg_cs_helper_rebuild.json \
+    || echo "ERROR: C# helper attestation unavailable after recovery" >&2
+fi
 
 # Network bounds. This step runs under the shard's stall guard, which stops it
 # after 600 s with no new output and no CPU growth and then aborts the shard. A
@@ -243,39 +249,51 @@ fi
 # engine asks the dotnet host to resolve global.json authoritatively; the base
 # channel-10 SDK alone cannot satisfy older LTS or preview source pins.
 SDK_VERSIONS_FILE=/tmp/mg-cs-sdk-versions.txt
+sdk_inventory_status=complete
+sdk_paths="$SDK_VERSIONS_FILE.paths"
+# Capture the producer status as well as files found before an error.
+if ! find "$REPOS_DIR" -type f -name global.json \
+    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0 > "$sdk_paths"; then
+  sdk_inventory_status=incomplete
+  echo "WARN: C# source SDK inventory walk incomplete" >&2
+fi
 : > "$SDK_VERSIONS_FILE"
 while IFS= read -r -d '' global_json; do
+  # sdk.version is the public schema. tools.dotnet is also used by Arcade.
+  if ! pins=$(jq -er '(.sdk.version? // ""), (.tools.dotnet? // "")' "$global_json"); then
+    sdk_inventory_status=incomplete
+    printf 'WARN: C# source SDK inventory could not read %s\n' "$global_json" >&2
+    continue
+  fi
   while IFS= read -r sdk_version; do
     if [[ "$sdk_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z.-]+)?$ ]]; then
-      printf '%s\n' "$sdk_version" >> "$SDK_VERSIONS_FILE"
-    else
-      [ -z "$sdk_version" ] \
-        || echo "WARN: ignoring invalid global.json SDK version in $global_json"
+      printf '%s\n' "$sdk_version" >> "$SDK_VERSIONS_FILE" || sdk_inventory_status=incomplete
+    elif [ -n "$sdk_version" ]; then
+      echo "WARN: ignoring invalid global.json SDK version in $global_json"
     fi
-  done < <(
-    # sdk.version is the public schema. tools.dotnet is the source-requested
-    # SDK pin used by Microsoft Arcade repositories such as dotnet-monitor.
-    jq -r '(.sdk.version? // empty), (.tools.dotnet? // empty)' \
-      "$global_json" 2>/dev/null || true
-  )
-done < <(
-  find "$REPOS_DIR" -type f -name global.json \
-    -not -path '*/vendor/*' -not -path '*/node_modules/*' -print0
-)
-sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE"
+  done <<< "$pins"
+done < "$sdk_paths"
+rm -f "$sdk_paths"
+sort -u "$SDK_VERSIONS_FILE" -o "$SDK_VERSIONS_FILE" || sdk_inventory_status=incomplete
+printf '%s\n' "$sdk_inventory_status" > "$SDK_VERSIONS_FILE.status"
 
 rebuild_csharp_helper() {
-  bash "$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh" --csharp-only \
-    /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json || {
-      echo "WARN: C# SSA rebuild outcome could not be finalized; continuing source bootstrap" >&2
-    }
+  local builder
+  builder="$(dirname "${BASH_SOURCE[0]}")/build_ec2_ssa_engines.sh"
+  if ! bash "$builder" --csharp-only \
+    /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json; then
+    echo "WARN: C# SSA rebuild interrupted or failed; reconciling installed helper before continuing source bootstrap" >&2
+    bash "$builder" --csharp-recover \
+      /tmp/ssa_build_provenance.json "$SDK_VERSIONS_FILE" /tmp/mg_cs_helper_rebuild.json \
+      || echo "ERROR: C# helper attestation unavailable after recovery" >&2
+  fi
 }
 
 # With no base SDK, keep the initial helper state and record the requested
 # majors. Skip provisioning, whose SDK discovery requires a runnable dotnet.
-if ! dotnet --version > /dev/null 2>&1; then
+if ! timeout -s INT -k 10 20 dotnet --version > /dev/null 2>&1; then
   echo "WARN: no runnable .NET SDK; C# SDK pins and targeting packs skipped"
-  rebuild_csharp_helper
+  if [ "${3:-}" != --prepare-only ]; then rebuild_csharp_helper; fi
   exit 0
 fi
 
@@ -293,7 +311,7 @@ if [ -s "$SDK_VERSIONS_FILE" ]; then
     && [ -s /tmp/mg-dotnet-install.sh ]; then
     sdk_install_stopped=""
     while IFS= read -r sdk_version; do
-      if dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version"; then
+      if timeout -s INT -k 10 20 dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version"; then
         echo "C# SSA SDK already installed: $sdk_version"
         continue
       fi
@@ -317,7 +335,7 @@ if [ -s "$SDK_VERSIONS_FILE" ]; then
   else
     sdk_not_installed=""
     while IFS= read -r sdk_version; do
-      dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version" \
+      timeout -s INT -k 10 20 dotnet --list-sdks | awk '{print $1}' | grep -Fxq "$sdk_version" \
         || sdk_not_installed="${sdk_not_installed:+$sdk_not_installed, }$sdk_version"
     done < "$SDK_VERSIONS_FILE"
     echo "WARN: dotnet-install unavailable; C# SSA will retain honest SDK-gap health (SDKs not installed: ${sdk_not_installed:-none})"
@@ -360,4 +378,4 @@ esac
 # A self-contained helper built before these SDK installs still embeds the old
 # runtime. Rebuild on the final SDK frontier so in-process MSBuild can load its
 # System.Runtime. The builder retains the first helper if a fresh build fails.
-rebuild_csharp_helper
+if [ "${3:-}" != --prepare-only ]; then rebuild_csharp_helper; fi

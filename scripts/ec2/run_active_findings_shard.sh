@@ -230,13 +230,35 @@ echo "=== Repos cloned: $(ls -d "$REPOS_DIR"/*/ 2>/dev/null | wc -l), SHAs captu
 SUBMOD_REC=/tmp/mg_submodules.json
 _prior_failure_reason="${FAILURE_REASON:-bootstrap_or_upload_failure}"
 FAILURE_REASON=source_dependencies_bootstrap_failed
+source_deps_started=$SECONDS
 mg_guard source-dependencies "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" bash /opt/MetricGuard/scripts/ec2/bootstrap_ssa_build_dependencies.sh \
-  "$REPOS_DIR" "$SUBMOD_REC" || {
+  "$REPOS_DIR" "$SUBMOD_REC" --prepare-only || {
     echo "ERROR: required SSA build dependency bootstrap failed"
     exit 1
   }
 
 FAILURE_REASON="$_prior_failure_reason"
+
+# The optional replacement gets only the time left from the dependency
+# budget. Guard expiry is recoverable here; required preparation above is fatal.
+cs_rebuild_remaining=$((MG_BUILD_MAX_SECONDS - (SECONDS - source_deps_started)))
+cs_rebuild_reason=rebuild_insufficient_time_budget
+cs_builder=/opt/MetricGuard/scripts/ec2/build_ec2_ssa_engines.sh
+cs_build_provenance=/tmp/ssa_build_provenance.json
+cs_versions=/tmp/mg-cs-sdk-versions.txt
+cs_outcome=/tmp/mg_cs_helper_rebuild.json
+if [ "$cs_rebuild_remaining" -gt 0 ]; then
+  cs_rebuild_reason=rebuild_guard_failed
+  MG_CS_REBUILD_IDLE_SECONDS="$MG_BUILD_IDLE_SECONDS" MG_CS_REBUILD_MAX_SECONDS="$cs_rebuild_remaining" \
+    mg_guard source-csharp-rebuild "$MG_BUILD_IDLE_SECONDS" "$cs_rebuild_remaining" \
+      bash "$cs_builder" --csharp-only "$cs_build_provenance" "$cs_versions" "$cs_outcome" \
+    && cs_rebuild_reason="" \
+    || echo "WARN: optional C# helper rebuild did not complete; reconciling installed helper"
+fi
+if [ -n "$cs_rebuild_reason" ]; then
+  bash "$cs_builder" --csharp-recover "$cs_build_provenance" "$cs_versions" "$cs_outcome" "$cs_rebuild_reason" \
+    || echo "ERROR: C# helper attestation unavailable after recovery" >&2
+fi
 
 export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.json"
 mg_guard source-manifest "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
