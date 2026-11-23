@@ -235,6 +235,16 @@ if [ -n "$TS_SSA_PROJECT_PARALLEL" ] && ! [[ "$TS_SSA_PROJECT_PARALLEL" =~ ^[1-9
   echo "ERROR: MG_TS_SSA_PROJECT_PARALLEL must be empty or a positive decimal integer." >&2
   exit 2
 fi
+# Validate before rendering because the value crosses two shell boundaries.
+TS_SSA_HEAP_EXPORT=""
+if [ "${MG_TS_SSA_MAX_OLD_SPACE_MB+x}" = "x" ]; then
+  if ! [[ "$MG_TS_SSA_MAX_OLD_SPACE_MB" =~ ^[1-9][0-9]{3,4}$ ]] ||
+     [ "$MG_TS_SSA_MAX_OLD_SPACE_MB" -lt 1024 ] || [ "$MG_TS_SSA_MAX_OLD_SPACE_MB" -gt 32768 ]; then
+    echo "ERROR: MG_TS_SSA_MAX_OLD_SPACE_MB must be a decimal integer from 1024 to 32768 when set." >&2
+    exit 2
+  fi
+  TS_SSA_HEAP_EXPORT="export MG_TS_SSA_MAX_OLD_SPACE_MB=$MG_TS_SSA_MAX_OLD_SPACE_MB"$'\n'
+fi
 # Render and byte-check every shard payload without creating instances. EC2
 # rejects user data above 16 KiB; use this preflight whenever bootstrap content
 # changes so a launch cannot fail shard-by-shard after capacity is requested.
@@ -2015,7 +2025,7 @@ MG_SEMGREP_FILE_BUDGET_S="${MG_SEMGREP_FILE_BUDGET_S:-300}"
 MG_JAVA_AUTO_RESOLVE_DEPS="${MG_JAVA_AUTO_RESOLVE_DEPS:-1}"
 MG_CS_AUTO_RESTORE_DEPS="${MG_CS_AUTO_RESTORE_DEPS:-1}"
 TS_SSA_PROJECT_PARALLEL="${TS_SSA_PROJECT_PARALLEL}"
-V8_ENV_PREFIX="${V8_ENV_PREFIX}"
+${TS_SSA_HEAP_EXPORT}V8_ENV_PREFIX="${V8_ENV_PREFIX}"
 SCAN_PHASE_TIMING="${SCAN_PHASE_TIMING}"
 SCAN_TIMEOUT="${SCAN_TIMEOUT}"
 MG_CLONE_IDLE_SECONDS="${MG_CLONE_IDLE_SECONDS:-180}"
@@ -2327,6 +2337,7 @@ echo "Spot loss:   ${S3_BUCKET}/${ROUND}/shard-S*/_SPOT_INTERRUPTED"
 RECOVERY_KEEP=""
 [ -z "$ONDEMAND_MIN_EST_MINUTES" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_ONDEMAND_MIN_EST_MINUTES=${ONDEMAND_MIN_EST_MINUTES} "
 [ "$SUBNET_SPREAD" != "1" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_SCAN_SUBNET_SPREAD=1 "
+[ -z "${MG_TS_SSA_MAX_OLD_SPACE_MB:-}" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_TS_SSA_MAX_OLD_SPACE_MB=${MG_TS_SSA_MAX_OLD_SPACE_MB} "
 echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
