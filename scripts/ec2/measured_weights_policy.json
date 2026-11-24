@@ -12,7 +12,9 @@
   "attempt_excess_cap_seconds": 300,
   "attempt_excess_cap_basis": "The slower-engine weights add, as a small margin for fixed overheads, the largest excess a newest near-final completion showed over the same repository's completed attempt time. On the delivered inputs only two such excesses are positive: gh-ost 50 s (box 91 s against the attempt's 41 s) and signalfx-go-tracing 31 s. A newer run more than five minutes slower than the slower engine is a regression of that repository to investigate, not a margin for 388 others: the generator refuses it unless the repository is acknowledged with a reason (--acknowledge-excess), and an acknowledged repository is left out of the margin (coordinator decision, ROUND-PREP-2 correction cycle 2, 2026-11-24).",
   "first_step_max_instances": 40,
-  "first_step_max_instances_basis": "The fleet's proven size: the full round runs 40 instances of this type; a larger single launch has not been run on this account (coordinator decision, ROUND-PREP-2 correction cycle 2, 2026-11-24). A longer step-1 list is refused.",
+  "first_step_max_instances_basis": "The fleet's proven size: the full round runs 40 instances of this type; a larger single launch has not been run on this account (coordinator decision, ROUND-PREP-2 correction cycle 2, 2026-11-24). Writing a longer step-1 list (--step1-repos) is refused; a regeneration that does not write the list is not (correction cycle 3).",
+  "step1_fill_with_never_reached": true,
+  "step1_fill_basis": "A repository no recent run has reached is measured in step 1 while there is room, because after step 1 its estimate rests on the ratios of the heaviest repositories (coordinator decision, ROUND-PREP-2 correction cycle 3, 2026-11-24): after the flagged repositories and the extras, never-reached repositories fill the list up to first_step_max_instances, heaviest estimate first.",
   "near_limit_fraction": 0.9,
   "near_limit_basis": "A near-final measurement within 10 % of the plan limit is doubtful: one spot run is a single sample.",
   "step1_extra_repositories": [
@@ -22,7 +24,7 @@
     {"repo": "infisical", "reason": "measured on its own instance for the TypeScript classification repair"},
     {"repo": "vscode", "reason": "measured on its own instance for the TypeScript classification repair"}
   ],
-  "step1_basis": "Step 1 is every flagged repository (a never-reached repository is marked but not selected) plus these extras, each with its stated reason, one repository per instance through the launcher's MG_REPOS_FILE path, under its own round id; then the weights regenerated from it; then the full round as one ordinary launch (campaign monitor, 2026-11-24 20:46 IST and 21:43 IST). The five extras measure the TypeScript repair on the fleet (monitor 2026-11-24 20:04 IST, TS-REFUSAL-DESIGN part C).",
+  "step1_basis": "Step 1 is every flagged repository (a never-reached repository is marked, and selected only by step1_fill_with_never_reached) plus these extras, each with its stated reason, one repository per instance through the launcher's MG_REPOS_FILE path, under its own round id; then the weights regenerated from it; then the full round as one ordinary launch (campaign monitor, 2026-11-24 20:46 IST and 21:43 IST). The five extras measure the TypeScript repair on the fleet (monitor 2026-11-24 20:04 IST, TS-REFUSAL-DESIGN part C).",
   "instance_margin": 1.5,
   "instance_floor_minutes": 180,
   "instance_floor_basis": "E-FLEET-22 (POST_ROUND1058_FIX_QUEUE.md): the instance limit must be at least 180 minutes with the boot caps at their defaults.",

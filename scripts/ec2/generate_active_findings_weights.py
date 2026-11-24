@@ -308,9 +308,13 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 # A weight never exceeds the scan timeout, which stops the scan; a capped
 # weight is flagged. Flags (FLAG_RULES) are reasons for doubt; every repository
 # with a flag other than the informational never_reached, plus the policy's
-# extra repositories, is in step 1's list (at most first_step_max_instances,
-# else the generator refuses), which the launcher runs through MG_REPOS_FILE,
-# one repository per instance. Step 2 is the launcher's plain LPT plan.
+# extra repositories, is in step 1's list; while the list is shorter than
+# first_step_max_instances it is filled with never-reached repositories,
+# heaviest estimate first (step1_fill_with_never_reached). Writing a longer
+# list refuses; a regeneration that does not write it does not. The launcher
+# runs the list through MG_REPOS_FILE, one repository per instance. Step 2 is
+# the launcher's plain LPT plan. Every estimate names its ratio and the run
+# that set it (manifest "estimates").
 FLAG_RULES = {
     "planned_over_limit": "its weight before the cap is above the plan limit",
     "measured_over_limit": "a time on the earlier attempt or a later run (completed, timed out, "
@@ -318,7 +322,8 @@ FLAG_RULES = {
     "started_not_completed": "a run of it started on the attempt, a box or a partial round and none "
                              "completed (a failure or cut time is a lower bound only)",
     "never_reached": "no run of it started on the attempt, a box or a partial round; its weight is an "
-                     "estimate (informational: it does not put the repository in step 1)",
+                     "estimate (informational: it selects the repository for step 1 only to fill room "
+                     "under the cap)",
     "newest_run_incomplete": "its newest near-final run timed out, was cut or failed",
     "heavy_without_newest_time": "at or above the doubt threshold without a completed near-final time",
     "newest_time_near_limit": "its completed near-final time is within the near-limit fraction of the plan limit",
@@ -337,6 +342,13 @@ BOX_FAILED = frozenset({"FAIL", "KILLED_EARLY", "NO_RESULT"})
 BOX_NOT_RUN = frozenset({"NOT_RUN_DEADLINE", "CLONE_FAILED"})
 # A shard is finished when it holds exactly one of these for its launch.
 TERMINAL_MARKERS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED")
+TERMINAL_SCHEMA = "metricguard.shard_terminal.v1"
+# The guard's stop statuses (stall_guard.run_step: with elapsed_seconds and
+# exit 124; stall_guard.finalize copies a watchdog state onto RUNNING rows
+# without one). A stop is a lower bound, never a completed time.
+GUARD_STOPS = frozenset({"TIMED_OUT", "STALLED", "INTERRUPTED", "INSTANCE_DEADLINE"})
+# The launcher's attempt id: <UTC %Y%m%dT%H%M%SZ>-<pid> (open_ec2_active_findings_scan.sh).
+ATTEMPT_TIME = re.compile(r"([0-9]{8}T[0-9]{6}Z)-[0-9]+")
 # Attempt-reader kinds as near-final kinds (a run with no time at all is a
 # failure without seconds, as the box's NO_RESULT).
 PARTIAL_KINDS = {"completed": "completed", "lower_bound": "lower_bound", "failed": "failed",
@@ -402,8 +414,10 @@ def attempt_results(root: Path) -> dict[str, dict]:
     the guard's status), the terminal shard-S<N>.log when the shard finished
     (SCAN_RESULT lines, the round-1057 definition of elapsed), heartbeat.json
     and shard-S<N>.live.log (SCAN_WRAPPER_HEARTBEAT elapsed of a scan still
-    running). Kinds: completed, lower_bound (running or timed out when the
-    attempt ended), failed (time to a failure), not_reached.
+    running; the root log's too). Kinds: completed, lower_bound (running,
+    timed out, stalled, interrupted or cut by the deadline when the attempt
+    ended: GUARD_STOPS), failed (time to a failure), no_result (started, no
+    time at all), not_reached.
     """
     shards = sorted(root.glob("shard-S*"), key=lambda p: int(p.name[7:]) if p.name[7:].isdigit() else -1)
     shards = [p for p in shards if p.is_dir() and re.fullmatch(r"shard-S[0-9]+", p.name)]
@@ -428,11 +442,15 @@ def attempt_results(root: Path) -> dict[str, dict]:
                 finals[fields["repo"]] = (fields.get("status", ""), int(wall[1]), f"{log}:{number}")
         beats: dict[str, tuple[int, str]] = {}
         live = shard / f"{shard.name}.live.log"
-        if live.is_file():
-            for number, line in enumerate(live.read_text(errors="replace").splitlines(), 1):
+        # The wrapper log is uploaded as the root log by the shard's exit path
+        # and the watchdog, so its heartbeats count as well as the live copy's.
+        for path in (log, live):
+            if not path.is_file():
+                continue
+            for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
                 beat = re.match(r"SCAN_WRAPPER_HEARTBEAT repo=(\S+) elapsed=([0-9]+)s", line)
                 if beat and int(beat[2]) >= beats.get(beat[1], (-1, ""))[0]:
-                    beats[beat[1]] = (int(beat[2]), f"{live}:{number}")
+                    beats[beat[1]] = (int(beat[2]), f"{path}:{number}")
         heartbeat = shard / "heartbeat.json"
         if heartbeat.is_file():
             body = json.loads(heartbeat.read_text())
@@ -466,13 +484,16 @@ def attempt_results(root: Path) -> dict[str, dict]:
                 kind = ("completed" if code in COMPLETED_EXITS else
                         "lower_bound" if code in TIMEOUT_EXITS else "failed")
                 entry.update(kind=kind, seconds=guard[0][0])
-            elif raw in ("RUNNING", "FAILED", "STARTED"):
+            elif raw in ("RUNNING", "FAILED", "STARTED") or raw in GUARD_STOPS:
+                # Started and not completed: a lower bound from the guard's
+                # elapsed time or the latest heartbeat; with neither, a run
+                # without any time (never a completed one).
                 readings = [*([beats[name]] if name in beats else []), *guard]
                 if readings:
                     seconds, where = max(readings, key=lambda reading: reading[0])
                     entry.update(kind="lower_bound", seconds=seconds, source=where)
                 else:
-                    entry.update(kind="no_result")
+                    entry.update(kind="no_result", note=f"{raw}: started, no elapsed time recorded")
             elif raw not in ("NOT_REACHED", "NOT_STARTED"):
                 raise ValueError(f"unknown attempt status {raw!r} for {name} in {status_path}")
             result[name] = entry
@@ -512,6 +533,30 @@ def box_results(path: Path) -> dict[str, dict]:
                         if re.fullmatch(r"[0-9]+", row.get("wrapper_elapsed_s") or "") else None,
                         "source": f"{path}:{number}", "origin": "box"}
     return result
+
+
+def terminal_marker_message(text: str, path: Path) -> tuple[str, bool]:
+    """A terminal marker's message and whether it was versioned.
+
+    Since 2c7c5f1852 every marker is one line of JSON written by
+    stall_guard.stamp_marker (schema metricguard.shard_terminal.v1) whose
+    "message" holds the old one-line text; older markers are that text. Read
+    as the launcher's recovery preflight reads them: a body that starts with
+    "{" must be a valid versioned marker, or it is refused.
+    """
+    if not text.lstrip().startswith("{"):
+        return text, False
+    try:
+        value = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"invalid versioned terminal marker {path}: {exc}") from exc
+    identity = value.get("attempt_identity") if isinstance(value, dict) else None
+    if not (isinstance(value, dict) and value.get("schema_version") == TERMINAL_SCHEMA
+            and isinstance(identity, dict) and isinstance(identity.get("repo"), str) and identity["repo"]
+            and all(type(identity.get(key)) is int and identity[key] > 0 for key in ("attempt", "sequence"))
+            and isinstance(value.get("message"), str)):
+        raise ValueError(f"invalid versioned terminal marker {path}")
+    return value["message"], True
 
 
 def _key_values(text: str) -> list[tuple[str, str]]:
@@ -564,6 +609,8 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
     launches: set[tuple[str, str]] = set()
     seen: dict[str, str] = {}
     markers: dict[str, str] = {}
+    attempts: set[str] = set()
+    formats: Counter[bool] = Counter()
     for shard in sorted(shards, key=lambda p: int(p.name[7:])):
         launch_path = shard / "_LAUNCH"
         if not launch_path.is_file():
@@ -580,11 +627,24 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
         if len(terminal) != 1:
             raise ValueError(f"{shard} holds terminal markers {terminal}, not exactly one of "
                              f"{list(TERMINAL_MARKERS)} (not a finished round)")
-        marker = _key_values((shard / terminal[0]).read_text())
-        if any(key == "attempt" and value != launch["attempt"] for key, value in marker) or any(
-                key in ("engine", "requested_engine") and re.fullmatch(r"[0-9a-f]{40}", value)
-                and value != launch["engine"] for key, value in marker):
-            raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path}")
+        message, versioned = terminal_marker_message((shard / terminal[0]).read_text(), shard / terminal[0])
+        formats[versioned] += 1
+        if not ATTEMPT_TIME.fullmatch(launch["attempt"]):
+            raise ValueError(f"{launch_path}: attempt {launch['attempt']!r} is not the launcher's "
+                             "<UTC>-<pid> form, so the round cannot be ordered")
+        attempts.add(launch["attempt"])
+        # As the launcher's recovery reads a marker: it names this launch's
+        # attempt, its engine (engine= or requested_engine=) and its map.
+        values: dict[str, list[str]] = {}
+        for key, value in _key_values(message):
+            values.setdefault(key, []).append(value)
+        engines = [value for key in ("engine", "requested_engine") for value in values.get(key, [])
+                   if re.fullmatch(r"[0-9a-f]{40}", value)]
+        if (values.get("attempt") != [launch["attempt"]] or not engines
+                or any(value != launch["engine"] for value in engines)
+                or ("map" in launch and values.get("map") != [launch["map"]])):
+            raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path} "
+                             "(its attempt, engine or map)")
         status_path = shard / "repo_status.json"
         if not status_path.is_file():
             raise ValueError(f"{shard} has no repo_status.json")
@@ -631,11 +691,32 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
             "status": entry["raw_status"], "kind": PARTIAL_KINDS[entry["kind"]],
             "seconds": entry["seconds"], "wrapper_seconds": None, "source": entry["source"],
             "origin": "partial_round", "shard_marker": markers[entry["shard"]]}
-    return {"path": str(root), "round": round_id, "engine": engine,
+    # A run that started and left no time at all is a failure without seconds
+    # (flagged started_not_completed); the reader names it.
+    without_time = [name for name, record in records_out.items()
+                    if record["kind"] == "failed" and record["seconds"] is None]
+    return {"path": str(root.resolve()), "round": round_id, "engine": engine,
+            "launched_at": min(ATTEMPT_TIME.fullmatch(a)[1] for a in attempts),
+            "attempts": sorted(attempts),
             "corpus_sha256": hashlib.sha256(raw_corpus).hexdigest(), "repositories": len(listed),
             "shards": len(shards), "markers": dict(sorted(Counter(markers.values()).items())),
+            "markers_versioned": formats[True], "markers_plain": formats[False],
             "kinds": dict(sorted(Counter(r["kind"] for r in records_out.values()).items())),
-            "records": records_out}
+            "started_without_time": without_time, "records": records_out}
+
+
+def order_partial_rounds(partials: list[dict]) -> list[dict]:
+    """Oldest launch first, by each round's own launch record (the earliest
+    attempt of its shards), whatever the command-line order. The same folder
+    twice, or two rounds sharing a round id or an attempt, refuses."""
+    for i, one in enumerate(partials):
+        for other in partials[i + 1:]:
+            if one["path"] == other["path"] or one["round"] == other["round"] \
+                    or set(one["attempts"]) & set(other["attempts"]):
+                raise ValueError(f"partial rounds {one['path']} and {other['path']} share a launch identity "
+                                 f"(round {one['round']}/{other['round']}, attempts "
+                                 f"{sorted(set(one['attempts']) & set(other['attempts']))})")
+    return sorted(partials, key=lambda p: (p["launched_at"], p["attempts"][0]))
 
 
 def _policy(policy: dict) -> dict:
@@ -653,6 +734,11 @@ def _policy(policy: dict) -> dict:
     for key in ("attempt_excess_cap_basis", "first_step_max_instances_basis"):
         if not isinstance(policy.get(key), str) or not policy[key]:
             raise ValueError(f"measured policy needs {key}")
+    fill = policy.get("step1_fill_with_never_reached", False)
+    if not isinstance(fill, bool) or (fill and not (isinstance(policy.get("step1_fill_basis"), str)
+                                                     and policy["step1_fill_basis"])):
+        raise ValueError("measured policy step1_fill_with_never_reached must be true or false, "
+                         "and true needs step1_fill_basis")
     if policy["plan_limit_seconds"] > policy["scan_timeout_seconds"]:
         raise ValueError("plan limit above the scan timeout")
     for change in policy.get("later_engine_changes", []):
@@ -783,12 +869,13 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
                 near[name] = record
     box_seen = {name: record for box in boxes for name, record in box.items()}
     classes = {name: lang_class(baseline[name]["languages"]) for name in names}
-    ratios: dict[str, list[float]] = {}
+    # (ratio, repository) per class: an estimate names the run its ratio comes from.
+    ratios: dict[str, list[tuple[float, str]]] = {}
     pairs = []
     for name, record in near.items():
         if record["kind"] == "completed":
             ratios.setdefault(classes[name], []).append(
-                record["seconds"] / baseline[name]["baseline_wall_seconds"])
+                (record["seconds"] / baseline[name]["baseline_wall_seconds"], name))
             if attempt[name]["kind"] == "completed":
                 pairs.append({"repo": name, "excess_seconds": record["seconds"] - attempt[name]["seconds"],
                               "newer_seconds": record["seconds"], "newer_source": record["source"],
@@ -797,7 +884,13 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     if not ratios:
         raise ValueError("no completed near-final measurement")
     every = max(r for v in ratios.values() for r in v)
-    class_ratio = {c: max(max(v), 1.0) for c, v in ratios.items()}
+    class_ratio = {c: max(v) for c, v in ratios.items()}
+
+    def estimate_ratio(cls: str) -> dict:
+        (value, setter), scope = (class_ratio[cls], "class") if cls in class_ratio else (every, "all_classes")
+        if value < 1.0:
+            return {"ratio": 1.0, "scope": "floor", "set_by": None, "measured_ratio": value}
+        return {"ratio": value, "scope": scope, "set_by": setter}
     # The margin is a small allowance for fixed overheads, capped by policy.
     # An excess above the cap is a regression of that repository: it refuses
     # unless acknowledged, and an acknowledged one stays out of the margin.
@@ -823,7 +916,8 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     for index, (url, name) in enumerate(zip(urls, names, strict=True)):
         base, att, box = baseline[name], attempt[name], near.get(name)
         r1057 = base["baseline_wall_seconds"]
-        ratio = class_ratio.get(classes[name], max(every, 1.0))
+        estimate = estimate_ratio(classes[name])
+        ratio = estimate["ratio"]
         # A scan still running, timed out or failed after N s needs at least N s.
         lower = [(f"{label}_{rec['kind']}", rec["seconds"], rec["source"])
                  for label, rec in (("near_final", box), ("slower_engine", att))
@@ -884,6 +978,11 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
             "time_class": time_class, "weight_basis": basis, "uncapped_seconds": uncapped,
             "weight_seconds": weight, "capped_at_scan_timeout": uncapped > timeout,
             "flags": flags, "step1": bool(step1_reasons), "step1_reasons": step1_reasons,
+            # What an estimate rests on: the ratio and the run that set it.
+            "estimate": time_class == "unmeasured" and {
+                "lang_class": classes[name], "round1057_seconds": r1057,
+                "ratio": round(ratio, 3), "ratio_scope": estimate["scope"], "ratio_set_by": estimate["set_by"],
+                "estimate_seconds": math.ceil(r1057 * ratio), "weight_rests_on": basis} or None,
         })
     weights = [r["weight_seconds"] for r in rows]
 
@@ -901,12 +1000,25 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     hours2 = sum(s["planned_seconds"] / 3600 + boot / 60 for s in launcher_plan)
     cap2 = len(launcher_plan) * limits2["MG_INSTANCE_MAX_MINUTES"] / 60
     cost2, volume2 = _step_costs(hours2, cap2, prices, volume_rate)
-    # Step 1: every flagged repository plus the policy's extras, heaviest
-    # first, one per instance (MG_REPOS_FILE with MG_NUM_SHARDS = its count).
-    first = sorted((r for r in rows if r["step1"]), key=lambda r: (-r["weight_seconds"], r["index"]))
-    if len(first) > policy["first_step_max_instances"]:
-        raise ValueError(f"step 1 would have {len(first)} instances, {len(first) - policy['first_step_max_instances']} "
-                         f"over first_step_max_instances={policy['first_step_max_instances']}; nothing is written")
+    # Step 1: every flagged repository plus the policy's extras; then, while
+    # there is room under the cap, never-reached repositories, heaviest
+    # estimate first. The list is written heaviest first, one per instance
+    # (MG_REPOS_FILE with MG_NUM_SHARDS = its count). The cap refuses only the
+    # writing of the list (step1_repos_file), never a regeneration.
+    by_weight = sorted(rows, key=lambda r: (-r["weight_seconds"], r["index"]))
+    step1_cap = policy["first_step_max_instances"]
+    selected = [r for r in by_weight if r["step1"]]
+    fill = []
+    if policy.get("step1_fill_with_never_reached"):
+        room = max(0, step1_cap - len(selected))
+        fill = [r for r in by_weight if "never_reached" in r["flags"] and not r["step1"]][:room]
+        for r in fill:
+            r["step1"] = True
+            r["step1_reasons"] = ["never_reached: measured while step 1 has room"]
+    first = [r for r in by_weight if r["step1"]]
+    left_unmeasured = [{"name": r["repo"], "weight_seconds": r["weight_seconds"],
+                        "round1057_seconds": r["round1057_seconds"]}
+                       for r in by_weight if "never_reached" in r["flags"] and not r["step1"]]
     limits1 = _one_repo_limits([r["weight_seconds"] for r in first], policy, boot, upload) if first else None
     hours1 = sum(r["weight_seconds"] / 3600 + boot / 60 for r in first)
     cap1 = len(first) * limits1["MG_INSTANCE_MAX_MINUTES"] / 60 if limits1 else 0
@@ -914,7 +1026,10 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     steps = {
         "1": {"how": "MG_REPOS_FILE=<this list, heaviest first> MG_NUM_SHARDS=<its length>, its own round id: "
                      "the launcher's contiguous split by count puts one repository on each instance",
-              "instances": len(first),
+              "instances": len(first), "max_instances": step1_cap,
+              "over_cap_by": max(0, len(first) - step1_cap),
+              "selected_by_flags_or_extras": len(selected), "filled_never_reached": [r["repo"] for r in fill],
+              "never_reached_left_unmeasured": left_unmeasured,
               "repos": [{"name": r["repo"], "url": r["url"], "weight_seconds": r["weight_seconds"],
                          "time_class": r["time_class"], "reasons": r["step1_reasons"]} for r in first],
               "planned_hours": sum(r["weight_seconds"] for r in first) / 3600, "limits": limits1,
@@ -940,9 +1055,15 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
         "policy": policy, "weight_count": len(weights), "total_weight_seconds": sum(weights),
         "weights_sha256": hashlib.sha256(" ".join(map(str, weights)).encode()).hexdigest(),
         "class_ratios_near_final_over_round1057": {
-            c: {"n": len(v), "min": round(min(v), 3), "max": round(max(v), 3), "chosen": round(class_ratio[c], 3)}
+            c: {"n": len(v), "min": round(min(v)[0], 3), "max": round(max(v)[0], 3),
+                "chosen": round(max(class_ratio[c][0], 1.0), 3), "set_by": class_ratio[c][1]}
             for c, v in sorted(ratios.items())},
-        "all_classes_ratio": round(max(every, 1.0), 3),
+        "all_classes_ratio": round(max(every[0], 1.0), 3), "all_classes_ratio_set_by": every[1],
+        "estimates": [{"repo": r["repo"], "weight_seconds": r["weight_seconds"], **r["estimate"]}
+                      for r in rows if r["estimate"]],
+        "no_completed_time_planned_over_limit": [
+            r["repo"] for r in rows if "planned_over_limit" in r["flags"]
+            and {"started_not_completed", "never_reached"} & set(r["flags"])],
         "attempt_excess_seconds": attempt_excess,
         "attempt_excess": {
             "cap_seconds": excess_cap, "margin_seconds": attempt_excess, "margin_from": margin_from,
@@ -975,7 +1096,7 @@ TIMES_COLUMNS = (
     "attempt_source", "newest_run_origin", "newest_run_status", "newest_run_s", "newest_run_wrapper_s",
     "newest_run_source", "recent_max_s", "recent_max_source", "later_changes",
     "time_class", "weight_s", "weight_basis", "uncapped_s", "capped_at_scan_timeout", "flags",
-    "step1", "step1_reasons", "plan_shard",
+    "step1", "step1_reasons", "plan_shard", "estimate_ratio", "estimate_ratio_set_by",
 )
 
 
@@ -995,6 +1116,8 @@ def times_tsv(manifest: dict) -> str:
             ";".join(r["later_changes"]), r["time_class"], r["weight_seconds"],
             r["weight_basis"], r["uncapped_seconds"], int(r["capped_at_scan_timeout"]),
             ";".join(r["flags"]), int(r["step1"]), ";".join(r["step1_reasons"]), where[r["repo"]],
+            r["estimate"]["ratio"] if r["estimate"] else "",
+            (r["estimate"]["ratio_set_by"] or r["estimate"]["ratio_scope"]) if r["estimate"] else "",
         ]
         out.append("\t".join(str(v) for v in values))
     return "\n".join(out) + "\n"
@@ -1019,12 +1142,35 @@ def step1_repos_file(manifest: dict) -> str:
     """Step 1's MG_REPOS_FILE: the exact corpus URLs, heaviest first, one per
     line, newline-terminated, nothing else. The launcher keeps every line that
     starts with https:// whole, so this text equals the round's _corpus.txt."""
-    urls = [r["url"] for r in manifest["steps"]["1"]["repos"]]
+    step1 = manifest["steps"]["1"]
+    urls = [r["url"] for r in step1["repos"]]
     if not urls:
         raise ValueError("step 1 has no repository")
+    if step1.get("over_cap_by"):
+        raise ValueError(f"step 1 would have {step1['instances']} instances, {step1['over_cap_by']} over "
+                         f"first_step_max_instances={step1['max_instances']}; the list is not written")
     if any(not re.fullmatch(r"https://github\.com/[^\s]+\.git", url) for url in urls):
         raise ValueError("a step-1 URL is not a plain corpus URL")
     return "".join(f"{url}\n" for url in urls)
+
+
+def summary_lines(manifest: dict) -> list[str]:
+    """The end-of-run summary (after the table on stdout)."""
+    step1 = manifest["steps"]["1"]
+    limit = manifest["policy"]["plan_limit_seconds"]
+    over = f", OVER the cap by {step1['over_cap_by']} (the list is not written)" if step1["over_cap_by"] else ""
+    lines = [f"# sum {manifest['total_weight_seconds']} s; flagged {len(manifest['flagged'])}; "
+             f"never reached {len(manifest['never_reached'])}; step 1 {step1['instances']} of at most "
+             f"{step1['max_instances']}{over}; margin {manifest['attempt_excess_seconds']} s",
+             f"# no completed time on a recent engine and planned over {limit} s: "
+             + (", ".join(manifest["no_completed_time_planned_over_limit"]) or "none"),
+             "# never reached and left out of step 1: "
+             + (", ".join(r["name"] for r in step1["never_reached_left_unmeasured"]) or "none")]
+    for partial in manifest.get("inputs", {}).get("partial_rounds", []):
+        lines.append(f"# partial round {partial['round']} (engine {partial['engine']}, launched "
+                     f"{partial['launched_at']}): {partial['kinds']}; started without any time: "
+                     + (", ".join(partial["started_without_time"]) or "none"))
+    return lines
 
 
 def main() -> None:
@@ -1071,14 +1217,16 @@ def main() -> None:
         if repo in acknowledged or not reason.strip():
             parser.error("--acknowledge-excess takes each repository once, with a non-empty reason")
         acknowledged[repo] = reason
+    if args.partial_round and args.partial_round_engine is None:
+        parser.error("--partial-round needs --partial-round-engine <the full SHA the round ran>")
     if args.partial_round_engine is not None and (
             not args.partial_round or not re.fullmatch(r"[0-9a-fA-F]{40}", args.partial_round_engine)):
         parser.error("--partial-round-engine needs --partial-round and a full 40-hex commit")
     source = args.launcher.read_text()
     try:
         if measured:
-            partials = [partial_round_results(path, source, args.partial_round_engine)
-                        for path in args.partial_round]
+            partials = order_partial_rounds([partial_round_results(path, source, args.partial_round_engine)
+                                             for path in args.partial_round])
             boxes = [box_results(path) for path in args.box_timing] + [p["records"] for p in partials]
             manifest = measured_generate(
                 source, baseline_reports(args.round), attempt_results(args.attempt), boxes,
@@ -1119,6 +1267,8 @@ def main() -> None:
         for path, text in outputs:
             path.write_text(text)
         print(block)
+        if measured:
+            print("\n".join(summary_lines(manifest)))
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"weight generation refused: {exc}\n")
 

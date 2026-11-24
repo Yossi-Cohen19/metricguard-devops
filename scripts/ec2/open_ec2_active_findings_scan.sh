@@ -883,20 +883,23 @@ REPOS=(
 # when its newest run did not complete, when it is at or above the doubt
 # threshold without a newest completed time, or when that time is within 10%
 # of 7,200 s. A repository no recent run reached is marked never_reached;
-# that mark alone does not select it for step 1.
+# it is selected for step 1 only to fill room under the cap, heaviest
+# estimate first. Every estimate names its ratio and the run that set it.
 #
 # This launcher starts the plain plan: one LPT launch of all NUM_SHARDS
 # shards from this table. The two-step round 1058 is two ordinary launches
 # run by the operator: step 1, the generator's --step1-repos file (every
-# flagged repository plus the policy's extras, heaviest first, at most the
-# policy's first_step_max_instances) through MG_REPOS_FILE with
-# MG_NUM_SHARDS equal to its line count, under its own round id, one
-# repository per instance; then this table regenerated with
-# --partial-round <step 1's round folder>; step 2, the plain plan.
+# flagged repository plus the policy's extras, filled with never-reached
+# repositories up to the policy's first_step_max_instances; writing a longer
+# list refuses) through MG_REPOS_FILE with MG_NUM_SHARDS equal to its line
+# count, under its own round id, one repository per instance; then this
+# table regenerated with --partial-round <step 1's round folder>; step 2, the
+# plain plan.
 #
 # Regenerate (no network; one command; add a --box-timing for each newer box,
-# oldest first, a --partial-round for each finished partial round, oldest
-# first, and point --attempt at the newest full-round attempt):
+# oldest first, a --partial-round for each finished partial round, in any
+# order: they are ordered by their own launch records; point --attempt at
+# the newest full-round attempt):
 #   python3 scripts/ec2/generate_active_findings_weights.py \
 #     --measured-policy scripts/ec2/measured_weights_policy.json \
 #     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
@@ -906,10 +909,11 @@ REPOS=(
 #     --manifest "$OUTPUT/weights.json" --times-tsv "$OUTPUT/measured_times.tsv" \
 #     --plan-json "$OUTPUT/plan.json" --step1-repos "$OUTPUT/step1_repos.txt" \
 #     --write-launcher
-# After step 1 add: --partial-round "$REPORTS/scans/<step-1 round>"
-#     --partial-round-engine <the full SHA step 1 ran>; if it refuses an
-#     excess above the cap, investigate that repository, and only on a
-#     decision add --acknowledge-excess <repo> "<reason>" (recorded verbatim).
+# After step 1 add: --partial-round <absolute step-1 round folder>
+#     --partial-round-engine <the full SHA step 1 ran> (required with it); if
+#     it refuses an excess above the cap, investigate that repository, and
+#     only on a decision add --acknowledge-excess <repo> "<reason>" (recorded
+#     verbatim). Run it in a checkout at that SHA, with absolute paths.
 # REPORTS is the main checkout's Reports directory; LANES the lanes folder
 # (/Users/yossi/mg-worktrees.noindex/r7rec-20261023/_lanes). Names follow
 # COLLISION_NAMES and PINNED_COLLISION_NAMES below (hashicorp-go-metrics stays
