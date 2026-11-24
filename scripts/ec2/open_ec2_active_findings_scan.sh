@@ -843,9 +843,10 @@ REPOS=(
 # ── REPO_WEIGHTS_SEC — measured planning weights (seconds) ────────────────
 # ONE integer per REPOS[] entry, SAME ORDER (437 values). Repos run
 # sequentially inside a shard; LPT sums these planning weights. Regenerated
-# 2026-11-24 (ROUND-PREP) from measured EC2 scan times; it replaces the
-# 2026-11-03 L126 cost forecast (144,533 s in all), which under-predicted
-# the earlier round-1058 attempt by a factor of about 4.
+# 2026-11-24 (ROUND-PREP, then ROUND-PREP-2: every time rounded up) from
+# measured EC2 scan times; it replaces the 2026-11-03 L126 cost forecast
+# (144,533 s in all), which under-predicted the earlier round-1058 attempt by
+# a factor of about 4.
 #
 # Inputs (named files only; the generator reads nothing else):
 #   * the verification box of 2026-11-22 (engine 61c826736e, c7g.8xlarge
@@ -855,26 +856,47 @@ REPOS=(
 #     heartbeat.json and live-log SCAN_WRAPPER_HEARTBEAT of running scans);
 #   * round 1057 (main + S25 supplement): SCAN_RESULT elapsed and the
 #     developer reports' rows by language (baseline_reports below);
-#   * scripts/ec2/measured_weights_policy.json: limits, thresholds and the
-#     engine changes after the newest box (rules only, no times).
-# Weight of a repository, first rule that applies:
-#   1. near_final: the newest box completed it (OK): its wall_s;
+#   * optionally, finished rounds that covered some repositories through
+#     MG_REPOS_FILE (--partial-round, e.g. step 1 below): the newest
+#     measurement of exactly the repositories of their own _corpus.txt;
+#   * scripts/ec2/measured_weights_policy.json: limits, thresholds, prices,
+#     step 1's extra repositories and the engine changes after the newest box
+#     (rules only, no times).
+# Every time is rounded up to whole seconds; two readings of one scan give
+# the larger. Weight of a repository, first rule that applies:
+#   1. near_final: the newest box or partial round completed it (OK): its time;
 #   2. slower_engine_upper_bound: the attempt completed it: max(attempt
-#      elapsed + the largest excess a box measurement showed over its own
-#      attempt time, round-1057 elapsed, any lower bound). Not scaled down:
-#      box/attempt spans 0.07-0.87 on completed rows and exceeds 1 on short
-#      ones; the manifest prints the scaled variant's total for comparison;
+#      elapsed + the margin, round-1057 elapsed, any lower bound). The margin
+#      is the largest excess a newer completion showed over its own attempt
+#      time, at most the policy's attempt_excess_cap_seconds (300); a larger
+#      excess refuses unless that repository is acknowledged with a reason
+#      (--acknowledge-excess), and then it is left out of the margin. Not
+#      scaled down: box/attempt spans 0.07-0.87 on completed rows and exceeds
+#      1 on short ones; the manifest prints the scaled variant's total;
 #   3. unmeasured: max(round-1057 elapsed x the largest box/round-1057 ratio
 #      of its language class (all classes if the class has no box row; never
 #      below 1), every lower bound or failure time on either engine).
 # No weight exceeds the policy's scan timeout (the scan is stopped there);
-# a capped weight is flagged. Flagged repositories (over 7,200 s, incomplete
-# on the box, lower bounds only, >= the doubt threshold without a box time,
-# or a box time within 10% of 7,200 s) are listed in the manifest with their
-# reasons; the manifest's two-wave plan puts each alone in wave 1.
+# a capped weight is flagged. A repository is flagged when it is planned
+# over 7,200 s, when any time on the earlier attempt or a later run is over
+# 7,200 s, when a run of it started on a recent engine and none completed,
+# when its newest run did not complete, when it is at or above the doubt
+# threshold without a newest completed time, or when that time is within 10%
+# of 7,200 s. A repository no recent run reached is marked never_reached;
+# that mark alone does not select it for step 1.
+#
+# This launcher starts the plain plan: one LPT launch of all NUM_SHARDS
+# shards from this table. The two-step round 1058 is two ordinary launches
+# run by the operator: step 1, the generator's --step1-repos file (every
+# flagged repository plus the policy's extras, heaviest first, at most the
+# policy's first_step_max_instances) through MG_REPOS_FILE with
+# MG_NUM_SHARDS equal to its line count, under its own round id, one
+# repository per instance; then this table regenerated with
+# --partial-round <step 1's round folder>; step 2, the plain plan.
 #
 # Regenerate (no network; one command; add a --box-timing for each newer box,
-# oldest first, and point --attempt at the newest full-round attempt):
+# oldest first, a --partial-round for each finished partial round, oldest
+# first, and point --attempt at the newest full-round attempt):
 #   python3 scripts/ec2/generate_active_findings_weights.py \
 #     --measured-policy scripts/ec2/measured_weights_policy.json \
 #     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
@@ -882,52 +904,60 @@ REPOS=(
 #     --attempt "$LANES/perf1058/evidence/r1058_s3_logs" \
 #     --box-timing "$LANES/coordinator-host-runs/verify-box-20261122-results/box/TIMING.tsv" \
 #     --manifest "$OUTPUT/weights.json" --times-tsv "$OUTPUT/measured_times.tsv" \
-#     --plan-json "$OUTPUT/plan.json" --write-launcher
+#     --plan-json "$OUTPUT/plan.json" --step1-repos "$OUTPUT/step1_repos.txt" \
+#     --write-launcher
+# After step 1 add: --partial-round "$REPORTS/scans/<step-1 round>"
+#     --partial-round-engine <the full SHA step 1 ran>; if it refuses an
+#     excess above the cap, investigate that repository, and only on a
+#     decision add --acknowledge-excess <repo> "<reason>" (recorded verbatim).
 # REPORTS is the main checkout's Reports directory; LANES the lanes folder
 # (/Users/yossi/mg-worktrees.noindex/r7rec-20261023/_lanes). Names follow
 # COLLISION_NAMES and PINNED_COLLISION_NAMES below (hashicorp-go-metrics stays
-# prefixed, trigger.dev keeps its dotted basename); every input must cover
-# exactly the launcher's names, and an attempt URL must match its REPOS entry.
+# prefixed, trigger.dev keeps its dotted basename); round 1057 and the attempt
+# must cover exactly the launcher's names, a box or partial round only names
+# in it, and every attempt or partial-round URL must match its REPOS entry.
 # The cost mode (--cost-file) remains for forecasts from classifier samples.
 #
 # Launch limits are explicit overrides, not silent changes to existing defaults.
-# The manifest computes them per wave: MG_SCAN_TIMEOUT=14400 (owner ruling);
-# MG_INSTANCE_MAX_MINUTES >= max(1.5x the heaviest shard plus the bootstrap and
-# upload reserves; for every shard, its load minus its lightest repository plus
-# the timeout and kill allowance, plus the reserves; 180 minutes, E-FLEET-22).
+# The plan file states them per step: MG_SCAN_TIMEOUT=14400 (owner ruling);
+# step 2 MG_INSTANCE_MAX_MINUTES >= max(1.5x the heaviest shard plus the
+# bootstrap and upload reserves; for every shard, its load minus its lightest
+# repository plus the timeout and kill allowance, plus the reserves; 180
+# minutes, E-FLEET-22); step 1 (one repository per instance) >= the timeout
+# and kill allowance plus the reserves, and 180 minutes.
 # Re-render with the exact round/attempt ids and optional flags before launch:
 # their lengths consume the existing 15,000-byte internal user-data budget.
 REPO_WEIGHTS_SEC=(
   # 437 positional measured planning weights; generated by generate_active_findings_weights.py.
-  # Single-space-joined SHA256: bdf3e780fbb748c436575ba75473006daa0e9a66809398392d59a567750734fb
-  6688 341 150 121 100 201 121 260 951 300 621 250 90 90 161 187
-  231 651 474 90 220 1912 80 131 1111 1101 160 187 710 3564 110 180
-  70 100 120 131 770 141 450 1222 632 160 610 110 160 938 70 190
-  1382 80 710 2713 321 400 190 520 121 1251 541 121 341 4165 100 110
-  388 701 120 1352 460 4364 1159 901 202 290 271 130 220 220 250 601
-  81 310 130 70 721 110 410 5286 841 70 90 160 381 441 230 90
-  341 80 111 160 664 1732 751 230 380 180 140 100 471 460 130 163
-  100 131 1161 111 150 661 110 240 731 240 1092 3842 251 260 110 871
-  131 3665 120 271 201 280 251 120 150 270 180 150 150 6107 132 110
-  230 160 191 4635 180 101 91 271 190 121 673 210 971 152 160 921
-  3554 531 570 260 151 111 160 241 151 151 100 1202 100 70 2773 150
-  201 80 140 171 981 1412 150 130 400 261 310 661 80 651 1232 110
-  121 406 90 110 120 2132 626 110 110 511 80 201 70 131 3924 200
-  110 141 491 140 681 520 411 751 90 371 291 541 71 90 331 391
-  331 1012 120 80 90 1762 120 100 192 1142 630 3304 1081 241 201 81
-  100 70 140 460 1131 100 671 100 231 330 421 100 1162 131 1782 130
-  1061 160 250 551 376 781 80 2172 81 210 1332 360 140 130 591 350
-  180 591 361 400 2138 170 280 14400 172 271 210 501 140 140 450 80
-  130 162 90 611 1081 140 250 321 10573 299 172 150 180 1432 70 140
-  110 161 211 631 520 4896 1872 2042 2853 371 581 571 411 80 101 110
-  160 1472 1172 140 251 140 221 948 240 110 240 581 1482 70 701 3088
-  251 131 70 181 701 181 171 80 91 130 1983 270 180 70 240 421
-  240 691 250 3346 200 330 131 250 91 151 120 1015 180 811 81 81
-  230 220 3604 170 181 231 270 1552 131 110 561 651 6904 531 631 520
-  1181 100 260 321 2894 451 101 951 120 311 2122 1642 131 160 700 310
-  110 90 3415 202 140 610 320 170 291 160 1744 150 891 140 611 640
-  261 120 91 310 130 1422 201 80 181 91 131 340 284 1502 4065 1853
-  714 210 400 180 571
+  # Single-space-joined SHA256: 769d9187c115c5145894a6d4ba684c4b93d8901b11242816f8c02131643ee464
+  6688 341 151 121 101 201 121 261 952 301 621 251 91 91 161 187
+  231 652 474 91 221 1913 81 131 1112 1102 161 187 711 3564 111 181
+  71 101 121 131 771 141 451 1222 632 161 611 111 161 938 71 191
+  1382 81 711 2713 321 401 191 521 121 1252 541 121 341 4165 101 111
+  388 701 121 1352 461 4365 1159 901 202 291 271 131 221 221 251 601
+  81 311 131 71 721 111 411 5286 841 71 91 161 381 441 231 91
+  341 81 111 161 664 1732 751 231 381 181 141 101 471 461 131 163
+  101 131 1162 111 151 661 111 241 731 241 1092 3842 251 261 111 872
+  131 3665 121 271 201 281 251 121 151 271 181 151 151 6107 132 111
+  231 161 191 4636 181 101 91 271 191 121 673 211 971 152 161 921
+  3554 531 571 261 151 111 161 241 151 151 101 1202 101 71 2773 151
+  201 81 141 171 982 1412 151 131 401 261 311 661 81 651 1232 111
+  121 406 91 111 121 2133 626 111 111 511 81 201 71 131 3924 201
+  111 141 491 141 681 521 411 751 91 371 291 541 71 91 331 391
+  331 1012 121 81 91 1762 121 101 192 1142 631 3304 1082 241 201 81
+  101 71 141 461 1132 101 671 101 231 331 421 101 1162 131 1782 131
+  1062 161 251 551 376 781 81 2172 81 211 1332 361 141 131 591 351
+  181 591 361 401 2138 171 281 14400 172 271 211 501 141 141 451 81
+  131 162 91 611 1082 141 251 321 10573 299 172 151 181 1432 71 141
+  111 161 211 631 521 4896 1872 2043 2853 371 581 571 411 81 101 111
+  161 1472 1172 141 251 141 221 948 241 111 241 581 1482 71 701 3088
+  251 131 71 181 701 181 171 81 91 131 1983 271 181 71 241 421
+  241 691 251 3346 201 331 131 251 91 151 121 1015 181 811 81 81
+  231 221 3604 171 181 231 271 1552 131 111 561 651 6904 531 631 521
+  1182 101 261 321 2894 451 101 951 121 311 2123 1642 131 161 700 311
+  111 91 3415 202 141 611 321 171 291 161 1744 151 891 141 611 641
+  261 121 91 311 131 1422 201 81 181 91 131 341 284 1502 4065 1853
+  714 211 401 181 571
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED

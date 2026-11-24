@@ -6,9 +6,10 @@ in open_ec2_active_findings_scan.sh. Two modes:
   * cost mode (--cost-file): a weight is ceil(baseline elapsed seconds +
     forecast classification seconds); the baseline's old classification is
     retained as conservative overhead.
-  * measured mode (--measured-policy): a weight is a measured scan time (a
-    verification box, else an earlier full-round attempt, else round 1057
-    scaled by its class's measured ratio), with the flags, the two-wave plan,
+  * measured mode (--measured-policy): a weight is a measured scan time (the
+    newest verification box or partial round, else an earlier full-round
+    attempt, else round 1057 scaled by its class's measured ratio), with the
+    flags, step 1's repository list (MG_REPOS_FILE), the plain plan (step 2),
     limits and costs; rules are in the "Measured planning weights" section.
 Weights are scheduling inputs, never acceptance.
 """
@@ -43,23 +44,34 @@ def positive(value: object) -> float:
     return result
 
 
-def launcher_inputs(source: str) -> tuple[list[str], list[str], int]:
-    block = source.split("\nREPOS=(", 1)[1].split("\n)", 1)[0]
-    urls = re.findall(r'^\s*"(https://github\.com/[^"\s]+\.git)"', block, re.M)
-    if not urls or len(set(urls)) != len(urls):
-        raise ValueError("launcher REPOS must be nonempty and unique")
-    basenames = [url.rsplit("/", 1)[1][:-4] for url in urls]
+def pinned_collision_names(source: str) -> set[str]:
     pinned = re.search(r'^PINNED_COLLISION_NAMES="([^"]*)"', source, re.M)
     if pinned is None:
         raise ValueError("missing PINNED_COLLISION_NAMES")
-    collisions = {name for name, n in Counter(basenames).items() if n > 1}
-    collisions.update(pinned[1].split())
+    return set(pinned[1].split())
+
+
+def report_names(urls: list[str], pinned: set[str]) -> list[str]:
+    """The launcher's report names for one URL list (its COLLISION_NAMES rule):
+    a basename under more than one org, or a pinned one, is org-prefixed. A
+    round launched with MG_REPOS_FILE applies the rule to its own list."""
+    basenames = [url.rsplit("/", 1)[1][:-4] for url in urls]
+    collisions = {name for name, n in Counter(basenames).items() if n > 1} | pinned
     names = [
         f"{url.split('/')[-2]}-{name}" if name in collisions else name
         for url, name in zip(urls, basenames, strict=True)
     ]
     if len(set(names)) != len(names):
         raise ValueError("report-name collision")
+    return names
+
+
+def launcher_inputs(source: str) -> tuple[list[str], list[str], int]:
+    block = source.split("\nREPOS=(", 1)[1].split("\n)", 1)[0]
+    urls = re.findall(r'^\s*"(https://github\.com/[^"\s]+\.git)"', block, re.M)
+    if not urls or len(set(urls)) != len(urls):
+        raise ValueError("launcher REPOS must be nonempty and unique")
+    names = report_names(urls, pinned_collision_names(source))
     shards = re.search(r"^NUM_SHARDS=(\d+)$", source, re.M)
     if shards is None or int(shards[1]) < 1:
         raise ValueError("missing positive NUM_SHARDS")
@@ -266,25 +278,52 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 # A second mode, selected by --measured-policy: weights from measured scan
 # times instead of cost forecasts. Inputs are named files only: the round-1057
 # terminal shard logs and developer reports (baseline_reports, as above), the
-# shard folders of an earlier full-round attempt (attempt_results) and one or
-# more verification-box TIMING.tsv files (box_results), plus the policy file
-# (scripts/ec2/measured_weights_policy.json) that holds the rules and limits.
+# shard folders of an earlier full-round attempt (attempt_results), one or
+# more verification-box TIMING.tsv files (box_results), the folders of finished
+# rounds that covered some repositories (partial_round_results, e.g. step 1),
+# plus the policy file (scripts/ec2/measured_weights_policy.json) that holds
+# the rules, limits, prices and step 1's extra repositories.
+# Near-final runs are the boxes (oldest first) and then the partial rounds
+# (oldest first); the newest one that ran a repository speaks for it.
+# Every time is rounded UP to whole seconds: a float to its ceiling; an integer
+# reading (a whole-second clock difference: SCAN_RESULT, wall_s, heartbeats)
+# as recorded; two readings of one scan (the shard log's SCAN_RESULT and the
+# guard's elapsed_seconds) give the larger.
 # Weight of a repository, in this order:
-#   1. near_final: the newest box that completed it (status OK): its wall_s.
+#   1. near_final: the newest near-final run completed it (OK): its time.
 #   2. slower_engine_upper_bound: the attempt completed it: max(attempt
-#      elapsed + the largest excess any near-final measurement showed over its
-#      own attempt time, round-1057 elapsed, any lower bound). The slower
-#      engine's time is not scaled down: the near-final/attempt ratio spans
-#      0.07-0.87 on completed rows and exceeds 1 on short ones.
+#      elapsed + the margin, round-1057 elapsed, any lower bound). The margin
+#      is the largest excess a newest near-final completion showed over its own
+#      completed attempt time: a small allowance for fixed overheads, never
+#      above the policy's attempt_excess_cap_seconds. A larger excess refuses
+#      unless its repository is acknowledged with a reason (--acknowledge-
+#      excess); an acknowledged one is recorded and left out of the margin, and
+#      its own weight is still its newest time. The slower engine's time is
+#      not scaled down: the near-final/attempt ratio spans 0.07-0.87 on
+#      completed rows and exceeds 1 on short ones.
 #   3. unmeasured: no completed scan on either engine: max(round-1057 elapsed
 #      x the largest near-final/round-1057 ratio of its language class (all
 #      classes when the class has no near-final row; never below 1), every
 #      lower bound seen on either engine).
 # A weight never exceeds the scan timeout, which stops the scan; a capped
-# weight is flagged. Flags (each puts the repository alone in wave 1): over
-# the plan limit, an incomplete near-final run, lower bounds only, at or above
-# the doubt threshold without a near-final measurement, and a near-final
-# measurement within the near-limit fraction of the plan limit.
+# weight is flagged. Flags (FLAG_RULES) are reasons for doubt; every repository
+# with a flag other than the informational never_reached, plus the policy's
+# extra repositories, is in step 1's list (at most first_step_max_instances,
+# else the generator refuses), which the launcher runs through MG_REPOS_FILE,
+# one repository per instance. Step 2 is the launcher's plain LPT plan.
+FLAG_RULES = {
+    "planned_over_limit": "its weight before the cap is above the plan limit",
+    "measured_over_limit": "a time on the earlier attempt or a later run (completed, timed out, "
+                           "still running or failed) is above the plan limit, whatever a later run says",
+    "started_not_completed": "a run of it started on the attempt, a box or a partial round and none "
+                             "completed (a failure or cut time is a lower bound only)",
+    "never_reached": "no run of it started on the attempt, a box or a partial round; its weight is an "
+                     "estimate (informational: it does not put the repository in step 1)",
+    "newest_run_incomplete": "its newest near-final run timed out, was cut or failed",
+    "heavy_without_newest_time": "at or above the doubt threshold without a completed near-final time",
+    "newest_time_near_limit": "its completed near-final time is within the near-limit fraction of the plan limit",
+}
+INFORMATIONAL_FLAGS = frozenset({"never_reached"})
 
 MEASURED_POLICY_SCHEMA = "metricguard.measured_weights_policy.v1"
 REPO_STATUS_SCHEMA = "metricguard.repo_status.v1"
@@ -296,6 +335,12 @@ BOX_COMPLETED = frozenset({"OK"})
 BOX_LOWER_BOUND = frozenset({"OVER", "OVER_OUTER", "DEADLINE"})
 BOX_FAILED = frozenset({"FAIL", "KILLED_EARLY", "NO_RESULT"})
 BOX_NOT_RUN = frozenset({"NOT_RUN_DEADLINE", "CLONE_FAILED"})
+# A shard is finished when it holds exactly one of these for its launch.
+TERMINAL_MARKERS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED")
+# Attempt-reader kinds as near-final kinds (a run with no time at all is a
+# failure without seconds, as the box's NO_RESULT).
+PARTIAL_KINDS = {"completed": "completed", "lower_bound": "lower_bound", "failed": "failed",
+                 "no_result": "failed", "not_reached": "not_run"}
 # Dominant code language by round-1057 rows; configuration formats only when
 # a repository has nothing else (the verification kit's lang_class rule).
 LANG_CLASS = {
@@ -320,6 +365,27 @@ def launcher_constant(source: str, name: str) -> float:
     if match is None:
         raise ValueError(f"launcher constant {name} not found")
     return float(match[1])
+
+
+def launcher_volume(source: str) -> dict:
+    """The instance volume the launcher's run-instances call requests."""
+    size = re.findall(r"^DISK_SIZE=([0-9]+)$", source, re.M)
+    ebs = re.findall(r'\\"VolumeSize\\":\$\{DISK_SIZE\},\\"VolumeType\\":\\"([a-z0-9]+)\\",'
+                     r'\\"Iops\\":([0-9]+),\\"Throughput\\":([0-9]+)', source)
+    if len(size) != 1 or len(ebs) != 1 or ebs[0][0] != "gp3":
+        raise ValueError("launcher volume not found: need one DISK_SIZE and one gp3 block-device mapping")
+    return {"type": "gp3", "size_gb": int(size[0]), "iops": int(ebs[0][1]),
+            "throughput_mb_s": int(ebs[0][2])}
+
+
+def volume_usd_per_hour(volume: dict, price: dict) -> float:
+    """gp3 list price per instance-hour: storage, plus IOPS and throughput
+    above the included baseline (policy volume_price)."""
+    month = (volume["size_gb"] * price["usd_per_gb_month"]
+             + max(0, volume["iops"] - price["included_iops"]) * price["usd_per_iops_month"]
+             + max(0, volume["throughput_mb_s"] - price["included_throughput_mb_s"])
+             * price["usd_per_mb_s_month"])
+    return month / price["hours_per_month"]
 
 
 def _seconds(value: object, what: str) -> int:
@@ -385,18 +451,26 @@ def attempt_results(root: Path) -> dict[str, dict]:
             entry = {"shard": shard.name, "raw_status": raw, "url": record.get("url"),
                      "exit_code": record.get("exit_code"), "kind": "not_reached",
                      "seconds": None, "source": source}
+            # Upward rounding (section comment): the guard's float to its
+            # ceiling; with the shard log's integer for the same scan, the
+            # larger reading (the log line on a tie).
+            guard = ([(_seconds(record["elapsed_seconds"], source), source)]
+                     if record.get("elapsed_seconds") is not None else [])
             if name in finals:
                 final, seconds, where = finals[name]
                 kind = {"OK": "completed", "TIMEOUT": "lower_bound"}.get(final, "failed")
+                seconds, where = max([(seconds, where), *guard], key=lambda reading: reading[0])
                 entry.update(kind=kind, seconds=seconds, source=where, raw_status=f"{raw}/{final}")
-            elif raw in ("SCANNED", "EXITED") and record.get("elapsed_seconds") is not None:
+            elif raw in ("SCANNED", "EXITED") and guard:
                 code = record.get("exit_code")
                 kind = ("completed" if code in COMPLETED_EXITS else
                         "lower_bound" if code in TIMEOUT_EXITS else "failed")
-                entry.update(kind=kind, seconds=_seconds(record["elapsed_seconds"], source))
+                entry.update(kind=kind, seconds=guard[0][0])
             elif raw in ("RUNNING", "FAILED", "STARTED"):
-                if name in beats:
-                    entry.update(kind="lower_bound", seconds=beats[name][0], source=beats[name][1])
+                readings = [*([beats[name]] if name in beats else []), *guard]
+                if readings:
+                    seconds, where = max(readings, key=lambda reading: reading[0])
+                    entry.update(kind="lower_bound", seconds=seconds, source=where)
                 else:
                     entry.update(kind="no_result")
             elif raw not in ("NOT_REACHED", "NOT_STARTED"):
@@ -436,8 +510,132 @@ def box_results(path: Path) -> dict[str, dict]:
         result[name] = {"status": status, "kind": kind, "seconds": seconds,
                         "wrapper_seconds": int(row["wrapper_elapsed_s"])
                         if re.fullmatch(r"[0-9]+", row.get("wrapper_elapsed_s") or "") else None,
-                        "source": f"{path}:{number}"}
+                        "source": f"{path}:{number}", "origin": "box"}
     return result
+
+
+def _key_values(text: str) -> list[tuple[str, str]]:
+    """key=value tokens of a one-line launch record or shard marker."""
+    pairs = []
+    for token in text.split():
+        key, sep, value = token.partition("=")
+        if sep and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+            pairs.append((key, value))
+    return pairs
+
+
+def partial_round_results(root: Path, source: str, expected_engine: str | None = None) -> dict:
+    """A finished round that covered some of the launcher's repositories
+    (launched with MG_REPOS_FILE, e.g. step 1), read as the newest measurement
+    of exactly the repositories of its own _corpus.txt.
+
+    The round's own records decide: _corpus.txt (the launcher's
+    printf '%s\\n' of its URL list), each shard's _LAUNCH (round, shard,
+    expected count, engine, attempt), its one terminal marker, repo_status.json
+    and the shard logs read by attempt_results. Report names inside the round
+    follow the launcher's collision rule over the round's own list; results are
+    keyed by the corpus names of the same URLs. Refuses (ValueError): a corpus
+    line that is not a launcher REPOS URL, or repeats; a shard without its
+    launch record or without exactly one terminal marker of that launch (not a
+    finished round); shards that disagree on round or engine; a status whose
+    name, URL, round, engine, attempt or count does not match; a corpus
+    repository without a status; an unknown status; an engine other than
+    expected_engine. Kinds as attempt_results, mapped by PARTIAL_KINDS.
+    """
+    urls, names, _ = launcher_inputs(source)
+    corpus_names = dict(zip(urls, names, strict=True))
+    corpus_path = root / "_corpus.txt"
+    if not corpus_path.is_file():
+        raise ValueError(f"no _corpus.txt in {root} (not a round folder)")
+    raw_corpus = corpus_path.read_bytes()
+    text = raw_corpus.decode()
+    listed = text.split("\n")[:-1]
+    if not text.endswith("\n") or not listed or "" in listed:
+        raise ValueError(f"{corpus_path}: expected one URL per line, newline-terminated, no blank line")
+    if len(set(listed)) != len(listed):
+        raise ValueError(f"duplicate URL in {corpus_path}: {sorted(u for u, n in Counter(listed).items() if n > 1)}")
+    outside = [url for url in listed if url not in corpus_names]
+    if outside:
+        raise ValueError(f"{corpus_path} names URLs outside the launcher corpus: {outside}")
+    round_names = dict(zip(listed, report_names(listed, pinned_collision_names(source)), strict=True))
+    shards = [p for p in root.glob("shard-S*") if p.is_dir()]
+    if not shards or any(not re.fullmatch(r"shard-S[1-9][0-9]*", p.name) for p in shards):
+        raise ValueError(f"no shard folders, or an unexpected one, in {root}")
+    launches: set[tuple[str, str]] = set()
+    seen: dict[str, str] = {}
+    markers: dict[str, str] = {}
+    for shard in sorted(shards, key=lambda p: int(p.name[7:])):
+        launch_path = shard / "_LAUNCH"
+        if not launch_path.is_file():
+            raise ValueError(f"{shard} has no _LAUNCH (not a finished round)")
+        launch_text = launch_path.read_text()
+        launch = dict(_key_values(launch_text))
+        if (not launch_text.startswith("LAUNCH ") or launch.get("shard") != shard.name[6:]
+                or not re.fullmatch(r"[0-9a-f]{40}", launch.get("engine", ""))
+                or not launch.get("attempt") or not launch.get("round")
+                or not re.fullmatch(r"[1-9][0-9]*", launch.get("expected", ""))):
+            raise ValueError(f"incomplete or foreign launch record: {launch_path}")
+        launches.add((launch["round"], launch["engine"]))
+        terminal = [name for name in TERMINAL_MARKERS if (shard / name).is_file()]
+        if len(terminal) != 1:
+            raise ValueError(f"{shard} holds terminal markers {terminal}, not exactly one of "
+                             f"{list(TERMINAL_MARKERS)} (not a finished round)")
+        marker = _key_values((shard / terminal[0]).read_text())
+        if any(key == "attempt" and value != launch["attempt"] for key, value in marker) or any(
+                key in ("engine", "requested_engine") and re.fullmatch(r"[0-9a-f]{40}", value)
+                and value != launch["engine"] for key, value in marker):
+            raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path}")
+        status_path = shard / "repo_status.json"
+        if not status_path.is_file():
+            raise ValueError(f"{shard} has no repo_status.json")
+        status = json.loads(status_path.read_text())
+        records = status.get("repos")
+        if (status.get("schema_version") != REPO_STATUS_SCHEMA or not isinstance(records, list)
+                or len(records) != int(launch["expected"])
+                or any(status.get(key) != launch[key] for key in ("round", "engine", "attempt"))):
+            raise ValueError(f"{status_path} does not match {launch_path}")
+        shard_urls = []
+        for record in records:
+            url, name = record.get("url"), record.get("name")
+            if url not in round_names or name != round_names[url]:
+                raise ValueError(f"{status_path}: {name!r} {url!r} is not a repository of {corpus_path} "
+                                 "under its report name")
+            if url in seen:
+                raise ValueError(f"{url} has a status in both {seen[url]} and {shard.name}")
+            seen[url] = shard.name
+            shard_urls.append(url)
+        listing = shard / "repos.txt"
+        if listing.is_file() and [line for line in listing.read_text().splitlines() if line] != shard_urls:
+            raise ValueError(f"{listing} differs from {status_path}")
+        markers[shard.name] = terminal[0]
+    if len(launches) != 1:
+        raise ValueError(f"shards of {root} disagree on round or engine: {sorted(launches)}")
+    ((round_id, engine),) = launches
+    if round_id != root.name:
+        raise ValueError(f"folder {root} holds round {round_id}")
+    missing = [url for url in listed if url not in seen]
+    if missing:
+        raise ValueError(f"repositories of {corpus_path} without a status: {missing}")
+    manifest_path = root / "ROUND_MANIFEST.json"
+    if manifest_path.is_file():
+        candidate = json.loads(manifest_path.read_text()).get("integration_completeness", {}).get("candidate")
+        if candidate not in (None, engine):
+            raise ValueError(f"{manifest_path} names candidate {candidate}, the launch records {engine}")
+    if expected_engine is not None and expected_engine.lower() != engine:
+        raise ValueError(f"partial round {round_id} scanned engine {engine}, not the expected {expected_engine}")
+    measured = attempt_results(root)
+    records_out = {}
+    for url in listed:
+        entry = measured[round_names[url]]
+        records_out[corpus_names[url]] = {
+            "status": entry["raw_status"], "kind": PARTIAL_KINDS[entry["kind"]],
+            "seconds": entry["seconds"], "wrapper_seconds": None, "source": entry["source"],
+            "origin": "partial_round", "shard_marker": markers[entry["shard"]]}
+    return {"path": str(root), "round": round_id, "engine": engine,
+            "corpus_sha256": hashlib.sha256(raw_corpus).hexdigest(), "repositories": len(listed),
+            "shards": len(shards), "markers": dict(sorted(Counter(markers.values()).items())),
+            "kinds": dict(sorted(Counter(r["kind"] for r in records_out.values()).items())),
+            "records": records_out}
 
 
 def _policy(policy: dict) -> dict:
@@ -447,42 +645,52 @@ def _policy(policy: dict) -> dict:
                 "instance_floor_minutes", "observed_spot_usd_per_hour", "instance_margin",
                 "near_limit_fraction"):
         positive(policy.get(key))
-    for key in ("control_shards", "timeout_kill_after_seconds"):
+    for key in ("timeout_kill_after_seconds", "attempt_excess_cap_seconds", "first_step_max_instances"):
         if isinstance(policy.get(key), bool) or not isinstance(policy.get(key), int) or policy[key] < 0:
             raise ValueError(f"measured policy {key} must be a nonnegative integer")
+    if policy["first_step_max_instances"] < 1:
+        raise ValueError("measured policy first_step_max_instances must be at least 1")
+    for key in ("attempt_excess_cap_basis", "first_step_max_instances_basis"):
+        if not isinstance(policy.get(key), str) or not policy[key]:
+            raise ValueError(f"measured policy needs {key}")
     if policy["plan_limit_seconds"] > policy["scan_timeout_seconds"]:
         raise ValueError("plan limit above the scan timeout")
     for change in policy.get("later_engine_changes", []):
         if not change.get("id") or not change.get("languages") or not change.get("note"):
             raise ValueError("a later engine change needs an id, languages and a note")
+    price = policy.get("volume_price")
+    if not isinstance(price, dict) or not isinstance(price.get("basis"), str) or not price["basis"]:
+        raise ValueError("measured policy needs volume_price with a stated basis")
+    for key in ("usd_per_gb_month", "hours_per_month"):
+        positive(price.get(key))
+    for key in ("included_iops", "usd_per_iops_month", "included_throughput_mb_s", "usd_per_mb_s_month"):
+        value = price.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+                or value < 0:
+            raise ValueError(f"measured policy volume_price {key} must be a nonnegative number")
+    extras = policy.get("step1_extra_repositories", [])
+    if not isinstance(extras, list) or any(
+            not isinstance(e, dict) or not isinstance(e.get("repo"), str) or not e["repo"]
+            or not isinstance(e.get("reason"), str) or not e["reason"] for e in extras):
+        raise ValueError("each step-1 extra repository needs a repo name and a reason")
+    if len({e["repo"] for e in extras}) != len(extras):
+        raise ValueError("a step-1 extra repository is listed twice")
     return policy
 
 
-def lpt_shards(weights: list[int], shards: int, solo: list[bool] | None = None) -> list[list[int]]:
+def lpt_shards(weights: list[int], shards: int) -> list[list[int]]:
     """The launcher's LPT pack (heaviest first, index tie-break, lightest
-    shard, lowest index). With solo flags, flagged repositories first take
-    shards 1..F alone (heaviest first) and those shards take nothing else."""
-    solo = solo or [False] * len(weights)
+    shard, lowest index)."""
     members: list[list[int]] = [[] for _ in range(shards)]
     loads = [0] * shards
-    order = sorted(range(len(weights)), key=lambda i: (-weights[i], i))
-    alone = [i for i in order if solo[i]]
-    if len(alone) >= shards:
-        raise ValueError(f"{len(alone)} solo repositories need more than {shards} shards")
-    for k, index in enumerate(alone):
-        members[k].append(index)
-        loads[k] = weights[index]
-    open_shards = range(len(alone), shards)
-    for index in order:
-        if solo[index]:
-            continue
-        k = min(open_shards, key=lambda j: (loads[j], j))
+    for index in sorted(range(len(weights)), key=lambda i: (-weights[i], i)):
+        k = min(range(shards), key=lambda j: (loads[j], j))
         members[k].append(index)
         loads[k] += weights[index]
     return members
 
 
-def _wave_limits(shards: list[dict], policy: dict, boot: int, upload: int) -> dict:
+def _shard_limits(shards: list[dict], policy: dict, boot: int, upload: int) -> dict:
     heaviest = max(s["planned_seconds"] for s in shards)
     timeout, kill = policy["scan_timeout_seconds"], policy["timeout_kill_after_seconds"]
     margin_rule = math.ceil(policy["instance_margin"] * heaviest / 60) + boot + upload
@@ -503,9 +711,43 @@ def _wave_limits(shards: list[dict], policy: dict, boot: int, upload: int) -> di
             "MG_SCAN_TIMEOUT": timeout}
 
 
+def _one_repo_limits(weights: list[int], policy: dict, boot: int, upload: int) -> dict:
+    """Limits for instances that each scan one repository (step 1). The scan
+    stops at the timeout plus the kill allowance, so that bound is the worst
+    case; the margin rule (1.5 x a shard of several estimated weights) adds
+    nothing beyond it and is not applied."""
+    timeout, kill = policy["scan_timeout_seconds"], policy["timeout_kill_after_seconds"]
+    heaviest = max(weights)
+    check = math.ceil(heaviest / 60) + boot + upload
+    timeout_rule = math.ceil((timeout + kill) / 60) + boot + upload
+    minimum = max(check, timeout_rule, int(policy["instance_floor_minutes"]))
+    return {"heaviest_shard_seconds": heaviest, "launcher_limits_check_minutes": check,
+            "margin_rule_minutes": None,
+            "margin_rule_note": "not applied: one repository per instance, stopped at the timeout plus the kill",
+            "timeout_rule_minutes": timeout_rule,
+            "floor_minutes": int(policy["instance_floor_minutes"]),
+            "MG_INSTANCE_MAX_MINUTES_minimum": minimum,
+            "MG_INSTANCE_MAX_MINUTES": math.ceil(minimum / 30) * 30,
+            "MG_SCAN_TIMEOUT": timeout}
+
+
+def _step_costs(hours: float, cap_hours: float, prices: dict, volume_rate: float) -> tuple[dict, dict]:
+    """USD by instance price, the volume included; and the volume's part."""
+    by_price = {label: {"expected": round(hours * (price + volume_rate), 2),
+                        "every_instance_to_its_limit": round(cap_hours * (price + volume_rate), 2)}
+                for label, price in prices.items()}
+    return by_price, {"usd_per_instance_hour": round(volume_rate, 5),
+                      "expected": round(hours * volume_rate, 2),
+                      "every_instance_to_its_limit": round(cap_hours * volume_rate, 2)}
+
+
 def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[dict],
-                      policy: dict) -> dict:
+                      policy: dict, acknowledged: dict[str, str] | None = None) -> dict:
+    """boxes: near-final runs, oldest first (box_results, then the records of
+    partial_round_results). acknowledged: repository -> reason for an excess
+    above the policy cap (--acknowledge-excess)."""
     policy = _policy(policy)
+    acknowledged = dict(acknowledged or {})
     urls, names, shard_count = launcher_inputs(source)
     for what, table in (("baseline", baseline), ("attempt", attempt)):
         if set(table) != set(names):
@@ -517,13 +759,23 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     for box in boxes:
         if set(box) - set(names):
             raise ValueError(f"box repositories outside the launcher: {sorted(set(box) - set(names))}")
+    extras = {e["repo"]: e["reason"] for e in policy.get("step1_extra_repositories", [])}
+    if set(extras) - set(names):
+        raise ValueError(f"step-1 extra repositories outside the launcher: {sorted(set(extras) - set(names))}")
+    if set(acknowledged) - set(names):
+        raise ValueError("--acknowledge-excess names repositories outside the launcher: "
+                         f"{sorted(set(acknowledged) - set(names))}")
+    if any(not isinstance(reason, str) or not reason.strip() for reason in acknowledged.values()):
+        raise ValueError("--acknowledge-excess needs a non-empty reason for each repository")
     boot = int(launcher_constant(source, "BOOTSTRAP_RESERVE_MINUTES"))
     upload = int(launcher_constant(source, "UPLOAD_RESERVE_MINUTES"))
     prices = {"observed_spot": float(policy["observed_spot_usd_per_hour"]),
               "launcher_spot_estimate": launcher_constant(source, "SPOT_HOURLY_USD"),
               "on_demand_ceiling": launcher_constant(source, "ONDEMAND_HOURLY_USD")}
+    volume = launcher_volume(source)
+    volume_rate = volume_usd_per_hour(volume, policy["volume_price"])
     limit, timeout = policy["plan_limit_seconds"], policy["scan_timeout_seconds"]
-    # The newest box that ran a repository speaks for it (boxes oldest first).
+    # The newest near-final run that ran a repository speaks for it.
     near: dict[str, dict] = {}
     for box in boxes:
         for name, record in box.items():
@@ -532,18 +784,41 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     box_seen = {name: record for box in boxes for name, record in box.items()}
     classes = {name: lang_class(baseline[name]["languages"]) for name in names}
     ratios: dict[str, list[float]] = {}
-    excess = []
+    pairs = []
     for name, record in near.items():
         if record["kind"] == "completed":
             ratios.setdefault(classes[name], []).append(
                 record["seconds"] / baseline[name]["baseline_wall_seconds"])
             if attempt[name]["kind"] == "completed":
-                excess.append(record["seconds"] - attempt[name]["seconds"])
+                pairs.append({"repo": name, "excess_seconds": record["seconds"] - attempt[name]["seconds"],
+                              "newer_seconds": record["seconds"], "newer_source": record["source"],
+                              "attempt_seconds": attempt[name]["seconds"],
+                              "attempt_source": attempt[name]["source"]})
     if not ratios:
         raise ValueError("no completed near-final measurement")
     every = max(r for v in ratios.values() for r in v)
     class_ratio = {c: max(max(v), 1.0) for c, v in ratios.items()}
-    attempt_excess = max([0, *excess])
+    # The margin is a small allowance for fixed overheads, capped by policy.
+    # An excess above the cap is a regression of that repository: it refuses
+    # unless acknowledged, and an acknowledged one stays out of the margin.
+    excess_cap = policy["attempt_excess_cap_seconds"]
+    over = sorted((p for p in pairs if p["excess_seconds"] > excess_cap),
+                  key=lambda p: (-p["excess_seconds"], p["repo"]))
+    unacknowledged = [p for p in over if p["repo"] not in acknowledged]
+    if unacknowledged:
+        raise ValueError(
+            f"attempt excess above the cap ({excess_cap} s): " + "; ".join(
+                f"{p['repo']} newer {p['newer_seconds']} s ({p['newer_source']}) against attempt "
+                f"{p['attempt_seconds']} s ({p['attempt_source']}), excess {p['excess_seconds']} s"
+                for p in unacknowledged)
+            + ". Investigate, or acknowledge each with --acknowledge-excess <repo> <reason>")
+    stray = sorted(set(acknowledged) - {p["repo"] for p in over})
+    if stray:
+        raise ValueError(f"--acknowledge-excess for repositories without an excess above the cap "
+                         f"({excess_cap} s): {stray}")
+    counted = [p for p in pairs if p["repo"] not in acknowledged]
+    margin_from = max(counted, key=lambda p: (p["excess_seconds"], p["repo"]), default=None)
+    attempt_excess = max(0, margin_from["excess_seconds"]) if margin_from else 0
     rows = []
     for index, (url, name) in enumerate(zip(urls, names, strict=True)):
         base, att, box = baseline[name], attempt[name], near.get(name)
@@ -566,17 +841,30 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
                           ("round1057", r1057, base["log"]), *lower]
         basis, uncapped, _ = max(candidates, key=lambda c: (c[1], c[0]))
         weight = min(uncapped, timeout)
+        # Every run on the attempt's engine or later: the attempt, each box,
+        # each partial round (not only the newest one).
+        runs = [rec for rec in (att, *(b.get(name) for b in boxes)) if rec]
+        timed = [(rec["seconds"], rec["source"]) for rec in runs
+                 if rec["kind"] in ("completed", "lower_bound", "failed") and rec["seconds"]]
+        recent_max = max(timed, key=lambda reading: reading[0], default=(None, ""))
         flags = []
         if uncapped > limit:
-            flags.append("over_plan_limit")
+            flags.append("planned_over_limit")
+        if recent_max[0] is not None and recent_max[0] > limit:
+            flags.append("measured_over_limit")
+        if not any(rec["kind"] == "completed" for rec in runs):
+            # A run that started (failed, timed out, cut, or still running
+            # without a time) is doubt; no run at all is only an estimate.
+            started = any(rec["kind"] in ("lower_bound", "failed", "no_result") for rec in runs)
+            flags.append("started_not_completed" if started else "never_reached")
         if box and box["kind"] != "completed":
-            flags.append(f"near_final_{box['kind']}")
-        if time_class == "unmeasured" and any(c[0].endswith("_lower_bound") for c in lower):
-            flags.append("lower_bounds_only")
+            flags.append("newest_run_incomplete")
         if time_class != "near_final" and weight >= policy["doubt_threshold_seconds"]:
-            flags.append("no_near_final_and_heavy")
+            flags.append("heavy_without_newest_time")
         if time_class == "near_final" and weight >= policy["near_limit_fraction"] * limit:
-            flags.append("near_final_within_margin_of_limit")
+            flags.append("newest_time_near_limit")
+        step1_reasons = [*(f for f in flags if f not in INFORMATIONAL_FLAGS),
+                         *([f"extra: {extras[name]}"] if name in extras else [])]
         languages = base["languages"]
         changes = [
             f"{c['id']}(" + ",".join(f"{lang}:{languages[lang]}" for lang in c["languages"]
@@ -584,55 +872,61 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
             for c in policy.get("later_engine_changes", [])
             if any(languages.get(lang) for lang in c["languages"])
         ]
-        seen = box_seen.get(name)
+        seen = near.get(name) or box_seen.get(name)
         rows.append({
             "index": index, "repo": name, "url": url, "lang_class": classes[name],
             "rows": base["rows"], "languages": languages, "later_changes": changes,
             "round1057_seconds": r1057, "round1057_source": f"{base['log']}:{base.get('log_line', '')}",
             "attempt": {k: att[k] for k in ("shard", "raw_status", "kind", "seconds", "exit_code", "source")},
-            "box": seen and {k: seen[k] for k in ("status", "kind", "seconds", "wrapper_seconds", "source")},
+            "box": seen and {k: seen[k] for k in ("status", "kind", "seconds", "wrapper_seconds", "source",
+                                                  "origin")},
+            "recent_max_seconds": recent_max[0], "recent_max_source": recent_max[1],
             "time_class": time_class, "weight_basis": basis, "uncapped_seconds": uncapped,
             "weight_seconds": weight, "capped_at_scan_timeout": uncapped > timeout,
-            "flags": flags, "solo": bool(flags),
+            "flags": flags, "step1": bool(step1_reasons), "step1_reasons": step1_reasons,
         })
     weights = [r["weight_seconds"] for r in rows]
 
     def describe(members: list[list[int]]) -> list[dict]:
         return [{"shard": k + 1, "planned_seconds": sum(weights[i] for i in group),
                  "planned_minutes": sum(weights[i] for i in group) // 60,
-                 "repos": [{"name": rows[i]["repo"], "weight_seconds": weights[i],
+                 "repos": [{"name": rows[i]["repo"], "url": rows[i]["url"], "weight_seconds": weights[i],
                             "time_class": rows[i]["time_class"], "flags": rows[i]["flags"]}
                            for i in group]}
                 for k, group in enumerate(members)]
 
+    # Step 2: one ordinary launch of the launcher's plain LPT plan.
     launcher_plan = describe(lpt_shards(weights, shard_count))
-    plan = describe(lpt_shards(weights, shard_count, [r["solo"] for r in rows]))
-    solo_count = sum(r["solo"] for r in rows)
-    ordinary = plan[solo_count:]
-    unmeasured = {r["repo"] for r in rows if r["time_class"] == "unmeasured"}
-    controls = sorted(ordinary, key=lambda s: (-sum(x["name"] in unmeasured for x in s["repos"]),
-                                               -s["planned_seconds"], s["shard"]))
-    control_ids = {s["shard"] for s in controls[:policy["control_shards"]]}
-    for shard in plan:
-        shard["wave"] = 1 if shard["shard"] <= solo_count or shard["shard"] in control_ids else 2
-        shard["role"] = ("solo" if shard["shard"] <= solo_count else
-                         "control" if shard["shard"] in control_ids else "ordinary")
-    waves = {}
-    # "launcher": one launch of the launcher's own plan (what exists today);
-    # "1" and "2": the two waves of the solo plan.
-    for wave in ("launcher", 1, 2):
-        members = launcher_plan if wave == "launcher" else [s for s in plan if s["wave"] == wave]
-        limits = _wave_limits(members, policy, boot, upload) if members else None
-        hours = sum(s["planned_seconds"] / 3600 + boot / 60 for s in members)
-        cap_hours = len(members) * limits["MG_INSTANCE_MAX_MINUTES"] / 60 if limits else 0
-        waves[str(wave)] = {
-            "shards": [s["shard"] for s in members], "instances": len(members),
-            "flagged": [r["name"] for s in members for r in s["repos"] if r["flags"]],
-            "planned_hours": sum(s["planned_seconds"] for s in members) / 3600, "limits": limits,
-            "expected_instance_hours": hours, "limit_instance_hours": cap_hours,
-            "cost_usd": {label: {"expected": round(hours * price, 2), "every_instance_to_its_limit":
-                                 round(cap_hours * price, 2)} for label, price in prices.items()},
-        }
+    limits2 = _shard_limits(launcher_plan, policy, boot, upload)
+    hours2 = sum(s["planned_seconds"] / 3600 + boot / 60 for s in launcher_plan)
+    cap2 = len(launcher_plan) * limits2["MG_INSTANCE_MAX_MINUTES"] / 60
+    cost2, volume2 = _step_costs(hours2, cap2, prices, volume_rate)
+    # Step 1: every flagged repository plus the policy's extras, heaviest
+    # first, one per instance (MG_REPOS_FILE with MG_NUM_SHARDS = its count).
+    first = sorted((r for r in rows if r["step1"]), key=lambda r: (-r["weight_seconds"], r["index"]))
+    if len(first) > policy["first_step_max_instances"]:
+        raise ValueError(f"step 1 would have {len(first)} instances, {len(first) - policy['first_step_max_instances']} "
+                         f"over first_step_max_instances={policy['first_step_max_instances']}; nothing is written")
+    limits1 = _one_repo_limits([r["weight_seconds"] for r in first], policy, boot, upload) if first else None
+    hours1 = sum(r["weight_seconds"] / 3600 + boot / 60 for r in first)
+    cap1 = len(first) * limits1["MG_INSTANCE_MAX_MINUTES"] / 60 if limits1 else 0
+    cost1, volume1 = _step_costs(hours1, cap1, prices, volume_rate)
+    steps = {
+        "1": {"how": "MG_REPOS_FILE=<this list, heaviest first> MG_NUM_SHARDS=<its length>, its own round id: "
+                     "the launcher's contiguous split by count puts one repository on each instance",
+              "instances": len(first),
+              "repos": [{"name": r["repo"], "url": r["url"], "weight_seconds": r["weight_seconds"],
+                         "time_class": r["time_class"], "reasons": r["step1_reasons"]} for r in first],
+              "planned_hours": sum(r["weight_seconds"] for r in first) / 3600, "limits": limits1,
+              "expected_instance_hours": hours1, "limit_instance_hours": cap1,
+              "cost_usd": cost1, "volume_cost_usd": volume1},
+        "2": {"how": "one ordinary launch of the whole corpus (no MG_REPOS_FILE, no MG_NUM_SHARDS): "
+                     "the launcher's plain LPT plan, launcher_lpt_plan",
+              "instances": len(launcher_plan), "shards": [s["shard"] for s in launcher_plan],
+              "planned_hours": sum(s["planned_seconds"] for s in launcher_plan) / 3600, "limits": limits2,
+              "expected_instance_hours": hours2, "limit_instance_hours": cap2,
+              "cost_usd": cost2, "volume_cost_usd": volume2},
+    }
     completed_pairs = [(near[n]["seconds"], attempt[n]["seconds"]) for n in near
                        if near[n]["kind"] == "completed" and attempt[n]["kind"] == "completed"
                        and attempt[n]["seconds"] >= 1000]
@@ -650,16 +944,27 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
             for c, v in sorted(ratios.items())},
         "all_classes_ratio": round(max(every, 1.0), 3),
         "attempt_excess_seconds": attempt_excess,
+        "attempt_excess": {
+            "cap_seconds": excess_cap, "margin_seconds": attempt_excess, "margin_from": margin_from,
+            "pairs_counted": len(counted),
+            "acknowledged": [{**p, "reason": acknowledged[p["repo"]]} for p in over]},
         "unscaled_policy": "slower-engine times are used unscaled (plus the excess); see the scaled variant",
         "scaled_variant": {"ratio": scale, "applies_to": "slower_engine_upper_bound rows of at least 1,000 s",
                            "basis": "largest near-final/attempt ratio over completed pairs of at least 1,000 s",
                            "total_weight_seconds": scaled_total},
         "counts": dict(Counter(r["time_class"] for r in rows)),
+        "flag_rules": FLAG_RULES, "informational_flags": sorted(INFORMATIONAL_FLAGS),
+        "flag_counts": dict(sorted(Counter(f for r in rows for f in r["flags"]).items())),
         "flagged": [r["repo"] for r in sorted(rows, key=lambda r: (-r["weight_seconds"], r["index"]))
-                    if r["solo"]],
+                    if set(r["flags"]) - INFORMATIONAL_FLAGS],
+        "never_reached": [r["repo"] for r in sorted(rows, key=lambda r: (-r["weight_seconds"], r["index"]))
+                          if "never_reached" in r["flags"]],
+        "step1": [r["name"] for r in steps["1"]["repos"]],
         "reserves_minutes": {"bootstrap": boot, "upload": upload},
         "prices_usd_per_hour": prices,
-        "launcher_lpt_plan": launcher_plan, "plan": plan, "waves": waves,
+        "volume": {**volume, "usd_per_instance_hour": round(volume_rate, 5),
+                   "price_basis": policy["volume_price"]["basis"]},
+        "launcher_lpt_plan": launcher_plan, "steps": steps,
         "repos": rows,
     }
 
@@ -667,27 +972,29 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
 TIMES_COLUMNS = (
     "index", "repo", "lang_class", "r1057_rows", "rust_rows", "ts_js_rows", "csharp_rows",
     "r1057_s", "r1057_source", "attempt_shard", "attempt_status", "attempt_kind", "attempt_s",
-    "attempt_source", "box_status", "box_wall_s", "box_wrapper_s", "box_source", "later_changes",
+    "attempt_source", "newest_run_origin", "newest_run_status", "newest_run_s", "newest_run_wrapper_s",
+    "newest_run_source", "recent_max_s", "recent_max_source", "later_changes",
     "time_class", "weight_s", "weight_basis", "uncapped_s", "capped_at_scan_timeout", "flags",
-    "plan_shard", "wave",
+    "step1", "step1_reasons", "plan_shard",
 )
 
 
 def times_tsv(manifest: dict) -> str:
-    where = {r["name"]: (s["shard"], s["wave"]) for s in manifest["plan"] for r in s["repos"]}
+    where = {r["name"]: s["shard"] for s in manifest["launcher_lpt_plan"] for r in s["repos"]}
     out = ["\t".join(TIMES_COLUMNS)]
     for r in manifest["repos"]:
         langs, att, box = r["languages"], r["attempt"], r["box"] or {}
-        shard, wave = where[r["repo"]]
         values = [
             r["index"], r["repo"], r["lang_class"], r["rows"], langs.get("rust", 0),
             langs.get("typescript", 0) + langs.get("javascript", 0), langs.get("csharp", 0),
             r["round1057_seconds"], r["round1057_source"], att["shard"], att["raw_status"], att["kind"],
             att["seconds"] if att["seconds"] is not None else "", att["source"],
-            box.get("status", ""), box.get("seconds") or "", box.get("wrapper_seconds") or "",
-            box.get("source", ""), ";".join(r["later_changes"]), r["time_class"], r["weight_seconds"],
+            box.get("origin", ""), box.get("status", ""), box.get("seconds") or "",
+            box.get("wrapper_seconds") or "", box.get("source", ""),
+            r["recent_max_seconds"] if r["recent_max_seconds"] is not None else "", r["recent_max_source"],
+            ";".join(r["later_changes"]), r["time_class"], r["weight_seconds"],
             r["weight_basis"], r["uncapped_seconds"], int(r["capped_at_scan_timeout"]),
-            ";".join(r["flags"]), shard, wave,
+            ";".join(r["flags"]), int(r["step1"]), ";".join(r["step1_reasons"]), where[r["repo"]],
         ]
         out.append("\t".join(str(v) for v in values))
     return "\n".join(out) + "\n"
@@ -695,14 +1002,29 @@ def times_tsv(manifest: dict) -> str:
 
 def plan_json(manifest: dict) -> dict:
     return {
-        "schema_version": "metricguard.round_wave_plan.v1",
+        "schema_version": "metricguard.round_two_step_plan.v1",
         "weights_sha256": manifest["weights_sha256"],
-        "placement": "flagged repositories alone in shards 1..F (heaviest first), then the launcher's LPT over the rest",
-        "waves": manifest["waves"],
-        "shards": [{"shard": s["shard"], "wave": s["wave"], "role": s["role"],
-                    "planned_seconds": s["planned_seconds"], "planned_minutes": s["planned_minutes"],
-                    "repos": s["repos"]} for s in manifest["plan"]],
+        "launcher": "open_ec2_active_findings_scan.sh starts one plan per launch: step 1 through its "
+                    "MG_REPOS_FILE path under its own round id, step 2 as one ordinary launch (the plain "
+                    "LPT plan below); there is no wave feature",
+        "step1": manifest["steps"]["1"],
+        "step2": {**manifest["steps"]["2"], "shards": manifest["launcher_lpt_plan"]},
+        "volume": manifest["volume"],
+        "partial_rounds": [{k: p[k] for k in ("path", "round", "engine", "corpus_sha256")}
+                           for p in manifest.get("inputs", {}).get("partial_rounds", [])],
     }
+
+
+def step1_repos_file(manifest: dict) -> str:
+    """Step 1's MG_REPOS_FILE: the exact corpus URLs, heaviest first, one per
+    line, newline-terminated, nothing else. The launcher keeps every line that
+    starts with https:// whole, so this text equals the round's _corpus.txt."""
+    urls = [r["url"] for r in manifest["steps"]["1"]["repos"]]
+    if not urls:
+        raise ValueError("step 1 has no repository")
+    if any(not re.fullmatch(r"https://github\.com/[^\s]+\.git", url) for url in urls):
+        raise ValueError("a step-1 URL is not a plain corpus URL")
+    return "".join(f"{url}\n" for url in urls)
 
 
 def main() -> None:
@@ -719,28 +1041,55 @@ def main() -> None:
                         help="measured mode: shard folders of an earlier full-round attempt")
     parser.add_argument("--box-timing", type=Path, action="append", default=[],
                         help="measured mode: a verification box's TIMING.tsv; repeat oldest first")
+    parser.add_argument("--partial-round", type=Path, action="append", default=[],
+                        help="measured mode: a finished round folder that covered some repositories "
+                             "(MG_REPOS_FILE, e.g. step 1); newer than every --box-timing; repeat oldest first")
+    parser.add_argument("--partial-round-engine",
+                        help="measured mode: refuse a --partial-round whose launch record names another "
+                             "engine commit (full 40-hex SHA)")
+    parser.add_argument("--acknowledge-excess", nargs=2, action="append", default=[],
+                        metavar=("REPO", "REASON"),
+                        help="measured mode: accept REPO's newer run exceeding its attempt time by more "
+                             "than attempt_excess_cap_seconds, for the stated REASON (recorded verbatim); "
+                             "REPO is left out of the margin")
     parser.add_argument("--times-tsv", type=Path, help="measured mode: per-repository time table")
-    parser.add_argument("--plan-json", type=Path, help="measured mode: the two-wave plan")
+    parser.add_argument("--plan-json", type=Path, help="measured mode: step 1 and step 2 (the plain plan)")
+    parser.add_argument("--step1-repos", type=Path,
+                        help="measured mode: step 1's MG_REPOS_FILE (corpus URLs, heaviest first)")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--write-launcher", action="store_true")
     args = parser.parse_args()
     measured = args.measured_policy is not None
     if measured and (args.cost_file or args.pins_file or not args.attempt or not args.box_timing):
         parser.error("--measured-policy needs --attempt and --box-timing, and no --cost-file/--pins-file")
-    if not measured and (args.cost_file is None or args.attempt or args.box_timing
-                         or args.times_tsv or args.plan_json):
+    if not measured and (args.cost_file is None or args.attempt or args.box_timing or args.partial_round
+                         or args.partial_round_engine or args.times_tsv or args.plan_json
+                         or args.step1_repos or args.acknowledge_excess):
         parser.error("cost mode needs --cost-file and takes no measured-mode option")
+    acknowledged: dict[str, str] = {}
+    for repo, reason in args.acknowledge_excess:
+        if repo in acknowledged or not reason.strip():
+            parser.error("--acknowledge-excess takes each repository once, with a non-empty reason")
+        acknowledged[repo] = reason
+    if args.partial_round_engine is not None and (
+            not args.partial_round or not re.fullmatch(r"[0-9a-fA-F]{40}", args.partial_round_engine)):
+        parser.error("--partial-round-engine needs --partial-round and a full 40-hex commit")
     source = args.launcher.read_text()
     try:
         if measured:
-            boxes = [box_results(path) for path in args.box_timing]
+            partials = [partial_round_results(path, source, args.partial_round_engine)
+                        for path in args.partial_round]
+            boxes = [box_results(path) for path in args.box_timing] + [p["records"] for p in partials]
             manifest = measured_generate(
                 source, baseline_reports(args.round), attempt_results(args.attempt), boxes,
-                json.loads(args.measured_policy.read_text()))
+                json.loads(args.measured_policy.read_text()), acknowledged)
             manifest["inputs"] = {
                 "policy": str(args.measured_policy), "policy_sha256": digest(args.measured_policy),
                 "rounds": [str(p) for p in args.round], "attempt": str(args.attempt),
                 "box_timing": [{"path": str(p), "sha256": digest(p)} for p in args.box_timing],
+                "partial_rounds": [{k: v for k, v in p.items() if k != "records"} for p in partials],
+                "partial_round_engine": args.partial_round_engine,
+                "acknowledge_excess": [{"repo": repo, "reason": reason} for repo, reason in acknowledged.items()],
             }
         else:
             costs = json.loads(args.cost_file.read_text())
@@ -757,13 +1106,18 @@ def main() -> None:
                                  flags=re.M | re.S)
         if count != 1:
             raise ValueError("expected exactly one positional weight block")
-        args.manifest.write_text(json.dumps(manifest, indent=2) + "\n")
+        # Everything is computed before the first write, so a refusal writes nothing.
+        outputs = [(args.manifest, json.dumps(manifest, indent=2) + "\n")]
         if args.times_tsv:
-            args.times_tsv.write_text(times_tsv(manifest))
+            outputs.append((args.times_tsv, times_tsv(manifest)))
         if args.plan_json:
-            args.plan_json.write_text(json.dumps(plan_json(manifest), indent=2) + "\n")
+            outputs.append((args.plan_json, json.dumps(plan_json(manifest), indent=2) + "\n"))
+        if args.step1_repos:
+            outputs.append((args.step1_repos, step1_repos_file(manifest)))
         if args.write_launcher:
-            args.launcher.write_text(updated)
+            outputs.append((args.launcher, updated))
+        for path, text in outputs:
+            path.write_text(text)
         print(block)
     except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
         parser.exit(2, f"weight generation refused: {exc}\n")
