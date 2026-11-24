@@ -15,10 +15,10 @@
 # Uses c7g.8xlarge (32 vCPU, 64GB RAM) — ARM64 Graviton3.
 # 40 shards × 32 vCPU = 1,280 vCPU total (fits the 2,600-vCPU spot quota).
 # Workers: 30 per shard (32 cores, 2 reserved for OS + SSA engines).
-# Sharding: LPT (longest-processing-time) bin-packing by per-repo baseline
-#   EC2 wall plus forecast classification (REPO_WEIGHTS_SEC; round1057 rows
-#   and L112 measured host means scaled to EC2). See the regeneration recipe
-#   above the table. Estimates must be refreshed when classifier costs change.
+# Sharding: LPT (longest-processing-time) bin-packing by per-repo measured
+#   EC2 scan time (REPO_WEIGHTS_SEC; verification box, earlier round-1058
+#   attempt, round 1057). See the regeneration recipe above the table.
+#   Regenerate whenever a box or round adds measurements.
 #   Repos scan SEQUENTIALLY within a shard, so a
 #   shard's wall == sum of its repos' scan times; LPT assigns each repo
 #   (heaviest first) to the currently-lightest shard. Deterministic (stable
@@ -840,98 +840,94 @@ REPOS=(
   "https://github.com/RocketChat/Rocket.Chat.git"  # r953
 )
 
-# ── REPO_WEIGHTS_SEC — scan + classification forecast (seconds) ─────────
+# ── REPO_WEIGHTS_SEC — measured planning weights (seconds) ────────────────
 # ONE integer per REPOS[] entry, SAME ORDER (437 values). Repos run
-# sequentially inside a shard; LPT sums these scheduling estimates, which are
-# NOT new EC2 measurements. Regenerated 2026-11-03 (L126) from the 854b6de64 canary.
-# Formula: ceil(round1057 SCAN_RESULT elapsed + estimated classification).
-# Keep the old classification inside the baseline wall as conservative overhead.
+# sequentially inside a shard; LPT sums these planning weights. Regenerated
+# 2026-11-24 (ROUND-PREP) from measured EC2 scan times; it replaces the
+# 2026-11-03 L126 cost forecast (144,533 s in all), which under-predicted
+# the earlier round-1058 attempt by a factor of about 4.
 #
-# L126 cost input (canary-final-854b6de64-20261103T152436Z, one repo per
-# c7g.8xlarge): canary repos carry same-repo per-language rates that make the
-# formula reproduce their SCAN_RESULT elapsed (projections flagged in the cost
-# file). Every other repo except vscode is a flagged upper-bound proxy: its
-# L118c weight scaled by the largest canary actual/plan ratio among canary
-# repos of its dominant language (round1057 rows), or the largest over all
-# canary repos when none shares it. vscode's and every C++ rate are kept. The
-# L118c input described below is the base those proxies scale.
+# Inputs (named files only; the generator reads nothing else):
+#   * the verification box of 2026-11-22 (engine 61c826736e, c7g.8xlarge
+#     spot, one repository at a time, 30 workers): its TIMING.tsv;
+#   * the earlier round-1058 attempt (engine e7d12163, 2026-11-07): its shard
+#     folders (repo_status.json, terminal shard-S<N>.log SCAN_RESULT,
+#     heartbeat.json and live-log SCAN_WRAPPER_HEARTBEAT of running scans);
+#   * round 1057 (main + S25 supplement): SCAN_RESULT elapsed and the
+#     developer reports' rows by language (baseline_reports below);
+#   * scripts/ec2/measured_weights_policy.json: limits, thresholds and the
+#     engine changes after the newest box (rules only, no times).
+# Weight of a repository, first rule that applies:
+#   1. near_final: the newest box completed it (OK): its wall_s;
+#   2. slower_engine_upper_bound: the attempt completed it: max(attempt
+#      elapsed + the largest excess a box measurement showed over its own
+#      attempt time, round-1057 elapsed, any lower bound). Not scaled down:
+#      box/attempt spans 0.07-0.87 on completed rows and exceeds 1 on short
+#      ones; the manifest prints the scaled variant's total for comparison;
+#   3. unmeasured: max(round-1057 elapsed x the largest box/round-1057 ratio
+#      of its language class (all classes if the class has no box row; never
+#      below 1), every lower bound or failure time on either engine).
+# No weight exceeds the policy's scan timeout (the scan is stopped there);
+# a capped weight is flagged. Flagged repositories (over 7,200 s, incomplete
+# on the box, lower bounds only, >= the doubt threshold without a box time,
+# or a box time within 10% of 7,200 s) are listed in the manifest with their
+# reasons; the manifest's two-wave plan puts each alone in wave 1.
 #
-# Cost input: L112 continuation_c/cost-and-projection.json plus L112D head
-# C++ costs via projections.host_language_costs and pooled_language_host_costs.
-# Use each measured repo/language mean; other C++ repos use the higher mean
-# (mongo, 0.010851602498053883 host s/row). vscode uses its merged-engine mean
-# (L112E, 22.2136 host s/row on its first 31 classified rows, repo_costs). The
-# TypeScript rows of every TypeScript repo above the pooled TS sample's largest
-# repo (opentelemetry-js-contrib, 125 round1057 TS rows) use vscode's mean via
-# repo_language_upper_bound_proxies, flagged conservative_upper_bound; smaller
-# TS repos keep the pooled mean. The derived cost input retains source paths
-# and hashes; other incomplete later samples retain the earlier L112c rates.
-# Convert host mean
-# seconds/row with ec2_to_host_ratio. Precedence: same-repo language sample
-# (projections.host_language_costs), same-repo final total / classified
-# (repo_costs), upper-bound proxy, pooled_language_host_costs.host_mean_seconds,
-# then the fallback, only for still-unmeasured languages: the highest measured
-# mean, or an explicit cost-file fallback with its basis (L118c keeps L118b's
-# 6.468180052856311). The last case is explicitly flagged in the
-# generated manifest, never treated as zero. Refused sample rows are extrapolated
-# at the evaluable mean and remain disclosed; small ordered samples are forecasts.
-#
-# Regenerate when classifier costs change; COST_FILE is the derived input
-# retaining L112c costs plus the later measured C++ and vscode rates:
+# Regenerate (no network; one command; add a --box-timing for each newer box,
+# oldest first, and point --attempt at the newest full-round attempt):
 #   python3 scripts/ec2/generate_active_findings_weights.py \
-#     --cost-file "$COST_FILE" \
+#     --measured-policy scripts/ec2/measured_weights_policy.json \
 #     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
 #     --round "$REPORTS/scans/round1057-r7-s25-main-035864bfe-20260925T0723Z" \
-#     --pins-file "$ROUND1057_PINS" --manifest "$OUTPUT/weights.json" \
-#     --write-launcher
-# REPORTS is the main checkout's Reports directory; a source-only lane must use
-# that absolute path. The manifest retains every report path, hash, source commit,
-# language count, baseline wall, chosen rate, uncertainty and shard assignment.
-# Read only terminal ROOT shard-S<N>.log, not .live.log or attempt-* archives.
-# Report rows come from the matching mg_<repo>.dev.json findings (not grouped
-# public projections); bind provenance.source.repository_commit to the pins.
-# Names follow COLLISION_NAMES and PINNED_COLLISION_NAMES below: in particular
-# hashicorp-go-metrics stays prefixed and trigger.dev keeps its dotted basename.
-# Missing/duplicate terminal results, row-count or source-pin mismatches refuse
-# generation. The emitted count must equal REPOS before writing the table.
+#     --attempt "$LANES/perf1058/evidence/r1058_s3_logs" \
+#     --box-timing "$LANES/coordinator-host-runs/verify-box-20261122-results/box/TIMING.tsv" \
+#     --manifest "$OUTPUT/weights.json" --times-tsv "$OUTPUT/measured_times.tsv" \
+#     --plan-json "$OUTPUT/plan.json" --write-launcher
+# REPORTS is the main checkout's Reports directory; LANES the lanes folder
+# (/Users/yossi/mg-worktrees.noindex/r7rec-20261023/_lanes). Names follow
+# COLLISION_NAMES and PINNED_COLLISION_NAMES below (hashicorp-go-metrics stays
+# prefixed, trigger.dev keeps its dotted basename); every input must cover
+# exactly the launcher's names, and an attempt URL must match its REPOS entry.
+# The cost mode (--cost-file) remains for forecasts from classifier samples.
 #
 # Launch limits are explicit overrides, not silent changes to existing defaults.
-# Recompute from the manifest: >=1.5x heaviest repo for MG_SCAN_TIMEOUT;
-# >=1.5x shard makespan plus bootstrap/clone/build and upload reserves for
-# MG_INSTANCE_MAX_MINUTES. Baseline counts do not predict newly emitted rows.
+# The manifest computes them per wave: MG_SCAN_TIMEOUT=14400 (owner ruling);
+# MG_INSTANCE_MAX_MINUTES >= max(1.5x the heaviest shard plus the bootstrap and
+# upload reserves; for every shard, its load minus its lightest repository plus
+# the timeout and kill allowance, plus the reserves; 180 minutes, E-FLEET-22).
 # Re-render with the exact round/attempt ids and optional flags before launch:
 # their lengths consume the existing 15,000-byte internal user-data budget.
 REPO_WEIGHTS_SEC=(
-  # 437 positional forecasts; generated by generate_active_findings_weights.py.
-  # Single-space-joined SHA256: 05386f124b3b5314e5aef57f547d7c7ba90759ef97ea05ee76dd7ec378b4a8b5
-  4658 129 139 15 125 106 87 245 748 178 109 32 38 31 122 108
-  40 486 51 38 93 372 29 85 256 556 72 26 223 379 51 142
-  40 46 189 102 499 80 198 4126 471 113 176 58 105 114 136 299
-  701 22 591 653 270 138 113 326 68 624 458 36 356 230 47 45
-  85 509 105 233 79 339 500 328 454 170 146 105 133 195 101 368
-  41 184 88 40 173 50 264 4489 645 14 39 71 176 412 118 45
-  239 26 67 26 92 1376 175 262 138 176 122 39 418 155 111 22
-  41 103 400 53 83 170 56 36 86 131 179 412 45 187 104 565
-  58 4598 23 231 103 77 339 63 64 173 134 75 230 3592 84 45
-  177 191 107 4313 124 58 12 198 95 33 187 48 84 21 250 723
-  1424 606 390 152 66 50 194 238 37 63 31 595 51 16 2361 97
-  166 23 118 78 245 827 70 61 32 168 245 140 31 603 1086 64
-  72 107 41 58 60 135 87 28 57 421 49 131 10 97 613 76
-  56 112 634 100 2338 319 201 778 39 392 234 322 16 40 126 205
-  144 177 82 22 30 178 119 142 125 751 710 1313 1035 119 232 32
-  39 14 26 549 1654 29 113 45 102 281 299 67 687 101 631 93
-  457 67 269 320 379 319 29 903 32 108 18 189 93 123 268 201
-  231 316 115 145 232 84 269 2826 178 606 61 443 103 110 207 49
-  53 64 33 678 432 108 407 46 1065 50 25 102 120 387 14 65
-  68 184 171 154 493 306 1120 1108 2358 156 637 373 191 34 57 46
-  86 180 875 84 191 103 177 185 104 41 182 424 563 43 599 466
-  31 100 15 139 97 141 121 29 38 45 1271 216 199 32 208 301
-  154 313 202 1839 97 179 151 122 42 86 70 317 22 151 26 24
-  175 180 465 293 119 132 223 473 63 96 318 441 1721 197 222 351
-  1078 41 76 124 920 579 40 240 75 334 1031 437 104 97 129 36
-  48 75 3016 225 87 235 177 110 300 144 2592 92 477 85 261 336
-  207 129 50 470 46 1716 120 38 137 34 92 97 82 811 2541 2800
-  203 30 251 237 710
+  # 437 positional measured planning weights; generated by generate_active_findings_weights.py.
+  # Single-space-joined SHA256: bdf3e780fbb748c436575ba75473006daa0e9a66809398392d59a567750734fb
+  6688 341 150 121 100 201 121 260 951 300 621 250 90 90 161 187
+  231 651 474 90 220 1912 80 131 1111 1101 160 187 710 3564 110 180
+  70 100 120 131 770 141 450 1222 632 160 610 110 160 938 70 190
+  1382 80 710 2713 321 400 190 520 121 1251 541 121 341 4165 100 110
+  388 701 120 1352 460 4364 1159 901 202 290 271 130 220 220 250 601
+  81 310 130 70 721 110 410 5286 841 70 90 160 381 441 230 90
+  341 80 111 160 664 1732 751 230 380 180 140 100 471 460 130 163
+  100 131 1161 111 150 661 110 240 731 240 1092 3842 251 260 110 871
+  131 3665 120 271 201 280 251 120 150 270 180 150 150 6107 132 110
+  230 160 191 4635 180 101 91 271 190 121 673 210 971 152 160 921
+  3554 531 570 260 151 111 160 241 151 151 100 1202 100 70 2773 150
+  201 80 140 171 981 1412 150 130 400 261 310 661 80 651 1232 110
+  121 406 90 110 120 2132 626 110 110 511 80 201 70 131 3924 200
+  110 141 491 140 681 520 411 751 90 371 291 541 71 90 331 391
+  331 1012 120 80 90 1762 120 100 192 1142 630 3304 1081 241 201 81
+  100 70 140 460 1131 100 671 100 231 330 421 100 1162 131 1782 130
+  1061 160 250 551 376 781 80 2172 81 210 1332 360 140 130 591 350
+  180 591 361 400 2138 170 280 14400 172 271 210 501 140 140 450 80
+  130 162 90 611 1081 140 250 321 10573 299 172 150 180 1432 70 140
+  110 161 211 631 520 4896 1872 2042 2853 371 581 571 411 80 101 110
+  160 1472 1172 140 251 140 221 948 240 110 240 581 1482 70 701 3088
+  251 131 70 181 701 181 171 80 91 130 1983 270 180 70 240 421
+  240 691 250 3346 200 330 131 250 91 151 120 1015 180 811 81 81
+  230 220 3604 170 181 231 270 1552 131 110 561 651 6904 531 631 520
+  1181 100 260 321 2894 451 101 951 120 311 2122 1642 131 160 700 310
+  110 90 3415 202 140 610 320 170 291 160 1744 150 891 140 611 640
+  261 120 91 310 130 1422 201 80 181 91 131 340 284 1502 4065 1853
+  714 210 400 180 571
 )
 
 # Basename collisions (the SAME repo name under different orgs) are AUTO-DETECTED

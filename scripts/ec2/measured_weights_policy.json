@@ -1,0 +1,44 @@
+{
+  "schema_version": "metricguard.measured_weights_policy.v1",
+  "description": "Planning policy read by generate_active_findings_weights.py --measured-policy. It holds only rules and limits; every time comes from the named measurement files given on the command line (round-1057 shard logs, the earlier round-1058 attempt's shard folders, verification-box TIMING.tsv files). Re-run the generator when a new box or round adds measurements.",
+  "plan_limit_seconds": 7200,
+  "plan_limit_basis": "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05 and OWNER-SCAN-TIMEOUT-14400-2026-11-06: no repository planned over 7,200 s; every repository above it is flagged and planned alone in wave 1.",
+  "scan_timeout_seconds": 14400,
+  "scan_timeout_basis": "OWNER-SCAN-TIMEOUT-14400-2026-11-06 (MG_SCAN_TIMEOUT=14400). scripts/oss_scan_simple.sh stops a scan at this timeout, so no repository occupies its shard longer; a planning weight above it is capped and flagged capped_at_scan_timeout.",
+  "timeout_kill_after_seconds": 30,
+  "timeout_kill_after_basis": "scripts/oss_scan_simple.sh runs each scan under timeout --signal=TERM --kill-after=30s.",
+  "doubt_threshold_seconds": 3000,
+  "doubt_threshold_basis": "A repository without a completed near-final measurement is doubtful at or above this planning weight: box 2's ratio to the slower engine spans 0.07-0.87 on its completed rows and its ratio to round 1057 spans 0.83-10.1, so neither clears a repository whose slower-engine time is above about 3,000 s (VERIFY-BOX2-READ TIME section 6).",
+  "near_limit_fraction": 0.9,
+  "near_limit_basis": "A near-final measurement within 10 % of the plan limit is doubtful: one spot run is a single sample.",
+  "control_shards": 3,
+  "control_basis": "Wave 1 adds this many ordinary multi-repository shards as a control: those holding the most repositories with no completed measurement on any engine, then the heaviest.",
+  "instance_margin": 1.5,
+  "instance_floor_minutes": 180,
+  "instance_floor_basis": "E-FLEET-22 (POST_ROUND1058_FIX_QUEUE.md): the instance limit must be at least 180 minutes with the boot caps at their defaults.",
+  "observed_spot_usd_per_hour": 0.4258,
+  "observed_spot_basis": "c7g.8xlarge spot, us-east-1a, the second verification box of 2026-11-22 (verify-box-20261122-results/execute.txt:78).",
+  "later_engine_changes": [
+    {
+      "id": "SPEED-RUST",
+      "commit": "3a60d0f135c8ecf38d234f7f939f320b3b78a2b9",
+      "languages": ["rust"],
+      "effect": "faster",
+      "note": "Rust source-line lookup reads a per-scan basename table instead of decoding the whole suffix catalog per call; measured on posthog's and tikv's Rust rows. Any repository with round-1057 Rust rows can be faster than its last measurement."
+    },
+    {
+      "id": "SPEED-TS",
+      "commit": "337e808765f44548fa09f337214e39526df57d33",
+      "languages": ["typescript", "javascript"],
+      "effect": "faster",
+      "note": "Reuse of an ordered TypeScript module lookup within a scan snapshot; measured on posthog services/agent-proxy/src/hono/metrics.ts. The mechanism is general, so any repository with round-1057 TypeScript or JavaScript rows can be faster than its last measurement; its effect elsewhere is not measured."
+    },
+    {
+      "id": "CS-PRESCAN-EXIT3",
+      "commit": "33dc5c6fdb1701864ca1c6e9a1fc4fe0eee62c5e",
+      "languages": ["csharp"],
+      "effect": "failure_path",
+      "note": "One C# project's failure refuses that project instead of ending the scan without a report, so a repository whose C# scan failed can now run longer than its failed measurement (box 2: runtime FAIL after 3,036 s)."
+    }
+  ]
+}
