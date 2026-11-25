@@ -853,12 +853,18 @@ REPOS=(
 #     spot, one repository at a time, 30 workers): its TIMING.tsv;
 #   * the earlier round-1058 attempt (engine e7d12163, 2026-11-07): its shard
 #     folders (repo_status.json, terminal shard-S<N>.log SCAN_RESULT,
-#     heartbeat.json and live-log SCAN_WRAPPER_HEARTBEAT of running scans);
+#     heartbeat.json and live-log SCAN_WRAPPER_HEARTBEAT of running scans;
+#     a heartbeat.json written by a guarded step, such as the shard wrapper or
+#     finalize, is not read as a scan's time, and a guard stop is read at its
+#     own elapsed time);
 #   * round 1057 (main + S25 supplement): SCAN_RESULT elapsed and the
 #     developer reports' rows by language (baseline_reports below);
 #   * optionally, finished rounds that covered some repositories through
 #     MG_REPOS_FILE (--partial-round, e.g. step 1 below): the newest
-#     measurement of exactly the repositories of their own _corpus.txt;
+#     measurement of exactly the repositories of their own _corpus.txt,
+#     ordered by their own launch records and applied after every box (a box
+#     file carries no time), so one overrides a box run of the same
+#     repository; the summary names each such override;
 #   * scripts/ec2/measured_weights_policy.json: limits, thresholds, prices,
 #     step 1's extra repositories and the engine changes after the newest box
 #     (rules only, no times).
@@ -874,8 +880,9 @@ REPOS=(
 #      scaled down: box/attempt spans 0.07-0.87 on completed rows and exceeds
 #      1 on short ones; the manifest prints the scaled variant's total;
 #   3. unmeasured: max(round-1057 elapsed x the largest box/round-1057 ratio
-#      of its language class (all classes if the class has no box row; never
-#      below 1), every lower bound or failure time on either engine).
+#      of its language class over every completed box or partial-round run
+#      (all classes if the class has none; never below 1), every lower bound
+#      or failure time on either engine).
 # No weight exceeds the policy's scan timeout (the scan is stopped there);
 # a capped weight is flagged. A repository is flagged when it is planned
 # over 7,200 s, when any time on the earlier attempt or a later run is over
@@ -897,9 +904,8 @@ REPOS=(
 # plain plan.
 #
 # Regenerate (no network; one command; add a --box-timing for each newer box,
-# oldest first, a --partial-round for each finished partial round, in any
-# order: they are ordered by their own launch records; point --attempt at
-# the newest full-round attempt):
+# oldest first; point --attempt at the newest full-round attempt). Before
+# step 1, the table and step 1's list:
 #   python3 scripts/ec2/generate_active_findings_weights.py \
 #     --measured-policy scripts/ec2/measured_weights_policy.json \
 #     --round "$REPORTS/scans/round1057-r7-main-bf92fac06-20260925T0258Z" \
@@ -909,11 +915,20 @@ REPOS=(
 #     --manifest "$OUTPUT/weights.json" --times-tsv "$OUTPUT/measured_times.tsv" \
 #     --plan-json "$OUTPUT/plan.json" --step1-repos "$OUTPUT/step1_repos.txt" \
 #     --write-launcher
-# After step 1 add: --partial-round <absolute step-1 round folder>
-#     --partial-round-engine <the full SHA step 1 ran> (required with it); if
-#     it refuses an excess above the cap, investigate that repository, and
-#     only on a decision add --acknowledge-excess <repo> "<reason>" (recorded
-#     verbatim). Run it in a checkout at that SHA, with absolute paths.
+# After step 1, step 2's table: the same command WITHOUT --step1-repos (the
+#     recomputed step-1 list is not launched, and writing it can refuse over
+#     the cap), plus --partial-round <absolute step-1 round folder> and
+#     --partial-round-engine <the full SHA step 1 ran> (required with it).
+#     Partial rounds go in any order: they are ordered by their own launch
+#     records, after every box. If it refuses an excess above the cap,
+#     investigate that repository, and only on a decision add
+#     --acknowledge-excess <repo> "<reason>" (recorded verbatim). Run it in a
+#     checkout at that SHA, with absolute paths. The summary then names what
+#     step 2 holds on an estimate, and each box run a partial round overrides.
+# scripts/ec2/round_two_step_check.py (step1, between, step2) checks each step
+# locally, without AWS, regenerates into a scratch folder, keeps the round id,
+# commit and table SHA-256 in a state file, and prints the launch command
+# without running it.
 # REPORTS is the main checkout's Reports directory; LANES the lanes folder
 # (/Users/yossi/mg-worktrees.noindex/r7rec-20261023/_lanes). Names follow
 # COLLISION_NAMES and PINNED_COLLISION_NAMES below (hashicorp-go-metrics stays
