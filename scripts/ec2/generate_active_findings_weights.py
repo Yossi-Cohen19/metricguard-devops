@@ -299,10 +299,12 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 # as recorded; two readings of one scan (the shard log's SCAN_RESULT and the
 # guard's elapsed_seconds) give the larger. A guard stop (GUARD_STOPS) with
 # its own elapsed_seconds is read at that time. A heartbeat.json record times
-# a scan only when the scan's own guard wrote it: a record of a guarded step
-# without a repository (GUARD_STEP_PHASES: the shard wrapper, finalize, the
-# bootstrap and post-scan steps) carries the last scan's name but the step's
-# own elapsed time, and is not read as that scan's lower bound.
+# a scan only when the scan's own guard wrote it (scan_heartbeat): a record of
+# a guarded step without a repository (GUARD_STEP_PHASES: the shard wrapper,
+# finalize, the bootstrap and post-scan steps; and, where the record has the
+# guard's "stacks" key, any record without the scan's "STACKS repo=<repo>"
+# line) carries the last scan's name but the step's own elapsed time, and is
+# not read as that scan's lower bound.
 # Weight of a repository, in this order:
 #   1. near_final: the newest near-final run completed it (OK): its time.
 #   2. slower_engine_upper_bound: the attempt completed it: max(attempt
@@ -392,6 +394,26 @@ GUARD_STEP_PHASE_PREFIXES = ("clone-", "pin-")
 def guard_step_phase(phase: object) -> bool:
     """True when a heartbeat.json phase is a guarded step's, not a scan's."""
     return isinstance(phase, str) and (phase in GUARD_STEP_PHASES or phase.startswith(GUARD_STEP_PHASE_PREFIXES))
+
+
+def scan_heartbeat(body: dict) -> tuple[bool, str]:
+    """Whether a heartbeat.json record times its repository's scan, and why not.
+
+    Where the record has a "stacks" key (the current guard writes it in every
+    heartbeat), it decides: run_step passes its sampler's line, "STACKS
+    repo=<repo> ...", only when it guards that repository's scan; a guarded
+    step without a repository writes "" there whatever its phase, even when
+    run_step took a SCAN_PHASE name from that step's own log (review 1,
+    finding 3; stall_guard.py run_step and StackSampler.line). Records without
+    the key (the earlier attempt's guard) are judged by their phase alone."""
+    phase = body.get("phase")
+    if guard_step_phase(phase):
+        return False, f"phase {phase}"
+    if "stacks" in body:
+        stacks = body.get("stacks")
+        if not (isinstance(stacks, str) and stacks.startswith(f"STACKS repo={body.get('repo')} ")):
+            return False, f"phase {phase}, no scan stacks line"
+    return True, ""
 
 
 def _read(path: Path, files: dict[str, str] | None) -> bytes:
@@ -527,8 +549,9 @@ def attempt_results(root: Path, files: dict[str, str] | None = None) -> dict[str
             repo, elapsed, phase = body.get("repo"), body.get("elapsed_seconds"), body.get("phase")
             if repo and isinstance(elapsed, (int, float)) and elapsed > 0:
                 seconds = _seconds(elapsed, str(heartbeat))
-                if guard_step_phase(phase):
-                    ignored[repo] = {"phase": phase, "seconds": seconds, "source": str(heartbeat)}
+                timed, why = scan_heartbeat(body)
+                if not timed:
+                    ignored[repo] = {"phase": phase, "seconds": seconds, "source": str(heartbeat), "why": why}
                 elif seconds >= beats.get(repo, (-1, "", ""))[0]:
                     beats[repo] = (seconds, str(heartbeat), "heartbeat_json")
         names = set()
