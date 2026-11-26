@@ -1,72 +1,62 @@
 #!/usr/bin/env python3
 """Local checks for the two-step round (round 1058): step 1, between the
-steps, step 2, and after a step.
+steps, step 2, the launcher's render of each, the instances after a launch,
+and each step's synced round.
 
 No AWS call, no network, no git fetch, and nothing written in the checkout:
-the checker reads the checkout it lives in (its own launcher, generator and
-policy), runs the weight generator into a scratch folder under --out, and
-runs the launcher only as a split preview (MG_PRINT_SPLIT, which exits before
-any AWS call). It never starts the launcher on a checkout that failed its
-checks, and the launcher it does start gets no AWS_*, GIT_* variable, no
-BASH_ENV, ENV or exported function, AWS configuration at /dev/null, and a
-refusing stand-in aws (written under --out) first on its PATH: a call to it
-fails the preview. Its own git calls get no GIT_* variable of the caller. The
-step's commands are printed as text, marked NOT RUN, and only when every
-check of the step passed.
+the checker reads the checkout it lives in, runs the weight generator into a
+scratch folder under --out, and runs the launcher only as a split preview
+(MG_PRINT_SPLIT, which exits before any AWS call) in a child with no AWS_*,
+GIT_* or launcher variable, no BASH_ENV, ENV or exported function, and a
+refusing stand-in aws first on its PATH. Its own git calls get no GIT_*
+variable of the caller. Commands are printed as text, marked NOT RUN, only
+when every check passed, and under `env -i` with an allow-list.
 
-What a launch will use is pinned against one place, the policy file's
-launch_expectations: the preview's shards (all spot), instance type,
-threshold, round and engine; the launcher's MG_* knobs (every one unset by
-the printed commands, each default as recorded), its pinned assignments and
-lines (region, shard count, workers, disk, subnets, the run-instances call);
-and, after a launch, every _LAUNCH record's values. Every module the checker
-and the generator load comes from the checkout (or the interpreter's own
-library).
+The launch code is pinned by digest (review 3, B3): `digest` prints one
+SHA-256 over every file the launch runs, sources, embeds or puts on the
+instances (the launcher without its generated table); step1, step2 and render
+require it on the command line, from the reviewed commit, never from the
+checkout. The owner's values (7,200 s, 14,400 s, spot, 180 minutes) are
+literals here (B4). What the launcher actually renders is read back by
+`render`, and only `render` prints a launch.
 
-  step1    before step 1: the checkout is at --commit, clean, and the commit is
-           on origin/main as of the local refs, with origin the repository the
-           instances clone; the inputs reproduce the checkout's table byte for
-           byte (review condition L1); the step-1 list (exact corpus URLs, at
-           most the policy's cap); the launcher's MG_REPOS_FILE preview puts one
-           repository on each shard in file order with no null estimate; the
-           limits are the plan's; every step-1 repository planned over the plan
-           limit is accepted with --accept-over-limit REPO REASON (recorded).
-  between  after step 1, before step 2's table: every step-1 shard holds one
-           terminal marker of its own launch and its own status, on spot, on
-           the stated commit (L2; a failing shard is named with what the
-           launcher's MG_ONLY_SHARDS recovery would need, and a stale sync is
-           recognised); the inputs are unchanged since step 1; the
-           regeneration with the step-1 folder; the items of L3; every
-           repository the step-2 plan holds over the plan limit, whatever time
-           put it there, is accepted with --accept-over-limit (recorded).
-  step2    before step 2: the checkout is the commit R holding the regenerated
-           table, its only difference from --commit is the table and its
-           header comments, the step-1 folder is as between read it, and the
-           launcher's full preview equals the regenerated plan's step-2 shards
-           exactly; the limit comes from the plan; the accepted repositories
-           are printed above the launch command (L4).
-  after    after a step's round is synced: the folder is that step's round
-           (from the state), every shard's terminal kind, spot and the pinned
-           values in every launch record, the recorded commit scanned, the
-           _DONE count against the shard count, the repositories that did not
-           complete, and for each recoverable shard the only recovery line to
-           use (never the launcher's own hint).
+  digest     the launch code's SHA-256 and the checker's, with each file's.
+  step1      the checkout (commit, clean, origin, the launch-code digest, the
+             owner's values in its policy), the table reproduced, the step-1
+             list, the acceptances over 7,200 s, the preview (one repository
+             per shard, all spot), the limits; prints the render line.
+  render     --step N [--shard K]: the printed render's output, kept under
+             --out/launch: every shard spot, the scan timeout once and
+             14,400 s, the hard deadline and watchdog at the plan's limit, the
+             stall detector's start, engine, round, workers, instance type,
+             the plan's repositories and shard count, the budget; prints the
+             launch, the read-only instances command and the instances check.
+  instances  --step N: a saved describe-instances answer: one spot instance
+             of the expected type per planned shard, tagged; images recorded.
+  between    the step-1 round (one marker each, its own launch and status,
+             spot, the commit; a stale sync recognised; --exclude-shard for a
+             shard the owner leaves out), the regeneration, every repository
+             of the step-2 plan over 7,200 s accepted; prints R's commands.
+  step2      R: only the table differs, the launch code is step 1's, the plan
+             as between wrote it, the preview equals it; prints the render line.
+  after      --step N: the step's round from the state, every shard ended,
+             spot, the pinned launch values, the commit; for each recoverable
+             shard its recovery render line (never the launcher's hint).
 
-Exit 0 only when every check of the step passes; exit 2 with one line per
-failed check on stderr otherwise. --json writes the report; a copy is always
-kept under --out. The state file --out/round_two_step_state.json holds the
-round ids, the commit, the inputs, the table SHA-256s and the acceptances,
-with a digest of itself, so a new shell cannot silently use other values: a
-value given again must equal it, and a rerun of step1 drops the later steps'
-sections. Once a step's launch command was printed, a rerun of step1 (or of
-between, after step 2's) is refused unless --launch-not-started says the
-launch did not happen. Launch, render and recovery logs go to --out/launch,
-which no rerun touches.
+Exit 0 only when every check passes; exit 2 with one line per failed check on
+stderr otherwise. --json writes the report; a copy is kept under --out. The
+state file --out/round_two_step_state.json holds the values, digests and
+acceptances, with a digest of itself. Once `render` printed a launch, a
+rerun of step1 (or of between, after step 2's) is refused unless
+--launch-not-started says it did not happen (recorded). Logs go to
+--out/launch, which no rerun touches.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import bz2
 import hashlib
 import importlib
 import json
@@ -115,6 +105,63 @@ TEMPORARY_ENV = ("TMPDIR", "TEMP", "TMP")
 ROUND_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 ROUND_ID_MAX = 40
 SHA = re.compile(r"[0-9a-f]{40}")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+
+# The owner's values, literal here and never read from the checkout's policy
+# (review 3, B4); a policy that disagrees fails owner_values.
+PLAN_LIMIT_SECONDS = 7200  # OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05: no repository planned over 7,200 s
+SCAN_TIMEOUT_SECONDS = 14400  # OWNER-SCAN-TIMEOUT-14400-2026-11-06: MG_SCAN_TIMEOUT=14400
+MARKET = "spot"  # OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05: every shard spot
+INSTANCE_FLOOR_MINUTES = 180  # E-FLEET-22 (POST_ROUND1058_FIX_QUEUE.md): instance limit at least 180 minutes
+
+# The launch code (review 3, B3): every file the launch runs, sources, embeds in
+# the user data or puts on the instances, read from the launcher down to its
+# run-instances call and its user data. Its digest (the launcher without its
+# generated table and that table's header comments) is given on the command
+# line from the reviewed commit, never read from the checkout.
+LAUNCHER_FILE = "scripts/ec2/open_ec2_active_findings_scan.sh"
+LAUNCH_CODE = (
+    (LAUNCHER_FILE, "the launcher (without its generated weight table and that table's header comments)"),
+    ("scripts/ec2/stall_guard.py", "embedded in the user data (GUARD_PAYLOAD, launcher :283) and run on the instance"),
+    ("scripts/ec2/preflight_shard_helper_contract.py", "run by the launcher before a render or a launch (:1383)"),
+    ("scripts/ec2/preflight_helper_identity.py", "run by the launcher before a launch (:1479)"),
+    ("scripts/ec2/preflight_integration_completeness.py", "run by the launcher before a launch (:1492)"),
+    ("scripts/ec2/run_active_findings_shard.sh", "sourced by the user data (:2086)"),
+    ("scripts/ec2/provenance_upload.sh", "sourced by the user data (:2051)"),
+    ("scripts/ec2/active_findings_artifact_upload.sh", "sourced by the user data (:2053)"),
+    ("scripts/oss_scan_simple.sh", "run by the shard helper for each repository; applies MG_SCAN_TIMEOUT"),
+    ("scripts/ec2/live_scan_uploader.py", "run by the shard helper and the guard"),
+    ("scripts/ec2/check_scan_python.py", "run by the shard helper"),
+    ("scripts/ec2/generate_toolchain_support.py", "run by the shard helper and the engine build"),
+    ("scripts/ec2/validate_ts_ssa_shard_health.py", "run by the shard helper"),
+    ("scripts/ec2/assert_report_source_attribution.py", "run by the shard helper"),
+    ("scripts/ec2/bootstrap_ssa_build_dependencies.sh", "run by the shard helper"),
+    ("scripts/ec2/build_ec2_ssa_engines.sh", "run by the shard helper"),
+    ("scripts/ec2/initialize_go_local_replace_submodules.py", "run by bootstrap_ssa_build_dependencies.sh"),
+    ("scripts/ec2/provision_dotnet_targeting_packs.py", "run by bootstrap_ssa_build_dependencies.sh"),
+    ("scripts/factory/helper_build_identity.py", "run by build_ec2_ssa_engines.sh and generate_toolchain_support.py"),
+    ("scripts/build_go_ssa.sh", "run by helper_build_identity.py"),
+    ("scripts/audit/public_report_corpus.py", "run by oss_scan_simple.sh and the upload helper"),
+)
+# Named on the launch path but not launch code, each with why (the test reads
+# the references and requires every one to be in one list or the other).
+NOT_LAUNCH_CODE = {
+    "scripts/ec2/generate_active_findings_weights.py": "plans the table; in the checker's digest",
+    "scripts/ec2/round_two_step_check.py": "this checker; in the checker's digest",
+    "scripts/ec2/measured_weights_policy.json": "the plan's policy; in the checker's digest",
+    "scripts/ec2/ssh_shard.sh": "an operator's tool the launcher names in a hint",
+    "scripts/ec2/archive/open_ec2_active_findings_scan_263repo_legacy.sh": "named in a comment",
+    "scripts/ec2/canary/prelaunch_canary_repos.txt": "named in a comment",
+    "scripts/ec2/preflight_toolchain_frontier.py": "not run by the launcher or the shard helper",
+}
+CHECKER_CODE = ("scripts/ec2/round_two_step_check.py", "scripts/ec2/generate_active_findings_weights.py",
+                "scripts/ec2/measured_weights_policy.json", "scripts/audit/public_report_corpus.py")
+# The printed commands run under `env -i` with only these names from the
+# operator's shell (review 3, C8): no BASH_ENV, ENV, exported function or knob.
+ENV_ALLOW = ("HOME", "USER", "LOGNAME", "PATH", "TERM", "LANG", "TMPDIR")
+AWS_ALLOW = ("AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_REGION", "AWS_DEFAULT_REGION", "AWS_ACCESS_KEY_ID",
+             "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE",
+             "AWS_CA_BUNDLE")
 
 
 def launch_expectations() -> dict:
@@ -127,11 +174,9 @@ def launch_expectations() -> dict:
         return {}
 
 
-# Every MG_* knob the launcher reads (launch_expectations.knobs, which
-# launcher_knobs compares with the launcher itself): the printed commands unset
-# all of them but the step's own, so a stray value in the operator's shell
-# changes no preview and no launch.
-UNSET = tuple(launch_expectations().get("knobs", {}).get("reads", {}))
+# Every MG_* knob the launcher reads (launch_expectations.knobs.names, which
+# launcher_knobs compares with the launcher): the preview's child drops each.
+UNSET = tuple(launch_expectations().get("knobs", {}).get("names", []))
 NUMERIC_ROW = re.compile(r"\s*[0-9]+(?: [0-9]+)*\s*")
 COMMENT_LINE = re.compile(r"\s*#.*")
 HEREDOC = re.compile(r"(?<!<)<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\2")
@@ -231,16 +276,23 @@ def child_env(out: Path, values: dict[str, str]) -> dict[str, str]:
     return env
 
 
-def command_text(values: dict[str, str], round_id: str, note: str, launch_log: Path | None = None) -> str:
-    """A complete, paste-safe launcher command: into the checkout, every
-    launcher variable unset but the step's own, the step's values set. With a
-    launch log, the Mac is kept awake and the output kept outside /tmp."""
-    unset = " ".join(f"-u {name}" for name in UNSET if name not in values)
+def clean_env() -> str:
+    """The words that rebuild a clean environment under `env -i`: only the
+    allowed names, each only when set in the pasting shell (zsh and bash both
+    read ${NAME+"NAME=$NAME"} as one word or none). No BASH_ENV, ENV, exported
+    function or launcher knob reaches the launcher (review 3, C8)."""
+    return " ".join(f'${{{name}+"{name}=${name}"}}' for name in (*ENV_ALLOW, *AWS_ALLOW))
+
+
+def command_text(values: dict[str, str], round_id: str, note: str, log: Path, append: bool = True,
+                 awake: bool = True) -> str:
+    """A complete, paste-safe launcher command: into the checkout, under
+    `env -i` with the allow-list and the step's values only, /bin/bash with no
+    profile or rc file, its output kept outside /tmp (appended for a launch)."""
     assigned = " ".join(f"{k}={shlex.quote(v)}" for k, v in values.items())
-    awake = "caffeinate -i " if launch_log else ""
-    tee = f" 2>&1 | tee -a {shlex.quote(str(launch_log))}" if launch_log else ""
-    return (f"cd {shlex.quote(str(ROOT))} && {awake}env {unset} {assigned} "
-            f"bash {shlex.quote(str(LAUNCHER))} {shlex.quote(round_id)}{tee}   # NOT RUN: {note}")
+    return (f"cd {shlex.quote(str(ROOT))} && {'caffeinate -i ' if awake else ''}env -i {clean_env()} {assigned} "
+            f"/bin/bash --noprofile --norc {shlex.quote(str(LAUNCHER))} {shlex.quote(round_id)} 2>&1 | "
+            f"tee {'-a ' if append else ''}{shlex.quote(str(log))}   # NOT RUN: {note}")
 
 
 def launch_logs(out: Path) -> Path:
@@ -251,31 +303,75 @@ def launch_logs(out: Path) -> Path:
     return folder
 
 
-def launch_block(values: dict[str, str], round_id: str, out: Path, step: str) -> list[str]:
-    """The step's commands, in the order to run them, all NOT RUN: the session
-    first, then everything inside it, in one shell (review 2, C5)."""
-    logs = launch_logs(out)
+def render_paths(out: Path, round_id: str, shard: int | None = None) -> dict[str, Path]:
+    """Where a render's output is kept: its stdout (tee), the rendered user
+    data of every shard (MG_USER_DATA_DIR) and the launcher's report."""
+    stem = out / "launch" / (f"{round_id}-S{shard}" if shard else round_id)
+    return {"log": Path(f"{stem}-render.log"), "dir": Path(f"{stem}-user-data"),
+            "report": Path(f"{stem}-user-data.tsv"), "launch_log": Path(f"{stem}-launch.log")}
+
+
+def checker_command(sub: str, out: Path, *extra: str, note: str) -> str:
+    return (f"cd {shlex.quote(str(ROOT))} && {shlex.quote(sys.executable)} {shlex.quote(str(CHECKER))} {sub} --out "
+            f"{shlex.quote(str(out))} {' '.join(shlex.quote(x) for x in extra)}   # NOT RUN: {note}")
+
+
+def render_block(values: dict[str, str], round_id: str, out: Path, step: str, digest: str,
+                 shard: int | None = None) -> list[str]:
+    """A step's (or a recovery's) commands up to the render check, in the
+    order to run them, all NOT RUN: the session first, then everything inside
+    it, in one shell (review 2, C5). The launch itself is printed only by
+    `render`, after its checks pass (review 3)."""
+    launch_logs(out)
+    paths = render_paths(out, round_id, shard)
+    render = {**({"MG_ONLY_SHARDS": str(shard)} if shard else {}), **values, "MG_VALIDATE_USER_DATA_ONLY": "1",
+              "MG_USER_DATA_DIR": str(paths["dir"]), "MG_USER_DATA_REPORT": str(paths["report"])}
+    what = f"recovery of S{shard}" if shard else f"step {step}"
     return [
         f"tmux new-session -s {shlex.quote(round_id)}   # NOT RUN: first: a session that survives the terminal; "
-        "run every command below inside it, in that one shell",
+        "run every command below inside it, in that one shell (for a recovery, the step's session)",
         "aws sts get-caller-identity   # NOT RUN: inside the session, read-only: the account the launch will use "
         "(the session's environment, which the launch inherits); record it in the monitor",
-        command_text({**values, "MG_VALIDATE_USER_DATA_ONLY": "1",
-                      "MG_USER_DATA_REPORT": str(logs / f"{round_id}-user_data.tsv")},
-                     round_id, "render, no AWS; read its report" + (
-                         "; the 15,000-byte user-data budget applies" if step == "2" else "")),
-        command_text(values, round_id, f"step {step}, the launch: only on the owner's word, inside that session; "
-                     "the Mac kept awake, the log outside /tmp", launch_log=logs / f"{round_id}-launch.log"),
+        command_text(render, round_id, f"{what}: the launcher's own render, no AWS; every shard's user data and its "
+                     "report are kept" + ("; the 15,000-byte user-data budget applies" if step == "2" else ""),
+                     paths["log"], append=False, awake=False),
+        checker_command("render", out, "--step", step, *(["--shard", str(shard)] if shard else []),
+                        "--launch-code-sha256", digest,
+                        note="then the render check; only it prints the launch, after its checks pass"),
     ]
 
 
-def recovery_command(values: dict[str, str], round_id: str, out: Path, k: int) -> str:
-    """The only recovery form to use for a shard of either step: the step's
-    own launch command with MG_ONLY_SHARDS=<k>, every other knob unset."""
-    return command_text({"MG_ONLY_SHARDS": str(k), **values}, round_id,
-                        f"recovery of S{k}, only on the owner's word, in the launch session; never the launcher's "
-                        "own 'Recover terminal shards only' hint",
-                        launch_log=launch_logs(out) / f"{round_id}-recovery-S{k}.log")
+def recovery_command(values: dict[str, str], round_id: str, out: Path, k: int, step: str, digest: str) -> str:
+    """The only recovery form for a shard of either step: the step's own
+    render with MG_ONLY_SHARDS=<k>, then `render --step N --shard k`, which
+    alone prints the recovery's launch after its checks pass."""
+    render, check = render_block(values, round_id, out, step, digest, shard=k)[2:]
+    return f"{render} ; THEN {check}"
+
+
+def step1_view(folder: Path, excluded: list[dict], work: Path) -> Path:
+    """The step-1 round as the generator reads it: the synced folder itself,
+    or, with shards excluded on the owner's decision (review 3, L7), a copy
+    without those shard folders and without their URLs in _corpus.txt, so
+    their repositories keep their earlier weights and flags."""
+    if not excluded:
+        return folder
+    if work.exists():
+        shutil.rmtree(work)
+    view = work / folder.name
+    view.mkdir(parents=True)
+    gone_shards = {f"shard-{e['shard']}" for e in excluded}
+    gone_urls = {e["url"] for e in excluded}
+    corpus = (folder / "_corpus.txt").read_bytes().decode().split("\n")[:-1]
+    (view / "_corpus.txt").write_bytes("".join(f"{u}\n" for u in corpus if u not in gone_urls).encode())
+    for path in sorted(folder.iterdir()):
+        if path.name in gone_shards or path.name == "_corpus.txt":
+            continue
+        if path.is_dir():
+            shutil.copytree(path, view / path.name)
+        else:
+            shutil.copyfile(path, view / path.name)
+    return view
 
 
 # ── state ────────────────────────────────────────────────────────────────────
@@ -349,9 +445,28 @@ def temporary_roots() -> list[Path]:
     return found
 
 
+def file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return stat.st_dev, stat.st_ino
+
+
 def under_temporary(out: Path, roots: list[Path]) -> list[str]:
+    """The temporary roots --out lies under, by path and by file identity:
+    every existing ancestor of the resolved path is compared with each root
+    by device and inode, so a case variant (/Private/Tmp) or a firmlink
+    (/System/Volumes/Data/private/tmp) is the root it names (review 3, 1)."""
     raw, resolved = out.absolute(), out.resolve()
-    return [str(root) for root in roots if any(path == root or root in path.parents for path in (raw, resolved))]
+    ancestors = {identity for path in (resolved, *resolved.parents) if (identity := file_identity(path))}
+    found = []
+    for root in roots:
+        identity = file_identity(root)
+        if any(path == root or root in path.parents for path in (raw, resolved)) or (
+                identity is not None and identity in ancestors):
+            found.append(str(root))
+    return found
 
 
 def check_out_location(checks: Checks, out: Path) -> bool:
@@ -376,13 +491,37 @@ def check_head(checks: Checks, commit: str, hint: str = "") -> bool:
 
 
 def check_clean(checks: Checks) -> bool:
+    """No change and no untracked file (git status), no file hidden from it by
+    the assume-unchanged or skip-worktree bit, and the bytes on disk of every
+    launch-code and checker file equal to HEAD's blob (review 3, C6)."""
     status = git("status", "--porcelain", "--untracked-files=all")
     lines = status.stdout.splitlines()
-    ok = status.returncode == 0 and not lines
-    detail = "no change, no untracked file" if ok else (
-        f"{len(lines)} changed or untracked paths: " + "; ".join(lines[:8]) + (" ..." if len(lines) > 8 else "")
-        if status.returncode == 0 else f"git status failed: {status.stderr.strip()}")
-    return checks.add("checkout_clean", ok, detail, "git status --porcelain --untracked-files=all")
+    watched = [path for path, _ in LAUNCH_CODE] + [p for p in CHECKER_CODE if p not in dict(LAUNCH_CODE)]
+    hidden = [f"{line[:1]} {line[2:]}" for line in git("ls-files", "-v").stdout.splitlines()
+              if line[:1].islower() or line[:1] == "S"]
+    hidden_watched = [entry for entry in hidden if entry[2:] in watched]
+    on_disk = git("hash-object", "--", *watched).stdout.split()
+    in_head = {line.split("\t", 1)[1]: line.split()[2] for line in
+               git("ls-tree", "HEAD", "--", *watched).stdout.splitlines() if "\t" in line}
+    differ = [path for path, blob in zip(watched, on_disk, strict=False) if in_head.get(path) != blob]
+    if len(on_disk) != len(watched):
+        differ = [f"git hash-object read {len(on_disk)} of {len(watched)} files"]
+    ok = status.returncode == 0 and not lines and not hidden_watched and not differ
+    problems = []
+    if status.returncode != 0:
+        problems.append(f"git status failed: {status.stderr.strip()}")
+    elif lines:
+        problems.append(f"{len(lines)} changed or untracked paths: " + "; ".join(lines[:8]) +
+                        (" ..." if len(lines) > 8 else ""))
+    if hidden_watched:
+        problems.append(f"hidden from git status by assume-unchanged (lower-case tag) or skip-worktree (S): "
+                        f"{hidden_watched}")
+    if differ:
+        problems.append(f"bytes on disk differ from HEAD's blob: {differ}")
+    return checks.add("checkout_clean", ok, "; ".join(problems) or (
+        f"no change, no untracked file; {len(watched)} launch-code and checker files equal HEAD's blobs; "
+        f"{len(hidden)} index entries carry a hiding bit, none of them launch code"),
+        "git status, git ls-files -v, git hash-object against git ls-tree HEAD")
 
 
 def normal_repository(url: str) -> str:
@@ -591,23 +730,22 @@ def launcher_limits_need(shards: list[list[int]]) -> tuple[int, int]:
     return repo, minutes
 
 
-def check_limits(checks: Checks, limits: dict, shards: list[list[int]], policy: dict) -> tuple[str, str]:
+def check_limits(checks: Checks, limits: dict, shards: list[list[int]]) -> tuple[str, str]:
     timeout, minutes = int(limits["MG_SCAN_TIMEOUT"]), int(limits["MG_INSTANCE_MAX_MINUTES"])
     need_repo, need_minutes = launcher_limits_need(shards)
     problems = []
-    ruling = launch_expectations().get("scan_timeout_seconds", {}).get("value")
-    if timeout != policy["scan_timeout_seconds"] or timeout != ruling:
-        problems.append(f"MG_SCAN_TIMEOUT {timeout} is not both the policy's scan_timeout_seconds "
-                        f"({policy['scan_timeout_seconds']}) and the ruling's (launch_expectations: {ruling})")
-    if minutes < limits["MG_INSTANCE_MAX_MINUTES_minimum"] or minutes < policy["instance_floor_minutes"]:
+    if timeout != SCAN_TIMEOUT_SECONDS:
+        problems.append(f"MG_SCAN_TIMEOUT {timeout} is not the owner's {SCAN_TIMEOUT_SECONDS} "
+                        "(OWNER-SCAN-TIMEOUT-14400-2026-11-06)")
+    if minutes < limits["MG_INSTANCE_MAX_MINUTES_minimum"] or minutes < INSTANCE_FLOOR_MINUTES:
         problems.append(f"MG_INSTANCE_MAX_MINUTES {minutes} is below the plan's minimum "
-                        f"{limits['MG_INSTANCE_MAX_MINUTES_minimum']} or the floor {policy['instance_floor_minutes']}")
+                        f"{limits['MG_INSTANCE_MAX_MINUTES_minimum']} or the floor {INSTANCE_FLOOR_MINUTES} (E-FLEET-22)")
     if need_repo > timeout or need_minutes > minutes:
         problems.append(f"the launcher's limits check would refuse: needs MG_SCAN_TIMEOUT>={need_repo} and "
                         f"MG_INSTANCE_MAX_MINUTES>={need_minutes}")
     checks.add("limits", not problems, "; ".join(problems) or (
         f"MG_SCAN_TIMEOUT={timeout} and MG_INSTANCE_MAX_MINUTES={minutes} from the plan (minimum "
-        f"{limits['MG_INSTANCE_MAX_MINUTES_minimum']}, floor {policy['instance_floor_minutes']}); the launcher's "
+        f"{limits['MG_INSTANCE_MAX_MINUTES_minimum']}, floor {INSTANCE_FLOOR_MINUTES}); the launcher's "
         f"limits check needs {need_repo} s and {need_minutes} min"), "plan.json limits, the preview, the policy")
     return str(timeout), str(minutes)
 
@@ -649,45 +787,18 @@ def knob_reads(text: str) -> dict[str, list[str]]:
     return {name: sorted(texts) for name, texts in sorted(reads.items())}
 
 
-def assignment_lines(text: str, name: str) -> list[str]:
-    """Every code line that assigns NAME (at the start, after a space, ; & |
-    or a parenthesis; also +=, arrays and export/local forms), stripped, a
-    trailing comment without quotes removed. Not seen: printf -v, read, eval."""
-    pattern = re.compile(rf"(?:^|[\s;&|(]){re.escape(name)}(?:\[[^]]*\])?\+?=")
-    return [re.sub(r"\s+#[^'\"]*$", "", line.strip()) for _, line, where in shell_scan(text)
-            if where == "code" and pattern.search(line)]
-
-
 def check_launcher(checks: Checks, text: str) -> None:
     """launcher_knobs: the MG_* names the launcher reads are exactly the
-    recorded ones (so the printed commands unset every one). launcher_defaults:
-    each read as recorded (its default), each pinned assignment and each
-    pinned block of lines as recorded (launch_expectations)."""
-    expect = launch_expectations()
-    recorded = expect.get("knobs", {}).get("reads", {})
+    policy's list (launch_expectations.knobs.names), so the preview's and the
+    render's child, which drops every listed knob, gets none of the operator's.
+    Not a gate on what the launch does: the launch-code digest is (review 3)."""
+    recorded = launch_expectations().get("knobs", {}).get("names", [])
     reads = knob_reads(text)
     added, dropped = sorted(set(reads) - set(recorded)), sorted(set(recorded) - set(reads))
     checks.add("launcher_knobs", bool(recorded) and not added and not dropped,
-               (f"read by the launcher, not recorded (and not unset by the printed commands): {added}; " if added
-                else "") + (f"recorded, no longer read: {dropped}" if dropped else "") or
-               f"{len(reads)} MG_* knobs read, each recorded and unset by every printed command but the step's own",
-               f"{LAUNCHER_PATH}, launch_expectations.knobs")
-    problems = [f"{name}: reads {reads[name]}, recorded {recorded[name]}" for name in sorted(set(reads) & set(recorded))
-                if reads[name] != recorded[name]]
-    assignments = expect.get("assignments", {}).get("values", {})
-    problems += [f"{name}=: {assignment_lines(text, name)}, recorded {pin['value']}" for name, pin in assignments.items()
-                 if assignment_lines(text, name) != pin["value"]]
-    stripped = [line.strip() for line in text.split("\n")]
-    blocks = expect.get("lines", {}).get("blocks", [])
-    for block in blocks:
-        starts = [i for i, line in enumerate(stripped) if line == block["lines"][0]]
-        if len(starts) != 1 or stripped[starts[0]:starts[0] + len(block["lines"])] != block["lines"]:
-            problems.append(f"block {block['name']}: " + (f"its first line occurs {len(starts)} times" if len(starts) != 1
-                                                          else "its lines differ from the recorded ones"))
-    checks.add("launcher_defaults", bool(recorded and assignments and blocks) and not problems,
-               "; ".join(problems)[:900] or (
-                   f"{len(recorded)} knob defaults, {len(assignments)} assignments and {len(blocks)} blocks of lines "
-                   "(the run-instances call among them) as recorded"), f"{LAUNCHER_PATH}, launch_expectations")
+               (f"read by the launcher, not in the policy's list: {added}; " if added else "") +
+               (f"listed, no longer read: {dropped}" if dropped else "") or
+               f"{len(reads)} MG_* knobs read, each in the policy's list", f"{LAUNCHER_PATH}, launch_expectations.knobs")
 
 
 def check_preview_values(checks: Checks, preview: dict, round_id: str, commit: str, shards: int | None) -> None:
@@ -714,13 +825,15 @@ def check_preview_values(checks: Checks, preview: dict, round_id: str, commit: s
 
 
 def over_limit_rows(rows: list[dict]) -> dict[str, dict]:
-    """The repositories a plan holds over the plan limit (the manifest's
-    planned_over_limit flag: the weight before the cap), whatever time put them
-    there."""
+    """The repositories a plan holds over the owner's plan limit, whatever
+    time put them there: the manifest's planned_over_limit flag, or a weight
+    or uncapped weight over the literal 7,200 s (review 3, B4: a renamed flag
+    or another policy limit hides none)."""
     return {r["repo"]: {"repo": r["repo"], "weight_seconds": r["weight_seconds"],
                         "uncapped_seconds": r["uncapped_seconds"], "time_class": r["time_class"],
                         "weight_basis": r["weight_basis"]}
-            for r in rows if "planned_over_limit" in r["flags"]}
+            for r in rows if "planned_over_limit" in r["flags"] or max(
+                r["weight_seconds"], r["uncapped_seconds"] or 0) > PLAN_LIMIT_SECONDS}
 
 
 def check_over_limit(checks: Checks, over: dict[str, dict], accepted: dict[str, str], prior: list[dict] | None,
@@ -797,19 +910,120 @@ def input_digests(manifest: dict) -> dict:
             "launcher_without_weight_table": inputs["launcher_without_weight_table_sha256"]}
 
 
-def check_no_launch(checks: Checks, printed: dict | None, reason: str | None, step: str, what: str) -> bool:
-    """Review 2, L2: once a launch command was printed from this --out, a
-    rerun that replaces what the launch reads is refused, unless
-    --launch-not-started says (with a reason, recorded) that it did not run."""
+def open_launches(state: dict | None, steps: tuple[str, ...]) -> list[dict]:
+    """The launch commands `render` printed from this --out for these steps
+    that nobody has said did not run (launches_printed: kept by every rerun)."""
+    return [entry for entry in (state or {}).get("launches_printed", [])
+            if entry["step"] in steps and not entry.get("not_started")]
+
+
+def check_no_launch(checks: Checks, state: dict | None, steps: tuple[str, ...], reason: str | None, sub: str,
+                    what: str) -> bool:
+    """Review 2, L2 and review 3, C7: once `render` printed a launch from this
+    --out, a rerun that replaces what the launch reads is refused, unless
+    --launch-not-started says (with a reason) that it did not run; the reason
+    is recorded on that launch's entry and in the history by the passing rerun,
+    and the entry is kept, so a later launch is refused again."""
+    printed = open_launches(state, steps)
     if not printed:
-        return checks.add("no_launch_printed", True, "no launch command printed from this --out yet",
-                          "the state file")
+        return checks.add("no_launch_printed", True, "no launch printed from this --out that is not recorded as not "
+                          "started", "the state's launches_printed")
+    last = printed[-1]
     return checks.add("no_launch_printed", bool(reason),
-                      f"the launch of {printed['round']} was printed at {printed['at']}: " + (
-                          f"--launch-not-started given ({reason}); recorded in the state's history" if reason else
-                          f"a {step} rerun would replace {what} under a running launch; if that launch did not "
-                          "happen, say so with --launch-not-started REASON, else use a new --out folder only for a "
-                          "new round"), "the state file, --launch-not-started")
+                      f"the launch of {last['round']} (step {last['step']}) was printed at {last['at']}: " + (
+                          f"--launch-not-started given ({reason}): this run records it on {len(printed)} launch "
+                          "entries and in the history when it passes" if reason else
+                          f"a {sub} rerun would replace {what} under a running launch; if no launch ran, say so with "
+                          "--launch-not-started REASON, else use a new --out folder only for a new round"),
+                      "the state's launches_printed, --launch-not-started")
+
+
+def mark_not_started(state: dict, steps: tuple[str, ...], reason: str | None, sub: str) -> None:
+    """On a passing rerun with --launch-not-started: the reason on every open
+    launch entry of these steps, and one history line (review 3, C7)."""
+    printed = open_launches(state, steps)
+    if not (reason and printed):
+        return
+    for entry in printed:
+        entry.update(not_started=reason, said_at=now(), said_by=sub)
+    state.setdefault("history", []).append(
+        {"at": now(), "event": f"{sub} rerun after {len(printed)} printed launch(es) of step(s) "
+                               f"{'/'.join(steps)}: the launch did not happen: {reason}"})
+
+
+# ── the launch code, and the owner's values (review 3, B3 and B4) ────────────
+
+def launch_code_bytes(path: str, data: bytes) -> bytes:
+    """A file as the digest reads it: the launcher without its generated
+    weight table (REPO_WEIGHTS_SEC=( … ), the rows and the closing line) and
+    that table's header comment block, so a regenerated table (R) keeps the
+    digest; every other file as it is."""
+    if path != LAUNCHER_FILE:
+        return data
+    text = data.decode()
+    table = table_lines(text)
+    drop = set(header_lines(text, table)) | set(table) | {table.start - 1, table.stop}
+    return "\n".join(line for number, line in enumerate(text.split("\n"), 1) if number not in drop).encode()
+
+
+def code_digest(files: tuple[str, ...]) -> tuple[str, list[tuple[str, str]], list[str]]:
+    """One SHA-256 over the files' own digests ("<sha256>  <path>" lines in
+    the given order), the per-file digests, and the files missing."""
+    rows, missing = [], []
+    for path in files:
+        try:
+            rows.append((path, sha256(launch_code_bytes(path, (ROOT / path).read_bytes()))))
+        except (OSError, ValueError, StopIteration):
+            missing.append(path)
+    total = "" if missing else sha256("".join(f"{digest}  {path}\n" for path, digest in rows).encode())
+    return total, rows, missing
+
+
+def launch_code_digest() -> tuple[str, list[tuple[str, str]], list[str]]:
+    return code_digest(tuple(path for path, _ in LAUNCH_CODE))
+
+
+def check_launch_code(checks: Checks, given: str, recorded: str | None = None) -> str:
+    """launch_code: the checkout's launch code hashes to the digest given on
+    the command line (recorded in the campaign monitor from the reviewed
+    commit; never read from the checkout), and to step 1's recorded one."""
+    total, rows, missing = launch_code_digest()
+    problems = []
+    if not HEX64.fullmatch(given or ""):
+        problems.append(f"--launch-code-sha256 {given!r} is not a lower-case 64-hex SHA-256")
+    if missing:
+        problems.append(f"missing or unreadable: {missing}")
+    elif total != given:
+        problems.append(f"the checkout's launch code hashes to {total}, not the given {given}: a launch-code file "
+                        "differs from the reviewed commit's (`digest` lists each file's own digest)")
+    if recorded is not None and given != recorded:
+        problems.append(f"the given digest is not step 1's recorded {recorded}")
+    checks.add("launch_code", not problems, "; ".join(problems) or (
+        f"{len(rows)} launch-code files hash to {total}" + (", as at step 1" if recorded else "")),
+        "the launch-code files, --launch-code-sha256" + (", the state" if recorded is not None else ""))
+    return total
+
+
+def check_owner_values(checks: Checks, policy: dict) -> bool:
+    """owner_values: the checkout's policy agrees with the owner's values,
+    which are literals in this checker with their rulings."""
+    expect = policy.get("launch_expectations", {})
+    pairs = (("plan_limit_seconds", policy.get("plan_limit_seconds"), PLAN_LIMIT_SECONDS,
+              "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05"),
+             ("scan_timeout_seconds", policy.get("scan_timeout_seconds"), SCAN_TIMEOUT_SECONDS,
+              "OWNER-SCAN-TIMEOUT-14400-2026-11-06"),
+             ("instance_floor_minutes", policy.get("instance_floor_minutes"), INSTANCE_FLOOR_MINUTES, "E-FLEET-22"),
+             ("launch_expectations.preview.market", expect.get("preview", {}).get("market", {}).get("value"), MARKET,
+              "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05"),
+             ("launch_expectations.launch_record.values.market",
+              expect.get("launch_record", {}).get("values", {}).get("market"), MARKET,
+              "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05"))
+    wrong = [f"{key} is {value!r}, the owner's is {owner!r} ({ruling})" for key, value, owner, ruling in pairs
+             if value != owner]
+    return checks.add("owner_values", not wrong, "; ".join(wrong) or (
+        f"the policy agrees with the owner's {PLAN_LIMIT_SECONDS} s plan limit, {SCAN_TIMEOUT_SECONDS} s scan timeout, "
+        f"{INSTANCE_FLOOR_MINUTES}-minute floor and {MARKET} market (literals in this checker)"),
+        "the checkout's policy, this checker's literals")
 
 
 # ── step 1 ───────────────────────────────────────────────────────────────────
@@ -835,14 +1049,17 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict]:
                    "the state file")
     else:
         checks.add("state", True, "no state file yet: this run writes it when every check passes", "the state file")
-    check_no_launch(checks, (state or {}).get("step1", {}).get("launch_printed"), args.launch_not_started,
-                    "step1", f"{out / 'step1'} (the list the launch and its recovery read)")
+    check_no_launch(checks, state, ("1", "2"), args.launch_not_started, "step1",
+                    f"{out / 'step1'} (the list the launch and its recovery read) and drop the later sections")
     check_round_id(checks, "round_id", args.round1)
     checks.add("commit_form", bool(SHA.fullmatch(args.commit)), f"{args.commit!r}: a full lower-case 40-hex SHA",
                "the argument")
     check_head(checks, args.commit)
     check_clean(checks)
     check_on_origin(checks, args.commit)
+    launch_code = check_launch_code(checks, args.launch_code_sha256)
+    policy = json.loads(POLICY.read_text())
+    check_owner_values(checks, policy)
     try:
         out.mkdir(parents=True, exist_ok=True)
         probe = out / ".write-probe"
@@ -862,7 +1079,6 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict]:
                       f"{len(inputs['rounds'])} round-1057 folders, the attempt, {len(inputs['box_timing'])} box file(s)",
                       "--round, --attempt, --box-timing"):
         return checks, report
-    policy = json.loads(POLICY.read_text())
     regen, final = pending(out, "step1"), out / "step1"
     done = run_generator(regen, out, inputs, ["--step1-repos", str(regen / "step1_repos.txt")])
     why = generator_problem(done, regen)
@@ -901,16 +1117,16 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict]:
     over = over_limit_rows([r for r in manifest["repos"] if r["repo"] in names])
     acceptances = check_over_limit(checks, over, dict(args.accept_over_limit),
                                    (state or {}).get("step1", {}).get("accepted_over_limit"),
-                                   policy["plan_limit_seconds"], "the step-1 plan")
+                                   PLAN_LIMIT_SECONDS, "the step-1 plan")
     urls = data.decode(errors="replace").split("\n")[:-1]
     values = {"MG_REPOS_FILE": str(listed), "MG_NUM_SHARDS": str(len(urls)), "MG_SCAN_BRANCH": args.commit,
               "MG_SCAN_TIMEOUT": str(plan["step1"]["limits"]["MG_SCAN_TIMEOUT"]),
               "MG_INSTANCE_MAX_MINUTES": str(plan["step1"]["limits"]["MG_INSTANCE_MAX_MINUTES"]),
               "MG_SCAN_SUBNET_SPREAD": args.subnet_spread}
     # M1: the launcher is started only on the verified checkout and round id.
-    if not checks.passed("round_id", "commit_form", "checkout_commit", "checkout_clean"):
-        checks.skip("preview", "not started: the checkout or the round id failed a check above, and the launcher "
-                    "is never run on an unverified checkout")
+    if not checks.passed("round_id", "commit_form", "checkout_commit", "checkout_clean", "launch_code"):
+        checks.skip("preview", "not started: the checkout, its launch code or the round id failed a check above, and "
+                    "the launcher is never run on an unverified checkout")
         return checks, report
     if problems:
         checks.skip("preview", "not started: the step-1 list failed its format check")
@@ -932,8 +1148,7 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict]:
                f"null estimates {nulls}; estimates unlike the plan {unequal}" if nulls or unequal else
                "every estimate is the plan's weight, none null", "the preview JSON, plan.json step1")
     check_preview_values(checks, preview, args.round1, args.commit, None)
-    timeout, minutes = check_limits(checks, plan["step1"]["limits"], [[r["estimate_seconds"] or 0]
-                                                                       for r in rows], policy)
+    timeout, minutes = check_limits(checks, plan["step1"]["limits"], [[r["estimate_seconds"] or 0] for r in rows])
     report.update({
         "table": {"sum_seconds": manifest["total_weight_seconds"], "weights_sha256": manifest["weights_sha256"]},
         "step1": {"instances": len(urls), "limits": plan["step1"]["limits"], "cost_usd": plan["step1"]["cost_usd"],
@@ -948,24 +1163,26 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict]:
     listed = args.step1_list.resolve() if args.step1_list else final / "step1_repos.txt"
     launch = {**values, "MG_REPOS_FILE": str(listed), "MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes}
     report["accepted"] = acceptances
-    report["commands"] = launch_block(launch, args.round1, out, "1")
+    report["commands"] = render_block(launch, args.round1, out, "1", launch_code)
     report["notes"] = [NO_MARKER_NOTE, LAUNCHER_HINT_NOTE]
     invalidated = [section for section in ("between", "step2", "after") if section in (state or {})]
     events = [{"at": now(), "event": "step1 rerun dropped " + ", ".join(invalidated)}] if invalidated else []
-    if args.launch_not_started and (state or {}).get("step1", {}).get("launch_printed"):
-        events.append({"at": now(), "event": "step1 rerun after its launch command was printed: the launch did not "
-                       f"happen: {args.launch_not_started}"})
+    if state:
+        mark_not_started(state, ("1", "2"), args.launch_not_started, "step1")
+    checker_total, _, _ = code_digest(CHECKER_CODE)
     state = {"schema_version": STATE_SCHEMA, "round1": args.round1, "commit": args.commit,
              "subnet_spread": args.subnet_spread, "inputs": inputs, "out": str(out), "checkout": str(ROOT),
              "history": [*(state or {}).get("history", []), *events],
+             "launches_printed": (state or {}).get("launches_printed", []),
+             "launch_code_sha256": launch_code, "launch_code_files": dict(launch_code_digest()[1]),
+             "checker_code_sha256": checker_total,
              "step1": {
                  "checked_at": now(), "list": str(listed), "list_sha256": sha256(data), "list_count": len(urls),
                  "manifest": str(final / "weights.json"), "manifest_sha256": file_sha(final / "weights.json"),
                  "plan": str(final / "plan.json"), "plan_sha256": file_sha(final / "plan.json"),
                  "table_sha256": manifest["weights_sha256"], "launcher_sha256": file_sha(LAUNCHER),
                  "limits": {"MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes},
-                 "inputs_digest": digests, "accepted_over_limit": acceptances,
-                 "launch_printed": {"round": args.round1, "at": now(), "log": str(launch_logs(out))}}}
+                 "inputs_digest": digests, "accepted_over_limit": acceptances, "values": launch}}
     if invalidated:
         report["notes"].append(f"this step1 run dropped the state's {', '.join(invalidated)} section(s): run them "
                                "again")
@@ -1038,7 +1255,7 @@ def stale_markers(folder: Path, markers: list[str], attempt: str) -> list[tuple[
 
 
 def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str, subnet_spread: str,
-               recover: tuple[dict[str, str], Path] | str) -> dict:
+               recover: tuple[dict[str, str], Path, str, str] | str) -> dict:
     """One shard folder of either step against its launch: what holds, what
     the launcher's MG_ONLY_SHARDS recovery would need when something does not,
     and whether the shard is recoverable (its _LAUNCH identity holds and its
@@ -1122,8 +1339,8 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
         if marker == "_DONE":
             result["recovery"] = f"S{k}: _DONE without a status: {decision}"
         else:
-            command = (recovery_command(recover[0], round_id, recover[1], k) if isinstance(recover, tuple) else
-                       f"the recovery command is withheld: {recover}")
+            command = (recovery_command(recover[0], round_id, recover[1], k, recover[2], recover[3])
+                       if isinstance(recover, tuple) else f"the recovery command is withheld: {recover}")
             result["recovery"] = (f"S{k}: {marker} reason={reason} and no status: the shard never ran. Its _LAUNCH and "
                                   f"{marker} name this launch, so the launcher's recovery accepts it (it also requires "
                                   f"no live instance of attempt {attempt}, an AWS-side check). Recover it, then sync "
@@ -1167,7 +1384,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
         return checks, report
     assert state is not None
     commit, round1 = state["commit"], state["round1"]
-    check_no_launch(checks, state.get("step2", {}).get("launch_printed"), args.launch_not_started, "between",
+    check_no_launch(checks, state, ("2",), args.launch_not_started, "between",
                     f"{out / 'between'} (step 2's plan and launcher) and drop the state's step2 section")
     check_head(checks, commit, f"between runs at the commit both steps scan, not at R: git -C {shlex.quote(str(ROOT))} "
                                f"switch --detach {commit} first")
@@ -1186,10 +1403,23 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
                                 else "missing, or its _corpus.txt is not the step-1 list"), str(folder))
     extra = sorted(p.name for p in folder.glob("shard-S*") if p.is_dir()
                    and p.name not in {f"shard-S{k}" for k in range(1, len(urls) + 1)}) if folder.is_dir() else []
+    # Review 3, L7: a shard excluded on the owner's decision is not read; the
+    # generator reads the round without it, so its repository keeps its
+    # earlier weight and flags.
+    excluded = [{"shard": name.upper(), "url": urls[int(name[1:]) - 1] if name[1:].isdigit() and
+                 0 < int(name[1:]) <= len(urls) else None, "reason": reason} for name, reason in args.exclude_shard]
+    bad = [e["shard"] for e in excluded if e["url"] is None]
+    checks.add("excluded_shards", not bad, f"not a step-1 shard: {bad}" if bad else (
+        "none" if not excluded else "excluded on the owner's decision: " + "; ".join(
+            f"{e['shard']} ({e['url']}): {e['reason']}" for e in excluded)), "--exclude-shard, the step-1 list")
+    skip = {e["shard"] for e in excluded}
+    for e in excluded:
+        e["repo"] = (e["url"] or "?").rsplit("/", 1)[-1].removesuffix(".git")
     gate = recovery_gate(checks, ("state", "checkout_commit", "checkout_clean", "step1_list_unchanged"))
-    recover: tuple[dict[str, str], Path] | str = gate or (step1_launch_values(state), out)
+    recover: tuple[dict[str, str], Path, str, str] | str = gate or (
+        step1_launch_values(state), out, "1", state.get("launch_code_sha256", ""))
     shards = [read_shard(folder / f"shard-S{k}", k, [url], round1, commit, state["subnet_spread"], recover)
-              for k, url in enumerate(urls, 1)]
+              for k, url in enumerate(urls, 1) if f"S{k}" not in skip]
     details = {
         "shard_folders": f"{len(urls)} shard folders, each with its _LAUNCH" + (
             f"; unexpected folders {extra}" if extra else ""),
@@ -1223,7 +1453,8 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
         checks.skip("regenerate", "not run: the step-1 folder or the checkout failed a check above")
         return checks, report
     regen, final = pending(out, "between"), out / "between"
-    extra_args = ["--partial-round", str(folder), "--partial-round-engine", commit]
+    extra_args = ["--partial-round", str(step1_view(folder, excluded, regen / "view")), "--partial-round-engine",
+                  commit]
     for repo, reason in args.acknowledge_excess:
         extra_args += ["--acknowledge-excess", repo, reason]
     done = run_generator(regen, out, state["inputs"], extra_args)
@@ -1240,10 +1471,9 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
                "step 1" if now_digests == then else
                f"changed since step 1: {sorted(k for k in now_digests if now_digests[k] != then.get(k))}",
                "the regenerated manifest's inputs.files_read against the state")
-    policy = manifest["policy"]
     acceptances = check_over_limit(checks, over_limit_rows(manifest["repos"]), dict(args.accept_over_limit),
                                    state.get("between", {}).get("accepted_over_limit"),
-                                   policy["plan_limit_seconds"], "the step-2 plan")
+                                   PLAN_LIMIT_SECONDS, "the step-2 plan")
     before = json.loads(Path(state["step1"]["manifest"]).read_text())
     report.update(l3_items(before, manifest, plan, dict(args.accept_over_limit)))
     report["summary"] = [line for line in done.stdout.splitlines() if line.startswith("# ")]
@@ -1258,7 +1488,9 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
         f"cd {quoted_root} && git switch -c round1058-table-{commit[:9]} && git commit -am "
         f"{shlex.quote(f'Round 1058 step-2 table from {round1}')}   # NOT RUN: the coordinator's record commit R",
         f"cd {quoted_root} && {python} {shlex.quote(str(CHECKER))} step2 --out {shlex.quote(str(out))} "
-        "--round2 <round id>   # NOT RUN: then step 2's checks, from R, with this interpreter"]
+        f"--launch-code-sha256 {state['launch_code_sha256']} --round2 <round id>   # NOT RUN: then step 2's checks, "
+        "from R, with this interpreter; the digest is step 1's"]
+    report["excluded"] = [f"{e['shard']} {e['repo']}: {e['reason']}" for e in excluded]
     state["between"] = {
         "checked_at": now(), "round1_folder": str(folder),
         "accepted_over_limit": acceptances,
@@ -1267,7 +1499,12 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict]:
         "table_sha256": manifest["weights_sha256"], "manifest": str(final / "weights.json"),
         "manifest_sha256": file_sha(final / "weights.json"), "plan": str(final / "plan.json"),
         "plan_sha256": file_sha(final / "plan.json"), "limits": plan["step2"]["limits"],
-        "step1_folder_files_sha256": manifest["inputs"]["files_read"]["partial_rounds"][0]["sha256"]}
+        "step1_folder_files_sha256": manifest["inputs"]["files_read"]["partial_rounds"][0]["sha256"],
+        "excluded": [{**e, "at": now()} for e in excluded]}
+    if excluded:
+        state.setdefault("history", []).append({"at": now(), "event": "between excluded " + "; ".join(
+            f"{e['shard']} {e['repo']} on the owner's decision: {e['reason']}" for e in excluded)})
+    mark_not_started(state, ("2",), args.launch_not_started, "between")
     if "step2" in state:
         state.setdefault("history", []).append({"at": now(), "event": "between rerun dropped step2"})
         state.pop("step2")
@@ -1452,6 +1689,8 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
                "the argument, the state file")
     check_clean(checks)
     check_on_origin(checks, commit)
+    launch_code = check_launch_code(checks, args.launch_code_sha256, state.get("launch_code_sha256"))
+    check_owner_values(checks, json.loads(POLICY.read_text()))
     head = git("rev-parse", "HEAD").stdout.strip()
     based = git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
     checks.add("based_on_commit", based, f"HEAD {head} {'contains' if based else 'does NOT contain'} {commit}",
@@ -1492,7 +1731,8 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
     # engine_same_as_step1, which could not fail once between had passed.
     folder = Path(between_state["round1_folder"])
     try:
-        partial = gen.partial_round_results(folder, LAUNCHER.read_text(), commit)
+        partial = gen.partial_round_results(step1_view(folder, between_state.get("excluded", []), out / "step2.view"),
+                                            LAUNCHER.read_text(), commit)
         same_folder = partial["files_read"]["sha256"] == between_state["step1_folder_files_sha256"]
         detail = (f"{folder}: every file between read hashes as then; the launch records name {commit}"
                   if same_folder else f"{folder} changed since between: its files' digest "
@@ -1500,7 +1740,6 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
     except (OSError, ValueError, KeyError) as exc:
         same_folder, detail = False, f"{folder} no longer reads as a finished step-1 round: {exc}"
     checks.add("step1_folder_unchanged", same_folder, detail, "the step-1 folder, the state")
-    policy = json.loads(POLICY.read_text())
     # The manifest's rows (weight and uncapped seconds), the plan's flags as a
     # cross-check: both written by between's one generator run.
     over = over_limit_rows(manifest["repos"])
@@ -1512,10 +1751,10 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
     stray = sorted(set(accepted) - set(over))
     unflagged = sorted(set(over) ^ flagged)
     checks.add("over_limit_accepted", not missing and not stray and not unflagged,
-               (f"planned over {policy['plan_limit_seconds']} s and not accepted between the steps (or for other "
+               (f"planned over {PLAN_LIMIT_SECONDS} s and not accepted between the steps (or for other "
                 f"seconds): {missing}" if missing else "") + (f"; accepted but not in the plan: {stray}" if stray else "")
                + (f"; the plan's and the manifest's flags differ: {unflagged}" if unflagged else "")
-               or f"{len(over)} planned over {policy['plan_limit_seconds']} s, each accepted between the steps for "
+               or f"{len(over)} planned over {PLAN_LIMIT_SECONDS} s, each accepted between the steps for "
                "the same seconds", "the manifest's planned_over_limit rows, the plan's flags, the state's acceptances")
     limits = plan["step2"]["limits"]
     values = {"MG_SCAN_BRANCH": commit, "MG_SCAN_TIMEOUT": str(limits["MG_SCAN_TIMEOUT"]),
@@ -1525,7 +1764,7 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
     work.mkdir(parents=True, exist_ok=True)
     # M1: the launcher is started only when the checkout is R and clean, its
     # only change is the table, and the table is the one regenerated.
-    if not checks.passed("round_id", "checkout_clean", "diff_classes", "table_is_regenerated"):
+    if not checks.passed("round_id", "checkout_clean", "diff_classes", "table_is_regenerated", "launch_code"):
         checks.skip("preview", "not started: the checkout, its diff, its table or the round id failed a check "
                     "above, and the launcher is never run on an unverified checkout")
         return checks, report
@@ -1546,21 +1785,23 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict]:
                "the preview JSON, plan.json step2.shards")
     check_preview_values(checks, shown, args.round2, commit,
                          launch_expectations().get("step2_shards", {}).get("value", -1))
-    timeout, minutes = check_limits(checks, limits, [[r[2] or 0 for r in s[1]] for s in shown_plan], policy)
+    timeout, minutes = check_limits(checks, limits, [[r[2] or 0 for r in s[1]] for s in shown_plan])
     report.update({"record_commit": head, "table_sha256": between_state["table_sha256"], "limits": limits,
                    "cost_usd": plan["step2"]["cost_usd"]})
     if not checks.ok:
         return checks, report
     launch = {**values, "MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes}
     report["accepted"] = between_state["accepted_over_limit"]
-    report["commands"] = launch_block(launch, args.round2, out, "2")
-    report["notes"] = [NO_MARKER_NOTE, LAUNCHER_HINT_NOTE + "; for a step-2 shard: sync step 2's round, then "
-                       f"{shlex.quote(sys.executable)} {shlex.quote(str(CHECKER))} after --step 2 --out "
-                       f"{shlex.quote(str(out))} --round-folder <the synced step-2 round> prints its line"]
+    report["commands"] = render_block(launch, args.round2, out, "2", launch_code)
+    report["notes"] = [NO_MARKER_NOTE, *(
+        f"excluded between the steps on the owner's decision: {e['shard']} {e['repo']} ({e['reason']}); it keeps its "
+        "earlier weight and flags" for e in between_state.get("excluded", [])),
+        LAUNCHER_HINT_NOTE + "; for a step-2 shard: sync step 2's round, then "
+        f"{shlex.quote(sys.executable)} {shlex.quote(str(CHECKER))} after --step 2 --out "
+        f"{shlex.quote(str(out))} --round-folder <the synced step-2 round> prints its render line"]
     state["step2"] = {"checked_at": now(), "round2": args.round2, "record_commit": head,
-                      "launcher_sha256": file_sha(LAUNCHER),
-                      "limits": {"MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes},
-                      "launch_printed": {"round": args.round2, "at": now(), "log": str(launch_logs(out))}}
+                      "launcher_sha256": file_sha(LAUNCHER), "values": launch,
+                      "limits": {"MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes}}
     save_state(out, state)
     return checks, report
 
@@ -1622,10 +1863,11 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict]:
     gate = recovery_gate(checks, ("state", "checkout_commit", "checkout_clean", "step_list_unchanged",
                                   "round_folder"))
     kinds, not_spot, other_values, engines, not_completed, missing, recovery = [], [], [], set(), [], [], []
+    unended: list[str] = []
     done_count = 0
     for k, urls in expected:
         shard = read_shard(folder / f"shard-S{k}", k, urls, round_id, commit, state["subnet_spread"],
-                           gate or (values, out))
+                           gate or (values, out, args.step, state.get("launch_code_sha256", "")))
         names = [u.rsplit("/", 1)[-1].removesuffix(".git") for u in urls]
         if shard["launch"] is None:
             missing.append(f"S{k}")
@@ -1640,6 +1882,8 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict]:
         engines.update(shard["engines"])
         markers = shard["markers"]
         done_count += markers == ["_DONE"]
+        if not markers:
+            unended.append(f"S{k}")
         kinds.append(f"S{k}: " + ("+".join(markers) if markers else "no marker") +
                      (f" reason={shard['reason']}" if shard.get("reason") else "") +
                      "".join(f"; {p}" for p, kind in zip(shard["problems"], shard["kinds"], strict=True)
@@ -1649,16 +1893,26 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict]:
                               if row.get("status") != "SCANNED"]
         elif markers != ["_DONE"]:
             not_completed += [f"{n} (S{k}: no status)" for n in names]
+        timed_out = [row.get("name") for row in shard["rows"] if row.get("status") == "TIMED_OUT"]
         if shard["recoverable"]:
             recovery.append(f"S{k}: {markers[0]}" + (f" reason={shard['reason']}" if shard.get("reason") else "") +
-                            ": " + (recovery_command(values, round_id, out, k) if not gate else
-                                    f"the recovery command is withheld: {gate}"))
+                            ": " + (
+                                f"{', '.join(timed_out)} ran to the scan timeout ({SCAN_TIMEOUT_SECONDS} s): a recovery "
+                                "would rerun it to the same timeout, so none is offered; a decision for the owner"
+                                if timed_out else recovery_command(values, round_id, out, k, args.step,
+                                                                   state.get("launch_code_sha256", ""))
+                                if not gate else f"the recovery command is withheld: {gate}"))
     checks.add("launch_records", not other_values,
                f"other launch values: {other_values[:8]}" if other_values else
                f"every _LAUNCH names its shard, its repositories' map, subnet_spread={state['subnet_spread']} and the "
                "pinned launch values (no threshold, no pins, the default memo)", "each shard's _LAUNCH")
     checks.add("all_spot", not not_spot, "every launch record says market=spot" if not not_spot else
                f"not spot: {not_spot}", "each shard's _LAUNCH")
+    checks.add("shards_ended", not unended and not missing,
+               f"no terminal marker: {unended}; not launched: {missing} (still running, never booted, or not synced: "
+               "a decision for the owner, or sync again)" if unended or missing else
+               f"every one of the {len(expected)} shards ended with a terminal marker",
+               "each shard's markers")
     other = sorted((where, value) for where, value in engines if value != commit)
     checks.add("scanned_commit", not other, f"every launch record, status and marker engine is {commit}" if not other
                else f"other engines: {other[:6]}", "_LAUNCH, repo_status.json, the markers")
@@ -1672,6 +1926,264 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict]:
                                                     "done": done_count, "shards": len(expected)}
         save_state(out, state)
     return checks, report
+
+
+# ── what the launcher renders (review 3, design 2) ───────────────────────────
+
+SHARD_LINE = re.compile(r"^Shard S(\d+): (\d+) repos .* market=(\S+) ", re.M)
+TIMEOUT_LINE = re.compile(r"(?<![A-Za-z0-9_])(?:MG_)?SCAN_TIMEOUT=")
+DEADLINE_LINE = re.compile(r"\( sleep (\d+); timeout 15 /sbin/shutdown -h now \|\| true; sleep 10; halt -f \) &")
+WATCHDOG_LINE = re.compile(r"\( \[ ! -e /tmp/mg_deadline_cancelled \] \|\| exit; sleep (\d+) & _timer=")
+GUARD_LINE = re.compile(r"""python3 -c 'import base64,bz2;open\("/tmp/mg_stall_guard\.py","wb"\)\.write\(bz2\.decompress"""
+                        r"""\(base64\.b85decode\("([^"]+)"\)\)\)'""")
+
+
+def step_plan(state: dict, step: str) -> tuple[str, str, dict[str, str], list[tuple[int, list[str]]], str]:
+    """A step's round id, the commit its checkout is at, its launch values, its
+    shards (number, URLs) from the recorded list or plan, and that file's
+    problem ("" when it hashes as recorded)."""
+    if step == "1":
+        source, recorded = Path(state["step1"]["list"]), state["step1"]["list_sha256"]
+        data = source.read_bytes() if source.is_file() else b""
+        shards = [(k, [u]) for k, u in enumerate(data.decode(errors="replace").split("\n")[:-1], 1)]
+        return state["round1"], state["commit"], state["step1"]["values"], shards, (
+            "" if sha256(data) == recorded else f"{source} does not hash as recorded")
+    source, recorded = Path(state["between"]["plan"]), state["between"]["plan_sha256"]
+    data = source.read_bytes() if source.is_file() else b""
+    if sha256(data) != recorded:
+        return state["step2"]["round2"], state["step2"]["record_commit"], state["step2"]["values"], [], (
+            f"{source} does not hash as recorded")
+    shards = [(int(s["shard"]), [r["url"] for r in s["repos"]]) for s in json.loads(data)["step2"]["shards"]
+              if s["repos"]]
+    return state["step2"]["round2"], state["step2"]["record_commit"], state["step2"]["values"], shards, ""
+
+
+def exactly_one(lines: list[str], pattern: re.Pattern) -> list[tuple[int, str, re.Match]]:
+    return [(number, line, match) for number, line in enumerate(lines, 1) if (match := pattern.search(line))]
+
+
+def render_findings(text: str, lines: list[str], k: int, minutes: int, commit: str, round_id: str,
+                    workers: int) -> dict[str, list[str]]:
+    """One rendered user data against the owner's values and the plan: the
+    problems per check, each naming its line."""
+    found: dict[str, list[str]] = {"render_scan_timeout": [], "render_deadline": [], "render_stall_detector": [],
+                                   "render_engine_round": [], "render_instance": []}
+    timeouts = exactly_one(lines, TIMEOUT_LINE)
+    if [line for _, line, _ in timeouts] != [f'SCAN_TIMEOUT="{SCAN_TIMEOUT_SECONDS}"']:
+        found["render_scan_timeout"].append(f"S{k}: " + (", ".join(f"line {n}: {line[:80]}" for n, line, _ in timeouts)
+                                                         or "no SCAN_TIMEOUT line"))
+    for name, pattern, want in (("deadline", DEADLINE_LINE, minutes * 60), ("watchdog", WATCHDOG_LINE,
+                                                                             minutes * 60 - 120)):
+        hits = exactly_one(lines, pattern)
+        if len(hits) != 1 or int(hits[0][2][1]) != want:
+            found["render_deadline"].append(f"S{k} {name}: " + (", ".join(
+                f"line {n}: sleep {m[1]}" for n, _, m in hits) or "none") + f" (expected one, sleep {want})")
+    guard = exactly_one(lines, GUARD_LINE)
+    exported = exactly_one(lines, re.compile(rf'^export MG_INSTANCE_MAX_MINUTES="{minutes}" MG_GUARD_DIR=/tmp/mg_guard$'))
+    defined = exactly_one(lines, re.compile(r"^mg_guard\(\) \{$"))
+    problem = ""
+    if len(guard) != 1:
+        problem = f"{len(guard)} lines write /tmp/mg_stall_guard.py"
+    else:
+        try:
+            compile(bz2.decompress(base64.b85decode(guard[0][2][1])), "mg_stall_guard.py", "exec")
+        except (ValueError, OSError, SyntaxError) as exc:
+            problem = f"line {guard[0][0]}: the guard payload does not decode to Python: {exc}"
+    if problem or len(exported) != 1 or len(defined) != 1:
+        found["render_stall_detector"].append(f"S{k}: " + "; ".join(x for x in (
+            problem, "" if len(exported) == 1 else f"{len(exported)} guard exports with MG_INSTANCE_MAX_MINUTES="
+            f"\"{minutes}\"", "" if len(defined) == 1 else f"{len(defined)} mg_guard() definitions") if x))
+    for key, value in (("ENGINE_REV", commit), ("ROUND", round_id)):
+        hits = exactly_one(lines, re.compile(rf"^{key}="))
+        if [line for _, line, _ in hits] != [f'{key}="{value}"']:
+            found["render_engine_round"].append(f"S{k}: " + (", ".join(f"line {n}: {line}" for n, line, _ in hits)
+                                                             or f"no {key} line") + f" (expected {key}=\"{value}\")")
+    hits = exactly_one(lines, re.compile(r"^WORKERS="))
+    if [line for _, line, _ in hits] != [f'WORKERS="{workers}"']:
+        found["render_instance"].append(f"S{k}: " + (", ".join(f"line {n}: {line}" for n, line, _ in hits)
+                                                     or "no WORKERS line") + f" (expected WORKERS=\"{workers}\")")
+    return found
+
+
+def render(args: argparse.Namespace) -> tuple[Checks, dict]:
+    """The launcher's own validate-only render of the printed command, read
+    back: every shard spot, the scan timeout once and 14,400 s, the hard
+    deadline and watchdog at the plan's instance limit, the stall detector's
+    start, the engine commit and round id, the workers and instance type, the
+    plan's repositories and shard count, the user-data budget. Only on a pass
+    does it print the launch (review 3)."""
+    checks, report = Checks(), {"commands": [], "accepted": [], "notes": []}
+    out = args.out.absolute()
+    if not check_out_location(checks, out):
+        return checks, report
+    out = out.resolve()
+    state, problem = load_state(out)
+    if state is not None:
+        state["out"] = str(out)
+    if not same_values(checks, state, problem, out, {}, ("step1",) if args.step == "1" else
+                       ("step1", "between", "step2")):
+        return checks, report
+    assert state is not None
+    round_id, at, values, shards, plan_problem = step_plan(state, args.step)
+    engine = state["commit"]  # both steps scan it; step 2's checkout is R
+    check_head(checks, at)
+    check_clean(checks)
+    check_launch_code(checks, args.launch_code_sha256, state.get("launch_code_sha256"))
+    expected = {k: urls for k, urls in shards if args.shard in (None, k)}
+    paths = render_paths(out, round_id, args.shard)
+    log_text = paths["log"].read_text(errors="replace") if paths["log"].is_file() else ""
+    markets = {int(m[1]): (m[3], m[0]) for m in SHARD_LINE.finditer(log_text)}
+    files = {int(p.name[7:-3]): p for p in paths["dir"].glob("shard-S*.sh")} if paths["dir"].is_dir() else {}
+    rows = [line.split("\t") for line in paths["report"].read_text().splitlines()[1:]] if paths[
+        "report"].is_file() else []
+    report_rows = {int(r[3][1:]): r for r in rows if len(r) >= 10 and r[3][1:].isdigit()}
+    problems = [plan_problem] if plan_problem else []
+    if args.shard is not None and args.shard not in dict(shards):
+        problems.append(f"S{args.shard} is not a shard of step {args.step}'s plan")
+    for what, have in (("'Shard S<k>:' lines in the render log", set(markets)), ("rendered user data files",
+                                                                                 set(files)),
+                       ("report rows", set(report_rows))):
+        if have != set(expected):
+            problems.append(f"{what}: {sorted(have)[:8]}, the plan's: {sorted(expected)[:8]}")
+    if not checks.add("render_shards", not problems and bool(expected), "; ".join(problems) or (
+            f"{len(expected)} shards rendered, the plan's {'shard' if args.shard else 'shards'}, from {paths['log']}"),
+            f"{paths['log']}, {paths['dir']}, {paths['report']}"):
+        checks.skip("render_market", "not read: the render's output is not the plan's (run the printed render line)")
+        return checks, report
+    minutes = int(values["MG_INSTANCE_MAX_MINUTES"])
+    workers = int(launch_expectations().get("workers", {}).get("value", -1))
+    instance = launch_expectations().get("preview", {}).get("instance_type", {}).get("value")
+    found: dict[str, list[str]] = {}
+    wrong_repos, not_spot, over_budget = [], [], []
+    for k, urls in sorted(expected.items()):
+        listed = (paths["dir"] / "repo-lists" / f"shard-S{k}.txt")
+        got = listed.read_text().splitlines() if listed.is_file() else None
+        if got != urls:
+            wrong_repos.append(f"S{k}: {got[:3] if got else got} (the plan's {urls[:3]})")
+        if markets[k][0] != MARKET:
+            not_spot.append(f"S{k} market={markets[k][0]} (render log: {markets[k][1].strip()[:90]})")
+        if report_rows[k][9] != "OK" or report_rows[k][1] != engine or report_rows[k][0] != round_id:
+            over_budget.append(f"S{k}: {report_rows[k][0]} {report_rows[k][1][:9]} {report_rows[k][5]} bytes "
+                               f"{report_rows[k][9]}")
+        text = files[k].read_text(errors="replace")
+        for check, items in render_findings(text, text.split("\n"), k, minutes, engine, round_id, workers).items():
+            found.setdefault(check, []).extend(items)
+    instance_lines = re.findall(r"^\s*Instance: (\S+) \(ARM64 Graviton3, (\d+) workers\)", log_text, re.M)
+    if instance_lines != [(instance, str(workers))]:
+        found.setdefault("render_instance", []).append(f"render log 'Instance:' lines {instance_lines} (expected "
+                                                       f"{instance}, {workers} workers)")
+    checks.add("render_repositories", not wrong_repos, "; ".join(wrong_repos[:6]) or
+               "every shard's repo-lists file holds the plan's repositories in the plan's order",
+               f"{paths['dir']}/repo-lists")
+    checks.add("render_market", not not_spot, f"not {MARKET}: " + "; ".join(not_spot[:8]) if not_spot else
+               f"every 'Shard S<k>:' line of the render log says market={MARKET} (OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05)",
+               str(paths["log"]))
+    texts = {
+        "render_scan_timeout": f'every shard\'s user data holds exactly one SCAN_TIMEOUT line, '
+                               f'SCAN_TIMEOUT="{SCAN_TIMEOUT_SECONDS}" (OWNER-SCAN-TIMEOUT-14400-2026-11-06)',
+        "render_deadline": f"every shard's user data holds one hard deadline, ( sleep {minutes * 60}; … shutdown -h "
+                           f"now …; halt -f ) &, and one watchdog, sleep {minutes * 60 - 120} (the plan's "
+                           f"{minutes} minutes)",
+        "render_stall_detector": f"every shard's user data writes the stall guard once (its payload decodes to "
+                                 f"Python), exports MG_INSTANCE_MAX_MINUTES=\"{minutes}\" to it, and defines mg_guard",
+        "render_engine_round": f'every shard\'s user data names ENGINE_REV="{engine}" and ROUND="{round_id}" once',
+        "render_instance": f"the render log's Instance line names {instance} and {workers} workers; every shard's "
+                           f'user data holds WORKERS="{workers}"'}
+    for check, text in texts.items():
+        items = found.get(check, [])
+        checks.add(check, not items, "; ".join(items[:6]) + (f" and {len(items) - 6} more" if len(items) > 6 else "")
+                   or text, f"{paths['dir']}, {paths['log']}")
+    checks.add("render_budget", not over_budget, "; ".join(over_budget[:6]) or
+               "every report row names the round and commit and says OK (inside the user-data limit)",
+               str(paths["report"]))
+    if not checks.ok:
+        return checks, report
+    launch = {**({"MG_ONLY_SHARDS": str(args.shard)} if args.shard else {}), **values}
+    what = f"recovery of S{args.shard}" if args.shard else f"step {args.step}"
+    instances = launch_logs(out) / f"{round_id}-instances.json"
+    report["commands"] = [
+        command_text(launch, round_id, f"{what}, the launch: only on the owner's word, inside the session; the Mac "
+                     "kept awake, the log outside /tmp", paths["launch_log"]),
+        f"aws ec2 describe-instances --region us-east-1 --filters Name=tag:Round,Values={shlex.quote(round_id)} "
+        f"--output json > {shlex.quote(str(instances))}   # NOT RUN: read-only, inside the session, minutes after the "
+        "launch",
+        checker_command("instances", out, "--step", args.step, note="then the instances check (review 3, L5)")]
+    state.setdefault("launches_printed", []).append(
+        {"step": args.step, "round": round_id, "shard": args.shard, "at": now(), "log": str(paths["launch_log"])})
+    save_state(out, state)
+    return checks, report
+
+
+def instances(args: argparse.Namespace) -> tuple[Checks, dict]:
+    """A saved read-only describe-instances answer for the step's round
+    (review 3, L5): every instance spot, of the expected type, tagged with the
+    round, its shard and an attempt; one live instance per planned shard;
+    the image ids recorded. The checker never calls AWS: it prints the
+    read-only command when the file is missing."""
+    checks, report = Checks(), {"commands": [], "accepted": [], "notes": []}
+    out = args.out.absolute()
+    if not check_out_location(checks, out):
+        return checks, report
+    out = out.resolve()
+    state, problem = load_state(out)
+    if not same_values(checks, state, problem, out, {}, ("step1",) if args.step == "1" else
+                       ("step1", "between", "step2")):
+        return checks, report
+    assert state is not None
+    round_id, _, _, shards, _ = step_plan(state, args.step)
+    path = (args.describe or out / "launch" / f"{round_id}-instances.json").resolve()
+    try:
+        data = json.loads(path.read_text())
+        found = [i for r in data["Reservations"] for i in r["Instances"]]
+        problem = "" if found else "no instance in the answer"
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        found, problem = [], f"{path}: {exc}"
+    command = (f"aws ec2 describe-instances --region us-east-1 --filters Name=tag:Round,Values={shlex.quote(round_id)} "
+               f"--output json > {shlex.quote(str(path))}   # NOT RUN: read-only, inside the session")
+    if not checks.add("instances_file", not problem, problem or f"{len(found)} instances in {path}", str(path)):
+        report["notes"].append(f"save the read-only answer first: {command}")
+        return checks, report
+    tags = [{t["Key"]: t["Value"] for t in i.get("Tags", [])} for i in found]
+    live = [(i, t) for i, t in zip(found, tags, strict=True)
+            if i.get("State", {}).get("Name") not in ("terminated", "shutting-down")]
+    planned = {f"S{k}" for k, _ in shards}
+    live_shards = [t.get("Shard") for _, t in live]
+    checks.add("instances_count", sorted(live_shards) == sorted(planned),
+               f"{len(live)} live instances, shards {sorted(set(live_shards))[:8]}{' (repeated)' if len(live_shards) != len(set(live_shards)) else ''}; "
+               f"the plan's {len(planned)}" if sorted(live_shards) != sorted(planned) else
+               f"one live instance for each of the plan's {len(planned)} shards", str(path))
+    not_spot = [f"{i['InstanceId']} {i.get('InstanceLifecycle') or 'on-demand'}" for i in found
+                if i.get("InstanceLifecycle") != MARKET]
+    checks.add("instances_market", not not_spot, f"not {MARKET}: {not_spot[:8]}" if not_spot else
+               f"every instance's InstanceLifecycle is {MARKET} (OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05)", str(path))
+    instance_type = launch_expectations().get("preview", {}).get("instance_type", {}).get("value")
+    other_type = [f"{i['InstanceId']} {i.get('InstanceType')}" for i in found if i.get("InstanceType") != instance_type]
+    checks.add("instances_type", not other_type, f"not {instance_type}: {other_type[:8]}" if other_type else
+               f"every instance is {instance_type}", str(path))
+    untagged = [f"{i['InstanceId']} {t}" for i, t in zip(found, tags, strict=True)
+                if t.get("Round") != round_id or not re.fullmatch(r"S[1-9][0-9]*", t.get("Shard", "")) or
+                t.get("Shard") not in planned or not gen.ATTEMPT_TIME.fullmatch(t.get("Attempt", ""))]
+    checks.add("instances_tags", not untagged, f"tags not this round's, a planned shard's and an attempt's: "
+               f"{untagged[:4]}" if untagged else f"every instance is tagged Round={round_id}, a planned Shard and an "
+               "Attempt", str(path))
+    images = sorted({i.get("ImageId") for i in found})
+    report.update({"images": images, "instances": len(found), "live": len(live)})
+    if checks.ok:
+        state.setdefault("instances", {})[args.step] = {"checked_at": now(), "file": str(path), "images": images,
+                                                        "instance_ids": sorted(i["InstanceId"] for i in found)}
+        save_state(out, state)
+    return checks, report
+
+
+def digest_report() -> dict:
+    """The launch code's and the checker's digests, each with its files."""
+    launch_total, launch_rows, launch_missing = launch_code_digest()
+    checker_total, checker_rows, checker_missing = code_digest(CHECKER_CODE)
+    why = dict(LAUNCH_CODE)
+    return {"launch_code_sha256": launch_total, "launch_code_files": [
+        {"path": p, "sha256": d, "why": why[p]} for p, d in launch_rows], "launch_code_missing": launch_missing,
+        "checker_code_sha256": checker_total, "checker_code_files": [{"path": p, "sha256": d} for p, d in checker_rows],
+        "checker_code_missing": checker_missing}
 
 
 # ── the command ──────────────────────────────────────────────────────────────
@@ -1709,22 +2221,53 @@ def main() -> int:
     four = sub.add_parser("after", help="after a step's round is synced")
     four.add_argument("--step", required=True, choices=("1", "2"))
     four.add_argument("--round-folder", type=Path, help="default: <checkout>/Reports/scans/<the step's round id>")
+    two.add_argument("--exclude-shard", nargs=2, action="append", default=[], metavar=("SHARD", "REASON"),
+                     help="leave step-1 shard SHARD (S<k>) out, on the owner's decision (REASON, required): its "
+                          "repository keeps its earlier weight and flags; recorded, and named in step 2's block")
+    five = sub.add_parser("render", help="after the printed render line ran: read the render, print the launch")
+    five.add_argument("--step", required=True, choices=("1", "2"))
+    five.add_argument("--shard", type=int, help="a recovery's shard (its render was printed by between or after)")
+    six = sub.add_parser("instances", help="after a launch: read the saved read-only describe-instances answer")
+    six.add_argument("--step", required=True, choices=("1", "2"))
+    six.add_argument("--describe", type=Path, help="default: <out>/launch/<round>-instances.json")
+    digest = sub.add_parser("digest", help="print the launch code's and the checker's SHA-256, with their files")
+    digest.add_argument("--json", type=Path, help="write the digests here too")
+    for each in (one, three, five):
+        each.add_argument("--launch-code-sha256", required=True, metavar="HEX",
+                          help="the launch code's SHA-256 recorded in the campaign monitor from the reviewed commit "
+                               "(`digest` there); never read from the checkout")
     for each in (one, two):
         each.add_argument("--launch-not-started", metavar="REASON",
                           help="the launch this --out printed did not happen (REASON, recorded): allows the rerun "
                                "that replaces what it would read")
-    for each in (one, two, three, four):
+    for each in (one, two, three, four, five, six):
         each.add_argument("--out", type=Path, required=True,
                           help="the output folder (state, scratch, reports, launch logs); never a temporary folder")
         each.add_argument("--json", type=Path, help="write the report here too")
     args = parser.parse_args()
-    for options in (getattr(args, "accept_over_limit", []), getattr(args, "acknowledge_excess", [])):
+    if args.subcommand == "digest":
+        result = digest_report()
+        if args.json:
+            args.json.write_text(json.dumps(result, indent=2) + "\n")
+        print(f"LAUNCH_CODE_SHA256 {result['launch_code_sha256'] or 'unavailable'}")
+        for row in result["launch_code_files"]:
+            print(f"  {row['sha256']}  {row['path']}  ({row['why']})")
+        print(f"CHECKER_CODE_SHA256 {result['checker_code_sha256'] or 'unavailable'}")
+        for row in result["checker_code_files"]:
+            print(f"  {row['sha256']}  {row['path']}")
+        missing = result["launch_code_missing"] + result["checker_code_missing"]
+        for path in missing:
+            print(f"MISSING {path}", file=sys.stderr)
+        return 2 if missing else 0
+    for options in (getattr(args, "accept_over_limit", []), getattr(args, "acknowledge_excess", []),
+                    getattr(args, "exclude_shard", [])):
         repos = [repo for repo, _ in options]
         if len(set(repos)) != len(repos) or any(not reason.strip() for _, reason in options):
             parser.error("each REPO once, with a non-empty REASON")
     if getattr(args, "launch_not_started", None) is not None and not args.launch_not_started.strip():
         parser.error("--launch-not-started needs a non-empty REASON")
-    checks, report = {"step1": step1, "between": between, "step2": step2, "after": after}[args.subcommand](args)
+    checks, report = {"step1": step1, "between": between, "step2": step2, "after": after, "render": render,
+                      "instances": instances}[args.subcommand](args)
     # Review 1 M2, review 2 C4: on a failure no command and no acceptance
     # reaches the text or the JSON report.
     commands, accepted = report.pop("commands"), report.pop("accepted")
@@ -1763,7 +2306,8 @@ def main() -> int:
                 print(f"{item['result'].upper()} {item['check']}: {item['detail']}")
         recovery = [line for line in report.get("recovery", []) if "# NOT RUN: recovery of" in line]
         print("NOTHING MAY BE LAUNCHED on this result" + (
-            f" except the {len(recovery)} REPORT recovery line(s) above, each only on the owner's word" if recovery
+            f" except the {len(recovery)} REPORT recovery render line(s) above (no AWS; only `render --shard` "
+            "prints a recovery's launch, on the owner's word)" if recovery
             else "") + f": the {args.subcommand} commands are withheld until every check passes.")
         for item in checks.failed():
             print(f"FAIL {item['check']}: {item['detail']}", file=sys.stderr)
