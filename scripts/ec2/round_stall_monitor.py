@@ -255,12 +255,9 @@ def observe_shard(
         try:
             manifest = object_json(text)
         except ValueError as exc:
-            # A torn or partial copy is unreadable for this shard only: a
-            # heartbeat of the repository's own guard still counts
-            # (repository_running), the other shards are still watched, and the
-            # run's exit code stays non-zero. The shard has no inventory: which of
-            # its repositories were scanned is unknown, so a rerun stays blocked
-            # (repos.txt stands in only for an absent object, below).
+            # The shard has no inventory for this poll. A repository's own guard
+            # heartbeat still counts, and the monitor continues to the other shards.
+            # repos.txt stands in only for an absent object.
             notes["repo_status_note"] = f"repo_status.json unreadable: {exc}"
     if manifest is not None:
         if (manifest.get("round"), manifest.get("shard"), manifest.get("attempt")) != (
@@ -784,6 +781,8 @@ def monitor(args: argparse.Namespace) -> int:
                 states[shard] = state
             if torn:
                 unreadable[shard] = torn
+                # The current status cannot confirm any earlier inventory.
+                manifests.pop(shard, None)
             else:
                 unreadable.pop(shard, None)
         terminal = all(states.get(shard) in TERMINAL for shard in shards)
