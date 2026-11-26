@@ -48,7 +48,12 @@ def shared_readers(issues: list[str]) -> dict[str, Any] | None:
                 pinned_collision_names,
                 report_names,
             )
-        except ImportError as exc:
+        except Exception as exc:
+            # Importing them imports the engine package, whose module-level code
+            # can fail in more ways than a missing dependency (ImportError): its
+            # configuration and build-info loaders raise their own errors. Any of
+            # them degrades the census explicitly (recorded here, printed on
+            # stdout and in the Markdown header), never silently.
             _SHARED["error"] = f"{type(exc).__name__}: {exc}"
         else:
             _SHARED.update(
@@ -552,12 +557,22 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
     # A heartbeat without --repo (the shard wrapper between and after
     # repositories, health validation, source attribution) names the last
     # scanned repository with the phase's own elapsed time (stall_guard.py:
-    # 162-168). The time is a repository's only while its repo_status.json row
-    # says RUNNING, and never the shard wrapper's (it writes only when the
-    # per-repository heartbeat is 25 s old, stall_guard.py:158-161).
+    # 162-168). The time is a repository's only while its row says RUNNING
+    # (parse_round also marks RUNNING a repository whose row is absent,
+    # unreadable or behind when the heartbeat is its own guard's), and never the
+    # shard wrapper's (it writes only when the per-repository heartbeat is 25 s
+    # old, stall_guard.py:158-161).
     repo_status = entry.get("status")
     running = repo_status == "RUNNING" and hb.get("phase") != "shard-wrapper"
     repo_elapsed = elapsed if running else None
+    if running:
+        repo_note = entry.get("status_note")
+    elif repo_status == "RUNNING":
+        repo_note = (
+            "its row says RUNNING, but its guard no longer heartbeats (the shard wrapper does)"
+        )
+    else:
+        repo_note = f"{repo_status or 'no status row'}; none running"
     planned = entry.get("planned_seconds")
     verdict, rule = "OK", "progress age <= 600 s and elapsed <= 2 x plan"
     if shard["terminal"]:
@@ -571,9 +586,11 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
     elif age > 600:
         verdict, rule = "STUCK", "progress age > 600 s (includes heartbeat staleness)"
     elif not running:
+        # The row's status, or why a RUNNING row is not a run (a guard that died).
+        said = repo_note if repo_status == "RUNNING" else (repo_status or "no status row")
         rule = (
             f"progress age <= 600 s; phase {hb.get('phase')} runs with no repository running "
-            f"({repo or 'no repository'}: {repo_status or 'no status row'}); its elapsed time "
+            f"({repo or 'no repository'}: {said}); its elapsed time "
             "is the phase's, never a repository's"
         )
     elif repo_elapsed is not None and planned and repo_elapsed > 2 * planned:
@@ -600,6 +617,7 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
         "repo": repo,
         "repo_status": repo_status,
         "repo_running": running,
+        "repo_note": repo_note,
         "phase": hb.get("phase"),
         # The repository's own run time; the phase's when none runs.
         "elapsed_seconds": repo_elapsed,
@@ -698,6 +716,83 @@ def round_report_names(root: Path, issues: list[str]) -> tuple[dict[str, str], l
     return dict(zip(urls, names, strict=True)), corpus
 
 
+def own_guard_heartbeat(heartbeat: dict[str, Any]) -> bool:
+    """Whether the per-repository guard of the heartbeat's repository wrote it.
+
+    Only a guard run with a repository (the wrapper's timeout shim,
+    stall_guard.py:501-518) passes its stack sampler's line, ``STACKS
+    repo=<repo> ...`` (:291-292), on every heartbeat after its first (:426-427,
+    :431-432, :459-466); every guard run without a repository (shard wrapper,
+    health validation, source attribution, clone, pin, build), init, finalize
+    and the CPU probe pass "" (:212, :496, :528). The same predicate as
+    round_stall_monitor.own_guard_heartbeat; the census stays importable
+    without the monitor's imports.
+    """
+    repo, stacks = heartbeat.get("repo"), heartbeat.get("stacks")
+    return (
+        isinstance(repo, str)
+        and bool(repo)
+        and isinstance(stacks, str)
+        and stacks.startswith(f"STACKS repo={repo} ")
+    )
+
+
+def heartbeat_row(
+    repos: dict[str, Any],
+    heartbeat: dict[str, Any],
+    sid: str,
+    status_file: str,
+    listing: Path,
+    names: dict[str, str],
+) -> None:
+    """The row of the repository the shard's heartbeat names, which has started.
+
+    Its own guard's heartbeat beside a row that is absent, unreadable, missing or
+    behind (NOT_REACHED: the per-repository guard sets RUNNING before its first
+    heartbeat, stall_guard.py:357-359) means it runs; the status copy is the
+    stale part, and a slow repository must not go unreported. Any other
+    heartbeat naming a repository without a row (the shard wrapper, a post-scan
+    phase) still proves it started: its row is UNKNOWN, never NOT_STARTED.
+    """
+    repo = heartbeat.get("repo")
+    if not isinstance(repo, str) or not repo or repo == "__bootstrap__":
+        return
+    listed = (
+        {names[url] for url in url_lines(listing, []) if url in names}
+        if listing.is_file()
+        else set()
+    )
+    if listed and repo not in listed:
+        return
+    entry = repos.get(repo)
+    row = entry.get("status") if entry else None
+    if row not in (None, "UNKNOWN", "NOT_REACHED"):
+        return
+    why = {
+        "absent": "repo_status.json absent",
+        "unreadable": "repo_status.json unreadable",
+    }.get(status_file) or (
+        "repo_status.json row NOT_REACHED, older than the heartbeat"
+        if row == "NOT_REACHED"
+        else "repo_status.json has no row for it"
+    )
+    if entry is None:
+        entry = repos[repo] = {
+            **blank_entry(repo, sid),
+            "exit_code": None,
+            "state_elapsed_seconds": None,
+            "scanned": False,
+        }
+    if own_guard_heartbeat(heartbeat) and heartbeat.get("phase") != "shard-wrapper":
+        entry.update(status="RUNNING", status_note=f"{why}; running per its own guard's heartbeat")
+    else:
+        entry.update(
+            status="UNKNOWN",
+            status_note=f"{why}; the shard's heartbeat (phase {heartbeat.get('phase')}) "
+            "names it, so it started",
+        )
+
+
 def marker_messages(
     markers: dict[str, str], directory: Path, issues: list[str]
 ) -> dict[str, str | None]:
@@ -744,8 +839,13 @@ def parse_round(
             entry["alternate_log_copies"] = duplicates
             repos[repo] = entry
         state_path = directory / "repo_status.json"
-        state = read_json(state_path, issues) if state_path.is_file() else {}
-        state = state if isinstance(state, dict) else {}
+        state_raw = read_json(state_path, issues) if state_path.is_file() else None
+        status_file = (
+            "absent"
+            if not state_path.is_file()
+            else ("present" if isinstance(state_raw, dict) else "unreadable")
+        )
+        state = state_raw if isinstance(state_raw, dict) else {}
         heartbeat_path = directory / "heartbeat.json"
         heartbeat = read_json(heartbeat_path, issues) if heartbeat_path.is_file() else {}
         heartbeat = heartbeat if isinstance(heartbeat, dict) else {}
@@ -822,12 +922,13 @@ def parse_round(
                     "scanned": item.get("scanned"),
                 }
             )
+        listing = directory / "repos.txt"
+        heartbeat_row(repos, heartbeat, sid, status_file, listing, names)
         # A shard that never published repo_status.json (never booted, launch
         # failed, died before the guard's first upload) still has the launcher's
         # repos.txt: its repositories are rows too, never a smaller denominator.
         status_urls = {str(item.get("url")) for item in state_rows if isinstance(item, dict)}
         listed_urls.update(status_urls)
-        listing = directory / "repos.txt"
         for url in url_lines(listing, []) if listing.is_file() else []:
             listed_urls.add(url)
             listed_name = names.get(url)
@@ -1607,6 +1708,16 @@ def write_report(
         f"# {current['round']} full log census",
         "",
         f"Mode: {'LIVE' if live else 'FINAL'}; all observed shards terminal: {current['all_shards_terminal']}. One log per repository: root, then in-progress, then failed; newest within a tier.",
+        *(
+            line
+            for _, d in rounds
+            if degraded_note(d)
+            for line in (
+                "",
+                f"**Degraded census ({d['round']}): {degraded_note(d)}.** Its repository count "
+                "is smaller by the repositories that never started.",
+            )
+        ),
         "",
         "Missing data is **unknown**. These are operational logs, not canonical acceptance. Every repository and raw phase is in JSON/CSV; top ten repositories for every phase are in phases.csv/JSON.",
         "",
@@ -1906,9 +2017,7 @@ def write_report(
             [
                 [
                     s["shard"],
-                    s["live"]["repo"]
-                    if s["live"].get("repo_running", True)
-                    else f"{s['live']['repo'] or '-'} ({s['live'].get('repo_status') or 'no status row'}; none running)",
+                    live_repo_cell(s["live"]),
                     s["live"]["phase"],
                     f"{fmt(s['live']['elapsed_seconds'])} / {fmt(s['live']['planned_seconds'])}"
                     if s["live"].get("repo_running", True)
@@ -1932,6 +2041,18 @@ def write_report(
     ]
     (output / f"{prefix}.md").write_text("\n".join(lines) + "\n")
     return report
+
+
+def live_repo_cell(live: dict[str, Any]) -> str:
+    """The live table's repository cell: the repository, and what its row means."""
+    note = live.get("repo_note")
+    repo = live.get("repo") or "-"
+    return f"{repo} ({note})" if note else str(live.get("repo") or "")
+
+
+def degraded_note(data: dict[str, Any]) -> str | None:
+    """The shared-readers note of a parsed round, if its census is degraded."""
+    return next((i for i in data["issues"] if i.startswith("shared readers unavailable")), None)
 
 
 def valid_round(value: str) -> str:
@@ -2035,6 +2156,13 @@ def main(argv: list[str] | None = None) -> int:
         output = args.out or root / "census"
         write_report(current, previous, output, args.live)
         print(f"Census written: {output} ({len(current['repos'])} repositories)")
+        for data in (d for d in (current, previous) if d is not None):
+            note = degraded_note(data)
+            if note:
+                print(
+                    f"DEGRADED ({data['round']}): {note}; the repository count above is "
+                    "smaller by the repositories that never started"
+                )
         return 0
     except SyncError as exc:
         print(f"sync failed: {exc}", file=sys.stderr)

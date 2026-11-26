@@ -246,9 +246,21 @@ def observe_shard(
     if not attempt:
         raise ValueError(f"{shard}: launch attempt is missing")
     manifest = None
+    notes: Json = {}
     manifest_key = prefix + "repo_status.json"
-    if manifest_key in keys:
-        manifest = object_json(reader.read(manifest_key))
+    if manifest_key not in keys:
+        notes["repo_status_note"] = "repo_status.json absent"
+    else:
+        text = reader.read(manifest_key)
+        try:
+            manifest = object_json(text)
+        except ValueError as exc:
+            # A torn or partial copy is unreadable for this shard only: its
+            # repos.txt inventory stands in, a heartbeat of the repository's own
+            # guard still counts (repository_running), the other shards are
+            # still watched, and the run's exit code stays non-zero.
+            notes["repo_status_note"] = f"repo_status.json unreadable: {exc}"
+    if manifest is not None:
         if (manifest.get("round"), manifest.get("shard"), manifest.get("attempt")) != (
             reader.round_id,
             shard,
@@ -294,12 +306,16 @@ def observe_shard(
                     for row in manifest["repos"]
                 )
             ):
-                return "FAILED", {"reason": "done_without_complete_canonical_results"}, manifest
-            return state, {"marker": marker, "attempt": attempt}, manifest
+                return (
+                    "FAILED",
+                    {"reason": "done_without_complete_canonical_results", **notes},
+                    manifest,
+                )
+            return state, {"marker": marker, "attempt": attempt, **notes}, manifest
     annotate_artifacts(reader, keys, manifest, prefix, attempt)
     hb_key = prefix + "heartbeat.json"
     if hb_key not in keys:
-        return "SILENT", {"reason": "heartbeat_missing", "attempt": attempt}, manifest
+        return "SILENT", {"reason": "heartbeat_missing", "attempt": attempt, **notes}, manifest
     heartbeat = object_json(reader.read(hb_key))
     if (
         heartbeat.get("engine"),
@@ -329,28 +345,65 @@ def observe_shard(
         state = "STALLED"
     else:
         state = "STARTED"
-    return (
-        state,
-        {
-            "repo": heartbeat.get("repo"),
-            # The heartbeat's repo row: RUNNING means its phase and age are that
-            # repository's; anything else means a shard phase runs after it.
-            "repo_status": repo_status,
-            "phase": heartbeat.get("phase"),
-            "heartbeat_age_seconds": round(age, 1),
-            "attempt": attempt,
-        },
-        manifest,
-    )
+    detail: Json = {
+        "repo": heartbeat.get("repo"),
+        # The heartbeat's repo row: RUNNING means its phase and age are that
+        # repository's; anything else means a shard phase runs after it.
+        "repo_status": repo_status,
+        "phase": heartbeat.get("phase"),
+        "heartbeat_age_seconds": round(age, 1),
+        "attempt": attempt,
+        **notes,
+    }
+    if repo_status != "RUNNING" and repository_running(repo_status, heartbeat):
+        detail["repo_running"] = (
+            "per the repository's own guard heartbeat; its row is absent or stale"
+        )
+    elif repo_status == "RUNNING" and not repository_running(repo_status, heartbeat):
+        detail["repo_running"] = "no: its row says RUNNING but its guard no longer heartbeats"
+    return state, detail, manifest
 
 
 def repository_status(manifest: Json | None, repo: Any) -> str | None:
-    """The status of *repo*'s row in the shard's repository manifest, if any."""
+    """The status of *repo*'s row in the shard's repository manifest, if any.
+
+    None when the shard has no readable status object (the repos.txt stand-in
+    rows carry no name) or no row names the repository.
+    """
     if manifest is None or not isinstance(repo, str) or not repo:
         return None
     return next(
         (str(row.get("status")) for row in manifest["repos"] if row.get("name") == repo), None
     )
+
+
+def own_guard_heartbeat(heartbeat: Json) -> bool:
+    """Whether the per-repository guard of the heartbeat's repository wrote it.
+
+    Only a guard run with a repository (the wrapper's ``timeout`` shim,
+    stall_guard.py:501-518; no script passes ``run --repo``) passes its stack
+    sampler's line, ``STACKS repo=<repo> samples=<n> last=<t>`` (:291-292), on
+    every heartbeat after its first: the loop (:426-427), the stop (:431-432)
+    and the end (:459-466). Every guard run without a repository (the shard
+    wrapper, health validation, source attribution, clone, pin and build
+    steps) passes ``""`` (``sampler.line() if repo else ""``), as do init,
+    finalize and the CPU probe (:212, :496, :528). The run's first heartbeat
+    and the deadline refusal (:355, :359) carry ``""`` and elapsed 0, so
+    nothing that could be overdue is lost.
+    """
+    repo, stacks = heartbeat.get("repo"), heartbeat.get("stacks")
+    return (
+        isinstance(repo, str)
+        and bool(repo)
+        and isinstance(stacks, str)
+        and stacks.startswith(f"STACKS repo={repo} ")
+    )
+
+
+#: A row that says nothing about the run (absent, unreadable, no row) or says it
+#: has not started: an S3 copy older than the heartbeat (the per-repository guard
+#: sets RUNNING before its first heartbeat, stall_guard.py:357-359).
+ROW_UNKNOWN_OR_BEHIND = (None, "NOT_REACHED")
 
 
 def repository_running(status: str | None, heartbeat: Json) -> bool:
@@ -359,15 +412,23 @@ def repository_running(status: str | None, heartbeat: Json) -> bool:
     Since 2026-11-09 a heartbeat without ``--repo`` (the shard wrapper between
     and after repositories, health validation, source attribution) names the
     shard's current attempt, i.e. the last scanned repository, with the
-    phase's own elapsed time (stall_guard.py:162-168). Only a repository whose
-    row says RUNNING has a run of its own (the per-repository guard sets it
-    before its first heartbeat, stall_guard.py:357-359; finalize ends every
-    RUNNING row before the post-scan phases, :492-493). The shard wrapper
-    writes only when the per-repository heartbeat is 25 s old (:158-161), so a
-    shard-wrapper heartbeat is never a repository's run, even beside a row a
-    killed per-repository guard left RUNNING.
+    phase's own elapsed time (stall_guard.py:162-168). It is a repository's run
+    when its row says RUNNING (the per-repository guard sets it before its
+    first heartbeat, :357-359; finalize ends every RUNNING row before the
+    post-scan phases, :492-493), or when the row is unknown or behind and the
+    heartbeat is the repository's own guard's (own_guard_heartbeat): a missing,
+    torn or late status copy never silences a running repository. A row that
+    says the run ended (EXITED, FAILED, TIMED_OUT, ...) beside the guard's last
+    heartbeat is a finished run. The shard wrapper writes only when the
+    per-repository heartbeat is 25 s old (:158-161), so a shard-wrapper
+    heartbeat is never a repository's run, even beside a row a killed
+    per-repository guard left RUNNING.
     """
-    return status == "RUNNING" and heartbeat.get("phase") != "shard-wrapper"
+    if heartbeat.get("phase") == "shard-wrapper":
+        return False
+    if status == "RUNNING":
+        return True
+    return status in ROW_UNKNOWN_OR_BEHIND and own_guard_heartbeat(heartbeat)
 
 
 def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: list[str]) -> Json:
@@ -681,6 +742,7 @@ def monitor(args: argparse.Namespace) -> int:
         OverdueTracker(load_plan(args.plan, args.engine, shards)) if args.plan is not None else None
     )
     states: dict[str, str] = {}
+    unreadable: dict[str, str] = {}
     reported_stalls: set[tuple[str, str, str]] = set()
     manifests: dict[str, Json] = {}
     started = time.monotonic()
@@ -712,9 +774,15 @@ def monitor(args: argparse.Namespace) -> int:
                         )
                         reported_stalls.add(event)
                         states[shard] = "STALLED"
-            if states.get(shard) != state:
+            note = str(detail.get("repo_status_note", ""))
+            torn = note if note.startswith("repo_status.json unreadable") else ""
+            if states.get(shard) != state or unreadable.get(shard, "") != torn:
                 print(f"{shard} {state} {json.dumps(detail, sort_keys=True)}", flush=True)
                 states[shard] = state
+            if torn:
+                unreadable[shard] = torn
+            else:
+                unreadable.pop(shard, None)
         terminal = all(states.get(shard) in TERMINAL for shard in shards)
         expired = time.monotonic() - started >= args.max_wait_seconds
         if terminal or expired or args.once:
