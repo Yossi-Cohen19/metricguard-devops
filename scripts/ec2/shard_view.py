@@ -1880,7 +1880,7 @@ def main() -> int:
                     )
                 if data is None:
                     lines.append(
-                        "current.scan_log unavailable: older round; wrapper heartbeat/watchdog fallback"
+                        "current.scan_log unavailable (an older round, or no repository scan started); wrapper heartbeat/watchdog fallback"
                     )
                 terminal_size = shutil.get_terminal_size((80, 24))
                 draw_header(lines, initial=initial or terminal_size != last_terminal_size)

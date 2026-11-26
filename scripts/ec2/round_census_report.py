@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
-"""Build a logs-only round census; never open scan reports or import the engine.
+"""Build a logs-only round census; never open scan reports.
 
 Examples: round_census_report.py round1058 --local ./synced --compare ./round1057
           round_census_report.py round1059 --live
 Missing telemetry is null/unknown, never an inferred healthy or zero measurement.
+The census starts on the standard library alone. Two shared readers are loaded
+on first use: the launcher's report-name rule (generate_active_findings_weights)
+for repositories that never started, and the terminal-marker decoder
+(public_report_corpus); both import the engine's report-kind module. Without
+them those rows and marker messages are left out and the census says so.
 """
 
 from __future__ import annotations
@@ -21,13 +26,47 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-# Direct execution from the checkout as well as imports in tests; stdlib only.
+# Direct execution from the checkout as well as imports in tests; stdlib only
+# at import time (shared_readers below loads the rest on first use).
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from scripts.triage.extract_engine_phase_logs import clean_lines, extract_records
 
 BUCKET = "metricguard-mega-scans-REDACTED"
+PLAN_SCHEMA = "metricguard.round_plan.v1"
+LAUNCHER = Path(__file__).with_name("open_ec2_active_findings_scan.sh")
+_SHARED: dict[str, Any] = {}
+
+
+def shared_readers(issues: list[str]) -> dict[str, Any] | None:
+    """The shared marker decoder and report-name rule, or None (recorded) when unavailable."""
+    if not _SHARED:
+        try:
+            from scripts.audit.public_report_corpus import shard_marker_message
+            from scripts.ec2.generate_active_findings_weights import (
+                pinned_collision_names,
+                report_names,
+            )
+        except ImportError as exc:
+            _SHARED["error"] = f"{type(exc).__name__}: {exc}"
+        else:
+            _SHARED.update(
+                marker_message=shard_marker_message,
+                report_names=report_names,
+                pinned_collision_names=pinned_collision_names,
+            )
+    if "error" in _SHARED:
+        note = (
+            "shared readers unavailable (" + _SHARED["error"] + "): repositories that never "
+            "started and terminal-marker messages are not listed"
+        )
+        if note not in issues:
+            issues.append(note)
+        return None
+    return _SHARED
+
+
 INCLUDES = (
     "*/*.scan_log",
     "*/shard-S*.log",
@@ -438,10 +477,32 @@ def timestamp(value: Any) -> float | None:
         return None
 
 
+def read_plan(path: Path) -> dict[str, Any]:
+    """The launcher's MG_PRINT_SPLIT_JSON plan; any other plan is refused.
+
+    Another declared schema (the weight generator's plan.json is
+    metricguard.round_two_step_plan.v1, without top-level shards) would
+    otherwise give no plan weights and no expected-shard check, silently. An
+    undeclared plan is read only when it has a shards list.
+    """
+    data = json.loads(path.read_text())
+    schema = data.get("schema_version") if isinstance(data, dict) else None
+    if (
+        not isinstance(data, dict)
+        or schema not in (None, PLAN_SCHEMA)
+        or not isinstance(data.get("shards"), list)
+    ):
+        raise ValueError(
+            f"plan {path} is schema {schema!r}, not {PLAN_SCHEMA} (the launcher's "
+            "MG_PRINT_SPLIT_JSON plan, with a shards list)"
+        )
+    return data
+
+
 def load_plan(path: Path | None) -> dict[str, float | None]:
     if path is None or not path.is_file():
         return {}
-    data = json.loads(path.read_text())
+    data = read_plan(path)
     return {
         r["name"]: number(r.get("estimate_seconds"))
         for s in data.get("shards", [])
@@ -488,6 +549,15 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
     if age is not None and heartbeat_age is not None:
         age += heartbeat_age
     elapsed = number(hb.get("elapsed_seconds"))
+    # A heartbeat without --repo (the shard wrapper between and after
+    # repositories, health validation, source attribution) names the last
+    # scanned repository with the phase's own elapsed time (stall_guard.py:
+    # 162-168). The time is a repository's only while its repo_status.json row
+    # says RUNNING, and never the shard wrapper's (it writes only when the
+    # per-repository heartbeat is 25 s old, stall_guard.py:158-161).
+    repo_status = entry.get("status")
+    running = repo_status == "RUNNING" and hb.get("phase") != "shard-wrapper"
+    repo_elapsed = elapsed if running else None
     planned = entry.get("planned_seconds")
     verdict, rule = "OK", "progress age <= 600 s and elapsed <= 2 x plan"
     if shard["terminal"]:
@@ -500,7 +570,13 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
         verdict, rule = "UNKNOWN", "progress age unavailable"
     elif age > 600:
         verdict, rule = "STUCK", "progress age > 600 s (includes heartbeat staleness)"
-    elif elapsed is not None and planned and elapsed > 2 * planned:
+    elif not running:
+        rule = (
+            f"progress age <= 600 s; phase {hb.get('phase')} runs with no repository running "
+            f"({repo or 'no repository'}: {repo_status or 'no status row'}); its elapsed time "
+            "is the phase's, never a repository's"
+        )
+    elif repo_elapsed is not None and planned and repo_elapsed > 2 * planned:
         verdict, rule = "SLOW", "elapsed > 2 x planned seconds"
     elif planned is None:
         rule = "progress age <= 600 s; planned weight unknown, slowdown cannot_evaluate"
@@ -522,8 +598,12 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
     )
     return {
         "repo": repo,
+        "repo_status": repo_status,
+        "repo_running": running,
         "phase": hb.get("phase"),
-        "elapsed_seconds": elapsed,
+        # The repository's own run time; the phase's when none runs.
+        "elapsed_seconds": repo_elapsed,
+        "phase_elapsed_seconds": None if running else elapsed,
         "planned_seconds": planned,
         "progress_age_seconds": age,
         "heartbeat_age_seconds": heartbeat_age,
@@ -539,6 +619,103 @@ def live_state(shard: dict[str, Any], repos: dict[str, Any], now: float) -> dict
     }
 
 
+def blank_entry(repo: str, shard: str | None) -> dict[str, Any]:
+    """A repository row with no log (yet): every measurement unknown."""
+    return {
+        "repo": repo,
+        "shard": shard,
+        "log": None,
+        "phase_seconds": {},
+        "phase_counts": {},
+        "gaps": {},
+        "result": {},
+        "slow_rows": [],
+        "slow_tasks": [],
+        "workers": {},
+        "prescans": {},
+        "prescan_units": [],
+        "classification": {},
+        "progress": [],
+        "last_phase": {},
+    }
+
+
+def not_started_entry(repo: str, shard: str | None, url: str, reason: str) -> dict[str, Any]:
+    return {
+        **blank_entry(repo, shard),
+        "status": "NOT_STARTED",
+        "exit_code": None,
+        "state_elapsed_seconds": None,
+        "scanned": False,
+        "url": url,
+        "not_started_reason": reason,
+    }
+
+
+def url_lines(path: Path, issues: list[str]) -> list[str]:
+    """The URLs of a launcher list (_corpus.txt, repos.txt): printf '%s\\n' of its URLs."""
+    urls = []
+    for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        if not re.fullmatch(r"https://[^\s/]+/[^\s/]+/[^\s/]+", line.rstrip("/")):
+            issues.append(f"{path}:{number}: not a repository URL; ignored")
+            continue
+        urls.append(line)
+    return urls
+
+
+def round_report_names(root: Path, issues: list[str]) -> tuple[dict[str, str], list[str]]:
+    """URL -> report name over the round's own URL list, and the corpus URLs.
+
+    The launcher names reports by its COLLISION_NAMES rule over the list it
+    launched (the round's _corpus.txt; every shard's repos.txt is a part of
+    it): a basename under two orgs, or a pinned name, is org-prefixed. The rule
+    is the weight generator's report_names with the launcher's
+    PINNED_COLLISION_NAMES, never re-derived here.
+    """
+    corpus_path = root / "_corpus.txt"
+    corpus = url_lines(corpus_path, issues) if corpus_path.is_file() else []
+    listed = [
+        url for path in sorted(root.glob("shard-S*/repos.txt")) for url in url_lines(path, issues)
+    ]
+    urls = list(dict.fromkeys(corpus + listed))
+    shared = shared_readers(issues) if urls else None
+    if shared is None:
+        return {}, corpus
+    try:
+        pinned = shared["pinned_collision_names"](LAUNCHER.read_text())
+        # report_names reads the basename before ".git", as the launcher's
+        # basename "$_u" .git does for every corpus URL.
+        ending = [
+            url.rstrip("/") + ("" if url.rstrip("/").endswith(".git") else ".git") for url in urls
+        ]
+        names = shared["report_names"](ending, pinned)
+    except (OSError, ValueError) as exc:
+        issues.append(f"report names of the round's URL list unavailable: {exc}")
+        return {}, corpus
+    return dict(zip(urls, names, strict=True)), corpus
+
+
+def marker_messages(
+    markers: dict[str, str], directory: Path, issues: list[str]
+) -> dict[str, str | None]:
+    """Each terminal marker's message (a versioned envelope's "message"; legacy text as written)."""
+    shared = shared_readers(issues) if markers else None
+    result: dict[str, str | None] = {}
+    for name, text in markers.items():
+        if shared is None:
+            result[name] = None
+            continue
+        try:
+            result[name] = shared["marker_message"](text).strip()
+        except ValueError as exc:
+            issues.append(f"{directory / name}: {exc}")
+            result[name] = None
+    return result
+
+
 def parse_round(
     root: Path,
     round_name: str,
@@ -550,6 +727,8 @@ def parse_round(
     issues: list[str] = []
     repos: dict[str, Any] = {}
     shards: list[dict[str, Any]] = []
+    names, corpus = round_report_names(root, issues)
+    listed_urls: set[str] = set()
     for directory in sorted(
         root.glob("shard-S*"), key=lambda p: int(p.name.removeprefix("shard-S"))
     ):
@@ -634,23 +813,7 @@ def parse_round(
                 item.get("name") or str(item.get("url", "")).removesuffix(".git").rsplit("/", 1)[-1]
             )
             if repo not in repos:
-                repos[repo] = {
-                    "repo": repo,
-                    "shard": sid,
-                    "log": None,
-                    "phase_seconds": {},
-                    "phase_counts": {},
-                    "gaps": {},
-                    "result": {},
-                    "slow_rows": [],
-                    "slow_tasks": [],
-                    "workers": {},
-                    "prescans": {},
-                    "prescan_units": [],
-                    "classification": {},
-                    "progress": [],
-                    "last_phase": {},
-                }
+                repos[repo] = blank_entry(repo, sid)
             repos[repo].update(
                 {
                     "status": item.get("status", "UNKNOWN"),
@@ -658,6 +821,23 @@ def parse_round(
                     "state_elapsed_seconds": item.get("elapsed_seconds"),
                     "scanned": item.get("scanned"),
                 }
+            )
+        # A shard that never published repo_status.json (never booted, launch
+        # failed, died before the guard's first upload) still has the launcher's
+        # repos.txt: its repositories are rows too, never a smaller denominator.
+        status_urls = {str(item.get("url")) for item in state_rows if isinstance(item, dict)}
+        listed_urls.update(status_urls)
+        listing = directory / "repos.txt"
+        for url in url_lines(listing, []) if listing.is_file() else []:
+            listed_urls.add(url)
+            listed_name = names.get(url)
+            if url in status_urls or listed_name is None or listed_name in repos:
+                continue
+            repos[listed_name] = not_started_entry(
+                listed_name,
+                sid,
+                url,
+                "listed in the shard's repos.txt; no repo_status.json row or log",
             )
         for repo, row in wrapper_results.items():
             if repo not in repos:
@@ -755,6 +935,8 @@ def parse_round(
             "shard": sid,
             "terminal": terminal,
             "markers": markers,
+            # The reason a versioned marker carries sits in its JSON "message".
+            "marker_messages": marker_messages(markers, directory, issues),
             "launch": launch,
             "heartbeat": heartbeat,
             "ssa_health": health.read_text().strip() if health.is_file() else None,
@@ -778,6 +960,22 @@ def parse_round(
         }
         shard["live"] = live_state(shard, repos, now)
         shards.append(shard)
+    for url in corpus:
+        corpus_name = names.get(url)
+        if url in listed_urls or corpus_name is None or corpus_name in repos:
+            continue
+        entry = not_started_entry(
+            corpus_name, None, url, "in the round's _corpus.txt; no shard folder lists it"
+        )
+        entry.update(
+            planned_seconds=plans.get(corpus_name),
+            command_seconds=None,
+            cli_seconds=None,
+            wrapper_postprocess_seconds=None,
+            wrapper_overhead_seconds=None,
+            mechanisms={},
+        )
+        repos[corpus_name] = entry
     # Diagnose crashes/timeouts from selected logs only, no report files.
     for entry in repos.values():
         errors = []
@@ -1690,7 +1888,7 @@ def write_report(
             "",
             "## Live verdicts",
             "",
-            "STUCK: heartbeat STALLED or progress age >600 s, including heartbeat staleness. SLOW: elapsed >2×planned. OK: within both bounds. UNKNOWN: progress age absent. Terminal markers override live verdict; otherwise heartbeat DONE/FAILED/UPLOAD_FAILED/SPOT_INTERRUPTED is displayed explicitly, with marker absence unconfirmed. ETA uses the latest two classification counters and is conditional on the recent rate.",
+            "STUCK: heartbeat STALLED or progress age >600 s, including heartbeat staleness. SLOW: a repository whose repo_status.json row says RUNNING has run >2×planned; a shard phase between or after repositories (shard-wrapper, health-validation, ...) shows its own elapsed time and is never SLOW. OK: within both bounds. UNKNOWN: progress age absent. Terminal markers override live verdict; otherwise heartbeat DONE/FAILED/UPLOAD_FAILED/SPOT_INTERRUPTED is displayed explicitly, with marker absence unconfirmed. ETA uses the latest two classification counters and is conditional on the recent rate.",
             "",
         ]
         lines += table(
@@ -1708,9 +1906,13 @@ def write_report(
             [
                 [
                     s["shard"],
-                    s["live"]["repo"],
+                    s["live"]["repo"]
+                    if s["live"].get("repo_running", True)
+                    else f"{s['live']['repo'] or '-'} ({s['live'].get('repo_status') or 'no status row'}; none running)",
                     s["live"]["phase"],
-                    f"{fmt(s['live']['elapsed_seconds'])} / {fmt(s['live']['planned_seconds'])}",
+                    f"{fmt(s['live']['elapsed_seconds'])} / {fmt(s['live']['planned_seconds'])}"
+                    if s["live"].get("repo_running", True)
+                    else f"phase {fmt(s['live'].get('phase_elapsed_seconds'))} / -",
                     s["live"]["progress_age_seconds"],
                     s["live"]["verdict"],
                     s["live"]["classification_rows_per_second"],
@@ -1820,7 +2022,7 @@ def main(argv: list[str] | None = None) -> int:
         plans.update(load_plan(plan_path))
         expected = None
         if plan_path.is_file():
-            expected = {s["shard"] for s in json.loads(plan_path.read_text()).get("shards", [])}
+            expected = {s["shard"] for s in read_plan(plan_path)["shards"]}
         current = parse_round(root, args.round, plans, time.time(), args.stall_monitor, expected)
         previous = None
         if args.compare:

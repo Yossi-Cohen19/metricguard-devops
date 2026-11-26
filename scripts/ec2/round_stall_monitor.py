@@ -309,12 +309,14 @@ def observe_shard(
     ) != (engine, reader.round_id, shard, attempt):
         raise ValueError(f"{shard}: heartbeat identity mismatch")
     age = max(0.0, now - float(heartbeat["updated_at"]))
-    if seen is not None:
+    repo_status = repository_status(manifest, heartbeat.get("repo"))
+    if seen is not None and repository_running(repo_status, heartbeat):
         # Observation-only facts for the OVERDUE signal; never printed as state.
         seen.update(
             {
                 "attempt": attempt,
                 "repo": heartbeat.get("repo"),
+                "attempt_identity": heartbeat.get("attempt_identity"),
                 "updated_at": float(heartbeat["updated_at"]),
                 # stall_guard.heartbeat(): seconds since the guarded command for
                 # this repo started (stall_guard.py run loop: elapsed = now - start).
@@ -331,12 +333,41 @@ def observe_shard(
         state,
         {
             "repo": heartbeat.get("repo"),
+            # The heartbeat's repo row: RUNNING means its phase and age are that
+            # repository's; anything else means a shard phase runs after it.
+            "repo_status": repo_status,
             "phase": heartbeat.get("phase"),
             "heartbeat_age_seconds": round(age, 1),
             "attempt": attempt,
         },
         manifest,
     )
+
+
+def repository_status(manifest: Json | None, repo: Any) -> str | None:
+    """The status of *repo*'s row in the shard's repository manifest, if any."""
+    if manifest is None or not isinstance(repo, str) or not repo:
+        return None
+    return next(
+        (str(row.get("status")) for row in manifest["repos"] if row.get("name") == repo), None
+    )
+
+
+def repository_running(status: str | None, heartbeat: Json) -> bool:
+    """Whether the heartbeat's elapsed time is its repository's own run.
+
+    Since 2026-11-09 a heartbeat without ``--repo`` (the shard wrapper between
+    and after repositories, health validation, source attribution) names the
+    shard's current attempt, i.e. the last scanned repository, with the
+    phase's own elapsed time (stall_guard.py:162-168). Only a repository whose
+    row says RUNNING has a run of its own (the per-repository guard sets it
+    before its first heartbeat, stall_guard.py:357-359; finalize ends every
+    RUNNING row before the post-scan phases, :492-493). The shard wrapper
+    writes only when the per-repository heartbeat is 25 s old (:158-161), so a
+    shard-wrapper heartbeat is never a repository's run, even beside a row a
+    killed per-repository guard left RUNNING.
+    """
+    return status == "RUNNING" and heartbeat.get("phase") != "shard-wrapper"
 
 
 def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: list[str]) -> Json:
@@ -445,6 +476,7 @@ def save_plan(
     reader: S3Reader,
     keys: set[str],
     shards: list[str],
+    nonterminal: list[str] | None = None,
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     write_json(directory / "round_coverage.json", plan)
@@ -473,6 +505,17 @@ def save_plan(
         blocked = "missing authoritative repo inventories for " + ",".join(
             plan["missing_inventory_shards"]
         )
+    if nonterminal:
+        # A --once snapshot: the not-scanned rows include repositories that a
+        # running shard may still scan (or is scanning), so a command now could
+        # scan them twice. rerun_repos.txt keeps the full list, for reading.
+        value["nonterminal_shards"] = list(nonterminal)
+        reason = (
+            "shards not terminal: "
+            + ",".join(nonterminal)
+            + "; a rerun list is valid only when every shard is terminal"
+        )
+        blocked = reason if blocked is None else f"{reason}; {blocked}"
     if blocked is not None:
         value["blocked_reason"] = blocked
         print(f"RERUN BLOCKED: {blocked}", flush=True)
@@ -576,24 +619,36 @@ def load_plan(path: Path, engine: str, shards: list[str]) -> dict[tuple[str, str
 
 
 class OverdueTracker:
-    """Observation only: prints OVERDUE once per repo; never a state or a rerun.
+    """Observation only: prints OVERDUE once per repo run; never a state or a rerun.
 
-    A repo's start is the heartbeat's updated_at minus its elapsed_seconds (the
-    producer's time since the repo's guarded command began), so a restarted or
-    --once monitor sees the true runtime; without a usable elapsed_seconds it is
-    the first observed heartbeat naming that repo. The earliest start wins.
+    The monitor feeds it only heartbeats of a repository whose row says RUNNING
+    (repository_running). A repo's start is the heartbeat's updated_at minus
+    its elapsed_seconds (the producer's time since the repo's guarded command
+    began), so a restarted or --once monitor sees the true runtime; without a
+    usable elapsed_seconds it is the first observed heartbeat naming that repo.
+    The earliest start wins within one run, keyed by the per-repository attempt
+    identity (oss_scan_simple.sh's PY_UI_POINTER), so a second run of the same
+    repository in the same shard attempt starts its own clock.
     """
 
     def __init__(self, estimates: dict[tuple[str, str], float]):
         self.estimates = estimates
-        self.starts: dict[tuple[str, str, str], float] = {}
-        self.reported: set[tuple[str, str, str]] = set()
+        self.starts: dict[tuple[str, str, str, int | None], float] = {}
+        self.reported: set[tuple[str, str, str, int | None]] = set()
 
     def observe(self, shard: str, seen: Json, now: float) -> str | None:
         repo = seen.get("repo")
         if not isinstance(repo, str) or (shard, repo) not in self.estimates:
             return None
-        key = (shard, str(seen.get("attempt")), repo)
+        identity = seen.get("attempt_identity")
+        run = (
+            identity.get("sequence")
+            if isinstance(identity, dict)
+            and identity.get("repo") == repo
+            and type(identity.get("sequence")) is int
+            else None
+        )
+        key = (shard, str(seen.get("attempt")), repo, run)
         start = float(seen["updated_at"])
         elapsed_seconds = seen.get("elapsed_seconds")
         if (
@@ -664,7 +719,15 @@ def monitor(args: argparse.Namespace) -> int:
         expired = time.monotonic() - started >= args.max_wait_seconds
         if terminal or expired or args.once:
             plan = recovery_plan(list(manifests.values()), args.engine, args.round, shards)
-            save_plan(plan, args.output, args.supplement_round, reader, keys, shards)
+            # Past --max-wait-seconds (beyond the instance limit) a shard still
+            # without a terminal marker is lost and its rows belong in the
+            # rerun; a --once snapshot taken earlier is not a rerun list.
+            nonterminal = (
+                []
+                if terminal or expired
+                else [shard for shard in shards if states.get(shard) not in TERMINAL]
+            )
+            save_plan(plan, args.output, args.supplement_round, reader, keys, shards, nonterminal)
             if expired and not terminal:
                 print("MONITOR_TIMEOUT: shards remain nonterminal", file=sys.stderr)
                 return 2

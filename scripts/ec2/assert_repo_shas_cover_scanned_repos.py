@@ -17,6 +17,16 @@ A repo present in ``repo_shas.json`` but absent from the reports is NOT an error
 here — a shard may legitimately produce no report for a repo that yielded no
 findings, and that direction is covered by the ``_DONE``/report-count checks.
 
+**What counts.** A round is scored on its canonical report pairs (the one round
+resolver, ``scripts/audit/public_report_corpus.py``: ``select_round_pairs`` then
+``canonical_pairs``). Diagnostic copies under ``attempt-*`` (in progress,
+failed, spot-interrupted) are counted and reported separately, never required:
+their shards upload ``repo_shas.json`` only on the failure path, if at all. A
+clone or pin failure leaves ``repo_shas.json`` without its closing brace
+(``run_active_findings_shard.sh`` writes it line by line) and the failure path
+uploads it under ``attempt-*-failed/``: such an unreadable copy is a warning; an
+unreadable shard-root file is still an error.
+
 Usage::
 
     python scripts/ec2/assert_repo_shas_cover_scanned_repos.py Reports/scans/<round>
@@ -32,47 +42,31 @@ import json
 import sys
 from pathlib import Path
 
-_PUBLIC_KIND = "metricguard_cardinality_public_report"
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from scripts.audit.public_report_corpus import (
+    canonical_pairs,
+    select_legacy_reports,
+    select_round_pairs,
+)
 
 
-def _report_repo_names(round_dir: Path) -> set[str]:
-    """Every repo that produced a report under ``round_dir``.
+def _report_repo_names(round_dir: Path) -> tuple[set[str], set[str]]:
+    """Repositories with a canonical report pair, and those with only a diagnostic copy.
 
-    Identified by ``report_kind`` rather than by filename: the repo
-    ``trigger.dev`` yields ``mg_trigger.dev.json`` (public) *and*
-    ``mg_trigger.dev.dev.json`` (developer), so any pairing that keys on the
-    ``.dev.json`` suffix silently drops it. This trap has been hit twice in the
-    campaign; do not reintroduce it.
+    Paired by content through the one round resolver (never by file-name
+    suffix: ``trigger.dev`` yields ``mg_trigger.dev.json`` and
+    ``mg_trigger.dev.dev.json``); a tree without public reports is a
+    pre-audience-split tree, read as single developer envelopes.
     """
-    names: set[str] = set()
-    for path in round_dir.rglob("mg_*.json"):
-        try:
-            with path.open() as handle:
-                payload = json.load(handle)
-        except (OSError, json.JSONDecodeError):
-            # A truncated or unreadable report is a round-health problem the
-            # _DONE/report-count checks own; it is not evidence about SHAs.
-            continue
-        if not isinstance(payload, dict):
-            continue
-        is_public = payload.get("report_kind") == _PUBLIC_KIND
-        is_dev = "findings" in payload
-        if not (is_public or is_dev):
-            continue
-        # Derive the repo name from the CONTENT's kind, never from the suffix.
-        # ``trigger.dev`` is why: its public report is ``mg_trigger.dev.json``
-        # and its developer report is ``mg_trigger.dev.dev.json``, so stripping
-        # ``.dev.json`` whenever it matches yields ``trigger`` for the public
-        # file and silently invents a repo that does not exist. The kind tells
-        # us which suffix is structural: public files end ``.json``, developer
-        # files end ``.dev.json``. (This guard tripped over exactly that on its
-        # own first run — the trap is not hypothetical.)
-        stem = path.name[len("mg_"):]
-        suffix = ".dev.json" if is_dev else ".json"
-        if stem.endswith(suffix):
-            stem = stem[: -len(suffix)]
-        names.add(stem)
-    return names
+    selection = select_round_pairs(round_dir) or select_legacy_reports(round_dir)
+    canonical = set(canonical_pairs(selection))
+    return canonical, set(selection) - canonical
+
+
+def _under_attempt(path: Path, round_dir: Path) -> bool:
+    return any(part.startswith("attempt-") for part in path.relative_to(round_dir).parts[:-1])
 
 
 def main(argv: list[str]) -> int:
@@ -84,7 +78,7 @@ def main(argv: list[str]) -> int:
         print(f"error: {round_dir} is not a directory", file=sys.stderr)
         return 2
 
-    sha_files = list(round_dir.rglob("repo_shas.json"))
+    sha_files = sorted(round_dir.rglob("repo_shas.json"))
     if not sha_files:
         print(f"error: no repo_shas.json found under {round_dir}", file=sys.stderr)
         return 2
@@ -95,15 +89,23 @@ def main(argv: list[str]) -> int:
             with sha_file.open() as handle:
                 payload = json.load(handle)
         except (OSError, json.JSONDecodeError) as exc:
+            if _under_attempt(sha_file, round_dir):
+                print(
+                    f"warning: unreadable {sha_file}: {exc}; a failed attempt's copy (a clone or pin "
+                    "failure leaves it without its closing brace), not counted",
+                    file=sys.stderr,
+                )
+                continue
             print(f"error: cannot read {sha_file}: {exc}", file=sys.stderr)
             return 2
         if isinstance(payload, dict):
             recorded.update(str(key) for key in payload)
 
-    scanned = _report_repo_names(round_dir)
+    scanned, diagnostic = _report_repo_names(round_dir)
     missing = sorted(scanned - recorded)
 
     print(f"repos with a report      : {len(scanned)}")
+    print(f"diagnostic copies (not counted): {len(diagnostic)}")
     print(f"repos with a recorded SHA: {len(recorded)}")
     if missing:
         print(f"MISSING SHA ({len(missing)}) — refusing to score:")
