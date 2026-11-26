@@ -255,10 +255,12 @@ def observe_shard(
         try:
             manifest = object_json(text)
         except ValueError as exc:
-            # A torn or partial copy is unreadable for this shard only: its
-            # repos.txt inventory stands in, a heartbeat of the repository's own
-            # guard still counts (repository_running), the other shards are
-            # still watched, and the run's exit code stays non-zero.
+            # A torn or partial copy is unreadable for this shard only: a
+            # heartbeat of the repository's own guard still counts
+            # (repository_running), the other shards are still watched, and the
+            # run's exit code stays non-zero. The shard has no inventory: which of
+            # its repositories were scanned is unknown, so a rerun stays blocked
+            # (repos.txt stands in only for an absent object, below).
             notes["repo_status_note"] = f"repo_status.json unreadable: {exc}"
     if manifest is not None:
         if (manifest.get("round"), manifest.get("shard"), manifest.get("attempt")) != (
@@ -273,7 +275,7 @@ def observe_shard(
             urls_text.encode()
         ).hexdigest() != launch.get("map"):
             raise ValueError(f"{shard}: repository manifest map/count mismatch")
-    elif prefix + "repos.txt" in keys:
+    elif prefix + "repos.txt" in keys and manifest_key not in keys:
         urls_text = reader.read(prefix + "repos.txt")
         if hashlib.sha256(urls_text.encode()).hexdigest() != launch.get("map"):
             raise ValueError(f"{shard}: repository inventory map mismatch")
@@ -367,8 +369,9 @@ def observe_shard(
 def repository_status(manifest: Json | None, repo: Any) -> str | None:
     """The status of *repo*'s row in the shard's repository manifest, if any.
 
-    None when the shard has no readable status object (the repos.txt stand-in
-    rows carry no name) or no row names the repository.
+    None when the shard has no readable status object (none, for a torn one;
+    the repos.txt stand-in rows of an absent one carry no name) or no row names
+    the repository.
     """
     if manifest is None or not isinstance(repo, str) or not repo:
         return None
