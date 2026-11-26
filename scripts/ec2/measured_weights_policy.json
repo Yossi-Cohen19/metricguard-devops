@@ -91,14 +91,13 @@
       }
     },
     "launch_record": {
-      "basis": "What every shard's _LAUNCH must record (the launcher's printf), besides its identity and the state's subnet spread: spot (OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05), no on-demand threshold, no unsized weight, no undersized-limits override, the default namespace memo and no repository pins (the printed commands unset each knob behind them).",
+      "basis": "What every shard's _LAUNCH must record (the launcher's printf), besides its identity and the state's subnet spread: spot (OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05), no on-demand threshold, no unsized weight, no undersized-limits override, and the default namespace memo (the printed commands unset each knob behind them). repo_pins_sha256 is not a policy value: it is the state's, from step1's --repo-pins or --no-repo-pins (review 4, C).",
       "values": {
         "market": "spot",
         "ondemand_min_est_minutes": "none",
         "unsized_s": "none",
         "undersized_override": "0",
-        "source_namespace_memo": "default",
-        "repo_pins_sha256": "none"
+        "source_namespace_memo": "default"
       }
     },
     "knobs": {
