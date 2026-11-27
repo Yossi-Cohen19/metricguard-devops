@@ -77,6 +77,7 @@ import ast
 import base64
 import bz2
 import difflib
+import fcntl
 import hashlib
 import importlib
 import json
@@ -88,6 +89,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -368,24 +370,26 @@ def head_guard(commit: str) -> str:
             'env -i PATH="$PATH" git diff --quiet HEAD && ')
 
 
-def launch_file_guard(files: dict[str, str]) -> str:
-    """Shell-only checks of the recorded input bytes, before invoking the launcher."""
-    return "".join(
-        f'{{ test -f {shlex.quote(path)} && '
-        f'test "$(env -i PATH="$PATH" shasum -a 256 < {shlex.quote(path)})" = {shlex.quote(digest + "  -")} '
-        f"|| {{ printf '%s\\n' {shlex.quote('Launch input changed or unreadable: ' + path)} >&2; false; }}; }} && "
-        for path, digest in files.items())
+def launch_manifest_guard(path: Path, digest: str) -> str:
+    """Check the generation and its inputs using only shell and system commands."""
+    manifest = shlex.quote(str(path))
+    replaced = shlex.quote(f"Launch was replaced or withdrawn (manifest missing): {path}")
+    changed = shlex.quote(f"Launch manifest changed or unreadable: {path}")
+    return (f"if [ ! -f {manifest} ]; then printf '%s\\n' {replaced} >&2; false; "
+            f'elif [ "$(env -i PATH="$PATH" shasum -a 256 < {manifest})" = {shlex.quote(digest + "  -")} ]; then '
+            f'env -i PATH="$PATH" shasum -a 256 -c --strict --quiet -- {manifest} >&2; '
+            f"else printf '%s\\n' {changed} >&2; false; fi && ")
 
 
 def command_text(values: dict[str, str], round_id: str, note: str, log: Path, append: bool = True,
-                 awake: bool = True, head: str = "", files: dict[str, str] | None = None) -> str:
+                 awake: bool = True, head: str = "", manifest: tuple[Path, str] | None = None) -> str:
     """A complete, paste-safe launcher command: into the checkout, under
     `env -i` with the allow-list and the step's values only, /bin/bash with no
     profile or rc file, its output kept outside /tmp (appended for a launch);
-    a launch first checks HEAD, the working tree and the copied inputs."""
+    a launch first checks HEAD, the working tree and its generation's manifest."""
     assigned = " ".join(f"{k}={shlex.quote(v)}" for k, v in values.items())
     return (f"cd {shlex.quote(str(ROOT))} && {head_guard(head) if head else ''}"
-            f"{launch_file_guard(files or {})}"
+            f"{launch_manifest_guard(*manifest) if manifest else ''}"
             f"{'caffeinate -i ' if awake else ''}env -i {clean_env()} {assigned} "
             f"/bin/bash --noprofile --norc {shlex.quote(str(LAUNCHER))} {shlex.quote(round_id)} 2>&1 | "
             f"tee {'-a ' if append else ''}{shlex.quote(str(log))}   # NOT RUN: {note}")
@@ -406,11 +410,12 @@ def render_paths(out: Path, round_id: str, shard: int | None = None, generation:
     if generation > 1:
         stem = stem.with_name(f"{stem.name}.render-{generation}")
     return {"log": Path(f"{stem}-render.log"), "dir": Path(f"{stem}-user-data"),
-            "report": Path(f"{stem}-user-data.tsv"), "launch_log": Path(f"{stem}-launch.log")}
+            "report": Path(f"{stem}-user-data.tsv"), "launch_log": Path(f"{stem}-launch.log"),
+            "verified": Path(f"{stem}-verified")}
 
 
-def recovery_generation(state: dict[str, Any] | None, step: str, round_id: str, shard: int | None) -> int:
-    """Keep the render and log of each printed recovery at its own path."""
+def launch_generation(state: dict[str, Any] | None, step: str, round_id: str, shard: int | None) -> int:
+    """Keep each checked full launch or recovery at its own path."""
     return 1 + sum(1 for entry in (state or {}).get("launches_printed", [])
                    if entry["step"] == step and entry["round"] == round_id and entry["shard"] == shard)
 
@@ -451,7 +456,7 @@ def recovery_command(values: dict[str, str], round_id: str, out: Path, k: int, s
     render with MG_ONLY_SHARDS=<k>, then `render --step N --shard k`, which
     alone prints the recovery's launch after its checks pass."""
     state, _ = load_state(out)
-    generation = recovery_generation(state, step, round_id, k)
+    generation = launch_generation(state, step, round_id, k)
     render, check = render_block(values, round_id, out, step, digest, shard=k, generation=generation)[2:]
     return f"{render} ; THEN {check}"
 
@@ -579,6 +584,9 @@ def under_temporary(out: Path, roots: list[Path]) -> list[str]:
 def check_out_location(checks: Checks, out: Path) -> bool:
     roots = temporary_roots()
     temporary = under_temporary(out, roots)
+    if under_temporary(out, [ROOT]):
+        return checks.add("out_location", False, f"--out {out.resolve()} is inside the launch checkout {ROOT}; "
+                          "its generated files would make the checkout untracked-dirty", "the argument, the checkout")
     return checks.add("out_location", not temporary,
                       f"--out {out.absolute()} (resolved {out.resolve()}) is under {temporary[0]}, which the system "
                       "cleans: keep the state, the step-1 list and the launch logs outside it" if temporary else
@@ -1198,13 +1206,14 @@ def check_no_launch(checks: Checks, state: dict[str, Any] | None, steps: tuple[s
                       "the state's launches_printed, --launch-not-started")
 
 
-def mark_not_started(state: dict[str, Any], steps: tuple[str, ...], reason: str | None, sub: str) -> None:
+def mark_not_started(out: Path, state: dict[str, Any], steps: tuple[str, ...], reason: str | None, sub: str) -> None:
     """On a passing rerun with --launch-not-started: the reason on every open
     launch entry of these steps, and one history line (review 3, C7)."""
     printed = open_launches(state, steps)
     if not (reason and printed):
         return
     for entry in printed:
+        retire_manifest(out, entry)
         entry.update(not_started=reason, said_at=now(), said_by=sub)
     state.setdefault("history", []).append(
         {"at": now(), "event": f"{sub} rerun after {len(printed)} printed launch(es) of step(s) "
@@ -1628,6 +1637,8 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         return checks, report
     # The given list, if any, matched the generated bytes. Launch from the
     # read-only copies under --out so the operator's inputs need not stay put.
+    if state:
+        mark_not_started(out, state, ("1", "2"), args.launch_not_started, "step1")
     (regen / "step1_repos.txt").chmod(0o444)
     promote(out, "step1")
     listed = final / "step1_repos.txt"
@@ -1638,8 +1649,6 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     report["notes"] = [NO_MARKER_NOTE, LAUNCHER_HINT_NOTE]
     invalidated = [section for section in ("between", "step2", "after") if section in (state or {})]
     events = [{"at": now(), "event": "step1 rerun dropped " + ", ".join(invalidated)}] if invalidated else []
-    if state:
-        mark_not_started(state, ("1", "2"), args.launch_not_started, "step1")
     state = {"schema_version": STATE_SCHEMA, "round1": args.round1, "commit": args.commit,
              "subnet_spread": args.subnet_spread, "inputs": inputs, "out": str(out), "checkout": str(ROOT),
              "history": [*(state or {}).get("history", []), *events],
@@ -1686,6 +1695,66 @@ def launch_input_hashes(state: dict[str, Any], step: str) -> dict[str, str]:
     if "copy" in pins:
         hashes[pins["copy"]] = pins["file_sha256"]
     return hashes
+
+
+def read_launch_hashes(paths: Iterable[str]) -> tuple[dict[str, str], list[str]]:
+    hashes, problems = {}, []
+    for name in paths:
+        try:
+            hashes[name] = file_sha(Path(name))
+        except OSError as exc:
+            problems.append(f"{name}: {exc}")
+    return hashes, problems
+
+
+def manifest_bytes(hashes: dict[str, str]) -> bytes:
+    rows = []
+    for filename, digest in sorted(hashes.items()):
+        escaped = filename.replace("\\", "\\\\").replace("\n", "\\n")
+        prefix = "\\" if escaped != filename else ""
+        rows.append(f"{prefix}{digest}  {escaped}\n")
+    return os.fsencode("".join(rows))
+
+
+def retire_manifest(out: Path, entry: dict[str, Any]) -> None:
+    manifest = out / entry["manifest"]
+    if manifest.is_file():
+        manifest.replace(manifest.with_suffix(".retired"))
+
+
+def replace_launches(out: Path, state: dict[str, Any], entry: dict[str, Any]) -> None:
+    kind = ("step", "round", "shard")
+    for old in state.get("launches_printed", []):
+        if not old.get("not_started") and not old.get("replaced") and all(old[k] == entry[k] for k in kind):
+            retire_manifest(out, old)
+            log = Path(old["log"])
+            old.update(replaced=entry["generation"], replaced_without_log=not (log.is_file() and log.stat().st_size))
+
+
+def check_launch_manifests(checks: Checks, out: Path, launches: list[dict[str, Any]]) -> None:
+    if not launches:
+        return
+    problems = []
+    files: dict[str, str] = {}
+    for launch in launches:
+        path = out / launch["manifest"]
+        if launch.get("replaced"):
+            path = path.with_suffix(".retired")
+        expected = launch["files_sha256"]
+        try:
+            if path.read_bytes() != manifest_bytes(expected):
+                problems.append(f"{path} changed since render")
+        except OSError as exc:
+            problems.append(f"{path}: {exc}")
+        for file, digest in expected.items():
+            if files.setdefault(file, digest) != digest:
+                problems.append(f"{file}: verified launches recorded different hashes")
+    actual, unreadable = read_launch_hashes(files)
+    problems += unreadable
+    problems.extend(f"{name} changed since render" for name in actual if files[name] != actual[name])
+    checks.add("launch_manifest", not problems, "; ".join(problems) or
+               f"{len(launches)} logged launch manifests and {len(files)} input files hash as recorded",
+               "the logged launch generations and their input files")
 
 
 def step1_launch_values(state: dict[str, Any]) -> dict[str, str]:
@@ -1902,7 +1971,7 @@ def instance_receipts(state: dict[str, Any], step: str, round_id: str, plan_sha2
     """Only receipts for this step, round and plan can confirm its shards."""
     active = {index for index, entry in enumerate(state["launches_printed"])
               if (entry["step"], entry["round"], entry["plan_sha256"]) == (step, round_id, plan_sha256)
-              and not entry.get("not_started")}
+              and not entry.get("not_started") and not entry.get("replaced_without_log")}
     return {iid: receipt for iid, receipt in state.get("instance_receipts", {}).get(step, {}).items()
             if (receipt["step"], receipt["round"], receipt["plan_sha256"]) == (step, round_id, plan_sha256)
             and receipt["launch"] in active}
@@ -1941,7 +2010,7 @@ def check_instances_recorded(checks: Checks, state: dict[str, Any], step: str, r
         checks.add("accept_unconfirmed_shards", False, f"no missing receipt for a shard being read: {unused}",
                    "--accept-unconfirmed-shard, _LAUNCH")
     if not missing:
-        checks.add("instances_recorded", True, f"{count} shard attempts confirmed, {len(accepted)} accepted by owner",
+        checks.add("instances_recorded", True, f"{count} shard attempts confirmed",
                    "_LAUNCH, the state’s instance receipts")
     return accepted
 
@@ -2099,7 +2168,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if excluded:
         state.setdefault("history", []).append({"at": now(), "event": "between excluded " + "; ".join(
             f"{e['shard']} {e['repo']} on the owner's decision: {e['reason']}" for e in excluded)})
-    mark_not_started(state, ("2",), args.launch_not_started, "between")
+    mark_not_started(out, state, ("2",), args.launch_not_started, "between")
     if "step2" in state:
         state.setdefault("history", []).append({"at": now(), "event": "between rerun dropped step2"})
         state.pop("step2")
@@ -2351,7 +2420,7 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if not checks.ok:
         return checks, report
     launch = {**values, "MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes}
-    mark_not_started(state, ("2",), args.launch_not_started, "step2")
+    mark_not_started(out, state, ("2",), args.launch_not_started, "step2")
     report["accepted"] = between_state["accepted_over_limit"]
     report["commands"] = render_block(launch, args.round2, out, "2", launch_code)
     report["notes"] = [NO_MARKER_NOTE, *(
@@ -2490,6 +2559,9 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if recovery:
         report["notes"].append(LAUNCHER_HINT_NOTE)
     receipt_plan = state["step1"]["plan_sha256"] if args.step == "1" else recorded
+    launches, _ = logged_launches(state, args.step, round_id, receipt_plan)
+    receipts = instance_receipts(state, args.step, round_id, receipt_plan)
+    check_launch_manifests(checks, out, receipt_launches(state, launches, receipts))
     unconfirmed = check_instances_recorded(checks, state, args.step, round_id, receipt_plan,
                                            shards, args.accept_unconfirmed_shard, recovery)
     if checks.ok:
@@ -2832,8 +2904,11 @@ def current_scan_command(round_id: str, num_shards: int, shards: list[int]) -> s
             "only the launched shards")
 
 
-IDS_PROGRAM = ('import json,sys;d=json.load(open(sys.argv[1]));'
-               'print(*[i["InstanceId"] for r in d["Reservations"] for i in r["Instances"]])')
+IDS_PROGRAM = ('import json,re,sys;d=json.load(open(sys.argv[1]));'
+               'ids=[i["InstanceId"] for r in d["Reservations"] for i in r["Instances"]];'
+               'all(re.fullmatch(r"i-[A-Za-z0-9-]+", i) for i in ids) or sys.exit("invalid saved instance id");'
+               'print(*ids,sep="\\n")')
+ATTRIBUTE_ID_PROGRAM = 'import json,sys;sys.exit(json.load(sys.stdin)["InstanceId"] != sys.argv[1])'
 
 
 def attribute_paths(out: Path, round_id: str, instance: str) -> tuple[Path, Path]:
@@ -2842,14 +2917,41 @@ def attribute_paths(out: Path, round_id: str, instance: str) -> tuple[Path, Path
 
 
 def attribute_loop(out: Path, round_id: str, describe: Path) -> str:
-    """Review 4, merge condition 1: per instance of the saved answer, its user
-    data and its shutdown behaviour, saved read-only beside it."""
-    return (f"cd {shlex.quote(str(out / 'launch'))} && for i in $({shlex.quote(sys.executable)} -c "
-            f"{shlex.quote(IDS_PROGRAM)} {shlex.quote(str(describe))}); do aws ec2 describe-instance-attribute "
-            f'--region us-east-1 --instance-id "$i" --attribute userData --output json > "{round_id}-$i-userData.json" '
-            f"&& aws ec2 describe-instance-attribute --region us-east-1 --instance-id \"$i\" --attribute "
-            f'instanceInitiatedShutdownBehavior --output json > "{round_id}-$i-shutdown.json"; done   # NOT RUN: '
+    """Save each verified query atomically and report every instance's result."""
+    python = shlex.quote(sys.executable)
+    return (f"(cd {shlex.quote(str(out / 'launch'))} && ids=$({python} -c "
+            f"{shlex.quote(IDS_PROGRAM)} {shlex.quote(str(describe))}) && {{ failed=0; "
+            'while IFS= read -r i; do [ -n "$i" ] || continue; saved=; '
+            'for kind in userData shutdown; do attribute="$kind"; '
+            '[ "$kind" != shutdown ] || attribute=instanceInitiatedShutdownBehavior; '
+            f'file="{round_id}-$i-$kind.json"; '
+            'if tmp=$(mktemp "$file.XXXXXX") && aws ec2 describe-instance-attribute '
+            '--region us-east-1 --instance-id "$i" --attribute "$attribute" --output json > "$tmp" '
+            f'&& {python} -c {shlex.quote(ATTRIBUTE_ID_PROGRAM)} "$i" < "$tmp" '
+            '&& mv -f -- "$tmp" "$file"; then saved="$saved $kind=saved"; '
+            'else rm -f -- "$tmp"; saved="$saved $kind=unavailable"; failed=1; fi; done; '
+            """printf '%s:%s\\n' "$i" "$saved"; done <<< "$ids"; exit "$failed"; })   # NOT RUN: """
             "read-only, inside the session, after the describe-instances answer is saved")
+
+
+def saved_attribute(path: Path, iid: str, field: str) -> tuple[str | None, str, str]:
+    """Return a value, a missing-file diagnostic, or a wrong-evidence diagnostic."""
+    try:
+        body = path.read_bytes()
+    except OSError as exc:
+        return None, str(exc), ""
+    if not body.strip():
+        return None, f"{path}: empty", ""
+    try:
+        data = json.loads(body)
+        if data["InstanceId"] != iid:
+            raise ValueError("attribute file names a different instance")
+        value = data[field]["Value"]
+        if not isinstance(value, str):
+            raise ValueError(f"{field}.Value is not a string")
+        return value, "", ""
+    except (ValueError, KeyError, TypeError) as exc:
+        return None, "", f"{path}: {exc}"
 
 
 def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
@@ -2895,8 +2997,10 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         + ("list" if args.step == "1" else "plan") + ", the owner's timeout and the pins copy",
         "the state, the step's list or plan, the pins copy")
     expected = {k: urls for k, urls in plan["shards"] if args.shard in (None, k)}
-    generation = recovery_generation(state, args.step, round_id, args.shard) if args.shard is not None else 1
-    paths = render_paths(out, round_id, args.shard, generation)
+    generation = launch_generation(state, args.step, round_id, args.shard)
+    # The full step's validate-only command always writes to staging. Each
+    # success keeps a separate copy of exactly the bytes this check read.
+    paths = render_paths(out, round_id, args.shard, generation if args.shard is not None else 1)
     log_text = paths["log"].read_text(errors="replace") if paths["log"].is_file() else ""
     markets = {int(m[1]): (m[3], m[0]) for m in SHARD_LINE.finditer(log_text)}
     files = {int(p.name[7:-3]): p for p in paths["dir"].glob("shard-S*.sh")} if paths["dir"].is_dir() else {}
@@ -2921,7 +3025,7 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     template = variants.get("with_pins" if pins_value != "none" else "without_pins", [])
     collisions = collision_names(plan["repos"])
     found: dict[str, list[str]] = {}
-    rendered_hashes = {}
+    rendered = {}
     wrong_repos, not_spot, over_budget = [], [], []
     for k, urls in sorted(expected.items()):
         listed = (paths["dir"] / "repo-lists" / f"shard-S{k}.txt")
@@ -2937,7 +3041,7 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
             continue
         fields = template_fields(k, urls, round_id, engine, plan["num_shards"], collisions, minutes, pins_value)
         data = files[k].read_bytes()
-        rendered_hashes[f"S{k}"] = sha256(data)
+        rendered[f"S{k}"] = data
         for difference in compare_user_data(data.decode(errors="surrogateescape"), template, fields):
             for row_name in ("render_user_data", *sorted(difference_rows(difference))):
                 found.setdefault(row_name, []).append(f"S{k} {difference['text']}")
@@ -2990,13 +3094,32 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         return checks, report
     launch = {**({"MG_ONLY_SHARDS": str(args.shard)} if args.shard else {}), **derived}
     input_hashes = launch_input_hashes(state, args.step)
-    report["launch_input_sha256"] = input_hashes
+    recorded_hashes = {str(ROOT / path): state["launch_code_files"].get(path) for path, _ in LAUNCH_CODE}
+    recorded_hashes[str(LAUNCHER)] = state[f"step{args.step}"]["launcher_sha256"]
+    recorded_hashes.update(input_hashes)
+    names_to_hash = [*recorded_hashes, *(str(ROOT / path) for path in preflight_inputs())]
+    manifest_hashes, problems = read_launch_hashes(names_to_hash)
+    problems.extend(f"{name} changed since the plan was checked" for name in recorded_hashes
+                    if name in manifest_hashes and recorded_hashes[name] != manifest_hashes[name])
+    if not checks.add("launch_manifest", not problems, "; ".join(problems) or
+                      f"{len(manifest_hashes)} files verified for launch generation {generation}",
+                      "the launch code, integration-preflight inputs and copied launch inputs"):
+        return checks, report
+    published = render_paths(out, round_id, args.shard, generation)
+    verified = published["verified"]
+    verified.mkdir(exist_ok=True)
+    for shard, data in rendered.items():
+        (verified / f"shard-{shard}.sh").write_bytes(data)
+    manifest = verified / "inputs.sha256"
+    manifest_data = manifest_bytes(manifest_hashes)
+    manifest.write_bytes(manifest_data)
+    report.update(launch_input_sha256=input_hashes, launch_manifest=str(manifest))
     what = f"recovery of S{args.shard}" if args.shard else f"step {args.step}"
     describe = launch_logs(out) / f"{round_id}-instances.json"
     report["commands"] = [
         command_text(launch, round_id, f"{what}, the launch: only on the owner's word, inside the session; the Mac "
                      "kept awake, the log outside /tmp; it starts only with the checked commit and inputs",
-                     paths["launch_log"], head=plan["at"], files=input_hashes),
+                     published["launch_log"], head=plan["at"], manifest=(manifest, sha256(manifest_data))),
         *([current_scan_command(round_id, plan["num_shards"], sorted(expected))]
           if args.step == "1" and not args.shard else []),
         f"aws ec2 describe-instances --region us-east-1 --filters Name=tag:Round,Values={shlex.quote(round_id)} "
@@ -3004,11 +3127,14 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         "launch",
         attribute_loop(out, round_id, describe),
         checker_command("instances", out, "--step", args.step, note="then the instances check (review 3, L5)")]
-    state.setdefault("launches_printed", []).append(
-        {"step": args.step, "round": round_id, "plan_sha256": plan["sha256"], "shard": args.shard, "at": now(),
-         "log": str(paths["launch_log"]), "generation": generation,
-         "previous_log_mtime_ns": paths["launch_log"].stat().st_mtime_ns if paths["launch_log"].is_file() else None,
-         "input_sha256": input_hashes, "user_data_sha256": rendered_hashes})
+    log = published["launch_log"]
+    entry = {"step": args.step, "round": round_id, "plan_sha256": plan["sha256"], "shard": args.shard, "at": now(),
+             "log": str(log), "generation": generation, "manifest": str(manifest.relative_to(out)),
+             "files_sha256": manifest_hashes,
+             "previous_log_mtime_ns": log.stat().st_mtime_ns if log.is_file() else None,
+             "input_sha256": input_hashes, "user_data_sha256": {shard: sha256(data) for shard, data in rendered.items()}}
+    replace_launches(out, state, entry)
+    state.setdefault("launches_printed", []).append(entry)
     save_state(out, state)
     return checks, report
 
@@ -3050,8 +3176,8 @@ def logged_launches(state: dict[str, Any], step: str, round_id: str, plan_sha256
     """A printed launch counts once its own log has new output."""
     launched, pending = [], []
     for index, entry in enumerate(state.get("launches_printed", [])):
-        if (entry["step"], entry["round"], entry["plan_sha256"]) != (step, round_id, plan_sha256) or entry.get(
-                "not_started"):
+        if ((entry["step"], entry["round"], entry["plan_sha256"]) != (step, round_id, plan_sha256)
+                or entry.get("not_started") or entry.get("replaced_without_log")):
             continue
         path = Path(entry["log"])
         stat = path.stat() if path.is_file() else None
@@ -3065,31 +3191,34 @@ def logged_launches(state: dict[str, Any], step: str, round_id: str, plan_sha256
     return launched, pending
 
 
-def instance_render(out: Path, round_id: str, shard: str, attempt: str, iid: str, user_data: str,
+def receipt_launches(state: dict[str, Any], logged: list[dict[str, Any]],
+                     receipts: dict[str, Any]) -> list[dict[str, Any]]:
+    """Include the checked launch of a retained receipt even if its log is no longer available."""
+    indexes = {entry["index"] for entry in logged} | {receipt["launch"] for receipt in receipts.values()}
+    return [state["launches_printed"][index] for index in sorted(indexes)]
+
+
+def instance_render(out: Path, round_id: str, shard: str, attempt: str, iid: str, user_data: str | None,
                     launches: list[dict[str, Any]], prior: dict[str, Any] | None,
                     hashes: dict[str, str]) -> tuple[int | None, str]:
     """Find the launch whose verified render matches this instance."""
-    matching_shard = [entry for entry in launches if shard in entry["user_data_sha256"]]
-    if prior is not None:
-        candidates = [entry for entry in matching_shard if entry["index"] == prior["launch"]]
-    else:
-        # Two renders of the same recovery can differ only in their template
-        # attempt. The launcher's ID line disambiguates them when both match.
-        named = [entry for entry in matching_shard if iid in entry["instance_ids"]]
-        candidates = named or matching_shard
+    candidates = [entry for entry in launches if shard in entry["user_data_sha256"] and iid in entry["instance_ids"]
+                  and (prior is None or entry["index"] == prior["launch"])]
     if not candidates:
-        return None, "no logged launch with a recorded render for this shard"
+        return None, "no logged launch with a recorded render for this shard has its Launched: line"
     matched, problems = [], []
     for launch in candidates:
-        rendered = render_paths(out, round_id, launch["shard"], launch["generation"])["dir"] / f"shard-{shard}.sh"
+        rendered = render_paths(out, round_id, launch["shard"], launch["generation"])["verified"] / f"shard-{shard}.sh"
         data = rendered.read_bytes() if rendered.is_file() else b""
         if launch["input_sha256"] != hashes:
             why = "the recorded launch input hashes differ from the step's verified inputs"
         elif sha256(data) != launch["user_data_sha256"][shard]:
             why = "the saved render is missing or its bytes changed since render passed"
-        else:
+        elif user_data is not None:
             why = launched_user_data_problem(user_data, data.decode(errors="surrogateescape"), attempt,
                                              launch["shard"] is not None)
+        else:
+            why = ""
         if why:
             problems.append(f"{rendered.parent.name}/{rendered.name}: {why}")
         else:
@@ -3120,6 +3249,8 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if not checks.ok:
         return checks, report
     launches, pending = logged_launches(state, args.step, round_id, plan["sha256"])
+    receipts = instance_receipts(state, args.step, round_id, plan["sha256"])
+    check_launch_manifests(checks, out, receipt_launches(state, launches, receipts))
     newest = max(launches, key=lambda entry: entry["mtime_ns"], default=None)
     if pending:
         report["notes"].append(f"printed launches without a new log: {', '.join(pending)}; "
@@ -3152,7 +3283,6 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     live = [(i, t) for i, t in zip(found, tags, strict=True)
             if i.get("State", {}).get("Name") not in ("terminated", "shutting-down")]
     planned = {f"S{k}" for k, _ in plan["shards"]}
-    receipts = instance_receipts(state, args.step, round_id, plan["sha256"])
     attempts = {(item["shard"], item["attempt"]): iid for iid, item in receipts.items()}
     historical_ids = state["instance_receipts"].get(args.step, {}).keys() - receipts.keys()
     live_shards = [t.get("Shard", "") for _, t in live]
@@ -3196,7 +3326,9 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     checks.add("instances_tags", not untagged, f"tags not this round's, a planned shard's and an attempt's: "
                f"{untagged[:4]}" if untagged else f"every instance is tagged Round={round_id}, a planned Shard and an "
                "Attempt", str(path))
-    wrong_data, wrong_stop, missing = [], [], []
+    wrong_data: list[str] = []
+    wrong_stop: list[str] = []
+    missing = False
     fresh = {}
     hashes = launch_input_hashes(state, args.step)
     checked_at, answer_sha256 = now(), sha256(answer)
@@ -3205,22 +3337,28 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         if shard not in planned:
             continue
         data_path, stop_path = attribute_paths(out, round_id, iid)
-        try:
-            user_data = json.loads(data_path.read_text())
-            shutdown = json.loads(stop_path.read_text())
-            if user_data["InstanceId"] != iid or shutdown["InstanceId"] != iid:
-                raise ValueError("attribute files name a different instance")
-            launched = base64.b64decode(user_data["UserData"]["Value"], validate=True).decode()
-            behaviour = shutdown["InstanceInitiatedShutdownBehavior"]["Value"]
-        except (OSError, ValueError, KeyError, TypeError) as exc:
-            missing.append(f"{iid} ({shard}): {exc}")
-            continue
+        encoded, data_missing, data_wrong = saved_attribute(data_path, iid, "UserData")
+        behaviour, stop_missing, stop_wrong = saved_attribute(stop_path, iid, "InstanceInitiatedShutdownBehavior")
+        unavailable = [problem for problem in (data_missing, stop_missing) if problem]
+        if unavailable:
+            missing = True
+            checks.add("instance_attributes_missing", True, f"{iid} ({shard}): " + "; ".join(unavailable),
+                       f"{data_path}, {stop_path}")
+        launched = None
+        if encoded is not None:
+            try:
+                launched = base64.b64decode(encoded, validate=True).decode()
+            except ValueError as exc:
+                data_wrong = f"{data_path}: invalid Base64 or user data text: {exc}"
         prior = receipts.get(iid)
         launch, why = instance_render(out, round_id, shard, attempt, iid, launched, launches, prior, hashes)
-        if why:
-            wrong_data.append(f"{iid} ({shard}): {why}")
-        if behaviour != "terminate":
-            wrong_stop.append(f"{iid} ({shard}) {behaviour}")
+        wrong_data.extend(f"{iid} ({shard}): {problem}" for problem in (data_wrong, why) if problem)
+        if stop_wrong or (behaviour is not None and behaviour != "terminate"):
+            wrong_stop.append(f"{iid} ({shard}) {stop_wrong or behaviour}")
+        if prior is not None and i.get("ImageId") != prior["image"]:
+            wrong_data.append(f"{iid} ({shard}): the image differs from its receipt")
+        if launched is None or behaviour is None or launch is None:
+            continue
         identity = {"step": args.step, "round": round_id, "plan_sha256": plan["sha256"], "shard": shard,
                     "attempt": attempt, "instance_id": iid, "launch": launch, "user_data_sha256": sha256(launched.encode()),
                     "image": i.get("ImageId")}
@@ -3228,14 +3366,12 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
             wrong_data.append(f"{iid} ({shard}): the instance differs from its receipt")
         fresh[iid] = {**identity, "checked_at": checked_at, "file": str(path), "answer_sha256": answer_sha256}
     loop = attribute_loop(out, round_id, path)
-    checks.add("instances_user_data", not wrong_data and not missing, "; ".join(
-        [*([f"saved attributes missing or unreadable: {missing[:4]}"] if missing else []), *wrong_data[:4]]) or
-        "each instance's user data matches its recorded launch render and any earlier receipt",
+    checks.add("instances_user_data", not wrong_data, "; ".join(wrong_data[:4]) or
+        "each saved user data attribute matches its recorded launch render and any earlier receipt",
         f"{out / 'launch'}/<round>-<id>-userData.json, the rendered files")
-    checks.add("instances_shutdown", not wrong_stop and not missing, (
+    checks.add("instances_shutdown", not wrong_stop, (
         f"not terminate on shutdown: {wrong_stop[:6]}" if wrong_stop else
-        f"saved attributes missing: {missing[:4]}" if missing else
-        "each instance terminates on shutdown (instanceInitiatedShutdownBehavior)"),
+        "each saved shutdown attribute says terminate (instanceInitiatedShutdownBehavior)"),
         f"{out / 'launch'}/<round>-<id>-shutdown.json")
     if missing:
         report["notes"].append(f"save each instance's attributes first (read-only): {loop}")
@@ -3369,7 +3505,8 @@ def main() -> int:
                                "that replaces what it would read")
     for each in (one, two, three, four, five, six):
         each.add_argument("--out", type=Path, required=True,
-                          help="the output folder (state, scratch, reports, launch logs); never a temporary folder")
+                          help="the output folder (state, scratch, reports, launch logs); outside the checkout and "
+                               "temporary folders")
         each.add_argument("--checker-code-sha256", required=True, metavar="HEX",
                           help="the checker's SHA-256 recorded in the campaign monitor from the reviewed commit "
                           "(`digest` there); checked before running the requested runbook subcommand")
@@ -3395,21 +3532,54 @@ def main() -> int:
     if len(set(names)) != len(names) or any(not re.fullmatch(r"S[1-9][0-9]*", name) or not reason.strip()
                                             for name, reason in unconfirmed_options):
         parser.error("--accept-unconfirmed-shard needs each SHARD (S<k>) once with a non-empty REASON")
-    # Refuse the runbook subcommand if the review digest differs.
+    return run_checked(args)
+
+
+def run_checked(args: argparse.Namespace) -> int:
+    """Serialize checker operations on one output directory, including publishing reports."""
     GIVEN["checker_code_sha256"] = args.checker_code_sha256
     first = Checks()
-    if check_checker_code(first, args.checker_code_sha256):
+    empty: dict[str, Any] = {"commands": [], "accepted": [], "notes": []}
+    if not check_checker_code(first, args.checker_code_sha256):
+        return print_result(args, first, empty)
+    location = Checks()
+    out = args.out.absolute()
+    if not check_out_location(location, out):
+        location.items[:0] = first.items
+        return print_result(args, location, empty)
+    out = out.resolve()
+    if args.subcommand != "step1" and not out.is_dir():
+        same_values(location, None, "", out, {}, ())
+        location.items[:0] = first.items
+        return print_result(args, location, empty)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        fd = os.open(out, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as exc:
+        location.add("output_folders", False, f"{out}: {exc}", "the file system")
+        location.items[:0] = first.items
+        return print_result(args, location, empty)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
         checks, report = {"step1": step1, "between": between, "step2": step2, "after": after, "render": render,
                           "instances": instances}[args.subcommand](args)
         checks.items[:0] = first.items
-    else:
-        checks, report = first, {"commands": [], "accepted": [], "notes": []}
+        return print_result(args, checks, report)
+    finally:
+        os.close(fd)
+
+
+def print_result(args: argparse.Namespace, checks: Checks, report: dict[str, Any]) -> int:
     # Review 1 M2, review 2 C4: on a failure no command and no acceptance
     # reaches the text or the JSON report.
     commands, accepted = report.pop("commands"), report.pop("accepted")
     unconfirmed = report.pop("accepted_unconfirmed_shards", [])
     if not checks.ok:
         commands, accepted, unconfirmed = [], [], []
+    elif args.subcommand in ("after", "between"):
+        for item in checks.items:
+            if item["check"] == "instances_recorded":
+                item["detail"] += f", {len(unconfirmed)} accepted by owner"
     notes = report.pop("notes")
     out = args.out.absolute()
     result = {"schema_version": REPORT_SCHEMA, "subcommand": args.subcommand, "ok": checks.ok, "checkout": str(ROOT),
