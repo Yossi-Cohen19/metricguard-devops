@@ -78,24 +78,28 @@ def launcher_inputs(source: str) -> tuple[list[str], list[str], int]:
     return urls, names, int(shards[1])
 
 
-def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
+def baseline_reports(rounds: list[Path], files: dict[str, dict[str, str]] | None = None) -> dict[str, dict]:
     """Use only terminal root logs and their colocated raw reports.
 
     No attempt trees, live logs, public/grouped projections or arbitrary glob
     precedence. Overlapping successful repo results are ambiguous and refused.
     The raw (developer) report is the round resolver's content-paired selection
     (scripts/audit/public_report_corpus.py), never a file-name suffix; it must
-    sit beside the terminal log that names its repository.
+    sit beside the terminal log that names its repository. files, when given,
+    receives per round the SHA-256 of every terminal log and raw report read
+    here (the resolver's own pairing reads are not listed).
     """
     result = {}
     for root in rounds:
+        ledger = None if files is None else files.setdefault(str(root), {})
         logs = sorted(root.glob("shard-S*/shard-S*.log"))
         terminal = [p for p in logs if p.name == f"{p.parent.name}.log"]
         if not terminal:
             raise ValueError(f"no root shard logs in {root}")
         paired = developer_reports(root)
         for log in terminal:
-            for line_number, line in enumerate(log.read_text(errors="replace").splitlines(), 1):
+            text = _read(log, ledger).decode(errors="replace")
+            for line_number, line in enumerate(text.splitlines(), 1):
                 if not line.startswith("SCAN_RESULT "):
                     continue
                 fields = dict(re.findall(r"(\w+)=([^ ]+)", line))
@@ -115,7 +119,8 @@ def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
                 report = record["developer"]
                 if report.parent != log.parent:
                     raise ValueError(f"raw report for {name} is not beside its terminal log {log}: {report}")
-                data = json.loads(report.read_text())
+                raw = _read(report, ledger)
+                data = json.loads(raw)
                 findings = data.get("findings")
                 if not isinstance(findings, list) or len(findings) != int(fields["findings"]):
                     raise ValueError(f"raw report/log count mismatch: {report}")
@@ -125,7 +130,7 @@ def baseline_reports(rounds: list[Path]) -> dict[str, dict]:
                     raise ValueError(f"missing full source commit: {report}")
                 languages = Counter(row.get("language") or "unknown" for row in findings)
                 result[name] = {
-                    "report": str(report), "report_sha256": digest(report),
+                    "report": str(report), "report_sha256": hashlib.sha256(raw).hexdigest(),
                     "log": str(log), "log_line": line_number, "source_commit": commit,
                     "baseline_wall_seconds": int(wall[1]), "rows": len(findings),
                     "languages": dict(sorted(languages.items())),
@@ -284,11 +289,22 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 # plus the policy file (scripts/ec2/measured_weights_policy.json) that holds
 # the rules, limits, prices and step 1's extra repositories.
 # Near-final runs are the boxes (oldest first) and then the partial rounds
-# (oldest first); the newest one that ran a repository speaks for it.
+# (oldest launch first, by their own _LAUNCH records); the newest one that ran
+# a repository speaks for it. A box file carries no time, so a partial round
+# always comes after every box: when it overrides a box run of the same
+# repository, the manifest (partial_round_overrides_box) and the summary say
+# so, per repository.
 # Every time is rounded UP to whole seconds: a float to its ceiling; an integer
 # reading (a whole-second clock difference: SCAN_RESULT, wall_s, heartbeats)
 # as recorded; two readings of one scan (the shard log's SCAN_RESULT and the
-# guard's elapsed_seconds) give the larger.
+# guard's elapsed_seconds) give the larger. A guard stop (GUARD_STOPS) with
+# its own elapsed_seconds is read at that time. A heartbeat.json record times
+# a scan only when the scan's own guard wrote it (scan_heartbeat): a record of
+# a guarded step without a repository (GUARD_STEP_PHASES: the shard wrapper,
+# finalize, the bootstrap and post-scan steps; and, where the record has the
+# guard's "stacks" key, any record without the scan's "STACKS repo=<repo>"
+# line) carries the last scan's name but the step's own elapsed time, and is
+# not read as that scan's lower bound.
 # Weight of a repository, in this order:
 #   1. near_final: the newest near-final run completed it (OK): its time.
 #   2. slower_engine_upper_bound: the attempt completed it: max(attempt
@@ -304,7 +320,11 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 #   3. unmeasured: no completed scan on either engine: max(round-1057 elapsed
 #      x the largest near-final/round-1057 ratio of its language class (all
 #      classes when the class has no near-final row; never below 1), every
-#      lower bound seen on either engine).
+#      lower bound seen on either engine). The ratios are taken over every
+#      completed near-final record (every box and every partial round), not
+#      only each repository's newest one, so a newer failed run does not drop
+#      an older completed ratio; each estimate names the repository and the
+#      record that set its ratio.
 # A weight never exceeds the scan timeout, which stops the scan; a capped
 # weight is flagged. Flags (FLAG_RULES) are reasons for doubt; every repository
 # with a flag other than the informational never_reached, plus the policy's
@@ -314,7 +334,10 @@ def weight_block(manifest: dict, kind: str = "forecasts") -> str:
 # list refuses; a regeneration that does not write it does not. The launcher
 # runs the list through MG_REPOS_FILE, one repository per instance. Step 2 is
 # the launcher's plain LPT plan. Every estimate names its ratio and the run
-# that set it (manifest "estimates").
+# that set it (manifest "estimates"); "estimated_in_step2" names every
+# repository the plan holds on an estimate. The manifest's inputs record the
+# SHA-256 of every file read (inputs.files_read), so a later reader can prove
+# what a table was made from.
 FLAG_RULES = {
     "planned_over_limit": "its weight before the cap is above the plan limit",
     "measured_over_limit": "a time on the earlier attempt or a later run (completed, timed out, "
@@ -347,6 +370,71 @@ TERMINAL_SCHEMA = "metricguard.shard_terminal.v1"
 # exit 124; stall_guard.finalize copies a watchdog state onto RUNNING rows
 # without one). A stop is a lower bound, never a completed time.
 GUARD_STOPS = frozenset({"TIMED_OUT", "STALLED", "INTERRUPTED", "INSTANCE_DEADLINE"})
+# Phases of the guard's records that do not time a scan (review N1).
+# stall_guard.heartbeat() labels a record written without a repository with the
+# last scan's pointer repository (its current_identity()), but the elapsed time
+# is the guarded step's own: the shard-wrapper guard
+# (run_active_findings_shard.sh, --phase shard-wrapper), every mg_guard step of
+# the user data and the shard helper (boot, engine, clone, pin, source, C#
+# pre-scan, health-validation, source-attribution), finalize, init ("boot"),
+# the CPU probe and run_step's deadline-at-start record. The scan guard's
+# phase is "scan" or a SCAN_PHASE name from the scan log. A test compares this
+# list with every --phase and mg_guard step written in the scripts.
+GUARD_STEP_PHASES = frozenset({
+    "shard-wrapper", "finalize", "boot", "cpu_observation_unavailable", "instance_deadline",
+    "repo-pins", "boot-packages", "boot-go", "boot-dotnet", "engine-clone", "engine-checkout",
+    "engine-install", "engine-build", "go-build-declaration", "source-dependencies",
+    "source-dependencies-optional", "source-manifest", "source-ownership", "csharp-pre-scan",
+    "health-validation", "source-attribution",
+})
+# Per-repository steps of the shard helper: clone-<name>, pin-fetch-<name>, ...
+GUARD_STEP_PHASE_PREFIXES = ("clone-", "pin-")
+
+
+def guard_step_phase(phase: object) -> bool:
+    """True when a heartbeat.json phase is a guarded step's, not a scan's."""
+    return isinstance(phase, str) and (phase in GUARD_STEP_PHASES or phase.startswith(GUARD_STEP_PHASE_PREFIXES))
+
+
+def scan_heartbeat(body: dict) -> tuple[bool, str]:
+    """Whether a heartbeat.json record times its repository's scan, and why not.
+
+    Where the record has a "stacks" key (the current guard writes it in every
+    heartbeat), it decides: run_step passes its sampler's line, "STACKS
+    repo=<repo> ...", only when it guards that repository's scan; a guarded
+    step without a repository writes "" there whatever its phase, even when
+    run_step took a SCAN_PHASE name from that step's own log (review 1,
+    finding 3; stall_guard.py run_step and StackSampler.line). Records without
+    the key (the earlier attempt's guard) are judged by their phase alone."""
+    phase = body.get("phase")
+    if guard_step_phase(phase):
+        return False, f"phase {phase}"
+    if "stacks" in body:
+        stacks = body.get("stacks")
+        if not (isinstance(stacks, str) and stacks.startswith(f"STACKS repo={body.get('repo')} ")):
+            return False, f"phase {phase}, no scan stacks line"
+    return True, ""
+
+
+def _read(path: Path, files: dict[str, str] | None) -> bytes:
+    """A file's bytes; with a ledger, its SHA-256 is recorded under its path (N12)."""
+    data = path.read_bytes()
+    if files is not None:
+        files[str(path)] = hashlib.sha256(data).hexdigest()
+    return data
+
+
+def files_listing(root: Path, files: dict[str, str]) -> dict:
+    """The files read under one input root: path relative to the root ->
+    SHA-256, and one SHA-256 over the sorted "path<TAB>sha256" lines."""
+    base = Path(root).resolve()
+    relative = {}
+    for name, sha in files.items():
+        path = Path(name).resolve()
+        relative[str(path.relative_to(base)) if path.is_relative_to(base) else str(path)] = sha
+    listing = "".join(f"{name}\t{sha}\n" for name, sha in sorted(relative.items()))
+    return {"path": str(root), "count": len(relative), "sha256": hashlib.sha256(listing.encode()).hexdigest(),
+            "files": dict(sorted(relative.items()))}
 # The launcher's attempt id: <UTC %Y%m%dT%H%M%SZ>-<pid> (open_ec2_active_findings_scan.sh).
 ATTEMPT_TIME = re.compile(r"([0-9]{8}T[0-9]{6}Z)-[0-9]+")
 # Attempt-reader kinds as near-final kinds (a run with no time at all is a
@@ -407,7 +495,7 @@ def _seconds(value: object, what: str) -> int:
     return math.ceil(value)
 
 
-def attempt_results(root: Path) -> dict[str, dict]:
+def attempt_results(root: Path, files: dict[str, str] | None = None) -> dict[str, dict]:
     """One earlier full-round attempt, read from its shard folders.
 
     Each shard-S<N>/ holds repo_status.json (every repository of the shard,
@@ -417,7 +505,11 @@ def attempt_results(root: Path) -> dict[str, dict]:
     running; the root log's too). Kinds: completed, lower_bound (running,
     timed out, stalled, interrupted or cut by the deadline when the attempt
     ended: GUARD_STOPS), failed (time to a failure), no_result (started, no
-    time at all), not_reached.
+    time at all), not_reached. Each entry names its reading: scan_result,
+    guard_elapsed, log_heartbeat or heartbeat_json. A heartbeat.json of a
+    guarded step (guard_step_phase) is not a scan's time: it is named in the
+    entry's ignored_heartbeat, never read (review N1). files, when given,
+    receives the SHA-256 of every file read.
     """
     shards = sorted(root.glob("shard-S*"), key=lambda p: int(p.name[7:]) if p.name[7:].isdigit() else -1)
     shards = [p for p in shards if p.is_dir() and re.fullmatch(r"shard-S[0-9]+", p.name)]
@@ -426,39 +518,42 @@ def attempt_results(root: Path) -> dict[str, dict]:
     result: dict[str, dict] = {}
     for shard in shards:
         status_path = shard / "repo_status.json"
-        status = json.loads(status_path.read_text())
+        status = json.loads(_read(status_path, files))
         if status.get("schema_version") != REPO_STATUS_SCHEMA or not isinstance(status.get("repos"), list):
             raise ValueError(f"unexpected repo status file: {status_path}")
         finals: dict[str, tuple[str, int, str]] = {}
         log = shard / f"{shard.name}.log"
-        if log.is_file():
-            for number, line in enumerate(log.read_text(errors="replace").splitlines(), 1):
-                if not line.startswith("SCAN_RESULT "):
-                    continue
-                fields = dict(re.findall(r"(\w+)=([^ ]+)", line))
-                wall = re.fullmatch(r"([0-9]+)s", fields.get("elapsed", ""))
-                if wall is None or fields.get("repo") in finals:
-                    raise ValueError(f"bad or duplicate SCAN_RESULT at {log}:{number}")
-                finals[fields["repo"]] = (fields.get("status", ""), int(wall[1]), f"{log}:{number}")
-        beats: dict[str, tuple[int, str]] = {}
         live = shard / f"{shard.name}.live.log"
+        texts = {path: _read(path, files).decode(errors="replace") for path in (log, live) if path.is_file()}
+        for number, line in enumerate(texts.get(log, "").splitlines(), 1):
+            if not line.startswith("SCAN_RESULT "):
+                continue
+            fields = dict(re.findall(r"(\w+)=([^ ]+)", line))
+            wall = re.fullmatch(r"([0-9]+)s", fields.get("elapsed", ""))
+            if wall is None or fields.get("repo") in finals:
+                raise ValueError(f"bad or duplicate SCAN_RESULT at {log}:{number}")
+            finals[fields["repo"]] = (fields.get("status", ""), int(wall[1]), f"{log}:{number}")
+        # (seconds, source, reading) of the latest heartbeat of each repository.
+        beats: dict[str, tuple[int, str, str]] = {}
         # The wrapper log is uploaded as the root log by the shard's exit path
         # and the watchdog, so its heartbeats count as well as the live copy's.
-        for path in (log, live):
-            if not path.is_file():
-                continue
-            for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
+        for path, text in texts.items():
+            for number, line in enumerate(text.splitlines(), 1):
                 beat = re.match(r"SCAN_WRAPPER_HEARTBEAT repo=(\S+) elapsed=([0-9]+)s", line)
-                if beat and int(beat[2]) >= beats.get(beat[1], (-1, ""))[0]:
-                    beats[beat[1]] = (int(beat[2]), f"{path}:{number}")
+                if beat and int(beat[2]) >= beats.get(beat[1], (-1, "", ""))[0]:
+                    beats[beat[1]] = (int(beat[2]), f"{path}:{number}", "log_heartbeat")
+        ignored: dict[str, dict] = {}
         heartbeat = shard / "heartbeat.json"
         if heartbeat.is_file():
-            body = json.loads(heartbeat.read_text())
-            repo, elapsed = body.get("repo"), body.get("elapsed_seconds")
+            body = json.loads(_read(heartbeat, files))
+            repo, elapsed, phase = body.get("repo"), body.get("elapsed_seconds"), body.get("phase")
             if repo and isinstance(elapsed, (int, float)) and elapsed > 0:
                 seconds = _seconds(elapsed, str(heartbeat))
-                if seconds >= beats.get(repo, (-1, ""))[0]:
-                    beats[repo] = (seconds, str(heartbeat))
+                timed, why = scan_heartbeat(body)
+                if not timed:
+                    ignored[repo] = {"phase": phase, "seconds": seconds, "source": str(heartbeat), "why": why}
+                elif seconds >= beats.get(repo, (-1, "", ""))[0]:
+                    beats[repo] = (seconds, str(heartbeat), "heartbeat_json")
         names = set()
         for position, record in enumerate(status["repos"]):
             name, raw = record.get("name"), record.get("status")
@@ -468,30 +563,39 @@ def attempt_results(root: Path) -> dict[str, dict]:
             source = f"{status_path}#repos[{position}]"
             entry = {"shard": shard.name, "raw_status": raw, "url": record.get("url"),
                      "exit_code": record.get("exit_code"), "kind": "not_reached",
-                     "seconds": None, "source": source}
+                     "seconds": None, "source": source, "reading": None}
+            if name in ignored:
+                entry["ignored_heartbeat"] = ignored[name]
             # Upward rounding (section comment): the guard's float to its
             # ceiling; with the shard log's integer for the same scan, the
             # larger reading (the log line on a tie).
-            guard = ([(_seconds(record["elapsed_seconds"], source), source)]
+            guard = ([(_seconds(record["elapsed_seconds"], source), source, "guard_elapsed")]
                      if record.get("elapsed_seconds") is not None else [])
             if name in finals:
                 final, seconds, where = finals[name]
                 kind = {"OK": "completed", "TIMEOUT": "lower_bound"}.get(final, "failed")
-                seconds, where = max([(seconds, where), *guard], key=lambda reading: reading[0])
-                entry.update(kind=kind, seconds=seconds, source=where, raw_status=f"{raw}/{final}")
+                seconds, where, reading = max([(seconds, where, "scan_result"), *guard],
+                                              key=lambda reading: reading[0])
+                entry.update(kind=kind, seconds=seconds, source=where, raw_status=f"{raw}/{final}",
+                             reading=reading)
             elif raw in ("SCANNED", "EXITED") and guard:
                 code = record.get("exit_code")
                 kind = ("completed" if code in COMPLETED_EXITS else
                         "lower_bound" if code in TIMEOUT_EXITS else "failed")
-                entry.update(kind=kind, seconds=guard[0][0])
+                entry.update(kind=kind, seconds=guard[0][0], reading="guard_elapsed")
+            elif raw in GUARD_STOPS and guard:
+                # run_step's own stop record (stall_guard.run_step: the stop
+                # status, elapsed_seconds and exit 124): its time is the
+                # reading of this scan's stop (review N1).
+                entry.update(kind="lower_bound", seconds=guard[0][0], reading="guard_elapsed")
             elif raw in ("RUNNING", "FAILED", "STARTED") or raw in GUARD_STOPS:
                 # Started and not completed: a lower bound from the guard's
-                # elapsed time or the latest heartbeat; with neither, a run
-                # without any time (never a completed one).
+                # elapsed time or the latest heartbeat of this scan; with
+                # neither, a run without any time (never a completed one).
                 readings = [*([beats[name]] if name in beats else []), *guard]
                 if readings:
-                    seconds, where = max(readings, key=lambda reading: reading[0])
-                    entry.update(kind="lower_bound", seconds=seconds, source=where)
+                    seconds, where, reading = max(readings, key=lambda reading: reading[0])
+                    entry.update(kind="lower_bound", seconds=seconds, source=where, reading=reading)
                 else:
                     entry.update(kind="no_result", note=f"{raw}: started, no elapsed time recorded")
             elif raw not in ("NOT_REACHED", "NOT_STARTED"):
@@ -569,6 +673,23 @@ def _key_values(text: str) -> list[tuple[str, str]]:
     return pairs
 
 
+def marker_names_launch(message: str, attempt: str, engine: str, shard_map: str) -> bool:
+    """Whether a terminal marker's message names this launch, by exactly the
+    rule of the launcher's recovery preflight (open_ec2_active_findings_scan.sh,
+    the three `case " $_terminal_body " in` tests after the versioned marker is
+    unwrapped). The shell's command substitution drops the message's trailing
+    newlines; the result, padded with one space on each side, must contain
+    " requested_engine=<engine> " or " engine=<engine> ", " map=<map> " and
+    " attempt=<attempt> " (the _LAUNCH values; the recovery takes the attempt
+    as _LAUNCH's last attempt= token). Nothing else in the message is read:
+    another token, a repeated key or a reason text cannot refuse a marker the
+    recovery accepts, and nothing the recovery refuses is accepted (review N7).
+    """
+    body = f" {message.rstrip(chr(10))} "
+    return ((f" requested_engine={engine} " in body or f" engine={engine} " in body)
+            and f" map={shard_map} " in body and f" attempt={attempt} " in body)
+
+
 def partial_round_results(root: Path, source: str, expected_engine: str | None = None) -> dict:
     """A finished round that covered some of the launcher's repositories
     (launched with MG_REPOS_FILE, e.g. step 1), read as the newest measurement
@@ -585,14 +706,19 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
     finished round); shards that disagree on round or engine; a status whose
     name, URL, round, engine, attempt or count does not match; a corpus
     repository without a status; an unknown status; an engine other than
-    expected_engine. Kinds as attempt_results, mapped by PARTIAL_KINDS.
+    expected_engine. A marker belongs to its launch by marker_names_launch,
+    the launcher's recovery rule; a _LAUNCH without its map is refused, as the
+    recovery refuses it. Kinds as attempt_results, mapped by PARTIAL_KINDS;
+    each record names its round and launch time. The result's "files" lists
+    the SHA-256 of every file read (files_listing).
     """
+    files: dict[str, str] = {}
     urls, names, _ = launcher_inputs(source)
     corpus_names = dict(zip(urls, names, strict=True))
     corpus_path = root / "_corpus.txt"
     if not corpus_path.is_file():
         raise ValueError(f"no _corpus.txt in {root} (not a round folder)")
-    raw_corpus = corpus_path.read_bytes()
+    raw_corpus = _read(corpus_path, files)
     text = raw_corpus.decode()
     listed = text.split("\n")[:-1]
     if not text.endswith("\n") or not listed or "" in listed:
@@ -615,11 +741,11 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
         launch_path = shard / "_LAUNCH"
         if not launch_path.is_file():
             raise ValueError(f"{shard} has no _LAUNCH (not a finished round)")
-        launch_text = launch_path.read_text()
+        launch_text = _read(launch_path, files).decode()
         launch = dict(_key_values(launch_text))
         if (not launch_text.startswith("LAUNCH ") or launch.get("shard") != shard.name[6:]
                 or not re.fullmatch(r"[0-9a-f]{40}", launch.get("engine", ""))
-                or not launch.get("attempt") or not launch.get("round")
+                or not launch.get("attempt") or not launch.get("round") or not launch.get("map")
                 or not re.fullmatch(r"[1-9][0-9]*", launch.get("expected", ""))):
             raise ValueError(f"incomplete or foreign launch record: {launch_path}")
         launches.add((launch["round"], launch["engine"]))
@@ -627,28 +753,20 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
         if len(terminal) != 1:
             raise ValueError(f"{shard} holds terminal markers {terminal}, not exactly one of "
                              f"{list(TERMINAL_MARKERS)} (not a finished round)")
-        message, versioned = terminal_marker_message((shard / terminal[0]).read_text(), shard / terminal[0])
+        message, versioned = terminal_marker_message(_read(shard / terminal[0], files).decode(),
+                                                     shard / terminal[0])
         formats[versioned] += 1
         if not ATTEMPT_TIME.fullmatch(launch["attempt"]):
             raise ValueError(f"{launch_path}: attempt {launch['attempt']!r} is not the launcher's "
                              "<UTC>-<pid> form, so the round cannot be ordered")
         attempts.add(launch["attempt"])
-        # As the launcher's recovery reads a marker: it names this launch's
-        # attempt, its engine (engine= or requested_engine=) and its map.
-        values: dict[str, list[str]] = {}
-        for key, value in _key_values(message):
-            values.setdefault(key, []).append(value)
-        engines = [value for key in ("engine", "requested_engine") for value in values.get(key, [])
-                   if re.fullmatch(r"[0-9a-f]{40}", value)]
-        if (values.get("attempt") != [launch["attempt"]] or not engines
-                or any(value != launch["engine"] for value in engines)
-                or ("map" in launch and values.get("map") != [launch["map"]])):
+        if not marker_names_launch(message, launch["attempt"], launch["engine"], launch["map"]):
             raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path} "
                              "(its attempt, engine or map)")
         status_path = shard / "repo_status.json"
         if not status_path.is_file():
             raise ValueError(f"{shard} has no repo_status.json")
-        status = json.loads(status_path.read_text())
+        status = json.loads(_read(status_path, files))
         records = status.get("repos")
         if (status.get("schema_version") != REPO_STATUS_SCHEMA or not isinstance(records, list)
                 or len(records) != int(launch["expected"])
@@ -665,7 +783,7 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
             seen[url] = shard.name
             shard_urls.append(url)
         listing = shard / "repos.txt"
-        if listing.is_file() and [line for line in listing.read_text().splitlines() if line] != shard_urls:
+        if listing.is_file() and [line for line in _read(listing, files).decode().splitlines() if line] != shard_urls:
             raise ValueError(f"{listing} differs from {status_path}")
         markers[shard.name] = terminal[0]
     if len(launches) != 1:
@@ -678,31 +796,35 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
         raise ValueError(f"repositories of {corpus_path} without a status: {missing}")
     manifest_path = root / "ROUND_MANIFEST.json"
     if manifest_path.is_file():
-        candidate = json.loads(manifest_path.read_text()).get("integration_completeness", {}).get("candidate")
+        candidate = json.loads(_read(manifest_path, files)).get("integration_completeness", {}).get("candidate")
         if candidate not in (None, engine):
             raise ValueError(f"{manifest_path} names candidate {candidate}, the launch records {engine}")
     if expected_engine is not None and expected_engine.lower() != engine:
         raise ValueError(f"partial round {round_id} scanned engine {engine}, not the expected {expected_engine}")
-    measured = attempt_results(root)
+    measured = attempt_results(root, files)
+    launched_at = min(ATTEMPT_TIME.fullmatch(a)[1] for a in attempts)
     records_out = {}
     for url in listed:
         entry = measured[round_names[url]]
         records_out[corpus_names[url]] = {
             "status": entry["raw_status"], "kind": PARTIAL_KINDS[entry["kind"]],
             "seconds": entry["seconds"], "wrapper_seconds": None, "source": entry["source"],
-            "origin": "partial_round", "shard_marker": markers[entry["shard"]]}
+            "reading": entry["reading"], "origin": "partial_round", "round": round_id,
+            "launched_at": launched_at, "shard_marker": markers[entry["shard"]],
+            **({"ignored_heartbeat": entry["ignored_heartbeat"]} if "ignored_heartbeat" in entry else {})}
     # A run that started and left no time at all is a failure without seconds
     # (flagged started_not_completed); the reader names it.
     without_time = [name for name, record in records_out.items()
                     if record["kind"] == "failed" and record["seconds"] is None]
     return {"path": str(root.resolve()), "round": round_id, "engine": engine,
-            "launched_at": min(ATTEMPT_TIME.fullmatch(a)[1] for a in attempts),
+            "launched_at": launched_at,
             "attempts": sorted(attempts),
             "corpus_sha256": hashlib.sha256(raw_corpus).hexdigest(), "repositories": len(listed),
             "shards": len(shards), "markers": dict(sorted(Counter(markers.values()).items())),
             "markers_versioned": formats[True], "markers_plain": formats[False],
             "kinds": dict(sorted(Counter(r["kind"] for r in records_out.values()).items())),
-            "started_without_time": without_time, "records": records_out}
+            "started_without_time": without_time, "files_read": files_listing(root, files),
+            "records": records_out}
 
 
 def order_partial_rounds(partials: list[dict]) -> list[dict]:
@@ -861,36 +983,54 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
     volume = launcher_volume(source)
     volume_rate = volume_usd_per_hour(volume, policy["volume_price"])
     limit, timeout = policy["plan_limit_seconds"], policy["scan_timeout_seconds"]
-    # The newest near-final run that ran a repository speaks for it.
+    # The newest near-final run that ran a repository speaks for it. A partial
+    # round comes after every box (a box file carries no time): each box run
+    # it overrides is named (review N6).
     near: dict[str, dict] = {}
+    overrides = []
     for box in boxes:
         for name, record in box.items():
             if record["kind"] != "not_run":
+                previous = near.get(name)
+                if previous and previous.get("origin") == "box" and record.get("origin") == "partial_round":
+                    overrides.append({
+                        "repo": name,
+                        "box": {k: previous[k] for k in ("status", "kind", "seconds", "source")},
+                        "partial_round": {k: record.get(k) for k in ("round", "launched_at", "status", "kind",
+                                                                     "seconds", "source")}})
                 near[name] = record
     box_seen = {name: record for box in boxes for name, record in box.items()}
     classes = {name: lang_class(baseline[name]["languages"]) for name in names}
-    # (ratio, repository) per class: an estimate names the run its ratio comes from.
-    ratios: dict[str, list[tuple[float, str]]] = {}
+    # (ratio, repository, record source) per class, over EVERY completed
+    # near-final record (every box, every partial round), not only each
+    # repository's newest: a newer failed run must not drop an older completed
+    # ratio and so lower other repositories' estimates (review N2). An
+    # estimate names the repository and the record its ratio comes from.
+    ratios: dict[str, list[tuple[float, str, str]]] = {}
+    for box in boxes:
+        for name, record in box.items():
+            if record["kind"] == "completed":
+                ratios.setdefault(classes[name], []).append(
+                    (record["seconds"] / baseline[name]["baseline_wall_seconds"], name, record["source"]))
     pairs = []
     for name, record in near.items():
-        if record["kind"] == "completed":
-            ratios.setdefault(classes[name], []).append(
-                (record["seconds"] / baseline[name]["baseline_wall_seconds"], name))
-            if attempt[name]["kind"] == "completed":
-                pairs.append({"repo": name, "excess_seconds": record["seconds"] - attempt[name]["seconds"],
-                              "newer_seconds": record["seconds"], "newer_source": record["source"],
-                              "attempt_seconds": attempt[name]["seconds"],
-                              "attempt_source": attempt[name]["source"]})
+        if record["kind"] == "completed" and attempt[name]["kind"] == "completed":
+            pairs.append({"repo": name, "excess_seconds": record["seconds"] - attempt[name]["seconds"],
+                          "newer_seconds": record["seconds"], "newer_source": record["source"],
+                          "attempt_seconds": attempt[name]["seconds"],
+                          "attempt_source": attempt[name]["source"]})
     if not ratios:
         raise ValueError("no completed near-final measurement")
     every = max(r for v in ratios.values() for r in v)
     class_ratio = {c: max(v) for c, v in ratios.items()}
 
     def estimate_ratio(cls: str) -> dict:
-        (value, setter), scope = (class_ratio[cls], "class") if cls in class_ratio else (every, "all_classes")
+        (value, setter, record), scope = ((class_ratio[cls], "class") if cls in class_ratio
+                                          else (every, "all_classes"))
         if value < 1.0:
-            return {"ratio": 1.0, "scope": "floor", "set_by": None, "measured_ratio": value}
-        return {"ratio": value, "scope": scope, "set_by": setter}
+            return {"ratio": 1.0, "scope": "floor", "set_by": None, "set_by_source": None,
+                    "measured_ratio": value}
+        return {"ratio": value, "scope": scope, "set_by": setter, "set_by_source": record}
     # The margin is a small allowance for fixed overheads, capped by policy.
     # An excess above the cap is a regression of that repository: it refuses
     # unless acknowledged, and an acknowledged one stays out of the margin.
@@ -971,9 +1111,12 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
             "index": index, "repo": name, "url": url, "lang_class": classes[name],
             "rows": base["rows"], "languages": languages, "later_changes": changes,
             "round1057_seconds": r1057, "round1057_source": f"{base['log']}:{base.get('log_line', '')}",
-            "attempt": {k: att[k] for k in ("shard", "raw_status", "kind", "seconds", "exit_code", "source")},
-            "box": seen and {k: seen[k] for k in ("status", "kind", "seconds", "wrapper_seconds", "source",
-                                                  "origin")},
+            "attempt": {**{k: att[k] for k in ("shard", "raw_status", "kind", "seconds", "exit_code", "source")},
+                        "reading": att.get("reading"),
+                        **{k: att[k] for k in ("ignored_heartbeat",) if k in att}},
+            "box": seen and {**{k: seen[k] for k in ("status", "kind", "seconds", "wrapper_seconds", "source",
+                                                     "origin")},
+                             **{k: seen[k] for k in ("reading", "round", "ignored_heartbeat") if k in seen}},
             "recent_max_seconds": recent_max[0], "recent_max_source": recent_max[1],
             "time_class": time_class, "weight_basis": basis, "uncapped_seconds": uncapped,
             "weight_seconds": weight, "capped_at_scan_timeout": uncapped > timeout,
@@ -982,6 +1125,7 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
             "estimate": time_class == "unmeasured" and {
                 "lang_class": classes[name], "round1057_seconds": r1057,
                 "ratio": round(ratio, 3), "ratio_scope": estimate["scope"], "ratio_set_by": estimate["set_by"],
+                "ratio_set_by_source": estimate["set_by_source"],
                 "estimate_seconds": math.ceil(r1057 * ratio), "weight_rests_on": basis} or None,
         })
     weights = [r["weight_seconds"] for r in rows]
@@ -1056,14 +1200,24 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
         "weights_sha256": hashlib.sha256(" ".join(map(str, weights)).encode()).hexdigest(),
         "class_ratios_near_final_over_round1057": {
             c: {"n": len(v), "min": round(min(v)[0], 3), "max": round(max(v)[0], 3),
-                "chosen": round(max(class_ratio[c][0], 1.0), 3), "set_by": class_ratio[c][1]}
+                "chosen": round(max(class_ratio[c][0], 1.0), 3), "set_by": class_ratio[c][1],
+                "set_by_source": class_ratio[c][2]}
             for c, v in sorted(ratios.items())},
+        "class_ratio_records": "every completed near-final record (each box, each partial round)",
         "all_classes_ratio": round(max(every[0], 1.0), 3), "all_classes_ratio_set_by": every[1],
+        "all_classes_ratio_set_by_source": every[2],
         "estimates": [{"repo": r["repo"], "weight_seconds": r["weight_seconds"], **r["estimate"]}
                       for r in rows if r["estimate"]],
         "no_completed_time_planned_over_limit": [
             r["repo"] for r in rows if "planned_over_limit" in r["flags"]
             and {"started_not_completed", "never_reached"} & set(r["flags"])],
+        # Every repository the step-2 plan holds on an estimate: no completed
+        # time on the attempt, a box or a partial round (time class unmeasured).
+        "estimated_in_step2": [
+            {"repo": r["repo"], "weight_seconds": r["weight_seconds"], "weight_basis": r["weight_basis"],
+             "never_reached": "never_reached" in r["flags"]}
+            for r in sorted(rows, key=lambda r: (-r["weight_seconds"], r["index"])) if r["time_class"] == "unmeasured"],
+        "partial_round_overrides_box": overrides,
         "attempt_excess_seconds": attempt_excess,
         "attempt_excess": {
             "cap_seconds": excess_cap, "margin_seconds": attempt_excess, "margin_from": margin_from,
@@ -1159,17 +1313,31 @@ def summary_lines(manifest: dict) -> list[str]:
     step1 = manifest["steps"]["1"]
     limit = manifest["policy"]["plan_limit_seconds"]
     over = f", OVER the cap by {step1['over_cap_by']} (the list is not written)" if step1["over_cap_by"] else ""
+    partials = manifest.get("inputs", {}).get("partial_rounds", [])
     lines = [f"# sum {manifest['total_weight_seconds']} s; flagged {len(manifest['flagged'])}; "
              f"never reached {len(manifest['never_reached'])}; step 1 {step1['instances']} of at most "
              f"{step1['max_instances']}{over}; margin {manifest['attempt_excess_seconds']} s",
              f"# no completed time on a recent engine and planned over {limit} s: "
-             + (", ".join(manifest["no_completed_time_planned_over_limit"]) or "none"),
-             "# never reached and left out of step 1: "
-             + (", ".join(r["name"] for r in step1["never_reached_left_unmeasured"]) or "none")]
-    for partial in manifest.get("inputs", {}).get("partial_rounds", []):
+             + (", ".join(manifest["no_completed_time_planned_over_limit"]) or "none")]
+    if partials:
+        # After step 1 the recomputed step-1 list is not launched: name what
+        # step 2 holds on an estimate instead (review N4).
+        lines.append("# entering step 2 on an estimate (no completed time on any engine): " + (", ".join(
+            f"{e['repo']} {e['weight_seconds']} s ({e['weight_basis']}"
+            + (", never reached" if e["never_reached"] else "") + ")"
+            for e in manifest["estimated_in_step2"]) or "none"))
+    else:
+        lines.append("# never reached and left out of step 1: "
+                     + (", ".join(r["name"] for r in step1["never_reached_left_unmeasured"]) or "none"))
+    for partial in partials:
         lines.append(f"# partial round {partial['round']} (engine {partial['engine']}, launched "
                      f"{partial['launched_at']}): {partial['kinds']}; started without any time: "
                      + (", ".join(partial["started_without_time"]) or "none"))
+    for item in manifest.get("partial_round_overrides_box", []):
+        box, newer = item["box"], item["partial_round"]
+        lines.append(f"# partial round {newer['round']} (launched {newer['launched_at']}) overrides the box run of "
+                     f"{item['repo']}: box {box['status']} {box['seconds']} s -> {newer['kind']} {newer['seconds']} s "
+                     "(a box file carries no time; every partial round is taken as newer)")
     return lines
 
 
@@ -1189,7 +1357,10 @@ def main() -> None:
                         help="measured mode: a verification box's TIMING.tsv; repeat oldest first")
     parser.add_argument("--partial-round", type=Path, action="append", default=[],
                         help="measured mode: a finished round folder that covered some repositories "
-                             "(MG_REPOS_FILE, e.g. step 1); newer than every --box-timing; repeat oldest first")
+                             "(MG_REPOS_FILE, e.g. step 1); repeatable in any order: partial rounds are "
+                             "ordered by their own _LAUNCH times, and all of them come after every "
+                             "--box-timing (a box file carries no time), so a partial round overrides a "
+                             "box run of the same repository and the summary names each such override")
     parser.add_argument("--partial-round-engine",
                         help="measured mode: refuse a --partial-round whose launch record names another "
                              "engine commit (full 40-hex SHA)")
@@ -1201,7 +1372,8 @@ def main() -> None:
     parser.add_argument("--times-tsv", type=Path, help="measured mode: per-repository time table")
     parser.add_argument("--plan-json", type=Path, help="measured mode: step 1 and step 2 (the plain plan)")
     parser.add_argument("--step1-repos", type=Path,
-                        help="measured mode: step 1's MG_REPOS_FILE (corpus URLs, heaviest first)")
+                        help="measured mode: step 1's MG_REPOS_FILE (corpus URLs, heaviest first); for the "
+                             "run before step 1 only: after step 1 the recomputed list is not launched")
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--write-launcher", action="store_true")
     args = parser.parse_args()
@@ -1228,16 +1400,29 @@ def main() -> None:
             partials = order_partial_rounds([partial_round_results(path, source, args.partial_round_engine)
                                              for path in args.partial_round])
             boxes = [box_results(path) for path in args.box_timing] + [p["records"] for p in partials]
+            round_files: dict[str, dict[str, str]] = {}
+            attempt_files: dict[str, str] = {}
             manifest = measured_generate(
-                source, baseline_reports(args.round), attempt_results(args.attempt), boxes,
-                json.loads(args.measured_policy.read_text()), acknowledged)
+                source, baseline_reports(args.round, round_files), attempt_results(args.attempt, attempt_files),
+                boxes, json.loads(args.measured_policy.read_text()), acknowledged)
+            # Review N12: what the table was made from, file by file. The
+            # launcher's digest leaves out its own weight table (an output).
+            without_table = re.sub(r"^REPO_WEIGHTS_SEC=\(\n.*?^\)", "REPO_WEIGHTS_SEC=()", source,
+                                   count=1, flags=re.M | re.S)
             manifest["inputs"] = {
                 "policy": str(args.measured_policy), "policy_sha256": digest(args.measured_policy),
                 "rounds": [str(p) for p in args.round], "attempt": str(args.attempt),
                 "box_timing": [{"path": str(p), "sha256": digest(p)} for p in args.box_timing],
-                "partial_rounds": [{k: v for k, v in p.items() if k != "records"} for p in partials],
+                "partial_rounds": [{k: v for k, v in p.items() if k not in ("records", "files_read")}
+                                   for p in partials],
                 "partial_round_engine": args.partial_round_engine,
                 "acknowledge_excess": [{"repo": repo, "reason": reason} for repo, reason in acknowledged.items()],
+                "launcher_without_weight_table_sha256": hashlib.sha256(without_table.encode()).hexdigest(),
+                "files_read": {
+                    "rounds": [files_listing(p, round_files.get(str(p), {})) for p in args.round],
+                    "attempt": files_listing(args.attempt, attempt_files),
+                    "partial_rounds": [p["files_read"] for p in partials],
+                },
             }
         else:
             costs = json.loads(args.cost_file.read_text())

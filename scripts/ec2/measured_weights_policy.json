@@ -61,5 +61,106 @@
       "effect": "failure_path",
       "note": "One C# project's failure refuses that project instead of ending the scan without a report, so a repository whose C# scan failed can now run longer than its failed measurement (box 2: runtime FAIL after 3,036 s)."
     }
-  ]
+  ],
+  "launch_expectations": {
+    "description": "Values the two-step checker (round_two_step_check.py) compares with the launcher's split preview, its own render and the _LAUNCH records, and the names of the launcher's MG_* knobs. The owner's values are not here: 7,200 s, 14,400 s, spot and the 180-minute floor are literals in the checker with their rulings, and a policy that disagrees fails owner_values. The launch code is not pinned here either: its SHA-256 is given on the command line from the reviewed commit (review 3 of ROUND-RUNBOOK). The generator does not read this section.",
+    "step2_shards": {
+      "value": 40,
+      "basis": "step 2 is the full plan on the launcher's NUM_SHARDS=40 instances, the fleet's proven size (first_step_max_instances_basis); preview_values compares the preview's shard count."
+    },
+    "workers": {
+      "value": 30,
+      "basis": "30 scan workers per instance (32 vCPU less 2), as the measured times assume; the render check reads WORKERS from every rendered user data."
+    },
+    "preview": {
+      "schema_version": {
+        "value": "metricguard.round_plan.v1",
+        "basis": "the preview JSON's format, as the checker reads it."
+      },
+      "instance_type": {
+        "value": "c7g.8xlarge",
+        "basis": "every measured time (round 1057, the attempt, box 2: observed_spot_basis) ran on c7g.8xlarge; the weights and prices assume it."
+      },
+      "ondemand_min_est_minutes": {
+        "value": null,
+        "basis": "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05: no shard on demand, so no threshold."
+      },
+      "market": {
+        "value": "spot",
+        "basis": "OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05: every shard spot. Must equal the checker's literal (owner_values)."
+      }
+    },
+    "launch_record": {
+      "basis": "What every shard's _LAUNCH must record (the launcher's printf), besides its identity and the state's subnet spread: spot (OWNER-ALL-SPOT-2H-PER-REPO-2026-11-05), no on-demand threshold, no unsized weight, no undersized-limits override, and the default namespace memo (the printed commands unset each knob behind them). repo_pins_sha256 is not a policy value: it is the state's, from step1's --repo-pins or --no-repo-pins (review 4, C).",
+      "values": {
+        "market": "spot",
+        "ondemand_min_est_minutes": "none",
+        "unsized_s": "none",
+        "undersized_override": "0",
+        "source_namespace_memo": "default"
+      }
+    },
+    "knobs": {
+      "basis": "Every MG_* variable the launcher reads from its environment (launcher_knobs compares the list with the launcher). The preview's and the render's child drops each; the printed commands run under env -i with an allow-list, so none comes from the operator's shell.",
+      "names": [
+        "MG_ONDEMAND_MIN_EST_MINUTES",
+        "MG_ONLY_SHARDS",
+        "MG_ALLOW_UNDERSIZED_LIMITS",
+        "MG_UNSIZED_REPO_SECONDS",
+        "MG_SOURCE_NAMESPACE_MEMO",
+        "MG_SCAN_SUBNET_ID",
+        "MG_REPO_PINS_FILE",
+        "MG_ENGINE_BUNDLE_S3_URI",
+        "MG_ENGINE_BUNDLE_SHA256",
+        "MG_INTEGRATION_WAIVER",
+        "MG_INSTANCE_TYPE",
+        "MG_WORKERS",
+        "MG_V8_DEMOTION_LOGIC",
+        "MG_SCAN_PHASE_TIMING",
+        "MG_TS_SSA_PROJECT_PARALLEL",
+        "MG_TS_SSA_MAX_OLD_SPACE_MB",
+        "MG_SCAN_ROUND",
+        "MG_SCAN_ATTEMPT_ID",
+        "MG_PRINT_SPLIT",
+        "MG_PRINT_SPLIT_JSON",
+        "MG_VALIDATE_USER_DATA_ONLY",
+        "MG_USER_DATA_REPORT",
+        "MG_USER_DATA_DIR",
+        "MG_LAUNCH_LOG",
+        "MG_BOOT_IDLE_SECONDS",
+        "MG_BOOT_MAX_SECONDS",
+        "MG_BUILD_IDLE_SECONDS",
+        "MG_BUILD_MAX_SECONDS",
+        "MG_CLONE_IDLE_SECONDS",
+        "MG_CLONE_MAX_SECONDS",
+        "MG_REPO_IDLE_SECONDS",
+        "MG_EC2_PROCESS_HEARTBEAT",
+        "MG_EC2_UPLOAD",
+        "MG_M2_S3_CACHE",
+        "MG_CS_AUTO_RESTORE_DEPS",
+        "MG_JAVA_AUTO_RESOLVE_DEPS",
+        "MG_SEMGREP_EXPERIMENTAL",
+        "MG_SEMGREP_FILE_BUDGET_S",
+        "MG_GO_CLOSED_SET_INDEX",
+        "MG_GO_TRACE_PARALLEL",
+        "MG_COFIRE_TIE_DEBUG",
+        "MG_REPOS_FILE",
+        "MG_NUM_SHARDS",
+        "MG_SCAN_BRANCH",
+        "MG_SCAN_TIMEOUT",
+        "MG_INSTANCE_MAX_MINUTES",
+        "MG_SCAN_SUBNET_SPREAD"
+      ]
+    },
+    "worktree_paths": {
+      "value": [
+        "scripts/",
+        "metricguard/",
+        "Reports/audits/fp_campaign/RULINGS_REGISTER.json",
+        "Reports/audits/fp_campaign/CAMPAIGN_MONITOR.md",
+        "Reports/audits/fp_campaign/evidence/round1057_r7_report_audit/integration/accepted.tsv"
+      ],
+      "basis": "what the dedicated worktree must hold: the launcher, its helpers and the generator (scripts/), the package the generator's report resolver imports (metricguard/; without it another checkout's is imported and modules_from_checkout fails), and the three files the launcher's integration-completeness preflight reads (preflight_integration_completeness.py REGISTER_RELATIVE, MONITOR_RELATIVE, ACCEPTED_TSV_RELATIVE), not the 6.3 GB folder."
+    }
+  }
 }
