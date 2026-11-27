@@ -809,12 +809,33 @@ def foreign_modules(modules: dict[str, str | None]) -> list[str]:
     return found
 
 
+SOURCE_ONLY_CONES = tuple(Path(path) for path in (".claude/rules", "metricguard", "tests", "scripts"))
+
+
 def worktree_recipe(*, inline: bool = False) -> str:
     paths = launch_expectations().get("worktree_paths", {}).get("value", [])
-    directories = dict.fromkeys(str(Path(p) if p.endswith("/") else Path(p).parent) for p in paths)
+    directories: set[Path] = set()
+    file_parents: set[Path] = set()
+    for entry in paths:
+        path = Path(entry)
+        if entry.endswith("/"):
+            if not any(path.is_relative_to(cone) for cone in SOURCE_ONLY_CONES):
+                directories.add(path)
+        else:
+            file_parents.add(path.parent)
+
+    # Cone mode includes the immediate files in each ancestor of a selected directory.
+    cones = (*SOURCE_ONLY_CONES, *directories)
+    directories.update(
+        folder for folder in file_parents
+        if not any(folder.is_relative_to(cone) or cone.is_relative_to(folder) for cone in cones)
+        and not any(folder in other.parents for other in file_parents)
+    )
     intro = "a dedicated worktree at the commit. Set WORKTREE, BRANCH and SHA, then run from the main checkout:"
-    commands = ('scripts/campaign/new_worktree.sh "$WORKTREE" "$BRANCH" "$SHA"',
-                'git -C "$WORKTREE" sparse-checkout add -- ' + " ".join(shlex.quote(p) for p in directories))
+    commands = ['MG_WORKTREE_SOURCE_ONLY=1 scripts/campaign/new_worktree.sh "$WORKTREE" "$BRANCH" "$SHA"']
+    if directories:
+        commands.append('git -C "$WORKTREE" sparse-checkout add -- '
+                        + " ".join(shlex.quote(path.as_posix()) for path in sorted(directories)))
     return f"{intro} {' && '.join(commands)}" if inline else "\n".join((intro, *commands))
 
 
