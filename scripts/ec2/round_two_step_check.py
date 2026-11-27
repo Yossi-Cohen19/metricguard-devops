@@ -52,8 +52,11 @@ B7), and only `render` prints a launch.
              regeneration, every repository of the step-2 plan over 7,200 s
              accepted; prints R's commands.
   step2      R: only the table differs, the launch code is step 1's, the plan
-             as between wrote it, the preview equals it, the round id fits the
-             launcher's user-data budget; prints the render line.
+             as between wrote it, the preview equals it. The round id can be
+             chosen before R exists. It holds the first nine characters of
+             the commit both steps scan, differs from step 1's id, and with
+             pins fits the length reported by round_id_budget. Prints the
+             render line.
   after      --step N: the step's round from the state, every shard ended,
              spot, the pinned launch values, the commit, the pinned commits;
              for each recoverable shard its recovery render line (never the
@@ -1960,8 +1963,10 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         f"cd {quoted_root} && git switch -c round1058-table-{commit[:9]} && git commit -am "
         f"{shlex.quote(f'Round 1058 step-2 table from {round1}')}   # NOT RUN: the coordinator's record commit R",
         checker_command("step2", out, "--launch-code-sha256", state["launch_code_sha256"], note="then step 2's "
-                        "checks, from R, with this interpreter; the digests are step 1's; add --round2 <round id "
-                        "holding R's first nine characters, which exist only once R is committed>")]
+                        "checks, from R, with this interpreter; the digests are step 1's; add --round2 <id>. "
+                        f"Choose it before R exists if desired: it must hold {commit[:9]}, the first nine characters "
+                        f"of the commit both steps scan, and differ from step 1's {round1}. With pins it must fit "
+                        "the length reported by round_id_budget.")]
     report["excluded"] = [f"{e['shard']} {e['repo']}: {e['reason']}" for e in excluded]
     state["between"] = {
         "checked_at": now(), "round1_folder": str(folder),
@@ -2117,7 +2122,7 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                f"{args.round2} differs from step 1's {state['round1']}" + (f"; the state names {prior}" if prior and
                                                                             prior != args.round2 else ""),
                "the argument, the state file")
-    check_round_binds(checks, args.round2, git("rev-parse", "HEAD").stdout.strip(), "R, the record commit (HEAD)")
+    check_round_binds(checks, args.round2, commit, "the commit both steps scan")
     check_clean(checks)
     pins = check_pins_copy(checks, state)
     check_on_origin(checks, commit)
@@ -3105,7 +3110,10 @@ def main() -> int:
     two.add_argument("--acknowledge-excess", nargs=2, action="append", default=[], metavar=("REPO", "REASON"),
                      help="passed to the generator; recorded in the state")
     three = sub.add_parser("step2", help="before step 2, from R")
-    three.add_argument("--round2", required=True, help="step 2's round id")
+    three.add_argument("--round2", required=True,
+                       help="step 2's round id, selectable before R exists. Must hold the first nine characters "
+                       "of the commit both steps scan, differ from step 1's round id, and fit the length "
+                       "round_id_budget reports when using pins")
     three.add_argument("--commit")
     three.add_argument("--round1")
     four = sub.add_parser("after", help="after a step's round is synced")
