@@ -367,7 +367,8 @@ def head_guard(commit: str) -> str:
     checkout is still at the checked commit and has no change, read by git
     with no variable of the pasting shell but PATH (no GIT_DIR)."""
     return (f'test "$(env -i PATH="$PATH" git rev-parse HEAD)" = {commit} && '
-            'env -i PATH="$PATH" git diff --quiet HEAD && ')
+            'checkout_status=$(env -i PATH="$PATH" git status --porcelain --untracked-files=all) && '
+            """if [ -n "$checkout_status" ]; then printf '%s\\n' "$checkout_status" >&2; false; fi && """)
 
 
 def launch_manifest_guard(path: Path, digest: str) -> str:
@@ -594,6 +595,9 @@ def check_out_location(checks: Checks, out: Path) -> bool:
 
 
 def check_round_id(checks: Checks, name: str, value: str) -> bool:
+    if re.search(r"(?:-S[0-9]+|\.render-[0-9]+)\Z", value, re.IGNORECASE):
+        return checks.add(name, False, f"{value!r}: the endings -S<digits> and .render-<digits> are reserved "
+                          "for shard recoveries and later renders; use a name like round-abc123def", "the argument")
     ok = bool(ROUND_ID.fullmatch(value)) and len(value) <= ROUND_ID_MAX
     return checks.add(name, ok, f"{value!r}: {len(value)} characters, the launcher's round-name rule "
                       f"and at most {ROUND_ID_MAX} characters (its user-data budget)", "the argument")
@@ -677,7 +681,7 @@ def check_clean(checks: Checks) -> bool:
         problems.append(f"hidden from git status by assume-unchanged (lower-case tag) or skip-worktree (S): "
                         f"{hidden_watched}")
     if absent:
-        problems.append(f"missing on disk (the launch reads them; {worktree_recipe()}): {absent}")
+        problems.append(f"missing on disk (the launch reads them; {worktree_recipe(inline=True)}): {absent}")
     if differ:
         problems.append(f"bytes on disk differ from HEAD's blob: {differ}")
     return checks.add("checkout_clean", not problems, "; ".join(problems) or (
@@ -805,10 +809,13 @@ def foreign_modules(modules: dict[str, str | None]) -> list[str]:
     return found
 
 
-def worktree_recipe() -> str:
+def worktree_recipe(*, inline: bool = False) -> str:
     paths = launch_expectations().get("worktree_paths", {}).get("value", [])
-    return ("a worktree at the commit holding at least " + " ".join(f"/{p}" for p in paths) +
-            " (scripts/campaign/new_worktree.sh <path> <branch> <SHA>, then git sparse-checkout add for each)")
+    directories = dict.fromkeys(str(Path(p) if p.endswith("/") else Path(p).parent) for p in paths)
+    intro = "a dedicated worktree at the commit. Set WORKTREE, BRANCH and SHA, then run from the main checkout:"
+    commands = ('scripts/campaign/new_worktree.sh "$WORKTREE" "$BRANCH" "$SHA"',
+                'git -C "$WORKTREE" sparse-checkout add -- ' + " ".join(shlex.quote(p) for p in directories))
+    return f"{intro} {' && '.join(commands)}" if inline else "\n".join((intro, *commands))
 
 
 def weight_generator() -> ModuleType:
@@ -824,7 +831,8 @@ def check_modules(checks: Checks) -> bool:
     loaded = {name: getattr(module, "__file__", None) for name, module in list(sys.modules.items())}
     foreign = foreign_modules(loaded)
     return checks.add("modules_from_checkout", not foreign,
-                      f"{len(foreign)} loaded from outside {ROOT}: {foreign[:6]}; use {worktree_recipe()}" if foreign
+                      f"{len(foreign)} loaded from outside {ROOT}: {foreign[:6]}; use {worktree_recipe(inline=True)}"
+                      if foreign
                       else f"every module the checker and the generator loaded is this checkout's or the "
                       f"interpreter's ({sys.executable})", "sys.modules, git ls-tree HEAD")
 
@@ -862,8 +870,8 @@ def generator_problem(done: subprocess.CompletedProcess[str], work: Path) -> str
     except (OSError, ValueError) as exc:
         return f"the generator child's module record is missing: {exc}"
     foreign = foreign_modules(child["modules"])
-    return f"the generator loaded {len(foreign)} modules from outside {ROOT}: {foreign[:6]}; use {worktree_recipe()}" \
-        if foreign else ""
+    return (f"the generator loaded {len(foreign)} modules from outside {ROOT}: {foreign[:6]}; "
+            f"use {worktree_recipe(inline=True)}") if foreign else ""
 
 
 def excess_items(stderr: str) -> list[str]:
@@ -2139,14 +2147,25 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     report["summary"] = [line for line in done.stdout.splitlines() if line.startswith("# ")]
     if not checks.ok:
         return checks, report
+    branches = git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads")
+    if branches.returncode != 0:
+        checks.add("record_branch", False, f"could not list local branches: {branches.stderr.strip()}",
+                   "git for-each-ref refs/heads")
+        return checks, report
+    occupied = {branch.split("/", 1)[0].casefold() for branch in branches.stdout.splitlines()}
+    branch_base = f"round1058-table-{commit[:9]}"
+    record_number = state.get("between", {}).get("record_number", 0) + 1
+    branch = branch_base if record_number == 1 else f"{branch_base}-{record_number}"
+    while branch.casefold() in occupied:
+        record_number += 1
+        branch = f"{branch_base}-{record_number}"
     promote(out, "between")  # the run passed: its scratch folder becomes <out>/between
     quoted_root = shlex.quote(str(ROOT))
     report["accepted"] = acceptances
     report["accepted_unconfirmed_shards"] = unconfirmed
     report["commands"] = [
-        f"cd {quoted_root} && cp {shlex.quote(str(final / 'launcher.sh'))} {LAUNCHER_PATH}   # NOT RUN: step 2's "
-        "table (the same bytes the generator's --write-launcher writes)",
-        f"cd {quoted_root} && git switch -c round1058-table-{commit[:9]} && git commit -am "
+        f"cd {quoted_root} && git switch -c {branch} && "
+        f"cp -- {shlex.quote(str(final / 'launcher.sh'))} {LAUNCHER_PATH} && git commit -am "
         f"{shlex.quote(f'Round 1058 step-2 table from {round1}')}   # NOT RUN: the coordinator's record commit R",
         checker_command("step2", out, "--launch-code-sha256", state["launch_code_sha256"], note="then step 2's "
                         "checks, from R, with this interpreter; the digests are step 1's; add --round2 <id>. "
@@ -2155,7 +2174,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                         "round_id_budget estimates the limit and the launcher's render checks the actual size.")]
     report["excluded"] = [f"{e['shard']} {e['repo']}: {e['reason']}" for e in excluded]
     state["between"] = {
-        "checked_at": now(), "round1_folder": str(folder),
+        "checked_at": now(), "round1_folder": str(folder), "record_number": record_number,
         "accepted_over_limit": acceptances,
         "accepted_unconfirmed_shards": unconfirmed,
         "acknowledge_excess": [{"repo": r, "reason": why} for r, why in args.acknowledge_excess],
@@ -2305,9 +2324,14 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     # replace the values that launch and its recoveries read.
     check_no_launch(checks, state, ("2",), args.launch_not_started, "step2", "the state's step2 values")
     check_round_id(checks, "round_id", args.round2)
-    checks.add("round2_fresh", args.round2 != state["round1"] and prior in (None, args.round2),
-               f"{args.round2} differs from step 1's {state['round1']}" + (f"; the state names {prior}" if prior and
-                                                                            prior != args.round2 else ""),
+    round_key = args.round2.casefold()
+    earlier = [state["round1"], *(entry["round"] for entry in state.get("launches_printed", [])
+                                  if entry["round"] != args.round2)]
+    alias = next((name for name in earlier if name.casefold() == round_key), None)
+    checks.add("round2_fresh", alias is None and prior in (None, args.round2),
+               (f"{args.round2} would use {alias}'s launch paths on a case-insensitive filesystem" if alias else
+                f"{args.round2} differs from step 1's {state['round1']}") +
+               (f"; the state names {prior}" if prior and prior != args.round2 else ""),
                "the argument, the state file")
     check_round_binds(checks, args.round2, commit, "the commit both steps scan")
     check_clean(checks)
