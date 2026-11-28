@@ -134,18 +134,86 @@ mg_mixed_upload_failed() {
   exit 1
 }
 
-mg_finalize_report_partition() {
-  local directory="$1" artifact_status="$2" completion_status="$3"
-  if find "$directory" -maxdepth 1 -type f -name 'mg_*.json' -print -quit | grep -q .; then
-    mg_finalize_report_provenance "$directory" "$artifact_status" "$completion_status"
-  fi
+# A publication owner may fall back only after the store confirmed absence.
+# The launcher's EXIT and watchdog also claim the slot before writing.
+mg_failure_terminal_allowed() {
+  local owner
+  [ -L /tmp/mg_terminal_owner ] || return 0
+  owner="$(readlink /tmp/mg_terminal_owner)" || return 1
+  case "$owner" in
+    failure) return 0 ;;
+    publication) [ -f /tmp/mg_finished_marker_absent ] ;;
+    *) return 1 ;;
+  esac
 }
 
-mg_publish_mixed_marker() {
-  local marker="$1"
-  mg_claim_finished_terminal
-  mg_s3_cp_retry "$marker" "$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS" || \
-    mg_mixed_upload_failed mixed_marker
+# GetObject returns the bytes and distinguishes NoSuchKey from access or
+# transport errors. A timeout or an unexpected body cannot authorize fallback.
+mg_readback_finished_marker() {
+  local marker="$1" object="${2#s3://}" scratch attempt rc result=2
+  scratch="$(mktemp -d /tmp/mg-terminal-readback.XXXXXX)" || return 2
+  for attempt in 1 2 3; do
+    rc=0
+    AWS_MAX_ATTEMPTS=1 timeout -k 1 15 aws s3api get-object \
+      --bucket "${object%%/*}" --key "${object#*/}" --region "$REGION" \
+      "$scratch/marker" >/dev/null 2>"$scratch/error" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      if cmp -s "$marker" "$scratch/marker"; then
+        result=0
+      else
+        echo "WARN: finished marker read-back differs: $2" >&2
+      fi
+      break
+    fi
+    if { [ "$rc" -eq 254 ] || [ "$rc" -eq 255 ]; } && \
+       grep -q '^An error occurred (NoSuchKey) when calling the GetObject operation:' "$scratch/error"; then
+      result=1
+      break
+    fi
+    cat "$scratch/error" >&2
+    [ "$attempt" -eq 3 ] || sleep "$attempt"
+  done
+  rm -f -- "$scratch/marker" "$scratch/error"
+  rmdir -- "$scratch"
+  return "$result"
+}
+
+mg_reconcile_finished_marker() {
+  local marker="$1" destination="$2" stage="$3" readback=0
+  mg_readback_finished_marker "$marker" "$destination" || readback=$?
+  case "$readback" in
+    0) return 0 ;;
+    1)
+      if touch /tmp/mg_finished_marker_absent; then
+        export FAILURE_REASON="${stage}_upload_failed"
+        printf '%s\n' "$stage" > /tmp/mg_upload_failure_stage
+        exit 1
+      fi
+      ;;
+  esac
+  export FAILURE_REASON=terminal_unconfirmed
+  return 1
+}
+
+mg_record_terminal_unconfirmed() {
+  local status="$1" note=/tmp/mg_terminal_unconfirmed_status.json
+  echo "ERROR: terminal_unconfirmed shard=${MG_SCAN_SHARD_ID} attempt=${ATTEMPT_ID}" >&2
+  # Preserve the immutable status bytes bound by a mixed marker. Only the
+  # mutable root observer gets this diagnostic, which does not grant custody.
+  if python3 - "$status" "$note" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from scripts.ec2.stall_guard import write_json
+
+status = json.loads(Path(sys.argv[1]).read_bytes())
+status["terminal_unconfirmed"] = True
+write_json(Path(sys.argv[2]), status)
+PY
+  then
+    mg_s3_cp_retry "$note" "$SHARD_PREFIX/repo_status.json" || true
+  fi
 }
 
 mg_publish_mixed_shard() {
@@ -154,19 +222,6 @@ mg_publish_mixed_shard() {
   local held="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-held"
   local published_reports="$stage/finished/reports" held_reports="$stage/held/reports"
 
-  mg_finalize_report_partition "$published_reports" canonical completed && \
-    mg_finalize_report_partition "$held_reports" diagnostic-only failed || {
-      export FAILURE_REASON=partition_provenance_finalization_failed
-      exit 1
-    }
-  # Unstampable halves retain their exact names and bytes under held/reports.
-  # They enter that directory only after the stampable halves are finalized.
-  if [ -d "$stage/held/unstampable" ]; then
-    mv -- "$stage/held/unstampable/"* "$held_reports/" || {
-      export FAILURE_REASON=raw_held_report_staging_failed
-      exit 1
-    }
-  fi
   mg_require_shard_running
   mg_publish_provenance_sidecars "$finished" canonical completed "" finished || \
     mg_mixed_upload_failed provenance
@@ -185,10 +240,6 @@ mg_publish_mixed_shard() {
     mg_s3_cp_retry "$stage/repo_status.json" "$SHARD_PREFIX/repo_status.json" && \
     mg_s3_cp_retry "${MG_GUARD_DIR}/heartbeat.json" "$SHARD_PREFIX/heartbeat.json" || \
     mg_mixed_upload_failed repo_status
-  if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
-    mg_stop_live_scan_uploader
-  fi
-  mg_publish_mixed_marker "$stage/_FINISHED_WITH_EXCEPTIONS"
 }
 
 mg_publish_failed_attempt_retry() {
@@ -306,6 +357,7 @@ mg_publish_upload_failure() {
   local report_dir="$1" shard_prefix="$2" attempt_id="$3" stage="$4"
   local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-upload-failed"
   local report_count=0
+  mg_failure_terminal_allowed || return 0
   report_count=$(mg_count_public_reports "$report_dir") || \
     report_count="unrecognised_report_kind"
   mg_write_local_artifact_evidence "$report_dir" /tmp/upload_evidence.tsv
@@ -322,6 +374,7 @@ mg_publish_upload_failure() {
 
 mg_publish_active_shard_failure() {
   local report_dir="$1" exit_prefix="$2" shard_prefix="$3" attempt_id="$4"
+  mg_failure_terminal_allowed || return 0
   # The sourced shard helper owns this optional process; bootstrap failures
   # before it starts have no function/PID. Preserve the launcher's EXIT trap.
   if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then

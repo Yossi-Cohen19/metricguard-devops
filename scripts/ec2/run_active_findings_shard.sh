@@ -499,19 +499,15 @@ if shard_wrapper_completed && [ "$SSA_HEALTH_EXIT" -eq 0 ]; then
 fi
 
 mg_require_shard_running
+# Stop the rolling root-status writer before publishing either terminal snapshot.
+if [ "$SHARD_SUCCESS" -eq 1 ] && [ -n "${LIVE_LOG_UPLOAD_PID:-}" ]; then
+  kill "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
+  wait "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
+  LIVE_LOG_UPLOAD_PID=""
+fi
 if [ "$SHARD_SUCCESS" -eq 1 ] && [ -f "$SHARD_MIXED_MARKER" ]; then
-  # The immutable attempt snapshot also supplies the terminal root copy.
-  if [ -n "${LIVE_LOG_UPLOAD_PID:-}" ]; then
-    kill "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
-    wait "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
-    LIVE_LOG_UPLOAD_PID=""
-  fi
   mg_publish_mixed_shard "$SHARD_PARTITION_DIR" "$SHARD_WRAPPER_LOG"
 elif [ "$SHARD_SUCCESS" -eq 1 ]; then
-  mg_finalize_report_provenance "$REPORT_DIR" canonical completed || {
-    FAILURE_REASON="canonical_provenance_finalization_failed"
-    exit 1
-  }
   mg_s3_cp_retry /tmp/repo_shas.json "$SHARD_PREFIX/repo_shas.json" || {
     FAILURE_REASON="canonical_repo_shas_upload_failed"
     printf '%s\n' repo_shas > /tmp/mg_upload_failure_stage
@@ -523,7 +519,7 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
     printf '%s\n' provenance > /tmp/mg_upload_failure_stage
     exit 1
   }
-  mg_s3_sync_retry "$REPORT_DIR/" "$SHARD_PREFIX/" || {
+  mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
     FAILURE_REASON="canonical_report_upload_failed"
     printf '%s\n' reports > /tmp/mg_upload_failure_stage
     exit 1
@@ -567,16 +563,30 @@ if [ ! -f "$SHARD_MIXED_MARKER" ]; then
   python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" DONE
   mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
   mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
-  mg_require_shard_running
-  if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
-    mg_stop_live_scan_uploader
-  fi
-  mg_claim_finished_terminal
-  mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" || {
-    export FAILURE_REASON="done_marker_upload_failed"
-    printf '%s\n' done_marker > /tmp/mg_upload_failure_stage
-    exit 1
-  }
+fi
+
+if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
+  mg_stop_live_scan_uploader
+fi
+mg_claim_finished_terminal
+terminal_exit=0
+if [ -f "$SHARD_MIXED_MARKER" ]; then
+  terminal_status="$SHARD_PARTITION_DIR/repo_status.json"
+  terminal_destination="$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS"
+  mg_s3_cp_retry "$SHARD_MIXED_MARKER" "$terminal_destination" ||
+    mg_reconcile_finished_marker "$SHARD_MIXED_MARKER" "$terminal_destination" mixed_marker ||
+    terminal_exit=1
+else
+  terminal_status="${MG_GUARD_DIR}/repo_status.json"
+  mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" ||
+    mg_reconcile_finished_marker /tmp/shard_done "$SHARD_PREFIX/_DONE" done_marker ||
+    terminal_exit=1
+fi
+if [ "$terminal_exit" -ne 0 ]; then
+  # The marker might be present. Disarm the EXIT writer before status or teardown.
+  trap - EXIT
+  mg_record_terminal_unconfirmed "$terminal_status"
+  SHARD_SUCCESS=0
 fi
 
 trap - EXIT
@@ -593,6 +603,10 @@ kill "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 wait "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 
 echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=${SHARD_SUCCESS} — shutting down ===" || true
-# Publication is committed. The hard deadline still shuts down the instance
-# if the immediate request fails.
+# Terminal processing is finished. The hard deadline still shuts down the
+# instance if the immediate request fails.
 shutdown -h now || { echo "WARN: shutdown request failed; hard deadline remains armed" >&2 || true; }
+
+if [ "$terminal_exit" -ne 0 ]; then
+  exit "$terminal_exit"
+fi

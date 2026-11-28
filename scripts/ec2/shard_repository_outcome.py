@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -174,6 +175,10 @@ def _check_shard_inputs(
     return eligible
 
 
+class ShardProvenanceError(ValueError):
+    """A readable report disagrees with the shard's verified provenance."""
+
+
 def _check_report_provenance(
     payload: dict[str, Any], path: Path, name: str, entry: dict[str, Any], source_digest: str,
 ) -> None:
@@ -195,6 +200,8 @@ def _check_report_provenance(
             or provenance["rules"]["content_root"] != os.environ["MG_RULE_REVISION"]
             or binding["identity"] != os.environ["MG_SOURCE_MANIFEST_ID"]
             or binding["entry"] != name or binding["sha256"] != source_digest
+            or (entry.get("repository_dirty") is True
+                and binding.get("line_ending_normalization") != entry.get("line_ending_normalization"))
             or any(binding.get(key) != entry.get(key) or source.get(key) != entry.get(key)
                    for key in ("repository_commit", "repository_dirty", "source_archive_status"))
         ):
@@ -203,23 +210,20 @@ def _check_report_provenance(
             **provenance, "artifact": {**artifact, "completion_status": "completed"},
         })
     except (KeyError, TypeError, ValueError) as exc:
-        raise ValueError(f"{path.name}: report provenance is not bound to this scan: {exc}") from exc
+        raise ShardProvenanceError(
+            f"{path.name}: report provenance is not bound to this scan: {exc}"
+        ) from exc
 
 
 def assess_report(
-    report_dir: Path, name: str, entry: dict[str, Any], source_digest: str,
+    paths: list[Path], name: str, entry: dict[str, Any], source_digest: str,
     source_root: Path | None,
 ) -> tuple[str | None, list[str], RepositoryHealth | None, int, set[str]]:
     """Check a named set once, preserving full typed diagnostics."""
     from metricguard.core.report_kinds import is_developer_report, is_public_report
-    from scripts.audit.public_report_corpus import (
-        DEVELOPER_REPORT_KIND,
-        PUBLIC_REPORT_KIND,
-        scan_artifact_names,
-    )
-    from scripts.ec2.validate_ts_ssa_shard_health import _load_json, _validate_report_health
+    from scripts.audit.public_report_corpus import DEVELOPER_REPORT_KIND, PUBLIC_REPORT_KIND
+    from scripts.ec2.validate_ts_ssa_shard_health import _validate_report_health
 
-    paths = [report_dir / filename for filename in scan_artifact_names(name)]
     public_path, dev_path, _, _ = paths
     local = [f"{path.name}:missing_or_empty" for path in paths
              if not path.is_file() or not path.stat().st_size]
@@ -229,21 +233,19 @@ def assess_report(
         if not path.is_file():
             payloads.append(None)
             continue
-        try:
-            payload = _load_json(path, local)
-        except UnicodeDecodeError as exc:
-            local.append(f"{path.name}:invalid_json:{type(exc).__name__}")
-            payload = None
-        if payload is None:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            local.append(f"{path.name}:root_not_object")
             unstampable.add(path.name)
-        else:
-            provenance = payload.get("provenance")
-            if not isinstance(provenance, dict) or not isinstance(provenance.get("artifact"), dict):
-                local.append(f"{path.name}:missing_artifact_provenance")
-                unstampable.add(path.name)
-                payloads.append(None)
-                continue
-            _check_report_provenance(payload, path, name, entry, source_digest)
+            payloads.append(None)
+            continue
+        provenance = payload.get("provenance")
+        if not isinstance(provenance, dict) or not isinstance(provenance.get("artifact"), dict):
+            local.append(f"{path.name}:missing_artifact_provenance")
+            unstampable.add(path.name)
+            payloads.append(None)
+            continue
+        _check_report_provenance(payload, path, name, entry, source_digest)
         payloads.append(payload)
     public, developer = payloads
     if public is not None and (
@@ -269,31 +271,100 @@ def assess_report(
     return reason, local + ssa_problems, health, blocks, unstampable
 
 
+def _log_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _failure_detail(name: str, error: Exception) -> str:
+    first_line = (str(error).splitlines() or [""])[0]
+    return _sanitize(f"{name}: {type(error).__name__}: {first_line}")[:DETAIL_LIMIT]
+
+
+def _stage_report_set(
+    paths: list[Path], name: str, entry: dict[str, Any], source_digest: str,
+    source_root: Path | None, source_path: Path, stage: Path, *, bind_log: bool,
+) -> tuple[str | None, list[str], RepositoryHealth | None, int, str | None]:
+    from metricguard.core.provenance import stamp_report_directory
+
+    finished, held = (stage / partition / "reports" for partition in ("finished", "held"))
+    log_name = paths[-1].name
+    try:
+        with tempfile.TemporaryDirectory(dir=stage) as scratch:
+            draft = Path(scratch)
+            staged = [draft / path.name for path in paths]
+            for source, copy in zip(paths, staged, strict=True):
+                if source.is_file():
+                    shutil.copyfile(source, copy)
+            reason, problems, health, blocks, unstampable = assess_report(
+                staged, name, entry, source_digest, source_root,
+            )
+            target = held if reason else finished
+            # Shape refusals can leave one stampable half. Keep the refused
+            # bytes away from the engine's strict JSON stamping glob.
+            unstamped = {path: path.with_name(f".{path.name}.raw")
+                         for path in staged[:2] if path.name in unstampable}
+            for path, raw in unstamped.items():
+                path.replace(raw)
+            if any(path.is_file() for path in staged[:2]):
+                stamp_report_directory(
+                    draft, artifact_status="diagnostic-only" if reason else "canonical",
+                    completion_status="failed" if reason else "completed",
+                    source_manifest_path=source_path,
+                )
+            for path, raw in unstamped.items():
+                raw.replace(path)
+            log = draft / log_name
+            digest = _log_digest(log) if bind_log and log.is_file() else None
+            for artifact in staged:
+                if artifact.is_file():
+                    artifact.replace(target / artifact.name)
+        return reason, problems, health, blocks, digest
+    except ShardProvenanceError:
+        raise
+    except Exception as exc:
+        # Refuse the entire set and record the original error. Stamping only
+        # touched the draft, so even a failure after a write keeps both originals.
+        problems = [_failure_detail(", ".join(path.name for path in paths[:2]), exc)]
+        digest = None
+        for path in paths:
+            (finished / path.name).unlink(missing_ok=True)
+            target = held / path.name
+            target.unlink(missing_ok=True)
+            try:
+                if path.is_file():
+                    shutil.copyfile(path, target)
+            except OSError as custody_error:
+                target.unlink(missing_ok=True)
+                problems.append(_failure_detail(path.name, custody_error))
+                continue
+            if bind_log and path.name == log_name and target.is_file():
+                try:
+                    digest = _log_digest(target)
+                except OSError as log_error:
+                    problems.append(_failure_detail(path.name, log_error))
+        return "report_set_invalid", problems, None, 0, digest
+
+
 def _write_mixed(
     stage: Path, status: dict[str, Any], outcomes: list[dict[str, Any]],
+    identity: dict[str, Any], log_digest: str | None,
 ) -> None:
     counts = {key: sum(row["outcome"] == key for row in outcomes)
               for key in ("published", "held", "unavailable")}
     counts = {"expected": len(outcomes), "scanned": counts["published"] + counts["held"], **counts}
     rows_by_name = {row["name"]: row for row in outcomes}
-    identity = stall_guard.current_identity()
     last = rows_by_name.get(identity["repo"])
     if last is None or last["outcome"] == "unavailable":
         raise ValueError("last scan identity is outside the completed inventory")
     final_log = stall_guard.final_log_receipt(identity)
     if final_log["status"] == "not_started":
         raise ValueError("mixed marker requires a started scan")
-    partition = "finished" if last["outcome"] == "published" else "held"
-    last_log = stage / partition / "reports" / f"mg_{identity['repo']}.scan_log"
     if final_log["status"] == "available":
-        digest = None
-        if last_log.is_file():
-            with last_log.open("rb") as stream:
-                digest = hashlib.file_digest(stream, "sha256").hexdigest()
         if (
-            final_log["canonical_log"] != last_log.name
+            final_log["canonical_log"] != f"mg_{identity['repo']}.scan_log"
             or final_log["shard_attempt"] != status["attempt"]
-            or final_log["sha256"] != digest
+            or final_log["sha256"] != log_digest
         ):
             final_log = {
                 "status": "unavailable",
@@ -343,17 +414,23 @@ def _stage_report_partition(
     extra = sorted(path.name for path in report_dir.glob("mg_*") if path.name not in expected)
     if extra:
         raise ValueError(f"unexpected report inventory: {', '.join(extra)}")
+    for partition in ("finished", "held"):
+        (stage / partition / "reports").mkdir(parents=True)
+    identity = stall_guard.current_identity()
     outcomes, diagnostics, healths = [], {}, {}
-    unstampable = set()
+    final_log_digest = None
     total_blocks = 0
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     for row in status["repos"]:
         name = row["name"]
         if name in eligible:
-            reason, problems, health, blocks, raw_reports = assess_report(
-                report_dir, name, entries[name], digest, source_root,
+            bind_log = name == identity["repo"]
+            paths = [report_dir / filename for filename in scan_artifact_names(name)]
+            reason, problems, health, blocks, log_digest = _stage_report_set(
+                paths, name, entries[name], digest, source_root, source_path, stage, bind_log=bind_log,
             )
-            unstampable.update(raw_reports)
+            if bind_log:
+                final_log_digest = log_digest
             outcome = "held" if reason else "published"
             if problems:
                 diagnostics[name] = problems
@@ -364,24 +441,13 @@ def _stage_report_partition(
                        detail=_sanitize(problems[0])[:DETAIL_LIMIT] if problems else None)
         outcomes.append({key: row[key] for key in ("name", "outcome", "reason", "detail")})
     if all(row["outcome"] == "published" for row in outcomes):
+        upload_results = report_dir / "upload_results.txt"
+        if upload_results.is_file():
+            shutil.copyfile(upload_results, stage / "finished" / "reports" / upload_results.name)
         print(f"healthy reports={len(eligible)} ssa_blocks={total_blocks} {coverage_tally_text(healths)}")
         return
-    for directory in ("finished", "held"):
-        (stage / directory / "reports").mkdir(parents=True)
-    for row in outcomes:
-        if row["outcome"] == "unavailable":
-            continue
-        directory = "finished" if row["outcome"] == "published" else "held"
-        for name in scan_artifact_names(row["name"]):
-            source_file = report_dir / name
-            if source_file.is_file():
-                target = stage / directory / "reports"
-                if name in unstampable:
-                    target = stage / "held" / "unstampable"
-                    target.mkdir(exist_ok=True)
-                shutil.copyfile(source_file, target / name)
     stall_guard.write_json(stage / "repository_health.json", diagnostics)
-    _write_mixed(stage, status, outcomes)
+    _write_mixed(stage, status, outcomes, identity, final_log_digest)
     print(f"finished_with_exceptions scanned={len(eligible)} held={len(diagnostics)}")
 
 
