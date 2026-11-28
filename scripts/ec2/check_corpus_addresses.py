@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import re
+import ssl
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -28,6 +29,7 @@ REPOSITORY_URL = re.compile(
     rf"{re.escape(GITHUB_ORIGIN)}(?P<path>/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+)"
 )
 REQUEST_TIMEOUT_SECONDS = 5
+REQUEST_USER_AGENT = "metricguard-corpus-address-check"
 MAX_REDIRECTS = 5
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 SCHEMA_VERSION = "metricguard.corpus_address_census.v1"
@@ -85,9 +87,18 @@ def probe_github_page(address: str) -> ProbeResponse:
     path = _repository_path(address)
     if path is None:
         raise ValueError("expected a public GitHub repository URL")
-    connection = HTTPSConnection(GITHUB_HOST, timeout=REQUEST_TIMEOUT_SECONDS)
+    # Build the verified client context directly to avoid reading SSLKEYLOGFILE.
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    if sys.version_info >= (3, 13):
+        context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN | ssl.VERIFY_X509_STRICT
+    context.load_default_certs()
+    context.set_alpn_protocols(["http/1.1"])
+    if context.post_handshake_auth is not None:
+        context.post_handshake_auth = True
+
+    connection = HTTPSConnection(GITHUB_HOST, timeout=REQUEST_TIMEOUT_SECONDS, context=context)
     try:
-        connection.request("GET", path)
+        connection.request("GET", path, headers={"User-Agent": REQUEST_USER_AGENT})
         with connection.getresponse() as response:
             return ProbeResponse(response.status, response.getheader("Location"))
     finally:
