@@ -18,19 +18,28 @@ import shlex
 import subprocess
 import sys
 import time
+from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-try:
-    from scripts.audit.public_report_corpus import scan_artifact_names, shard_marker_message
-except ModuleNotFoundError as exc:
-    if exc.name != "scripts":
-        raise
+if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-    from scripts.audit.public_report_corpus import scan_artifact_names, shard_marker_message
+
+from scripts.audit.public_report_corpus import (
+    MIXED_MARKER,
+    MIXED_STATE,
+    TERMINAL_MARKERS,
+    bind_mixed_terminal,
+    mixed_publication_errors,
+    mixed_report_prefix,
+    mixed_source_shas,
+    scan_artifact_names,
+    shard_marker_message,
+)
 
 Json = dict[str, Any]
-TERMINAL = {"DONE", "FAILED", "SPOT_INTERRUPTED"}
+TERMINAL = {"DONE", "FAILED", "SPOT_INTERRUPTED", MIXED_STATE}
 MARKERS = (
     ("_SPOT_INTERRUPTED", "SPOT_INTERRUPTED"),
     ("_UPLOAD_FAILED", "FAILED"),
@@ -85,7 +94,7 @@ def validate_manifest(manifest: Json, engine: str) -> dict[str, Json]:
 
 def require_artifact_references(rows: dict[str, Json]) -> None:
     for url, row in rows.items():
-        if not row["scanned"]:
+        if not row["scanned"] or row.get("report_custody") in {"held", "incomplete"}:
             continue
         if (
             not isinstance(row.get("artifact_prefix"), str)
@@ -117,7 +126,10 @@ class S3Reader:
         # Preserve object bytes (not universal-newline translation) for pins hashes.
         return result.stdout.decode("utf-8")
 
-    def keys(self) -> set[str]:
+    def keys(self, shard: str | None = None) -> set[str]:
+        prefix = f"{self.round_id}/"
+        if shard is not None:
+            prefix += f"shard-{shard}/"
         value = json.loads(
             self.run(
                 [
@@ -126,7 +138,7 @@ class S3Reader:
                     "--bucket",
                     self.bucket,
                     "--prefix",
-                    f"{self.round_id}/",
+                    prefix,
                     "--query",
                     "Contents[].Key",
                     "--output",
@@ -223,6 +235,57 @@ def annotate_artifacts(
     )
 
 
+def observe_mixed(
+    reader: S3Reader, keys: set[str], prefix: str, shard: str, engine: str, terminals: set[str],
+) -> tuple[str, Json, Json | None]:
+    shard_keys = {key.removeprefix(prefix) for key in keys if key.startswith(prefix)}
+
+    def read(key: str) -> bytes | None:
+        return reader.read(prefix + key).encode() if key in shard_keys else None
+
+    try:
+        mixed = bind_mixed_terminal(terminals, read, round_name=reader.round_id, shard_name=shard)
+        marker, manifest = mixed["marker"], mixed["status"]
+        if marker["engine"] != engine:
+            raise ValueError("mixed terminal engine does not match requested SHA")
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return "UNCONFIRMED", {"reason": str(exc), "marker": MIXED_MARKER}, None
+    try:
+        shas = mixed_source_shas(mixed, read)
+        errors = mixed_publication_errors(mixed, shard_keys, read, source_shas=shas)
+        source_error = None
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        shas = {}
+        source_error = str(exc)
+        errors = {r["name"]: source_error for r in marker["repos"] if r["outcome"] == "published"}
+    for row, outcome in zip(manifest["repos"], marker["repos"], strict=True):
+        name, kind = row["name"], outcome["outcome"]
+        row.update(outcome)
+        if kind == "unavailable":
+            row["report_custody"] = "unavailable"
+            continue
+        row["source_commit"] = shas.get(name)
+        folder = mixed_report_prefix(mixed, kind)
+        files = scan_artifact_names(name)
+        if kind == "published" and name not in errors:
+            row.update(report_custody="standard", artifact_status="canonical")
+        elif kind == "held":
+            row.update(report_custody="held", artifact_status="diagnostic-only")
+        else:
+            row.update(report_custody="incomplete", artifact_status="diagnostic-only")
+            row["artifact_diagnostic"] = errors[name]
+        if all(folder + file in shard_keys for file in files):
+            row["artifact_prefix"] = f"s3://{reader.bucket}/{prefix}{folder}"
+            row["artifact_files"] = files
+    manifest.update(
+        coverage_scope="operational_only", acceptance="not_evaluated", engine_health="not_evaluated",
+    )
+    return MIXED_STATE, {
+        "marker": MIXED_MARKER, "attempt": marker["attempt"], "counts": marker["counts"],
+        "publication_errors": errors, "source_error": source_error, "repos": marker["repos"],
+    }, manifest
+
+
 def observe_shard(
     reader: S3Reader,
     keys: set[str],
@@ -233,6 +296,9 @@ def observe_shard(
     seen: Json | None = None,
 ) -> tuple[str, Json, Json | None]:
     prefix = f"{reader.round_id}/shard-{shard}/"
+    terminals = {marker for marker in TERMINAL_MARKERS if prefix + marker in keys}
+    if MIXED_MARKER in terminals:
+        return observe_mixed(reader, keys, prefix, shard, engine, terminals)
     launch_key = prefix + "_LAUNCH"
     if launch_key not in keys:
         return "SILENT", {"reason": "launch_manifest_missing"}, None
@@ -297,6 +363,14 @@ def observe_shard(
                 marker_engine = body.get("requested_engine")
             if body.get("attempt") != attempt or marker_engine != engine:
                 raise ValueError(f"{shard}: terminal marker identity mismatch")
+            if marker == "_FAILED" and body.get("reason") == "no_repositories_cloned":
+                if manifest is None or not all(
+                    row.get("name") and row.get("status") == "CLONE_FAILED" and row["scanned"] is False
+                    for row in manifest["repos"]
+                ):
+                    return "UNCONFIRMED", {"reason": "clone failure inventory unavailable"}, None
+                for row in manifest["repos"]:
+                    row.update(outcome="unavailable", report_custody="unavailable", reason="clone_failed")
             annotate_artifacts(reader, keys, manifest, prefix, attempt, marker)
             if state == "DONE" and (
                 manifest is None
@@ -310,6 +384,16 @@ def observe_shard(
                     {"reason": "done_without_complete_canonical_results", **notes},
                     manifest,
                 )
+            if state == "DONE" and manifest is not None and prefix + "repo_shas.json" in keys:
+                try:
+                    shas = object_json(reader.read(prefix + "repo_shas.json"))
+                except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    notes["source_note"] = str(exc)
+                else:
+                    for row in manifest["repos"]:
+                        sha = shas.get(row.get("name"))
+                        if isinstance(sha, str) and re.fullmatch(r"[0-9a-f]{40}", sha):
+                            row["source_commit"] = sha
             return state, {"marker": marker, "attempt": attempt, **notes}, manifest
     annotate_artifacts(reader, keys, manifest, prefix, attempt)
     hb_key = prefix + "heartbeat.json"
@@ -446,7 +530,7 @@ def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: lis
                 "attempt": manifest["attempt"],
             }
     missing_shards = sorted(set(shards) - {str(m["shard"]) for m in manifests})
-    return {
+    result = {
         "schema_version": "metricguard.round_coverage.v1",
         "coverage_scope": "operational_only",
         "acceptance": "not_evaluated",
@@ -459,10 +543,26 @@ def recovery_plan(manifests: list[Json], engine: str, round_id: str, shards: lis
         "not_scanned": sum(not row["scanned"] for row in rows.values()),
         "complete": not missing_shards and all(row["scanned"] for row in rows.values()),
     }
+    if any("report_custody" in row for row in rows.values()):
+        result.update(publication_coverage(rows.values()))
+    return result
+
+
+def publication_coverage(rows: Any) -> Json:
+    counts = Counter(
+        row.get("report_custody", "standard" if row.get("artifact_status") == "canonical" else "incomplete")
+        for row in rows
+    )
+    return {
+        "standard_reports": counts["standard"], "held_reports": counts["held"],
+        "unavailable": counts["unavailable"], "incomplete_reports": counts["incomplete"],
+        "publication_complete": counts["standard"] == counts.total(),
+    }
 
 
 def rerun_scan_options(
-    reader: S3Reader, keys: set[str], shards: list[str], engine: str
+    reader: S3Reader, keys: set[str], shards: list[str], engine: str,
+    *, attempts: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], dict[str, str] | None]:
     options: dict[str, str] = {}
     for shard in shards:
@@ -476,6 +576,8 @@ def rerun_scan_options(
             for name, expected in (("engine", engine), ("round", reader.round_id), ("shard", shard))
         ):
             raise ValueError(f"{shard}: launch identity mismatch")
+        if attempts and shard in attempts and launch.get("attempt") != attempts[shard]:
+            raise ValueError(f"{shard}: launch changed during coverage observation")
         current = {}
         for name, default in (
             ("source_namespace_memo", "default"),
@@ -538,10 +640,20 @@ def save_plan(
     keys: set[str],
     shards: list[str],
     nonterminal: list[str] | None = None,
+    *,
+    scope: str = "missing-scans",
+    retry_unavailable: bool = False,
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
-    write_json(directory / "round_coverage.json", plan)
-    affected = sorted(row["url"] for row in plan["repos"] if not row["scanned"])
+    selected_rows = [
+        row for row in plan["repos"]
+        if (
+            row.get("report_custody") in {"held", "incomplete"} and row["scanned"]
+            if scope == "held-reports"
+            else not row["scanned"] and (row.get("report_custody") != "unavailable" or retry_unavailable)
+        )
+    ]
+    affected = sorted(row["url"] for row in selected_rows)
     repo_file = (directory / "rerun_repos.txt").resolve()
     repo_file.write_text("".join(url + "\n" for url in affected))
     value = {
@@ -551,11 +663,36 @@ def save_plan(
         "repos": affected,
         "missing_inventory_shards": plan["missing_inventory_shards"],
     }
+    if "standard_reports" in plan:
+        value.update(
+            scope=scope,
+            held_or_incomplete=sorted(
+                row["url"] for row in plan["repos"]
+                if row["scanned"] and row.get("report_custody") in {"held", "incomplete"}
+            ),
+            unavailable=sorted(
+                row["url"] for row in plan["repos"] if row.get("report_custody") == "unavailable"
+            ),
+            retry_unavailable=retry_unavailable,
+        )
     blocked = None
     try:
-        options, pins = rerun_scan_options(reader, keys, shards, plan["engine"])
+        attempts = {row["shard"]: row["attempt"] for row in plan["repos"]}
+        options, pins = rerun_scan_options(reader, keys, shards, plan["engine"], attempts=attempts)
         value.update(options)
         value["repo_pins_file"] = None
+        if "standard_reports" in plan:
+            for row in plan["repos"]:
+                if (pinned := (pins or {}).get(row.get("name"))) and not row.get("source_commit"):
+                    row["source_commit"] = pinned
+            if selected_rows:
+                exact_pins = {}
+                for row in selected_rows:
+                    name, source = row.get("name"), row.get("source_commit")
+                    if not name or not source or ((pins or {}).get(name, source) != source):
+                        raise ValueError(f"supplement source pin unavailable or inconsistent for {row['url']}")
+                    exact_pins[name] = source
+                pins = exact_pins
         if pins is not None:
             pins_file = (directory / "rerun_repo_pins.json").resolve()
             write_json(pins_file, pins)
@@ -577,6 +714,7 @@ def save_plan(
             + "; a rerun list is valid only when every shard is terminal"
         )
         blocked = reason if blocked is None else f"{reason}; {blocked}"
+    write_json(directory / "round_coverage.json", plan)
     if blocked is not None:
         value["blocked_reason"] = blocked
         print(f"RERUN BLOCKED: {blocked}", flush=True)
@@ -616,9 +754,11 @@ def join_coverage(base: Json, supplements: list[Json]) -> Json:
     if base.get("missing_inventory_shards"):
         raise ValueError("cannot join a round with missing repository inventories")
     joined = {url: {**row, "acceptance": "not_evaluated"} for url, row in rows.items()}
+    rounds = {base.get("round")}
     for supplement in supplements:
-        if not supplement.get("round") or supplement["round"] == base.get("round"):
+        if not supplement.get("round") or supplement["round"] in rounds:
             raise ValueError("supplement must use a different, fresh round")
+        rounds.add(supplement["round"])
         if supplement.get("missing_inventory_shards"):
             raise ValueError("supplement has missing repository inventories")
         extra = validate_manifest(supplement, engine)
@@ -627,10 +767,18 @@ def join_coverage(base: Json, supplements: list[Json]) -> Json:
             if url not in joined:
                 raise ValueError(f"supplement repository was not in original round: {url}")
             if row["scanned"]:
-                if joined[url]["scanned"]:
+                previous = joined[url]
+                if previous["scanned"] and previous.get("report_custody") not in {"held", "incomplete"}:
                     raise ValueError(f"duplicate successful scan: {url}")
+                if "standard_reports" in base and (
+                    row.get("artifact_status") != "canonical"
+                    or not previous.get("source_commit") or previous["source_commit"] != row.get("source_commit")
+                ):
+                    raise ValueError(f"supplement does not bind a standard report to the original source: {url}")
                 joined[url] = {**row, "acceptance": "not_evaluated"}
-    return {
+                if "standard_reports" in base:
+                    joined[url]["original_outcome"] = previous.get("outcome")
+    result = {
         **base,
         "coverage_scope": "operational_only",
         "acceptance": "not_evaluated",
@@ -640,6 +788,9 @@ def join_coverage(base: Json, supplements: list[Json]) -> Json:
         "not_scanned": sum(not row["scanned"] for row in joined.values()),
         "complete": all(row["scanned"] for row in joined.values()),
     }
+    if "standard_reports" in base or any("report_custody" in row for row in joined.values()):
+        result.update(publication_coverage(joined.values()))
+    return result
 
 
 OVERDUE_FACTOR = 1.5
@@ -747,11 +898,12 @@ def monitor(args: argparse.Namespace) -> int:
     manifests: dict[str, Json] = {}
     started = time.monotonic()
     while True:
+        print(f"PASS_START {datetime.now(UTC).isoformat()}", flush=True)
         keys = reader.keys()
         for shard in shards:
             seen: Json = {}
             now = time.time()
-            state, detail, manifest = observe_shard(
+            state, detail, manifest = observe_for_pass(
                 reader, keys, shard, args.engine, now, args.silent_seconds, seen
             )
             if overdue is not None and seen and state in {"STARTED", "STALLED"}:
@@ -785,6 +937,12 @@ def monitor(args: argparse.Namespace) -> int:
                 manifests.pop(shard, None)
             else:
                 unreadable.pop(shard, None)
+            if state in {"READ_ERROR", "UNCONFIRMED"}:
+                manifests.pop(shard, None)
+                print(f"ERROR: {detail['reason']}", file=sys.stderr)
+                print(f"PASS_END {datetime.now(UTC).isoformat()}", flush=True)
+                return 2
+        print(f"PASS_END {datetime.now(UTC).isoformat()}", flush=True)
         terminal = all(states.get(shard) in TERMINAL for shard in shards)
         expired = time.monotonic() - started >= args.max_wait_seconds
         if terminal or expired or args.once:
@@ -797,10 +955,15 @@ def monitor(args: argparse.Namespace) -> int:
                 if terminal or expired
                 else [shard for shard in shards if states.get(shard) not in TERMINAL]
             )
-            save_plan(plan, args.output, args.supplement_round, reader, keys, shards, nonterminal)
+            save_plan(
+                plan, args.output, args.supplement_round, reader, keys, shards, nonterminal,
+                scope=args.supplement_scope, retry_unavailable=args.retry_unavailable,
+            )
             if expired and not terminal:
                 print("MONITOR_TIMEOUT: shards remain nonterminal", file=sys.stderr)
                 return 2
+            if terminal and any(state == MIXED_STATE for state in states.values()):
+                return 5
             return (
                 0
                 if terminal
@@ -809,6 +972,29 @@ def monitor(args: argparse.Namespace) -> int:
                 else 1
             )
         time.sleep(args.poll_seconds)
+
+
+def observe_for_pass(
+    reader: S3Reader, keys: set[str], shard: str, engine: str, now: float,
+    silent_seconds: float, seen: Json,
+) -> tuple[str, Json, Json | None]:
+    prefix = f"{reader.round_id}/shard-{shard}/"
+    try:
+        try:
+            result = observe_shard(reader, keys, shard, engine, now, silent_seconds, seen)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            result = ("READ_ERROR", {"reason": str(exc)}, None)
+        if result[0] in {"STARTED", "SILENT", "READ_ERROR"}:
+            fresh = reader.keys(shard)
+            terminals = {prefix + marker for marker in TERMINAL_MARKERS}
+            if fresh & terminals or (
+                prefix + "_LAUNCH" not in keys and prefix + "_LAUNCH" in fresh
+            ):
+                seen.clear()
+                return observe_shard(reader, fresh, shard, engine, now, silent_seconds, seen)
+        return result
+    except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+        return "READ_ERROR", {"reason": str(exc)}, None
 
 
 def positive(value: str) -> float:
@@ -833,6 +1019,8 @@ def main() -> int:
     watch.add_argument("--max-wait-seconds", type=positive, default=36600)
     watch.add_argument("--output", type=Path, required=True)
     watch.add_argument("--supplement-round", required=True)
+    watch.add_argument("--supplement-scope", choices=("missing-scans", "held-reports"), default="missing-scans")
+    watch.add_argument("--retry-unavailable", action="store_true")
     watch.add_argument("--once", action="store_true")
     watch.add_argument(
         "--plan",

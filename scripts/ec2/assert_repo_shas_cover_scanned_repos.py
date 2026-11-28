@@ -47,12 +47,15 @@ if __package__ in (None, ""):
 
 from scripts.audit.public_report_corpus import (
     canonical_pairs,
+    mixed_round_shards,
     select_legacy_reports,
     select_round_pairs,
 )
 
 
-def _report_repo_names(round_dir: Path) -> tuple[set[str], set[str]]:
+def _report_repo_names(
+    round_dir: Path, mixed: dict | None = None,
+) -> tuple[set[str], set[str]]:
     """Repositories with a canonical report pair, and those with only a diagnostic copy.
 
     Paired by content through the one round resolver (never by file-name
@@ -60,7 +63,7 @@ def _report_repo_names(round_dir: Path) -> tuple[set[str], set[str]]:
     ``mg_trigger.dev.dev.json``); a tree without public reports is a
     pre-audience-split tree, read as single developer envelopes.
     """
-    selection = select_round_pairs(round_dir) or select_legacy_reports(round_dir)
+    selection = select_round_pairs(round_dir, mixed_shards=mixed) or select_legacy_reports(round_dir)
     canonical = set(canonical_pairs(selection))
     return canonical, set(selection) - canonical
 
@@ -101,7 +104,32 @@ def main(argv: list[str]) -> int:
         if isinstance(payload, dict):
             recorded.update(str(key) for key in payload)
 
-    scanned, diagnostic = _report_repo_names(round_dir)
+    mixed = mixed_round_shards(round_dir)
+    exceptions: dict[str, int] = {"held": 0, "unavailable": 0}
+    problems = []
+    for shard, bound in mixed.items():
+        if "error" in bound:
+            problems.append(f"{shard}: {bound['error']}")
+            continue
+        if bound.get("source_error") and not bound["publication_errors"]:
+            problems.append(f"{shard}: {bound['source_error']}")
+        for repo, problem in bound["publication_errors"].items():
+            problems.append(f"{shard}/{repo}: {problem}")
+        for kind in exceptions:
+            exceptions[kind] += bound["marker"]["counts"][kind]
+    scanned, diagnostic = _report_repo_names(round_dir, mixed)
+    if mixed:
+        print(f"held reports: {exceptions['held']}; unavailable repos: {exceptions['unavailable']}")
+        expected = {
+            row["name"] for binding in mixed.values() if "marker" in binding
+            for row in binding["marker"]["repos"] if row["outcome"] == "published"
+        }
+        for repo in sorted(expected - scanned):
+            problems.append(f"{repo}: no unique, verified current publication")
+    if problems:
+        for problem in problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return 1
     missing = sorted(scanned - recorded)
 
     print(f"repos with a report      : {len(scanned)}")

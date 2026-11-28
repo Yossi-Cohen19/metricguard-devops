@@ -43,7 +43,11 @@ def shared_readers(issues: list[str]) -> dict[str, Any] | None:
     """The shared marker decoder and report-name rule, or None (recorded) when unavailable."""
     if not _SHARED:
         try:
-            from scripts.audit.public_report_corpus import shard_marker_message
+            from scripts.audit.public_report_corpus import (
+                mixed_on_disk,
+                mixed_report_prefix,
+                shard_marker_message,
+            )
             from scripts.ec2.generate_active_findings_weights import (
                 pinned_collision_names,
                 report_names,
@@ -58,6 +62,8 @@ def shared_readers(issues: list[str]) -> dict[str, Any] | None:
         else:
             _SHARED.update(
                 marker_message=shard_marker_message,
+                mixed_on_disk=mixed_on_disk,
+                mixed_report_prefix=mixed_report_prefix,
                 report_names=report_names,
                 pinned_collision_names=pinned_collision_names,
             )
@@ -83,6 +89,7 @@ INCLUDES = (
     "*/_LAUNCH",
     "*/_UPLOAD_FAILED",
     "*/_SPOT_INTERRUPTED",
+    "*/_FINISHED_WITH_EXCEPTIONS",
     "*/repo_shas.json",
     "*/ssa_health.txt",
     "*/*.python-stacks.txt",
@@ -100,7 +107,8 @@ INCLUDES = (
     "*/ui_state.json",
     "*stall_monitor*.log",
 )
-TERMINALS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED")
+MIXED_MARKER = "_FINISHED_WITH_EXCEPTIONS"
+TERMINALS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED", MIXED_MARKER)
 FIELD_RE = re.compile(r"(?:^|\s)([a-z][a-z0-9_]*)=(.*?)(?=\s[a-z][a-z0-9_]*=|$)")
 LANGUAGES = {
     "GO": "go",
@@ -830,7 +838,31 @@ def parse_round(
         if not directory.is_dir():
             continue
         sid = directory.name.removeprefix("shard-")
-        for name, (path, duplicates) in selected_files(directory, "mg_*.scan_log").items():
+        mixed = None
+        mixed_error = None
+        if (directory / MIXED_MARKER).is_file():
+            shared = shared_readers(issues)
+            candidate = shared["mixed_on_disk"](directory, round_name=round_name) if shared else {}
+            if candidate and "marker" in candidate:
+                mixed = candidate
+            else:
+                mixed_error = (candidate or {}).get("error", "mixed terminal decoder unavailable")
+                issues.append(f"{directory / MIXED_MARKER}: {mixed_error}")
+        if mixed:
+            scan_files = {}
+            for row in mixed["marker"]["repos"]:
+                if row["outcome"] == "unavailable":
+                    continue
+                prefix = shared["mixed_report_prefix"](mixed, row["outcome"])
+                filename = f"mg_{row['name']}.scan_log"
+                path = directory / prefix / filename
+                if path.is_file() and path.resolve().is_relative_to(directory.resolve()):
+                    scan_files[filename] = (path, 0)
+                else:
+                    issues.append(f"{sid}/{row['name']}: owned mixed scan log unavailable")
+        else:
+            scan_files = {} if mixed_error else selected_files(directory, "mg_*.scan_log")
+        for name, (path, duplicates) in scan_files.items():
             repo = name.removeprefix("mg_").removesuffix(".scan_log")
             if repo in repos:
                 issues.append(f"duplicate repository across shards: {repo}; first retained")
@@ -839,9 +871,11 @@ def parse_round(
             entry["alternate_log_copies"] = duplicates
             repos[repo] = entry
         state_path = directory / "repo_status.json"
-        state_raw = read_json(state_path, issues) if state_path.is_file() else None
+        state_raw = mixed["status"] if mixed else (
+            read_json(state_path, issues) if state_path.is_file() and not mixed_error else None
+        )
         status_file = (
-            "absent"
+            "present" if mixed else "absent"
             if not state_path.is_file()
             else ("present" if isinstance(state_raw, dict) else "unreadable")
         )
@@ -855,7 +889,7 @@ def parse_round(
         meta = read_json(meta_path, issues) if meta_path.is_file() else {}
         meta = meta if isinstance(meta, dict) else {}
         current_repo = meta.get("repo")
-        if current.is_file() and current_repo not in repos:
+        if not (mixed or mixed_error) and current.is_file() and current_repo not in repos:
             blob = current.read_bytes()
             offset, size = number(meta.get("offset")), number(meta.get("total_bytes"))
             started = timestamp(meta.get("started_at"))
@@ -882,6 +916,8 @@ def parse_round(
                 repos[current_repo] = entry
         logs = [p for p in directory.glob(f"shard-{sid}.log*") if ".live." not in p.name]
         wrapper = choose(logs, directory) if logs else directory / f"shard-{sid}.live.log"
+        if mixed or mixed_error:
+            wrapper = directory / f"shard-{sid}.log"
         wrapper_results: dict[str, dict[str, str]] = {}
         exit_codes: dict[str, str] = {}
         wrapper_phases: Counter[str] = Counter()
@@ -908,6 +944,7 @@ def parse_round(
                 if partial_repo:
                     partial_phases[partial_repo] = fields(line.split("last=", 1)[1])
         state_rows = state.get("repos", [])
+        mixed_rows = {row["name"]: row for row in mixed["marker"]["repos"]} if mixed else {}
         for item in state_rows:
             repo = (
                 item.get("name") or str(item.get("url", "")).removesuffix(".git").rsplit("/", 1)[-1]
@@ -922,8 +959,11 @@ def parse_round(
                     "scanned": item.get("scanned"),
                 }
             )
+            if repo in mixed_rows:
+                repos[repo]["publication"] = mixed_rows[repo]
         listing = directory / "repos.txt"
-        heartbeat_row(repos, heartbeat, sid, status_file, listing, names)
+        if not (mixed or mixed_error):
+            heartbeat_row(repos, heartbeat, sid, status_file, listing, names)
         # A shard that never published repo_status.json (never booted, launch
         # failed, died before the guard's first upload) still has the launcher's
         # repos.txt: its repositories are rows too, never a smaller denominator.
@@ -945,6 +985,16 @@ def parse_round(
                 issues.append(f"{sid}/{repo}: wrapper result without repository log")
                 continue
             entry = repos[repo]
+            if mixed or mixed_error:
+                log = Path(entry["log"]) if entry.get("log") else None
+                if (
+                    mixed_rows.get(repo, {}).get("outcome") not in {"published", "held"}
+                    or log is None or row.get("status") != "OK"
+                    or row.get("scan_log_bytes") != str(log.stat().st_size)
+                    or entry["last_phase"].get("phase") != "outputs_complete"
+                ):
+                    issues.append(f"{sid}/{repo}: completed mixed scan timing is unconfirmed")
+                    continue
             entry["result"] = row
             entry["exit_code"] = (
                 entry.get("exit_code")
@@ -981,13 +1031,17 @@ def parse_round(
             for phase, seconds in entry["phase_seconds"].items():
                 mech = mechanism(phase)
                 entry["mechanisms"][mech] = entry["mechanisms"].get(mech, 0) + seconds
-        sha_files = selected_files(directory, "repo_shas.json")
+        if mixed:
+            sha_path = directory / mixed["prefix"] / "repo_shas.json"
+            sha_files = {"repo_shas.json": (sha_path, 0)} if sha_path.is_file() else {}
+        else:
+            sha_files = {} if mixed_error else selected_files(directory, "repo_shas.json")
         revisions = read_json(sha_files["repo_shas.json"][0], issues) if sha_files else {}
         if isinstance(revisions, dict):
             for entry in [r for r in repos.values() if r["shard"] == sid]:
                 entry["source_revision"] = revisions.get(entry["repo"])
         # Sidecar is authoritative where present; do not sum the log duplicate.
-        sidecars = selected_files(directory, "scan_task_slow_census.jsonl")
+        sidecars = {} if mixed or mixed_error else selected_files(directory, "scan_task_slow_census.jsonl")
         census = []
         if sidecars:
             sidecar = sidecars["scan_task_slow_census.jsonl"][0]
@@ -1011,6 +1065,8 @@ def parse_round(
             if (directory / m).is_file()
         }
         terminal = "CONFLICT" if len(markers) > 1 else next(iter(markers), None)
+        if mixed_error:
+            terminal = None
         health = directory / "ssa_health.txt"
         dumps = stack_dumps(wrapper) if wrapper.is_file() else []
         seen_dumps = {d["body"] for d in dumps}
@@ -1037,7 +1093,11 @@ def parse_round(
             "terminal": terminal,
             "markers": markers,
             # The reason a versioned marker carries sits in its JSON "message".
-            "marker_messages": marker_messages(markers, directory, issues),
+            "marker_messages": {
+                **marker_messages({k: v for k, v in markers.items() if k != MIXED_MARKER}, directory, issues),
+                **({MIXED_MARKER: mixed["marker"]["message"].strip() if mixed else None}
+                   if MIXED_MARKER in markers else {}),
+            },
             "launch": launch,
             "heartbeat": heartbeat,
             "ssa_health": health.read_text().strip() if health.is_file() else None,
@@ -1059,6 +1119,11 @@ def parse_round(
             "repo_status": state_rows,
             "slow_task_census": census,
         }
+        if mixed or mixed_error:
+            shard["mixed_coverage"] = (
+                mixed_coverage(mixed)
+                if mixed else {"error": mixed_error}
+            )
         shard["live"] = live_state(shard, repos, now)
         shards.append(shard)
     for url in corpus:
@@ -1124,6 +1189,24 @@ def parse_round(
         "all_shards_terminal": bool(shards)
         and not missing_shards
         and all(s["terminal"] and s["terminal"] != "CONFLICT" for s in shards),
+    }
+
+
+def mixed_coverage(mixed: dict[str, Any]) -> dict[str, Any]:
+    health = mixed["published_health"]
+    counts = mixed["marker"]["counts"]
+    return {
+        **counts,
+        "verified_standard_pairs": counts["published"] - len(mixed["publication_errors"]),
+        "unconfirmed_publications": mixed["publication_errors"],
+        "public_coverage": {
+            "complete": sum(row["status"] == "healthy" for row in health.values()),
+            "degraded": sum(row["status"] == "degraded" for row in health.values()),
+            "degraded_all_attributed": sum(
+                row["coverage_gap_attribution"] == "all_attributed" for row in health.values()
+            ),
+            "not_evaluated": counts["published"] - len(health),
+        },
     }
 
 
@@ -2056,7 +2139,7 @@ def degraded_note(data: dict[str, Any]) -> str | None:
 
 
 def valid_round(value: str) -> str:
-    if not re.fullmatch(r"(?:round)?[0-9]+(?:[A-Za-z0-9._-]*)", value) or ".." in value:
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", value) or value == "." or ".." in value:
         raise argparse.ArgumentTypeError("round must be a round identifier, not a path")
     return "round" + value if value[0].isdigit() else value
 
