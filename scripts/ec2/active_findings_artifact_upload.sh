@@ -97,6 +97,81 @@ mg_s3_sync_retry() {
   return 1
 }
 
+mg_require_shard_running() {
+  if [ -e /tmp/mg_watchdog_fired ]; then
+    FAILURE_REASON=watchdog_timeout
+    exit 124
+  fi
+  if [ -e /tmp/mg_spot_interrupted ]; then
+    FAILURE_REASON=spot_interrupted
+    exit 1
+  fi
+}
+
+mg_mixed_upload_failed() {
+  local stage="$1"
+  mg_require_shard_running
+  FAILURE_REASON="mixed_${stage}_upload_failed"
+  printf '%s\n' "$stage" > /tmp/mg_upload_failure_stage
+  exit 1
+}
+
+mg_finalize_report_partition() {
+  local directory="$1" artifact_status="$2" completion_status="$3"
+  if find "$directory" -maxdepth 1 -type f -name 'mg_*.json' -print -quit | grep -q .; then
+    mg_finalize_report_provenance "$directory" "$artifact_status" "$completion_status"
+  fi
+}
+
+mg_publish_mixed_marker() {
+  local marker="$1" attempt
+  for attempt in 1 2 3; do
+    mg_require_shard_running
+    if timeout 45 aws s3 cp "$marker" "$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS" \
+        --region "$REGION" --only-show-errors; then
+      mg_require_shard_running
+      return 0
+    fi
+    sleep "$attempt"
+  done
+  mg_mixed_upload_failed mixed_marker
+}
+
+mg_publish_mixed_shard() {
+  local stage="$1" wrapper_log="$2"
+  local finished="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
+  local held="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-held"
+  local published_reports="$stage/finished/reports" held_reports="$stage/held/reports"
+
+  mg_finalize_report_partition "$published_reports" canonical completed && \
+    mg_finalize_report_partition "$held_reports" diagnostic-only failed || {
+      export FAILURE_REASON=partition_provenance_finalization_failed
+      exit 1
+    }
+  mg_require_shard_running
+  mg_publish_provenance_sidecars "$finished" canonical completed "" finished || \
+    mg_mixed_upload_failed provenance
+  mg_s3_cp_retry "$stage/repository_health.json" "$finished/repository_health.json" || \
+    mg_mixed_upload_failed repository_health
+  if [ -n "$(find "$held_reports" -maxdepth 1 -type f -print -quit)" ]; then
+    mg_publish_provenance_sidecars "$held" diagnostic-only failed "" held || \
+      mg_mixed_upload_failed held_provenance
+    mg_s3_sync_retry "$held_reports/" "$held/reports/" || mg_mixed_upload_failed held_reports
+  fi
+  mg_require_shard_running
+  mg_s3_sync_retry "$published_reports/" "$finished/reports/" || mg_mixed_upload_failed reports
+  mg_s3_cp_retry "$wrapper_log" "$SHARD_PREFIX/shard-${MG_SCAN_SHARD_ID}.log" || \
+    mg_mixed_upload_failed shard_log
+  mg_s3_cp_retry "$stage/repo_status.json" "$finished/repo_status.json" && \
+    mg_s3_cp_retry "$stage/repo_status.json" "$SHARD_PREFIX/repo_status.json" && \
+    mg_s3_cp_retry "${MG_GUARD_DIR}/heartbeat.json" "$SHARD_PREFIX/heartbeat.json" || \
+    mg_mixed_upload_failed repo_status
+  if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
+    mg_stop_live_scan_uploader
+  fi
+  mg_publish_mixed_marker "$stage/_FINISHED_WITH_EXCEPTIONS"
+}
+
 mg_publish_failed_attempt_retry() {
   local report_dir="$1" destination_prefix="$2" reports_destination="$3" attempt
   for attempt in 1 2 3; do
