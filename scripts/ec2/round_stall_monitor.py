@@ -155,6 +155,19 @@ class S3Reader:
     def read(self, key: str) -> str:
         return self.run(["s3", "cp", f"s3://{self.bucket}/{key}", "-", "--only-show-errors"])
 
+    def has_content(self, key: str) -> bool:
+        """Check current object size without downloading scan and wrapper logs."""
+        try:
+            size = json.loads(self.run([
+                "s3api", "head-object", "--bucket", self.bucket, "--key", key,
+                "--query", "ContentLength", "--output", "json",
+            ]))
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError(f"S3 object size read timed out: {key}") from exc
+        if type(size) is not int or size < 0:
+            raise ValueError(f"invalid S3 object size: {key}")
+        return size > 0
+
 
 def annotate_artifacts(
     reader: S3Reader,
@@ -252,7 +265,10 @@ def observe_mixed(
         return "UNCONFIRMED", {"reason": str(exc), "marker": MIXED_MARKER}, None
     try:
         shas = mixed_source_shas(mixed, read)
-        errors = mixed_publication_errors(mixed, shard_keys, read, source_shas=shas)
+        errors = mixed_publication_errors(
+            mixed, shard_keys, read, has_content=lambda key: reader.has_content(prefix + key),
+            source_shas=shas,
+        )
         source_error = None
     except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
         shas = {}
