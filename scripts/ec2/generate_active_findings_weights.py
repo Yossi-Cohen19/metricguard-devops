@@ -675,6 +675,12 @@ def repository_shas(data: bytes, path: Path) -> dict[str, str]:
     return value
 
 
+def report_path_conflicts(names: list[str]) -> list[str]:
+    """Report filenames that would be written by multiple repositories of one shard."""
+    paths = Counter(path for name in names for path in public_report_corpus.scan_artifact_names(name))
+    return sorted(path for path, count in paths.items() if count > 1)
+
+
 def read_mixed_shard(shard: Path, launch: dict[str, str], urls: list[str], names: list[str],
                      files: dict[str, str] | None = None) -> tuple[dict, dict, dict[str, str]]:
     """Use the shared custody decoder, then bind its result to the checked plan."""
@@ -685,6 +691,15 @@ def read_mixed_shard(shard: Path, launch: dict[str, str], urls: list[str], names
         path = shard / key
         return _read(path, files) if path.is_file() else None
 
+    def has_content(key: str) -> bool:
+        path = shard / key
+        with path.open("rb") as stream:
+            present = bool(stream.read(1))
+            if files is not None:
+                stream.seek(0)
+                files[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
+        return present
+
     try:
         bind = public_report_corpus.bind_mixed_terminal
         source_shas = public_report_corpus.mixed_source_shas
@@ -692,6 +707,9 @@ def read_mixed_shard(shard: Path, launch: dict[str, str], urls: list[str], names
     except AttributeError as exc:
         raise ValueError(f"{marker_path}: mixed terminal requires the shared round reader") from exc
     try:
+        conflicts = report_path_conflicts(names)
+        if conflicts:
+            raise ValueError(f"checked plan has conflicting report paths: {conflicts}")
         markers = [name for name in TERMINAL_MARKERS if (shard / name).is_file()]
         mixed = bind(markers, read, round_name=launch["round"], shard_name=launch["shard"])
         marker, status = mixed["marker"], mixed["status"]
@@ -705,10 +723,11 @@ def read_mixed_shard(shard: Path, launch: dict[str, str], urls: list[str], names
             raise ValueError("root and finished attempt repo_status.json differ")
         shas = source_shas(mixed, read)
         keys = {str(path.relative_to(shard)) for path in shard.rglob("*") if path.is_file()}
-        errors = publication_errors(mixed, keys, read, source_shas=shas)
+        # The shared reader binds both provenance sidecars under this attempt.
+        errors = publication_errors(mixed, keys, read, has_content=has_content, source_shas=shas)
         if errors:
             raise ValueError("; ".join(f"{name}: {problem}" for name, problem in errors.items()))
-    except (OSError, ValueError) as exc:
+    except (OSError, TypeError, ValueError) as exc:
         raise ValueError(f"{marker_path}: {exc}") from exc
     return marker, status, shas
 
@@ -892,6 +911,9 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
                 raise ValueError(f"{url} has a status in both {seen[url]} and {shard.name}")
             seen[url] = shard.name
             shard_urls.append(url)
+        conflicts = report_path_conflicts([round_names[url] for url in shard_urls])
+        if conflicts:
+            raise ValueError(f"{status_path}: conflicting report paths: {conflicts}")
         listing = shard / "repos.txt"
         if listing.is_file() and [line for line in _read(listing, files).decode().splitlines() if line] != shard_urls:
             raise ValueError(f"{listing} differs from {status_path}")
@@ -1004,15 +1026,21 @@ def _policy(policy: dict) -> dict:
     return policy
 
 
-def lpt_shards(weights: list[int], shards: int) -> list[list[int]]:
+def lpt_shards(weights: list[int], shards: int, names: list[str] | None = None) -> list[list[int]]:
     """The launcher's LPT pack (heaviest first, index tie-break, lightest
-    shard, lowest index)."""
+    eligible shard, with empty shards first on a tie and then lowest index)."""
     members: list[list[int]] = [[] for _ in range(shards)]
+    used: list[set[str]] = [set() for _ in range(shards)]
     loads = [0] * shards
     for index in sorted(range(len(weights)), key=lambda i: (-weights[i], i)):
-        k = min(range(shards), key=lambda j: (loads[j], j))
+        paths = set(public_report_corpus.scan_artifact_names(names[index])) if names is not None else set()
+        eligible = [j for j in range(shards) if used[j].isdisjoint(paths)]
+        if not eligible:
+            raise ValueError(f"cannot place {names[index]} without a report path collision")
+        k = min(eligible, key=lambda j: (loads[j], bool(members[j]), j))
         members[k].append(index)
         loads[k] += weights[index]
+        used[k].update(paths)
     return members
 
 
@@ -1257,7 +1285,7 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
                 for k, group in enumerate(members)]
 
     # Step 2: one ordinary launch of the launcher's plain LPT plan.
-    launcher_plan = describe(lpt_shards(weights, shard_count))
+    launcher_plan = describe(lpt_shards(weights, shard_count, [r["repo"] for r in rows]))
     limits2 = _shard_limits(launcher_plan, policy, boot, upload)
     hours2 = sum(s["planned_seconds"] / 3600 + boot / 60 for s in launcher_plan)
     cap2 = len(launcher_plan) * limits2["MG_INSTANCE_MAX_MINUTES"] / 60

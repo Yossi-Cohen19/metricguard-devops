@@ -210,6 +210,7 @@ NOT_LAUNCH_CODE = {
 # digest.
 TEMPLATE_FILE = "scripts/ec2/round_two_step_user_data_template.json"
 TEMPLATE_SCHEMA = "metricguard.round_user_data_template.v1"
+SUPPLEMENT_EXCLUSIONS_SCHEMA = "metricguard.supplement_exclusions.v1"
 # Keep the planning closure explicit. The rehearsal checks it against the
 # checkout-local modules and file reads recorded by the generator child.
 REPORT_SELECTOR = "scripts/audit/public_report_corpus.py"
@@ -2002,6 +2003,13 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
         result["problems"].append(text)
         result["kinds"].append(kind)
 
+    generator = weight_generator()
+    collisions = collision_names(corpus_urls())
+    names = [helper_name(url, collisions) for url in urls]
+    conflicts = generator.report_path_conflicts(names)
+    if conflicts:
+        problem("launch_records", f"shard map has conflicting report paths: {conflicts}")
+        return result
     if not folder.is_dir():
         problem("shard_folders", "no shard folder")
         result["recovery"] = (f"S{k}: no shard folder in the synced round: the launch never reached it, or the sync "
@@ -2014,7 +2022,6 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
                               f"_LAUNCH; sync again into a fresh folder, else {decision}")
         return result
     launch_text = read_bytes_text(folder / "_LAUNCH")
-    generator = weight_generator()
     launch = dict(generator._key_values(launch_text))
     result["launch"] = launch
     result["engines"].append(("_LAUNCH", launch.get("engine")))
@@ -2054,9 +2061,6 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
         try:
             if not identity or wrong:
                 raise ValueError(f"{folder / marker}: _LAUNCH does not match the checked plan")
-            corpus = folder.parent / "_corpus.txt"
-            collision_urls = corpus.read_text().splitlines()
-            names = [helper_name(url, collision_names(collision_urls)) for url in urls]
             mixed, status, shas = generator.read_mixed_shard(folder, launch, urls, names)
         except (OSError, ValueError) as exc:
             problem("markers_of_launch", str(exc))
@@ -3076,7 +3080,192 @@ def step_plan(state: dict[str, Any], step: str) -> dict[str, Any]:
         planned = json.loads(data)["step2"]["shards"]
         found.update(shards=[(int(s["shard"]), [r["url"] for r in s["repos"]]) for s in planned if s["repos"]],
                      num_shards=len(planned))
+        collisions = collision_names(found["repos"])
+        conflicts = [
+            f"S{k}: {', '.join(paths)}"
+            for k, urls in found["shards"]
+            if (paths := weight_generator().report_path_conflicts([helper_name(u, collisions) for u in urls]))
+        ]
+        if conflicts:
+            found["problem"] = f"{source} assigns conflicting report paths: {'; '.join(conflicts)}"
     return found
+
+
+def supplement_inventory(
+    folder: Path, plan: dict[str, Any], engine: str, spread: str, pins: tuple[str, dict[str, str]],
+) -> dict[str, dict[str, Any]]:
+    """Read every original shard against its checked assignment and source pins."""
+    expected = plan["shards"]
+    present = {path.name for path in folder.glob("shard-S*") if path.is_dir()}
+    if ((folder / "_corpus.txt").read_bytes() != "".join(f"{url}\n" for url in plan["repos"]).encode()
+            or present != {f"shard-S{k}" for k, _ in expected}):
+        raise ValueError("the original corpus or shard inventory differs from the checked plan")
+    if pins[0] == "none" or file_sha(folder / "_repo_pins.txt") != pins[0]:
+        raise ValueError("the original round must have the checked source pins")
+    collisions = collision_names(plan["repos"])
+    inventory = {}
+    for k, urls in expected:
+        shard = folder / f"shard-S{k}"
+        result = read_shard(shard, k, urls, plan["round"], engine, spread, "fresh supplement", pins)
+        problems = result["problems"] + result["pin_problems"]
+        if problems:
+            raise ValueError(f"S{k}: {'; '.join(problems)}")
+        if file_sha(shard / "repos.txt") != shard_map(urls) or len(result["rows"]) != len(urls):
+            raise ValueError(f"S{k}: incomplete or mismatched terminal inventory")
+        for url, row in zip(urls, result["rows"], strict=True):
+            name = helper_name(url, collisions)
+            scanned = row.get("scanned")
+            status = row.get("status")
+            if (row.get("url") != url or row.get("name") != name or type(scanned) is not bool
+                    or not isinstance(status, str)
+                    or status not in {"SCANNED", "NOT_REACHED", "FAILED", "TIMED_OUT", "INTERRUPTED",
+                                      "CLONE_FAILED", "INSTANCE_DEADLINE", "TERMINATED", "STALLED"}
+                    or scanned != (status == "SCANNED") or (result["markers"] == ["_DONE"] and not scanned)):
+                raise ValueError(f"S{k}: {url} has an unconfirmed terminal status")
+            pin = pins[1].get(name, "")
+            if url in inventory or not SHA.fullmatch(pin):
+                raise ValueError(f"S{k}: duplicate repository or missing source pin: {url}")
+            inventory[url] = {"pin": pin, "shard_map_sha256": shard_map(urls), "scanned": scanned,
+                              "outcome": row.get("outcome"), "status": status}
+    if set(inventory) != set(plan["repos"]):
+        raise ValueError("the terminal inventory does not cover the original corpus")
+    return inventory
+
+
+def supplement_exclusions(
+    plan: dict[str, Any], eligible: dict[str, dict[str, Any]], selected: list[str],
+    path: Path | None, digest: str | None,
+) -> list[dict[str, Any]]:
+    """Bind each deliberate omission to the exact original map and source."""
+    if len(selected) != len(set(selected)) or not set(selected) <= eligible.keys():
+        raise ValueError("the proposed list includes duplicate or ineligible repositories")
+    omitted = eligible.keys() - set(selected)
+    if path is None and not omitted:
+        return []
+    if path is None or not digest:
+        raise ValueError("every omitted repository requires a recorded owner exclusion and its file digest")
+    data = path.read_bytes()
+    if sha256(data) != digest:
+        raise ValueError(f"{path}: approval file digest differs from the reviewed digest")
+    record = weight_generator().json_object(data, path)
+    rows = record.get("exclusions")
+    if (record.get("schema_version") != SUPPLEMENT_EXCLUSIONS_SCHEMA or record.get("round") != plan["round"]
+            or record.get("plan_sha256") != plan["sha256"] or not isinstance(rows, list)):
+        raise ValueError(f"{path}: exclusion record does not bind the original round and plan")
+    seen = set()
+    for row in rows:
+        url = row.get("url") if isinstance(row, dict) else None
+        if not isinstance(url, str) or url not in omitted or url in seen:
+            raise ValueError(f"{path}: unexpected or duplicate exclusion: {url!r}")
+        if any(row.get(key) != eligible[url][key] for key in ("pin", "shard_map_sha256")):
+            raise ValueError(f"{path}: {url}: source pin or shard map differs from the original")
+        if any(not isinstance(row.get(key), str) or not row[key].strip()
+               for key in ("approved_by", "reason", "approved_at")):
+            raise ValueError(f"{path}: {url}: approval requires who, when and a reason")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", row["approved_at"], re.ASCII):
+            raise ValueError(f"{path}: {url}: approved_at must be a UTC timestamp")
+        time.strptime(row["approved_at"], "%Y-%m-%dT%H:%M:%SZ")
+        seen.add(url)
+    if seen != omitted:
+        raise ValueError(f"{path}: exclusions do not cover the omitted repositories: {sorted(omitted - seen)}")
+    return rows
+
+
+def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
+    """Review a fresh same-source subset without changing the original round or issuing a launch."""
+    checks = Checks()
+    report: dict[str, Any] = {"commands": [], "accepted": [], "notes": []}
+    out = args.out.resolve()
+    state, problem = load_state(out)
+    if not same_values(checks, state, problem, out, {},
+                       ("step1",) if args.step == "1" else ("step1", "between", "step2")):
+        return checks, report
+    assert state is not None
+    plan = step_plan(state, args.step)
+    engine = state["commit"]
+    fresh = args.supplement_round
+    check_round_id(checks, "supplement_round", fresh)
+    check_round_binds(checks, fresh, engine, "the original engine")
+    used = {state["round1"], state.get("step2", {}).get("round2")}
+    checks.add("fresh_round", fresh not in used, f"{fresh}: original checked rounds {sorted(r for r in used if r)}",
+               "the state and the requested supplement round")
+    checks.add("original_plan", not plan["problem"], plan["problem"] or plan["sha256"], "the original plan")
+    check_clean(checks)
+    check_modules(checks)
+    check_launch_code(checks, args.launch_code_sha256)
+    pins = check_pins_copy(checks, state)
+    if not checks.ok:
+        return checks, report
+    try:
+        inventory = supplement_inventory(args.round_folder, plan, engine, state["subnet_spread"], pins)
+        eligible = {url: row for url, row in inventory.items() if (
+            not row["scanned"] if args.scope == "missing-scans" else row["outcome"] == "held"
+        )}
+        data = args.repo_list.read_bytes()
+        selected = data.decode("ascii").split("\n")[:-1]
+        if not selected or not data.endswith(b"\n") or any(not url for url in selected):
+            raise ValueError("the supplement list must have one original URL per line and a final newline")
+        excluded = supplement_exclusions(plan, eligible, selected, args.exclusions, args.exclusions_sha256)
+        colliding = collision_problems(selected)
+        if colliding:
+            raise ValueError("; ".join(colliding))
+    except (OSError, ValueError) as exc:
+        checks.add("supplement_selection", False, str(exc), "original inventory, pins, list and approval file")
+        return checks, report
+    checks.add("supplement_selection", True, f"{len(selected)} selected and {len(excluded)} approved omissions",
+               "original inventory, pins, list and approval file")
+    work = pending(out, f"supplement-{fresh}")
+    list_copy = work / "repos.txt"
+    list_copy.write_bytes(data)
+    values = {"MG_REPOS_FILE": str(list_copy), "MG_NUM_SHARDS": str(min(STEP2_SHARDS, len(selected))),
+              "MG_SCAN_BRANCH": engine, "MG_SCAN_TIMEOUT": str(SCAN_TIMEOUT_SECONDS),
+              "MG_SCAN_SUBNET_SPREAD": state["subnet_spread"], "MG_REPO_PINS_FILE": state_pins(state)["copy"]}
+    preview = run_preview(checks, work, out, fresh, values)
+    if preview is None:
+        return checks, report
+    check_preview_values(checks, preview, fresh, engine, int(values["MG_NUM_SHARDS"]))
+    collisions = collision_names(selected)
+    planned = [s["repos"] for s in preview["shards"]]
+    placements = [row for shard in planned for row in shard]
+    placed = sorted(row["url"] for row in placements)
+    problems = [row["url"] for row in placements if row["name"] != helper_name(row["url"], collisions)
+                or type(row["estimate_seconds"]) is not int or not 0 <= row["estimate_seconds"] <= PLAN_LIMIT_SECONDS]
+    conflicts = [path for group in planned for path in
+                 weight_generator().report_path_conflicts([row["name"] for row in group])]
+    if not checks.add("supplement_map", placed == sorted(selected) and not problems and not conflicts,
+                      f"{len(placed)} placements; invalid names or weights: {problems}; collisions: {conflicts}",
+                      "preview.json and list"):
+        return checks, report
+    weights = [[r["estimate_seconds"] for r in group] for group in planned]
+    rule, _ = timeout_rule_minutes(weights)
+    minutes = max(INSTANCE_FLOOR_MINUTES, rule, launcher_limits_need(weights)[1])
+    values["MG_INSTANCE_MAX_MINUTES"] = str(minutes)
+    done, rendered, sizes, calls = run_render_child(
+        work, out, fresh, {**values, "MG_SCAN_ATTEMPT_ID": MAX_ATTEMPT}, "supplement",
+    )
+    variants, template_problem = load_template()
+    render_problems = [template_problem] if template_problem else []
+    for k, group in enumerate(planned, 1):
+        urls = [r["url"] for r in group]
+        payload = rendered / f"shard-S{k}.sh"
+        roster = rendered / "repo-lists" / f"shard-S{k}.txt"
+        fields = template_fields(k, urls, fresh, engine, len(planned), collisions, minutes, pins[0])
+        fields["ATTEMPT"] = MAX_ATTEMPT
+        if not roster.is_file() or file_sha(roster) != shard_map(urls) or not payload.is_file():
+            render_problems.append(f"S{k}: missing payload or different repository map")
+        elif not template_problem:
+            render_problems.extend(f"S{k}: {row['text']}" for row in
+                                   compare_user_data(payload.read_text(), variants["with_pins"], fields))
+    checks.add("supplement_render", not done.returncode and not calls and not render_problems,
+               f"rc {done.returncode}; {len(calls)} AWS calls; {len(planned)} shards; {render_problems[:6]}", str(sizes))
+    if checks.ok:
+        promote(out, f"supplement-{fresh}")
+        report["supplement"] = {"round": fresh, "engine": engine, "source_round": plan["round"],
+                                "source_plan_sha256": plan["sha256"], "original_repositories": len(inventory),
+                                "scope": args.scope, "repo_list_sha256": sha256(data), "pins_sha256": pins[0],
+                                "exclusions": excluded, "exclusions_sha256": args.exclusions_sha256,
+                                "plan": str(out / f"supplement-{fresh}" / "preview.json")}
+    return checks, report
 
 
 def aws_cli_problems() -> list[str]:
@@ -3760,6 +3949,14 @@ def main() -> int:
     six = sub.add_parser("instances", help="after a launch: read the saved read-only describe-instances answer")
     six.add_argument("--step", required=True, choices=("1", "2"))
     six.add_argument("--describe", type=Path, help="default: <out>/launch/<round>-instances.json")
+    extra = sub.add_parser("supplement", help="check and render a fresh same-source subset offline")
+    extra.add_argument("--step", required=True, choices=("1", "2"), help="the original step")
+    extra.add_argument("--round-folder", type=Path, required=True, help="original synced round folder")
+    extra.add_argument("--supplement-round", required=True, help="fresh round id for the same engine")
+    extra.add_argument("--scope", required=True, choices=("missing-scans", "held-reports"))
+    extra.add_argument("--repo-list", type=Path, required=True, help="ordered URLs selected for the new round")
+    extra.add_argument("--exclusions", type=Path, help=f"owner's {SUPPLEMENT_EXCLUSIONS_SCHEMA} file")
+    extra.add_argument("--exclusions-sha256", help="SHA-256 of the exclusion file as reviewed by the owner")
     digest = sub.add_parser("digest", help="print the launch code's and the checker's SHA-256, with their files")
     digest.add_argument("--json", type=Path, help="write the digests here too")
     digest.add_argument("--write-template", type=Path, metavar="FILE",
@@ -3771,7 +3968,7 @@ def main() -> int:
     one.add_argument("--repo-pins-sha256", metavar="HEX", help="the pins file's SHA-256 as recorded in the monitor")
     one.add_argument("--no-repo-pins", metavar="REASON",
                      help="the owner's recorded decision to launch without pins (REASON as in the monitor)")
-    for each in (one, three, five):
+    for each in (one, three, five, extra):
         each.add_argument("--launch-code-sha256", required=True, metavar="HEX",
                           help="the launch code's SHA-256 recorded in the campaign monitor from the reviewed commit "
                                "(`digest` there); never read from the checkout")
@@ -3779,7 +3976,7 @@ def main() -> int:
         each.add_argument("--launch-not-started", metavar="REASON",
                           help="the launch this --out printed did not happen (REASON, recorded): allows the rerun "
                                "that replaces what it would read")
-    for each in (one, two, three, four, five, six):
+    for each in (one, two, three, four, five, six, extra):
         each.add_argument("--out", type=Path, required=True,
                           help="the output folder (state, scratch, reports, launch logs); outside the checkout and "
                                "temporary folders")
@@ -3790,6 +3987,11 @@ def main() -> int:
     args = parser.parse_args()
     if args.subcommand == "digest":
         return digest_main(args)
+    if args.subcommand == "supplement" and (
+        (args.exclusions is None) != (args.exclusions_sha256 is None)
+        or (args.exclusions_sha256 is not None and not HEX64.fullmatch(args.exclusions_sha256))
+    ):
+        parser.error("--exclusions and its reviewed 64-hex --exclusions-sha256 go together")
     if args.subcommand == "step1" and (args.no_repo_pins is None) == (args.repo_pins is None):
         parser.error("step1 needs exactly one of --repo-pins FILE (with --repo-pins-sha256) or --no-repo-pins REASON")
     if args.subcommand == "step1" and (args.repo_pins is None) != (args.repo_pins_sha256 is None):
@@ -3838,7 +4040,7 @@ def run_checked(args: argparse.Namespace) -> int:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         checks, report = {"step1": step1, "between": between, "step2": step2, "after": after, "render": render,
-                          "instances": instances}[args.subcommand](args)
+                          "instances": instances, "supplement": supplement}[args.subcommand](args)
         checks.items[:0] = first.items
         return print_result(args, checks, report)
     finally:
@@ -3890,7 +4092,7 @@ def print_result(args: argparse.Namespace, checks: Checks, report: dict[str, Any
         for item in checks.items:
             if item["result"] != "pass":
                 print(f"{item['result'].upper()} {item['check']}: {item['detail']}")
-        recovery = [line for line in report.get("recovery", []) if "# NOT RUN: recovery of" in line]
+        recovery = [line for line in report.get("recovery", []) if " ; THEN bash " in line]
         print("NOTHING MAY BE LAUNCHED on this result" + (
             f" except the {len(recovery)} REPORT recovery render line(s) above (no AWS; only `render --shard` "
             "prints a recovery's launch, on the owner's word)" if recovery

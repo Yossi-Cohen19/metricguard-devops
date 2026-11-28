@@ -1109,6 +1109,20 @@ if [ "$NUM_SHARDS" -lt 1 ]; then
   exit 2
 fi
 
+PLAN_NAMES=()
+for _u in "${REPOS[@]}"; do
+  _name="${_u##*/}"
+  _name="${_name%.git}"
+  case " $COLLISION_NAMES " in
+    *" $_name "*) _org="${_u%/*}"; _name="${_org##*/}-${_name}" ;;
+  esac
+  if ! [[ "$_name" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$_name" = "." ] || [ "$_name" = ".." ]; then
+    echo "ERROR: invalid report name for $_u." >&2
+    exit 2
+  fi
+  PLAN_NAMES+=("$_name")
+done
+
 # Build one index-aligned view. Blank denotes an unknown weight; a zero is a
 # measured value. Bash 3.2 lacks associative arrays, so use the existing
 # Python dependency to join the original URLs to their positional weights.
@@ -1143,14 +1157,24 @@ if [ "$LPT_WEIGHTED" = "1" ] && [ "$NUM_SHARDS" -ne "$TOTAL_REPOS" ]; then
   _assign="$(
     for ((_i=0; _i<TOTAL_REPOS; _i++)); do
       _wt="${PLAN_WEIGHTS[$_i]:-}"
-      printf '%s %s %s\n' "${_wt:-0}" "$_i" "${_wt:+known}"
+      printf '%s %s %s %s\n' "${_wt:-0}" "$_i" "${PLAN_NAMES[$_i]}" "${_wt:+known}"
     done | LC_ALL=C sort -k1,1rn -k2,2n | awk -v K="$NUM_SHARDS" '
-      { idx=$2; wt=$1;
-        m=0; for (i=1;i<K;i++)
-          if (load[i]+0<load[m]+0 || (load[i]==load[m] && !cnt[i] && cnt[m])) m=i;
+      { idx=$2; wt=$1; name=$3;
+        m=-1; for (i=0;i<K;i++) {
+          if (used[i,name] || used[i,name ".dev"]) {
+            conflict = used[i,name] ? name : name ".dev";
+            continue;
+          }
+          if (m<0 || load[i]+0<load[m]+0 || (load[i]==load[m] && !cnt[i] && cnt[m])) m=i;
+        }
+        if (m<0) {
+          print "ERROR: cannot place " name " without a report path collision (mg_" conflict ".json)." > "/dev/stderr";
+          invalid=1; exit 2;
+        }
+        used[m,name]=used[m,name ".dev"]=1;
         load[m]+=wt; members[m]=members[m] " " idx; cnt[m]++;
-        if ($3!="known") unknown[m]=1 }
-      END { for (i=0;i<K;i++) printf "%d|%s|%s\n", i,
+        if ($4!="known") unknown[m]=1 }
+      END { if (!invalid) for (i=0;i<K;i++) printf "%d|%s|%s\n", i,
           unknown[i] ? "unknown" : int(load[i]/60), members[i] }
     '
   )" || exit 2
@@ -1175,6 +1199,20 @@ else
     [ "$_unknown" = "0" ] || SHARD_EST_MIN[_k]=unknown
   done
 fi
+
+# Verify artifact paths even when using the positional fallback.
+for ((_k=0; _k<NUM_SHARDS; _k++)); do
+  _used=" "
+  for _i in ${SHARD_MEMBERS[$_k]}; do
+    _name="${PLAN_NAMES[$_i]}"
+    for _stem in "$_name" "${_name}.dev"; do
+      case "$_used" in
+        *" $_stem "*) echo "ERROR: S$(( _k + 1 )) report path collision: mg_${_stem}.json." >&2; exit 2 ;;
+      esac
+      _used="${_used}${_stem} "
+    done
+  done
+done
 
 select_shard_market() {
   local _k="$1"
@@ -1217,22 +1255,19 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
       for ((_k=0; _k<NUM_SHARDS; _k++)); do
         select_shard_market "${_k}" 2>/dev/null
         for _x in ${SHARD_MEMBERS[$_k]}; do
-          printf '%s\t%s\t%s\t%s\t%s\n' "$(( _k + 1 ))" "${SHARD_MARKET}" \
-            "${SHARD_PLANNED_MIN}" "${REPOS[$_x]}" "${PLAN_WEIGHTS[$_x]:-}"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(( _k + 1 ))" "${SHARD_MARKET}" \
+            "${SHARD_PLANNED_MIN}" "${REPOS[$_x]}" "${PLAN_WEIGHTS[$_x]:-}" "${PLAN_NAMES[$_x]}"
         done
       done
     )"
     printf '%s\n' "${_plan_rows}" | python3 -c '
-import json, re, sys
-threshold, instance, od_rate, spot_rate, collisions, out, engine, round_id, reserve = sys.argv[1:10]
+import json, sys
+threshold, instance, od_rate, spot_rate, out, engine, round_id, reserve = sys.argv[1:9]
 shards = {}
 for line in sys.stdin.read().splitlines():
     if not line:
         continue
-    shard, market, planned, url, weight = line.split("\t")
-    org = re.sub(r".*github\.com/([^/]+)/.*", r"\1", url)
-    base = url.rsplit("/", 1)[-1].removesuffix(".git")
-    name = f"{org}-{base}" if base in collisions.split() else base
+    shard, market, planned, url, weight, name = line.split("\t")
     row = shards.setdefault(int(shard), {"shard": f"S{shard}", "market": market,
                                          "planned_minutes": None if planned == "unknown" else int(planned),
                                          "planned_seconds": 0, "repos": []})
@@ -1272,7 +1307,7 @@ if out:
         stream.write("\n")
     print(f">>> plan JSON: {out}")
 ' "$ONDEMAND_MIN_EST_MINUTES" "$INSTANCE_TYPE" "$ONDEMAND_HOURLY_USD" "$SPOT_HOURLY_USD" \
-      "$COLLISION_NAMES" "$PRINT_SPLIT_JSON" "$BRANCH" "$ROUND" "$BOOTSTRAP_RESERVE_MINUTES" || exit 2
+      "$PRINT_SPLIT_JSON" "$BRANCH" "$ROUND" "$BOOTSTRAP_RESERVE_MINUTES" || exit 2
   fi
   # The full corpus supplies all estimates used in the makespan floor.
   if [ "${LPT_WEIGHTED}" = "1" ] && [ -z "${MG_REPOS_FILE:-}" ]; then
@@ -1909,8 +1944,10 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   #  * P/D/G/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
+  # The writer, Spot monitor, watchdog and EXIT arbitrate on one local link.
+  # The independent hard shutdown never writes a marker or needs the claim.
   WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
-( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] || exit; touch /tmp/mg_watchdog_fired; sg finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A" >"\$X.watchdog"; sg stamp-marker "\$X.watchdog" "\$X"; cp3 "\$G"/repo_status.json "\$P/repo_status.json"; cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
+( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] && ln -sn watchdog "\$O" 2>/dev/null || exit; touch /tmp/mg_watchdog_fired; sg finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A" >"\$X.watchdog"; sg stamp-marker "\$X.watchdog" "\$X"; snap; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
 WATCHDOG_PID=\$!
 WATCHDOG_EOF
 )
@@ -1933,6 +1970,7 @@ A="${ATTEMPT_ID}"
 G=/tmp/mg_guard
 V=/tmp/shard_provenance.json
 X=/tmp/shard_failed
+O=/tmp/mg_terminal_owner
 F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
 ${SOURCE_NAMESPACE_MEMO_ENV}${REPO_PINS_ENV}
@@ -1941,7 +1979,8 @@ MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_SEQUENCE_BASE="${SHARD_SEQUENCE_BASE}" MG_SCAN_
 MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}${REPO_PINS_PROVENANCE:+,}${REPO_PINS_PROVENANCE%,}}\n' \
 "\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
-cp3() { timeout 20 aws s3 cp "\$@" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
+cp3(){ timeout 20 aws s3 cp "\$@" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
+snap(){ local f;for f in repo_status.json heartbeat.json;do cp3 "\$G/\$f" "\$P/\$f";done; }
 ( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
 HARD_DEADLINE_PID=\$!
 sg(){ python3 /tmp/mg_stall_guard.py "\$@"; }
@@ -1950,6 +1989,13 @@ active_shard_exit() {
   trap - EXIT
   [ "\$_r" -ne 0 ] || return
   set +e
+  ln -sn failure "\$O" 2>/dev/null
+  case "\$(readlink "\$O")" in
+    (spot) wait "\${SPOT_WATCH_PID:-0}" 2>/dev/null;return;;
+    (watchdog) wait "\${WATCHDOG_PID:-0}" 2>/dev/null;return;;
+    (failure|publication) ;;
+    (*) echo "Terminal claim failed";return;;
+  esac
   kill "\${WATCHDOG_PID:-}" "\${LIVE_LOG_UPLOAD_PID:-}" \
 "\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
   wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
@@ -1969,8 +2015,7 @@ active_shard_exit() {
     cp3 "\$X" "\$P/_FAILED"
   fi
   sg finalize "\$L" FAILED || true
-  cp3 "\$G"/repo_status.json "\$P/repo_status.json"
-  cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"
+  snap
   shutdown -h now || true
 }
 trap active_shard_exit EXIT
@@ -2008,7 +2053,7 @@ LIVE_LOG_UPLOAD_PID=\$!
 
 ${WATCHDOG_USER_DATA}${REPO_PIN_BOOTSTRAP}
 
-echo "=== MetricGuard \$ROUND Shard S\$SHARD/${NUM_SHARDS} (\$SHARD_COUNT repos) ==="
+echo "\$ROUND Shard S\$SHARD/${NUM_SHARDS} (\$SHARD_COUNT repos)"
 
 PKGS="python3.14 python3.14-pip python3.14-devel git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
@@ -2017,7 +2062,7 @@ systemctl enable --now amazon-ssm-agent || true
 
 mg_guard boot-go ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz'
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
-echo "Go: \$(go version)"
+go version || :
 
 mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'curl -fsSL -m 60 --retry 2 -o /tmp/d https://dot.net/v1/dotnet-install.sh&&timeout 480 bash /tmp/d -c 10.0 -i /usr/share/dotnet'||:
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
@@ -2029,26 +2074,25 @@ GH_TOKEN=\$(timeout 120 aws secretsmanager get-secret-value --secret-id metricgu
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
+GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 -w0)
 echo "=== cloning pinned MetricGuard commit \$ENGINE_REV ==="
 mg_guard engine-clone ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git clone \\
--c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
+-c http."https://github.com/".extraheader="AUTHORIZATION: basic \$GH_AUTH" \\
 "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
-cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+cd MetricGuard || { echo "ERROR: cd MetricGuard"; exit 1; }
 ${ENGINE_BUNDLE_BOOTSTRAP}
-mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
+mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV"
 HEAD_SHA=\$(git rev-parse HEAD)
 HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
 if [ "\$HEAD_SHA_NORMALIZED" != "\$ENGINE_REV" ]; then
   echo "ERROR: checked-out HEAD \$HEAD_SHA does not match pinned commit \$ENGINE_REV"
   exit 1
 fi
-echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
-export MG_ENGINE_COMMIT="\${HEAD_SHA}"
+echo "MetricGuard HEAD verified at \$HEAD_SHA"
+export MG_ENGINE_COMMIT="\$HEAD_SHA"
 ${PROCESS_HEARTBEAT_BOOTSTRAP}
-source "\$PWD/scripts/ec2/provenance_upload.sh"
-[ -r "\$PWD/scripts/ec2/active_findings_artifact_upload.sh" ] || exit 1
-source "\$PWD/scripts/ec2/active_findings_artifact_upload.sh"
+source scripts/ec2/provenance_upload.sh
+source scripts/ec2/active_findings_artifact_upload.sh
 EXPECTED_MAP_SHA="\$M"
 mg_start_spot_interruption_monitor "\$P" "\$A" "\$D" "\$L" "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
 unset GH_TOKEN GH_AUTH
