@@ -58,6 +58,7 @@ set -uo pipefail
 
 CHECKED_PRIOR_ATTEMPT=""
 CHECKED_SEQUENCE=""
+ORIGINAL_REPOS_FILE=""
 if [ "$#" -eq 4 ] && [ "$2" = "--recover-from" ]; then
   CHECKED_PRIOR_ATTEMPT="$3"
   CHECKED_SEQUENCE="$4"
@@ -66,8 +67,14 @@ if [ "$#" -eq 4 ] && [ "$2" = "--recover-from" ]; then
     echo "ERROR: --recover-from needs a prior shard attempt and the next sequence base." >&2
     exit 2
   fi
+elif [ "$#" -eq 3 ] && [ "$2" = "--supplement-from" ]; then
+  ORIGINAL_REPOS_FILE="$3"
+  if [ -z "${MG_REPOS_FILE:-}" ] || [ -n "${MG_ONLY_SHARDS:-}" ] || [ ! -r "$ORIGINAL_REPOS_FILE" ]; then
+    echo "ERROR: --supplement-from needs the original corpus file and MG_REPOS_FILE and cannot recover shards." >&2
+    exit 2
+  fi
 elif [ "$#" -gt 1 ]; then
-  echo "ERROR: launcher accepts an optional round and a checked --recover-from attempt sequence." >&2
+  echo "ERROR: launcher accepts a round and either --recover-from attempt sequence or --supplement-from original-corpus." >&2
   exit 2
 fi
 
@@ -1087,13 +1094,26 @@ fi
 # `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
 # with no matching repo in REPOS is a harmless no-op.
 PINNED_COLLISION_NAMES="go-metrics"
+IDENTITY_REPOS=("${REPOS[@]}")
+if [ -n "${ORIGINAL_REPOS_FILE:-}" ]; then
+  for _u in "${REPOS[@]}"; do
+    if ! grep -Fqx -- "$_u" "$ORIGINAL_REPOS_FILE"; then
+      echo "ERROR: supplement repository is missing from the original corpus: $_u" >&2
+      exit 2
+    fi
+  done
+  IDENTITY_REPOS=()
+  while IFS= read -r _u; do
+    case "$_u" in https://github.com/*/*) IDENTITY_REPOS+=("$_u");; esac
+  done < "$ORIGINAL_REPOS_FILE"
+fi
 # Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
 # arrays). Emits the basenames that appear under MORE THAN ONE distinct org,
 # UNIONED with PINNED_COLLISION_NAMES above; those get org-prefixed in the
 # per-shard clone loop so they never collide (and never silently rename).
 COLLISION_NAMES="$(
   {
-    for _u in "${REPOS[@]}"; do
+    for _u in "${IDENTITY_REPOS[@]}"; do
       _bn="$(basename "$_u" .git)"
       _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
       printf '%s %s\n' "$_bn" "$_org"
@@ -1945,16 +1965,19 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #  * P/D/G/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
   # The writer, Spot monitor, watchdog and EXIT arbitrate on one local link.
+  # The watchdog and bootstrap failure owners exclude the finished writer.
+  # On a refused put the same owner retries the same marker, since a lost
+  # acknowledgement could already have left those bytes at the root key.
   # The independent hard shutdown never writes a marker or needs the claim.
   WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
-( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] && ln -sn watchdog "\$O" 2>/dev/null || exit; touch /tmp/mg_watchdog_fired; sg finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A" >"\$X.watchdog"; sg stamp-marker "\$X.watchdog" "\$X"; snap; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
+( [ ! -e /tmp/mg_deadline_cancelled ]||exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!;echo "\$_timer">/run/mg_ec2_watchdog_sleep.pid;wait "\$_timer"||:;[ ! -e /tmp/mg_deadline_cancelled ]&&ln -sn watchdog "\$O" 2>/dev/null||exit;touch /tmp/mg_watchdog_fired;sg finalize "\$L" INSTANCE_DEADLINE;printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A">"\$X.watchdog";sg stamp-marker "\$X.watchdog" "\$X";snap;r=0;cp3 "\$X" "\$P/_FAILED"||cp3 "\$X" "\$P/_FAILED"||r=\$?;timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors||true;cp3 "\$L" "\$P/shard-S${SHARD}.log"||:;exit "\$r" ) &
 WATCHDOG_PID=\$!
 WATCHDOG_EOF
 )
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 L=/var/log/metricguard-shard-S${SHARD}-active.log
-exec > "\$L" 2>&1
+exec >"\$L" 2>&1
 set -euo pipefail
 set -x
 
@@ -1978,45 +2001,46 @@ export REGION="${REGION}" MG_SCAN_ROUND="\$ROUND" MG_SCAN_SHARD_ID="S\$SHARD" \
 MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_SEQUENCE_BASE="${SHARD_SEQUENCE_BASE}" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
 MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}${REPO_PINS_PROVENANCE:+,}${REPO_PINS_PROVENANCE%,}}\n' \
-"\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
-cp3(){ timeout 20 aws s3 cp "\$@" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
-snap(){ local f;for f in repo_status.json heartbeat.json;do cp3 "\$G/\$f" "\$P/\$f";done; }
+"\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG}>"\$V"
+cp3(){ timeout 20 aws s3 cp "\$@" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10; }
+snap(){ local f;for f in repo_status.json heartbeat.json;do cp3 "\$G/\$f" "\$P/\$f"||:;done; }
 ( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
 HARD_DEADLINE_PID=\$!
 sg(){ python3 /tmp/mg_stall_guard.py "\$@"; }
 active_shard_exit() {
   _r=\$?
   trap - EXIT
-  [ "\$_r" -ne 0 ] || return
+  [ "\$_r" -ne 0 ]||return
   set +e
   ln -sn failure "\$O" 2>/dev/null
   case "\$(readlink "\$O")" in
     (spot) wait "\${SPOT_WATCH_PID:-0}" 2>/dev/null;return;;
     (watchdog) wait "\${WATCHDOG_PID:-0}" 2>/dev/null;return;;
-    (failure|publication) ;;
+    (failure) ;;
+    (publication) [ -f /tmp/mg_finished_marker_absent ]||return;;
     (*) echo "Terminal claim failed";return;;
   esac
   kill "\${WATCHDOG_PID:-}" "\${LIVE_LOG_UPLOAD_PID:-}" \
-"\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
-  wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
-  [ ! -e /tmp/mg_spot_interrupted ] || return
+"\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null||true
+  wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null||true
+  [ ! -e /tmp/mg_spot_interrupted ]||return
   _e="\${HEAD_SHA:-unverified}"
   _m="\${EXPECTED_MAP_SHA:-\$M}"
   _p="\${PROVENANCE_EXIT_PREFIX:-\$F}"
   printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=%s engine=%s map=%s attempt=%s\n' \
-"\$FAILURE_REASON" "\$_r" "\$ENGINE_REV" "\$_e" "\$_m" "\$A" > "\$X.exit"
-  sg stamp-marker "\$X.exit" "\$X" || return
+"\$FAILURE_REASON" "\$_r" "\$ENGINE_REV" "\$_e" "\$_m" "\$A">"\$X.exit"
+  sg stamp-marker "\$X.exit" "\$X"||return
   if declare -F mg_publish_active_shard_failure >/dev/null 2>&1; then
     mg_publish_active_shard_failure "\$D" "\$_p" "\$P" "\$A"
   else
     cp3 "\$V" "\$_p/shard_provenance.json"
     cp3 "\$L" "\$P/shard-S${SHARD}.log"
     cp3 "\$X" "\$_p/_FAILED"
-    cp3 "\$X" "\$P/_FAILED"
+    cp3 "\$X" "\$P/_FAILED"||cp3 "\$X" "\$P/_FAILED"
   fi
-  sg finalize "\$L" FAILED || true
+  sg finalize "\$L" FAILED||true
   snap
-  shutdown -h now || true
+  shutdown -h now||true
 }
 trap active_shard_exit EXIT
 export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR="\$G"
@@ -2031,12 +2055,12 @@ sg init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
 sg probe
 chmod -R a+rwX "\$G"
 mg_guard() {
-  _phase=\$1; _idle=\$2; _max=\$3; shift 3
-  _log="/tmp/mg_guard/\$_phase.log"
-  _rc=0
-  python3 /tmp/mg_stall_guard.py run --phase "\$_phase" --idle "\$_idle" --maximum "\$_max" --log "\$_log" -- "\$@" >"\$_log" 2>&1 || _rc=\$?
-  cat "\$_log"
-  return "\$_rc"
+  gp=\$1 gi=\$2 gm=\$3
+  shift 3
+  gl="/tmp/mg_guard/\$gp.log" gr=0
+  python3 /tmp/mg_stall_guard.py run --phase "\$gp" --idle "\$gi" --maximum "\$gm" --log "\$gl" -- "\$@">"\$gl" 2>&1||gr=\$?
+  cat "\$gl"
+  return "\$gr"
 }
 
 
@@ -2044,8 +2068,8 @@ mg_guard() {
   while true; do
     timeout 20 aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
 --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
-    for _sidecar in "\$G"/heartbeat.json "\$G"/repo_status.json "\$G"/*.stacks.json "\$G"/*.python-stacks.txt; do
-      [ -f "\$_sidecar" ] && cp3 "\$_sidecar" "\$P/\${_sidecar##*/}"
+    for s in "\$G"/heartbeat.json "\$G"/repo_status.json "\$G"/*.stacks.json "\$G"/*.python-stacks.txt;do
+      [ -f "\$s" ]&&cp3 "\$s" "\$P/\${s##*/}"||:
     done
     sleep 10
   done ) &

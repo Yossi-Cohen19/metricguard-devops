@@ -1012,7 +1012,8 @@ def excess_items(stderr: str) -> list[str]:
             for repo, newer, old in re.findall(r"(\S+) newer (\d+) s \(.*?\) against attempt (\d+) s", stderr)]
 
 
-def run_preview(checks: Checks, work: Path, out: Path, round_id: str, values: dict[str, str]) -> dict[str, Any] | None:
+def run_preview(checks: Checks, work: Path, out: Path, round_id: str, values: dict[str, str],
+                *, original_corpus: Path | None = None) -> dict[str, Any] | None:
     """The launcher's split preview (it exits before any AWS call), in the
     neutralized child; a call to the stand-in aws fails the check."""
     preview = work / "preview.json"
@@ -1020,8 +1021,8 @@ def run_preview(checks: Checks, work: Path, out: Path, round_id: str, values: di
     write_stub(out)
     before = len(stub_calls(out))
     env = child_env(out, {**values, "MG_PRINT_SPLIT": "1", "MG_PRINT_SPLIT_JSON": str(preview)})
-    done = subprocess.run(["bash", str(LAUNCHER), round_id], cwd=ROOT, env=env, capture_output=True, text=True,
-                          timeout=900, check=False)
+    args = ["bash", str(LAUNCHER), round_id, *(("--supplement-from", str(original_corpus)) if original_corpus else ())]
+    done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, timeout=900, check=False)
     (work / "preview_stdout.txt").write_text(done.stdout + done.stderr)
     calls = stub_calls(out)[before:]
     banner = ">>> Shard plan:"
@@ -1035,7 +1036,8 @@ def run_preview(checks: Checks, work: Path, out: Path, round_id: str, values: di
 
 
 def run_render_child(work: Path, out: Path, round_id: str, values: dict[str, str],
-                     name: str, recovery: tuple[str, str] | None = None) -> tuple[subprocess.CompletedProcess[str], Path, Path, list[str]]:
+                     name: str, recovery: tuple[str, str] | None = None, *,
+                     original_corpus: Path | None = None) -> tuple[subprocess.CompletedProcess[str], Path, Path, list[str]]:
     """The launcher's validate-only render (it exits before any AWS call) in
     the neutralized child with the stand-in aws: the run, the user-data
     folder, its report and the stand-in's calls."""
@@ -1049,6 +1051,8 @@ def run_render_child(work: Path, out: Path, round_id: str, values: dict[str, str
     env = child_env(out, {**values, "MG_VALIDATE_USER_DATA_ONLY": "1", "MG_USER_DATA_DIR": str(folder),
                           "MG_USER_DATA_REPORT": str(report)})
     args = ["bash", str(LAUNCHER), round_id, *(("--recover-from", *recovery) if recovery else ())]
+    if original_corpus is not None:
+        args.extend(("--supplement-from", str(original_corpus)))
     done = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True,
                           timeout=900, check=False)
     (work / f"{name}-render.log").write_text(done.stdout + done.stderr)
@@ -3125,7 +3129,7 @@ def supplement_inventory(
             pin = pins[1].get(name, "")
             if url in inventory or not SHA.fullmatch(pin):
                 raise ValueError(f"S{k}: duplicate repository or missing source pin: {url}")
-            inventory[url] = {"pin": pin, "shard_map_sha256": shard_map(urls), "scanned": scanned,
+            inventory[url] = {"name": name, "pin": pin, "shard_map_sha256": shard_map(urls), "scanned": scanned,
                               "outcome": row.get("outcome"), "status": status}
     if set(inventory) != set(plan["repos"]):
         raise ValueError("the terminal inventory does not cover the original corpus")
@@ -3171,11 +3175,52 @@ def supplement_exclusions(
     return rows
 
 
+def check_supplement_output_paths(checks: Checks, args: argparse.Namespace, out: Path) -> bool:
+    """Resolve the supplement's write targets before opening the original state lock."""
+    try:
+        out = out.resolve()
+        protected = [args.round_folder.resolve(), out]
+        protected.extend(path.resolve() for path in (args.repo_list, args.exclusions) if path is not None)
+        destination = (args.supplement_out or out.with_name(f"{out.name}-supplements")).resolve()
+        final = destination / f"supplement-{args.supplement_round}"
+        work = destination / f"{final.name}.pending"
+        report = args.json
+        paths = [destination, destination / "check_supplement.json", final, work]
+        if report is not None:
+            paths.append(report)
+        for directory in (final, work):
+            if directory.is_dir() and not directory.is_symlink():
+                paths.extend(directory.rglob("*"))
+        links = {}
+        for path in paths:
+            resolved = path.resolve()
+            roots = under_temporary(path, protected)
+            if roots or (path in (final, work) and any(under_temporary(root, [resolved]) for root in protected)):
+                raise ValueError(f"{path} resolves to {resolved} and overlaps original evidence: {protected}")
+            if resolved.is_file() and (info := resolved.stat()).st_nlink > 1:
+                links[info.st_dev, info.st_ino] = path
+        if links:
+            for root in protected:
+                for path in root.rglob("*"):
+                    if (alias := links.get(file_identity(path))) is not None:
+                        raise ValueError(f"{alias} is hard-linked to original evidence: {path}")
+        if report is not None:
+            if under_temporary(report, [final.resolve(), work.resolve()]):
+                raise ValueError(f"--json {report} overlaps the supplement plan or render")
+            args.json = report.resolve()
+        args.supplement_out = destination
+    except (OSError, RuntimeError, ValueError) as exc:
+        return checks.add("supplement_output_paths", False, str(exc), "the supplement output paths")
+    return checks.add("supplement_output_paths", True, f"{destination}: separate from the original evidence",
+                      "the supplement output paths")
+
+
 def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     """Review a fresh same-source subset without changing the original round or issuing a launch."""
     checks = Checks()
     report: dict[str, Any] = {"commands": [], "accepted": [], "notes": []}
     out = args.out.resolve()
+    destination = args.supplement_out
     state, problem = load_state(out)
     if not same_values(checks, state, problem, out, {},
                        ("step1",) if args.step == "1" else ("step1", "between", "step2")):
@@ -3184,7 +3229,6 @@ def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     plan = step_plan(state, args.step)
     engine = state["commit"]
     fresh = args.supplement_round
-    check_round_id(checks, "supplement_round", fresh)
     check_round_binds(checks, fresh, engine, "the original engine")
     used = {state["round1"], state.get("step2", {}).get("round2")}
     checks.add("fresh_round", fresh not in used, f"{fresh}: original checked rounds {sorted(r for r in used if r)}",
@@ -3206,29 +3250,30 @@ def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         if not selected or not data.endswith(b"\n") or any(not url for url in selected):
             raise ValueError("the supplement list must have one original URL per line and a final newline")
         excluded = supplement_exclusions(plan, eligible, selected, args.exclusions, args.exclusions_sha256)
-        colliding = collision_problems(selected)
-        if colliding:
-            raise ValueError("; ".join(colliding))
     except (OSError, ValueError) as exc:
         checks.add("supplement_selection", False, str(exc), "original inventory, pins, list and approval file")
         return checks, report
     checks.add("supplement_selection", True, f"{len(selected)} selected and {len(excluded)} approved omissions",
                "original inventory, pins, list and approval file")
-    work = pending(out, f"supplement-{fresh}")
+    work = pending(destination, f"supplement-{fresh}")
+    original_corpus = work / "original-corpus.txt"
+    original_corpus.write_text("".join(f"{url}\n" for url in plan["repos"]))
     list_copy = work / "repos.txt"
     list_copy.write_bytes(data)
     values = {"MG_REPOS_FILE": str(list_copy), "MG_NUM_SHARDS": str(min(STEP2_SHARDS, len(selected))),
               "MG_SCAN_BRANCH": engine, "MG_SCAN_TIMEOUT": str(SCAN_TIMEOUT_SECONDS),
               "MG_SCAN_SUBNET_SPREAD": state["subnet_spread"], "MG_REPO_PINS_FILE": state_pins(state)["copy"]}
-    preview = run_preview(checks, work, out, fresh, values)
+    preview = run_preview(checks, work, work, fresh, values, original_corpus=original_corpus)
     if preview is None:
         return checks, report
     check_preview_values(checks, preview, fresh, engine, int(values["MG_NUM_SHARDS"]))
-    collisions = collision_names(selected)
+    collisions = collision_names(plan["repos"])
     planned = [s["repos"] for s in preview["shards"]]
     placements = [row for shard in planned for row in shard]
     placed = sorted(row["url"] for row in placements)
-    problems = [row["url"] for row in placements if row["name"] != helper_name(row["url"], collisions)
+    problems = [row["url"] for row in placements if row["url"] not in eligible
+                or row["name"] != eligible[row["url"]]["name"]
+                or pins[1].get(row["name"]) != eligible[row["url"]]["pin"]
                 or type(row["estimate_seconds"]) is not int or not 0 <= row["estimate_seconds"] <= PLAN_LIMIT_SECONDS]
     conflicts = [path for group in planned for path in
                  weight_generator().report_path_conflicts([row["name"] for row in group])]
@@ -3241,7 +3286,7 @@ def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     minutes = max(INSTANCE_FLOOR_MINUTES, rule, launcher_limits_need(weights)[1])
     values["MG_INSTANCE_MAX_MINUTES"] = str(minutes)
     done, rendered, sizes, calls = run_render_child(
-        work, out, fresh, {**values, "MG_SCAN_ATTEMPT_ID": MAX_ATTEMPT}, "supplement",
+        work, work, fresh, {**values, "MG_SCAN_ATTEMPT_ID": MAX_ATTEMPT}, "supplement", original_corpus=original_corpus,
     )
     variants, template_problem = load_template()
     render_problems = [template_problem] if template_problem else []
@@ -3259,12 +3304,14 @@ def supplement(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     checks.add("supplement_render", not done.returncode and not calls and not render_problems,
                f"rc {done.returncode}; {len(calls)} AWS calls; {len(planned)} shards; {render_problems[:6]}", str(sizes))
     if checks.ok:
-        promote(out, f"supplement-{fresh}")
+        promote(destination, f"supplement-{fresh}")
         report["supplement"] = {"round": fresh, "engine": engine, "source_round": plan["round"],
                                 "source_plan_sha256": plan["sha256"], "original_repositories": len(inventory),
                                 "scope": args.scope, "repo_list_sha256": sha256(data), "pins_sha256": pins[0],
+                                "repositories": [{"url": url, "name": eligible[url]["name"], "pin": eligible[url]["pin"]}
+                                                 for url in selected],
                                 "exclusions": excluded, "exclusions_sha256": args.exclusions_sha256,
-                                "plan": str(out / f"supplement-{fresh}" / "preview.json")}
+                                "plan": str(destination / f"supplement-{fresh}" / "preview.json")}
     return checks, report
 
 
@@ -3953,6 +4000,8 @@ def main() -> int:
     extra.add_argument("--step", required=True, choices=("1", "2"), help="the original step")
     extra.add_argument("--round-folder", type=Path, required=True, help="original synced round folder")
     extra.add_argument("--supplement-round", required=True, help="fresh round id for the same engine")
+    extra.add_argument("--supplement-out", type=Path,
+                       help="supplement outputs (default: a sibling named <out>-supplements)")
     extra.add_argument("--scope", required=True, choices=("missing-scans", "held-reports"))
     extra.add_argument("--repo-list", type=Path, required=True, help="ordered URLs selected for the new round")
     extra.add_argument("--exclusions", type=Path, help=f"owner's {SUPPLEMENT_EXCLUSIONS_SCHEMA} file")
@@ -4018,10 +4067,15 @@ def run_checked(args: argparse.Namespace) -> int:
     GIVEN["checker_code_sha256"] = args.checker_code_sha256
     first = Checks()
     empty: dict[str, Any] = {"commands": [], "accepted": [], "notes": []}
+    out = args.out.absolute()
+    if args.subcommand == "supplement":
+        if (not check_round_id(first, "supplement_round", args.supplement_round)
+                or not check_supplement_output_paths(first, args, out)
+                or not check_out_location(first, args.supplement_out)):
+            return print_result(args, first, empty, write_outputs=False)
     if not check_checker_code(first, args.checker_code_sha256):
         return print_result(args, first, empty)
     location = Checks()
-    out = args.out.absolute()
     if not check_out_location(location, out):
         location.items[:0] = first.items
         return print_result(args, location, empty)
@@ -4047,7 +4101,7 @@ def run_checked(args: argparse.Namespace) -> int:
         os.close(fd)
 
 
-def print_result(args: argparse.Namespace, checks: Checks, report: dict[str, Any]) -> int:
+def print_result(args: argparse.Namespace, checks: Checks, report: dict[str, Any], *, write_outputs: bool = True) -> int:
     # Review 1 M2, review 2 C4: on a failure no command and no acceptance
     # reaches the text or the JSON report.
     commands, accepted = report.pop("commands"), report.pop("accepted")
@@ -4066,10 +4120,12 @@ def print_result(args: argparse.Namespace, checks: Checks, report: dict[str, Any
               "accepted_over_limit": accepted, "accepted_unconfirmed_shards": unconfirmed,
               "notes": notes, "commands_not_run": commands}
     text = json.dumps(result, indent=2) + "\n"
-    if out.is_dir() and checks.passed("out_location"):
-        (out / f"check_{args.subcommand}.json").write_text(text)
-    if args.json:
-        args.json.write_text(text)
+    if write_outputs:
+        destination = args.supplement_out if args.subcommand == "supplement" else out
+        if destination.is_dir() and checks.passed("out_location"):
+            (destination / f"check_{args.subcommand}.json").write_text(text)
+        if args.json:
+            args.json.write_text(text)
     for item in checks.items:
         print(f"{item['result'].upper():4} {item['check']}: {item['detail']}")
     for key, value in report.items():
