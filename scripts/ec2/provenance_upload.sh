@@ -312,10 +312,8 @@ mg_finalize_report_provenance() {
       return 1
     fi
   done
-  python3 -m metricguard.core.provenance "$report_dir" \
-    --artifact-status "$artifact_status" \
-    --completion-status "$completion_status" \
-    --source-manifest /tmp/source_manifest.json
+  python3 -m scripts.ec2.shard_repository_outcome finalize-provenance \
+    "$report_dir" "$artifact_status" "$completion_status" /tmp/source_manifest.json
 }
 
 mg_publish_failed_attempt() {

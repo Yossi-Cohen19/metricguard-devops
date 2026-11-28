@@ -16,7 +16,7 @@ import tempfile
 from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from scripts.ec2 import stall_guard
 
@@ -235,7 +235,8 @@ def assess_report(
             payloads.append(None)
             continue
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            with _open_regular_artifact(path) as stream:
+                payload = json.loads(stream.read().decode("utf-8"))
         except Exception as exc:
             raw_problems.append(_failure_detail(path.name, exc))
             payloads.append(None)
@@ -282,13 +283,40 @@ def assess_report(
 
 
 def _log_digest(path: Path) -> str:
-    with path.open("rb") as stream:
+    with _open_regular_artifact(path) as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _failure_detail(name: str, error: Exception) -> str:
     first_line = (str(error).splitlines() or [""])[0]
     return _sanitize(f"{name}: {type(error).__name__}: {first_line}")[:DETAIL_LIMIT]
+
+
+def _nonregular_file_error(mode: int, *, via_link: bool) -> OSError:
+    kind = "symlink target mode" if via_link else "mode"
+    return OSError(f"not a regular file ({kind} {stat.filemode(mode)})")
+
+
+def _open_regular_artifact(path: Path) -> BinaryIO:
+    def opener(filename: str, flags: int) -> int:
+        # A path can change after inventorying it. In particular, an ordinary
+        # read-only open of a FIFO waits for a writer before fstat can run.
+        fd = os.open(filename, flags | os.O_NONBLOCK)
+        try:
+            mode = os.fstat(fd).st_mode
+            if not stat.S_ISREG(mode):
+                raise _nonregular_file_error(mode, via_link=path.is_symlink())
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
+
+    return open(path, "rb", opener=opener)
+
+
+def _copy_regular_artifact(source: Path, destination: Path) -> None:
+    with _open_regular_artifact(source) as src, destination.open("wb") as dst:
+        shutil.copyfileobj(src, dst)
 
 
 def _is_regular_report_half(path: Path) -> bool:
@@ -300,8 +328,7 @@ def _is_regular_report_half(path: Path) -> bool:
     if via_link:
         mode = path.stat().st_mode
     if not stat.S_ISREG(mode):
-        kind = "symlink target mode" if via_link else "mode"
-        raise OSError(f"not a regular file ({kind} {stat.filemode(mode)})")
+        raise _nonregular_file_error(mode, via_link=via_link)
     return True
 
 
@@ -333,7 +360,7 @@ def _stage_report_set(
                         # still establish a foreign binding and refuse the shard.
                         readable = source
                         if draft is not None:
-                            shutil.copyfile(source, copy)
+                            _copy_regular_artifact(source, copy)
                             readable = copy
                 except Exception as exc:
                     raw_problems.append(_failure_detail(source.name, exc))
@@ -377,7 +404,7 @@ def _stage_report_set(
         target.unlink(missing_ok=True)
         try:
             if path.is_file():
-                shutil.copyfile(path, target)
+                _copy_regular_artifact(path, target)
         except OSError as custody_error:
             target.unlink(missing_ok=True)
             raw_problems.append(_failure_detail(path.name, custody_error))
@@ -387,7 +414,32 @@ def _stage_report_set(
                 digest = _log_digest(target)
             except OSError as log_error:
                 raw_problems.append(_failure_detail(path.name, log_error))
-    return "report_set_invalid", raw_problems, None, 0, digest
+    return "report_set_invalid", list(dict.fromkeys(raw_problems)), None, 0, digest
+
+
+def _finalize_report_provenance(
+    report_dir: Path, artifact_status: str, completion_status: str, source_path: Path,
+) -> None:
+    from metricguard.core.atomic_write import atomic_write_bytes
+    from metricguard.core.provenance import stamp_report_directory
+
+    # The stamper reopens by name. Give it only regular files created in a
+    # private directory from descriptors checked at open time.
+    with tempfile.TemporaryDirectory(prefix="mg-report-provenance-") as location:
+        draft = Path(location)
+        for path in sorted(report_dir.glob("mg_*.json")):
+            try:
+                _copy_regular_artifact(path, draft / path.name)
+            except OSError as exc:
+                raise OSError(f"cannot finalize report {path.name}: {exc}") from exc
+        stamped = stamp_report_directory(
+            draft, artifact_status=artifact_status, completion_status=completion_status,
+            source_manifest_path=source_path,
+        )
+        for path in stamped:
+            with _open_regular_artifact(path) as stream:
+                atomic_write_bytes(report_dir / path.name, stream.read())
+    print(f"finalized_report_provenance count={len(stamped)} status={artifact_status}")
 
 
 def _write_mixed(
@@ -513,6 +565,11 @@ def main() -> int:
     partition = commands.add_parser("prepare")
     for argument in ("reports", "repos", "shas", "source", "wrapper", "stage"):
         partition.add_argument(argument, type=Path)
+    finalize = commands.add_parser("finalize-provenance")
+    finalize.add_argument("reports", type=Path)
+    finalize.add_argument("artifact_status")
+    finalize.add_argument("completion_status")
+    finalize.add_argument("source", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "initialize-shas":
@@ -521,6 +578,8 @@ def main() -> int:
             record_sha(args.shas, args.name, args.sha)
         elif args.command == "clone-failed":
             record_clone_failure(args.name, args.code, args.stderr)
+        elif args.command == "finalize-provenance":
+            _finalize_report_provenance(args.reports, args.artifact_status, args.completion_status, args.source)
         else:
             prepare_partition(args.reports, args.repos, args.shas, args.source, args.wrapper, args.stage)
     except (OSError, ValueError, TypeError, KeyError) as exc:
