@@ -98,14 +98,32 @@ mg_s3_sync_retry() {
 }
 
 mg_require_shard_running() {
-  if [ -e /tmp/mg_watchdog_fired ]; then
+  local owner=""
+  if [ -L /tmp/mg_terminal_owner ]; then
+    owner="$(readlink /tmp/mg_terminal_owner)"
+  fi
+  if [ "$owner" = watchdog ] || [ -e /tmp/mg_watchdog_fired ]; then
     FAILURE_REASON=watchdog_timeout
     exit 124
   fi
-  if [ -e /tmp/mg_spot_interrupted ]; then
+  if [ "$owner" = spot ] || [ -e /tmp/mg_spot_interrupted ]; then
     FAILURE_REASON=spot_interrupted
     exit 1
   fi
+}
+
+# The claim stays for the lifetime of this instance attempt. Creating the
+# link publishes the owner's identity atomically before any terminal transfer.
+mg_claim_terminal() {
+  ln -sn "$1" /tmp/mg_terminal_owner 2>/dev/null
+}
+
+mg_claim_finished_terminal() {
+  mg_require_shard_running
+  mg_claim_terminal publication && return 0
+  mg_require_shard_running
+  FAILURE_REASON=terminal_claim_failed
+  exit 1
 }
 
 mg_mixed_upload_failed() {
@@ -124,17 +142,10 @@ mg_finalize_report_partition() {
 }
 
 mg_publish_mixed_marker() {
-  local marker="$1" attempt
-  for attempt in 1 2 3; do
-    mg_require_shard_running
-    if timeout 45 aws s3 cp "$marker" "$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS" \
-        --region "$REGION" --only-show-errors; then
-      mg_require_shard_running
-      return 0
-    fi
-    sleep "$attempt"
-  done
-  mg_mixed_upload_failed mixed_marker
+  local marker="$1"
+  mg_claim_finished_terminal
+  mg_s3_cp_retry "$marker" "$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS" || \
+    mg_mixed_upload_failed mixed_marker
 }
 
 mg_publish_mixed_shard() {
@@ -148,6 +159,14 @@ mg_publish_mixed_shard() {
       export FAILURE_REASON=partition_provenance_finalization_failed
       exit 1
     }
+  # Unstampable halves retain their exact names and bytes under held/reports.
+  # They enter that directory only after the stampable halves are finalized.
+  if [ -d "$stage/held/unstampable" ]; then
+    mv -- "$stage/held/unstampable/"* "$held_reports/" || {
+      export FAILURE_REASON=raw_held_report_staging_failed
+      exit 1
+    }
+  fi
   mg_require_shard_running
   mg_publish_provenance_sidecars "$finished" canonical completed "" finished || \
     mg_mixed_upload_failed provenance
@@ -335,6 +354,8 @@ mg_publish_spot_interruption() {
   local shard_prefix="$1" attempt_id="$2" report_dir="$3" log_file="$4"
   local engine="$5" map_sha="$6" notice="$7"
   local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-spot-interrupted"
+  [ ! -e /tmp/mg_watchdog_fired ] || return 0
+  mg_claim_terminal spot || return 0
   touch /tmp/mg_spot_interrupted
   printf 'SPOT_INTERRUPTED shard=%s requested_engine=%s engine=%s map=%s attempt=%s notice=%s evidence=%s/spot_evidence.tsv\n' \
     "${MG_SCAN_SHARD_ID:-unknown}" "$engine" "${HEAD_SHA:-unverified}" "$map_sha" \

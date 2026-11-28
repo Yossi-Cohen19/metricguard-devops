@@ -211,7 +211,7 @@ for url in "${SHARD_REPOS[@]}"; do
 
   FAILURE_REASON=repository_pin_or_checkout_invalid
   [ -d "$dest/.git" ] || exit 1
-  pin=$(printf '%s\n' "$REPO_PINS" | awk -v n="$name" '$1==n {print $2; exit}')
+  pin=$(awk -v n="$name" '$1==n {print $2; exit}' <<<"$REPO_PINS")
   if [ -n "$pin" ]; then
     echo "[PIN] $name -> $pin"
     pin_rc=0
@@ -571,6 +571,7 @@ if [ ! -f "$SHARD_MIXED_MARKER" ]; then
   if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
     mg_stop_live_scan_uploader
   fi
+  mg_claim_finished_terminal
   mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" || {
     export FAILURE_REASON="done_marker_upload_failed"
     printf '%s\n' done_marker > /tmp/mg_upload_failure_stage
@@ -579,7 +580,7 @@ if [ ! -f "$SHARD_MIXED_MARKER" ]; then
 fi
 
 trap - EXIT
-touch /tmp/mg_deadline_cancelled
+touch /tmp/mg_deadline_cancelled || true
 # Cancel the preparatory uploader by its recorded sleep PID. The independent
 # hard shutdown arm stays alive until the machine actually terminates.
 if [ -r /run/mg_ec2_watchdog_sleep.pid ]; then
@@ -591,6 +592,7 @@ wait "${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
 kill "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 wait "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 
-echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=${SHARD_SUCCESS} — shutting down ==="
-trap - EXIT
-shutdown -h now
+echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=${SHARD_SUCCESS} — shutting down ===" || true
+# Publication is committed. The hard deadline still shuts down the instance
+# if the immediate request fails.
+shutdown -h now || { echo "WARN: shutdown request failed; hard deadline remains armed" >&2 || true; }

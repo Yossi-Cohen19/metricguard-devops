@@ -209,8 +209,9 @@ def _check_report_provenance(
 def assess_report(
     report_dir: Path, name: str, entry: dict[str, Any], source_digest: str,
     source_root: Path | None,
-) -> tuple[str | None, list[str], RepositoryHealth | None, int]:
+) -> tuple[str | None, list[str], RepositoryHealth | None, int, set[str]]:
     """Check a named set once, preserving full typed diagnostics."""
+    from metricguard.core.report_kinds import is_developer_report, is_public_report
     from scripts.audit.public_report_corpus import (
         DEVELOPER_REPORT_KIND,
         PUBLIC_REPORT_KIND,
@@ -222,30 +223,50 @@ def assess_report(
     public_path, dev_path, _, _ = paths
     local = [f"{path.name}:missing_or_empty" for path in paths
              if not path.is_file() or not path.stat().st_size]
-    payloads = [_load_json(path, local) if path.is_file() else None for path in paths[:2]]
-    if any(payload is None and path.exists()
-           for path, payload in zip(paths[:2], payloads)):
-        raise ValueError(f"{name}: existing JSON report cannot be stamped")
-    for path, payload in zip(paths[:2], payloads):
-        if payload is not None:
+    payloads = []
+    unstampable = set()
+    for path in paths[:2]:
+        if not path.is_file():
+            payloads.append(None)
+            continue
+        try:
+            payload = _load_json(path, local)
+        except UnicodeDecodeError as exc:
+            local.append(f"{path.name}:invalid_json:{type(exc).__name__}")
+            payload = None
+        if payload is None:
+            unstampable.add(path.name)
+        else:
+            provenance = payload.get("provenance")
+            if not isinstance(provenance, dict) or not isinstance(provenance.get("artifact"), dict):
+                local.append(f"{path.name}:missing_artifact_provenance")
+                unstampable.add(path.name)
+                payloads.append(None)
+                continue
             _check_report_provenance(payload, path, name, entry, source_digest)
+        payloads.append(payload)
     public, developer = payloads
-    if public is not None and developer is not None:
+    if public is not None and (
+        public.get("report_kind") != PUBLIC_REPORT_KIND or not is_public_report(public, public_path)
+    ):
+        local.append(f"{public_path.name}:public_report_shape_invalid")
+    if developer is None:
+        return "report_set_invalid", local, None, 0, unstampable
+    if developer.get("report_kind") != DEVELOPER_REPORT_KIND or not is_developer_report(developer):
+        local.append(f"{dev_path.name}:developer_report_shape_invalid")
+        return "report_set_invalid", local, None, 0, unstampable
+    if public is not None:
         scan = public.get("scan")
         if (
-            public.get("report_kind") != PUBLIC_REPORT_KIND
-            or developer.get("report_kind") != DEVELOPER_REPORT_KIND
-            or not isinstance(scan, dict)
+            not isinstance(scan, dict)
             or not isinstance(scan.get("scan_id"), str) or not scan["scan_id"]
             or scan["scan_id"] != developer.get("scan_id")
             or scan.get("repository_commit") != entry["repository_commit"]
         ):
             local.append(f"{name}:public_developer_pair_invalid")
-    if developer is None:
-        return "report_set_invalid", local, None, 0
     health, ssa_problems, blocks = _validate_report_health(developer, dev_path, source_root)
     reason = "report_set_invalid" if local else "ssa_receipt_invalid" if ssa_problems else None
-    return reason, local + ssa_problems, health, blocks
+    return reason, local + ssa_problems, health, blocks, unstampable
 
 
 def _write_mixed(
@@ -323,14 +344,16 @@ def _stage_report_partition(
     if extra:
         raise ValueError(f"unexpected report inventory: {', '.join(extra)}")
     outcomes, diagnostics, healths = [], {}, {}
+    unstampable = set()
     total_blocks = 0
     digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     for row in status["repos"]:
         name = row["name"]
         if name in eligible:
-            reason, problems, health, blocks = assess_report(
+            reason, problems, health, blocks, raw_reports = assess_report(
                 report_dir, name, entries[name], digest, source_root,
             )
+            unstampable.update(raw_reports)
             outcome = "held" if reason else "published"
             if problems:
                 diagnostics[name] = problems
@@ -352,7 +375,11 @@ def _stage_report_partition(
         for name in scan_artifact_names(row["name"]):
             source_file = report_dir / name
             if source_file.is_file():
-                shutil.copyfile(source_file, stage / directory / "reports" / name)
+                target = stage / directory / "reports"
+                if name in unstampable:
+                    target = stage / "held" / "unstampable"
+                    target.mkdir(exist_ok=True)
+                shutil.copyfile(source_file, target / name)
     stall_guard.write_json(stage / "repository_health.json", diagnostics)
     _write_mixed(stage, status, outcomes)
     print(f"finished_with_exceptions scanned={len(eligible)} held={len(diagnostics)}")

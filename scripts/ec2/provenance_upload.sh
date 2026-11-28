@@ -161,6 +161,7 @@ mg_write_shard_provenance() {
   local artifact_status="$1"
   local completion_status="$2"
   local output="${3:-/tmp/shard_provenance.json}"
+  local partition="${4:-}"
   local manifest_status="missing"
   local manifest_sha256=""
   local engine_revision="${HEAD_SHA:-${MG_ENGINE_COMMIT:-}}"
@@ -170,7 +171,7 @@ mg_write_shard_provenance() {
     manifest_sha256=$(sha256sum /tmp/source_manifest.json | awk '{print $1}')
   fi
   python3 - "$output" "$artifact_status" "$completion_status" \
-    "$manifest_status" "$manifest_sha256" "$engine_revision" <<'PY'
+    "$manifest_status" "$manifest_sha256" "$engine_revision" "$partition" <<'PY'
 import json
 import os
 import sys
@@ -182,6 +183,7 @@ import sys
     manifest_status,
     manifest_sha256,
     engine_revision,
+    partition,
 ) = sys.argv[1:]
 document = {
     "schema_version": "metricguard.shard_provenance.v1",
@@ -206,7 +208,7 @@ document = {
         "shard_map_sha256": os.environ.get("MG_SCAN_SHARD_MAP_SHA256", ""),
     },
     "sidecars": {
-        "repo_shas": os.path.isfile("/tmp/repo_shas.json"),
+        "repo_shas": partition != "held" and os.path.isfile("/tmp/repo_shas.json"),
         "source_manifest": os.path.isfile("/tmp/source_manifest.json"),
         "activation": os.path.isfile("/tmp/mg_activation_status.json"),
         "ssa_build": os.path.isfile("/tmp/ssa_build_provenance.json"),
@@ -269,7 +271,8 @@ mg_publish_provenance_sidecars() {
       return 1
     }
   fi
-  mg_write_shard_provenance "$artifact_status" "$completion_status" || return 1
+  mg_write_shard_provenance "$artifact_status" "$completion_status" \
+    /tmp/shard_provenance.json "$partition" || return 1
   mg_upload_required_sidecar \
     /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json" || return 1
   mg_upload_optional_sidecar \
