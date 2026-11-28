@@ -9,10 +9,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 from collections import Counter
+from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -217,7 +219,7 @@ def _check_report_provenance(
 
 def assess_report(
     paths: list[Path], name: str, entry: dict[str, Any], source_digest: str,
-    source_root: Path | None,
+    source_root: Path | None, report_inputs: list[Path | None], raw_problems: list[str],
 ) -> tuple[str | None, list[str], RepositoryHealth | None, int, set[str]]:
     """Check a named set once, preserving full typed diagnostics."""
     from metricguard.core.report_kinds import is_developer_report, is_public_report
@@ -225,15 +227,19 @@ def assess_report(
     from scripts.ec2.validate_ts_ssa_shard_health import _validate_report_health
 
     public_path, dev_path, _, _ = paths
-    local = [f"{path.name}:missing_or_empty" for path in paths
-             if not path.is_file() or not path.stat().st_size]
+    local = []
     payloads = []
     unstampable = set()
-    for path in paths[:2]:
-        if not path.is_file():
+    for path in report_inputs:
+        if path is None:
             payloads.append(None)
             continue
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            raw_problems.append(_failure_detail(path.name, exc))
+            payloads.append(None)
+            continue
         if not isinstance(payload, dict):
             local.append(f"{path.name}:root_not_object")
             unstampable.add(path.name)
@@ -247,6 +253,10 @@ def assess_report(
             continue
         _check_report_provenance(payload, path, name, entry, source_digest)
         payloads.append(payload)
+    if raw_problems:
+        return "report_set_invalid", raw_problems, None, 0, unstampable
+    local[:0] = [f"{path.name}:missing_or_empty" for path in paths
+                 if not path.is_file() or not path.stat().st_size]
     public, developer = payloads
     if public is not None and (
         public.get("report_kind") != PUBLIC_REPORT_KIND or not is_public_report(public, public_path)
@@ -281,6 +291,20 @@ def _failure_detail(name: str, error: Exception) -> str:
     return _sanitize(f"{name}: {type(error).__name__}: {first_line}")[:DETAIL_LIMIT]
 
 
+def _is_regular_report_half(path: Path) -> bool:
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    via_link = stat.S_ISLNK(mode)
+    if via_link:
+        mode = path.stat().st_mode
+    if not stat.S_ISREG(mode):
+        kind = "symlink target mode" if via_link else "mode"
+        raise OSError(f"not a regular file ({kind} {stat.filemode(mode)})")
+    return True
+
+
 def _stage_report_set(
     paths: list[Path], name: str, entry: dict[str, Any], source_digest: str,
     source_root: Path | None, source_path: Path, stage: Path, *, bind_log: bool,
@@ -289,61 +313,81 @@ def _stage_report_set(
 
     finished, held = (stage / partition / "reports" for partition in ("finished", "held"))
     log_name = paths[-1].name
+    raw_problems: list[str] = []
     try:
-        with tempfile.TemporaryDirectory(dir=stage) as scratch:
-            draft = Path(scratch)
-            staged = [draft / path.name for path in paths]
-            for source, copy in zip(paths, staged, strict=True):
-                if source.is_file():
-                    shutil.copyfile(source, copy)
+        with ExitStack() as cleanup:
+            try:
+                draft = Path(cleanup.enter_context(tempfile.TemporaryDirectory(dir=stage)))
+            except Exception as exc:
+                raw_problems.append(_failure_detail(name, exc))
+                draft = None
+            staged = [draft / path.name for path in paths] if draft is not None else paths
+            report_inputs = []
+            for index, (source, copy) in enumerate(zip(paths, staged, strict=True)):
+                report_half = index < 2
+                readable = None
+                try:
+                    regular = _is_regular_report_half(source) if report_half else source.is_file()
+                    if regular:
+                        # If the draft cannot take the bytes, the source can
+                        # still establish a foreign binding and refuse the shard.
+                        readable = source
+                        if draft is not None:
+                            shutil.copyfile(source, copy)
+                            readable = copy
+                except Exception as exc:
+                    raw_problems.append(_failure_detail(source.name, exc))
+                if report_half:
+                    report_inputs.append(readable)
             reason, problems, health, blocks, unstampable = assess_report(
-                staged, name, entry, source_digest, source_root,
+                staged, name, entry, source_digest, source_root, report_inputs, raw_problems,
             )
-            target = held if reason else finished
-            # Shape refusals can leave one stampable half. Keep the refused
-            # bytes away from the engine's strict JSON stamping glob.
-            unstamped = {path: path.with_name(f".{path.name}.raw")
-                         for path in staged[:2] if path.name in unstampable}
-            for path, raw in unstamped.items():
-                path.replace(raw)
-            if any(path.is_file() for path in staged[:2]):
-                stamp_report_directory(
-                    draft, artifact_status="diagnostic-only" if reason else "canonical",
-                    completion_status="failed" if reason else "completed",
-                    source_manifest_path=source_path,
-                )
-            for path, raw in unstamped.items():
-                raw.replace(path)
-            log = draft / log_name
-            digest = _log_digest(log) if bind_log and log.is_file() else None
-            for artifact in staged:
-                if artifact.is_file():
-                    artifact.replace(target / artifact.name)
-        return reason, problems, health, blocks, digest
+            if not raw_problems and draft is not None:
+                target = held if reason else finished
+                # Shape refusals can leave one stampable half. Keep the refused
+                # bytes away from the engine's strict JSON stamping glob.
+                unstamped = {path: path.with_name(f".{path.name}.raw")
+                             for path in staged[:2] if path.name in unstampable}
+                for path, raw in unstamped.items():
+                    path.replace(raw)
+                if any(path.is_file() for path in staged[:2]):
+                    stamp_report_directory(
+                        draft, artifact_status="diagnostic-only" if reason else "canonical",
+                        completion_status="failed" if reason else "completed",
+                        source_manifest_path=source_path,
+                    )
+                for path, raw in unstamped.items():
+                    raw.replace(path)
+                log = draft / log_name
+                digest = _log_digest(log) if bind_log and log.is_file() else None
+                for artifact in staged:
+                    if artifact.is_file():
+                        artifact.replace(target / artifact.name)
+                return reason, problems, health, blocks, digest
     except ShardProvenanceError:
         raise
     except Exception as exc:
-        # Refuse the entire set and record the original error. Stamping only
-        # touched the draft, so even a failure after a write keeps both originals.
-        problems = [_failure_detail(", ".join(path.name for path in paths[:2]), exc)]
-        digest = None
-        for path in paths:
-            (finished / path.name).unlink(missing_ok=True)
-            target = held / path.name
+        raw_problems.append(_failure_detail(", ".join(path.name for path in paths[:2]), exc))
+    # Stamping only touched the draft. Keep each readable original even if
+    # another path was unusable or a write to the draft had already succeeded.
+    digest = None
+    for path in paths:
+        (finished / path.name).unlink(missing_ok=True)
+        target = held / path.name
+        target.unlink(missing_ok=True)
+        try:
+            if path.is_file():
+                shutil.copyfile(path, target)
+        except OSError as custody_error:
             target.unlink(missing_ok=True)
+            raw_problems.append(_failure_detail(path.name, custody_error))
+            continue
+        if bind_log and path.name == log_name and target.is_file():
             try:
-                if path.is_file():
-                    shutil.copyfile(path, target)
-            except OSError as custody_error:
-                target.unlink(missing_ok=True)
-                problems.append(_failure_detail(path.name, custody_error))
-                continue
-            if bind_log and path.name == log_name and target.is_file():
-                try:
-                    digest = _log_digest(target)
-                except OSError as log_error:
-                    problems.append(_failure_detail(path.name, log_error))
-        return "report_set_invalid", problems, None, 0, digest
+                digest = _log_digest(target)
+            except OSError as log_error:
+                raw_problems.append(_failure_detail(path.name, log_error))
+    return "report_set_invalid", raw_problems, None, 0, digest
 
 
 def _write_mixed(

@@ -164,14 +164,19 @@ mg_write_shard_provenance() {
   local partition="${4:-}"
   local manifest_status="missing"
   local manifest_sha256=""
+  local ssa_build_sha256=""
   local engine_revision="${HEAD_SHA:-${MG_ENGINE_COMMIT:-}}"
 
   if [ -s /tmp/source_manifest.json ]; then
     manifest_status="present"
     manifest_sha256=$(sha256sum /tmp/source_manifest.json | awk '{print $1}')
   fi
+  if [ -f /tmp/ssa_build_provenance.json ]; then
+    ssa_build_sha256=$(sha256sum /tmp/ssa_build_provenance.json) || return 1
+    ssa_build_sha256="${ssa_build_sha256%% *}"
+  fi
   python3 - "$output" "$artifact_status" "$completion_status" \
-    "$manifest_status" "$manifest_sha256" "$engine_revision" "$partition" <<'PY'
+    "$manifest_status" "$manifest_sha256" "$engine_revision" "$partition" "$ssa_build_sha256" <<'PY'
 import json
 import os
 import sys
@@ -184,6 +189,7 @@ import sys
     manifest_sha256,
     engine_revision,
     partition,
+    ssa_build_sha256,
 ) = sys.argv[1:]
 document = {
     "schema_version": "metricguard.shard_provenance.v1",
@@ -211,7 +217,8 @@ document = {
         "repo_shas": partition != "held" and os.path.isfile("/tmp/repo_shas.json"),
         "source_manifest": os.path.isfile("/tmp/source_manifest.json"),
         "activation": os.path.isfile("/tmp/mg_activation_status.json"),
-        "ssa_build": os.path.isfile("/tmp/ssa_build_provenance.json"),
+        "ssa_build": bool(ssa_build_sha256),
+        **({"ssa_build_sha256": ssa_build_sha256} if ssa_build_sha256 else {}),
         "ssa_health": os.path.isfile("/tmp/ssa_health.txt"),
     },
 }
@@ -298,6 +305,13 @@ mg_finalize_report_provenance() {
   local report_dir="$1"
   local artifact_status="$2"
   local completion_status="$3"
+  local path
+  for path in "$report_dir"/mg_*.json; do
+    if { [ -e "$path" ] || [ -L "$path" ]; } && [ ! -f "$path" ]; then
+      echo "ERROR: cannot finalize non-regular report ${path##*/}" >&2
+      return 1
+    fi
+  done
   python3 -m metricguard.core.provenance "$report_dir" \
     --artifact-status "$artifact_status" \
     --completion-status "$completion_status" \
