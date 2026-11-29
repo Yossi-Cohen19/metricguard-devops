@@ -168,8 +168,12 @@ mkdir -p "$REPOS_DIR"
 
 echo "=== Cloning ${#SHARD_REPOS[@]} repos for shard S${SHARD} ==="
 SHAS_FILE=/tmp/repo_shas.json
-echo "{" > "$SHAS_FILE"
-shas_first=1
+FAILURE_REASON=repository_inventory_invalid
+python3 -m scripts.ec2.shard_repository_outcome initialize-shas \
+  "$SHAS_FILE" "$REPOS_DIR" "${SHARD_REPOS[@]}"
+CLONE_STAGE=$(mktemp -d /opt/MetricGuard/.source-clone.XXXXXX)
+export MG_SHARD_CLONE_ERRORS="${MG_GUARD_DIR}/clone_errors.json"
+eligible_repositories=()
 for url in "${SHARD_REPOS[@]}"; do
   name=$(basename "$url" .git)
   for collision in $COLLISION_NAMES; do
@@ -179,55 +183,80 @@ for url in "${SHARD_REPOS[@]}"; do
       break
     fi
   done
-  dest="$REPOS_DIR/$name"
-  if [ -d "$dest/.git" ]; then
-    echo "[SKIP] $name"
-  else
-    echo "[CLONE] $name ..."
-    mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
-      git clone --depth 1 "$url" "$dest" || {
-      FAILURE_REASON="repository_clone_failed"
-      echo "ERROR: $name clone failed; scan not started"
-      exit 1
-    }
+  dest="$CLONE_STAGE/$name"
+  clone_stderr="$CLONE_STAGE/stderr"
+  clone_result="$CLONE_STAGE/exit_code"
+  echo "[CLONE] $name ..."
+  FAILURE_REASON=repository_clone_failed
+  clone_rc=0
+  mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+    bash -c 'git clone --depth 1 "$1" "$2" 2>"$3" || {
+      rc=$?; printf "%s\n" "$rc" >"$4"; exit "$rc"
+    }' bash "$url" "$dest" "$clone_stderr" "$clone_result" || clone_rc=$?
+  mg_require_shard_running
+  if [ "$clone_rc" -ne 0 ]; then
+    # Only a Git failure recorded by the guarded child is repository-local.
+    # A guard timeout, a launch error or a signal keeps the shard failure.
+    if ! { [ "$clone_rc" -lt 124 ] || [ "$clone_rc" -eq 128 ]; } || \
+      [ ! -s "$clone_result" ] || [ "$(cat "$clone_result")" != "$clone_rc" ]; then
+      exit "$clone_rc"
+    fi
+    python3 -m scripts.ec2.shard_repository_outcome clone-failed "$name" "$clone_rc" "$clone_stderr"
+    rm -rf -- "$dest"
+    rm -f -- "$clone_stderr" "$clone_result"
+    echo "[CLONE_FAILED] $name (rc=$clone_rc)"
+    continue
   fi
-  pin=$(printf '%s\n' "$REPO_PINS" | awk -v n="$name" '$1==n {print $2; exit}')
+  rm -f -- "$clone_stderr" "$clone_result"
+
+  FAILURE_REASON=repository_pin_or_checkout_invalid
+  [ -d "$dest/.git" ] || exit 1
+  pin=$(awk -v n="$name" '$1==n {print $2; exit}' <<<"$REPO_PINS")
   if [ -n "$pin" ]; then
-    if [ ! -d "$dest/.git" ]; then
-      echo "ERROR: pin requested for $name but the clone is absent"
-      exit 1
-    fi
     echo "[PIN] $name -> $pin"
-    if ! mg_guard "pin-fetch-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --depth 1 origin "$pin" 2>/dev/null; then
+    pin_rc=0
+    mg_guard "pin-fetch-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+      git -C "$dest" fetch --depth 1 origin "$pin" 2>/dev/null || pin_rc=$?
+    mg_require_shard_running
+    [ "$pin_rc" -ne 124 ] || exit 124
+    if [ "$pin_rc" -ne 0 ]; then
       echo "[PIN] shallow fetch missed $pin; unshallowing $name"
-      mg_guard "pin-unshallow-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --unshallow 2>/dev/null || \
-        mg_guard "pin-all-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" fetch --all || true
+      pin_rc=0
+      mg_guard "pin-unshallow-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+        git -C "$dest" fetch --unshallow 2>/dev/null || pin_rc=$?
+      mg_require_shard_running
+      [ "$pin_rc" -ne 124 ] || exit 124
+      if [ "$pin_rc" -ne 0 ]; then
+        pin_rc=0
+        mg_guard "pin-all-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+          git -C "$dest" fetch --all || pin_rc=$?
+        mg_require_shard_running
+        [ "$pin_rc" -ne 124 ] || exit 124
+      fi
     fi
-    mg_guard "pin-checkout-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" git -C "$dest" checkout --detach "$pin" || {
-      echo "ERROR: $name cannot check out pinned commit $pin"
-      exit 1
-    }
-    got=$(git -C "$dest" rev-parse HEAD)
-    [ "$got" = "$pin" ] || {
-      echo "ERROR: $name HEAD $got != pin $pin"
-      exit 1
-    }
+    mg_guard "pin-checkout-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+      git -C "$dest" checkout --detach "$pin" || {
+        echo "ERROR: $name cannot check out pinned commit $pin"
+        exit 1
+      }
   fi
-  if [ -d "$dest/.git" ]; then
-    sha=$(git -C "$dest" rev-parse HEAD 2>/dev/null || echo "unknown")
-    if [ "$shas_first" -eq 1 ]; then
-      shas_first=0
-    else
-      echo "," >> "$SHAS_FILE"
-    fi
-    printf '  "%s": "%s"' "$name" "$sha" >> "$SHAS_FILE"
-  fi
+  mg_require_shard_running
+  sha=$(git -C "$dest" rev-parse HEAD)
+  [ -z "$pin" ] || [ "$sha" = "$pin" ] || {
+    echo "ERROR: $name HEAD $sha != pin $pin"
+    exit 1
+  }
+  mv "$dest" "$REPOS_DIR/$name"
+  python3 -m scripts.ec2.shard_repository_outcome record-sha "$SHAS_FILE" "$name" "$sha"
+  eligible_repositories+=("$name")
 done
-echo "" >> "$SHAS_FILE"
-echo "}" >> "$SHAS_FILE"
-# The source corpus's repository names are launcher-controlled basenames.
-# shellcheck disable=SC2012
-echo "=== Repos cloned: $(ls -d "$REPOS_DIR"/*/ 2>/dev/null | wc -l), SHAs captured ==="
+rmdir "$CLONE_STAGE"
+if [ -z "${eligible_repositories[0]:-}" ]; then
+  FAILURE_REASON=no_repositories_cloned
+  exit 1
+fi
+FAILURE_REASON=bootstrap_or_upload_failure
+echo "=== Repos cloned: ${#eligible_repositories[@]}, SHAs captured ==="
 
 SUBMOD_REC=/tmp/mg_submodules.json
 # Use the same clock and absolute deadline as stall_guard.py. Each guarded
@@ -291,7 +320,7 @@ export MG_SOURCE_MANIFEST_ID="${ROUND}/S${SHARD}/${ATTEMPT_ID}/source_manifest.j
 mg_guard source-manifest "$MG_BUILD_IDLE_SECONDS" "$MG_BUILD_MAX_SECONDS" \
   bash -c 'source /opt/MetricGuard/scripts/ec2/provenance_upload.sh; mg_create_source_manifest "$@"' bash \
   "$SHAS_FILE" /tmp/source_manifest.json "$REPOS_DIR" "$MG_SOURCE_MANIFEST_ID" \
-  "$SUBMOD_REC" 1 "$SHARD_COUNT" || {
+  "$SUBMOD_REC" 1 "${#eligible_repositories[@]}" "${eligible_repositories[@]}" || {
     FAILURE_REASON="source_provenance_preflight_failed"
     echo "ERROR: source state cannot be published canonically; scan not started"
     exit 1
@@ -428,11 +457,20 @@ mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || ex
 mg_stop_incremental_report_uploader "$REPORT_DIR" "$REPORT_PROGRESS_PREFIX"
 
 REPORT_COUNT=$(find "$REPORT_DIR" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
-set +e
-SSA_HEALTH_RESULT=$(mg_guard health-validation 300 1800 python3 scripts/ec2/validate_ts_ssa_shard_health.py \
-  "$REPORT_DIR" "$SHARD_COUNT" --source-root "$REPOS_DIR")
-SSA_HEALTH_EXIT=$?
-set -e
+SHARD_PARTITION_DIR=$(mktemp -d /tmp/mg-shard-partition.XXXXXX)
+SHARD_WRAPPER_LOG="/var/log/metricguard-shard-S${SHARD}-active.log"
+SSA_HEALTH_EXIT=0
+# A nonzero wrapper has no authority to grant repository publication.
+shard_wrapper_completed() { [ "$SCAN_EXIT" -eq 0 ]; }
+if shard_wrapper_completed; then
+  SSA_HEALTH_RESULT=$(mg_guard health-validation 300 1800 \
+    python3 -m scripts.ec2.shard_repository_outcome prepare \
+    "$REPORT_DIR" "$REPOS_DIR" "$SHAS_FILE" /tmp/source_manifest.json \
+    "$SHARD_WRAPPER_LOG" "$SHARD_PARTITION_DIR") || SSA_HEALTH_EXIT=$?
+else
+  SSA_HEALTH_RESULT=$(mg_guard health-validation 300 1800 python3 scripts/ec2/validate_ts_ssa_shard_health.py \
+    "$REPORT_DIR" "$SHARD_COUNT" --source-root "$REPOS_DIR") || SSA_HEALTH_EXIT=$?
+fi
 echo "=== Reports: executive=${REPORT_COUNT} expected=${SHARD_COUNT} ==="
 echo "=== SSA health: ${SSA_HEALTH_RESULT} ==="
 printf '%s\n' "$SSA_HEALTH_RESULT" >/tmp/ssa_health.txt
@@ -451,21 +489,25 @@ set -e
 # shellcheck disable=SC2034
 PROVENANCE_EXIT_PREFIX="$FAILURE_PREFIX"
 SHARD_SUCCESS=0
-if [ "$SCAN_EXIT" -eq 0 ] && \
-   [ "$REPORT_COUNT" -eq "$SHARD_COUNT" ] && \
-   [ "$SSA_HEALTH_EXIT" -eq 0 ]; then
-  SHARD_SUCCESS=1
+SHARD_MIXED_MARKER="$SHARD_PARTITION_DIR/_FINISHED_WITH_EXCEPTIONS"
+if shard_wrapper_completed && [ "$SSA_HEALTH_EXIT" -eq 0 ]; then
+  if [ -f "$SHARD_MIXED_MARKER" ]; then
+    SHARD_SUCCESS=1
+  elif [ "$REPORT_COUNT" -eq "$SHARD_COUNT" ]; then
+    SHARD_SUCCESS=1
+  fi
 fi
 
-if [ "$SHARD_SUCCESS" -eq 1 ]; then
-  [ ! -e /tmp/mg_watchdog_fired ] || {
-    FAILURE_REASON="watchdog_timeout"
-    exit 124
-  }
-  mg_finalize_report_provenance "$REPORT_DIR" canonical completed || {
-    FAILURE_REASON="canonical_provenance_finalization_failed"
-    exit 1
-  }
+mg_require_shard_running
+# Stop the rolling root-status writer before publishing either terminal snapshot.
+if [ "$SHARD_SUCCESS" -eq 1 ] && [ -n "${LIVE_LOG_UPLOAD_PID:-}" ]; then
+  kill "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
+  wait "$LIVE_LOG_UPLOAD_PID" 2>/dev/null || true
+  LIVE_LOG_UPLOAD_PID=""
+fi
+if [ "$SHARD_SUCCESS" -eq 1 ] && [ -f "$SHARD_MIXED_MARKER" ]; then
+  mg_publish_mixed_shard "$SHARD_PARTITION_DIR" "$SHARD_WRAPPER_LOG"
+elif [ "$SHARD_SUCCESS" -eq 1 ]; then
   mg_s3_cp_retry /tmp/repo_shas.json "$SHARD_PREFIX/repo_shas.json" || {
     FAILURE_REASON="canonical_repo_shas_upload_failed"
     printf '%s\n' repo_shas > /tmp/mg_upload_failure_stage
@@ -477,7 +519,7 @@ if [ "$SHARD_SUCCESS" -eq 1 ]; then
     printf '%s\n' provenance > /tmp/mg_upload_failure_stage
     exit 1
   }
-  mg_s3_sync_retry "$REPORT_DIR/" "$SHARD_PREFIX/" || {
+  mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
     FAILURE_REASON="canonical_report_upload_failed"
     printf '%s\n' reports > /tmp/mg_upload_failure_stage
     exit 1
@@ -507,31 +549,48 @@ else
   FAILURE_REASON="scan_or_ssa_health_failed reports=${REPORT_COUNT} exit=${SCAN_EXIT} ssa_health=${SSA_HEALTH_RESULT}"
   exit 1
 fi
-mg_s3_cp_retry /var/log/metricguard-shard-S"${SHARD}"-active.log \
-  "$SHARD_PREFIX/shard-S${SHARD}.log" || true
-if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
-  timeout 15 aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
-    "$SHARD_PREFIX/scan_task_slow_census.jsonl" --region "$REGION" --only-show-errors || true
+if [ ! -f "$SHARD_MIXED_MARKER" ]; then
+  mg_s3_cp_retry /var/log/metricguard-shard-S"${SHARD}"-active.log \
+    "$SHARD_PREFIX/shard-S${SHARD}.log" || true
+  if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
+    timeout 15 aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
+      "$SHARD_PREFIX/scan_task_slow_census.jsonl" --region "$REGION" --only-show-errors || true
+  fi
+  if [ -n "$MG_M2_S3_CACHE" ] && [ -d /home/ec2-user/.m2/repository ]; then
+    timeout 900 aws s3 sync /home/ec2-user/.m2/repository "$MG_M2_S3_CACHE" \
+      --size-only --region "$REGION" --quiet || echo "WARN: m2 cache sync-back failed"
+  fi
+  python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" DONE
+  mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
+  mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
 fi
-if [ -n "$MG_M2_S3_CACHE" ] && [ -d /home/ec2-user/.m2/repository ]; then
-  timeout 900 aws s3 sync /home/ec2-user/.m2/repository "$MG_M2_S3_CACHE" \
-    --size-only --region "$REGION" --quiet || echo "WARN: m2 cache sync-back failed"
-fi
-python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" DONE
-mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
-mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
-[ ! -e /tmp/mg_watchdog_fired ] || exit 124
+
 if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
   mg_stop_live_scan_uploader
 fi
-mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" || {
-  export FAILURE_REASON="done_marker_upload_failed"
-  printf '%s\n' done_marker > /tmp/mg_upload_failure_stage
-  exit 1
-}
+mg_claim_finished_terminal
+terminal_exit=0
+if [ -f "$SHARD_MIXED_MARKER" ]; then
+  terminal_status="$SHARD_PARTITION_DIR/repo_status.json"
+  terminal_destination="$SHARD_PREFIX/_FINISHED_WITH_EXCEPTIONS"
+  mg_s3_cp_retry "$SHARD_MIXED_MARKER" "$terminal_destination" ||
+    mg_reconcile_finished_marker "$SHARD_MIXED_MARKER" "$terminal_destination" mixed_marker ||
+    terminal_exit=1
+else
+  terminal_status="${MG_GUARD_DIR}/repo_status.json"
+  mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" ||
+    mg_reconcile_finished_marker /tmp/shard_done "$SHARD_PREFIX/_DONE" done_marker ||
+    terminal_exit=1
+fi
+if [ "$terminal_exit" -ne 0 ]; then
+  # The marker might be present. Disarm the EXIT writer before status or teardown.
+  trap - EXIT
+  mg_record_terminal_unconfirmed "$terminal_status"
+  SHARD_SUCCESS=0
+fi
 
 trap - EXIT
-touch /tmp/mg_deadline_cancelled
+touch /tmp/mg_deadline_cancelled || true
 # Cancel the preparatory uploader by its recorded sleep PID. The independent
 # hard shutdown arm stays alive until the machine actually terminates.
 if [ -r /run/mg_ec2_watchdog_sleep.pid ]; then
@@ -543,6 +602,11 @@ wait "${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
 kill "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 wait "${SPOT_WATCH_PID:-}" 2>/dev/null || true
 
-echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=${SHARD_SUCCESS} — shutting down ==="
-trap - EXIT
-shutdown -h now
+echo "=== r953+r954+r955 Combined Shard S${SHARD} finished success=${SHARD_SUCCESS} — shutting down ===" || true
+# Terminal processing is finished. The hard deadline still shuts down the
+# instance if the immediate request fails.
+shutdown -h now || { echo "WARN: shutdown request failed; hard deadline remains armed" >&2 || true; }
+
+if [ "$terminal_exit" -ne 0 ]; then
+  exit "$terminal_exit"
+fi

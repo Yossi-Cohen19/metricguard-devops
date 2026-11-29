@@ -20,7 +20,7 @@ mg_create_source_manifest() {
   local expected_repositories="${7:-0}"
   local python_bin="${MG_PROVENANCE_PYTHON:-${VIRTUAL_ENV:+$VIRTUAL_ENV/bin/python}}"
   python_bin="${python_bin:-python3}"
-  "$python_bin" - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" "$require_canonical_source" "$expected_repositories" <<'PY'
+  "$python_bin" - "$shas_path" "$output_path" "$repos_dir" "$manifest_id" "$submodule_record" "$require_canonical_source" "$expected_repositories" "${@:8}" <<'PY'
 import json
 import re
 import subprocess
@@ -29,7 +29,7 @@ from pathlib import Path
 
 from metricguard.core.provenance import source_line_ending_receipt
 
-shas_path, output_path, repos_dir, manifest_id, submodule_record, require_canonical, expected = sys.argv[1:]
+shas_path, output_path, repos_dir, manifest_id, submodule_record, require_canonical, expected, *eligible = sys.argv[1:]
 if require_canonical not in {"0", "1"}:
     raise SystemExit("invalid canonical source preflight mode")
 with open(shas_path, encoding="utf-8") as handle:
@@ -41,6 +41,12 @@ if require_canonical == "1" and (
     not expected.isdecimal() or int(expected) <= 0 or len(repo_shas) != int(expected)
 ):
     evidence_errors.append("repository count does not match expected shard membership")
+if eligible and (
+    len(set(eligible)) != len(eligible)
+    or set(repo_shas) != set(eligible)
+    or {path.name for path in Path(repos_dir).iterdir() if path.is_dir()} != set(eligible)
+):
+    evidence_errors.append("repository names do not match verified shard membership")
 
 # submodules_by_repo stays {} when no record path was passed; it becomes a
 # populated mapping (possibly empty per repo) once the bootstrap has run.
@@ -155,16 +161,22 @@ mg_write_shard_provenance() {
   local artifact_status="$1"
   local completion_status="$2"
   local output="${3:-/tmp/shard_provenance.json}"
+  local partition="${4:-}"
   local manifest_status="missing"
   local manifest_sha256=""
+  local ssa_build_sha256=""
   local engine_revision="${HEAD_SHA:-${MG_ENGINE_COMMIT:-}}"
 
   if [ -s /tmp/source_manifest.json ]; then
     manifest_status="present"
     manifest_sha256=$(sha256sum /tmp/source_manifest.json | awk '{print $1}')
   fi
+  if [ -f /tmp/ssa_build_provenance.json ]; then
+    ssa_build_sha256=$(sha256sum /tmp/ssa_build_provenance.json) || return 1
+    ssa_build_sha256="${ssa_build_sha256%% *}"
+  fi
   python3 - "$output" "$artifact_status" "$completion_status" \
-    "$manifest_status" "$manifest_sha256" "$engine_revision" <<'PY'
+    "$manifest_status" "$manifest_sha256" "$engine_revision" "$partition" "$ssa_build_sha256" <<'PY'
 import json
 import os
 import sys
@@ -176,6 +188,8 @@ import sys
     manifest_status,
     manifest_sha256,
     engine_revision,
+    partition,
+    ssa_build_sha256,
 ) = sys.argv[1:]
 document = {
     "schema_version": "metricguard.shard_provenance.v1",
@@ -200,10 +214,11 @@ document = {
         "shard_map_sha256": os.environ.get("MG_SCAN_SHARD_MAP_SHA256", ""),
     },
     "sidecars": {
-        "repo_shas": os.path.isfile("/tmp/repo_shas.json"),
+        "repo_shas": partition != "held" and os.path.isfile("/tmp/repo_shas.json"),
         "source_manifest": os.path.isfile("/tmp/source_manifest.json"),
         "activation": os.path.isfile("/tmp/mg_activation_status.json"),
-        "ssa_build": os.path.isfile("/tmp/ssa_build_provenance.json"),
+        "ssa_build": bool(ssa_build_sha256),
+        **({"ssa_build_sha256": ssa_build_sha256} if ssa_build_sha256 else {}),
         "ssa_health": os.path.isfile("/tmp/ssa_health.txt"),
     },
 }
@@ -247,6 +262,7 @@ mg_publish_provenance_sidecars() {
   local artifact_status="$2"
   local completion_status="$3"
   local ssa_build_destination="${4:-${destination_prefix}/ssa_build_provenance.json}"
+  local partition="${5:-}"
 
   if [ "$artifact_status" = "canonical" ]; then
     [ -s /tmp/source_manifest.json ] || {
@@ -262,13 +278,20 @@ mg_publish_provenance_sidecars() {
       return 1
     }
   fi
-  mg_write_shard_provenance "$artifact_status" "$completion_status"
+  mg_write_shard_provenance "$artifact_status" "$completion_status" \
+    /tmp/shard_provenance.json "$partition" || return 1
   mg_upload_required_sidecar \
     /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json" || return 1
   mg_upload_optional_sidecar \
     /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || return 1
-  mg_upload_optional_sidecar \
-    /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || return 1
+  if [ "$partition" != held ]; then
+    mg_upload_optional_sidecar \
+      /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || return 1
+    if [ -n "${MG_SHARD_CLONE_ERRORS:-}" ]; then
+      mg_upload_optional_sidecar "$MG_SHARD_CLONE_ERRORS" \
+        "${destination_prefix}/clone_errors.json" || return 1
+    fi
+  fi
   mg_upload_optional_sidecar \
     /tmp/mg_activation_status.json \
     "${destination_prefix}/mg_activation_status.json" || return 1
@@ -282,10 +305,15 @@ mg_finalize_report_provenance() {
   local report_dir="$1"
   local artifact_status="$2"
   local completion_status="$3"
-  python3 -m metricguard.core.provenance "$report_dir" \
-    --artifact-status "$artifact_status" \
-    --completion-status "$completion_status" \
-    --source-manifest /tmp/source_manifest.json
+  local path
+  for path in "$report_dir"/mg_*.json; do
+    if { [ -e "$path" ] || [ -L "$path" ]; } && [ ! -f "$path" ]; then
+      echo "ERROR: cannot finalize non-regular report ${path##*/}" >&2
+      return 1
+    fi
+  done
+  python3 -m scripts.ec2.shard_repository_outcome finalize-provenance \
+    "$report_dir" "$artifact_status" "$completion_status" /tmp/source_manifest.json
 }
 
 mg_publish_failed_attempt() {
