@@ -151,13 +151,6 @@ COUNTS_RULING = "YOSSI-DECISIONS-APPROVED-2026-11-26"
 LAUNCHER_FILE = "scripts/ec2/open_ec2_active_findings_scan.sh"
 SHARD_HELPER = "scripts/ec2/run_active_findings_shard.sh"
 SHARD_OUTCOME_HELPER = "scripts/ec2/shard_repository_outcome.py"
-# Bind the separate outcome helper when the producer uses it. A missing
-# helper then fails the digest even if the file was removed from the checkout.
-OUTCOME_CODE = (
-    ((SHARD_OUTCOME_HELPER, "run by the shard helper for clone and publication outcomes"),)
-    if (ROOT / SHARD_HELPER).is_file() and Path(SHARD_OUTCOME_HELPER).stem in (ROOT / SHARD_HELPER).read_text()
-    else ()
-)
 LAUNCH_CODE = (
     (LAUNCHER_FILE, "the launcher (every byte; its generated weight table replaced by one fixed placeholder line)"),
     ("scripts/ec2/stall_guard.py", "embedded in the user data (GUARD_PAYLOAD, launcher :283) and run on the instance"),
@@ -165,7 +158,7 @@ LAUNCH_CODE = (
     ("scripts/ec2/preflight_helper_identity.py", "run by the launcher before a launch (:1479)"),
     ("scripts/ec2/preflight_integration_completeness.py", "run by the launcher before a launch (:1492)"),
     (SHARD_HELPER, "sourced by the user data after pinned checkout"),
-    *OUTCOME_CODE,
+    (SHARD_OUTCOME_HELPER, "run by the shard helper and provenance uploader for clone and publication outcomes"),
     ("scripts/ec2/provenance_upload.sh", "sourced by the user data (:2051)"),
     ("scripts/ec2/active_findings_artifact_upload.sh", "sourced by the user data (:2053)"),
     ("scripts/oss_scan_simple.sh", "run by the shard helper for each repository; applies MG_SCAN_TIMEOUT"),
@@ -199,6 +192,7 @@ NOT_LAUNCH_CODE = {
     "scripts/ec2/preflight_toolchain_frontier.py": "not run by the launcher or the shard helper",
     "metricguard/__init__.py": ENGINE_NOTE + "; " + PLANNER_NOTE,
     "metricguard/core/__init__.py": ENGINE_NOTE + "; " + PLANNER_NOTE,
+    "metricguard/core/atomic_write.py": ENGINE_NOTE + " (imported by shard_repository_outcome.py); " + PLANNER_NOTE,
     "metricguard/core/ssa_health_contract.py": ENGINE_NOTE + " (imported by validate_ts_ssa_shard_health.py)",
     "metricguard/core/config.py": ENGINE_NOTE + "; " + PLANNER_NOTE,
     "metricguard/core/report_kinds.py": ENGINE_NOTE + "; " + PLANNER_NOTE,
