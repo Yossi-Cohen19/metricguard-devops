@@ -3176,11 +3176,25 @@ def supplement_exclusions(
 
 
 def check_supplement_output_paths(checks: Checks, args: argparse.Namespace, out: Path) -> bool:
-    """Resolve the supplement's write targets before opening the original state lock."""
+    """Keep the supplement's inputs and outputs separate from the original evidence."""
     try:
         out = out.resolve()
-        protected = [args.round_folder.resolve(), out]
-        protected.extend(path.resolve() for path in (args.repo_list, args.exclusions) if path is not None)
+        original = [args.round_folder.resolve(), out]
+        inputs = {}
+        for option, path in (("--repo-list", args.repo_list), ("--exclusions", args.exclusions)):
+            if path is None:
+                continue
+            resolved = path.resolve()
+            roots = under_temporary(resolved, original)
+            if roots:
+                raise ValueError(f"{option} {path} resolves to {resolved} inside original evidence: {roots}")
+            if resolved.is_file() and (info := resolved.stat()).st_nlink > 1:
+                for root in original:
+                    for source in root.rglob("*"):
+                        if not source.is_symlink() and file_identity(source) == (info.st_dev, info.st_ino):
+                            raise ValueError(f"{option} {path} is hard-linked to original evidence: {source}")
+            inputs[option] = resolved
+        protected = [*original, *inputs.values()]
         destination = (args.supplement_out or out.with_name(f"{out.name}-supplements")).resolve()
         final = destination / f"supplement-{args.supplement_round}"
         work = destination / f"{final.name}.pending"
@@ -3194,7 +3208,7 @@ def check_supplement_output_paths(checks: Checks, args: argparse.Namespace, out:
         links = {}
         for path in paths:
             resolved = path.resolve()
-            roots = under_temporary(path, protected)
+            roots = under_temporary(resolved, protected)
             if roots or (path in (final, work) and any(under_temporary(root, [resolved]) for root in protected)):
                 raise ValueError(f"{path} resolves to {resolved} and overlaps original evidence: {protected}")
             if resolved.is_file() and (info := resolved.stat()).st_nlink > 1:
@@ -3205,9 +3219,12 @@ def check_supplement_output_paths(checks: Checks, args: argparse.Namespace, out:
                     if (alias := links.get(file_identity(path))) is not None:
                         raise ValueError(f"{alias} is hard-linked to original evidence: {path}")
         if report is not None:
-            if under_temporary(report, [final.resolve(), work.resolve()]):
+            resolved = report.resolve()
+            if under_temporary(resolved, [final.resolve(), work.resolve()]):
                 raise ValueError(f"--json {report} overlaps the supplement plan or render")
-            args.json = report.resolve()
+            args.json = resolved
+        args.repo_list = inputs["--repo-list"]
+        args.exclusions = inputs.get("--exclusions")
         args.supplement_out = destination
     except (OSError, RuntimeError, ValueError) as exc:
         return checks.add("supplement_output_paths", False, str(exc), "the supplement output paths")
