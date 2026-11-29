@@ -8,7 +8,7 @@
 # minutes since its last sync — so a grinding Go SSA shard is visibly alive
 # even though its live.log only syncs periodically.
 #
-# Exit: 0 when all shards carry _DONE; 1 for scan/upload failure; 4 for spot loss.
+# Exit: 0 all done, 1 scan/upload failure, 2 unconfirmed, 4 spot loss, 5 mixed.
 # VS Code: Cmd+Shift+P -> Tasks: Run Task -> "Round Progress (S3)".
 set -euo pipefail
 
@@ -16,6 +16,8 @@ CURRENT="${HOME}/.metricguard/current_scan"
 [ -r "$CURRENT" ] || { echo "ERROR: $CURRENT not found (no active round?)"; exit 2; }
 # shellcheck disable=SC1090
 source "$CURRENT"
+# shellcheck disable=SC1091
+source "$(dirname "${BASH_SOURCE[0]}")/tail_shard_s3_monitor.sh"
 ROUND="${1:-$ROUND}"
 BUCKET="s3://metricguard-mega-scans-REDACTED"
 : "${NUM_SHARDS:=40}"
@@ -33,6 +35,13 @@ while true; do
   failed_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_FAILED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
   upload_failed_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_UPLOAD_FAILED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
   spot_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_SPOT_INTERRUPTED$' | grep -oE "shard-S[0-9]+" | sort -u || true)
+  mixed_list=$(echo "$listing" | grep -E 'shard-S[0-9]+/_FINISHED_WITH_EXCEPTIONS$' | grep -oE "shard-S[0-9]+" | sort -u || true)
+  conflicts=$(printf '%s\n' "$done_list" "$failed_list" "$upload_failed_list" "$spot_list" "$mixed_list" |
+    sort | uniq -d | grep . || true)
+  if [ -n "$conflicts" ]; then
+    echo "Unconfirmed terminal state (competing markers): $conflicts" >&2
+    exit 2
+  fi
   done_n=$(echo "$done_list" | grep -c . || true)
 
   echo ""
@@ -46,12 +55,18 @@ while true; do
   echo "FAILED:${failed_only:- none}"
   echo "UPLOAD_FAILED:${upload_failed_list:- none}"
   echo "SPOT_INTERRUPTED:${spot_list:- none}"
+  for s in $mixed_list; do
+    aws s3 cp "$BUCKET/$ROUND/$s/_FINISHED_WITH_EXCEPTIONS" - \
+      --region "${REGION:-us-east-1}" --only-show-errors |
+      metricguard_display_mixed_marker "${s#shard-}" "$ROUND" || exit 2
+  done
 
   running=""
   for n in $(seq 1 "$NUM_SHARDS"); do
     s="shard-S${n}"
     if ! echo "$done_list" | grep -qx "$s" && ! echo "$failed_list" | grep -qx "$s" && \
-       ! echo "$upload_failed_list" | grep -qx "$s" && ! echo "$spot_list" | grep -qx "$s"; then
+       ! echo "$upload_failed_list" | grep -qx "$s" && ! echo "$spot_list" | grep -qx "$s" && \
+       ! echo "$mixed_list" | grep -qx "$s"; then
       running="$running $s"
     fi
   done
@@ -68,6 +83,10 @@ while true; do
     if [ -n "$failed_only" ]; then
       echo "Round finished with failed shards:${failed_only}"
       exit 1
+    fi
+    if [ -n "$mixed_list" ]; then
+      echo "Round finished with exceptions: $mixed_list"
+      exit 5
     fi
     echo "ROUND COMPLETE: all ${NUM_SHARDS} shards _DONE."
     exit 0

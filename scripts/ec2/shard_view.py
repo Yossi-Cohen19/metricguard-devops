@@ -29,7 +29,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 try:
-    shard_marker_message = importlib.import_module("scripts.audit.public_report_corpus").shard_marker_message
+    report_corpus = importlib.import_module("scripts.audit.public_report_corpus")
+    shard_marker_message = report_corpus.shard_marker_message
     metricguard = importlib.import_module("metricguard")
     assert Path(metricguard.__file__).resolve().is_relative_to(ROOT)
     render_dashboard = importlib.import_module("metricguard.ux.ui_state").render_dashboard
@@ -48,7 +49,10 @@ PROGRESS = re.compile(r"\b(?:SCAN_PROGRESS|SCAN_PHASE_PROGRESS|SCAN_PHASE)\b")
 CHATTER = re.compile(
     r"^(?:Completed [0-9.]+ [A-Za-z]+/[0-9.]+ [A-Za-z]+ .*remaining\r? ?upload: .*|upload: .+ to s3://.+)$"
 )
-MARKERS = (("_SPOT_INTERRUPTED", 4), ("_UPLOAD_FAILED", 1), ("_FAILED", 1), ("_DONE", 0))
+MARKERS = (
+    ("_SPOT_INTERRUPTED", 4), ("_UPLOAD_FAILED", 1), ("_FAILED", 1), ("_DONE", 0),
+    (report_corpus.MIXED_MARKER, 5),
+)
 # Clock-only changes in a worker heartbeat are not evidence of completed work.
 _VOLATILE_PROGRESS = re.compile(
     r"\b(?:timestamp|eta|phase_elapsed_s|elapsed_seconds|elapsed_s|elapsed)=(?:'[^']*'|\"[^\"]*\"|\S+)"
@@ -145,7 +149,10 @@ class ObjectCache:
             if isinstance(row, dict)
             and isinstance(row.get("Key"), str)
             and row["Key"].startswith(self.prefix)
-            and ("/" not in row["Key"][len(self.prefix) :] or row["Key"].endswith(".scan_log"))
+            and (
+                "/" not in row["Key"][len(self.prefix) :]
+                or row["Key"].endswith((".scan_log", "-finished/repo_status.json"))
+            )
         }
         changed = objects != self.objects
         self.objects = objects
@@ -607,10 +614,12 @@ def tail_wrapper(args: argparse.Namespace, cache: ObjectCache, transport: ShardT
                         received += chunk
                         emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
-                emit(("\n" if line_open else "") + f"{args.shard}: {terminal[0]}\n")
+                description = scan.stream.terminal_description(terminal[0])
+                emit(("\n" if line_open else "") + f"{args.shard}: {description}\n")
                 if scan.stream.coverage_status == "unavailable":
                     print("Terminal log coverage unavailable: session gap or unreconciled final receipt.", file=sys.stderr)
-                    return 2
+                    if terminal[1] != 5:
+                        return 2
                 if scan.stream.coverage_status == "unknown":
                     print("Terminal log coverage unknown: legacy producer has no final receipt.", file=sys.stderr)
                 return terminal[1]
@@ -1224,21 +1233,51 @@ class ViewerStream:
         bodies: dict[str, bytes | None] | None = None,
     ) -> tuple[str, int] | None:
         objects = cache.objects if inventory is None else inventory
-        for name, code in MARKERS:
-            if name not in objects:
-                continue
-            body = mapping(cache.get(name) if bodies is None else bodies.get(name))
-            if "schema_version" in body:
-                try:
-                    shard_marker_message(json.dumps(body))
-                except ValueError:
-                    continue  # Retry invalid/torn terminal publications.
-            if "attempt_identity" in body or self.version is not None:
-                if not self.match(body, advance=True):
-                    continue
-            self.terminal_body = body
-            return name, code
-        return None
+        present = [(name, code) for name, code in MARKERS if name in objects]
+        if len(present) != 1:
+            return None
+        name, code = present[0]
+        raw = cache.get(name) if bodies is None else bodies.get(name)
+        if raw is None:
+            return None
+        if name == report_corpus.MIXED_MARKER:
+            prefix = getattr(cache, "prefix", "").rstrip("/").split("/")
+            if len(prefix) != 2 or not prefix[1].startswith("shard-"):
+                return None
+
+            def read(key: str) -> bytes | None:
+                if key not in objects:
+                    return None
+                payload = raw if key == name else cache.get(key)
+                if isinstance(cache, ObjectCache) and cache.seen.get(key) != objects[key]:
+                    return None
+                return payload
+
+            try:
+                mixed = report_corpus.bind_mixed_terminal(
+                    [name], read, round_name=prefix[0], shard_name=prefix[1].removeprefix("shard-"),
+                )
+            except ValueError:
+                return None
+            body = mixed["marker"]
+        else:
+            try:
+                shard_marker_message(raw.decode())
+            except ValueError:
+                return None
+            body = mapping(raw)
+        if ("attempt_identity" in body or self.version is not None) and not self.match(body, advance=True):
+            return None
+        self.terminal_body = body
+        return name, code
+
+    def terminal_description(self, marker: str) -> str:
+        if marker != report_corpus.MIXED_MARKER:
+            return marker
+        body = self.terminal_body
+        counts = " ".join(f"{key}={value}" for key, value in body["counts"].items())
+        outcomes = " ".join(f"{row['name']}={row['outcome']}" for row in body["repos"])
+        return f"{marker} {counts} repositories [{outcomes}]"
 
 
 def terminal_log_pair(
@@ -1360,7 +1399,12 @@ def receipt_log_pair(
 
     candidates = [key]
     launch = receipt.get("shard_attempt", "")
-    if isinstance(launch, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", launch):
+    if stream.terminal_body.get("schema_version") == "metricguard.shard_terminal.v2":
+        outcome = next(
+            row["outcome"] for row in stream.terminal_body["repos"] if row["name"] == stream.version[0]
+        )
+        candidates = [report_corpus.mixed_report_prefix({"marker": stream.terminal_body}, outcome) + key]
+    elif isinstance(launch, str) and re.fullmatch(r"[A-Za-z0-9_.-]+", launch):
         candidates += [
             f"attempt-{launch}-{kind}/reports/{key}"
             for kind in ("failed", "spot-interrupted", "upload-failed", "in-progress")
@@ -1915,10 +1959,11 @@ def main() -> int:
                     live = None
                 if scan_text and not scan_text.endswith("\n"):
                     sys.stdout.write("\n")  # Status separator, outside the canonical transcript.
-                print(f"{args.shard}: {marker}")
+                print(f"{args.shard}: {scan_lines.stream.terminal_description(marker)}")
                 if scan_lines.stream.coverage_status == "unavailable":
                     print("Terminal log coverage unavailable: session gap or unreconciled final receipt.", file=sys.stderr)
-                    return 2
+                    if result != 5:
+                        return 2
                 if scan_lines.stream.coverage_status == "unknown":
                     print("Terminal log coverage unknown: legacy producer has no final receipt.", file=sys.stderr)
                 return result

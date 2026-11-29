@@ -8,29 +8,45 @@ metricguard_terminal_shard_marker() {
   local shard_id="${3:?shard id is required}"
   local bucket="${MG_SCAN_S3_BUCKET:-metricguard-mega-scans-REDACTED}"
   local prefix="s3://${bucket}/${round}/shard-${shard_id}"
-  local marker_body
+  local marker marker_body found="" body=""
+  for marker in _SPOT_INTERRUPTED _UPLOAD_FAILED _FAILED _DONE _FINISHED_WITH_EXCEPTIONS; do
+    if marker_body=$(aws s3 cp "${prefix}/${marker}" - --region "${region}" 2>/dev/null); then
+      if [ -n "$found" ]; then
+        echo "${shard_id}: competing terminal markers ($found and $marker)" >&2
+        return 2
+      fi
+      found="$marker"
+      body="$marker_body"
+    fi
+  done
+  case "$found" in
+    _SPOT_INTERRUPTED) printf '%s\n%s: SPOT INTERRUPTED\n' "$body" "$shard_id"; return 4 ;;
+    _UPLOAD_FAILED) printf '%s\n%s: UPLOAD FAILED\n' "$body" "$shard_id"; return 1 ;;
+    _FAILED) printf '%s\n%s: FAILED\n' "$body" "$shard_id"; return 1 ;;
+    _DONE) printf '%s\n%s: COMPLETE\n' "$body" "$shard_id"; return 0 ;;
+    _FINISHED_WITH_EXCEPTIONS)
+      printf '%s' "$body" | metricguard_display_mixed_marker "$shard_id" "$round" || return 2
+      return 5 ;;
+    *) return 3 ;;
+  esac
+}
 
-  if marker_body=$(aws s3 cp "${prefix}/_SPOT_INTERRUPTED" - --region "${region}" 2>/dev/null); then
-    echo "${marker_body}"
-    echo "${shard_id}: SPOT INTERRUPTED"
-    return 4
-  fi
-  if marker_body=$(aws s3 cp "${prefix}/_UPLOAD_FAILED" - --region "${region}" 2>/dev/null); then
-    echo "${marker_body}"
-    echo "${shard_id}: UPLOAD FAILED"
-    return 1
-  fi
-  if marker_body=$(aws s3 cp "${prefix}/_FAILED" - --region "${region}" 2>/dev/null); then
-    echo "${marker_body}"
-    echo "${shard_id}: FAILED"
-    return 1
-  fi
-  if marker_body=$(aws s3 cp "${prefix}/_DONE" - --region "${region}" 2>/dev/null); then
-    echo "${marker_body}"
-    echo "${shard_id}: COMPLETE"
-    return 0
-  fi
-  return 3
+metricguard_display_mixed_marker() {
+  local root
+  root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 2
+  PYTHONPATH="$root${PYTHONPATH:+:$PYTHONPATH}" python3 -B -c '
+import sys
+from scripts.audit.public_report_corpus import decode_mixed_marker
+shard, round_name = sys.argv[1:]
+try:
+    marker = decode_mixed_marker(sys.stdin.buffer.read())
+    if (marker["shard"], marker["round"]) != (shard, round_name):
+        raise ValueError("marker names another round or shard")
+except ValueError as exc:
+    sys.exit(f"{shard}: unconfirmed mixed terminal marker ({exc})")
+counts = " ".join(f"{key}={value}" for key, value in marker["counts"].items())
+print(f"{shard}: _FINISHED_WITH_EXCEPTIONS present {counts} (publication custody unverified)")
+' "${1:?shard id is required}" "${2:?round is required}"
 }
 
 metricguard_filter_live_log() {
@@ -122,7 +138,7 @@ metricguard_monitor_shard_via_s3() {
 
   echo "SSH is unavailable; monitoring ${shard_id} through EC2 state and S3 markers."
   echo "Streaming ${live_log} when new bytes arrive."
-  echo "Terminal markers: _DONE, _FAILED, _UPLOAD_FAILED, _SPOT_INTERRUPTED."
+  echo "Terminal markers: _DONE, _FAILED, _UPLOAD_FAILED, _SPOT_INTERRUPTED, _FINISHED_WITH_EXCEPTIONS."
   echo "----"
 
   download=$(mktemp "/tmp/metricguard-${shard_id}-tail.XXXXXX") || return 2
