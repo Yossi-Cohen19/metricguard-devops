@@ -279,7 +279,6 @@ USER_DATA_REPORT="${MG_USER_DATA_REPORT:-}"
 USER_DATA_DIR="${MG_USER_DATA_DIR:-}"
 if [ -n "$USER_DATA_DIR" ]; then
   [ "$VALIDATE_USER_DATA_ONLY" = "1" ] || { echo "ERROR: MG_USER_DATA_DIR requires validation-only." >&2; exit 2; }
-  mkdir -p "$USER_DATA_DIR" || exit 2
 fi
 if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo "ERROR: MG_USER_DATA_REPORT requires MG_VALIDATE_USER_DATA_ONLY=1." >&2
@@ -299,7 +298,14 @@ USER_DATA_WARNING_BYTES=$((
 # The checker compares this interpreter receipt in both the render and its
 # guarded launch command. The paths here are local and never enter user data.
 LAUNCH_PYTHON=$(command -v python3) || { echo "ERROR: python3 is missing from PATH." >&2; exit 2; }
-PYTHON_ID=$("$LAUNCH_PYTHON" -I -B -c 'import hashlib,json,os,pathlib,sys; p=os.path.realpath(sys.executable); print(json.dumps([p,sys.version,hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()]))') || exit 2
+PYTHON_ID=$("$LAUNCH_PYTHON" -I -B -c 'import hashlib,json,os,pathlib,sys; p=os.path.realpath(sys.executable); print(json.dumps([p,sys.version,hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()]))') || {
+  echo "ERROR: cannot hash the launch interpreter ($LAUNCH_PYTHON)." >&2
+  exit 2
+}
+if ! [[ "$PYTHON_ID" =~ ,\ \"[0-9a-f]{64}\"\]$ ]]; then
+  echo "ERROR: invalid SHA-256 in the launch interpreter receipt ($LAUNCH_PYTHON)." >&2
+  exit 2
+fi
 printf 'Launcher Python: %s\n' "$PYTHON_ID"
 
 # Embed the actual guard, rather than a second bootstrap implementation.
@@ -1018,16 +1024,52 @@ CORPUS_REPOS=("${REPOS[@]}")
 # A targeted list uses the same balancer. One repository per shard preserves
 # list order, since the checked step-1 plan assigns each repository by line.
 if [ -n "${MG_REPOS_FILE:-}" ]; then
-  [ -r "${MG_REPOS_FILE}" ] || { echo "ERROR: MG_REPOS_FILE not readable: ${MG_REPOS_FILE}" >&2; exit 2; }
+  _repo_list_contents=$(cat -- "$MG_REPOS_FILE") || {
+    echo "ERROR: MG_REPOS_FILE not readable: $MG_REPOS_FILE" >&2
+    exit 2
+  }
   REPOS=()
   while IFS= read -r _u || [ -n "$_u" ]; do
     case "$_u" in https://*) REPOS+=("$_u");; esac
-  done < "${MG_REPOS_FILE}"
-  [ "${#REPOS[@]}" -gt 0 ] || { echo "ERROR: MG_REPOS_FILE has no https:// URLs" >&2; exit 2; }
+  done <<< "$_repo_list_contents"
+  [ -n "${REPOS[0]:-}" ] || { echo "ERROR: MG_REPOS_FILE has no https:// URLs" >&2; exit 2; }
   NUM_SHARDS="${MG_NUM_SHARDS:-28}"
   [ "${NUM_SHARDS}" -gt "${#REPOS[@]}" ] && NUM_SHARDS="${#REPOS[@]}"
   echo ">>> MG_REPOS_FILE override: ${#REPOS[@]} repos across ${NUM_SHARDS} shards (targeted scan)"
 fi
+
+# Both tools emit the same single record when hashing stdin. Always feed
+# stdin, including for files, so filenames never enter the digest record.
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256_COMMAND=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  SHA256_COMMAND=(shasum -a 256)
+else
+  echo "ERROR: install sha256sum or shasum (SHA-256) and put it on the launcher PATH." >&2
+  exit 2
+fi
+
+hash_input() {
+  local output digest
+  # Read with NUL as delimiter to reject it before command substitution.
+  # Preserve the newline so extra records cannot be stripped away.
+  if ! output=$("${SHA256_COMMAND[@]}" | (
+    if IFS= read -r -d '' record; then
+      printf 'NUL in digest output'
+    else
+      printf '%s.' "$record"
+    fi
+  )); then
+    echo "ERROR: SHA-256 failed for $1 using ${SHA256_COMMAND[0]}." >&2
+    return 2
+  fi
+  digest=${output%$'  -\n.'}
+  if ! [[ "$output" == "$digest"$'  -\n.' && "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: invalid SHA-256 output for $1 from ${SHA256_COMMAND[0]}." >&2
+    return 2
+  fi
+  printf '%s\n' "$digest"
+}
 
 # ── Repository lists travel through S3, not user data (L118d) ──
 # Each shard's repos.txt is uploaded and read back before its launch; the
@@ -1038,7 +1080,7 @@ fi
 # round before any clone (run_active_findings_shard.sh); keeping that check out
 # of user data keeps the payload under the 90% line with 40-character rounds.
 CORPUS_KEY="${ROUND}/_corpus.txt"
-CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | shasum -a 256 | awk '{print $1}')
+CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | hash_input 'repository corpus') || exit 2
 
 # ── MG_REPO_PINS_FILE — pin each clone to an exact commit (default: OFF) ──
 # A round that must reproduce an EARLIER round's exact source lines (a re-scan
@@ -1071,7 +1113,7 @@ for name, sha in sorted(raw.items()):
         sys.exit(f"MG_REPO_PINS_FILE: unsafe repo name {name!r}")
     print(f"{name} {sha}")
 ' "${MG_REPO_PINS_FILE}")" || exit 2
-  REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | shasum -a 256 | awk '{print $1}')
+  REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | hash_input "MG_REPO_PINS_FILE ($MG_REPO_PINS_FILE)") || exit 2
   REPO_PINS_ENV=$'\n'"export MG_REPO_PINS_SHA256=$REPO_PINS_SHA256"
   REPO_PINS_PROVENANCE='"repo_pins_sha256":"%s",'
   REPO_PINS_PROVENANCE_ARG=" \"\$MG_REPO_PINS_SHA256\""
@@ -1402,6 +1444,23 @@ if [ -n "$CHECKED_SEQUENCE" ] && ! [[ "$ONLY_SHARDS" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
+shard_repo_list() {
+  local member
+  for member in ${SHARD_MEMBERS[$(( $1 - 1 ))]}; do
+    printf '%s\n' "${REPOS[$member]}" || return 2
+  done
+}
+
+# Resolve every selected map before render outputs, preflight receipts or AWS.
+# Recovery and launch then use the same validated digest for each shard.
+declare -a SHARD_MAP_HASHES
+for ((_shard=1; _shard<=NUM_SHARDS; _shard++)); do
+  if [ -n "$ONLY_SHARDS" ]; then
+    case " $ONLY_SHARDS " in *" $_shard "*) ;; *) continue ;; esac
+  fi
+  SHARD_MAP_HASHES[_shard]=$(shard_repo_list "$_shard" | hash_input "shard S$_shard repository list") || exit 2
+done
+
 
 # The out-of-corpus repo-list check runs from the engine checkout's shard
 # helper; refuse an engine commit that predates it (L118e C1). No AWS call.
@@ -1495,6 +1554,8 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   _render_args=("$ROUND")
   if [ -n "$CHECKED_SEQUENCE" ]; then
     _render_args+=(--recover-from "$CHECKED_PRIOR_ATTEMPT" "$CHECKED_SEQUENCE")
+  elif [ -n "$ORIGINAL_REPOS_FILE" ]; then
+    _render_args+=(--supplement-from "$ORIGINAL_REPOS_FILE")
   fi
   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
     bash "$0" "${_render_args[@]}" || {
@@ -1543,29 +1604,26 @@ declare -a RECOVERY_PRIOR_MARKERS
 declare -a RECOVERY_PRIOR_ARCHIVES
 declare -a USER_DATA_WARNING_ROWS
 USER_DATA_WARNING_ROWS=()
+declare -a RENDERED_SHARDS RENDERED_PAYLOADS RENDERED_REPORT_ROWS
 
-if [ -n "$USER_DATA_REPORT" ]; then
-  printf 'round_id\tengine_sha\tattempt_id\tshard\trepo_count\tbytes\tlimit_bytes\twarning_threshold_bytes\tpercent\tstatus\n' \
-    > "$USER_DATA_REPORT" || {
-      echo "ERROR: cannot initialize user-data report: $USER_DATA_REPORT" >&2
-      exit 2
-    }
-fi
-
-# MG_ONLY_SHARDS was normalized and validated before AWS preflight above.
-
-shard_repo_list() {
-  for _list_member in ${SHARD_MEMBERS[$(( $1 - 1 ))]}; do
-    printf '%s\n' "${REPOS[$_list_member]}"
-  done
-}
-
-shard_map_sha() {
-  _map_shard="$1"
-  _map_idx=$(( _map_shard - 1 ))
-  for _map_member in ${SHARD_MEMBERS[$_map_idx]}; do
-    printf '%s\n' "${REPOS[$_map_member]}"
-  done | shasum -a 256 | awk '{print $1}'
+write_render_artifacts() {
+  local shard
+  if [ -n "$USER_DATA_DIR" ]; then
+    mkdir -p "$USER_DATA_DIR/repo-lists" || return 2
+    printf '%s\n' "${REPOS[@]}" > "$USER_DATA_DIR/repo-lists/_corpus.txt" || return 2
+    for shard in "${RENDERED_SHARDS[@]}"; do
+      printf '%s\n' "${RENDERED_PAYLOADS[$shard]}" > "$USER_DATA_DIR/shard-S${shard}.sh" || return 2
+      shard_repo_list "$shard" > "$USER_DATA_DIR/repo-lists/shard-S${shard}.txt" || return 2
+    done
+  fi
+  if [ -n "$USER_DATA_REPORT" ]; then
+    printf '%s\n' \
+      $'round_id\tengine_sha\tattempt_id\tshard\trepo_count\tbytes\tlimit_bytes\twarning_threshold_bytes\tpercent\tstatus' \
+      "${RENDERED_REPORT_ROWS[@]}" > "$USER_DATA_REPORT" || {
+        echo "ERROR: cannot write user-data report: $USER_DATA_REPORT" >&2
+        return 2
+      }
+  fi
 }
 
 # Resolve every selected S3 target before launching the first instance. A
@@ -1604,7 +1662,7 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
       [ "${_preflight_want}" = "1" ] || continue
     fi
     _preflight_prefix="${S3_BUCKET}/${ROUND}/shard-S${_preflight_shard}"
-    _expected_map_sha=$(shard_map_sha "$_preflight_shard")
+    _expected_map_sha="${SHARD_MAP_HASHES[$_preflight_shard]}"
     _expected_count=0
     for _preflight_member in ${SHARD_MEMBERS[$((_preflight_shard - 1))]}; do
       _expected_count=$(( _expected_count + 1 ))
@@ -1865,9 +1923,6 @@ fi
 # none. Either way it is read back and hashed; any mismatch launches nothing.
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
   echo "Repository corpus: would write ${S3_BUCKET}/${CORPUS_KEY} sha256=${CORPUS_SHA256} (${#REPOS[@]} repos)"
-  if [ -n "$USER_DATA_DIR" ]; then
-    mkdir -p "$USER_DATA_DIR/repo-lists" && printf '%s\n' "${REPOS[@]}" > "$USER_DATA_DIR/repo-lists/_corpus.txt" || exit 2
-  fi
 else
   _corpus_present=0
   if [ -n "$ONLY_SHARDS" ]; then
@@ -1883,7 +1938,8 @@ else
       echo "ERROR: repo_corpus_publish_failed: ${CORPUS_KEY}; no shard launched" >&2; exit 2;
     }
   fi
-  _corpus_readback=$(aws s3 cp "${S3_BUCKET}/${CORPUS_KEY}" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  _corpus_readback=$(aws s3 cp "${S3_BUCKET}/${CORPUS_KEY}" - --region "$REGION" |
+    hash_input "repository corpus readback ($CORPUS_KEY)") || _corpus_readback=""
   [ "$_corpus_readback" = "$CORPUS_SHA256" ] || {
     echo "ERROR: repo_corpus_unverified: ${CORPUS_KEY} read back as ${_corpus_readback}, expected ${CORPUS_SHA256}; no shard launched" >&2
     exit 2
@@ -1898,13 +1954,25 @@ if [ -n "$REPO_PINS_SHA256" ]; then
     echo "Repository pins: would write ${S3_BUCKET}/${REPO_PINS_KEY} sha256=${REPO_PINS_SHA256} (recovery: verify only)"
   elif [ -n "$ONLY_SHARDS" ]; then
     _pins_tmp=$(mktemp) || exit 2
-    _pins_rc=0
-    aws s3 cp "${S3_BUCKET}/${REPO_PINS_KEY}" "$_pins_tmp" --region "$REGION" --only-show-errors || _pins_rc=$?
-    _round_pins_sha=$(shasum -a 256 "$_pins_tmp" | awk '{print $1}')
-    rm -f "$_pins_tmp"
-    [ "$_pins_rc" -eq 0 ] || {
+    if ! aws s3 cp "${S3_BUCKET}/${REPO_PINS_KEY}" "$_pins_tmp" --region "$REGION" --only-show-errors; then
+      rm -f "$_pins_tmp"
       echo "ERROR: repository_pins_fetch_failed: ${REPO_PINS_KEY}" >&2; exit 2;
+    fi
+    _round_pins_sha=$(python3 -I -B -c '
+import hashlib
+import sys
+
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as pins:
+    for chunk in iter(lambda: pins.read(65536), b""):
+        digest.update(chunk)
+print(digest.hexdigest())
+' "$_pins_tmp") || {
+      rm -f "$_pins_tmp"
+      echo "ERROR: SHA-256 failed for repository pins readback ($REPO_PINS_KEY)." >&2
+      exit 2
     }
+    rm -f "$_pins_tmp"
     [ "$_round_pins_sha" = "$REPO_PINS_SHA256" ] || {
       echo "ERROR: repository_pins_hash_mismatch: ${REPO_PINS_KEY}" >&2; exit 2;
     }
@@ -1949,7 +2017,7 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   _planned_display="unknown"
   [ "$SHARD_PLANNED_MIN" = unknown ] || _planned_display="~${SHARD_PLANNED_MIN}m"
   echo "Shard S${SHARD}: ${SHARD_COUNT} repos (${_planned_display} est scan) market=${SHARD_MARKET} subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
-  SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
+  SHARD_MAP_SHA="${SHARD_MAP_HASHES[$SHARD]}"
   SHARD_SEQUENCE_BASE="${RECOVERY_SEQUENCE_BASES[$SHARD]:-${CHECKED_SEQUENCE:-1}}"
 
   # UserData notes (kept OUT of the heredoc: every byte inside it counts
@@ -2155,11 +2223,7 @@ USERDATA_EOF
 
   # Shell indentation and blank lines are cosmetic. The embedded Python is
   # compressed, so trimming all modes preserves its indentation and behavior.
-  USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d')
-  if [ -n "$USER_DATA_DIR" ]; then
-    printf '%s\n' "$USER_DATA" > "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
-    bash -n "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
-  fi
+  USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d') || exit 2
   USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
   echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes"
   USER_DATA_PERCENT=$(awk -v bytes="$USER_DATA_BYTES" -v limit="$USER_DATA_LIMIT_BYTES" \
@@ -2174,31 +2238,39 @@ USERDATA_EOF
     USER_DATA_STATUS="WARN"
   fi
   if [ -n "$USER_DATA_REPORT" ]; then
-    printf '%s\t%s\t%s\tS%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf -v _render_row '%s\t%s\t%s\tS%s\t%s\t%s\t%s\t%s\t%s\t%s' \
       "$ROUND" "$BRANCH" "$ATTEMPT_ID" "$SHARD" "$SHARD_COUNT" \
       "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" "$USER_DATA_WARNING_BYTES" \
-      "$USER_DATA_PERCENT" "$USER_DATA_STATUS" >> "$USER_DATA_REPORT" || {
-        echo "ERROR: cannot append to user-data report: $USER_DATA_REPORT" >&2
-        exit 2
-      }
+      "$USER_DATA_PERCENT" "$USER_DATA_STATUS" || exit 2
+    RENDERED_REPORT_ROWS+=("$_render_row")
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    _user_data_sha=$(printf '%s' "$USER_DATA" | hash_input "shard S$SHARD user data") || exit 2
+    if [ -n "$USER_DATA_DIR" ]; then
+      printf '%s\n' "$USER_DATA" | bash -n || exit 2
+      RENDERED_SHARDS+=("$SHARD")
+      RENDERED_PAYLOADS[SHARD]="$USER_DATA"
+    fi
   fi
   if [ "$USER_DATA_STATUS" = "OVER_INTERNAL_BUDGET" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds MetricGuard's ${USER_DATA_INTERNAL_BUDGET_BYTES}-byte internal budget" >&2
-    exit 2
   elif [ "$USER_DATA_STATUS" = "OVER_LIMIT" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds EC2's ${USER_DATA_LIMIT_BYTES}-byte limit" >&2
-    exit 2
   elif [ "$USER_DATA_STATUS" = "WARN" ]; then
     printf 'WARNING: shard S%s user data uses %s/%s bytes (>= %s%% warning threshold at %s bytes)\n' \
       "$SHARD" "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" \
       "$USER_DATA_WARNING_PERCENT" "$USER_DATA_WARNING_BYTES" >&2
     USER_DATA_WARNING_ROWS+=("S${SHARD}=${USER_DATA_BYTES}")
   fi
+  case "$USER_DATA_STATUS" in
+    OVER_*)
+      # The checker uses the measured bytes even when it rejects the budget.
+      [ "$VALIDATE_USER_DATA_ONLY" != "1" ] || write_render_artifacts
+      exit 2
+      ;;
+  esac
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-    if [ -n "$USER_DATA_DIR" ]; then
-      mkdir -p "$USER_DATA_DIR/repo-lists" && shard_repo_list "$SHARD" > "$USER_DATA_DIR/repo-lists/shard-S${SHARD}.txt" || exit 2
-    fi
-    echo "  Repo list: repos.txt sha256=$(shard_repo_list "$SHARD" | shasum -a 256 | awk '{print $1}') (${SHARD_COUNT} repos) user data sha256=$(printf '%s' "$USER_DATA" | shasum -a 256 | awk '{print $1}')"
+    echo "  Repo list: repos.txt sha256=$SHARD_MAP_SHA (${SHARD_COUNT} repos) user data sha256=$_user_data_sha"
     continue
   fi
 
@@ -2228,8 +2300,13 @@ USERDATA_EOF
   # does not launch; it gets a terminal _FAILED for its own attempt, so
   # MG_ONLY_SHARDS can recover it (a prior marker is already archived above).
   _list_readback=""
+  _list_hash_failed=0
   if shard_repo_list "$SHARD" | aws s3 cp - "${SHARD_S3_PREFIX}/repos.txt" --region "$REGION" >/dev/null; then
-    _list_readback=$(aws s3 cp "${SHARD_S3_PREFIX}/repos.txt" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+    _list_readback=$(aws s3 cp "${SHARD_S3_PREFIX}/repos.txt" - --region "$REGION" |
+      hash_input "shard S$SHARD repository list readback") || {
+        _list_readback=""
+        _list_hash_failed=1
+      }
   fi
   if [ "$_list_readback" != "$SHARD_MAP_SHA" ]; then
     echo "  FAILED S${SHARD}: repo_list_upload_unverified (repos.txt read back as ${_list_readback:-unreadable}, map ${SHARD_MAP_SHA}); not launched"
@@ -2240,6 +2317,8 @@ USERDATA_EOF
       "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
       | stamp_bootstrap_terminal | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
         echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
+    # A failed hash pipeline invalidates this invocation after recording custody.
+    [ "$_list_hash_failed" -eq 0 ] || exit 2
     FAILED_SHARDS+=("$SHARD")
     continue
   fi
@@ -2299,6 +2378,8 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  # Publish render artifacts only after every selected hash has succeeded.
+  write_render_artifacts || exit 2
   if [ "${#USER_DATA_WARNING_ROWS[@]}" -gt 0 ]; then
     printf 'WARNING: USER-DATA HEADROOM SUMMARY: %s shard(s) at or above %s%% of %s bytes:\n' \
       "${#USER_DATA_WARNING_ROWS[@]}" "$USER_DATA_WARNING_PERCENT" \
