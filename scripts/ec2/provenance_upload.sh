@@ -162,35 +162,82 @@ mg_write_shard_provenance() {
   local completion_status="$2"
   local output="${3:-/tmp/shard_provenance.json}"
   local partition="${4:-}"
-  local manifest_status="missing"
-  local manifest_sha256=""
-  local ssa_build_sha256=""
+  local manifest_snapshot="${5:-}"
+  local prepared_digest="${6:-}"
+  local ssa_build_sha256="" ssa_build_hash_output
   local engine_revision="${HEAD_SHA:-${MG_ENGINE_COMMIT:-}}"
 
-  if [ -s /tmp/source_manifest.json ]; then
-    manifest_status="present"
-    manifest_sha256=$(sha256sum /tmp/source_manifest.json | awk '{print $1}')
-  fi
   if [ -f /tmp/ssa_build_provenance.json ]; then
-    ssa_build_sha256=$(sha256sum /tmp/ssa_build_provenance.json) || return 1
-    ssa_build_sha256="${ssa_build_sha256%% *}"
+    ssa_build_hash_output=$(sha256sum /tmp/ssa_build_provenance.json) || return 1
+    ssa_build_sha256="${ssa_build_hash_output%% *}"
+    if ! [[ "$ssa_build_sha256" =~ ^[0123456789abcdef]{64}$ ]] ||
+        [ "$ssa_build_hash_output" != "$ssa_build_sha256  /tmp/ssa_build_provenance.json" ]; then
+      echo "ERROR: invalid sha256sum output for ssa_build_provenance.json" >&2
+      return 1
+    fi
   fi
   python3 - "$output" "$artifact_status" "$completion_status" \
-    "$manifest_status" "$manifest_sha256" "$engine_revision" "$partition" "$ssa_build_sha256" <<'PY'
+    "$engine_revision" "$partition" "$ssa_build_sha256" "/tmp/source_manifest.json" \
+    "$manifest_snapshot" "$prepared_digest" <<'PY'
+import hashlib
 import json
 import os
+import re
+import subprocess
 import sys
+from contextlib import suppress
+from pathlib import Path
+from stat import S_ISREG
 
 (
     output,
     artifact_status,
     completion_status,
-    manifest_status,
-    manifest_sha256,
     engine_revision,
     partition,
     ssa_build_sha256,
+    manifest_filename,
+    manifest_snapshot,
+    prepared_digest,
 ) = sys.argv[1:]
+
+manifest_path = Path(manifest_filename)
+manifest_status, manifest_sha256 = "unverified", None
+manifest_is_file = False
+try:
+    with suppress(FileNotFoundError):
+        manifest_is_file = S_ISREG(manifest_path.stat().st_mode)
+    if manifest_is_file:
+        body = manifest_path.read_bytes()
+        if not body:
+            raise ValueError("source_manifest.json is empty")
+        # Read the hasher's raw output directly. Keep stderr and reject a
+        # failing child even if it printed a correctly formed digest.
+        result = subprocess.run(["sha256sum", str(manifest_path)], stdout=subprocess.PIPE, check=False)
+        if result.returncode:
+            raise ValueError(f"sha256sum exited {result.returncode}")
+        match = re.fullmatch(rb"([0-9a-f]{64})  " + re.escape(os.fsencode(manifest_path)) + rb"\n", result.stdout)
+        if match is None:
+            raise ValueError("invalid sha256sum output")
+        digest = match[1].decode("ascii")
+        if body != manifest_path.read_bytes():
+            raise ValueError("manifest changed while hashing")
+        if digest != hashlib.sha256(body).hexdigest():
+            raise ValueError("digest does not match the manifest bytes")
+        if prepared_digest and Path(prepared_digest).read_bytes() != match[1] + b"\n":
+            raise ValueError("manifest differs from the one used to prepare the reports")
+        if manifest_snapshot:
+            Path(manifest_snapshot).write_bytes(body)
+        manifest_status, manifest_sha256 = "present", digest
+    else:
+        manifest_status = "missing"
+        if artifact_status == "canonical":
+            raise ValueError("required source_manifest.json missing or not a regular file")
+except (OSError, ValueError) as exc:
+    print(f"Source manifest verification failed: {exc}", file=sys.stderr)
+    if artifact_status == "canonical":
+        raise SystemExit(3) from exc
+
 document = {
     "schema_version": "metricguard.shard_provenance.v1",
     "engine": {
@@ -203,7 +250,7 @@ document = {
     "source_manifest": {
         "status": manifest_status,
         "identity": os.environ.get("MG_SOURCE_MANIFEST_ID") or None,
-        "sha256": manifest_sha256 or None,
+        "sha256": manifest_sha256,
     },
     "artifact": {
         "status": artifact_status,
@@ -215,7 +262,7 @@ document = {
     },
     "sidecars": {
         "repo_shas": partition != "held" and os.path.isfile("/tmp/repo_shas.json"),
-        "source_manifest": os.path.isfile("/tmp/source_manifest.json"),
+        "source_manifest": manifest_is_file,
         "activation": os.path.isfile("/tmp/mg_activation_status.json"),
         "ssa_build": bool(ssa_build_sha256),
         **({"ssa_build_sha256": ssa_build_sha256} if ssa_build_sha256 else {}),
@@ -257,17 +304,21 @@ mg_upload_optional_sidecar() {
   return 1
 }
 
-mg_publish_provenance_sidecars() {
+# Return 3 for source-sidecar failures, so terminal evidence can name the
+# refused publication stage while preserving diagnostic reports.
+mg_publish_provenance_sidecars() (
   local destination_prefix="$1"
   local artifact_status="$2"
   local completion_status="$3"
   local ssa_build_destination="${4:-${destination_prefix}/ssa_build_provenance.json}"
   local partition="${5:-}"
+  local prepared_digest="${6:-}"
+  local snapshot_dir snapshot=""
 
   if [ "$artifact_status" = "canonical" ]; then
     [ -s /tmp/source_manifest.json ] || {
       echo "ERROR: canonical publication requires source_manifest.json" >&2
-      return 1
+      return 3
     }
     [ -s /tmp/repo_shas.json ] || {
       echo "ERROR: canonical publication requires repo_shas.json" >&2
@@ -277,13 +328,26 @@ mg_publish_provenance_sidecars() {
       echo "ERROR: canonical publication requires ssa_build_provenance.json" >&2
       return 1
     }
+    snapshot_dir=$(mktemp -d /tmp/mg-source-manifest.XXXXXX) || return 3
+    snapshot="$snapshot_dir/source_manifest.json"
+    # This EXIT trap belongs only to the publishing subshell.
+    trap 'rm -f -- "$snapshot"; rmdir -- "$snapshot_dir"' EXIT
   fi
   mg_write_shard_provenance "$artifact_status" "$completion_status" \
-    /tmp/shard_provenance.json "$partition" || return 1
+    /tmp/shard_provenance.json "$partition" "$snapshot" "$prepared_digest" || return "$?"
+  if [ -n "$snapshot" ]; then
+    mg_upload_required_sidecar "$snapshot" "${destination_prefix}/source_manifest.json" || return 3
+    if ! cmp -s "$snapshot" /tmp/source_manifest.json; then
+      echo "ERROR: source manifest changed during sidecar publication" >&2
+      return 3
+    fi
+  fi
   mg_upload_required_sidecar \
     /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json" || return 1
-  mg_upload_optional_sidecar \
-    /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || return 1
+  if [ -z "$snapshot" ]; then
+    mg_upload_optional_sidecar \
+      /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || return 1
+  fi
   if [ "$partition" != held ]; then
     mg_upload_optional_sidecar \
       /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || return 1
@@ -299,7 +363,7 @@ mg_publish_provenance_sidecars() {
     /tmp/ssa_build_provenance.json "$ssa_build_destination" || return 1
   mg_upload_optional_sidecar \
     /tmp/ssa_health.txt "${destination_prefix}/ssa_health.txt" || return 1
-}
+)
 
 mg_finalize_report_provenance() {
   local report_dir="$1"

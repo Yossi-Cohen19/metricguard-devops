@@ -31,14 +31,14 @@ CLONE_STDERR_LIMIT = 64 * 1024
 DETAIL_LIMIT = 1024
 
 
-def _load_object(path: Path) -> dict[str, Any]:
+def _load_object(path: Path, *, body: bytes | None = None) -> dict[str, Any]:
     def unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         value = dict(pairs)
         if len(pairs) != len(value):
             raise ValueError(f"duplicate key in {path}")
         return value
 
-    value = json.loads(path.read_bytes(), object_pairs_hook=unique_keys)
+    value = json.loads(path.read_bytes() if body is None else body, object_pairs_hook=unique_keys)
     if not isinstance(value, dict):
         raise ValueError(f"expected a JSON object in {path}")
     return value
@@ -492,16 +492,19 @@ def prepare_partition(
     status = stall_guard.load_manifest()
     rows = _inventory(status)
     _require_disjoint_report_names(rows)
-    shas, source = _load_object(shas_path), _load_object(source_path)
+    source_bytes = source_path.read_bytes()
+    source_digest = hashlib.sha256(source_bytes).hexdigest()
+    shas, source = _load_object(shas_path), _load_object(source_path, body=source_bytes)
     eligible = _check_shard_inputs(status, rows, shas, source, source_root, wrapper_log)
     _stage_report_partition(
-        report_dir, source_root, source_path, stage, status, eligible, source["entries"],
+        report_dir, source_root, source_path, stage, status, eligible, source["entries"], source_digest,
     )
+    (stage / "source_manifest.sha256").write_text(source_digest + "\n", encoding="ascii")
 
 
 def _stage_report_partition(
     report_dir: Path, source_root: Path | None, source_path: Path, stage: Path,
-    status: dict[str, Any], eligible: set[str], entries: dict[str, Any],
+    status: dict[str, Any], eligible: set[str], entries: dict[str, Any], source_digest: str,
 ) -> None:
     from scripts.audit.public_report_corpus import developer_report_name, scan_artifact_names
     from scripts.ec2.validate_ts_ssa_shard_health import coverage_tally_text
@@ -516,14 +519,13 @@ def _stage_report_partition(
     outcomes, diagnostics, healths = [], {}, {}
     final_log_digest = None
     total_blocks = 0
-    digest = hashlib.sha256(source_path.read_bytes()).hexdigest()
     for row in status["repos"]:
         name = row["name"]
         if name in eligible:
             bind_log = name == identity["repo"]
             paths = [report_dir / filename for filename in scan_artifact_names(name)]
             reason, problems, health, blocks, log_digest = _stage_report_set(
-                paths, name, entries[name], digest, source_root, source_path, stage, bind_log=bind_log,
+                paths, name, entries[name], source_digest, source_root, source_path, stage, bind_log=bind_log,
             )
             if bind_log:
                 final_log_digest = log_digest

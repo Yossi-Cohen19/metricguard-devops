@@ -221,10 +221,16 @@ mg_publish_mixed_shard() {
   local finished="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
   local held="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-held"
   local published_reports="$stage/finished/reports" held_reports="$stage/held/reports"
+  local provenance_rc=0
 
   mg_require_shard_running
-  mg_publish_provenance_sidecars "$finished" canonical completed "" finished || \
-    mg_mixed_upload_failed provenance
+  mg_publish_provenance_sidecars "$finished" canonical completed "" finished \
+    "$stage/source_manifest.sha256" || provenance_rc=$?
+  case "$provenance_rc" in
+    0) ;;
+    3) mg_mixed_upload_failed source_manifest ;;
+    *) mg_mixed_upload_failed provenance ;;
+  esac
   mg_s3_cp_retry "$stage/repository_health.json" "$finished/repository_health.json" || \
     mg_mixed_upload_failed repository_health
   if [ -n "$(find "$held_reports" -maxdepth 1 -type f -print -quit)" ]; then
@@ -374,6 +380,7 @@ mg_publish_upload_failure() {
 
 mg_publish_active_shard_failure() {
   local report_dir="$1" exit_prefix="$2" shard_prefix="$3" attempt_id="$4"
+  local upload_stage
   mg_failure_terminal_allowed || return 0
   # The sourced shard helper owns this optional process; bootstrap failures
   # before it starts have no function/PID. Preserve the launcher's EXIT trap.
@@ -394,8 +401,11 @@ mg_publish_active_shard_failure() {
   mg_s3_cp_retry "/var/log/metricguard-shard-${MG_SCAN_SHARD_ID}-active.log" \
     "${shard_prefix}/shard-${MG_SCAN_SHARD_ID}.log" || true
   if [ -s /tmp/mg_upload_failure_stage ]; then
-    mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" \
-      "$(cat /tmp/mg_upload_failure_stage)"
+    upload_stage=$(cat /tmp/mg_upload_failure_stage)
+    if [ "$upload_stage" = source_manifest ]; then
+      mg_s3_sync_retry "$report_dir/" "$exit_prefix/reports/" || true
+    fi
+    mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" "$upload_stage"
   else
     mg_stamp_terminal_marker /tmp/shard_failed /tmp/shard_failed || return 1
     mg_s3_cp_retry /tmp/shard_failed "${exit_prefix}/_FAILED" || true

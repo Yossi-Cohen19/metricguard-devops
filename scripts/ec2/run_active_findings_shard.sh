@@ -513,12 +513,17 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
     printf '%s\n' repo_shas > /tmp/mg_upload_failure_stage
     exit 1
   }
+  canonical_provenance_rc=0
   mg_publish_provenance_sidecars "$SHARD_PREFIX" canonical completed \
-    "$SHARD_PREFIX/ssa_build_provenance.json" || {
-    FAILURE_REASON="canonical_provenance_upload_failed"
-    printf '%s\n' provenance > /tmp/mg_upload_failure_stage
+    "$SHARD_PREFIX/ssa_build_provenance.json" "" \
+    "$SHARD_PARTITION_DIR/source_manifest.sha256" || canonical_provenance_rc=$?
+  if [ "$canonical_provenance_rc" -ne 0 ]; then
+    failure_stage=provenance
+    [ "$canonical_provenance_rc" -ne 3 ] || failure_stage=source_manifest
+    FAILURE_REASON="canonical_${failure_stage}_upload_failed"
+    printf '%s\n' "$failure_stage" > /tmp/mg_upload_failure_stage
     exit 1
-  }
+  fi
   mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
     FAILURE_REASON="canonical_report_upload_failed"
     printf '%s\n' reports > /tmp/mg_upload_failure_stage
