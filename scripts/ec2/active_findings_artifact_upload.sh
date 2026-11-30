@@ -229,6 +229,7 @@ mg_publish_mixed_shard() {
   case "$provenance_rc" in
     0) ;;
     3) mg_mixed_upload_failed source_manifest ;;
+    4) mg_mixed_upload_failed ssa_build ;;
     *) mg_mixed_upload_failed provenance ;;
   esac
   mg_s3_cp_retry "$stage/repository_health.json" "$finished/repository_health.json" || \
@@ -402,9 +403,9 @@ mg_publish_active_shard_failure() {
     "${shard_prefix}/shard-${MG_SCAN_SHARD_ID}.log" || true
   if [ -s /tmp/mg_upload_failure_stage ]; then
     upload_stage=$(cat /tmp/mg_upload_failure_stage)
-    if [ "$upload_stage" = source_manifest ]; then
-      mg_s3_sync_retry "$report_dir/" "$exit_prefix/reports/" || true
-    fi
+    case "$upload_stage" in
+      source_manifest|ssa_build) mg_s3_sync_retry "$report_dir/" "$exit_prefix/reports/" || true ;;
+    esac
     mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" "$upload_stage"
   else
     mg_stamp_terminal_marker /tmp/shard_failed /tmp/shard_failed || return 1

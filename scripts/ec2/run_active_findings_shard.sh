@@ -518,8 +518,11 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
     "$SHARD_PREFIX/ssa_build_provenance.json" "" \
     "$SHARD_PARTITION_DIR/source_manifest.sha256" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then
-    failure_stage=provenance
-    [ "$canonical_provenance_rc" -ne 3 ] || failure_stage=source_manifest
+    case "$canonical_provenance_rc" in
+      3) failure_stage=source_manifest ;;
+      4) failure_stage=ssa_build ;;
+      *) failure_stage=provenance ;;
+    esac
     FAILURE_REASON="canonical_${failure_stage}_upload_failed"
     printf '%s\n' "$failure_stage" > /tmp/mg_upload_failure_stage
     exit 1
