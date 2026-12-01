@@ -66,7 +66,8 @@ B7), and only `render` prints a launch.
 A reviewed --fleet-audit supplies historical forecast times, excluded URLs,
 exact source pins and the repositories requiring private shards. This mode
 uses Stage 1 receipts from the scanned engine to refine the Stage 2 assignment
-and keeps both stages on the same checkout. An optional stage2_reservations
+and keeps both stages on the same checkout. Full timings require a checked
+current publication. An optional stage2_reservations
 list sets historical health holds independently of the Stage 1 priorities in
 singletons. Between the steps, confirmed healthy scans release reservations
 and held or unresolved measured repositories are reserved. The legacy measured mode takes
@@ -100,7 +101,9 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Iterable
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -1676,6 +1679,8 @@ def checked_fleet_plan(checks: Checks, work: Path, audit_path: Path, wanted: str
         if pins != fleet.pins_for(audit, urls, names):
             raise ValueError("repository pins must exactly match the audited names and source commits")
         plan = generator.scoped_fleet_plan(source, policy, audit, partial, stage1_health=stage1_health)
+        if stage1_health is not None:
+            plan["step1_measurements"] = sum(row["time_class"] in ("completed", "lower_bound") for row in plan["repos"])
     except (OSError, ValueError, KeyError, TypeError) as exc:
         checks.add("fleet_audit", False, f"{audit_path}: {exc}", str(audit_path))
         return None
@@ -2177,7 +2182,7 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
     command is withheld (review 2, C2). pins: the state's value and pins."""
     result: dict[str, Any] = {"shard": f"S{k}", "url": urls[0] if len(urls) == 1 else urls, "problems": [], "kinds": [],
                     "engines": [], "recovery": None, "markers": [], "wrong": {}, "recoverable": False,
-                    "launch": None, "rows": [], "pin_problems": [], "verified_sources": set()}
+                    "launch": None, "rows": [], "pin_problems": [], "verified_sources": set(), "folder": folder}
     decision = "a decision for the owner, recorded in the monitor (the launcher's recovery refuses it too)"
 
     def problem(kind: str, text: str) -> None:
@@ -2187,6 +2192,7 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
     generator = weight_generator()
     collisions = collision_names(corpus_urls())
     names = [helper_name(url, collisions) for url in urls]
+    result["source_pins"] = {name: pins[1][name] for name in names if name in pins[1]}
     conflicts = generator.report_path_conflicts(names)
     if conflicts:
         problem("launch_records", f"shard map has conflicting report paths: {conflicts}")
@@ -2395,37 +2401,271 @@ def recovery_gate(checks: Checks, names: tuple[str, ...]) -> str:
         if failed else ""
 
 
-def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], partial: dict) -> dict[str, str]:
-    """An owner waiver can advance planning, but cannot prove a scan healthy."""
+def stage1_terminal_values(message: str, *, diagnostic: bool = False) -> dict[str, str]:
+    # BSD wc pads the decimal used by the ordinary publisher after reports=.
+    message = re.sub(r"(?<!\S)reports=[ \t]+(?=[0-9]+\b)", "reports=", message)
+    pairs = weight_generator()._key_values(message)
+    if diagnostic:
+        # The failure writer reports the wrapper's exit in the reason and
+        # the final trap's exit in the terminal. Neither is the scan's exit.
+        pairs = [(key, value) for key, value in pairs if key != "exit"]
+    values = dict(pairs)
+    if len(pairs) != len(values) or len(message.splitlines()) != 1:
+        raise ValueError("ambiguous singleton terminal fields")
+    return values
+
+
+def stage1_publication(shard: dict, name: str, pair: dict, marker: dict, values: dict,
+                       files: dict[str, str], timing_files: dict[str, str]) -> None:
+    """Verify the current ordinary layout. Historical selection stays with the corpus reader."""
+    generator = weight_generator()
+    reader = generator.public_report_corpus
+    folder, launch = shard["folder"], shard["launch"]
+    round_id, sid, attempt, engine = (launch[k] for k in ("round", "shard", "attempt", "engine"))
+
+    def local(key: str) -> Path:
+        path = folder / key
+        if not path.resolve().is_relative_to(folder.resolve()):
+            raise ValueError(f"{key}: outside the synced shard")
+        return path
+
+    def read(key: str) -> bytes:
+        data = local(key).read_bytes()
+        if not data:
+            raise ValueError(f"{key}: empty")
+        files[key] = sha256(data)
+        return data
+
+    def hash_artifact(key: str) -> int:
+        with local(key).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            if not size:
+                raise ValueError(f"{key}: empty")
+            files[key] = hashlib.file_digest(stream, "sha256").hexdigest()
+        return size
+
+    def document(key: str) -> dict:
+        return generator.json_object(read(key), Path(key))
+
+    public_name, dev_name, executive, scan_log = reader.scan_artifact_names(name)
+    if (pair.get("selection_kind") != "done_root" or pair.get("public_state") != "report"
+            or pair.get("public") != folder / public_name or pair.get("developer") != folder / dev_name):
+        raise ValueError("no consumer-visible current public/developer pair")
+    roster = (shard["url"] + "\n").encode()
+    if read("repos.txt") != roster or sha256(roster) != launch["map"]:
+        raise ValueError("the downloaded roster does not match the accepted singleton")
+    if stage1_terminal_values(read("_LAUNCH").decode().strip()) != launch:
+        raise ValueError("_LAUNCH changed since the identity check")
+
+    raw_shas = read("repo_shas.json")
+    shas = generator.repository_shas(raw_shas, Path("repo_shas.json"))
+    pin_digest = launch.get("repo_pins_sha256", "")
+    if (shas != shard["source_pins"] or set(shas) != {name} or not HEX64.fullmatch(pin_digest)
+            or values.get("repo_shas_sha256") != sha256(raw_shas)):
+        raise ValueError("singleton repository SHA map is not bound by _DONE and the accepted pins")
+    source_pin = shas[name]
+    artifact = {"round_id": round_id, "shard_id": sid, "attempt_id": attempt,
+                "status": "canonical", "completion_status": "completed"}
+    provenance = document("shard_provenance.json")
+    identity = f"{round_id}/{sid}/{attempt}/source_manifest.json"
+    manifest = document("source_manifest.json")
+    expected_source = {"status": "present", "identity": identity, "sha256": files["source_manifest.json"]}
+    expected_engine = {"requested_revision": engine, "revision": engine}
+    if (provenance.get("schema_version") != "metricguard.shard_provenance.v1"
+            or provenance.get("artifact") != {**artifact, "shard_map_sha256": launch["map"]}
+            or provenance.get("engine") != expected_engine or provenance.get("source_manifest") != expected_source):
+        raise ValueError("shard provenance does not bind the current engine, source manifest and attempt")
+    options = provenance["scan_options"]
+    if options.get("repo_pins_sha256") not in (None, pin_digest):
+        raise ValueError("shard provenance names different repository pins")
+    sidecars = provenance["sidecars"]
+    build = read("ssa_build_provenance.json")
+    reader.validate_finished_build_sidecar(build, engine)
+    if (any(sidecars.get(key) is not True for key in ("repo_shas", "source_manifest", "ssa_build"))
+            or sidecars.get("repo_shas_sha256") != files["repo_shas.json"]
+            or sidecars.get("ssa_build_sha256") != files["ssa_build_provenance.json"]):
+        raise ValueError("shard provenance sidecar receipts do not match the downloaded bytes")
+
+    entries = manifest["entries"]
+    if (manifest.get("schema_version") != "metricguard.source_manifest.v1"
+            or manifest.get("manifest_id") != identity or set(entries) != {name}
+            or entries[name].get("repository_commit") != source_pin):
+        raise ValueError("source manifest does not bind the singleton's pinned repository")
+    public, developer = document(public_name), document(dev_name)
+    if (not reader.is_public_report(public) or not reader.is_developer_report(developer)
+            or developer.get("report_kind") != reader.DEVELOPER_REPORT_KIND):
+        raise ValueError("downloaded reports have the wrong audiences")
+    scan = public["scan"]
+    scan_id = scan.get("scan_id")
+    if not isinstance(scan_id, str) or not scan_id or (scan_id, source_pin) != (
+            developer.get("scan_id"), scan.get("repository_commit")):
+        raise ValueError("public and developer reports do not bind the same pinned scan")
+    for half in (public, developer):
+        receipt = half["provenance"]
+        reader.validate_canonical_provenance(receipt)
+        source = receipt["source"]
+        binding = source["manifest"]
+        if (receipt["engine"]["revision"] != engine
+                or receipt["rules"]["content_root"] != provenance["rules"]["content_root"]
+                or any(receipt["artifact"].get(key) != value for key, value in artifact.items())
+                or source["repository_commit"] != source_pin or binding.get("entry") != name
+                or binding.get("identity") != identity or binding["sha256"] != files["source_manifest.json"]
+                or source["repository_dirty"] is not entries[name].get("repository_dirty")
+                or binding.get("line_ending_normalization") != entries[name].get("line_ending_normalization")):
+            raise ValueError("report provenance does not bind the current attempt's source and engine")
+    heartbeat = document("heartbeat.json")
+    updated = heartbeat.get("updated_at")
+    started = datetime.strptime(attempt.split("-", 1)[0], "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
+    if (heartbeat.get("schema_version") != "metricguard.shard_heartbeat.v1"
+            or heartbeat.get("state") != "DONE" or heartbeat.get("phase") != "finalize"
+            or heartbeat.get("attempt_identity") != marker["attempt_identity"]
+            or any(heartbeat.get(key) != launch[key] for key in ("round", "shard", "attempt", "engine"))
+            or type(updated) not in (int, float) or not started.timestamp() <= updated < float("inf")):
+        raise ValueError("no current final heartbeat for the singleton attempt")
+    stamps = [half.get("scan_timestamp") for half in (scan, developer)]
+    if any(stamp is not None for stamp in stamps):
+        dates = [datetime.fromisoformat(stamp) for stamp in stamps]
+        if (any(date.tzinfo is None for date in dates) or dates[0] != dates[1]
+                or not started.timestamp() <= dates[0].timestamp() <= updated):
+            raise ValueError("the report timestamps do not match the same current scan")
+    summary = public.get("summary", {})
+    if ("scan_health_status" in summary and summary["scan_health_status"] != "healthy"
+            or summary.get("coverage_gap_attribution") is not None):
+        raise ValueError("public scan health contradicts the healthy terminal coverage")
+
+    hash_artifact(executive)
+    log_size = hash_artifact(scan_log)
+    final_log = marker["final_log"]
+    if (final_log.get("status") != "available" or final_log.get("shard_attempt") != attempt
+            or final_log.get("canonical_log") != scan_log or final_log.get("sha256") != files[scan_log]
+            or type(final_log.get("total_bytes")) is not int or final_log["total_bytes"] != log_size):
+        raise ValueError("the downloaded scan log does not match the current terminal receipt")
+    status = document("repo_status.json")
+    if (status.get("repos") != shard["rows"] or status.get("not_scanned") != []
+            or any(status.get(key) != launch[key] for key in ("round", "shard", "attempt", "engine"))):
+        raise ValueError("the final status does not match the checked singleton scan")
+    wrapper_key = f"shard-{sid}.log"
+    wrapper = read(wrapper_key).decode(errors="replace")
+    result, = (line for line in wrapper.splitlines() if line.startswith(f"SCAN_RESULT repo={name} "))
+    timing = dict(generator._key_values(result))
+    if timing.get("scan_log_bytes", str(log_size)) != str(log_size) or timing.get("degraded", "0") != "0":
+        raise ValueError("the saved wrapper timing contradicts the current scan log or coverage")
+    for key in ("_LAUNCH", "_DONE", "repos.txt", "repo_status.json", "heartbeat.json", wrapper_key):
+        if files[key] != timing_files.get(f"{folder.name}/{key}"):
+            raise ValueError(f"{key}: changed since the timing read")
+
+
+def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], partial: dict,
+                           *, evidence: dict | None = None) -> dict[str, str]:
+    """Confirm custody and health before the planner can promote an observed duration."""
     confirmed = {(r["shard"], r["attempt"]) for r in instance_receipts(
         state, "1", state["round1"], state["step1"]["plan_sha256"]).values()}
     collisions = collision_names(corpus_urls())
     outcomes = {helper_name(url, collisions): "unconfirmed" for url in urls}
     complete = {"reports": "1", "expected": "1", "ssa_receipts": "valid", "coverage_complete": "1",
-                "coverage_gaps_attributed": "0", "coverage_gaps_unattributed": "0", "public_degraded": "0"}
+                "coverage_gaps_attributed": "0", "coverage_gaps_unattributed": "0", "public_degraded": "0",
+                "ssa_health": "healthy"}
     generator = weight_generator()
+    reader = generator.public_report_corpus
+    selection = None
+    if evidence is None:
+        evidence = {}
     for shard in shards:
         launch = shard["launch"]
-        if launch is None or (shard["shard"], launch["attempt"]) not in confirmed:
-            continue
         name = helper_name(shard["url"], collisions)
-        if name not in shard["verified_sources"]:
+        reading = partial["records"].get(name)
+        item: dict[str, Any] = {"observed_timing": reading, "admitted_timing": None, "files": {}}
+        evidence[name] = item
+        if (launch is None or (shard["shard"], launch.get("attempt")) not in confirmed
+                or shard["problems"] or shard["pin_problems"] or name not in shard["verified_sources"]
+                or not reading or len(shard["rows"]) != 1 or len(shard["markers"]) != 1):
+            item["reason"] = "no checked singleton attempt, source pin and repository status"
             continue
-        reading = partial["records"][name]
-        pairs = generator._key_values(shard["message"])
-        counts = [(key, value) for key, value in pairs if key in complete]
         row, = shard["rows"]
-        completed = row.get("status") == "SCANNED" and row.get("scanned") is True and reading["kind"] == "completed"
-        outcome = "unresolved"
-        if (shard["markers"] == ["_DONE"] and shard["message"].startswith(f"SHARD_{shard['shard']}_COMPLETE ")
-                and len(counts) == len(complete) and dict(counts) == complete and completed):
-            outcome = "healthy"
-        elif (reading.get("outcome") == "held"
-              or (completed and shard["markers"] == ["_FAILED"] and shard.get("reason") == "scan_or_ssa_health_failed"
-                  and [value for key, value in pairs if key == "ssa_health"] == ["unhealthy"])):
-            outcome = "unhealthy"
-        outcomes[name] = outcome
+        terminal, = shard["markers"]
+        outcomes[name] = "unresolved"
+        if terminal == generator.MIXED_MARKER:
+            if reading.get("outcome") == "held":
+                outcomes[name] = "unhealthy"
+            item["reason"] = "mixed terminal has no complete singleton publication"
+            continue
+        scanned = (row.get("name") == name and row.get("status") == "SCANNED" and row.get("scanned") is True
+                   and type(row.get("exit_code")) is int and row["exit_code"] in generator.COMPLETED_EXITS)
+        try:
+            folder = shard["folder"]
+            raw = (folder / terminal).read_bytes()
+            message = reader.shard_marker_message(raw.decode()).strip()
+            marker = generator.json_object(raw, folder / terminal)
+            identity = marker["attempt_identity"]
+            values = stage1_terminal_values(message, diagnostic=terminal != "_DONE")
+            sequence_base = int(launch["sequence_base"])
+            if (message != shard["message"] or identity["repo"] != name
+                    or not sequence_base < identity["sequence"] < sequence_base + RECOVERY_SEQUENCE_STEP
+                    or any(values.get(key) != launch[key] for key in ("attempt", "map"))
+                    or values.get("requested_engine", launch["engine"]) != launch["engine"]
+                    or values.get("engine") not in (None, "unverified", launch["engine"])
+                    or not (values.get("engine") == launch["engine"] or
+                            values.get("requested_engine") == launch["engine"])):
+                raise ValueError("terminal identity differs from the checked singleton attempt")
+            files = item["files"]
+            files[terminal] = sha256(raw)
+            if terminal == "_DONE":
+                wanted = {**complete, "engine": launch["engine"]}
+                completed = (scanned and reading["kind"] == "completed" and reading.get("status") == "SCANNED/OK"
+                             and type(reading.get("seconds")) is int and reading["seconds"] >= 0)
+                if (not completed or row["exit_code"] == 4 or values.get("coverage") is not None
+                        or not message.startswith(f"SHARD_{shard['shard']}_COMPLETE ")
+                        or any(values.get(key) != value for key, value in wanted.items())):
+                    raise ValueError("the terminal does not corroborate complete singleton coverage and timing")
+                if selection is None:
+                    selection = reader.canonical_pairs(reader.select_round_pairs(folder.parent))
+                stage1_publication(shard, name, selection.get(name, {}), marker, values, files,
+                                   partial["files_read"]["files"])
+                outcomes[name], item["admitted_timing"] = "healthy", reading
+                continue
+            if (terminal == "_FAILED" and scanned and values.get("engine") == launch["engine"]
+                    and values.get("reason") == "scan_or_ssa_health_failed"
+                    and values.get("ssa_health") == "unhealthy"):
+                outcomes[name] = "unhealthy"
+            if (terminal in ("_FAILED", "_SPOT_INTERRUPTED") and row.get("name") == name
+                    and values.get("engine") == launch["engine"]
+                    and row.get("status") in generator.GUARD_STOPS and row.get("scanned") is False
+                    and row.get("exit_code") in generator.TIMEOUT_EXITS and row.get("elapsed_seconds") is not None):
+                # Do not take a cached wrapper/heartbeat maximum from an interrupted download.
+                archive = f"attempt-{launch['attempt']}-{ARCHIVES[terminal]}/repo_shas.json"
+                shas = (folder / archive).read_bytes()
+                if generator.repository_shas(shas, Path(archive)) != shard["source_pins"]:
+                    raise ValueError("the diagnostic clone does not bind the current repository pin")
+                files[archive] = sha256(shas)
+                source = folder / "repo_status.json"
+                raw_status = source.read_bytes()
+                if (generator.json_object(raw_status, source).get("repos") != [row]
+                        or sha256(raw_status) != partial["files_read"]["files"].get(
+                            f"{folder.name}/{source.name}")):
+                    raise ValueError("the diagnostic status changed since the timing read")
+                files[source.name] = sha256(raw_status)
+                seconds = generator._seconds(row["elapsed_seconds"], str(source))
+                item["admitted_timing"] = {**reading, "kind": "lower_bound", "seconds": seconds,
+                                           "reading": "guard_elapsed", "source": str(source) + "#repos[0]"}
+            item["reason"] = "diagnostic terminal has no complete singleton publication"
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError) as exc:
+            item["reason"] = str(exc)
     return outcomes
+
+
+def checked_stage1_results(state: dict, urls: list[str], shards: list[dict], partial: dict) -> tuple[dict, dict, dict]:
+    evidence: dict[str, Any] = {}
+    health = stage1_health_outcomes(state, urls, shards, partial, evidence=evidence)
+    records = {
+        name: evidence.get(name, {}).get("admitted_timing") or {"kind": "unverified", "seconds": None}
+        for name in partial["records"]
+    }
+    return health, {**partial, "records": records}, evidence
+
+
+def stage1_publication_digest(evidence: dict) -> str:
+    return sha256(json.dumps({name: item["files"] for name, item in evidence.items()},
+                             sort_keys=True).encode())
 
 
 def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
@@ -2530,6 +2770,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         checks.skip("regenerate", "not run: the step-1 folder or the checkout failed a check above")
         return checks, report
     regen, final = pending(out, "between"), out / "between"
+    stage1_evidence_sha256 = None
     if fleet_audit:
         if args.acknowledge_excess:
             checks.add("fleet_timing", False, "--acknowledge-excess applies to the historical attempt only")
@@ -2537,13 +2778,15 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         try:
             partial = weight_generator().partial_round_results(
                 step1_view(folder, excluded, regen / "view"), LAUNCHER.read_text(), commit)
-            health = stage1_health_outcomes(state, urls, shards, partial) if fleet_audit.get("split_reservations") else None
+            health, planned, evidence = checked_stage1_results(state, urls, shards, partial)
+            report.update(observed_stage1_timings=partial["kinds"], stage1_evidence=evidence, stage1_health=health)
+            stage1_evidence_sha256 = stage1_publication_digest(evidence)
         except (OSError, ValueError, KeyError) as exc:
             checks.add("regenerate", False, str(exc), str(folder))
             return checks, report
         checks.add("regenerate", True, f"{len(partial['records'])} checked Stage 1 records at {commit}", str(folder))
         plan = checked_fleet_plan(checks, regen, Path(fleet_audit["copy"]), fleet_audit["file_sha256"], pins[1],
-                                  partial, stage1_health=health)
+                                  planned, stage1_health=health)
         if plan is None:
             return checks, report
         manifest = plan
@@ -2553,10 +2796,12 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                                        PLAN_LIMIT_SECONDS, "the step-2 plan")
         (regen / "launcher.sh").write_bytes(LAUNCHER.read_bytes())
         report.update({"step2_limits": plan["step2"]["limits"], "step2_cost_usd": plan["step2"]["cost_usd"],
-                       "stage1_timings": partial["kinds"], "fleet_audit": fleet_audit})
+                       "stage1_timings": dict(sorted(Counter(row["kind"] for name, row in planned["records"].items()
+                                                             if health[name] != "unconfirmed").items())),
+                       "eligible_stage1_records": plan["step1_measurements"],
+                       "fleet_audit": fleet_audit})
         if "stage2_reservations" in plan:
-            report.update(stage2_reservations=plan["stage2_reservations"], stage1_health=plan["stage1_health"],
-                          eligible_stage1_records=plan["step1_measurements"])
+            report["stage2_reservations"] = plan["stage2_reservations"]
     else:
         extra_args = ["--partial-round", str(step1_view(folder, excluded, regen / "view")), "--partial-round-engine",
                       commit]
@@ -2627,6 +2872,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         "manifest_sha256": file_sha(final / "weights.json"), "plan": str(final / "plan.json"),
         "plan_sha256": file_sha(final / "plan.json"), "limits": plan["step2"]["limits"],
         "step1_folder_files_sha256": timing_digest,
+        **({"stage1_evidence_sha256": stage1_evidence_sha256} if stage1_evidence_sha256 is not None else {}),
         "excluded": [{**e, "at": now()} for e in excluded]}
     if excluded:
         state.setdefault("history", []).append({"at": now(), "event": "between excluded " + "; ".join(
@@ -2724,15 +2970,18 @@ def check_stage2_reservations(checks: Checks, state: dict, plan: dict, partial: 
         for shard in shards:
             if problems := shard["problems"] + shard["pin_problems"]:
                 raise ValueError(f"{shard['shard']}: {'; '.join(problems)}")
-        health = stage1_health_outcomes(state, urls, shards, partial)
+        health, planned, evidence = checked_stage1_results(state, urls, shards, partial)
+        if stage1_publication_digest(evidence) != state["between"].get("stage1_evidence_sha256"):
+            raise ValueError("Stage 1 publication evidence changed or was not sealed by between; run between again")
         expected = weight_generator().scoped_fleet_plan(LAUNCHER.read_text(), json.loads(POLICY.read_text()),
-                                                       audit, partial, stage1_health=health)
-        if any(plan[key] != expected[key] for key in ("stage1_health", "stage2_reservations", "weights", "members")):
+                                                       audit, planned, stage1_health=health)
+        if any(plan.get(key) != expected.get(key) for key in ("stage1_health", "stage2_reservations", "weights", "members")):
             raise ValueError("Stage 1 health or the derived assignments changed since between; run between again")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         checks.add("stage2_reservations", False, str(exc), str(audit_path))
         return
-    checks.add("stage2_reservations", True, f"{len(expected['stage2_reservations'])} reservations rederived from the "
+    reserved = expected.get("stage2_reservations", audit["singletons"])
+    checks.add("stage2_reservations", True, f"{len(reserved)} reservations rederived from the "
                "reviewed audit and confirmed Stage 1 outcomes", str(audit_path))
 
 
@@ -2870,7 +3119,7 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     except (OSError, ValueError, KeyError) as exc:
         same_folder, detail = False, f"{folder} no longer reads as a finished step-1 round: {exc}"
     checks.add("step1_folder_unchanged", same_folder, detail, "the step-1 folder, the state")
-    if fleet_audit and fleet_audit.get("split_reservations") and same_folder and checks.passed("repo_pins_unchanged"):
+    if fleet_audit and same_folder and checks.passed("repo_pins_unchanged"):
         check_stage2_reservations(checks, state, plan, partial, folder, pins)
     # The manifest's rows (weight and uncapped seconds), the plan's flags as a
     # cross-check: both written by between's one generator run.
