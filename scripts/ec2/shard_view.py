@@ -483,6 +483,19 @@ def tail_wrapper(
     previous: Any = None
     line_open = False
 
+    def finish_renderer() -> None:
+        nonlocal renderer
+        if renderer is None:
+            return
+        if renderer.stdin is not None:
+            renderer.stdin.close()
+        # EOF must drain every accepted line, including an 8 MiB catch-up.
+        # Wait for stdout and cursor cleanup before publishing diagnostics.
+        code = renderer.wait()
+        renderer = None
+        if code:
+            raise RuntimeError(f"tail renderer exit {code}")
+
     def wrapper_reader() -> None:
         assert child is not None and child.stdout is not None
         try:
@@ -563,16 +576,32 @@ def tail_wrapper(
 
         def emit(text: str) -> None:
             nonlocal line_open
+            if terminal_view is not None:
+                text = operator_log(text, scan.filter)
             if text:
                 line_open = not text.endswith("\n")
             if terminal_view is not None:
-                terminal_view.write_wrapper(text, scan.filter)
+                terminal_view.write_wrapper(text)
             elif renderer is not None and renderer.stdin is not None:
                 renderer.stdin.write(text.encode())
                 renderer.stdin.flush()
             else:
                 sys.stdout.write(text)
                 sys.stdout.flush()
+
+        def emit_scan(text: str, state: dict[str, Any], records: list[str], *, finished: bool) -> None:
+            nonlocal line_open
+            if terminal_view is not None:
+                text = operator_log(text, scan.filter)
+            # Close the visible line on its own stream after byte reconciliation.
+            if finished and text and not text.endswith("\n"):
+                text += "\n"
+            if terminal_view is None:
+                emit(text)
+            else:
+                terminal_view.present(state, scan.stream.key, text, records, finished=finished)
+                if text and not terminal_view.interactive:
+                    line_open = not text.endswith("\n")
 
         if transport.probe():
             transport.report("ssm")
@@ -652,15 +681,7 @@ def tail_wrapper(
                 if terminal is None:
                     log, meta = None, {}
             text = scan.feed_ordered(cache, log, meta, direct=data, final=terminal is not None)
-            if terminal_view is not None:
-                terminal_view.present(
-                    scan.stream.shown_frame, scan.stream.key, text, scan.live_records,
-                    mode=scan.filter, finished=terminal is not None,
-                )
-                if text:
-                    line_open = not text.endswith("\n")
-            else:
-                emit(text)
+            emit_scan(text, scan.stream.shown_frame, scan.live_records, finished=terminal is not None)
             if terminal is not None:
                 # Finish bytes already delivered by SSH before publishing status.
                 stop_child(child)
@@ -674,9 +695,11 @@ def tail_wrapper(
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
                 name, code = terminal
                 bad_completion = code == 0 and scan.stream.coverage_status == "unavailable"
+                if line_open:
+                    emit("\n")
                 if not bad_completion:
-                    description = scan.stream.terminal_description(name)
-                    emit(("\n" if line_open else "") + f"{args.shard}: {description}\n")
+                    emit(f"{args.shard}: {scan.stream.terminal_description(name)}\n")
+                finish_renderer()
                 return scan.stream.terminal_exit(
                     code, scan_mode=scan_terminal, shard=args.shard if scan_terminal and bad_completion else "",
                 )
@@ -685,12 +708,10 @@ def tail_wrapper(
             missing_polls = missing_polls + 1 if quiet else 0
             if unreadable or missing_polls >= 3:
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
-                if terminal_view is not None:
-                    terminal_view.present(
-                        {}, scan.stream.key, scan.finish(), [], mode=scan.filter, finished=True,
-                    )
-                else:
-                    emit(scan.finish())
+                emit_scan(scan.finish(), {}, [], finished=True)
+                if line_open:
+                    emit("\n")
+                finish_renderer()
                 print(
                     terminal_read_error(args.shard, unreadable, missing_seconds) if unreadable else
                     f"ERROR: {args.shard}: ended without a terminal S3 marker (status unavailable).",
@@ -706,14 +727,7 @@ def tail_wrapper(
         stop_child(child)
         for worker in workers:
             worker.join(timeout=15)
-        if renderer is not None:
-            if renderer.stdin is not None:
-                renderer.stdin.close()
-            # EOF must drain every accepted line, including an 8 MiB catch-up.
-            # A short shutdown timer can kill a healthy renderer mid-output.
-            renderer.wait()
-            if renderer.returncode:
-                raise RuntimeError(f"tail renderer exit {renderer.returncode}")
+        finish_renderer()
 
 
 def stacks(cache: ObjectCache, transport: ShardTransport) -> int:
@@ -1984,8 +1998,7 @@ class ScanTerminal:
             self.live = None
         self.last_frame = {}
 
-    def write_wrapper(self, text: str, mode: str) -> None:
-        text = operator_log(text, mode)
+    def write_wrapper(self, text: str) -> None:
         if text and self.live is not None and self.shared_terminal:
             self.write_terminal(text)
         else:
@@ -2189,9 +2202,8 @@ class ScanTerminal:
 
     def present(
         self, state: dict[str, Any], attempt: tuple[str, str], text: str, records: list[str],
-        *, mode: str, finished: bool,
+        *, finished: bool,
     ) -> None:
-        text = operator_log(text, mode)
         if not self.interactive:
             sys.stdout.write(text)
             sys.stdout.flush()
