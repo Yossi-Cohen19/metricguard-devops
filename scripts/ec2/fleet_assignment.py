@@ -84,8 +84,20 @@ def source_transports(audit):
     return transports
 
 
+def validate_reservations(names, held, slots, label, *, allow_empty=False):
+    if (not isinstance(held, list) or (not held and not allow_empty)
+            or any(not isinstance(name, str) for name in held) or len(set(held)) != len(held)):
+        requirement = "a list" if allow_empty else "a nonempty list"
+        raise ValueError(f"{label} must be {requirement} of distinct repository names")
+    if unknown := sorted(set(held) - set(names)):
+        raise ValueError(f"{label} names outside the audited scope: {unknown}")
+    if len(held) > slots or (len(held) == slots and len(names) > slots):
+        raise ValueError(f"{len(held)} {label} leave too few of {slots} shard slots")
+
+
 def audited_repos(audit, corpus, pinned, slots):
-    if (set(audit) - {"source_transports"} != {"schema_version", "evidence_engine", "repos", "excluded", "singletons"}
+    if (set(audit) - {"source_transports", "stage2_reservations"}
+            != {"schema_version", "evidence_engine", "repos", "excluded", "singletons"}
             or audit["schema_version"] != AUDIT_SCHEMA
             or not isinstance(audit["evidence_engine"], str) or not COMMIT.fullmatch(audit["evidence_engine"])):
         raise ValueError(f"expected a {AUDIT_SCHEMA} with a full evidence engine SHA")
@@ -106,13 +118,9 @@ def audited_repos(audit, corpus, pinned, slots):
     full_names = dict(zip(corpus, report_names(corpus, pinned), strict=True))
     if len(set(names)) != len(names) or any(name != full_names[url] for url, name in zip(urls, names, strict=True)):
         raise ValueError("scope changes or duplicates canonical report names")
-    if (not isinstance(held, list) or not held or any(not isinstance(name, str) for name in held)
-            or len(set(held)) != len(held)):
-        raise ValueError("singletons must be a nonempty list of distinct repository names")
-    if unknown := sorted(set(held) - set(names)):
-        raise ValueError(f"singleton names outside the audited scope: {unknown}")
-    if len(held) > slots or (len(held) == slots and len(urls) > slots):
-        raise ValueError(f"{len(held)} singleton repositories leave too few of {slots} shard slots")
+    validate_reservations(names, held, slots, "singletons")
+    if "stage2_reservations" in audit:
+        validate_reservations(names, audit["stage2_reservations"], slots, "Stage 2 reservations", allow_empty=True)
     for url, row in repos.items():
         if (not isinstance(row, dict) or set(row) != {"pin", "seconds"}
                 or not isinstance(row["pin"], str) or not COMMIT.fullmatch(row["pin"])
@@ -176,7 +184,7 @@ def launcher_rows(data, wanted, round_id, engine, corpus, pinned, slots, pins, t
             raise ValueError("Stage 1 weights differ from the audited historical forecasts")
         valid = json.dumps(members) == json.dumps(stage1_members(names, held, weights, slots))
     else:
-        valid = step == "2" and stage2_members_valid(members, slots, names, held)
+        valid = step == "2" and stage2_members_valid(members, slots, names, audit.get("stage2_reservations", held))
     if not valid:
         raise ValueError("shard assignment has a coverage, slot or membership mismatch")
     active = [index for group in members for index in group] if step == "1" else list(range(len(urls)))

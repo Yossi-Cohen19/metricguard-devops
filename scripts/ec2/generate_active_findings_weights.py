@@ -388,7 +388,7 @@ GUARD_STEP_PHASES = frozenset({
     "shard-wrapper", "finalize", "boot", "cpu_observation_unavailable", "instance_deadline",
     "repo-pins", "boot-packages", "boot-go", "boot-dotnet", "engine-clone", "engine-checkout",
     "engine-install", "engine-build", "go-build-declaration", "source-dependencies",
-    "source-dependencies-optional", "source-manifest", "source-ownership", "csharp-pre-scan",
+    "source-dependencies-optional", "source-assignment", "source-manifest", "source-ownership", "csharp-pre-scan",
     "health-validation", "source-attribution",
 })
 # Per-repository steps of the shard helper: clone-<name>, pin-fetch-<name>, ...
@@ -1095,7 +1095,8 @@ def _step_costs(hours: float, cap_hours: float, prices: dict, volume_rate: float
                       "every_instance_to_its_limit": round(cap_hours * volume_rate, 2)}
 
 
-def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | None = None) -> dict:
+def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | None = None, *,
+                      stage1_health: dict[str, str] | None = None) -> dict:
     """Plan one fleet from audited historical times and, after step 1, its owned receipts."""
     from scripts.ec2 import fleet_assignment as fleet
 
@@ -1111,8 +1112,23 @@ def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | No
     if fleet.report_names(step1_urls, pinned) != [names[group[0]] for group in step1_members]:
         raise ValueError("step 1 would change canonical report names")
     measurements = (partial or {}).get("records", {})
-    if set(measurements) - {names[group[0]] for group in step1_members}:
+    stage1_names = [names[group[0]] for group in step1_members]
+    if set(measurements) - set(stage1_names):
         raise ValueError("step 1 measurements contain repositories outside the accepted step-1 assignment")
+    reserved = audit.get("stage2_reservations", audit["singletons"])
+    split = "stage2_reservations" in audit
+    if split and partial is not None:
+        if (stage1_health is None or set(stage1_health) != set(stage1_names)
+                or set(stage1_health.values()) - {"healthy", "unhealthy", "unresolved", "unconfirmed"}):
+            raise ValueError("Stage 1 health outcomes must cover the accepted assignment exactly")
+        if any(name not in measurements for name in stage1_names if stage1_health[name] != "unconfirmed"):
+            raise ValueError("confirmed Stage 1 health outcomes require checked records")
+        measured_holds = [name for name in stage1_names if stage1_health[name] != "healthy"]
+        reserved = list(dict.fromkeys([*(name for name in reserved if stage1_health.get(name) != "healthy"),
+                                       *measured_holds]))
+        fleet.validate_reservations(names, reserved, slots, "Stage 2 reservations", allow_empty=True)
+        measurements = {name: record for name, record in measurements.items()
+                        if stage1_health[name] != "unconfirmed"}
     rows = []
     for url, name, historical in zip(urls, names, old, strict=True):
         record = measurements.get(name, {})
@@ -1128,7 +1144,7 @@ def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | No
                      "time_class": kind or "historical", "weight_basis": basis, "step1_reading": record or None,
                      "flags": ["planned_over_limit"] if uncapped > limit else []})
     weights = [row["weight_seconds"] for row in rows]
-    singles = fleet.singleton_indices(names, audit["singletons"])
+    singles = fleet.singleton_indices(names, reserved)
     full = [[index] for index in singles]
     remaining = sorted(set(range(len(names))) - set(singles))
     if remaining:
@@ -1160,7 +1176,8 @@ def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | No
             "total_weight_seconds": sum(weights), "repos": rows, "audit": audit,
             "weights": {"1": first, "2": weights}, "members": {"1": step1_members, "2": full},
             "step1": describe(step1_members, first, "1"), "step2": describe(full, weights, "2"),
-            "step1_measurements": len(measurements)}
+            "step1_measurements": len(measurements),
+            **({"stage2_reservations": reserved, "stage1_health": stage1_health} if split else {})}
 
 
 def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[dict],
