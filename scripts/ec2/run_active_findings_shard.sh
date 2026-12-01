@@ -598,12 +598,12 @@ fi
 canonical_provenance_rc=0
 if [ -f "$SHARD_MIXED_MARKER" ]; then
   finished_prefix="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
+  mg_readback_shard_object "$SHARD_PARTITION_DIR/repo_status.json" \
+    "$finished_prefix/repo_status.json" "finished repository status" || mg_mixed_upload_failed repo_status
   mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$finished_prefix" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then
     mg_mixed_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
   fi
-  mg_readback_shard_object "$SHARD_PARTITION_DIR/repo_status.json" \
-    "$finished_prefix/repo_status.json" "finished repository status" || mg_mixed_upload_failed repo_status
 else
   mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$SHARD_PREFIX" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then

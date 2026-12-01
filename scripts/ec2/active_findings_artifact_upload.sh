@@ -192,13 +192,15 @@ mg_readback_shard_object() {
 mg_verify_canonical_sidecars() {
   local stage="$1" prefix="$2"
   mg_require_unchanged_repo_shas "$stage/repo_shas.json" || return 5
-  mg_readback_shard_object "$stage/repo_shas.json" "$prefix/repo_shas.json" "repository SHA map" || return 5
   mg_readback_shard_object "$stage/provenance/source_manifest.json" \
     "$prefix/source_manifest.json" "source manifest" || return 3
   mg_readback_shard_object "$stage/provenance/ssa_build_provenance.json" \
     "$prefix/ssa_build_provenance.json" "SSA build sidecar" || return 4
   mg_readback_shard_object "$stage/provenance/shard_provenance.json" \
     "$prefix/shard_provenance.json" "shard provenance" || return 1
+  # Check the map last, and catch live input drift while GetObject was running.
+  mg_readback_shard_object "$stage/repo_shas.json" "$prefix/repo_shas.json" "repository SHA map" || return 5
+  mg_require_unchanged_repo_shas "$stage/repo_shas.json" || return 5
 }
 
 mg_canonical_sidecar_stage() {
