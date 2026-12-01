@@ -42,6 +42,8 @@ B7), and only `render` prints a launch.
              every rendered user data equal to the template with the plan's
              fields, the pins lines, the AWS CLI configuration; prints the
              launch, the read-only instances commands and the instances check.
+             --track-current-scan makes that launch update the local pointer
+             from accepted shards, including targeted launches and recoveries.
   instances  --step N: a saved describe-instances answer and each instance's
              saved user data and shutdown behaviour: one spot instance of the
              expected type per planned shard, tagged, launched with the
@@ -118,7 +120,6 @@ CHECKER = Path(__file__).resolve()
 LAUNCHER_PATH = "scripts/ec2/open_ec2_active_findings_scan.sh"
 sys.dont_write_bytecode = True  # nothing written in the checkout it reads
 sys.path.insert(0, str(ROOT / "scripts/ec2"))
-fleet = importlib.import_module("fleet_assignment")
 
 STATE_SCHEMA = "metricguard.round_two_step_state.v4"
 REPORT_SCHEMA = "metricguard.round_two_step_check.v3"
@@ -554,7 +555,8 @@ def render_block(values: dict[str, str], round_id: str, out: Path, step: str, di
                       checker_command("render", out, "--step", step, *(["--shard", str(shard)] if shard else []),
                                       *(["--recover-from", *recovery] if recovery else []),
                                       "--launch-code-sha256", digest,
-                                      note="check the render and issue the launch script")),
+                                      note="check the render and issue the launch script; add --track-current-scan "
+                                           "before the comment to monitor the accepted shards")),
     ]
 
 
@@ -954,6 +956,11 @@ def worktree_recipe(*, inline: bool = False) -> str:
 def weight_generator() -> ModuleType:
     """Load this checkout's planner only when a subcommand needs it."""
     return importlib.import_module("generate_active_findings_weights")
+
+
+def fleet_assignment_module() -> ModuleType:
+    """Load the assignment code when planning needs it, after the CLI digest gate."""
+    return importlib.import_module("fleet_assignment")
 
 
 def check_modules(checks: Checks) -> bool:
@@ -1648,6 +1655,7 @@ def checked_fleet_plan(checks: Checks, work: Path, audit_path: Path, wanted: str
         data = audit_path.read_bytes()
         if sha256(data) != wanted:
             raise ValueError("fleet audit SHA-256 differs from the reviewed value")
+        fleet = fleet_assignment_module()
         audit = fleet.object_from_bytes(data)
         source = LAUNCHER.read_text()
         policy = json.loads(POLICY.read_text())
@@ -1674,7 +1682,8 @@ def checked_fleet_plan(checks: Checks, work: Path, audit_path: Path, wanted: str
 
 def seal_assignment(checks: Checks, path: Path, plan: dict[str, Any], step: str, commit: str,
                     round_id: str, final: Path | None = None) -> dict[str, str]:
-    value = fleet.assignment(plan["audit"], plan["weights"][step], plan["members"][step], step, commit, round_id)
+    value = fleet_assignment_module().assignment(
+        plan["audit"], plan["weights"][step], plan["members"][step], step, commit, round_id)
     data = (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
     try:
         if path.exists():
@@ -1772,7 +1781,7 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         regen = pending(out, "step1")
         pins_path = args.repo_pins.resolve()
         try:
-            pins = fleet.object_from_bytes(pins_path.read_bytes())
+            pins = fleet_assignment_module().object_from_bytes(pins_path.read_bytes())
         except (OSError, ValueError) as exc:
             checks.add("repo_pins", False, str(exc), str(pins_path))
             return checks, report
@@ -3552,21 +3561,6 @@ def aws_cli_problems() -> list[str]:
     return problems
 
 
-def current_scan_command(round_id: str, num_shards: int, shards: list[int]) -> str:
-    """Review 4's launch plan, item 2: the monitoring pointer the launcher
-    writes only for a full-corpus launch, in its five-line format (launcher
-    :2256-2264), for step 1. The launcher does not change."""
-    source = LAUNCHER.read_text()
-    region, key = (re.findall(rf'^{name}="([^"$]+)"$', source, re.M) for name in ("REGION", "KEY_NAME"))
-    lines = [f"ROUND={round_id}", f"REGION={region[0] if len(region) == 1 else '?'}",
-             f"KEY_NAME={key[0] if len(key) == 1 else '?'}", f"NUM_SHARDS={num_shards}",
-             f'LAUNCHED_SHARDS="{" ".join(str(k) for k in shards)}"']
-    return ('mkdir -p "$HOME/.metricguard" && printf \'%s\\n\' ' + " ".join(shlex.quote(line) for line in lines) +
-            ' > "$HOME/.metricguard/current_scan"   # NOT RUN: after the launch, the monitoring pointer the launcher '
-            "writes only for a full-corpus launch; if the launch log's 'All N/M ... launched' line shows fewer, list "
-            "only the launched shards")
-
-
 INSTANCE_ID_PATTERN = r"i-(?:[0-9a-f]{8}|[0-9a-f]{17})"
 INSTANCE_ID = re.compile(INSTANCE_ID_PATTERN)
 IDS_PROGRAM = ('import json,re,sys;d=json.load(open(sys.argv[1]));'
@@ -3800,6 +3794,8 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if not checks.ok:
         return checks, report
     launch = {**({"MG_ONLY_SHARDS": str(args.shard)} if args.shard else {}), **derived}
+    if args.track_current_scan:
+        launch["MG_TRACK_CURRENT_SCAN"] = "1"
     input_hashes = launch_input_hashes(state, args.step)
     recorded_hashes = {str(ROOT / path): state["launch_code_files"].get(path) for path, _ in LAUNCH_CODE}
     recorded_hashes[str(LAUNCHER)] = state[f"step{args.step}"]["launcher_sha256"]
@@ -3836,8 +3832,6 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                          published["launch_log"], head=plan["at"], manifest=(manifest, sha256(manifest_data)),
                          recovery=recovery, python_id=python_id),
         ),
-        *([current_scan_command(round_id, plan["num_shards"], sorted(expected))]
-          if args.step == "1" and not args.shard else []),
         f"aws ec2 describe-instances --region us-east-1 --filters Name=tag:Round,Values={shlex.quote(round_id)} "
         f"--output json > {shlex.quote(str(describe))}   # NOT RUN: read-only, inside the session, minutes after the "
         "launch",
@@ -4185,7 +4179,7 @@ def main() -> int:
     one.add_argument("--round", type=Path, action="append", help="a round-1057 folder (repeat)")
     one.add_argument("--attempt", type=Path, help="the earlier full-round attempt's folder")
     one.add_argument("--box-timing", type=Path, action="append", help="a box TIMING.tsv (repeat, oldest first)")
-    one.add_argument("--fleet-audit", type=Path, help=f"reviewed {fleet.AUDIT_SCHEMA} historical times, pins and scope")
+    one.add_argument("--fleet-audit", type=Path, help="reviewed fleet audit with historical times, pins and scope")
     one.add_argument("--fleet-audit-sha256", help="the fleet audit's reviewed SHA-256")
     one.add_argument("--step1-list", type=Path,
                      help="an operator's list to compare with the regenerated list before keeping a launch copy")
@@ -4222,6 +4216,8 @@ def main() -> int:
     five.add_argument("--shard", type=int, help="a recovery's shard (its render was printed by between or after)")
     five.add_argument("--recover-from", nargs=2, metavar=("ATTEMPT", "NEXT_SEQUENCE"),
                       help="previous attempt and next sequence from the printed recovery command")
+    five.add_argument("--track-current-scan", action="store_true",
+                      help="have the generated launch publish the monitoring pointer using the shards it starts")
     six = sub.add_parser("instances", help="after a launch: read the saved read-only describe-instances answer")
     six.add_argument("--step", required=True, choices=("1", "2"))
     six.add_argument("--describe", type=Path, help="default: <out>/launch/<round>-instances.json")

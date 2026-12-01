@@ -270,6 +270,12 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" 
   echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
   exit 2
 fi
+# Opt in to monitoring a targeted or partial launch using its accepted shards.
+TRACK_CURRENT_SCAN="${MG_TRACK_CURRENT_SCAN:-0}"
+if [ "$TRACK_CURRENT_SCAN" != "0" ] && [ "$TRACK_CURRENT_SCAN" != "1" ]; then
+  echo "ERROR: MG_TRACK_CURRENT_SCAN must be 0 or 1." >&2
+  exit 2
+fi
 PRINT_SPLIT_JSON="${MG_PRINT_SPLIT_JSON:-}"
 if [ -n "$PRINT_SPLIT_JSON" ] && [ -z "${MG_PRINT_SPLIT:-}" ]; then
   echo "ERROR: MG_PRINT_SPLIT_JSON requires MG_PRINT_SPLIT=1." >&2
@@ -1071,17 +1077,6 @@ hash_input() {
   printf '%s\n' "$digest"
 }
 
-# ── Repository lists travel through S3, not user data (L118d) ──
-# Each shard's repos.txt is uploaded and read back before its launch; the
-# instance downloads it and checks its SHA-256 against M (the shard map hash)
-# before anything else, so the payload no longer grows with the repo count.
-# The round corpus object (the final REPOS, after any MG_REPOS_FILE override)
-# lets the sourced shard helper refuse a list naming a repository outside the
-# round before any clone (run_active_findings_shard.sh); keeping that check out
-# of user data keeps the payload under the 90% line with 40-character rounds.
-# A reviewed assignment declares the complete round, including every selected
-# URL, its forecast seconds and its original shard number. A sparse recovery
-# still reads the whole assignment. Probe/supplement overrides keep their path.
 # PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
 # stop colliding. Auto-detection alone is not enough once a corpus edit removes
 # one side of a collision: the surviving repo would silently start reporting
@@ -1092,6 +1087,23 @@ hash_input() {
 # `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
 # with no matching repo in REPOS is a harmless no-op.
 PINNED_COLLISION_NAMES="go-metrics"
+
+# Cross-org basename collisions, unioned with the pinned names (Bash 3.2).
+collision_names() {
+  local _u _bn _org _p
+  {
+    for _u in "$@"; do
+      _bn="$(basename "$_u" .git)"
+      _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+      printf '%s %s\n' "$_bn" "$_org"
+    done | sort -u | awk '{print $1}' | uniq -d
+    for _p in ${PINNED_COLLISION_NAMES}; do printf '%s\n' "$_p"; done
+  } | grep -v '^$' | sort -u | tr '\n' ' ' | sed -E 's/ +$//'
+}
+
+# A reviewed assignment declares the complete round, including every selected
+# URL, its forecast seconds and its original shard number. A sparse recovery
+# still reads the whole assignment. Probe/supplement overrides keep their path.
 FLEET_ASSIGNMENT="${MG_FLEET_ASSIGNMENT:-}"
 FLEET_ASSIGNMENT_SHA256="${MG_FLEET_ASSIGNMENT_SHA256:-}"
 FLEET_STEP=""
@@ -1120,6 +1132,10 @@ if [ -n "$FLEET_ASSIGNMENT$FLEET_ASSIGNMENT_SHA256" ]; then
   printf 'Fleet assignment: step=%s sha256=%s\n' "$FLEET_STEP" "$FLEET_ASSIGNMENT_SHA256"
 fi
 
+# ── Repository lists travel through S3, not user data (L118d) ──
+# Each shard downloads and checks its repos.txt against the map hash. The
+# round corpus lets the shard helper refuse any URL outside the round
+# before cloning, without growing the user-data payload.
 CORPUS_KEY="${ROUND}/_corpus.txt"
 CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | hash_input 'repository corpus') || exit 2
 
@@ -1184,20 +1200,7 @@ if [ -n "${ORIGINAL_REPOS_FILE:-}" ]; then
     case "$_u" in https://github.com/*/*) IDENTITY_REPOS+=("$_u");; esac
   done < "$ORIGINAL_REPOS_FILE"
 fi
-# Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
-# arrays). Emits the basenames that appear under MORE THAN ONE distinct org,
-# UNIONED with PINNED_COLLISION_NAMES above; those get org-prefixed in the
-# per-shard clone loop so they never collide (and never silently rename).
-COLLISION_NAMES="$(
-  {
-    for _u in "${IDENTITY_REPOS[@]}"; do
-      _bn="$(basename "$_u" .git)"
-      _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
-      printf '%s %s\n' "$_bn" "$_org"
-    done | sort -u | awk '{print $1}' | uniq -d
-    for _p in ${PINNED_COLLISION_NAMES}; do printf '%s\n' "$_p"; done
-  } | grep -v '^$' | sort -u | tr '\n' ' ' | sed -E 's/ +$//'
-)"
+COLLISION_NAMES="$(collision_names "${IDENTITY_REPOS[@]}")" || exit 2
 echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
 TOTAL_REPOS=${#REPOS[@]}
@@ -2387,7 +2390,10 @@ USERDATA_EOF
   # empty-array guard keeps bash 3.2 `set -u` from rejecting an empty expansion.
   MARKET_ARGS=(--instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}')
   [ "${SHARD_MARKET:-spot}" != "on-demand" ] || MARKET_ARGS=()
-  INSTANCE_ID=$(aws ec2 run-instances \
+  # Accept a single ID from stdout after a successful call. AWS diagnostics
+  # go directly to stderr, including warnings on a successful response.
+  if
+    INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
     --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" \
@@ -2403,9 +2409,9 @@ USERDATA_EOF
     --instance-initiated-shutdown-behavior terminate \
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-combined-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Shard,Value=S${SHARD}},{Key=Attempt,Value=${ATTEMPT_ID}},{Key=Wave,Value=combined-r953-r954-r955}]" \
     --query 'Instances[0].InstanceId' \
-    --output text 2>&1)
-
-  if echo "$INSTANCE_ID" | grep -q "^i-"; then
+    --output text) &&
+      [[ "$INSTANCE_ID" == i-?* && "$INSTANCE_ID" != *[[:space:]]* ]]
+  then
     INSTANCE_IDS+=("$INSTANCE_ID")
     INSTANCE_SHARDS+=("$SHARD")
     INSTANCE_MARKETS+=("${SHARD_MARKET:-spot}")
@@ -2445,24 +2451,36 @@ LAUNCHED_SHARD_COUNT=${#INSTANCE_IDS[@]}
 LAUNCHED_SHARDS="${INSTANCE_SHARDS[*]:-}"
 
 echo "All ${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
-sleep 15
-
-if { [ -z "$FLEET_STEP" ] && [ -z "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}" ]; } ||
-   { [ "$FLEET_STEP" = 2 ] && [ -z "$ONLY_SHARDS" ] && [ "$LAUNCHED_SHARD_COUNT" -eq "$NUM_SHARDS" ]; }; then
-  mkdir -p "${HOME}/.metricguard"
-  cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
+if [ "$LAUNCHED_SHARD_COUNT" -eq 0 ]; then
+  echo "Kept current_scan unchanged; no instances were accepted."
+elif [ "${TRACK_CURRENT_SCAN:-0}" = "1" ] ||
+   { [ -z "${FLEET_STEP:-}" ] && [ -z "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}" ]; } ||
+   { [ "${FLEET_STEP:-}" = 2 ] && [ -z "$ONLY_SHARDS" ] && [ "$LAUNCHED_SHARD_COUNT" -eq "$NUM_SHARDS" ]; }; then
+  _pointer="${HOME}/.metricguard/current_scan"
+  if mkdir -p "${_pointer%/*}" && [ ! -d "$_pointer" ] &&
+     _pointer_tmp=$(mktemp "${_pointer}.XXXXXX"); then
+    if cat > "$_pointer_tmp" <<SIDECAR_EOF && mv -f "$_pointer_tmp" "$_pointer"; then
 ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
 LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
 SIDECAR_EOF
-  echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
-elif [ -n "$FLEET_STEP" ]; then
-  echo "Kept current_scan unchanged; only a complete assigned Stage 2 launch updates it."
+      echo "Wrote $_pointer (used by .vscode/tasks.json — Tail All Shards)"
+    else
+      echo "WARNING: could not publish $_pointer" >&2
+      rm -f "$_pointer_tmp"
+    fi
+  else
+    echo "WARNING: could not prepare $_pointer" >&2
+  fi
+elif [ -n "${FLEET_STEP:-}" ]; then
+  echo "Kept current_scan unchanged; use MG_TRACK_CURRENT_SCAN=1 to track this launch."
 else
   echo "Skipped current_scan sidecar for probe/test corpus override."
 fi
+
+sleep 15
 
 # mg-ssm-registration begin
 # Bound both elapsed time and attempts (including when sleep is stubbed in QA).
@@ -2537,7 +2555,7 @@ if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; th
       { m = ($2 ~ /^[0-9]+$/) ? $2 : 0; h = (m + b) / 60
         if ($1 == "on-demand") { n_od++; c_od += h * od; r_od += od } else { n_sp++; c_sp += h * sp; r_sp += sp } }
       END { printf "  Cost (MG_ONDEMAND_MIN_EST_MINUTES=%s): on-demand %d x $%s/h (c7g.8xlarge us-east-1 on-demand list, 2026-11-03) = $%.2f/hr ~$%.2f | spot %d x $%s/h = $%.2f/hr ~$%.2f | ~$%.2f total (planned minutes + %d min per shard)\n", t, n_od, od, r_od, c_od, n_sp, sp, r_sp, c_sp, c_od + c_sp, b }'
-elif [ -n "$FLEET_STEP" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+elif [ -n "${FLEET_STEP:-}" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
   _launched_seconds=0
   for _shard in ${LAUNCHED_SHARDS}; do
     for _member in ${SHARD_MEMBERS[$((_shard - 1))]}; do
@@ -2592,7 +2610,7 @@ RECOVERY_KEEP=""
 [ -z "$ONDEMAND_MIN_EST_MINUTES" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_ONDEMAND_MIN_EST_MINUTES=${ONDEMAND_MIN_EST_MINUTES} "
 [ "$SUBNET_SPREAD" != "1" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_SCAN_SUBNET_SPREAD=1 "
 [ -z "${MG_TS_SSA_MAX_OLD_SPACE_MB:-}" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_TS_SSA_MAX_OLD_SPACE_MB=${MG_TS_SSA_MAX_OLD_SPACE_MB} "
-if [ -n "$FLEET_STEP" ]; then
+if [ -n "${FLEET_STEP:-}" ]; then
   echo "Recover terminal shards only with the checked runbook command and the original assignment."
 else
   echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
@@ -2600,7 +2618,9 @@ fi
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"
-echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
+if [ "$LAUNCHED_SHARD_COUNT" -gt 0 ]; then
+  echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
+fi
 if [ ${#FAILED_SHARDS[@]} -gt 0 ]; then
   echo "ERROR: one or more shard instances failed to launch." >&2
   exit 2
