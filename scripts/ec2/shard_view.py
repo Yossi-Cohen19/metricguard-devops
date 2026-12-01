@@ -172,6 +172,10 @@ class ObjectCache:
             and (
                 "/" not in row["Key"][len(self.prefix) :]
                 or row["Key"].endswith((".scan_log", "-finished/repo_status.json"))
+                or re.fullmatch(
+                    r"attempt-[\w.-]+-spot-interrupted/metricguard-shard-[SR][0-9]+-active\.log",
+                    row["Key"][len(self.prefix) :],
+                )
             )
         }
         changed = objects != self.objects
@@ -201,6 +205,9 @@ class ObjectCache:
                 if key == "_LAUNCH" or key in dict(MARKERS):
                     return None  # A failed read cannot authorize an old outcome.
                 return self.data.get(key)
+            response = mapping(result.stdout)
+            if response.get("ETag") and response["ETag"] != stamp[0]:
+                return None  # The object changed between LIST and GET.
             payload = Path(output.name).read_bytes()
         if append and not payload.startswith(old[overlap_start:]):
             # A replacement can be larger too. Verify an overlap before joining
@@ -212,7 +219,7 @@ class ObjectCache:
         return self.data[key]
 
     def scan_pair(
-        self, current: tuple[str, int, int] | None = None
+        self, current: tuple[str, int, int] | None = None, *, sequence_base: int = 0,
     ) -> tuple[bytes | None, dict[str, Any]]:
         meta = mapping(self.get("current.scan_log.meta.json"))
         sources = [
@@ -226,6 +233,8 @@ class ObjectCache:
         ]
         if current is not None:
             versions.append(current)
+        if sequence_base:
+            versions = [value for value in versions if sequence_base <= value[2] < sequence_base + SEQUENCE_SPAN]
         if versions or "attempt_identity" in meta:
             if versions:
                 version = max(versions, key=lambda value: value[2])
@@ -470,6 +479,7 @@ def tail_wrapper(
     workers: list[threading.Thread] = []
     wrapper_delta = LogDelta()
     terminal_view = ScanTerminal() if scan_terminal else None
+    launch = ScanLaunch()
     scan = ScanLines(
         os.environ.get("MG_TAIL_FILTER", "all"),
         prefix=terminal_view is None,
@@ -482,6 +492,8 @@ def tail_wrapper(
     missing_polls = 0
     previous: Any = None
     line_open = False
+    wrapper_wait: tuple[Any, float] | None = None
+    rolling_key = f"shard-{args.shard}.live.log"
 
     def finish_renderer() -> None:
         nonlocal renderer
@@ -532,25 +544,22 @@ def tail_wrapper(
                         )
                     }
                 )
-                if direct is None and hasattr(cache, "scan_pair"):
+                if not scan_terminal and direct is None and hasattr(cache, "scan_pair"):
                     log, meta = cache.scan_pair(scan.stream.version)
                     data["current.scan_log"] = log
                     data["current.scan_log.meta.json"] = json.dumps(meta).encode()
                 if terminal_view is not None and direct is not None:
                     data["stored_ui_state"] = cache.get("ui_state.json")
                 wrapper = None
-                if child is None or child.poll() is not None:
-                    wrapper = cache.get(f"shard-{args.shard}.live.log")
+                if not scan_terminal and (child is None or child.poll() is not None):
+                    wrapper = cache.get(rolling_key)
                     if wrapper is None:
                         wrapper = cache.get(f"shard-{args.shard}.log")
-                terminal = next(
-                    ((name, code) for name, code in MARKERS if name in cache.objects), None
-                )
                 inventory = dict(cache.objects)
                 marker_bodies = {name: cache.get(name) for name, _ in MARKERS if name in inventory}
                 acknowledged = threading.Event()
                 events.put(
-                    ("poll", (data, wrapper, terminal, inventory, marker_bodies, acknowledged))
+                    ("poll", (data, direct is not None, wrapper, inventory, marker_bodies, acknowledged))
                 )
                 # The queue owns acceptance order. Do not mutate the cache
                 # while its captured observation is being matched/refetched.
@@ -603,6 +612,19 @@ def tail_wrapper(
                 if text and not terminal_view.interactive:
                     line_open = not text.endswith("\n")
 
+        def emit_wrapper(data: bytes, *, final: bool = False) -> bool:
+            previous = wrapper_delta.previous
+            if scan_terminal and not data.startswith(previous):
+                if not previous.startswith(data):
+                    return False
+                # The stored boundary can precede shutdown chatter already
+                # seen on the live stream. Drain only its remaining bytes.
+                if final:
+                    emitted = len(previous) - len(wrapper_delta.pending)
+                    wrapper_delta.pending = wrapper_delta.pending[:max(0, len(data) - emitted)]
+            emit(filter_lines(wrapper_delta.feed(data, "wrapper", final=final), scan.filter))
+            return True
+
         if transport.probe():
             transport.report("ssm")
             child = subprocess.Popen(
@@ -644,44 +666,113 @@ def tail_wrapper(
                 transport.reachable = False
                 continue
             if kind == "wrapper":
-                received += payload
-                emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
-                last_activity = time.monotonic()
+                if not scan_terminal or launch.ssm_wrapper:
+                    received += payload
+                    if not scan_terminal or launch.ready:
+                        emit_wrapper(received)
+                        last_activity = time.monotonic()
                 continue
-            data, wrapper, terminal, inventory, marker_bodies, acknowledged = payload
+            data, direct, wrapper, inventory, marker_bodies, acknowledged = payload
+            if scan_terminal:
+                if launch.sync(cache):
+                    assert terminal_view is not None
+                    terminal_view.retire_launch()
+                    if not scan.stream.require_identity:
+                        # Close a partial line already accepted on the legacy rail.
+                        emit(scan.format(scan.delta.flush()))
+                    scan.reset_launch()
+                    wrapper_delta = LogDelta()
+                    received = b""
+                    wrapper_wait = None
+                    for key in (rolling_key, f"shard-{args.shard}.log"):
+                        cache.seen.pop(key, None)
+                        cache.data.pop(key, None)
+                if not launch.ssm_wrapper:
+                    received = b""
+                scan.stream.sequence_base = launch_base(launch.fields)
+                scan.stream.require_identity = launch.recovery or launch.fields.get("report_set") == "1"
+                if launch.ready:
+                    if not direct or not scan.stream.owns(mapping(data.get("current.scan_log.meta.json"))):
+                        log, meta = cache.scan_pair(scan.stream.version, sequence_base=scan.stream.sequence_base)
+                        data = {
+                            "current.scan_log": log,
+                            "current.scan_log.meta.json": json.dumps(meta).encode(),
+                            **{key: cache.get(key) for key in (
+                                "current_scan_log.json", "heartbeat.json", "ui_state.json",
+                            )},
+                        }
+                    if launch.ssm_wrapper and child is not None and child.poll() is None:
+                        wrapper = received
+                    else:
+                        wrapper = launch.wrapper_snapshot(cache, rolling_key)
+                        if wrapper is None and not launch.fields:
+                            wrapper = launch.wrapper_snapshot(cache, f"shard-{args.shard}.log")
+                else:
+                    data = {}
             signature = (data, wrapper, inventory)
             if signature != previous:
                 last_activity = time.monotonic()
                 previous = signature
-            if wrapper is not None:
-                emit(
-                    filter_lines(
-                        wrapper_delta.feed(wrapper, "wrapper"),
-                        scan.filter,
-                    )
-                )
+            if wrapper is not None and not scan_terminal:
+                emit_wrapper(wrapper)
             log, meta = (
                 data.get("current.scan_log"),
                 mapping(data.get("current.scan_log.meta.json")),
             )
-            scan.stream.observe(
-                meta,
-                mapping(data.get("heartbeat.json")),
-                mapping(data.get("ui_state.json")),
-                pointer=mapping(data.get("current_scan_log.json")),
-                stored_state=mapping(data.get("stored_ui_state")) if terminal_view is not None else None,
+            if not scan_terminal or launch.ready:
+                scan.stream.observe(
+                    meta,
+                    mapping(data.get("heartbeat.json")),
+                    mapping(data.get("ui_state.json")),
+                    pointer=mapping(data.get("current_scan_log.json")),
+                    stored_state=mapping(data.get("stored_ui_state")) if terminal_view is not None else None,
+                )
+            terminal = (
+                scan.stream.terminal(cache, inventory=inventory, bodies=marker_bodies)
+                if not scan_terminal or launch.ready else None
             )
-            terminal = scan.stream.terminal(cache, inventory=inventory, bodies=marker_bodies)
+            final_wrapper, wrapper_required = None, False
+            if terminal is not None and scan_terminal:
+                final_wrapper, wrapper_required = completed_wrapper(cache, launch, scan.stream, args.shard)
+                if final_wrapper is None and wrapper_required:
+                    now = time.monotonic()
+                    revision = (terminal[0], inventory[terminal[0]], inventory.get("_LAUNCH"))
+                    if wrapper_wait is None or wrapper_wait[0] != revision:
+                        wrapper_wait = (revision, now)
+                    if now - wrapper_wait[1] < min(missing_seconds, 2 * args.poll):
+                        terminal = None
+            if scan_terminal and wrapper is not None and (
+                terminal is None or (final_wrapper is None and not wrapper_required)
+            ):
+                emit_wrapper(wrapper)
+            observed_workers = []
             if terminal is not None:
                 # Reconcile in queue order: all preceding observations must be
                 # accepted/retired before a terminal retry can replace bytes.
+                if scan_terminal and not scan.stream.owns(meta):
+                    log, meta = None, {}
+                live_log, live_meta = log, meta
                 log, meta = terminal_log_pair(cache, log, meta, scan.stream)
                 scan.stream.match(meta, advance=True)
                 terminal = scan.stream.terminal(cache, inventory=inventory, bodies=marker_bodies)
+                if scan_terminal and (
+                    cache.inventory_error or cache.objects.get("_LAUNCH") != inventory.get("_LAUNCH")
+                    or any(cache.objects.get(name) != inventory.get(name) for name, _ in MARKERS)
+                ):
+                    terminal = None
+                    launch.ready = False
                 if terminal is None:
                     log, meta = None, {}
+                elif scan_terminal and meta.get("final_receipt"):
+                    if scan.delta.identity != attempt_identity(attempt_key(meta)):
+                        print(
+                            f"Showing the verified final scan log for {meta['repo']}.",
+                            file=sys.stderr, flush=True,
+                        )
+                    observed_workers = scan.terminal_worker_records(live_log, live_meta, log, meta)
             text = scan.feed_ordered(cache, log, meta, direct=data, final=terminal is not None)
-            emit_scan(text, scan.stream.shown_frame, scan.live_records, finished=terminal is not None)
+            frame = scan.stream.shown_frame if not scan_terminal or launch.ready else {}
+            emit_scan(text, frame, scan.live_records + observed_workers, finished=terminal is not None)
             if terminal is not None:
                 # Finish bytes already delivered by SSH before publishing status.
                 stop_child(child)
@@ -689,11 +780,28 @@ def tail_wrapper(
                     worker.join(timeout=2)
                 while not events.empty():
                     event, chunk = events.get_nowait()
-                    if event == "wrapper":
+                    if event == "wrapper" and (not scan_terminal or launch.ssm_wrapper):
                         received += chunk
-                        emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
-                emit(filter_lines(wrapper_delta.flush(), scan.filter))
+                        if not scan_terminal:
+                            emit_wrapper(received)
                 name, code = terminal
+                if scan_terminal:
+                    if final_wrapper is None:
+                        if not wrapper_required:
+                            fallback = received if launch.ssm_wrapper and child is not None else wrapper
+                            if fallback is not None:
+                                emit_wrapper(fallback)
+                    elif not emit_wrapper(final_wrapper, final=True):
+                        wrapper_required = True
+                        final_wrapper = None
+                    if wrapper_required and final_wrapper is None:
+                        print(
+                            f"ERROR: {args.shard}: completed wrapper log unavailable or inconsistent.",
+                            file=sys.stderr, flush=True,
+                        )
+                        if code in (0, 5):
+                            return 2
+                emit(filter_lines(wrapper_delta.flush(), scan.filter))
                 bad_completion = code == 0 and scan.stream.coverage_status == "unavailable"
                 if line_open:
                     emit("\n")
@@ -707,8 +815,14 @@ def tail_wrapper(
             quiet = time.monotonic() - last_activity >= missing_seconds
             missing_polls = missing_polls + 1 if quiet else 0
             if unreadable or missing_polls >= 3:
-                emit(filter_lines(wrapper_delta.flush(), scan.filter))
-                emit_scan(scan.finish(), {}, [], finished=True)
+                if not scan_terminal or launch.ready:
+                    emit(filter_lines(wrapper_delta.flush(), scan.filter))
+                    emit_scan(scan.finish(), {}, [], finished=True)
+                else:
+                    assert terminal_view is not None
+                    terminal_view.retire_launch()
+                    if not scan.stream.require_identity:
+                        emit(scan.format(scan.delta.flush()))
                 if line_open:
                     emit("\n")
                 finish_renderer()
@@ -1061,7 +1175,8 @@ def terminal_fields(text: str) -> dict[str, str]:
     # Failure messages can contain repeated diagnostics (for example exit=).
     # Only the authoritative identity fields participate in the binding.
     fields = re.findall(
-        r"(?:^|\s)(round|shard|attempt|engine|requested_engine|map|sequence_base)=([^\s]+)", text,
+        r"(?:^|\s)(round|shard|attempt|engine|requested_engine|map|sequence_base|report_set)=([^\s]+)",
+        text,
     )
     result = dict(fields)
     return result if len(result) == len(fields) else {}
@@ -1084,13 +1199,125 @@ def terminal_launch(raw: bytes | None, prefix: str) -> dict[str, str]:
     return {}
 
 
+SEQUENCE_SPAN = 2**32  # The launcher reserves this many sequences per recovery.
+
+
+def launch_base(launch: dict[str, str]) -> int:
+    base = launch.get("sequence_base", "")
+    return int(base) if re.fullmatch(r"[1-9][0-9]{0,19}", base) else 0
+
+
+class ScanLaunch:
+    """Fence the default viewer's presentation and unversioned wrapper rail."""
+
+    def __init__(self) -> None:
+        self.fields: dict[str, str] = {}
+        self.ready = False
+        self.ssm_wrapper = True
+        self.ready_before_manifest = False
+
+    @property
+    def recovery(self) -> bool:
+        return launch_base(self.fields) > 1
+
+    def sync(self, cache: ObjectCache) -> bool:
+        """Return True when a new launch retires the presentation state."""
+        self.ready = False
+        if cache.inventory_error:
+            return False
+        if "_LAUNCH" not in cache.objects:
+            self.ready = not self.fields
+            self.ready_before_manifest |= self.ready
+            return False
+        fields = terminal_launch(cache.get("_LAUNCH"), cache.prefix)
+        base, previous = launch_base(fields), launch_base(self.fields)
+        if not fields or ("sequence_base" in fields and not base):
+            return False
+        if fields == self.fields:
+            self.ready = True
+            return False
+        if self.fields and (
+            fields["attempt"] == self.fields["attempt"]
+            or (previous and base < previous + SEQUENCE_SPAN)
+            or any(fields[key] != self.fields[key] for key in ("engine", "map"))
+        ):
+            return False
+        retired = bool(self.fields) or self.ready_before_manifest
+        self.fields, self.ready = fields, True
+        self.ssm_wrapper = self.ssm_wrapper and not (retired or self.recovery)
+        return retired
+
+    def wrapper_snapshot(self, cache: ObjectCache, key: str, *, complete: bool = False) -> bytes | None:
+        stamp = cache.objects.get(key)
+        if stamp is None:
+            return None
+        # The shared keys carry no attempt. Recovery preflight requires the
+        # previous instance to be terminal; only a PUT after _LAUNCH can own
+        # a shared wrapper in that case. Equal timestamps are inconclusive.
+        if self.recovery:
+            launch_stamp = cache.objects.get("_LAUNCH")
+            if not launch_stamp or not s3_written_after(stamp[2], launch_stamp[2]):
+                return None
+        return current_object(cache, key, complete=complete)
+
+
+def s3_written_after(value: Any, boundary: Any) -> bool:
+    if not isinstance(value, str) or not isinstance(boundary, str):
+        return False
+    try:
+        after, before = (datetime.fromisoformat(stamp.replace("Z", "+00:00")) for stamp in (value, boundary))
+        return after.tzinfo is not None and before.tzinfo is not None and after > before
+    except ValueError:
+        return False
+
+
+def current_object(cache: ObjectCache, key: str, *, complete: bool = False) -> bytes | None:
+    stamp = cache.objects.get(key)
+    if stamp is None:
+        return None
+    if complete and cache.seen.get(key) != stamp:
+        # A final wrapper is a separate object, never a ranged splice.
+        cache.seen.pop(key, None)
+        cache.data.pop(key, None)
+    body = cache.get(key)
+    return body if cache.seen.get(key) == stamp else None
+
+
+def completed_wrapper(
+    cache: ObjectCache, launch: ScanLaunch, stream: ViewerStream, shard: str,
+) -> tuple[bytes | None, bool]:
+    """Read the stored wrapper and indicate whether the producer requires it."""
+    key = f"shard-{shard}.log"
+    if stream.terminal_name == "_SPOT_INTERRUPTED" and stream.terminal_attempt:
+        # Spot puts its marker first. The attempt-specific copy is best effort.
+        key = f"attempt-{stream.terminal_attempt}-spot-interrupted/metricguard-shard-{shard}-active.log"
+        return current_object(cache, key, complete=True), False
+    body = stream.terminal_body
+    if stream.terminal_name == report_corpus.MIXED_MARKER and (
+        "publication" in body or launch.fields.get("report_set") == "1"
+    ):
+        publication = body.get("publication")
+        if not isinstance(publication, dict) or (
+            publication.get("schema_version") != "metricguard.shard_report_set.v1"
+            or any(publication.get(field) != body.get(field)
+                   for field in ("round", "shard", "attempt", "engine", "map", "repo_shas_sha256"))
+        ):
+            return None, True
+        expected = publication.get("objects")
+        digest = expected.get(key) if isinstance(expected, dict) else None
+        payload = current_object(cache, key, complete=True)
+        return (payload if payload is not None and hashlib.sha256(payload).hexdigest() == digest else None), True
+    required = stream.terminal_name == "_DONE" and launch.fields.get("report_set") == "1"
+    return launch.wrapper_snapshot(cache, key, complete=True), required
+
+
 def bound_terminal_attempt(
     raw: bytes | None, prefix: str, message: str, version: tuple[str, int, int] | None,
 ) -> str:
     launch = terminal_launch(raw, prefix)
     marker = terminal_fields(message.split("\n", 1)[0])
     attempt, engine, shard_map = (launch.get(key, "") for key in ("attempt", "engine", "map"))
-    base = launch.get("sequence_base", "")
+    base = launch_base(launch)
     if (
         launch
         and marker.get("attempt") == attempt
@@ -1099,7 +1326,7 @@ def bound_terminal_attempt(
         and ("shard" not in marker or marker["shard"] == launch.get("shard"))
         and (
             version is None
-            or re.fullmatch(r"[1-9][0-9]{0,18}", base) is not None and version[2] >= int(base)
+            or base > 0 and base <= version[2] < base + SEQUENCE_SPAN
         )
     ):
         return attempt
@@ -1146,6 +1373,14 @@ class ViewerStream:
         self._pending_terminal: tuple[str, Any] | None = None
         self._pending_since = 0.0
         self._pending_launch = ("", 0)
+        self.sequence_base = 0
+        self.require_identity = False
+
+    def owns(self, value: dict[str, Any]) -> bool:
+        version = artifact_attempt(value)
+        if version is None:
+            return not self.require_identity and "attempt_identity" not in value
+        return not self.sequence_base or self.sequence_base <= version[2] < self.sequence_base + SEQUENCE_SPAN
 
     @property
     def coverage_status(self) -> str:
@@ -1241,7 +1476,7 @@ class ViewerStream:
     def match(self, value: dict[str, Any], *, advance: bool = False) -> bool:
         """Only a complete, strictly ordered producer identity can retire a version."""
         version = artifact_attempt(value)
-        if version is None:
+        if version is None or not self.owns(value):
             return False
         if version[2] == self.conflicting_sequence:
             return False
@@ -1273,8 +1508,10 @@ class ViewerStream:
         values = [meta, heartbeat, state, pointer or {}]
         if stored_state is not None:
             values.append(stored_state)
-        versions = [value for value in values if artifact_attempt(value) is not None]
-        if self.version is not None or versions:
+        versions = [value for value in values if artifact_attempt(value) is not None and self.owns(value)]
+        if self.version is not None or versions or self.require_identity or any(
+            "attempt_identity" in value for value in values
+        ):
             # Select by the producer's per-shard sequence, independent of the
             # transport and read order. Equal-sequence conflicting IDs retry.
             newest = max(versions, key=lambda v: artifact_attempt(v)[2]) if versions else {}
@@ -1339,6 +1576,8 @@ class ViewerStream:
         self.legacy = not self.delta.identity and not meta.get("repo")
 
     def accept_log(self, meta: dict[str, Any]) -> bool:
+        if not self.owns(meta):
+            return False
         if self.version is not None or "attempt_identity" in meta:
             version = artifact_attempt(meta)
             if (
@@ -1377,6 +1616,8 @@ class ViewerStream:
         return True
 
     def accepts_refetch(self, meta: dict[str, Any]) -> bool:
+        if not self.owns(meta):
+            return False
         if self.version is not None or "attempt_identity" in meta:
             version = artifact_attempt(meta)
             return version is not None and (
@@ -1442,6 +1683,11 @@ class ViewerStream:
                         return None
         except ValueError:
             return None
+        version = artifact_attempt(body)
+        if "attempt_identity" in body and (
+            version is None or not self.owns(body) or version[2] == self.conflicting_sequence
+        ):
+            return None
         if "attempt_identity" in body or self.version is not None:
             matched = self.match(body, advance=True)
             # Repo ordering controls the live frame and byte stream. The
@@ -1465,14 +1711,14 @@ class ViewerStream:
     def expired_terminal_read(self, cache: ObjectCache, seconds: float) -> str:
         """Time a refused terminal revision independently of live log activity."""
         present = [name for name, _ in MARKERS if name in cache.objects]
-        if len(present) != 1:
+        if not present:
             return ""
-        name = present[0]
-        revision = (name, cache.objects[name])
+        name = " and ".join(present)
+        revision = (name, tuple(cache.objects[key] for key in present))
         launch = terminal_launch(cache.get("_LAUNCH"), getattr(cache, "prefix", ""))
         previous_attempt, previous_base = self._pending_launch
         attempt, base = launch.get("attempt", ""), launch.get("sequence_base", "")
-        sequence_base = int(base) if re.fullmatch(r"[1-9][0-9]{0,18}", base) else 0
+        sequence_base = launch_base(launch)
         new_launch = (
             bool(attempt) and attempt != previous_attempt
             and (not base or sequence_base > 0)
@@ -1712,6 +1958,32 @@ class ScanLines:
         self.collect_progress = collect_progress
         self.live_records: list[str] = []
 
+    def reset_launch(self) -> None:
+        self.stream = ViewerStream(preserve_sgr=self.delta.preserve_sgr)
+        self.delta = self.stream.delta
+        self.repo = ""
+        self.live_records.clear()
+
+    def terminal_worker_records(
+        self, live: bytes | None, meta: dict[str, Any],
+        final: bytes | None, final_meta: dict[str, Any],
+    ) -> list[str]:
+        """Take newly earned work only from the same-poll, verified live bytes."""
+        offset = valid_offset(meta)
+        if not (
+            self.collect_progress and live is not None and final is not None
+            and offset is not None and offset <= self.delta.end
+            and self.delta.identity == attempt_identity(attempt_key(meta))
+            and artifact_attempt(meta) == artifact_attempt(final_meta)
+            and coherent_log(live, meta) and final[offset : offset + len(live)] == live
+        ):
+            return []
+        pending = self.delta.pending + live[self.delta.end - offset :]
+        return [
+            line for line in clean(pending[:pending.rfind(b"\n") + 1].decode(errors="replace")).splitlines()
+            if line.startswith("SCAN_PROGRESS ")
+        ]
+
     def feed_ordered(
         self, cache: ObjectCache, data: bytes | None, meta: dict[str, Any],
         *, direct: dict[str, bytes] | None = None, final: bool = False,
@@ -1719,7 +1991,7 @@ class ScanLines:
         self.live_records.clear()
         text = ""
         version, offset = artifact_attempt(meta), valid_offset(meta)
-        if version is not None and offset is not None and coherent_log(data, meta):
+        if version is not None and offset is not None and self.stream.owns(meta) and coherent_log(data, meta):
             cursor = self.delta.end if self.delta.identity == attempt_identity(attempt_key(meta)) else 0
             limit = 8 * 1024 * 1024
             for start in range(cursor // limit * limit, offset, limit):
@@ -1998,6 +2270,17 @@ class ScanTerminal:
             self.live = None
         self.last_frame = {}
 
+    def retire_launch(self) -> None:
+        self.close()
+        self.panel_lines.clear()
+        self.after_header.clear()
+        self.attempt = ("", "")
+        self.last_worker = {}
+        self.log_phase = None
+        self.worker_at = self.phase_at = float("-inf")
+        self.scan_exited = False
+        self.fallback_shown = False
+
     def write_wrapper(self, text: str) -> None:
         if text and self.live is not None and self.shared_terminal:
             self.write_terminal(text)
@@ -2220,7 +2503,13 @@ class ScanTerminal:
         # The scan's log can finish before the snapshot or shard marker is
         # published. A lagging progress frame must then stay retired.
         self.scan_exited |= any(record.startswith("SCAN_EXIT_RESULT ") for record in records)
-        frame, worker = ({}, {}) if finished or self.scan_exited else self.progress_frame(state, records)
+        if finished:
+            # A poll can carry both earned completion and the terminal marker.
+            # Settle an observed worker, without replaying archived progress.
+            frame = {}
+            worker = self.completed_worker(state, records)
+        else:
+            frame, worker = ({}, {}) if self.scan_exited else self.progress_frame(state, records)
         if "worker" not in frame and worker and worker["terminal"] and self.last_worker and worker != self.last_worker:
             self.show_worker(worker)
         if not frame:
@@ -2242,6 +2531,22 @@ class ScanTerminal:
             self.show_worker(worker)
         elif frame != self.last_frame or self.console.width != self.width:
             self.update_live(frame)
+
+    def completed_worker(self, state: dict[str, Any], records: list[str]) -> dict[str, Any]:
+        plan = self.last_worker
+        if not plan or plan["terminal"] or self.scan_exited:
+            return {}
+        stamp = snapshot_time(state)
+        worker = worker_scan_frame(state.get("worker"), completed=True).get("worker", {})
+        if worker and stamp >= self.worker_at and all(
+            worker[key] == plan[key] for key in ("total", "total_weight")
+        ):
+            return worker
+        for record in reversed(records):
+            event = earned_worker_event(record, plan)
+            if event and event[0] > max(stamp, self.worker_at) and event[1]["terminal"]:
+                return event[1]
+        return {}
 
 
 def slowest(data: bytes | None, repo: str) -> list[dict[str, Any]]:
