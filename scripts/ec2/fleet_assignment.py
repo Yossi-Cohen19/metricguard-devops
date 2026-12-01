@@ -12,6 +12,7 @@ from pathlib import Path
 AUDIT_SCHEMA = "metricguard.fleet_audit.v1"
 ASSIGNMENT_SCHEMA = "metricguard.fleet_assignment.v1"
 COMMIT = re.compile(r"[0-9a-f]{40}")
+PUBLIC_REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9_.-]+\.git")
 
 
 def sha256(data):
@@ -40,8 +41,51 @@ def report_names(urls, pinned):
             for url, name in zip(urls, basenames, strict=True)]
 
 
+def public_repository(url):
+    return (isinstance(url, str) and PUBLIC_REPOSITORY.fullmatch(url)
+            and url.rsplit("/", 1)[1][:-4] not in {".", ".."})
+
+
+def validate_source(source, commit, depth=0):
+    if (depth > 10 or not isinstance(source, dict)
+            or set(source) != {"canonical", "donor", "commit", "tree", "gitlinks"}):
+        raise ValueError("expected a complete pinned source transport and recursive gitlink inventory")
+    if not all(public_repository(source[key]) for key in ("canonical", "donor")):
+        raise ValueError("source transports require public GitHub HTTPS repository URLs")
+    if source["commit"] != commit or not isinstance(commit, str) or not COMMIT.fullmatch(commit):
+        raise ValueError("source transport commit differs from its audited pin or gitlink")
+    tree, links = source["tree"], source["gitlinks"]
+    if not isinstance(tree, str) or not COMMIT.fullmatch(tree) or not isinstance(links, list):
+        raise ValueError("source transport requires an exact tree and explicit gitlinks")
+    seen = set()
+    for link in links:
+        if not isinstance(link, dict) or set(link) != {"path", "source"}:
+            raise ValueError("expected a gitlink path and its pinned source")
+        path, child = link["path"], link["source"]
+        if (not isinstance(path, str) or not path.isprintable() or "\\" in path
+                or any(part.lower() in {"", ".", "..", ".git"} for part in path.split("/"))
+                or path in seen or not isinstance(child, dict)):
+            raise ValueError("invalid or repeated gitlink path")
+        seen.add(path)
+        validate_source(child, child.get("commit"), depth + 1)
+
+
+def source_transports(audit):
+    transports = audit.get("source_transports", {})
+    if not isinstance(transports, dict) or ("source_transports" in audit and not transports):
+        raise ValueError("source_transports must be a nonempty object keyed by canonical repository URL")
+    repos = audit["repos"]
+    for url, source in transports.items():
+        if url not in repos:
+            raise ValueError(f"{url}: source transport outside the audited repository scope")
+        validate_source(source, repos[url]["pin"])
+        if source["canonical"] != url or source["donor"].lower() == url.lower():
+            raise ValueError(f"{url}: source transport must retain the canonical URL and specify an alternate donor")
+    return transports
+
+
 def audited_repos(audit, corpus, pinned, slots):
-    if (set(audit) != {"schema_version", "evidence_engine", "repos", "excluded", "singletons"}
+    if (set(audit) - {"source_transports"} != {"schema_version", "evidence_engine", "repos", "excluded", "singletons"}
             or audit["schema_version"] != AUDIT_SCHEMA
             or not isinstance(audit["evidence_engine"], str) or not COMMIT.fullmatch(audit["evidence_engine"])):
         raise ValueError(f"expected a {AUDIT_SCHEMA} with a full evidence engine SHA")
@@ -74,6 +118,7 @@ def audited_repos(audit, corpus, pinned, slots):
                 or not isinstance(row["pin"], str) or not COMMIT.fullmatch(row["pin"])
                 or type(row["seconds"]) is not int or row["seconds"] < 0):
             raise ValueError(f"{url}: expected a full source pin and nonnegative integer historical seconds")
+    source_transports(audit)
     return urls, names
 
 
@@ -145,6 +190,8 @@ def launcher_rows(data, wanted, round_id, engine, corpus, pinned, slots, pins, t
     for slot, group in enumerate(members):
         indices = " ".join(str(active_index[index]) for index in group)
         yield f"shard|{slot}|{indices}|{sum(weights[index] for index in group) // 60}"
+    for url in audit.get("source_transports", {}):
+        yield f"transport|{url}"
 
 
 def main():

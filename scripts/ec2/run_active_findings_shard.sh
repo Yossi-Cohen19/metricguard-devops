@@ -35,6 +35,24 @@ printf '%s\n' "${SHARD_REPOS[@]}" | grep -qvxF -f /tmp/mg_corpus || _outside_rc=
 FAILURE_REASON="$_prior_failure_reason"
 # mg-shard-contract: repo-list-corpus-v1 end
 
+# The pinned engine consumes the transport section of the same hash-checked
+# assignment that the operator accepted. Legacy launches have no such input.
+source_transport_urls=""
+source_assignment=""
+if [ -n "${MG_FLEET_SOURCE:-}" ]; then
+  FAILURE_REASON=repository_transport_assignment_invalid
+  [ -n "${MG_REPO_PINS_SHA256:-}" ] || exit 1
+  REPO_PINS=$(cat /tmp/mg_pins)
+  source_assignment=$(mktemp)
+  mg_guard source-assignment "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+    aws s3 cp "${ACTIVE_SHARD_PREFIX%/*}/_fleet_assignment-${MG_FLEET_SOURCE}.json" "$source_assignment" \
+    --region "$REGION" --only-show-errors || exit 1
+  source_transport=(python3 -m scripts.ec2.pinned_source_transport "$source_assignment" \
+    "$MG_FLEET_SOURCE" "$ROUND" "$ENGINE_REV")
+  source_transport_urls=$("${source_transport[@]}" list "${SHARD_REPOS[@]}") || exit 1
+  FAILURE_REASON="$_prior_failure_reason"
+fi
+
 # Profile credentials were needed for the clone. Confirm IMDSv2 sees the role,
 # then clear the SSM agent's credential retry back-off before building engines.
 set +x
@@ -186,33 +204,41 @@ for url in "${SHARD_REPOS[@]}"; do
   dest="$CLONE_STAGE/$name"
   clone_stderr="$CLONE_STAGE/stderr"
   clone_result="$CLONE_STAGE/exit_code"
+  pin=$(awk -v n="$name" '$1==n {print $2; exit}' <<<"$REPO_PINS")
   echo "[CLONE] $name ..."
-  FAILURE_REASON=repository_clone_failed
-  clone_rc=0
-  mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
-    bash -c 'git clone --depth 1 "$1" "$2" 2>"$3" || {
-      rc=$?; printf "%s\n" "$rc" >"$4"; exit "$rc"
-    }' bash "$url" "$dest" "$clone_stderr" "$clone_result" || clone_rc=$?
-  mg_require_shard_running
-  if [ "$clone_rc" -ne 0 ]; then
-    # Only a Git failure recorded by the guarded child is repository-local.
-    # A guard timeout, a launch error or a signal keeps the shard failure.
-    if ! { [ "$clone_rc" -lt 124 ] || [ "$clone_rc" -eq 128 ]; } || \
-      [ ! -s "$clone_result" ] || [ "$(cat "$clone_result")" != "$clone_rc" ]; then
-      exit "$clone_rc"
+  transport_verified=0
+  if [ -n "${source_transport_urls:-}" ] && grep -qxF -- "$url" <<<"$source_transport_urls"; then
+    FAILURE_REASON=repository_transport_checkout_invalid
+    mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+      "${source_transport[@]}" checkout "$url" "$pin" "$dest" || exit "$?"
+    transport_verified=1
+  else
+    FAILURE_REASON=repository_clone_failed
+    clone_rc=0
+    mg_guard "clone-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
+      bash -c 'git clone --depth 1 "$1" "$2" 2>"$3" || {
+        rc=$?; printf "%s\n" "$rc" >"$4"; exit "$rc"
+      }' bash "$url" "$dest" "$clone_stderr" "$clone_result" || clone_rc=$?
+    mg_require_shard_running
+    if [ "$clone_rc" -ne 0 ]; then
+      # Only a Git failure recorded by the guarded child is repository-local.
+      # A guard timeout, a launch error or a signal keeps the shard failure.
+      if ! { [ "$clone_rc" -lt 124 ] || [ "$clone_rc" -eq 128 ]; } || \
+        [ ! -s "$clone_result" ] || [ "$(cat "$clone_result")" != "$clone_rc" ]; then
+        exit "$clone_rc"
+      fi
+      python3 -m scripts.ec2.shard_repository_outcome clone-failed "$name" "$clone_rc" "$clone_stderr"
+      rm -rf -- "$dest"
+      rm -f -- "$clone_stderr" "$clone_result"
+      echo "[CLONE_FAILED] $name (rc=$clone_rc)"
+      continue
     fi
-    python3 -m scripts.ec2.shard_repository_outcome clone-failed "$name" "$clone_rc" "$clone_stderr"
-    rm -rf -- "$dest"
     rm -f -- "$clone_stderr" "$clone_result"
-    echo "[CLONE_FAILED] $name (rc=$clone_rc)"
-    continue
   fi
-  rm -f -- "$clone_stderr" "$clone_result"
 
   FAILURE_REASON=repository_pin_or_checkout_invalid
   [ -d "$dest/.git" ] || exit 1
-  pin=$(awk -v n="$name" '$1==n {print $2; exit}' <<<"$REPO_PINS")
-  if [ -n "$pin" ]; then
+  if [ -n "$pin" ] && [ "$transport_verified" = 0 ]; then
     echo "[PIN] $name -> $pin"
     pin_rc=0
     mg_guard "pin-fetch-$name" "$MG_CLONE_IDLE_SECONDS" "$MG_CLONE_MAX_SECONDS" \
@@ -250,6 +276,7 @@ for url in "${SHARD_REPOS[@]}"; do
   python3 -m scripts.ec2.shard_repository_outcome record-sha "$SHAS_FILE" "$name" "$sha"
   eligible_repositories+=("$name")
 done
+[ -z "${source_assignment:-}" ] || rm -f -- "$source_assignment"
 rmdir "$CLONE_STAGE"
 if [ -z "${eligible_repositories[0]:-}" ]; then
   FAILURE_REASON=no_repositories_cloned

@@ -166,6 +166,7 @@ LAUNCH_CODE = (
     ("scripts/ec2/preflight_helper_identity.py", "run by the launcher before a launch (:1479)"),
     ("scripts/ec2/preflight_integration_completeness.py", "run by the launcher before a launch (:1492)"),
     ("scripts/ec2/fleet_assignment.py", "validates the audited assignment before preview, launch or recovery"),
+    ("scripts/ec2/pinned_source_transport.py", "checks the assigned Git transport in the pinned shard helper"),
     (SHARD_HELPER, "sourced by the user data after pinned checkout"),
     (SHARD_OUTCOME_HELPER, "run by the shard helper and provenance uploader for clone and publication outcomes"),
     ("scripts/ec2/provenance_upload.sh", "sourced by the user data (:2051)"),
@@ -227,6 +228,8 @@ CHECKER_CODE = (
     "scripts/ec2/round_two_step_check.py",
     "scripts/ec2/generate_active_findings_weights.py",
     "scripts/ec2/fleet_assignment.py",
+    "scripts/ec2/pinned_source_transport.py",
+    "scripts/ec2/check_corpus_addresses.py",
     "scripts/ec2/measured_weights_policy.json",
     REPORT_SELECTOR,
     *MIXED_READER_CODE,
@@ -1680,6 +1683,39 @@ def checked_fleet_plan(checks: Checks, work: Path, audit_path: Path, wanted: str
     return plan
 
 
+def check_source_transports(checks: Checks, work: Path, audit: dict, census_path: Path | None,
+                            stores_path: Path | None) -> bool:
+    transports = audit.get("source_transports", {})
+    if not transports and census_path is None and stores_path is None:
+        return True
+    if not transports or census_path is None:
+        return checks.add("source_transports", False,
+                          "the fleet audit's source_transports and --source-address-census go together")
+    from scripts.ec2 import check_corpus_addresses, pinned_source_transport
+
+    try:
+        fleet = fleet_assignment_module()
+        data = census_path.read_bytes()
+        corpus = "".join(f"{url}\n" for url in corpus_urls()).encode()
+        observed = check_corpus_addresses.selected_observations(
+            fleet.object_from_bytes(data), corpus, set(transports))
+        stores = fleet.object_from_bytes(stores_path.read_bytes()) if stores_path else None
+        verified = {}
+        for url, source in transports.items():
+            with tempfile.TemporaryDirectory() as scratch:
+                pinned_source_transport.materialize(url, source, Path(scratch) / "source", stores=stores)
+            verified[url] = {"canonical_address": observed[url], "verified_transport": source,
+                             "verification_via": "local_bare_store" if stores is not None else "https"}
+        receipt = work / "source-transport-preflight.json"
+        receipt.write_text(json.dumps({"census_sha256": sha256(data), "results": verified}, indent=2) + "\n")
+    except (OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as exc:
+        return checks.add("source_transports", False, str(exc), str(census_path))
+    detail = "; ".join(f"{url}: canonical {observed[url]['status']} {observed[url]['http_status']}, "
+                       f"verified {row['verification_via']} donor at {transports[url]['commit']}"
+                       for url, row in verified.items())
+    return checks.add("source_transports", True, detail, str(receipt))
+
+
 def seal_assignment(checks: Checks, path: Path, plan: dict[str, Any], step: str, commit: str,
                     round_id: str, final: Path | None = None) -> dict[str, str]:
     value = fleet_assignment_module().assignment(
@@ -1786,7 +1822,9 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
             checks.add("repo_pins", False, str(exc), str(pins_path))
             return checks, report
         plan = checked_fleet_plan(checks, regen, Path(inputs["fleet_audit"]), inputs["sha256"], pins)
-        if plan is None:
+        if plan is None or not check_source_transports(
+            checks, regen, plan["audit"], args.source_address_census, args.source_stores
+        ):
             return checks, report
         manifest, digests = plan, {"fleet_audit": inputs["sha256"]}
         (regen / "step1_repos.txt").write_text("".join(f"{row['url']}\n" for row in plan["step1"]["repos"]))
@@ -3270,6 +3308,17 @@ def load_template() -> tuple[dict[str, list[str]], str]:
     return variants, ""
 
 
+def transport_template(template: list[str], digest: str) -> list[str]:
+    if template[-4:] != [
+        'REPO_PINS=$(cat /tmp/mg_pins)',
+        '[ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }',
+        'source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh',
+        '',
+    ]:
+        raise ValueError("source transport render requires the reviewed pinned helper template")
+    return [*template[:-4], f"MG_FLEET_SOURCE={digest}", "source scripts/ec2/run_active_findings_shard.sh", ""]
+
+
 def step_plan(state: dict[str, Any], step: str) -> dict[str, Any]:
     """A step's round id, the commit its checkout is at, its shards (number,
     URLs) from the recorded list or plan, its shard count, its REPOS (for the
@@ -3710,11 +3759,18 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     instance = launch_expectations().get("preview", {}).get("instance_type", {}).get("value")
     variants, template_problem = load_template()
     template = variants.get("with_pins" if pins_value != "none" else "without_pins", [])
+    if assignment and not plan["problem"] and not template_problem:
+        try:
+            source = fleet_assignment_module().object_from_bytes(Path(assignment["copy"]).read_bytes())
+            if source["audit"].get("source_transports"):
+                template = transport_template(template, assignment["file_sha256"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            template_problem = str(exc)
     collisions = collision_names(plan["repos"])
     found: dict[str, list[str]] = {}
     rendered = {}
     wrong_repos, not_spot, over_budget = [], [], []
-    budget_name = "USER_DATA_INTERNAL_BUDGET_BYTES" if args.step == "2" else "USER_DATA_LIMIT_BYTES"
+    budget_name = "USER_DATA_INTERNAL_BUDGET_BYTES" if assignment or args.step == "2" else "USER_DATA_LIMIT_BYTES"
     budget = int(weight_generator().launcher_constant(LAUNCHER.read_text(), budget_name))
     for k, urls in sorted(expected.items()):
         listed = (paths["dir"] / "repo-lists" / f"shard-S{k}.txt")
@@ -4181,6 +4237,9 @@ def main() -> int:
     one.add_argument("--box-timing", type=Path, action="append", help="a box TIMING.tsv (repeat, oldest first)")
     one.add_argument("--fleet-audit", type=Path, help="reviewed fleet audit with historical times, pins and scope")
     one.add_argument("--fleet-audit-sha256", help="the fleet audit's reviewed SHA-256")
+    one.add_argument("--source-address-census", type=Path, help="canonical address census for a fleet audit with source transports")
+    one.add_argument("--source-stores", type=Path,
+                     help="verify transport offline using a JSON object of donor-url@commit to absolute bare store paths")
     one.add_argument("--step1-list", type=Path,
                      help="an operator's list to compare with the regenerated list before keeping a launch copy")
     one.add_argument("--min-free-gib", type=float, default=10.0, help="free-disk floor for --out and the checkout")
@@ -4268,6 +4327,9 @@ def main() -> int:
         parser.error("--exclusions and its reviewed 64-hex --exclusions-sha256 go together")
     if args.subcommand == "step1":
         historical = (args.round, args.attempt, args.box_timing)
+        if (args.source_address_census and not args.fleet_audit
+                or args.source_stores and not args.source_address_census):
+            parser.error("--source-address-census needs --fleet-audit and --source-stores needs --source-address-census")
         if args.fleet_audit:
             if any(historical) or args.repo_pins is None or not HEX64.fullmatch(args.fleet_audit_sha256 or ""):
                 parser.error("--fleet-audit needs its reviewed --fleet-audit-sha256 and --repo-pins, "

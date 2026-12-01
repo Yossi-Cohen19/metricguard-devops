@@ -1107,6 +1107,7 @@ collision_names() {
 FLEET_ASSIGNMENT="${MG_FLEET_ASSIGNMENT:-}"
 FLEET_ASSIGNMENT_SHA256="${MG_FLEET_ASSIGNMENT_SHA256:-}"
 FLEET_STEP=""
+FLEET_SOURCE_SHA=""
 if [ -n "$FLEET_ASSIGNMENT$FLEET_ASSIGNMENT_SHA256" ]; then
   if [ -z "$FLEET_ASSIGNMENT" ] || ! [[ "$FLEET_ASSIGNMENT_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
      [ -z "${MG_REPO_PINS_FILE:-}" ] || [ -n "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}$ORIGINAL_REPOS_FILE" ]; then
@@ -1127,6 +1128,7 @@ if [ -n "$FLEET_ASSIGNMENT$FLEET_ASSIGNMENT_SHA256" ]; then
       1|2) FLEET_STEP="$_kind"; _fleet_pins_sha="$_one" ;;
       repo) REPOS+=("$_one"); FLEET_WEIGHTS+=("$_two") ;;
       shard) FLEET_MEMBERS[_one]="$_two"; FLEET_MINUTES[_one]="$_three" ;;
+      transport) FLEET_SOURCE_SHA="$FLEET_ASSIGNMENT_SHA256" ;;
     esac
   done <<< "$_fleet_rows"
   printf 'Fleet assignment: step=%s sha256=%s\n' "$FLEET_STEP" "$FLEET_ASSIGNMENT_SHA256"
@@ -1509,7 +1511,8 @@ done
 # The out-of-corpus repo-list check runs from the engine checkout's shard
 # helper; refuse an engine commit that predates it (L118e C1). No AWS call.
 SHARD_HELPER_CONTRACT_ARGS=()
-[ "$VALIDATE_USER_DATA_ONLY" != "1" ] || SHARD_HELPER_CONTRACT_ARGS=(--validation-only)
+[ "$VALIDATE_USER_DATA_ONLY" != "1" ] || SHARD_HELPER_CONTRACT_ARGS+=(--validation-only)
+[ -z "$FLEET_SOURCE_SHA" ] || SHARD_HELPER_CONTRACT_ARGS+=(--source-transports)
 python3 "$(dirname "$0")/preflight_shard_helper_contract.py" "$BRANCH" \
   ${SHARD_HELPER_CONTRACT_ARGS[@]+"${SHARD_HELPER_CONTRACT_ARGS[@]}"} || {
   echo "ERROR: shard helper contract preflight failed; no AWS state was changed." >&2
@@ -2037,6 +2040,26 @@ print(digest.hexdigest())
   fi
 fi
 
+# Publish the same accepted assignment that supplied the shard plan. Its
+# content-addressed key is shared by all shards, including sparse recoveries.
+if [ -n "${FLEET_SOURCE_SHA:-}" ]; then
+  _fleet_source_key="${ROUND}/_fleet_assignment-${FLEET_SOURCE_SHA}.json"
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    echo "Source transports: would use ${S3_BUCKET}/${_fleet_source_key} sha256=${FLEET_SOURCE_SHA}"
+  else
+    if [ -z "$ONLY_SHARDS" ]; then
+      aws s3api put-object --bucket "$S3_BUCKET_NAME" --key "$_fleet_source_key" \
+        --body "$FLEET_ASSIGNMENT" --if-none-match '*' --region "$REGION" >/dev/null || exit 2
+    fi
+    _fleet_source_hash=$(aws s3 cp "${S3_BUCKET}/${_fleet_source_key}" - --region "$REGION" |
+      hash_input "source transport assignment readback") || exit 2
+    [ "$_fleet_source_hash" = "$FLEET_SOURCE_SHA" ] || {
+      echo "ERROR: source transport assignment readback differs; no shard launched." >&2
+      exit 2
+    }
+  fi
+fi
+
 stamp_bootstrap_terminal() {
   python3 -c 'import json, sys; json.dump({"schema_version": "metricguard.shard_terminal.v1", "attempt_identity": {"repo": "__bootstrap__", "attempt": 1, "sequence": int(sys.argv[1])}, "message": sys.stdin.read(), "final_log": {"status": "not_started"}}, sys.stdout)' "$SHARD_SEQUENCE_BASE"
 }
@@ -2058,6 +2081,11 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   SHARD_PIN_ASSIGNMENT='REPO_PINS=""'
   if [ -n "$REPO_PINS_SHA256" ]; then
     SHARD_PIN_ASSIGNMENT="REPO_PINS=\$(cat /tmp/mg_pins)"
+  fi
+  if [ -n "$FLEET_SOURCE_SHA" ]; then
+    # The checked-out helper loads the verified pins and assignment. Source
+    # from the already-verified cwd to keep this variant under 15,000 bytes.
+    SHARD_PIN_ASSIGNMENT="MG_FLEET_SOURCE=$FLEET_SOURCE_SHA"
   fi
 
   select_shard_subnet "$SHARD"
@@ -2264,8 +2292,14 @@ WORKERS="${WORKERS}"
 COLLISION_NAMES="${COLLISION_NAMES}"
 ${SHARD_PIN_ASSIGNMENT}
 
+$(if [ -n "$FLEET_SOURCE_SHA" ]; then
+  printf '%s\n' 'source scripts/ec2/run_active_findings_shard.sh'
+else
+  cat <<'SHARD_HELPER_EOF'
 [ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
+SHARD_HELPER_EOF
+fi)
 USERDATA_EOF
 )
 

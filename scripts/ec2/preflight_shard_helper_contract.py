@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HELPER = "scripts/ec2/run_active_findings_shard.sh"
+TRANSPORT_FILES = (HELPER, "scripts/ec2/pinned_source_transport.py", "scripts/ec2/fleet_assignment.py")
 BEGIN = "# mg-shard-contract: repo-list-corpus-v1 begin"
 END = "# mg-shard-contract: repo-list-corpus-v1 end"
 # Normalized: each line right-stripped, blank lines dropped, joined with "\n" plus a final "\n".
@@ -61,6 +62,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sha")
     parser.add_argument("--validation-only", action="store_true")
+    parser.add_argument("--source-transports", action="store_true")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         print("ERROR: engine must be a full lowercase 40-hex SHA", file=sys.stderr)
@@ -88,6 +90,12 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    if args.source_transports:
+        for path in TRANSPORT_FILES:
+            committed = git("show", f"{args.sha}:{path}")
+            if committed.returncode or committed.stdout != (ROOT / path).read_text():
+                print(f"ERROR: engine {args.sha} lacks the reviewed source transport code at {path}", file=sys.stderr)
+                return 2
     print(
         f"Shard helper contract: {args.sha} {HELPER} carries the verified corpus block ({BLOCK_SHA256[:12]})"
     )

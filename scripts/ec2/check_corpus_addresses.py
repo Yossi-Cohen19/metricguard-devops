@@ -222,6 +222,25 @@ def check_corpus_addresses(
     }
 
 
+def selected_observations(census: CensusResult, corpus: bytes, selected: set[str]) -> dict[str, AddressResult]:
+    """Read canonical observations for a transport preflight without probing again."""
+    addresses = _read_addresses(corpus)
+    rows = census["results"]
+    successful_statuses = {"served": {200}, "redirected": {200}, "not_found": {404, 410}}
+    if (census["schema_version"] != SCHEMA_VERSION or census["complete"] is not True
+            or census["corpus_sha256"] != hashlib.sha256(corpus).hexdigest()
+            or census["expected_count"] != len(addresses)
+            or not isinstance(rows, list)
+            or any(not isinstance(row, dict) or set(row) !=
+                   {"address", "status", "http_status", "redirect_to", "reason"} for row in rows)
+            or [row["address"] for row in rows] != addresses or not selected <= set(addresses)
+            or any(row["status"] not in COUNT_KEYS[:-1]
+                   or (row["status"] in successful_statuses
+                       and row["http_status"] not in successful_statuses[row["status"]]) for row in rows)):
+        raise ValueError("canonical address census is stale or incomplete for the launcher corpus")
+    return {row["address"]: row for row in rows if row["address"] in selected}
+
+
 def main(argv: list[str] | None = None, *, transport: Transport = probe_github_page) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("corpus", type=Path, help="UTF-8 list of GitHub repository URLs, one per line")
