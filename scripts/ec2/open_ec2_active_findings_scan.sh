@@ -1079,6 +1079,47 @@ hash_input() {
 # lets the sourced shard helper refuse a list naming a repository outside the
 # round before any clone (run_active_findings_shard.sh); keeping that check out
 # of user data keeps the payload under the 90% line with 40-character rounds.
+# A reviewed assignment declares the complete round, including every selected
+# URL, its forecast seconds and its original shard number. A sparse recovery
+# still reads the whole assignment. Probe/supplement overrides keep their path.
+# PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
+# stop colliding. Auto-detection alone is not enough once a corpus edit removes
+# one side of a collision: the surviving repo would silently start reporting
+# under its bare basename, renaming mg_<name>.json / the SCAN_RESULT repo key and
+# breaking TP-ledger keys plus every round-over-round join. R-1 (2026-07-29)
+# deduped armon/go-metrics out, so `go-metrics` no longer auto-collides —
+# hashicorp's surviving copy is pinned here to keep the canonical report name
+# `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
+# with no matching repo in REPOS is a harmless no-op.
+PINNED_COLLISION_NAMES="go-metrics"
+FLEET_ASSIGNMENT="${MG_FLEET_ASSIGNMENT:-}"
+FLEET_ASSIGNMENT_SHA256="${MG_FLEET_ASSIGNMENT_SHA256:-}"
+FLEET_STEP=""
+if [ -n "$FLEET_ASSIGNMENT$FLEET_ASSIGNMENT_SHA256" ]; then
+  if [ -z "$FLEET_ASSIGNMENT" ] || ! [[ "$FLEET_ASSIGNMENT_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
+     [ -z "${MG_REPO_PINS_FILE:-}" ] || [ -n "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}$ORIGINAL_REPOS_FILE" ]; then
+    echo "ERROR: fleet assignment requires its reviewed SHA-256 and repository pins, with no probe overrides." >&2
+    exit 2
+  fi
+  if [ -n "$ONDEMAND_MIN_EST_MINUTES" ]; then
+    echo "ERROR: a reviewed fleet assignment uses Spot on all shards." >&2
+    exit 2
+  fi
+  _fleet_rows=$(printf '%s\n' "${CORPUS_REPOS[@]}" | "$LAUNCH_PYTHON" -I -B \
+    "$(dirname "$0")/fleet_assignment.py" "$FLEET_ASSIGNMENT" "$FLEET_ASSIGNMENT_SHA256" "$ROUND" "$BRANCH" \
+    "$PINNED_COLLISION_NAMES" "$NUM_SHARDS" "${MG_REPO_PINS_FILE}" "$SCAN_TIMEOUT") || exit 2
+  REPOS=()
+  FLEET_WEIGHTS=(); FLEET_MEMBERS=(); FLEET_MINUTES=()
+  while IFS='|' read -r _kind _one _two _three; do
+    case "$_kind" in
+      1|2) FLEET_STEP="$_kind"; _fleet_pins_sha="$_one" ;;
+      repo) REPOS+=("$_one"); FLEET_WEIGHTS+=("$_two") ;;
+      shard) FLEET_MEMBERS[_one]="$_two"; FLEET_MINUTES[_one]="$_three" ;;
+    esac
+  done <<< "$_fleet_rows"
+  printf 'Fleet assignment: step=%s sha256=%s\n' "$FLEET_STEP" "$FLEET_ASSIGNMENT_SHA256"
+fi
+
 CORPUS_KEY="${ROUND}/_corpus.txt"
 CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | hash_input 'repository corpus') || exit 2
 
@@ -1114,6 +1155,10 @@ for name, sha in sorted(raw.items()):
     print(f"{name} {sha}")
 ' "${MG_REPO_PINS_FILE}")" || exit 2
   REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | hash_input "MG_REPO_PINS_FILE ($MG_REPO_PINS_FILE)") || exit 2
+  if [ -n "$FLEET_STEP" ] && [ "$REPO_PINS_SHA256" != "$_fleet_pins_sha" ]; then
+    echo "ERROR: repository pins changed while reading the fleet assignment." >&2
+    exit 2
+  fi
   REPO_PINS_ENV=$'\n'"export MG_REPO_PINS_SHA256=$REPO_PINS_SHA256"
   REPO_PINS_PROVENANCE='"repo_pins_sha256":"%s",'
   REPO_PINS_PROVENANCE_ARG=" \"\$MG_REPO_PINS_SHA256\""
@@ -1126,16 +1171,6 @@ PINS_EOF
   echo ">>> MG_REPO_PINS_FILE: $(printf '%s\n' "${REPO_PIN_LINES}" | grep -c .) clone pins (exact-commit re-scan)"
 fi
 
-# PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
-# stop colliding. Auto-detection alone is not enough once a corpus edit removes
-# one side of a collision: the surviving repo would silently start reporting
-# under its bare basename, renaming mg_<name>.json / the SCAN_RESULT repo key and
-# breaking TP-ledger keys plus every round-over-round join. R-1 (2026-07-29)
-# deduped armon/go-metrics out, so `go-metrics` no longer auto-collides —
-# hashicorp's surviving copy is pinned here to keep the canonical report name
-# `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
-# with no matching repo in REPOS is a harmless no-op.
-PINNED_COLLISION_NAMES="go-metrics"
 IDENTITY_REPOS=("${REPOS[@]}")
 if [ -n "${ORIGINAL_REPOS_FILE:-}" ]; then
   for _u in "${REPOS[@]}"; do
@@ -1190,7 +1225,10 @@ done
 # Python dependency to join the original URLs to their positional weights.
 PLAN_WEIGHTS=()
 LPT_WEIGHTED=0
-if [ "${#REPO_WEIGHTS_SEC[@]}" -eq "${#CORPUS_REPOS[@]}" ]; then
+if [ -n "$FLEET_STEP" ]; then
+  PLAN_WEIGHTS=("${FLEET_WEIGHTS[@]}")
+  LPT_WEIGHTED=1
+elif [ "${#REPO_WEIGHTS_SEC[@]}" -eq "${#CORPUS_REPOS[@]}" ]; then
   if [ -z "${MG_REPOS_FILE:-}" ]; then
     PLAN_WEIGHTS=("${REPO_WEIGHTS_SEC[@]}")
   else
@@ -1215,7 +1253,10 @@ else
 fi
 
 SHARD_MEMBERS=(); SHARD_EST_MIN=()
-if [ "$LPT_WEIGHTED" = "1" ] && [ "$NUM_SHARDS" -ne "$TOTAL_REPOS" ]; then
+if [ -n "$FLEET_STEP" ]; then
+  SHARD_MEMBERS=("${FLEET_MEMBERS[@]}")
+  SHARD_EST_MIN=("${FLEET_MINUTES[@]}")
+elif [ "$LPT_WEIGHTED" = "1" ] && [ "$NUM_SHARDS" -ne "$TOTAL_REPOS" ]; then
   _assign="$(
     for ((_i=0; _i<TOTAL_REPOS; _i++)); do
       _wt="${PLAN_WEIGHTS[$_i]:-}"
@@ -1714,6 +1755,10 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
       _prior_pins_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* repo_pins_sha256=\([^ ]*\).*/\1/p')
       if [ "${_prior_pins_sha:-none}" != "${REPO_PINS_SHA256:-none}" ]; then
         echo "ERROR: recovery _LAUNCH repository pins hash mismatch" >&2; exit 2
+      fi
+      _prior_assignment_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* fleet_assignment_sha256=\([^ ]*\).*/\1/p')
+      if [ "$_prior_assignment_sha" != "$FLEET_ASSIGNMENT_SHA256" ]; then
+        echo "ERROR: recovery _LAUNCH fleet assignment hash mismatch" >&2; exit 2
       fi
       _launch_attempt=$(printf '%s\n' "$_launch_body" | sed -n 's/.* attempt=\([^ ]*\).*/\1/p')
       if [ -z "$_launch_attempt" ]; then
@@ -2289,8 +2334,9 @@ USERDATA_EOF
   # market/ondemand_min_est_minutes/subnet_spread are operational metadata
   # (like subnet/az): recovery identity does not bind them; the round monitor
   # carries the threshold and spread into its supplement command.
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE" \
+  _launch_record=$(printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE") || exit 2
+  printf '%s%s\n' "$_launch_record" "${FLEET_ASSIGNMENT_SHA256:+ fleet_assignment_sha256=$FLEET_ASSIGNMENT_SHA256}" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
@@ -2401,7 +2447,8 @@ LAUNCHED_SHARDS="${INSTANCE_SHARDS[*]:-}"
 echo "All ${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
 sleep 15
 
-if [ -z "${MG_REPOS_FILE:-}" ] && [ -z "${MG_NUM_SHARDS:-}" ]; then
+if { [ -z "$FLEET_STEP" ] && [ -z "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}" ]; } ||
+   { [ "$FLEET_STEP" = 2 ] && [ -z "$ONLY_SHARDS" ] && [ "$LAUNCHED_SHARD_COUNT" -eq "$NUM_SHARDS" ]; }; then
   mkdir -p "${HOME}/.metricguard"
   cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
 ROUND=${ROUND}
@@ -2411,6 +2458,8 @@ NUM_SHARDS=${NUM_SHARDS}
 LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
 SIDECAR_EOF
   echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
+elif [ -n "$FLEET_STEP" ]; then
+  echo "Kept current_scan unchanged; only a complete assigned Stage 2 launch updates it."
 else
   echo "Skipped current_scan sidecar for probe/test corpus override."
 fi
@@ -2488,6 +2537,19 @@ if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; th
       { m = ($2 ~ /^[0-9]+$/) ? $2 : 0; h = (m + b) / 60
         if ($1 == "on-demand") { n_od++; c_od += h * od; r_od += od } else { n_sp++; c_sp += h * sp; r_sp += sp } }
       END { printf "  Cost (MG_ONDEMAND_MIN_EST_MINUTES=%s): on-demand %d x $%s/h (c7g.8xlarge us-east-1 on-demand list, 2026-11-03) = $%.2f/hr ~$%.2f | spot %d x $%s/h = $%.2f/hr ~$%.2f | ~$%.2f total (planned minutes + %d min per shard)\n", t, n_od, od, r_od, c_od, n_sp, sp, r_sp, c_sp, c_od + c_sp, b }'
+elif [ -n "$FLEET_STEP" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+  _launched_seconds=0
+  for _shard in ${LAUNCHED_SHARDS}; do
+    for _member in ${SHARD_MEMBERS[$((_shard - 1))]}; do
+      _launched_seconds=$(( _launched_seconds + PLAN_WEIGHTS[_member] ))
+    done
+  done
+  awk -v seconds="$_launched_seconds" -v count="$LAUNCHED_SHARD_COUNT" \
+    -v reserve="$BOOTSTRAP_RESERVE_MINUTES" -v rate="$SPOT_HOURLY_USD" \
+    'BEGIN {
+      hours = seconds / 3600 + count * reserve / 60
+      printf "  Spot compute forecast: %.2f instance-hours at USD %s/h, approximately USD %.2f before EBS\n", hours, rate, hours * rate
+    }'
 else
 echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
 fi
@@ -2530,7 +2592,11 @@ RECOVERY_KEEP=""
 [ -z "$ONDEMAND_MIN_EST_MINUTES" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_ONDEMAND_MIN_EST_MINUTES=${ONDEMAND_MIN_EST_MINUTES} "
 [ "$SUBNET_SPREAD" != "1" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_SCAN_SUBNET_SPREAD=1 "
 [ -z "${MG_TS_SSA_MAX_OLD_SPACE_MB:-}" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_TS_SSA_MAX_OLD_SPACE_MB=${MG_TS_SSA_MAX_OLD_SPACE_MB} "
-echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
+if [ -n "$FLEET_STEP" ]; then
+  echo "Recover terminal shards only with the checked runbook command and the original assignment."
+else
+  echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
+fi
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"

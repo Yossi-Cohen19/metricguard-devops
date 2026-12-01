@@ -61,6 +61,12 @@ B7), and only `render` prints a launch.
              for each recoverable shard its recovery render line (never the
              launcher's hint).
 
+A reviewed --fleet-audit supplies historical forecast times, excluded URLs,
+exact source pins and the repositories requiring private shards. This mode
+uses Stage 1 receipts from the scanned engine to refine the Stage 2 assignment
+and keeps both stages on the same checkout. The legacy measured mode takes
+--round, --attempt and --box-timing and records a regenerated table in R.
+
 Exit 0 only when every check passes; exit 2 with one line per failed check on
 stderr otherwise. --json writes the report; a copy is kept under --out. The
 state file --out/round_two_step_state.json holds the values, digests and
@@ -112,6 +118,7 @@ CHECKER = Path(__file__).resolve()
 LAUNCHER_PATH = "scripts/ec2/open_ec2_active_findings_scan.sh"
 sys.dont_write_bytecode = True  # nothing written in the checkout it reads
 sys.path.insert(0, str(ROOT / "scripts/ec2"))
+fleet = importlib.import_module("fleet_assignment")
 
 STATE_SCHEMA = "metricguard.round_two_step_state.v4"
 REPORT_SCHEMA = "metricguard.round_two_step_check.v3"
@@ -157,6 +164,7 @@ LAUNCH_CODE = (
     ("scripts/ec2/preflight_shard_helper_contract.py", "run by the launcher before a render or a launch (:1383)"),
     ("scripts/ec2/preflight_helper_identity.py", "run by the launcher before a launch (:1479)"),
     ("scripts/ec2/preflight_integration_completeness.py", "run by the launcher before a launch (:1492)"),
+    ("scripts/ec2/fleet_assignment.py", "validates the audited assignment before preview, launch or recovery"),
     (SHARD_HELPER, "sourced by the user data after pinned checkout"),
     (SHARD_OUTCOME_HELPER, "run by the shard helper and provenance uploader for clone and publication outcomes"),
     ("scripts/ec2/provenance_upload.sh", "sourced by the user data (:2051)"),
@@ -217,6 +225,7 @@ MIXED_READER_CODE = (
 CHECKER_CODE = (
     "scripts/ec2/round_two_step_check.py",
     "scripts/ec2/generate_active_findings_weights.py",
+    "scripts/ec2/fleet_assignment.py",
     "scripts/ec2/measured_weights_policy.json",
     REPORT_SELECTOR,
     *MIXED_READER_CODE,
@@ -1069,7 +1078,10 @@ def check_round_budget(checks: Checks, work: Path, out: Path, round_id: str, val
     budget = int(weight_generator().launcher_constant(LAUNCHER.read_text(), "USER_DATA_INTERNAL_BUDGET_BYTES"))
     size, worst = max(((int(row[5]), row[3]) for row in rows), default=(0, "?"))
     over = [f"{r[3]} {r[5]} bytes {r[9]}" for r in rows if r[9] not in ("OK", "WARN")]
-    recovery_size = size + len(recovery_sequence("1")) - len("1")
+    assigned = "MG_FLEET_ASSIGNMENT" in values
+    recovery_width = 20 if assigned else len(recovery_sequence("1"))
+    recovery_size = size + recovery_width - len("1")
+    recovery_description = f"recovery at sequence width {recovery_width} is" if assigned else "first recovery"
     ok = done.returncode == 0 and not calls and len(rows) == shards and not over and recovery_size <= budget
     what = f"the launcher's render of step 2 with this {len(round_id)}-character round id" + (
         " and the repository pins" if pins_value != "none" else "")
@@ -1080,7 +1092,8 @@ def check_round_budget(checks: Checks, work: Path, out: Path, round_id: str, val
     detail = (f"; rc {done.returncode}, {len(rows)} of {shards} shards rendered" +
               (f"; over: {over[:4]}" if over else "") + (f", {len(calls)} aws calls" if calls else "")) if not ok else ""
     checks.add("round_id_budget", ok, f"{what}: largest measured user data {worst} {size} bytes against the "
-               f"launcher's {budget}-byte internal budget; first recovery {recovery_size} bytes with maximum "
+               f"launcher's {budget}-byte internal budget; {recovery_description} "
+               f"{recovery_size} bytes with maximum "
                f"attempt width {ATTEMPT_WIDTH} (USER_DATA_INTERNAL_BUDGET_BYTES){hint}{detail}",
         f"the launcher's validate-only render, {report}")
 
@@ -1628,6 +1641,70 @@ def step1_pins(checks: Checks, args: argparse.Namespace, regen: Path, final: Pat
     return {"source": str(source), "file_sha256": given, "copy": str(copy), "value": value, "count": len(pins)}
 
 
+def checked_fleet_plan(checks: Checks, work: Path, audit_path: Path, wanted: str, pins: dict[str, str],
+                       partial: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    """Produce the checked forecast using a hash-bound audit and owned Stage 1 receipts."""
+    try:
+        data = audit_path.read_bytes()
+        if sha256(data) != wanted:
+            raise ValueError("fleet audit SHA-256 differs from the reviewed value")
+        audit = fleet.object_from_bytes(data)
+        source = LAUNCHER.read_text()
+        policy = json.loads(POLICY.read_text())
+        generator = weight_generator()
+        corpus, _, slots = generator.launcher_inputs(source)
+        urls, names = fleet.audited_repos(audit, corpus, generator.pinned_collision_names(source), slots)
+        if pins != fleet.pins_for(audit, urls, names):
+            raise ValueError("repository pins must exactly match the audited names and source commits")
+        plan = generator.scoped_fleet_plan(source, policy, audit, partial)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        checks.add("fleet_audit", False, f"{audit_path}: {exc}", str(audit_path))
+        return None
+    audit_copy = work / "fleet-audit.json"
+    audit_copy.write_bytes(data)
+    audit_copy.chmod(0o444)
+    plan_bytes = (json.dumps(plan, indent=2) + "\n").encode()
+    for name in ("weights.json", "plan.json"):
+        (work / name).write_bytes(plan_bytes)
+    checks.add("fleet_audit", True, f"{len(urls)} exact pinned repositories, {len(audit['singletons'])} singletons, "
+               f"{len(audit['excluded'])} explicit exclusions, {plan['step1_measurements']} Stage 1 timing records",
+               str(audit_path))
+    return plan
+
+
+def seal_assignment(checks: Checks, path: Path, plan: dict[str, Any], step: str, commit: str,
+                    round_id: str, final: Path | None = None) -> dict[str, str]:
+    value = fleet.assignment(plan["audit"], plan["weights"][step], plan["members"][step], step, commit, round_id)
+    data = (json.dumps(value, sort_keys=True, indent=2) + "\n").encode()
+    try:
+        if path.exists():
+            if path.read_bytes() != data:
+                raise ValueError("accepted assignment differs; use a fresh round and output folder")
+        else:
+            with path.open("xb") as stream:
+                stream.write(data)
+            path.chmod(0o444)
+    except (OSError, ValueError) as exc:
+        checks.add("fleet_assignment", False, f"{path}: {exc}", str(path))
+        return {}
+    digest = sha256(data)
+    checks.add("fleet_assignment", True, f"stage {step}, {len(value['shards'])} slots, SHA-256 {digest}", str(path))
+    return {"copy": str(final or path), "file_sha256": digest}
+
+
+def assignment_values(record: dict[str, str]) -> dict[str, str]:
+    return ({"MG_FLEET_ASSIGNMENT": record["copy"], "MG_FLEET_ASSIGNMENT_SHA256": record["file_sha256"]}
+            if record else {})
+
+
+def assignment_problem(record: dict[str, str]) -> str:
+    if record:
+        path = Path(record["copy"])
+        if not path.is_file() or file_sha(path) != record["file_sha256"]:
+            return f"{path} differs from the accepted fleet assignment"
+    return ""
+
+
 # ── step 1 ───────────────────────────────────────────────────────────────────
 
 def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
@@ -1638,8 +1715,11 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         return checks, report
     out = out.resolve()
     check_modules(checks)
-    inputs: dict[str, Any] = {"rounds": [str(p.resolve()) for p in args.round], "attempt": str(args.attempt.resolve()),
-              "box_timing": [str(p.resolve()) for p in args.box_timing]}
+    fleet_path = getattr(args, "fleet_audit", None)
+    inputs: dict[str, Any] = (
+        {"fleet_audit": str(fleet_path.resolve()), "sha256": args.fleet_audit_sha256} if fleet_path else
+        {"rounds": [str(p.resolve()) for p in args.round], "attempt": str(args.attempt.resolve()),
+         "box_timing": [str(p.resolve()) for p in args.box_timing]})
     # Review 4, C: the pins decision is on the command line, never a default.
     choice = ({"source": str(args.repo_pins.resolve()), "file_sha256": args.repo_pins_sha256}
               if args.repo_pins else {"none": args.no_repo_pins})
@@ -1661,6 +1741,9 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         checks.add("state", True, "no state file yet: this run writes it when every check passes", "the state file")
     check_no_launch(checks, state, ("1", "2"), args.launch_not_started, "step1",
                     f"{out / 'step1'} (the list the launch and its recovery read) and drop the later sections")
+    if fleet_path and state and (issue := assignment_problem(state.get("step1", {}).get("assignment", {}))):
+        checks.add("fleet_assignment_unchanged", False, issue, "the existing Stage 1 assignment")
+        return checks, report
     check_round_id(checks, "round_id", args.round1)
     checks.add("commit_form", bool(SHA.fullmatch(args.commit)), f"{args.commit!r}: a full lower-case 40-hex SHA",
                "the argument")
@@ -1683,33 +1766,56 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     free = {str(p): round(free_gib(p), 1) for p in (out, ROOT)}
     checks.add("free_disk", all(v >= args.min_free_gib for v in free.values()),
                f"free GiB {free}, floor {args.min_free_gib}", "shutil.disk_usage")
-    missing = [p for p in (*inputs["rounds"], inputs["attempt"]) if not Path(p).is_dir()] + [
-        p for p in inputs["box_timing"] if not Path(p).is_file()]
-    if not checks.add("inputs_exist", not missing and bool(inputs["box_timing"]),
-                      f"missing: {missing}" if missing else
-                      f"{len(inputs['rounds'])} round-1057 folders, the attempt, {len(inputs['box_timing'])} box file(s)",
-                      "--round, --attempt, --box-timing"):
-        return checks, report
-    regen, final = pending(out, "step1"), out / "step1"
-    done = run_generator(regen, out, inputs, ["--step1-repos", str(regen / "step1_repos.txt")])
-    why = generator_problem(done, regen)
-    if not checks.add("regenerate", not why, why or f"the generator ran (its files: {final} once every check passes; "
-                      f"{regen} while one fails)", "the checkout's generator, policy and launcher; the inputs"):
-        return checks, report
-    manifest = json.loads((regen / "weights.json").read_text())
-    plan = json.loads((regen / "plan.json").read_text())
-    digests = input_digests(manifest)
+    final = out / "step1"
+    assignment: dict[str, str] = {}
+    if fleet_path:
+        regen = pending(out, "step1")
+        pins_path = args.repo_pins.resolve()
+        try:
+            pins = fleet.object_from_bytes(pins_path.read_bytes())
+        except (OSError, ValueError) as exc:
+            checks.add("repo_pins", False, str(exc), str(pins_path))
+            return checks, report
+        plan = checked_fleet_plan(checks, regen, Path(inputs["fleet_audit"]), inputs["sha256"], pins)
+        if plan is None:
+            return checks, report
+        manifest, digests = plan, {"fleet_audit": inputs["sha256"]}
+        (regen / "step1_repos.txt").write_text("".join(f"{row['url']}\n" for row in plan["step1"]["repos"]))
+        assignment = seal_assignment(checks, regen / "fleet-assignment.json", plan, "1", args.commit, args.round1,
+                                     final / "fleet-assignment.json")
+        if not assignment:
+            return checks, report
+        summary = []
+    else:
+        missing = [p for p in (*inputs["rounds"], inputs["attempt"]) if not Path(p).is_dir()] + [
+            p for p in inputs["box_timing"] if not Path(p).is_file()]
+        if not checks.add("inputs_exist", not missing and bool(inputs["box_timing"]),
+                          f"missing: {missing}" if missing else
+                          f"{len(inputs['rounds'])} round-1057 folders, the attempt, {len(inputs['box_timing'])} box file(s)",
+                          "--round, --attempt, --box-timing"):
+            return checks, report
+        regen = pending(out, "step1")
+        done = run_generator(regen, out, inputs, ["--step1-repos", str(regen / "step1_repos.txt")])
+        why = generator_problem(done, regen)
+        if not checks.add("regenerate", not why, why or f"the generator ran (its files: {final} once every check passes; "
+                          f"{regen} while one fails)", "the checkout's generator, policy and launcher; the inputs"):
+            return checks, report
+        manifest = json.loads((regen / "weights.json").read_text())
+        plan = json.loads((regen / "plan.json").read_text())
+        digests = input_digests(manifest)
+        summary = [line for line in done.stdout.splitlines() if line.startswith("# ")]
     recorded = (state or {}).get("step1", {}).get("inputs_digest")
     checks.add("inputs_unchanged", recorded in (None, digests),
                "the first step1 of this state" if recorded is None else (
                    "the input files hash as at the recorded step1" if recorded == digests else
                    f"changed since the recorded step1: {sorted(k for k in digests if digests[k] != recorded.get(k))}; "
                    "a new --out folder"), "the manifest's inputs.files_read against the state")
-    same = (regen / "launcher.sh").read_bytes() == LAUNCHER.read_bytes()
-    checks.add("table_reproduced", same,
-               f"the regenerated launcher {'equals' if same else 'DIFFERS FROM'} the checkout's byte for byte "
-               f"(sum {manifest['total_weight_seconds']} s, table SHA-256 {manifest['weights_sha256']})",
-               f"{regen / 'launcher.sh'} against {LAUNCHER_PATH}")
+    if not fleet_path:
+        same = (regen / "launcher.sh").read_bytes() == LAUNCHER.read_bytes()
+        checks.add("table_reproduced", same,
+                   f"the regenerated launcher {'equals' if same else 'DIFFERS FROM'} the checkout's byte for byte "
+                   f"(sum {manifest['total_weight_seconds']} s, table SHA-256 {manifest['weights_sha256']})",
+                   f"{regen / 'launcher.sh'} against {LAUNCHER_PATH}")
     check_launcher(checks, LAUNCHER.read_text())
     listed = (args.step1_list or regen / "step1_repos.txt").resolve()
     shown = args.step1_list.resolve() if args.step1_list else final / "step1_repos.txt"  # where it is after a pass
@@ -1736,6 +1842,10 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
               "MG_INSTANCE_MAX_MINUTES": str(plan["step1"]["limits"]["MG_INSTANCE_MAX_MINUTES"]),
               "MG_SCAN_SUBNET_SPREAD": args.subnet_spread,
               **({"MG_REPO_PINS_FILE": str(regen / "repo_pins.json")} if "copy" in pins_record else {})}
+    if assignment:
+        values.pop("MG_REPOS_FILE")
+        values.pop("MG_NUM_SHARDS")
+        values.update(assignment_values({**assignment, "copy": str(regen / "fleet-assignment.json")}))
     # M1: the launcher is started only on the verified checkout and round id.
     if not checks.passed("round_id", "commit_form", "checkout_commit", "checkout_clean", "launch_code"):
         checks.skip("preview", "not started: the checkout, its launch code or the round id failed a check above, and "
@@ -1765,10 +1875,10 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     report.update({
         "table": {"sum_seconds": manifest["total_weight_seconds"], "weights_sha256": manifest["weights_sha256"]},
         "step1": {"instances": len(urls), "limits": plan["step1"]["limits"], "cost_usd": plan["step1"]["cost_usd"],
-                  "never_reached_left_unmeasured": plan["step1"]["never_reached_left_unmeasured"]},
+                  "never_reached_left_unmeasured": plan["step1"].get("never_reached_left_unmeasured", [])},
         "preview_plan": str(final / "preview.json"),
         "repo_pins": pins_record,
-        "summary": [line for line in done.stdout.splitlines() if line.startswith("# ")],
+        "summary": summary,
     })
     if not checks.ok:
         report["preview_plan"] = str(regen / "preview.json")
@@ -1782,6 +1892,10 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     listed = final / "step1_repos.txt"
     launch = {**values, "MG_REPOS_FILE": str(listed), "MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes,
               **({"MG_REPO_PINS_FILE": pins_record["copy"]} if "copy" in pins_record else {})}
+    if assignment:
+        launch.pop("MG_REPOS_FILE")
+        launch.update(assignment_values(assignment))
+        report["fleet_assignment"] = assignment
     report["accepted"] = acceptances
     report["commands"] = render_block(launch, args.round1, out, "1", launch_code)
     report["notes"] = [NO_MARKER_NOTE, LAUNCHER_HINT_NOTE]
@@ -1794,7 +1908,9 @@ def step1(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
              "instance_receipts": (state or {}).get("instance_receipts", {}),
              "launch_code_sha256": launch_code, "launch_code_files": dict(launch_code_digest()[1]),
              "checker_code_sha256": GIVEN["checker_code_sha256"], "repo_pins": pins_record,
-             "step1": {
+             **({"fleet_audit": {"copy": str(final / "fleet-audit.json"), "file_sha256": inputs["sha256"]}}
+                if assignment else {}),
+             "step1": {**({"assignment": assignment} if assignment else {}),
                  "checked_at": now(), "list": str(listed), "list_sha256": sha256(data), "list_count": len(urls),
                  "manifest": str(final / "weights.json"), "manifest_sha256": file_sha(final / "weights.json"),
                  "plan": str(final / "plan.json"), "plan_sha256": file_sha(final / "plan.json"),
@@ -1819,7 +1935,10 @@ def derived_launch_values(state: dict[str, Any], step: str) -> dict[str, str]:
     values = {"MG_SCAN_BRANCH": state["commit"], "MG_SCAN_TIMEOUT": str(SCAN_TIMEOUT_SECONDS),
               "MG_INSTANCE_MAX_MINUTES": str(section["limits"]["MG_INSTANCE_MAX_MINUTES"]),
               "MG_SCAN_SUBNET_SPREAD": state["subnet_spread"]}
-    if step == "1":
+    assignment = section.get("assignment")
+    if assignment:
+        values.update(assignment_values(assignment))
+    elif step == "1":
         values = {"MG_REPOS_FILE": state["step1"]["list"], "MG_NUM_SHARDS": str(state["step1"]["list_count"]),
                   **values}
     copy = state_pins(state).get("copy")
@@ -1829,6 +1948,9 @@ def derived_launch_values(state: dict[str, Any], step: str) -> dict[str, str]:
 def launch_input_hashes(state: dict[str, Any], step: str) -> dict[str, str]:
     """Local files that the printed launch passes to the launcher to read."""
     hashes = {state["step1"]["list"]: state["step1"]["list_sha256"]} if step == "1" else {}
+    assignment = state.get(f"step{step}", {}).get("assignment")
+    if assignment:
+        hashes[assignment["copy"]] = assignment["file_sha256"]
     pins = state_pins(state)
     if "copy" in pins:
         hashes[pins["copy"]] = pins["file_sha256"]
@@ -1985,7 +2107,7 @@ def pinned_commit_problems(folder: Path, k: int, urls: list[str], attempt: str, 
 
 def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str, subnet_spread: str,
                recover: tuple[dict[str, str], Path, str, str] | str,
-               pins: tuple[str, dict[str, str]] = ("none", {})) -> dict[str, Any]:
+               pins: tuple[str, dict[str, str]] = ("none", {}), *, assignment_sha: str | None = None) -> dict[str, Any]:
     """One shard folder of either step against its launch: what holds, what
     the launcher's MG_ONLY_SHARDS recovery would need when something does not,
     and whether the shard is recoverable (its _LAUNCH identity holds and its
@@ -2026,8 +2148,11 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
     # market=spot and the other pinned values: the owner's rules, as the launch recorded them.
     wanted = launch_wanted(round_id, k, urls, commit, subnet_spread, pins[0])
     result["wrong"] = {key: (launch.get(key), value) for key, value in wanted.items() if launch.get(key) != value}
+    assignment_key = "fleet_assignment_sha256"
+    if launch.get(assignment_key) != assignment_sha:
+        result["wrong"][assignment_key] = (launch.get(assignment_key), assignment_sha)
     wrong = [f"{key}={got!r} (expected {value})" for key, (got, value) in result["wrong"].items()]
-    identity = launch_text.startswith("LAUNCH ") and not set(result["wrong"]) & set(IDENTITY) and bool(
+    identity = launch_text.startswith("LAUNCH ") and not set(result["wrong"]) & {*IDENTITY, assignment_key} and bool(
         generator.ATTEMPT_TIME.fullmatch(launch.get("attempt", "")))
     if not identity or wrong:
         problem("launch_records", "_LAUNCH is not this launch's: " + ", ".join(
@@ -2251,11 +2376,23 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     skip = {e["shard"] for e in excluded}
     for e in excluded:
         e["repo"] = (e["url"] or "?").rsplit("/", 1)[-1].removesuffix(".git")
+    fleet_audit = state.get("fleet_audit")
+    assignment = state["step1"].get("assignment", {})
+    if fleet_audit:
+        why = assignment_problem(assignment)
+        try:
+            if file_sha(folder / "_repo_pins.txt") != pins[0]:
+                why = "synced Stage 1 source pins differ from the accepted assignment"
+        except OSError as exc:
+            why = str(exc)
+        checks.add("fleet_assignment_unchanged", bool(assignment) and not why,
+                   why or "the accepted Stage 1 assignment", "state and assignment file")
     gate = recovery_gate(checks, ("state", "checkout_commit", "checkout_clean", "step1_list_unchanged", "round_folder",
-                                  "repo_pins_unchanged"))
+                                  "repo_pins_unchanged", *(("fleet_assignment_unchanged",) if fleet_audit else ())))
     recover: tuple[dict[str, str], Path, str, str] | str = gate or (
         step1_launch_values(state), out, "1", state.get("launch_code_sha256", ""))
-    shards = [read_shard(folder / f"shard-S{k}", k, [url], round1, commit, state["subnet_spread"], recover, pins)
+    shards = [read_shard(folder / f"shard-S{k}", k, [url], round1, commit, state["subnet_spread"], recover, pins,
+                         **({"assignment_sha": assignment["file_sha256"]} if assignment else {}))
               for k, url in enumerate(urls, 1) if f"S{k}" not in skip]
     details = {
         "shard_folders": f"{len(urls)} shard folders, each with its _LAUNCH" + (
@@ -2293,49 +2430,76 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         checks.skip("regenerate", "not run: the step-1 folder or the checkout failed a check above")
         return checks, report
     regen, final = pending(out, "between"), out / "between"
-    extra_args = ["--partial-round", str(step1_view(folder, excluded, regen / "view")), "--partial-round-engine",
-                  commit]
-    for repo, reason in args.acknowledge_excess:
-        extra_args += ["--acknowledge-excess", repo, reason]
-    done = run_generator(regen, out, state["inputs"], extra_args)
-    why = generator_problem(done, regen)
-    if not checks.add("regenerate", not why, why or f"the generator read {folder} (its files: {final} once every "
-                      f"check passes; {regen} while one fails)", "the checkout's generator, the inputs, the step-1 folder"):
-        report["excess_needing_acknowledgment"] = excess_items(done.stderr)
-        return checks, report
-    manifest = json.loads((regen / "weights.json").read_text())
-    plan = json.loads((regen / "plan.json").read_text())
-    now_digests, then = input_digests(manifest), state["step1"]["inputs_digest"]
-    checks.add("inputs_unchanged", now_digests == then,
-               "the policy, box, round-1057 and attempt files read, and the launcher outside its table, hash as at "
-               "step 1" if now_digests == then else
-               f"changed since step 1: {sorted(k for k in now_digests if now_digests[k] != then.get(k))}",
-               "the regenerated manifest's inputs.files_read against the state")
-    acceptances = check_over_limit(checks, over_limit_rows(manifest["repos"]), dict(args.accept_over_limit),
-                                   state.get("between", {}).get("accepted_over_limit"),
-                                   PLAN_LIMIT_SECONDS, "the step-2 plan")
-    before = json.loads(Path(state["step1"]["manifest"]).read_text())
-    report.update(l3_items(before, manifest, plan, dict(args.accept_over_limit)))
-    report["summary"] = [line for line in done.stdout.splitlines() if line.startswith("# ")]
+    if fleet_audit:
+        if args.acknowledge_excess:
+            checks.add("fleet_timing", False, "--acknowledge-excess applies to the historical attempt only")
+            return checks, report
+        try:
+            partial = weight_generator().partial_round_results(
+                step1_view(folder, excluded, regen / "view"), LAUNCHER.read_text(), commit)
+        except (OSError, ValueError, KeyError) as exc:
+            checks.add("regenerate", False, str(exc), str(folder))
+            return checks, report
+        checks.add("regenerate", True, f"{len(partial['records'])} checked Stage 1 records at {commit}", str(folder))
+        plan = checked_fleet_plan(checks, regen, Path(fleet_audit["copy"]), fleet_audit["file_sha256"], pins[1],
+                                  partial)
+        if plan is None:
+            return checks, report
+        manifest = plan
+        timing_digest = partial["files_read"]["sha256"]
+        acceptances = check_over_limit(checks, over_limit_rows(plan["repos"]), dict(args.accept_over_limit),
+                                       state.get("between", {}).get("accepted_over_limit"),
+                                       PLAN_LIMIT_SECONDS, "the step-2 plan")
+        (regen / "launcher.sh").write_bytes(LAUNCHER.read_bytes())
+        report.update({"step2_limits": plan["step2"]["limits"], "step2_cost_usd": plan["step2"]["cost_usd"],
+                       "stage1_timings": partial["kinds"], "fleet_audit": fleet_audit})
+    else:
+        extra_args = ["--partial-round", str(step1_view(folder, excluded, regen / "view")), "--partial-round-engine",
+                      commit]
+        for repo, reason in args.acknowledge_excess:
+            extra_args += ["--acknowledge-excess", repo, reason]
+        done = run_generator(regen, out, state["inputs"], extra_args)
+        why = generator_problem(done, regen)
+        if not checks.add("regenerate", not why, why or f"the generator read {folder} (its files: {final} once every "
+                          f"check passes; {regen} while one fails)", "the checkout's generator, the inputs, the step-1 folder"):
+            report["excess_needing_acknowledgment"] = excess_items(done.stderr)
+            return checks, report
+        manifest = json.loads((regen / "weights.json").read_text())
+        plan = json.loads((regen / "plan.json").read_text())
+        now_digests, then = input_digests(manifest), state["step1"]["inputs_digest"]
+        checks.add("inputs_unchanged", now_digests == then,
+                   "the policy, box, round-1057 and attempt files read, and the launcher outside its table, hash as at "
+                   "step 1" if now_digests == then else
+                   f"changed since step 1: {sorted(k for k in now_digests if now_digests[k] != then.get(k))}",
+                   "the regenerated manifest's inputs.files_read against the state")
+        acceptances = check_over_limit(checks, over_limit_rows(manifest["repos"]), dict(args.accept_over_limit),
+                                       state.get("between", {}).get("accepted_over_limit"),
+                                       PLAN_LIMIT_SECONDS, "the step-2 plan")
+        before = json.loads(Path(state["step1"]["manifest"]).read_text())
+        report.update(l3_items(before, manifest, plan, dict(args.accept_over_limit)))
+        report["summary"] = [line for line in done.stdout.splitlines() if line.startswith("# ")]
+        timing_digest = manifest["inputs"]["files_read"]["partial_rounds"][0]["sha256"]
     if not checks.ok:
         return checks, report
-    branches = git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads")
-    if branches.returncode != 0:
-        checks.add("record_branch", False, f"could not list local branches: {branches.stderr.strip()}",
-                   "git for-each-ref refs/heads")
-        return checks, report
-    occupied = {branch.split("/", 1)[0].casefold() for branch in branches.stdout.splitlines()}
-    branch_base = f"round1058-table-{commit[:9]}"
-    record_number = state.get("between", {}).get("record_number", 0) + 1
-    branch = branch_base if record_number == 1 else f"{branch_base}-{record_number}"
-    while branch.casefold() in occupied:
-        record_number += 1
-        branch = f"{branch_base}-{record_number}"
+    record_number = 0
+    if not fleet_audit:
+        branches = git("for-each-ref", "--format=%(refname:strip=2)", "refs/heads")
+        if branches.returncode != 0:
+            checks.add("record_branch", False, f"could not list local branches: {branches.stderr.strip()}",
+                       "git for-each-ref refs/heads")
+            return checks, report
+        occupied = {branch.split("/", 1)[0].casefold() for branch in branches.stdout.splitlines()}
+        branch_base = f"round1058-table-{commit[:9]}"
+        record_number = state.get("between", {}).get("record_number", 0) + 1
+        branch = branch_base if record_number == 1 else f"{branch_base}-{record_number}"
+        while branch.casefold() in occupied:
+            record_number += 1
+            branch = f"{branch_base}-{record_number}"
     promote(out, "between")  # the run passed: its scratch folder becomes <out>/between
     quoted_root = shlex.quote(str(ROOT))
     report["accepted"] = acceptances
     report["accepted_unconfirmed_shards"] = unconfirmed
-    report["commands"] = [
+    report["commands"] = [] if fleet_audit else [
         f"cd {quoted_root} && git switch -c {branch} && "
         f"cp -- {shlex.quote(str(final / 'launcher.sh'))} {LAUNCHER_PATH} && git commit -am "
         f"{shlex.quote(f'Round 1058 step-2 table from {round1}')}   # NOT RUN: the coordinator's record commit R",
@@ -2344,6 +2508,10 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                         f"Choose it before R exists if desired: it must hold {commit[:9]}, the first nine characters "
                         f"of the commit both steps scan, and differ from step 1's {round1}. "
                         "round_id_budget estimates the limit and the launcher's render checks the actual size.")]
+    if fleet_audit:
+        report["commands"] = [checker_command(
+            "step2", out, "--launch-code-sha256", state["launch_code_sha256"],
+            note=f"run at {commit} with --round2 <id> containing {commit[:9]}; Stage 2 uses the checked assignment")]
     report["excluded"] = [f"{e['shard']} {e['repo']}: {e['reason']}" for e in excluded]
     state["between"] = {
         "checked_at": now(), "round1_folder": str(folder), "record_number": record_number,
@@ -2354,7 +2522,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         "table_sha256": manifest["weights_sha256"], "manifest": str(final / "weights.json"),
         "manifest_sha256": file_sha(final / "weights.json"), "plan": str(final / "plan.json"),
         "plan_sha256": file_sha(final / "plan.json"), "limits": plan["step2"]["limits"],
-        "step1_folder_files_sha256": manifest["inputs"]["files_read"]["partial_rounds"][0]["sha256"],
+        "step1_folder_files_sha256": timing_digest,
         "excluded": [{**e, "at": now()} for e in excluded]}
     if excluded:
         state.setdefault("history", []).append({"at": now(), "event": "between excluded " + "; ".join(
@@ -2530,6 +2698,10 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                (f"{len(other)} other lines, first: {other[0]}" if other else
                 f"{counts['comment']} comment lines and {counts['table_row']} table rows inside the generated table of "
                 f"{LAUNCHER_PATH} only"), f"git diff {commit[:9]} HEAD")
+    fleet_audit = state.get("fleet_audit")
+    if fleet_audit:
+        checks.add("fleet_checkout", head == commit, f"Stage 2 assignment runs from the Stage 1 checkout {commit}",
+                   "git rev-parse HEAD")
     between_state = state["between"]
     regenerated = file_sha(LAUNCHER) == between_state["launcher_sha256"]
     checks.add("table_is_regenerated", regenerated,
@@ -2592,6 +2764,16 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         checks.skip("preview", "not started: the checkout, its diff, its table, the pins copy or the round id failed "
                     "a check above, and the launcher is never run on an unverified checkout")
         return checks, report
+    assignment = {}
+    if fleet_audit:
+        if not checks.ok:
+            return checks, report
+        assignment = seal_assignment(checks, work / f"{args.round2}.fleet-assignment.json", plan, "2", commit,
+                                     args.round2)
+        if not assignment:
+            return checks, report
+        values.update(assignment_values(assignment))
+        report["fleet_assignment"] = assignment
     shown = run_preview(checks, work, out, args.round2, values)
     report["preview_plan"] = str(work / "preview.json")
     if shown is None:
@@ -2626,7 +2808,8 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         f"{shlex.quote(sys.executable)} {shlex.quote(str(CHECKER))} after --step 2 --out "
         f"{shlex.quote(str(out))} --checker-code-sha256 {GIVEN['checker_code_sha256']} --round-folder <the synced "
         "step-2 round> prints its render line"]
-    state["step2"] = {"checked_at": now(), "round2": args.round2, "record_commit": head,
+    state["step2"] = {**({"assignment": assignment} if assignment else {}),
+                      "checked_at": now(), "round2": args.round2, "record_commit": head,
                       "launcher_sha256": file_sha(LAUNCHER), "values": launch,
                       "limits": {"MG_SCAN_TIMEOUT": timeout, "MG_INSTANCE_MAX_MINUTES": minutes}}
     save_state(out, state)
@@ -2689,15 +2872,35 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
                                        f"_LAUNCH rounds {rounds}, not only {round_id} (step {args.step}'s round in "
                                        "the state): another step's or round's folder"), str(folder)):
         return checks, report
+    assignment = state[f"step{args.step}"].get("assignment", {})
+    if assignment:
+        why = assignment_problem(assignment)
+        unknown_shards = set(present) - {f"shard-S{k}" for k, _ in expected}
+        if unknown_shards:
+            why = f"shards outside the accepted assignment: {sorted(unknown_shards)}"
+        if args.step == "1":
+            corpus_data = data
+        else:
+            scope = json.loads(data)["audit"]["repos"]
+            corpus_data = "".join(f"{url}\n" for url in corpus_urls() if url in scope).encode()
+        try:
+            if (folder / "_corpus.txt").read_bytes() != corpus_data or file_sha(folder / "_repo_pins.txt") != pins[0]:
+                why = "synced scope or source pins differ from the accepted assignment"
+        except OSError as exc:
+            why = str(exc)
+        checks.add("fleet_assignment_unchanged", not why, why or "the accepted assignment, scope and pins",
+                   "state, assignment file and synced round")
     gate = recovery_gate(checks, ("state", "checkout_commit", "checkout_clean", "step_list_unchanged",
-                                  "round_folder", "repo_pins_unchanged"))
+                                  "round_folder", "repo_pins_unchanged",
+                                  *(("fleet_assignment_unchanged",) if assignment else ())))
     kinds, not_spot, other_values, engines, not_completed, missing, recovery = [], [], [], set(), [], [], []
     unended: list[str] = []
     done_count = 0
     shards = []
     for k, urls in expected:
         shard = read_shard(folder / f"shard-S{k}", k, urls, round_id, commit, state["subnet_spread"],
-                           gate or (values, out, args.step, state.get("launch_code_sha256", "")), pins)
+                           gate or (values, out, args.step, state.get("launch_code_sha256", "")), pins,
+                           **({"assignment_sha": assignment["file_sha256"]} if assignment else {}))
         shards.append(shard)
         names = [u.rsplit("/", 1)[-1].removesuffix(".git") for u in urls]
         if shard["launch"] is None:
@@ -3062,20 +3265,26 @@ def step_plan(state: dict[str, Any], step: str) -> dict[str, Any]:
     """A step's round id, the commit its checkout is at, its shards (number,
     URLs) from the recorded list or plan, its shard count, its REPOS (for the
     collision names), and that file's problem ("" when it hashes as recorded)."""
+    assignment = state[f"step{step}"].get("assignment", {})
+    assignment_issue = assignment_problem(assignment)
     if step == "1":
         source, recorded = Path(state["step1"]["list"]), state["step1"]["list_sha256"]
         data = source.read_bytes() if source.is_file() else b""
         urls = data.decode(errors="replace").split("\n")[:-1]
         return {"round": state["round1"], "at": state["commit"], "shards": [(k, [u]) for k, u in enumerate(urls, 1)],
                 "num_shards": len(urls), "repos": urls, "sha256": state["step1"]["plan_sha256"],
-                "problem": "" if sha256(data) == recorded else f"{source} does not hash as recorded"}
+                **({"assignment": assignment} if assignment else {}),
+                "problem": assignment_issue if sha256(data) == recorded else f"{source} does not hash as recorded"}
     source, recorded = Path(state["between"]["plan"]), state["between"]["plan_sha256"]
     data = source.read_bytes() if source.is_file() else b""
     found = {"round": state["step2"]["round2"], "at": state["step2"]["record_commit"], "shards": [], "num_shards": 0,
-             "repos": corpus_urls(), "sha256": recorded,
-             "problem": "" if sha256(data) == recorded else f"{source} does not hash as recorded"}
+             "repos": corpus_urls(), "sha256": recorded, **({"assignment": assignment} if assignment else {}),
+             "problem": assignment_issue if sha256(data) == recorded else f"{source} does not hash as recorded"}
     if not found["problem"]:
-        planned = json.loads(data)["step2"]["shards"]
+        plan = json.loads(data)
+        if assignment:
+            found["repos"] = [url for url in found["repos"] if url in plan["audit"]["repos"]]
+        planned = plan["step2"]["shards"]
         found.update(shards=[(int(s["shard"]), [r["url"] for r in s["repos"]]) for s in planned if s["repos"]],
                      num_shards=len(planned))
         collisions = collision_names(found["repos"])
@@ -3102,9 +3311,11 @@ def supplement_inventory(
         raise ValueError("the original round must have the checked source pins")
     collisions = collision_names(plan["repos"])
     inventory = {}
+    assignment = plan.get("assignment", {})
     for k, urls in expected:
         shard = folder / f"shard-S{k}"
-        result = read_shard(shard, k, urls, plan["round"], engine, spread, "fresh supplement", pins)
+        result = read_shard(shard, k, urls, plan["round"], engine, spread, "fresh supplement", pins,
+                            **({"assignment_sha": assignment["file_sha256"]} if assignment else {}))
         problems = result["problems"] + result["pin_problems"]
         if problems:
             raise ValueError(f"S{k}: {'; '.join(problems)}")
@@ -3470,6 +3681,11 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     # success keeps a separate copy of exactly the bytes this check read.
     paths = render_paths(out, round_id, args.shard, generation if args.shard is not None else 1)
     log_text = paths["log"].read_text(errors="replace") if paths["log"].is_file() else ""
+    assignment = plan.get("assignment", {})
+    if assignment:
+        receipt = f"Fleet assignment: step={args.step} sha256={assignment['file_sha256']}"
+        found_receipts = [line for line in log_text.splitlines() if line.startswith("Fleet assignment:")]
+        checks.add("render_assignment", found_receipts == [receipt], receipt, str(paths["log"]))
     try:
         python_id = launch_python()
         interpreter_problem = ("render report did not record this launch interpreter; run the printed render script "
@@ -3529,7 +3745,7 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         else:
             worst = actual_size + ATTEMPT_WIDTH - len(attempt_ids[0])
             if args.step == "2" and recovery is None:
-                worst += len(recovery_sequence("1")) - len("1")
+                worst += (20 if assignment else len(recovery_sequence("1"))) - len("1")
             if worst > budget:
                 over_budget.append(f"S{k}: {actual_size} rendered bytes require {worst} including headroom; limit {budget}")
         rendered[f"S{k}"] = data
@@ -3966,9 +4182,11 @@ def main() -> int:
     one.add_argument("--round1", required=True, help="step 1's round id")
     one.add_argument("--subnet-spread", required=True, choices=("0", "1"),
                      help="MG_SCAN_SUBNET_SPREAD, the same in both steps")
-    one.add_argument("--round", type=Path, action="append", required=True, help="a round-1057 folder (repeat)")
-    one.add_argument("--attempt", type=Path, required=True, help="the earlier full-round attempt's folder")
-    one.add_argument("--box-timing", type=Path, action="append", required=True, help="a box TIMING.tsv (repeat, oldest first)")
+    one.add_argument("--round", type=Path, action="append", help="a round-1057 folder (repeat)")
+    one.add_argument("--attempt", type=Path, help="the earlier full-round attempt's folder")
+    one.add_argument("--box-timing", type=Path, action="append", help="a box TIMING.tsv (repeat, oldest first)")
+    one.add_argument("--fleet-audit", type=Path, help=f"reviewed {fleet.AUDIT_SCHEMA} historical times, pins and scope")
+    one.add_argument("--fleet-audit-sha256", help="the fleet audit's reviewed SHA-256")
     one.add_argument("--step1-list", type=Path,
                      help="an operator's list to compare with the regenerated list before keeping a launch copy")
     one.add_argument("--min-free-gib", type=float, default=10.0, help="free-disk floor for --out and the checkout")
@@ -4052,6 +4270,14 @@ def main() -> int:
         or (args.exclusions_sha256 is not None and not HEX64.fullmatch(args.exclusions_sha256))
     ):
         parser.error("--exclusions and its reviewed 64-hex --exclusions-sha256 go together")
+    if args.subcommand == "step1":
+        historical = (args.round, args.attempt, args.box_timing)
+        if args.fleet_audit:
+            if any(historical) or args.repo_pins is None or not HEX64.fullmatch(args.fleet_audit_sha256 or ""):
+                parser.error("--fleet-audit needs its reviewed --fleet-audit-sha256 and --repo-pins, "
+                             "without --round, --attempt or --box-timing")
+        elif args.fleet_audit_sha256 is not None or not all(historical):
+            parser.error("step1 needs --round, --attempt and --box-timing, or a reviewed --fleet-audit")
     if args.subcommand == "step1" and (args.no_repo_pins is None) == (args.repo_pins is None):
         parser.error("step1 needs exactly one of --repo-pins FILE (with --repo-pins-sha256) or --no-repo-pins REASON")
     if args.subcommand == "step1" and (args.repo_pins is None) != (args.repo_pins_sha256 is None):

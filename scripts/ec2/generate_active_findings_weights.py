@@ -1095,6 +1095,74 @@ def _step_costs(hours: float, cap_hours: float, prices: dict, volume_rate: float
                       "every_instance_to_its_limit": round(cap_hours * volume_rate, 2)}
 
 
+def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | None = None) -> dict:
+    """Plan one fleet from audited historical times and, after step 1, its owned receipts."""
+    from scripts.ec2 import fleet_assignment as fleet
+
+    policy = _policy(policy)
+    corpus, _, slots = launcher_inputs(source)
+    pinned = pinned_collision_names(source)
+    urls, names = fleet.audited_repos(audit, corpus, pinned, slots)
+    timeout, limit = policy["scan_timeout_seconds"], policy["plan_limit_seconds"]
+    old = [audit["repos"][url]["seconds"] for url in urls]
+    first = [min(seconds, timeout) for seconds in old]
+    step1_members = fleet.stage1_members(names, audit["singletons"], first, slots)
+    step1_urls = [urls[group[0]] for group in step1_members]
+    if fleet.report_names(step1_urls, pinned) != [names[group[0]] for group in step1_members]:
+        raise ValueError("step 1 would change canonical report names")
+    measurements = (partial or {}).get("records", {})
+    if set(measurements) - {names[group[0]] for group in step1_members}:
+        raise ValueError("step 1 measurements contain repositories outside the accepted step-1 assignment")
+    rows = []
+    for url, name, historical in zip(urls, names, old, strict=True):
+        record = measurements.get(name, {})
+        seconds = record.get("seconds")
+        kind = record.get("kind")
+        uncapped = historical
+        basis = "audited history"
+        if kind == "completed" and type(seconds) is int:
+            uncapped, basis = seconds, "checked step 1 completed scan"
+        elif kind == "lower_bound" and type(seconds) is int:
+            uncapped, basis = max(seconds, historical), "larger of audited history and step 1 lower bound"
+        rows.append({"repo": name, "url": url, "uncapped_seconds": uncapped, "weight_seconds": min(uncapped, timeout),
+                     "time_class": kind or "historical", "weight_basis": basis, "step1_reading": record or None,
+                     "flags": ["planned_over_limit"] if uncapped > limit else []})
+    weights = [row["weight_seconds"] for row in rows]
+    singles = fleet.singleton_indices(names, audit["singletons"])
+    full = [[index] for index in singles]
+    remaining = sorted(set(range(len(names))) - set(singles))
+    if remaining:
+        packed = lpt_shards([weights[i] for i in remaining], slots - len(singles), [names[i] for i in remaining])
+        full.extend([remaining[i] for i in group] for group in packed)
+    boot = int(launcher_constant(source, "BOOTSTRAP_RESERVE_MINUTES"))
+    upload = int(launcher_constant(source, "UPLOAD_RESERVE_MINUTES"))
+    volume = launcher_volume(source)
+    rate = volume_usd_per_hour(volume, policy["volume_price"])
+    prices = {"observed_spot": policy["observed_spot_usd_per_hour"],
+              "launcher_spot": launcher_constant(source, "SPOT_HOURLY_USD")}
+
+    def describe(members, seconds, step):
+        shards = [{"shard": slot, "planned_seconds": sum(seconds[index] for index in group),
+                   "repos": [{"name": names[i], "url": urls[i], "weight_seconds": seconds[i],
+                              "flags": rows[i]["flags"]} for i in group]}
+                  for slot, group in enumerate(members, 1)]
+        limits = (_one_repo_limits([seconds[group[0]] for group in members], policy, boot, upload) if step == "1"
+                  else _shard_limits(shards, policy, boot, upload))
+        hours = sum(shard["planned_seconds"] / 3600 + boot / 60 for shard in shards)
+        cap = len(shards) * limits["MG_INSTANCE_MAX_MINUTES"] / 60
+        cost, ebs = _step_costs(hours, cap, prices, rate)
+        return {"shards": shards, "repos": [row for shard in shards for row in shard["repos"]],
+                "limits": limits, "cost_usd": cost, "volume_cost_usd": ebs,
+                "expected_instance_hours": hours, "limit_instance_hours": cap}
+
+    return {"schema_version": "metricguard.round_two_step_plan.v1",
+            "weights_sha256": hashlib.sha256(" ".join(map(str, weights)).encode()).hexdigest(),
+            "total_weight_seconds": sum(weights), "repos": rows, "audit": audit,
+            "weights": {"1": first, "2": weights}, "members": {"1": step1_members, "2": full},
+            "step1": describe(step1_members, first, "1"), "step2": describe(full, weights, "2"),
+            "step1_measurements": len(measurements)}
+
+
 def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[dict],
                       policy: dict, acknowledged: dict[str, str] | None = None) -> dict:
     """boxes: near-final runs, oldest first (box_results, then the records of
