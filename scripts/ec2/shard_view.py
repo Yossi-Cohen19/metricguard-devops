@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import base64
 import codecs
 import contextlib
@@ -11,6 +12,7 @@ import hashlib
 import importlib
 import io
 import json
+import math
 import os
 import queue
 import re
@@ -48,6 +50,10 @@ SGR = re.compile(r"\x1b\[[0-9;]*m")
 TERMINAL_CONTROL = re.compile(ANSI.pattern + r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 BANNER = re.compile(r"\[(\d+)/(\d+)\]\s+Scanning:\s+(\S+)")
 PROGRESS = re.compile(r"\b(?:SCAN_PROGRESS|SCAN_PHASE_PROGRESS|SCAN_PHASE)\b")
+MACHINE_RECORD = re.compile(
+    r"^SCAN_(?:PROGRESS|PHASE(?:_PROGRESS)?|(?:PRESCAN|TASK|CLASSIFY)(?:_[A-Z0-9]+)*|"
+    r"WRAPPER_(?:HEARTBEAT|PHASE|PROCESS))(?=\s|$)"
+)
 CHATTER = re.compile(
     r"^(?:Completed [0-9.]+ [A-Za-z]+/[0-9.]+ [A-Za-z]+ .*remaining\r? ?upload: .*|upload: .+ to s3://.+)$"
 )
@@ -468,6 +474,7 @@ def tail_wrapper(
         os.environ.get("MG_TAIL_FILTER", "all"),
         prefix=terminal_view is None,
         preserve_sgr=terminal_view is not None and terminal_view.interactive,
+        collect_progress=terminal_view is not None and terminal_view.interactive,
     )
     received = b""
     last_activity = time.monotonic()
@@ -558,7 +565,7 @@ def tail_wrapper(
             if text:
                 line_open = not text.endswith("\n")
             if terminal_view is not None:
-                terminal_view.write_wrapper(text)
+                terminal_view.write_wrapper(text, scan.filter)
             elif renderer is not None and renderer.stdin is not None:
                 renderer.stdin.write(text.encode())
                 renderer.stdin.flush()
@@ -645,8 +652,10 @@ def tail_wrapper(
                     log, meta = None, {}
             text = scan.feed_ordered(cache, log, meta, direct=data, final=terminal is not None)
             if terminal_view is not None:
-                terminal_view.present(scan.stream.shown_frame, scan.stream.key, text,
-                                      finished=terminal is not None)
+                terminal_view.present(
+                    scan.stream.shown_frame, scan.stream.key, text, scan.live_records,
+                    mode=scan.filter, finished=terminal is not None,
+                )
                 if text:
                     line_open = not text.endswith("\n")
             else:
@@ -662,6 +671,8 @@ def tail_wrapper(
                         received += chunk
                         emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
+                if terminal_view is not None and terminal[1] == 0 and scan.stream.coverage_status == "unavailable":
+                    return scan.stream.terminal_exit(terminal[1], shard=args.shard)
                 description = scan.stream.terminal_description(terminal[0])
                 emit(("\n" if line_open else "") + f"{args.shard}: {description}\n")
                 return scan.stream.terminal_exit(terminal[1])
@@ -673,7 +684,9 @@ def tail_wrapper(
             if missing_polls >= 3:
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
                 if terminal_view is not None:
-                    terminal_view.present({}, scan.stream.key, scan.finish(), finished=True)
+                    terminal_view.present(
+                        {}, scan.stream.key, scan.finish(), [], mode=scan.filter, finished=True,
+                    )
                 else:
                     emit(scan.finish())
                 print(
@@ -685,6 +698,7 @@ def tail_wrapper(
         stopped.set()
         if terminal_view is not None:
             terminal_view.close()
+            terminal_view.write_scan_text("", {}, finished=True)
         stop_child(child)
         for worker in workers:
             worker.join(timeout=15)
@@ -1404,12 +1418,14 @@ class ViewerStream:
         outcomes = " ".join(f"{row['name']}={row['outcome']}" for row in body["repos"])
         return f"{marker} {counts} repositories [{outcomes}]"
 
-    def terminal_exit(self, code: int) -> int:
+    def terminal_exit(self, code: int, *, shard: str = "") -> int:
         if self.stamped_prefix is not None:
             repo, count = self.stamped_prefix
             print(f"Interrupted log prefix verified for {repo} through {count} bytes.", file=sys.stderr)
         if self.coverage_status == "unavailable":
-            print("Terminal log coverage unavailable: session gap or unreconciled final receipt.", file=sys.stderr)
+            prefix = f"ERROR: {shard}: " if shard else ""
+            print(f"{prefix}Terminal log coverage unavailable: session gap or unreconciled final receipt.",
+                  file=sys.stderr)
             if code == 0:
                 return 2
         if self.coverage_status == "unknown":
@@ -1613,7 +1629,7 @@ class ScanLines:
 
     def __init__(
         self, mode: str = "all", *, prefix: bool = False, separators: bool = True,
-        preserve_sgr: bool = False,
+        preserve_sgr: bool = False, collect_progress: bool = False,
     ) -> None:
         self.stream = ViewerStream(preserve_sgr=preserve_sgr)
         self.delta = self.stream.delta
@@ -1621,11 +1637,14 @@ class ScanLines:
         self.prefix = prefix
         self.repo = ""
         self.separators = separators
+        self.collect_progress = collect_progress
+        self.live_records: list[str] = []
 
     def feed_ordered(
         self, cache: ObjectCache, data: bytes | None, meta: dict[str, Any],
         *, direct: dict[str, bytes] | None = None, final: bool = False,
     ) -> str:
+        self.live_records.clear()
         text = ""
         version, offset = artifact_attempt(meta), valid_offset(meta)
         if version is not None and offset is not None and coherent_log(data, meta):
@@ -1739,7 +1758,19 @@ class ScanLines:
             # The authenticated payload supplies every byte through its
             # boundary. Deferred live bytes may extend beyond that stamp.
             self.delta.deferred.clear()
+        rotations = len(self.delta.retired_windows) if self.delta.identity == identity else 0
         addition = self.delta.feed(data, identity, valid_offset(meta), final=final)
+        if (
+            self.collect_progress and not final and self.stream.key == attempt_key(meta)
+            and not self.stream.ambiguous and rotations == len(self.delta.retired_windows)
+        ):
+            bound = artifact_attempt(meta) is not None
+            for line in addition.splitlines():
+                plain = clean(line)
+                if plain.startswith("SCAN_EXIT_RESULT ") or (
+                    bound and plain.startswith(("SCAN_PROGRESS ", "SCAN_PHASE_PROGRESS "))
+                ):
+                    self.live_records.append(plain)
         if final and addition and not addition.endswith("\n") and not meta.get("final_receipt"):
             addition += "\n"
         if meta.get("final_receipt") and (
@@ -1778,33 +1809,88 @@ def worker_scan_frame(worker: Any, *, completed: bool = False) -> dict[str, Any]
         )
         if (
             all(type(worker.get(key)) in (int, float) for key in numbers)
+            and all(0 <= worker[key] < math.inf for key in numbers)
+            and 0 <= worker["done_tasks"] <= worker["total"]
+            and 0 <= worker["displayed_weight"] <= worker["completed_weight"] <= worker["total_weight"]
+            and worker["displayed_percent"] <= 100
+            and type(worker.get("terminal")) is bool
+            and (not worker["terminal"] or (
+                worker["done_tasks"] == worker["total"]
+                and worker["completed_weight"] == worker["total_weight"]
+            ))
             and isinstance(worker.get("eta_text"), str)
             and isinstance(worker.get("recent_files"), list)
             and "weighted_mode" in worker
         ):
-            # The dashboard normally hides inactive workers. The local CLI
-            # leaves its actual final worker panel in scrollback once.
             return {"worker": worker | {"active": True}} if completed else {"worker": worker}
     return {}
 
 
-def without_progress_mirror(text: str, frame: dict[str, Any]) -> str:
-    """Hide only plain producer progress already shown in the Rich frame."""
-    if phase := frame.get("phase"):
-        prefix = "SCAN_PHASE_PROGRESS timestamp="
-        suffix = f" phase={phase['phase']!r} detail={phase['detail']!r} eta={phase['eta_text']!r}"
-    elif worker := frame.get("worker"):
-        prefix = "SCAN_PROGRESS timestamp="
-        suffix = (
-            f" completed={worker['done_tasks']}/{worker['total']}"
-            f" weighted_work={worker['completed_weight']}/{worker['total_weight']}"
-            f" percent={worker.get('percent')} eta={worker['eta_text']!r}"
-        )
-    else:
+_QUOTED_FIELD = r"""(?:'[^'\\]*(?:\\.[^'\\]*)*'|"[^"\\]*(?:\\.[^"\\]*)*")"""
+_PHASE_EVENT = re.compile(
+    rf"SCAN_PHASE_PROGRESS timestamp=(\S+) phase=({_QUOTED_FIELD}) "
+    rf"detail=({_QUOTED_FIELD}) eta=({_QUOTED_FIELD})"
+)
+_WORKER_EVENT = re.compile(
+    rf"SCAN_PROGRESS timestamp=(\S+) completed=([0-9]{{1,18}})/([0-9]{{1,18}}) "
+    rf"weighted_work=([0-9]{{1,18}})/([0-9]{{1,18}}) percent=([0-9]{{1,3}}) eta=({_QUOTED_FIELD})"
+)
+
+
+def phase_event(line: str) -> tuple[float, dict[str, Any]] | None:
+    match = _PHASE_EVENT.fullmatch(line)
+    if not match:
+        return None
+    stamp, *values = match.groups()
+    at = snapshot_time({"updated_at": stamp})
+    if not math.isfinite(at):
+        return None
+    try:
+        name, detail, eta = (event_text(value) for value in values)
+    except (ValueError, SyntaxError):
+        return None
+    return at, {"phase": name, "detail": detail, "eta_text": eta, "active": True}
+
+
+def event_text(value: str) -> str:
+    return TERMINAL_CONTROL.sub("", ast.literal_eval(value)).replace("\n", " ").replace("\t", " ")
+
+
+def earned_worker_event(line: str, plan: dict[str, Any]) -> tuple[float, dict[str, Any]] | None:
+    """A durable progress record reports earned work. The snapshot supplies the plan."""
+    match = _WORKER_EVENT.fullmatch(line)
+    if not match or not plan:
+        return None
+    stamp, tasks, total, weight, capacity, percent, eta = match.groups()
+    at = snapshot_time({"updated_at": stamp})
+    done, total_tasks, earned, total_weight, pct = map(int, (tasks, total, weight, capacity, percent))
+    terminal = done == total_tasks and earned == total_weight
+    earned_percent = min(99, 100 * earned // total_weight) if total_weight else 0
+    if not (
+        math.isfinite(at) and total_tasks == plan["total"] and total_weight == plan["total_weight"]
+        and plan["done_tasks"] <= done <= total_tasks
+        and plan["completed_weight"] <= earned <= total_weight
+        and pct == (100 if terminal else earned_percent)
+    ):
+        return None
+    try:
+        eta_text = event_text(eta)
+    except (ValueError, SyntaxError):
+        return None
+    # A progress line has no recent-file or severity changes of its own.
+    return at, plan | {
+        "done_tasks": done, "completed_weight": earned, "eta_text": eta_text,
+        "displayed_weight": earned, "displayed_percent": pct, "terminal": terminal, "active": True,
+    }
+
+
+def operator_log(text: str, mode: str) -> str:
+    if mode == "phases":
+        # Explicit request to see the producer's phase diagnostics.
         return text
     return "".join(
         line for line in text.splitlines(keepends=True)
-        if not (line.startswith(prefix) and line.rstrip("\n").endswith(suffix))
+        if not MACHINE_RECORD.match(clean(line))
     )
 
 
@@ -1814,7 +1900,8 @@ class ScanTerminal:
     def __init__(self) -> None:
         from metricguard.ux.console import RichConsole
 
-        self.console = RichConsole()._console
+        self.renderer = RichConsole()
+        self.console = self.renderer._console
         self.interactive = sys.stderr.isatty() and self.console.is_interactive
         self.shared_terminal = (
             self.interactive and sys.stdout.isatty()
@@ -1824,10 +1911,14 @@ class ScanTerminal:
         self.last_frame: dict[str, Any] = {}
         self.width = 0
         self.attempt = ("", "")
-        self.worker_seen = False
-        self.worker_finished = False
+        self.last_worker: dict[str, Any] = {}
+        self.worker_at = float("-inf")
+        self.log_phase: tuple[float, dict[str, Any]] | None = None
+        self.phase_at = float("-inf")
         self.scan_exited = False
         self.fallback_shown = False
+        self.panel_lines: list[str] = []
+        self.after_header: list[str] = []
 
     def close(self) -> None:
         if self.live is not None:
@@ -1835,7 +1926,8 @@ class ScanTerminal:
             self.live = None
         self.last_frame = {}
 
-    def write_wrapper(self, text: str) -> None:
+    def write_wrapper(self, text: str, mode: str) -> None:
+        text = operator_log(text, mode)
         if text and self.live is not None and self.shared_terminal:
             self.write_terminal(text)
         else:
@@ -1850,6 +1942,85 @@ class ScanTerminal:
             styled = Text.from_ansi(body, end="")
             styled.append(text[len(body):])
             self.console.print(styled, end="", soft_wrap=True)
+
+    def write_scan_text(self, text: str, state: dict[str, Any], *, finished: bool) -> None:
+        """Keep producer styling and reflow wide Rich panels as complete blocks."""
+        from rich.cells import cell_len
+
+        if self.after_header:
+            # Log and UI state are separate reads. A header can be complete
+            # one poll before its typed layout arrives. Retain its position.
+            if not self.reflow_panel(state):
+                self.write_terminal("".join(self.panel_lines))
+            self.panel_lines.clear()
+            text = "".join(self.after_header) + text
+            self.after_header.clear()
+        ready = []
+        lines = text.splitlines(keepends=True)
+        for index, line in enumerate(lines):
+            plain = clean(line)
+            if not self.panel_lines and plain.startswith("╭") and cell_len(plain.rstrip()) > self.console.width:
+                self.panel_lines.append(line)
+                continue
+            if not self.panel_lines:
+                ready.append(line)
+                continue
+            self.panel_lines.append(line)
+            if plain.startswith("╰") or not plain.startswith("│") or len(self.panel_lines) >= 128:
+                self.write_terminal("".join(ready))
+                ready.clear()
+                if plain.startswith("╰") and not state.get("header") and not finished and (
+                    "Active Engines" in (top := clean(self.panel_lines[0])) and "File Discovery" in top
+                ):
+                    self.after_header = lines[index + 1:] or [""]
+                    return
+                if not plain.startswith("╰") or not self.reflow_panel(state):
+                    self.write_terminal("".join(self.panel_lines))
+                self.panel_lines.clear()
+        if finished:
+            ready.extend(self.panel_lines)
+            self.panel_lines.clear()
+        self.write_terminal("".join(ready))
+
+    def reflow_panel(self, state: dict[str, Any]) -> bool:
+        from rich.panel import Panel
+        from rich.text import Text
+
+        top = clean(self.panel_lines[0])
+        if "Active Engines" in top and "File Discovery" in top and state.get("header"):
+            header = {key: state[key] for key in ("header", "engine_layers", "banner_facts") if key in state}
+            rendered = self.render_frame(header)
+            for i, line in enumerate(lines := rendered.splitlines(keepends=True)):
+                if clean(line).startswith("╭") and "Active Engines" in line:
+                    # The producer's banner was already displayed.
+                    self.write_terminal("".join(lines[i:]))
+                    return True
+        if len(self.panel_lines) > 2 and clean(self.panel_lines[1]).startswith("│  ◐ Finalizing results…"):
+            self.renderer.print_finalizing()
+            return True
+        if "Policy Gate · BLOCKED" not in top:
+            return False
+        title = re.fullmatch(r"╭─+ (.+?) ─+╮\s*", top)
+        if title is None:
+            return False
+        lines = [Text.from_ansi(line.rstrip("\n")) for line in self.panel_lines]
+        if any(not line.plain.startswith("│  ") or not line.plain.endswith("  │") for line in lines[1:-1]):
+            return False
+        body = Text()
+        previous = ""
+        for line in lines[1:-1]:
+            paragraph = line[3:-3]
+            paragraph.rstrip()
+            if len(body):
+                body.append(" " if previous and paragraph.plain and not paragraph.plain.startswith(" ") else "\n")
+            body.append_text(paragraph)
+            previous = paragraph.plain
+        border = lines[0].get_style_at_offset(self.console, 0)
+        self.console.print(Panel(
+            body, title=lines[0][title.start(1):title.end(1)],
+            border_style=border, expand=False, padding=(0, 2),
+        ))
+        return True
 
     def render_frame(self, frame: dict[str, Any]) -> str:
         from rich.console import Console
@@ -1880,9 +2051,89 @@ class ScanTerminal:
             self.live.update(renderable, refresh=True)
         self.last_frame, self.width = frame, self.console.width
 
+    def show_worker(self, worker: dict[str, Any]) -> None:
+        previous = self.last_worker
+        if previous and worker["terminal"] and not previous["terminal"] and worker["weighted_mode"]:
+            # The CLI lets terminal credit settle over a short redraw window.
+            # Interpolate only the jump that the producer has already earned.
+            start = previous["displayed_weight"]
+            earned = worker["completed_weight"]
+            for quarter in (1, 2, 3):
+                weight = start + (earned - start) * quarter / 4
+                if start < weight < earned:
+                    self.update_live({"worker": worker | {"displayed_weight": weight}})
+                    time.sleep(0.1)
+            worker = worker | {"displayed_weight": earned, "displayed_percent": 100}
+        if self.last_frame != {"worker": worker} or self.width != self.console.width:
+            self.update_live({"worker": worker})
+        self.last_worker = worker
+
+    def progress_frame(
+        self, state: dict[str, Any], records: list[str],
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        frame = live_scan_frame(state)
+        stamp = snapshot_time(state)
+        worker_live = bool(frame.get("worker"))
+        worker = frame.get("worker") or (
+            worker_scan_frame(state.get("worker"), completed=True).get("worker")
+            if self.last_worker and state.get("schema_version") == "metricguard.ui_state.v1" else {}
+        )
+        worker = worker or {}
+        if worker and self.last_worker and (
+            stamp < self.worker_at or worker["done_tasks"] < self.last_worker["done_tasks"]
+            or worker["completed_weight"] < self.last_worker["completed_weight"]
+            or worker["displayed_weight"] < self.last_worker["displayed_weight"]
+        ):
+            worker = self.last_worker
+        fresh_phase = False
+        phase_events = []
+        for record in records:
+            if record.startswith("SCAN_PHASE_PROGRESS "):
+                event = phase_event(record)
+                if event and (self.log_phase is None or event[0] > self.log_phase[0]):
+                    self.log_phase = event
+                    fresh_phase = True
+                    phase_events.append(event)
+            elif record.startswith("SCAN_PROGRESS "):
+                event = earned_worker_event(record, worker or self.last_worker)
+                if event and event[0] > max(stamp, self.worker_at):
+                    self.worker_at, worker = event
+        phase = frame.get("phase")
+        phase_state = state.get("phase")
+        if self.log_phase is not None and self.log_phase[0] >= self.phase_at:
+            at, detail = self.log_phase
+            # Phase finish publishes an inactive snapshot just after its last
+            # event. Show that last detail in place on this observation only.
+            matching_end = (
+                fresh_phase and isinstance(phase_state, dict) and phase_state.get("active") is False
+                and all(phase_state.get(k) == detail[k] for k in ("phase", "detail", "eta_text"))
+            )
+            if at >= self.worker_at and (matching_end or (at > stamp and (fresh_phase or phase))):
+                phase = detail | {"elapsed_seconds": (phase or {}).get("elapsed_seconds", 0)}
+                self.phase_at = at
+        if phase and self.worker_at > max(stamp, self.phase_at):
+            phase = None
+        if phase and self.last_frame.get("phase", {}).get("phase") != phase["phase"]:
+            # A poll may observe the first and latest detail of the same
+            # phase together. Never replay phases older than the current one.
+            for at, detail in phase_events[:-1]:
+                if at >= self.worker_at and detail["phase"] == phase["phase"] and detail["detail"] != phase["detail"]:
+                    self.update_live({"phase": detail | {"elapsed_seconds": 0}})
+                    time.sleep(0.1)
+                    break
+        if worker:
+            self.worker_at = max(self.worker_at, stamp)
+        if phase:
+            return {"phase": phase}, worker
+        if worker and (worker_live or self.worker_at > stamp):
+            return {"worker": worker}, worker
+        return {}, worker
+
     def present(
-        self, state: dict[str, Any], attempt: tuple[str, str], text: str, *, finished: bool,
+        self, state: dict[str, Any], attempt: tuple[str, str], text: str, records: list[str],
+        *, mode: str, finished: bool,
     ) -> None:
+        text = operator_log(text, mode)
         if not self.interactive:
             sys.stdout.write(text)
             sys.stdout.flush()
@@ -1890,26 +2141,21 @@ class ScanTerminal:
 
         if self.attempt != attempt:
             self.close()
-            self.worker_seen = self.worker_finished = False
+            self.write_scan_text("", {}, finished=True)
+            self.last_worker = {}
+            self.log_phase = None
+            self.worker_at = self.phase_at = float("-inf")
             self.scan_exited = False
         self.attempt = attempt
         # The scan's log can finish before the snapshot or shard marker is
         # published. A lagging progress frame must then stay retired.
-        self.scan_exited |= re.search(r"(?m)^SCAN_EXIT_RESULT ", text) is not None
-        frame = {} if finished or self.scan_exited else live_scan_frame(state)
-        completed = (
-            worker_scan_frame(state.get("worker"), completed=True)
-            if self.worker_seen and not self.worker_finished
-            and state.get("schema_version") == "metricguard.ui_state.v1"
-            else {}
-        )
-        if completed:
-            self.close()
-            self.write_terminal(self.render_frame(completed))
-            self.worker_finished = True
+        self.scan_exited |= any(record.startswith("SCAN_EXIT_RESULT ") for record in records)
+        frame, worker = ({}, {}) if finished or self.scan_exited else self.progress_frame(state, records)
+        if "worker" not in frame and worker and worker["terminal"] and self.last_worker and worker != self.last_worker:
+            self.show_worker(worker)
         if not frame:
             self.close()
-        self.write_terminal(without_progress_mirror(text, completed or frame))
+        self.write_scan_text(text, state, finished=finished)
         if not frame:
             active = any(
                 isinstance(state.get(key), dict) and state[key].get("active", True)
@@ -1922,8 +2168,9 @@ class ScanTerminal:
                 self.fallback_shown = True
             return
         self.fallback_shown = False
-        self.worker_seen |= "worker" in frame
-        if self.live is None or frame != self.last_frame or self.console.width != self.width:
+        if "worker" in frame:
+            self.show_worker(worker)
+        elif frame != self.last_frame or self.console.width != self.width:
             self.update_live(frame)
 
 
@@ -2074,6 +2321,7 @@ def main() -> int:
         try:
             return tail_wrapper(args, cache, transport, scan_terminal=True)
         except KeyboardInterrupt:
+            print("\n⚠️  Scan interrupted by user.", file=sys.stderr, flush=True)
             return 130
         finally:
             signal.signal(signal.SIGTERM, previous_handler)
