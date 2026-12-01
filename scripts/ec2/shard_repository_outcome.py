@@ -498,8 +498,10 @@ def prepare_partition(
     shas_bytes = shas_path.read_bytes()
     shas = _load_object(shas_path, body=shas_bytes)
     source = _load_object(source_path, body=source_bytes)
-    eligible = _check_shard_inputs(status, rows, shas, source, source_root, wrapper_log)
     stage.mkdir(parents=True, exist_ok=True)
+    wrapper = stage / "wrapper.log"
+    _copy_regular_artifact(wrapper_log, wrapper)
+    eligible = _check_shard_inputs(status, rows, shas, source, source_root, wrapper)
     (stage / "repo_shas.json").write_bytes(shas_bytes)
     _stage_report_partition(
         report_dir, source_root, source_path, stage, status, eligible, source["entries"], source_digest,
@@ -554,7 +556,7 @@ def _stage_report_partition(
     print(f"finished_with_exceptions scanned={len(eligible)} held={len(diagnostics)}")
 
 
-def prepare_report_set(stage: Path, wrapper: Path | None) -> None:
+def prepare_report_set(stage: Path) -> None:
     """Seal the private staged reports before any of their objects are uploaded."""
     from scripts.audit.public_report_corpus import (
         PUBLICATION_SCHEMA,
@@ -580,16 +582,17 @@ def prepare_report_set(stage: Path, wrapper: Path | None) -> None:
     })
     selected = sorted(shas)
     prefix = ""
-    objects: dict[str, str] = {}
-    if wrapper is not None:
-        marker = _load_object(stage / MIXED_MARKER)
+    objects = {f"shard-{identity['shard']}.log": _report_set_file_digest(stage / "wrapper.log")}
+    mixed_marker = stage / MIXED_MARKER
+    if mixed_marker.is_file():
+        marker = _load_object(mixed_marker)
         if publication_identity(marker) != identity:
             raise ValueError("staged mixed terminal has a different report set identity")
         selected = [row["name"] for row in marker["repos"] if row["outcome"] == "published"]
         prefix = f"attempt-{identity['attempt']}-finished/reports/"
-        snapshot = stage / "wrapper.log"
-        _copy_regular_artifact(wrapper, snapshot)
-        objects[f"shard-{identity['shard']}.log"] = _report_set_file_digest(snapshot)
+    else:
+        # Completed timing can use the guard's elapsed seconds as well as the wrapper's.
+        objects["repo_status.json"] = _report_set_file_digest(stage / "repo_status.json")
 
     for repo in selected:
         names = scan_artifact_names(repo)
@@ -649,7 +652,6 @@ def main() -> int:
         partition.add_argument(argument, type=Path)
     seal = commands.add_parser("prepare-report-set")
     seal.add_argument("stage", type=Path)
-    seal.add_argument("--wrapper", type=Path)
     attach = commands.add_parser("attach-report-set")
     attach.add_argument("stage", type=Path)
     attach.add_argument("terminal", type=Path)
@@ -667,7 +669,7 @@ def main() -> int:
         elif args.command == "clone-failed":
             record_clone_failure(args.name, args.code, args.stderr)
         elif args.command == "prepare-report-set":
-            prepare_report_set(args.stage, args.wrapper)
+            prepare_report_set(args.stage)
         elif args.command == "attach-report-set":
             attach_report_set(args.stage, args.terminal)
         elif args.command == "finalize-provenance":

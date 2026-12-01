@@ -533,7 +533,7 @@ if [ "$SHARD_SUCCESS" -eq 1 ] && [ -n "${LIVE_LOG_UPLOAD_PID:-}" ]; then
   LIVE_LOG_UPLOAD_PID=""
 fi
 if [ "$SHARD_SUCCESS" -eq 1 ] && [ -f "$SHARD_MIXED_MARKER" ]; then
-  mg_publish_mixed_shard "$SHARD_PARTITION_DIR" "$SHARD_WRAPPER_LOG"
+  mg_publish_mixed_shard "$SHARD_PARTITION_DIR"
 elif [ "$SHARD_SUCCESS" -eq 1 ]; then
   canonical_provenance_rc=0
   mg_publish_provenance_sidecars "$SHARD_PREFIX" canonical completed \
@@ -542,6 +542,9 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
   if [ "$canonical_provenance_rc" -ne 0 ]; then
     mg_canonical_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
   fi
+  python3 /tmp/mg_stall_guard.py finalize "$SHARD_PARTITION_DIR/wrapper.log" DONE &&
+    cp "$MG_GUARD_DIR/repo_status.json" "$SHARD_PARTITION_DIR/repo_status.json" ||
+    mg_canonical_upload_failed repo_status
   python3 -m scripts.ec2.shard_repository_outcome prepare-report-set "$SHARD_PARTITION_DIR" ||
     mg_canonical_upload_failed report_set
   mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
@@ -577,8 +580,8 @@ else
   exit 1
 fi
 if [ ! -f "$SHARD_MIXED_MARKER" ]; then
-  mg_s3_cp_retry /var/log/metricguard-shard-S"${SHARD}"-active.log \
-    "$SHARD_PREFIX/shard-S${SHARD}.log" || true
+  mg_s3_cp_retry "$SHARD_PARTITION_DIR/wrapper.log" \
+    "$SHARD_PREFIX/shard-S${SHARD}.log" || mg_canonical_upload_failed shard_log
   if [ -f /opt/MetricGuard/scan_task_slow_census.jsonl ]; then
     timeout 15 aws s3 cp /opt/MetricGuard/scan_task_slow_census.jsonl \
       "$SHARD_PREFIX/scan_task_slow_census.jsonl" --region "$REGION" --only-show-errors || true
@@ -587,8 +590,8 @@ if [ ! -f "$SHARD_MIXED_MARKER" ]; then
     timeout 900 aws s3 sync /home/ec2-user/.m2/repository "$MG_M2_S3_CACHE" \
       --size-only --region "$REGION" --quiet || echo "WARN: m2 cache sync-back failed"
   fi
-  python3 /tmp/mg_stall_guard.py finalize "/var/log/metricguard-shard-S${SHARD}-active.log" DONE
-  mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" || exit 1
+  mg_s3_cp_retry "$SHARD_PARTITION_DIR/repo_status.json" "$SHARD_PREFIX/repo_status.json" ||
+    mg_canonical_upload_failed repo_status
   mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
 fi
 
@@ -625,7 +628,7 @@ if [ -f "$SHARD_MIXED_MARKER" ]; then
     mg_reconcile_finished_marker "$SHARD_MIXED_MARKER" "$terminal_destination" mixed_marker ||
     terminal_exit=1
 else
-  terminal_status="${MG_GUARD_DIR}/repo_status.json"
+  terminal_status="$SHARD_PARTITION_DIR/repo_status.json"
   mg_s3_cp_retry /tmp/shard_done "$SHARD_PREFIX/_DONE" ||
     mg_reconcile_finished_marker /tmp/shard_done "$SHARD_PREFIX/_DONE" done_marker ||
     terminal_exit=1

@@ -271,7 +271,7 @@ PY
 }
 
 mg_publish_mixed_shard() {
-  local stage="$1" wrapper_log="$2"
+  local stage="$1"
   local finished="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
   local held="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-held"
   local published_reports="$stage/finished/reports" held_reports="$stage/held/reports"
@@ -290,7 +290,7 @@ mg_publish_mixed_shard() {
       mg_mixed_upload_failed held_provenance
     mg_s3_sync_retry "$held_reports/" "$held/reports/" || mg_mixed_upload_failed held_reports
   fi
-  python3 -m scripts.ec2.shard_repository_outcome prepare-report-set "$stage" --wrapper "$wrapper_log" ||
+  python3 -m scripts.ec2.shard_repository_outcome prepare-report-set "$stage" ||
     mg_mixed_upload_failed report_set
   mg_require_shard_running
   mg_s3_sync_retry "$published_reports/" "$finished/reports/" || mg_mixed_upload_failed reports

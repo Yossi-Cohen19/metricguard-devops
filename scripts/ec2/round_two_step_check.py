@@ -2415,7 +2415,7 @@ def stage1_terminal_values(message: str, *, diagnostic: bool = False) -> dict[st
     return values
 
 
-def stage1_publication(shard: dict, name: str, pair: dict, marker: dict, values: dict,
+def stage1_publication(shard: dict, name: str, marker: dict, values: dict,
                        files: dict[str, str], timing_files: dict[str, str]) -> None:
     """Verify the current ordinary layout. Historical selection stays with the corpus reader."""
     generator = weight_generator()
@@ -2448,9 +2448,6 @@ def stage1_publication(shard: dict, name: str, pair: dict, marker: dict, values:
         return generator.json_object(read(key), Path(key))
 
     public_name, dev_name, executive, scan_log = reader.scan_artifact_names(name)
-    if (pair.get("selection_kind") != "done_root" or pair.get("public_state") != "report"
-            or pair.get("public") != folder / public_name or pair.get("developer") != folder / dev_name):
-        raise ValueError("no consumer-visible current public/developer pair")
     roster = (shard["url"] + "\n").encode()
     if read("repos.txt") != roster or sha256(roster) != launch["map"]:
         raise ValueError("the downloaded roster does not match the accepted singleton")
@@ -2554,6 +2551,19 @@ def stage1_publication(shard: dict, name: str, pair: dict, marker: dict, values:
         if files[key] != timing_files.get(f"{folder.name}/{key}"):
             raise ValueError(f"{key}: changed since the timing read")
 
+    proof = reader.done_on_disk(folder, round_name=round_id)
+    if proof is None or proof.get("published") != {name} or proof.get("terminal_sha256") != files["_DONE"]:
+        raise ValueError((proof or {}).get("error", "no verified current singleton publication"))
+    publication = marker.get("publication")
+    if not isinstance(publication, dict):
+        raise ValueError("the terminal does not commit the completed timing inputs")
+    # The reader reopens the stored set. Only admit bytes shared by its
+    # terminal, the timing parser and the checks above.
+    committed = {**publication["objects"], "shard_provenance.json": publication["shard_provenance_sha256"]}
+    for key, digest in committed.items():
+        if files.get(key) != digest:
+            raise ValueError(f"{key}: evidence differs from the verified terminal commitment")
+
 
 def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], partial: dict,
                            *, evidence: dict | None = None) -> dict[str, str]:
@@ -2567,7 +2577,6 @@ def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], par
                 "ssa_health": "healthy"}
     generator = weight_generator()
     reader = generator.public_report_corpus
-    selection = None
     if evidence is None:
         evidence = {}
     for shard in shards:
@@ -2617,10 +2626,7 @@ def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], par
                         or not message.startswith(f"SHARD_{shard['shard']}_COMPLETE ")
                         or any(values.get(key) != value for key, value in wanted.items())):
                     raise ValueError("the terminal does not corroborate complete singleton coverage and timing")
-                if selection is None:
-                    selection = reader.canonical_pairs(reader.select_round_pairs(folder.parent))
-                stage1_publication(shard, name, selection.get(name, {}), marker, values, files,
-                                   partial["files_read"]["files"])
+                stage1_publication(shard, name, marker, values, files, partial["files_read"]["files"])
                 outcomes[name], item["admitted_timing"] = "healthy", reading
                 continue
             if (terminal == "_FAILED" and scanned and values.get("engine") == launch["engine"]
