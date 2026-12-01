@@ -483,7 +483,7 @@ mg_s3_cp_retry /tmp/mg_guard/repo_status.json "$SHARD_PREFIX/repo_status.json" |
 mg_s3_cp_retry /tmp/mg_guard/heartbeat.json "$SHARD_PREFIX/heartbeat.json" || exit 1
 mg_stop_incremental_report_uploader "$REPORT_DIR" "$REPORT_PROGRESS_PREFIX"
 
-REPORT_COUNT=$(find "$REPORT_DIR" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l)
+REPORT_COUNT=$(find "$REPORT_DIR" -maxdepth 1 -name 'mg_*_executive.md' 2>/dev/null | wc -l | tr -d '[:space:]')
 SHARD_PARTITION_DIR=$(mktemp -d /tmp/mg-shard-partition.XXXXXX)
 SHARD_WRAPPER_LOG="/var/log/metricguard-shard-S${SHARD}-active.log"
 SSA_HEALTH_EXIT=0
@@ -542,6 +542,8 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
   if [ "$canonical_provenance_rc" -ne 0 ]; then
     mg_canonical_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
   fi
+  python3 -m scripts.ec2.shard_repository_outcome prepare-report-set "$SHARD_PARTITION_DIR" ||
+    mg_canonical_upload_failed report_set
   mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
     FAILURE_REASON="canonical_report_upload_failed"
     printf '%s\n' reports > /tmp/mg_upload_failure_stage
@@ -600,11 +602,15 @@ if [ -f "$SHARD_MIXED_MARKER" ]; then
   finished_prefix="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
   mg_readback_shard_object "$SHARD_PARTITION_DIR/repo_status.json" \
     "$finished_prefix/repo_status.json" "finished repository status" || mg_mixed_upload_failed repo_status
+  mg_verify_report_set "$SHARD_PARTITION_DIR" "$SHARD_MIXED_MARKER" ||
+    mg_mixed_upload_failed report_set
   mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$finished_prefix" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then
     mg_mixed_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
   fi
 else
+  mg_verify_report_set "$SHARD_PARTITION_DIR" /tmp/shard_done ||
+    mg_canonical_upload_failed report_set
   mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$SHARD_PREFIX" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then
     mg_canonical_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"

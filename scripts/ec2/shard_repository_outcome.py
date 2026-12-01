@@ -554,6 +554,81 @@ def _stage_report_partition(
     print(f"finished_with_exceptions scanned={len(eligible)} held={len(diagnostics)}")
 
 
+def prepare_report_set(stage: Path, wrapper: Path | None) -> None:
+    """Seal the private staged reports before any of their objects are uploaded."""
+    from scripts.audit.public_report_corpus import (
+        PUBLICATION_SCHEMA,
+        publication_identity,
+        scan_artifact_names,
+        validate_published_pair,
+    )
+
+    shas_path = stage / "repo_shas.json"
+    raw_shas = shas_path.read_bytes()
+    shas = _load_object(shas_path, body=raw_shas)
+    manifest_path = stage / "provenance/source_manifest.json"
+    raw_source = manifest_path.read_bytes()
+    manifest = _load_object(manifest_path, body=raw_source)
+    manifest_digest = hashlib.sha256(raw_source).hexdigest()
+    identity = publication_identity({
+        "round": os.environ["MG_SCAN_ROUND"],
+        "shard": os.environ["MG_SCAN_SHARD_ID"],
+        "attempt": os.environ["MG_SCAN_ATTEMPT_ID"],
+        "engine": os.environ["MG_ENGINE_COMMIT"],
+        "map": os.environ["MG_SCAN_SHARD_MAP_SHA256"],
+        "repo_shas_sha256": hashlib.sha256(raw_shas).hexdigest(),
+    })
+    selected = sorted(shas)
+    prefix = ""
+    objects: dict[str, str] = {}
+    if wrapper is not None:
+        marker = _load_object(stage / MIXED_MARKER)
+        if publication_identity(marker) != identity:
+            raise ValueError("staged mixed terminal has a different report set identity")
+        selected = [row["name"] for row in marker["repos"] if row["outcome"] == "published"]
+        prefix = f"attempt-{identity['attempt']}-finished/reports/"
+        snapshot = stage / "wrapper.log"
+        _copy_regular_artifact(wrapper, snapshot)
+        objects[f"shard-{identity['shard']}.log"] = _report_set_file_digest(snapshot)
+
+    for repo in selected:
+        names = scan_artifact_names(repo)
+        paths = [stage / "finished/reports" / name for name in names]
+        raw_public, raw_dev = (path.read_bytes() for path in paths[:2])
+        validate_published_pair(
+            _load_object(paths[0], body=raw_public), _load_object(paths[1], body=raw_dev),
+            repo, shas[repo], identity, manifest, manifest_digest,
+        )
+        digests = [
+            hashlib.sha256(raw_public).hexdigest(), hashlib.sha256(raw_dev).hexdigest(),
+            *(_report_set_file_digest(path) for path in paths[2:]),
+        ]
+        objects.update((prefix + name, digest) for name, digest in zip(names, digests, strict=True))
+
+    stall_guard.write_json(stage / "publication.json", {
+        "schema_version": PUBLICATION_SCHEMA, **identity,
+        "shard_provenance_sha256": _report_set_file_digest(stage / "provenance/shard_provenance.json"),
+        "objects": objects,
+    })
+
+
+def _report_set_file_digest(path: Path) -> str:
+    with _open_regular_artifact(path) as stream:
+        if not stream.read(1):
+            raise ValueError(f"empty staged publication object: {path.name}")
+        stream.seek(0)
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def attach_report_set(stage: Path, terminal: Path) -> None:
+    value = _load_object(terminal)
+    publication = _load_object(stage / "publication.json")
+    value["publication"] = publication
+    stall_guard.write_json(terminal, value)
+    for key, digest in publication["objects"].items():
+        print(f"{digest}\t{key}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
@@ -572,6 +647,12 @@ def main() -> int:
     partition = commands.add_parser("prepare")
     for argument in ("reports", "repos", "shas", "source", "wrapper", "stage"):
         partition.add_argument(argument, type=Path)
+    seal = commands.add_parser("prepare-report-set")
+    seal.add_argument("stage", type=Path)
+    seal.add_argument("--wrapper", type=Path)
+    attach = commands.add_parser("attach-report-set")
+    attach.add_argument("stage", type=Path)
+    attach.add_argument("terminal", type=Path)
     finalize = commands.add_parser("finalize-provenance")
     finalize.add_argument("reports", type=Path)
     finalize.add_argument("artifact_status")
@@ -585,6 +666,10 @@ def main() -> int:
             record_sha(args.shas, args.name, args.sha)
         elif args.command == "clone-failed":
             record_clone_failure(args.name, args.code, args.stderr)
+        elif args.command == "prepare-report-set":
+            prepare_report_set(args.stage, args.wrapper)
+        elif args.command == "attach-report-set":
+            attach_report_set(args.stage, args.terminal)
         elif args.command == "finalize-provenance":
             _finalize_report_provenance(args.reports, args.artifact_status, args.completion_status, args.source)
         else:

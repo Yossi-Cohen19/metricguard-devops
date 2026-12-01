@@ -161,17 +161,24 @@ mg_readback_finished_marker() {
 }
 
 mg_readback_shard_object() {
-  local expected="$1" object="${2#s3://}" description="$3" scratch attempt rc result=2
+  local expected="$1" object="${2#s3://}" description="$3" mode="${4:-bytes}"
+  local scratch attempt rc actual result=2 seconds=15
+  [ "$mode" != sha256 ] || seconds=45
   scratch="$(mktemp -d /tmp/mg-terminal-readback.XXXXXX)" || return 2
   for attempt in 1 2 3; do
     rc=0
-    AWS_MAX_ATTEMPTS=1 timeout -k 1 15 aws s3api get-object \
+    AWS_MAX_ATTEMPTS=1 timeout -k 1 "$seconds" aws s3api get-object \
       --bucket "${object%%/*}" --key "${object#*/}" --region "$REGION" \
       "$scratch/object" >/dev/null 2>"$scratch/error" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      if cmp -s "$expected" "$scratch/object"; then
+      if [ "$mode" = sha256 ]; then
+        if actual=$(sha256sum < "$scratch/object") && [ "${actual%% *}" = "$expected" ]; then
+          result=0
+        fi
+      elif cmp -s "$expected" "$scratch/object"; then
         result=0
-      else
+      fi
+      if [ "$result" -ne 0 ]; then
         echo "WARN: ${description} read-back differs: $2" >&2
       fi
       break
@@ -187,6 +194,19 @@ mg_readback_shard_object() {
   rm -f -- "$scratch/object" "$scratch/error"
   rmdir -- "$scratch"
   return "$result"
+}
+
+# Get each positive-custody object once. The sync acknowledgment does not
+# attest its body, including when sync skips a same-size object on a retry.
+mg_verify_report_set() {
+  local stage="$1" marker="$2" inventory digest key
+  inventory=$(python3 -m scripts.ec2.shard_repository_outcome attach-report-set "$stage" "$marker") ||
+    return 1
+  [ -n "$inventory" ] || return 1
+  while IFS=$'\t' read -r digest key; do
+    mg_require_shard_running
+    mg_readback_shard_object "$digest" "$SHARD_PREFIX/$key" "published $key" sha256 || return 1
+  done <<< "$inventory"
 }
 
 mg_verify_canonical_sidecars() {
@@ -270,9 +290,11 @@ mg_publish_mixed_shard() {
       mg_mixed_upload_failed held_provenance
     mg_s3_sync_retry "$held_reports/" "$held/reports/" || mg_mixed_upload_failed held_reports
   fi
+  python3 -m scripts.ec2.shard_repository_outcome prepare-report-set "$stage" --wrapper "$wrapper_log" ||
+    mg_mixed_upload_failed report_set
   mg_require_shard_running
   mg_s3_sync_retry "$published_reports/" "$finished/reports/" || mg_mixed_upload_failed reports
-  mg_s3_cp_retry "$wrapper_log" "$SHARD_PREFIX/shard-${MG_SCAN_SHARD_ID}.log" || \
+  mg_s3_cp_retry "$stage/wrapper.log" "$SHARD_PREFIX/shard-${MG_SCAN_SHARD_ID}.log" || \
     mg_mixed_upload_failed shard_log
   mg_s3_cp_retry "$stage/repo_status.json" "$finished/repo_status.json" && \
     mg_s3_cp_retry "$stage/repo_status.json" "$SHARD_PREFIX/repo_status.json" && \

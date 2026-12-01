@@ -2373,7 +2373,7 @@ USERDATA_EOF
   # carries the threshold and spread into its supplement command.
   _launch_record=$(printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
     "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE") || exit 2
-  printf '%s%s\n' "$_launch_record" "${FLEET_ASSIGNMENT_SHA256:+ fleet_assignment_sha256=$FLEET_ASSIGNMENT_SHA256}" \
+  printf '%s report_set=1%s\n' "$_launch_record" "${FLEET_ASSIGNMENT_SHA256:+ fleet_assignment_sha256=$FLEET_ASSIGNMENT_SHA256}" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
