@@ -479,6 +479,7 @@ def _write_mixed(
         "requested_engine": status["engine"], "engine": engine, "map": map_hash,
         "attempt_identity": identity, "final_log": final_log,
         "repo_status_sha256": hashlib.sha256(status_path.read_bytes()).hexdigest(),
+        "repo_shas_sha256": hashlib.sha256((stage / "repo_shas.json").read_bytes()).hexdigest(),
         "counts": counts, "repos": outcomes,
         "message": (f"SHARD_{status['shard']}_FINISHED_WITH_EXCEPTIONS {count_message} "
                     f"engine={engine} map={map_hash} attempt={status['attempt']}\n"),
@@ -494,8 +495,12 @@ def prepare_partition(
     _require_disjoint_report_names(rows)
     source_bytes = source_path.read_bytes()
     source_digest = hashlib.sha256(source_bytes).hexdigest()
-    shas, source = _load_object(shas_path), _load_object(source_path, body=source_bytes)
+    shas_bytes = shas_path.read_bytes()
+    shas = _load_object(shas_path, body=shas_bytes)
+    source = _load_object(source_path, body=source_bytes)
     eligible = _check_shard_inputs(status, rows, shas, source, source_root, wrapper_log)
+    stage.mkdir(parents=True, exist_ok=True)
+    (stage / "repo_shas.json").write_bytes(shas_bytes)
     _stage_report_partition(
         report_dir, source_root, source_path, stage, status, eligible, source["entries"], source_digest,
     )

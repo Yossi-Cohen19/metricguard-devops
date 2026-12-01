@@ -165,11 +165,12 @@ mg_write_shard_provenance() {
   local manifest_snapshot="${5:-}"
   local prepared_digest="${6:-}"
   local build_snapshot="${7:-}"
+  local repo_shas_snapshot="${8:-}"
   local engine_revision="${HEAD_SHA:-${MG_ENGINE_COMMIT:-}}"
 
   python3 - "$output" "$artifact_status" "$completion_status" \
     "$engine_revision" "$partition" "/tmp/source_manifest.json" "$manifest_snapshot" \
-    "$prepared_digest" "/tmp/ssa_build_provenance.json" "$build_snapshot" <<'PY'
+    "$prepared_digest" "/tmp/ssa_build_provenance.json" "$build_snapshot" "$repo_shas_snapshot" <<'PY'
 import hashlib
 import json
 import os
@@ -191,6 +192,7 @@ from stat import S_ISREG
     prepared_digest,
     build_filename,
     build_snapshot,
+    repo_shas_snapshot,
 ) = sys.argv[1:]
 
 
@@ -221,10 +223,13 @@ try:
         build_is_file = S_ISREG(build_path.stat().st_mode)
     if build_is_file:
         body, digest = verified_bytes(build_path, "build sidecar")
-        if artifact_status == "canonical" and partition == "finished":
+        if artifact_status == "canonical":
             from scripts.audit.public_report_corpus import validate_finished_build_sidecar
 
-            validate_finished_build_sidecar(body, engine_revision)
+            requested = os.environ.get("MG_SCAN_REQUESTED_ENGINE", "")
+            if engine_revision != requested:
+                raise ValueError("publication engine does not match the requested engine")
+            validate_finished_build_sidecar(body, requested)
         if build_snapshot:
             snapshot = Path(build_snapshot)
             pending = snapshot.with_name(f".{snapshot.name}")
@@ -262,6 +267,17 @@ except (OSError, ValueError) as exc:
     if artifact_status == "canonical":
         raise SystemExit(3) from exc
 
+repo_shas_sha256 = None
+if repo_shas_snapshot:
+    try:
+        body = Path(repo_shas_snapshot).read_bytes()
+        if not body or body != Path("/tmp/repo_shas.json").read_bytes():
+            raise ValueError("repo_shas.json differs from the map used to prepare the reports")
+        repo_shas_sha256 = hashlib.sha256(body).hexdigest()
+    except (OSError, ValueError) as exc:
+        print(f"Repository SHA map verification failed: {exc}", file=sys.stderr)
+        raise SystemExit(5) from exc
+
 document = {
     "schema_version": "metricguard.shard_provenance.v1",
     "engine": {
@@ -285,7 +301,8 @@ document = {
         "shard_map_sha256": os.environ.get("MG_SCAN_SHARD_MAP_SHA256", ""),
     },
     "sidecars": {
-        "repo_shas": partition != "held" and os.path.isfile("/tmp/repo_shas.json"),
+        "repo_shas": bool(repo_shas_sha256) or (partition != "held" and os.path.isfile("/tmp/repo_shas.json")),
+        **({"repo_shas_sha256": repo_shas_sha256} if repo_shas_sha256 else {}),
         "source_manifest": manifest_is_file,
         "activation": os.path.isfile("/tmp/mg_activation_status.json"),
         "ssa_build": bool(ssa_build_sha256),
@@ -328,44 +345,72 @@ mg_upload_optional_sidecar() {
   return 1
 }
 
-# Return 3 for source-manifest failures and 4 for canonical build-sidecar
-# failures, so terminal evidence can name the stage and keep diagnostic reports.
+mg_omit_unstored_build_receipt() {
+  python3 - "$1" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+receipt = json.loads(path.read_bytes())
+receipt["sidecars"]["ssa_build"] = False
+receipt["sidecars"].pop("ssa_build_sha256")
+path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+PY
+}
+
+mg_require_unchanged_repo_shas() {
+  if ! cmp -s "$1" /tmp/repo_shas.json; then
+    echo "ERROR: repo_shas.json changed during sidecar publication" >&2
+    return 5
+  fi
+}
+
+# Canonical status codes identify the failed sidecar: source (3), build (4)
+# or SHA map (5). Diagnostic copies are independent and never grant custody.
 mg_publish_provenance_sidecars() {
   local destination_prefix="$1"
   local artifact_status="$2"
   local completion_status="$3"
   local ssa_build_destination="${4:-${destination_prefix}/ssa_build_provenance.json}"
   local partition="${5:-}"
-  local prepared_digest="${6:-}"
-  local snapshot_dir manifest_snapshot="" build_snapshot publish_rc=0
+  local stage="${6:-}"
+  local snapshot_dir build_snapshot manifest_snapshot="" prepared_digest="" repo_shas_snapshot=""
+  local receipt=/tmp/shard_provenance.json publish_rc=0
 
   if [ "$artifact_status" = "canonical" ]; then
     [ -s /tmp/source_manifest.json ] || {
       echo "ERROR: canonical publication requires source_manifest.json" >&2
       return 3
     }
-    [ -s /tmp/repo_shas.json ] || {
-      echo "ERROR: canonical publication requires repo_shas.json" >&2
-      return 1
+    [ -n "$stage" ] && [ -s "$stage/repo_shas.json" ] || {
+      echo "ERROR: canonical publication requires the prepared repo_shas.json" >&2
+      return 5
     }
-  fi
-  if ! snapshot_dir=$(mktemp -d /tmp/mg-provenance.XXXXXX); then
-    [ "$artifact_status" != canonical ] || return 3
+    snapshot_dir="$stage/provenance"
+    mkdir -m 700 -- "$snapshot_dir" || return 3
+    manifest_snapshot="$snapshot_dir/source_manifest.json"
+    prepared_digest="$stage/source_manifest.sha256"
+    repo_shas_snapshot="$stage/repo_shas.json"
+    receipt="$snapshot_dir/shard_provenance.json"
+  elif ! snapshot_dir=$(mktemp -d /tmp/mg-provenance.XXXXXX); then
     return 1
   fi
   build_snapshot="$snapshot_dir/ssa_build_provenance.json"
-  [ "$artifact_status" != canonical ] || manifest_snapshot="$snapshot_dir/source_manifest.json"
   # The failure publisher can itself run inside EXIT. Clean up explicitly
   # after the copies, since Bash can suppress nested EXIT traps in that case.
   (
+    sidecar_rc=0
     mg_write_shard_provenance "$artifact_status" "$completion_status" \
-      /tmp/shard_provenance.json "$partition" "$manifest_snapshot" "$prepared_digest" "$build_snapshot" || exit "$?"
+      "$receipt" "$partition" "$manifest_snapshot" "$prepared_digest" "$build_snapshot" "$repo_shas_snapshot" ||
+      exit "$?"
     if [ "$artifact_status" = canonical ]; then
       mg_upload_required_sidecar "$manifest_snapshot" "${destination_prefix}/source_manifest.json" || exit 3
       if ! cmp -s "$manifest_snapshot" /tmp/source_manifest.json; then
         echo "ERROR: source manifest changed during sidecar publication" >&2
         exit 3
       fi
+      mg_require_unchanged_repo_shas "$repo_shas_snapshot" || exit "$?"
       if ! cmp -s "$build_snapshot" /tmp/ssa_build_provenance.json; then
         echo "ERROR: SSA build sidecar changed during sidecar publication" >&2
         exit 4
@@ -375,29 +420,42 @@ mg_publish_provenance_sidecars() {
         echo "ERROR: SSA build sidecar changed during sidecar publication" >&2
         exit 4
       fi
-    elif [ -f "$build_snapshot" ]; then
-      mg_upload_required_sidecar "$build_snapshot" "$ssa_build_destination" || exit 1
+      mg_require_unchanged_repo_shas "$repo_shas_snapshot" || exit "$?"
+      mg_upload_required_sidecar "$repo_shas_snapshot" "${destination_prefix}/repo_shas.json" || exit 5
+      mg_require_unchanged_repo_shas "$repo_shas_snapshot" || exit "$?"
+    elif [ -f "$build_snapshot" ] && ! mg_upload_required_sidecar "$build_snapshot" "$ssa_build_destination"; then
+      sidecar_rc=1
+      # A copy can leave an object behind even when its transfer fails.
+      # Do not advertise it, and still transfer the other evidence.
+      if ! mg_omit_unstored_build_receipt "$receipt"; then
+        receipt=""
+      fi
     fi
-    mg_upload_required_sidecar \
-      /tmp/shard_provenance.json "${destination_prefix}/shard_provenance.json" || exit 1
+    if [ -n "$receipt" ]; then
+      mg_upload_required_sidecar "$receipt" "${destination_prefix}/shard_provenance.json" || sidecar_rc=1
+    fi
     if [ -z "$manifest_snapshot" ]; then
       mg_upload_optional_sidecar \
-        /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || exit 1
+        /tmp/source_manifest.json "${destination_prefix}/source_manifest.json" || sidecar_rc=1
     fi
     if [ "$partition" != held ]; then
-      mg_upload_optional_sidecar \
-        /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || exit 1
+      if [ -z "$repo_shas_snapshot" ]; then
+        mg_upload_optional_sidecar \
+          /tmp/repo_shas.json "${destination_prefix}/repo_shas.json" || sidecar_rc=1
+      fi
       if [ -n "${MG_SHARD_CLONE_ERRORS:-}" ]; then
         mg_upload_optional_sidecar "$MG_SHARD_CLONE_ERRORS" \
-          "${destination_prefix}/clone_errors.json" || exit 1
+          "${destination_prefix}/clone_errors.json" || sidecar_rc=1
       fi
     fi
     mg_upload_optional_sidecar \
       /tmp/mg_activation_status.json \
-      "${destination_prefix}/mg_activation_status.json" || exit 1
+      "${destination_prefix}/mg_activation_status.json" || sidecar_rc=1
     mg_upload_optional_sidecar \
-      /tmp/ssa_health.txt "${destination_prefix}/ssa_health.txt" || exit 1
+      /tmp/ssa_health.txt "${destination_prefix}/ssa_health.txt" || sidecar_rc=1
+    exit "$sidecar_rc"
   ) || publish_rc=$?
+  [ "$artifact_status" != canonical ] || return "$publish_rc"
   if ! rm -f -- "$snapshot_dir"/{source_manifest.json,ssa_build_provenance.json,.ssa_build_provenance.json} ||
       ! rmdir -- "$snapshot_dir"; then
     [ "$publish_rc" -ne 0 ] || return 1
@@ -424,12 +482,14 @@ mg_publish_failed_attempt() {
   local report_dir="$1"
   local destination_prefix="$2"
   local reports_destination="${3:-${destination_prefix}/reports/}"
+  local provenance_rc=0
   if find "$report_dir" -maxdepth 1 -name 'mg_*.json' -print -quit 2>/dev/null | grep -q .; then
     mg_finalize_report_provenance "$report_dir" diagnostic-only failed || return 1
   fi
-  mg_publish_provenance_sidecars "$destination_prefix" diagnostic-only failed || return 1
+  mg_publish_provenance_sidecars "$destination_prefix" diagnostic-only failed || provenance_rc=$?
   aws s3 sync "$report_dir/" "$reports_destination" \
     --exclude "oss_round*/*" --region "$REGION" || return 1
+  return "$provenance_rc"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

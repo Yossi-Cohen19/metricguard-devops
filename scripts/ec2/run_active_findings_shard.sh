@@ -535,24 +535,12 @@ fi
 if [ "$SHARD_SUCCESS" -eq 1 ] && [ -f "$SHARD_MIXED_MARKER" ]; then
   mg_publish_mixed_shard "$SHARD_PARTITION_DIR" "$SHARD_WRAPPER_LOG"
 elif [ "$SHARD_SUCCESS" -eq 1 ]; then
-  mg_s3_cp_retry /tmp/repo_shas.json "$SHARD_PREFIX/repo_shas.json" || {
-    FAILURE_REASON="canonical_repo_shas_upload_failed"
-    printf '%s\n' repo_shas > /tmp/mg_upload_failure_stage
-    exit 1
-  }
   canonical_provenance_rc=0
   mg_publish_provenance_sidecars "$SHARD_PREFIX" canonical completed \
     "$SHARD_PREFIX/ssa_build_provenance.json" "" \
-    "$SHARD_PARTITION_DIR/source_manifest.sha256" || canonical_provenance_rc=$?
+    "$SHARD_PARTITION_DIR" || canonical_provenance_rc=$?
   if [ "$canonical_provenance_rc" -ne 0 ]; then
-    case "$canonical_provenance_rc" in
-      3) failure_stage=source_manifest ;;
-      4) failure_stage=ssa_build ;;
-      *) failure_stage=provenance ;;
-    esac
-    FAILURE_REASON="canonical_${failure_stage}_upload_failed"
-    printf '%s\n' "$failure_stage" > /tmp/mg_upload_failure_stage
-    exit 1
+    mg_canonical_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
   fi
   mg_s3_sync_retry "$SHARD_PARTITION_DIR/finished/reports/" "$SHARD_PREFIX/" || {
     FAILURE_REASON="canonical_report_upload_failed"
@@ -568,8 +556,10 @@ elif [ "$SHARD_SUCCESS" -eq 1 ]; then
     'ssa_receipts=valid coverage_complete=[0-9]+ coverage_gaps_attributed=[0-9]+ coverage_gaps_unattributed=[0-9]+ public_degraded=[0-9]+' \
     || true)
   [ -n "$COVERAGE_TALLIES" ] || COVERAGE_TALLIES="ssa_receipts=valid coverage=unreported"
+  repo_shas_digest=$(python3 -c 'import json, sys; print(json.load(sys.stdin)["sidecars"]["repo_shas_sha256"])' \
+    <"$SHARD_PARTITION_DIR/provenance/shard_provenance.json")
   printf 'SHARD_S%s_COMPLETE reports=%s expected=%s %s ssa_health=healthy engine=%s map=%s attempt=%s\n' \
-    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES" \
+    "$SHARD" "$REPORT_COUNT" "$SHARD_COUNT" "$COVERAGE_TALLIES repo_shas_sha256=$repo_shas_digest" \
     "$HEAD_SHA" "$EXPECTED_MAP_SHA" "$ATTEMPT_ID" > /tmp/shard_done.message
   mg_stamp_terminal_marker /tmp/shard_done.message /tmp/shard_done || exit 1
 else
@@ -602,6 +592,23 @@ fi
 
 if declare -F mg_stop_live_scan_uploader >/dev/null 2>&1; then
   mg_stop_live_scan_uploader
+fi
+# Read the stored evidence after report sync and before any terminal put.
+# A failed check here cannot be an unacknowledged terminal write.
+canonical_provenance_rc=0
+if [ -f "$SHARD_MIXED_MARKER" ]; then
+  finished_prefix="$SHARD_PREFIX/attempt-${ATTEMPT_ID}-finished"
+  mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$finished_prefix" || canonical_provenance_rc=$?
+  if [ "$canonical_provenance_rc" -ne 0 ]; then
+    mg_mixed_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
+  fi
+  mg_readback_shard_object "$SHARD_PARTITION_DIR/repo_status.json" \
+    "$finished_prefix/repo_status.json" "finished repository status" || mg_mixed_upload_failed repo_status
+else
+  mg_verify_canonical_sidecars "$SHARD_PARTITION_DIR" "$SHARD_PREFIX" || canonical_provenance_rc=$?
+  if [ "$canonical_provenance_rc" -ne 0 ]; then
+    mg_canonical_upload_failed "$(mg_canonical_sidecar_stage "$canonical_provenance_rc")"
+  fi
 fi
 mg_claim_finished_terminal
 terminal_exit=0

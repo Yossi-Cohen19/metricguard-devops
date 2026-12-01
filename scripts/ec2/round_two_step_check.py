@@ -2266,7 +2266,11 @@ def read_shard(folder: Path, k: int, urls: list[str], round_id: str, commit: str
         return result
     try:
         message, _ = generator.terminal_marker_message(read_bytes_text(folder / marker), folder / marker)
-    except ValueError as exc:
+        if marker == "_DONE":
+            generator.public_report_corpus.validate_done_repo_shas(
+                message, lambda key: (folder / key).read_bytes(),
+            )
+    except (OSError, ValueError) as exc:
         problem("markers_of_launch", str(exc))
         result["recovery"] = f"S{k}: {marker} is not a valid marker: {decision}"
         return result

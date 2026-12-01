@@ -134,6 +134,13 @@ mg_mixed_upload_failed() {
   exit 1
 }
 
+mg_canonical_upload_failed() {
+  local stage="$1"
+  FAILURE_REASON="canonical_${stage}_upload_failed"
+  printf '%s\n' "$stage" > /tmp/mg_upload_failure_stage
+  exit 1
+}
+
 # A publication owner may fall back only after the store confirmed absence.
 # The launcher's EXIT and watchdog also claim the slot before writing.
 mg_failure_terminal_allowed() {
@@ -150,18 +157,22 @@ mg_failure_terminal_allowed() {
 # GetObject returns the bytes and distinguishes NoSuchKey from access or
 # transport errors. A timeout or an unexpected body cannot authorize fallback.
 mg_readback_finished_marker() {
-  local marker="$1" object="${2#s3://}" scratch attempt rc result=2
+  mg_readback_shard_object "$1" "$2" "finished marker"
+}
+
+mg_readback_shard_object() {
+  local expected="$1" object="${2#s3://}" description="$3" scratch attempt rc result=2
   scratch="$(mktemp -d /tmp/mg-terminal-readback.XXXXXX)" || return 2
   for attempt in 1 2 3; do
     rc=0
     AWS_MAX_ATTEMPTS=1 timeout -k 1 15 aws s3api get-object \
       --bucket "${object%%/*}" --key "${object#*/}" --region "$REGION" \
-      "$scratch/marker" >/dev/null 2>"$scratch/error" || rc=$?
+      "$scratch/object" >/dev/null 2>"$scratch/error" || rc=$?
     if [ "$rc" -eq 0 ]; then
-      if cmp -s "$marker" "$scratch/marker"; then
+      if cmp -s "$expected" "$scratch/object"; then
         result=0
       else
-        echo "WARN: finished marker read-back differs: $2" >&2
+        echo "WARN: ${description} read-back differs: $2" >&2
       fi
       break
     fi
@@ -173,9 +184,30 @@ mg_readback_finished_marker() {
     cat "$scratch/error" >&2
     [ "$attempt" -eq 3 ] || sleep "$attempt"
   done
-  rm -f -- "$scratch/marker" "$scratch/error"
+  rm -f -- "$scratch/object" "$scratch/error"
   rmdir -- "$scratch"
   return "$result"
+}
+
+mg_verify_canonical_sidecars() {
+  local stage="$1" prefix="$2"
+  mg_require_unchanged_repo_shas "$stage/repo_shas.json" || return 5
+  mg_readback_shard_object "$stage/repo_shas.json" "$prefix/repo_shas.json" "repository SHA map" || return 5
+  mg_readback_shard_object "$stage/provenance/source_manifest.json" \
+    "$prefix/source_manifest.json" "source manifest" || return 3
+  mg_readback_shard_object "$stage/provenance/ssa_build_provenance.json" \
+    "$prefix/ssa_build_provenance.json" "SSA build sidecar" || return 4
+  mg_readback_shard_object "$stage/provenance/shard_provenance.json" \
+    "$prefix/shard_provenance.json" "shard provenance" || return 1
+}
+
+mg_canonical_sidecar_stage() {
+  case "$1" in
+    3) echo source_manifest ;;
+    4) echo ssa_build ;;
+    5) echo repo_shas ;;
+    *) echo provenance ;;
+  esac
 }
 
 mg_reconcile_finished_marker() {
@@ -225,13 +257,10 @@ mg_publish_mixed_shard() {
 
   mg_require_shard_running
   mg_publish_provenance_sidecars "$finished" canonical completed "" finished \
-    "$stage/source_manifest.sha256" || provenance_rc=$?
-  case "$provenance_rc" in
-    0) ;;
-    3) mg_mixed_upload_failed source_manifest ;;
-    4) mg_mixed_upload_failed ssa_build ;;
-    *) mg_mixed_upload_failed provenance ;;
-  esac
+    "$stage" || provenance_rc=$?
+  if [ "$provenance_rc" -ne 0 ]; then
+    mg_mixed_upload_failed "$(mg_canonical_sidecar_stage "$provenance_rc")"
+  fi
   mg_s3_cp_retry "$stage/repository_health.json" "$finished/repository_health.json" || \
     mg_mixed_upload_failed repository_health
   if [ -n "$(find "$held_reports" -maxdepth 1 -type f -print -quit)" ]; then
@@ -404,7 +433,8 @@ mg_publish_active_shard_failure() {
   if [ -s /tmp/mg_upload_failure_stage ]; then
     upload_stage=$(cat /tmp/mg_upload_failure_stage)
     case "$upload_stage" in
-      source_manifest|ssa_build) mg_s3_sync_retry "$report_dir/" "$exit_prefix/reports/" || true ;;
+      source_manifest|ssa_build|repo_shas|provenance|repo_status)
+        mg_s3_sync_retry "$report_dir/" "$exit_prefix/reports/" || true ;;
     esac
     mg_publish_upload_failure "$report_dir" "$shard_prefix" "$attempt_id" "$upload_stage"
   else
