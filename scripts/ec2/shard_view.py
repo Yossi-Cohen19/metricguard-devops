@@ -478,6 +478,7 @@ def tail_wrapper(
     )
     received = b""
     last_activity = time.monotonic()
+    missing_seconds = float(os.environ.get("MG_TAIL_MISSING_MARKER_SECONDS", "900"))
     missing_polls = 0
     previous: Any = None
     line_open = False
@@ -671,17 +672,18 @@ def tail_wrapper(
                         received += chunk
                         emit(filter_lines(wrapper_delta.feed(received, "wrapper"), scan.filter))
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
-                if terminal_view is not None and terminal[1] == 0 and scan.stream.coverage_status == "unavailable":
-                    return scan.stream.terminal_exit(terminal[1], shard=args.shard)
-                description = scan.stream.terminal_description(terminal[0])
-                emit(("\n" if line_open else "") + f"{args.shard}: {description}\n")
-                return scan.stream.terminal_exit(terminal[1])
-            quiet = time.monotonic() - last_activity >= float(
-                os.environ.get("MG_TAIL_MISSING_MARKER_SECONDS", "900")
-            )
+                name, code = terminal
+                bad_completion = code == 0 and scan.stream.coverage_status == "unavailable"
+                if not bad_completion:
+                    description = scan.stream.terminal_description(name)
+                    emit(("\n" if line_open else "") + f"{args.shard}: {description}\n")
+                return scan.stream.terminal_exit(
+                    code, scan_mode=scan_terminal, shard=args.shard if scan_terminal and bad_completion else "",
+                )
+            unreadable = scan.stream.expired_terminal_read(cache, missing_seconds)
+            quiet = time.monotonic() - last_activity >= missing_seconds
             missing_polls = missing_polls + 1 if quiet else 0
-            acknowledged.set()
-            if missing_polls >= 3:
+            if unreadable or missing_polls >= 3:
                 emit(filter_lines(wrapper_delta.flush(), scan.filter))
                 if terminal_view is not None:
                     terminal_view.present(
@@ -690,10 +692,12 @@ def tail_wrapper(
                 else:
                     emit(scan.finish())
                 print(
+                    terminal_read_error(args.shard, unreadable, missing_seconds) if unreadable else
                     f"ERROR: {args.shard}: ended without a terminal S3 marker (status unavailable).",
                     file=sys.stderr,
                 )
                 return 2
+            acknowledged.set()
     finally:
         stopped.set()
         if terminal_view is not None:
@@ -1049,22 +1053,35 @@ def terminal_fields(text: str) -> dict[str, str]:
     return result if len(result) == len(fields) else {}
 
 
+def terminal_launch(raw: bytes | None, prefix: str) -> dict[str, str]:
+    if raw is None or not raw.startswith(b"LAUNCH "):
+        return {}
+    try:
+        launch = terminal_fields(raw.decode())
+    except UnicodeError:
+        return {}
+    location = f"{launch.get('round')}/shard-{launch.get('shard')}/"
+    if (
+        launch.get("round") and launch.get("shard") and location == prefix
+        and re.fullmatch(r"[A-Za-z0-9_.-]+", launch.get("attempt", ""))
+        and launch.get("engine") and launch.get("map")
+    ):
+        return launch
+    return {}
+
+
 def bound_terminal_attempt(
     raw: bytes | None, prefix: str, message: str, version: tuple[str, int, int] | None,
 ) -> str:
-    if raw is None or not raw.startswith(b"LAUNCH "):
-        return ""
-    launch = terminal_fields(raw.decode())
+    launch = terminal_launch(raw, prefix)
     marker = terminal_fields(message.split("\n", 1)[0])
-    location = f"{launch.get('round')}/shard-{launch.get('shard')}/"
     attempt, engine, shard_map = (launch.get(key, "") for key in ("attempt", "engine", "map"))
     base = launch.get("sequence_base", "")
     if (
-        bool(launch.get("round")) and bool(launch.get("shard")) and prefix == location
-        and re.fullmatch(r"[A-Za-z0-9_.-]+", attempt) is not None
+        launch
         and marker.get("attempt") == attempt
-        and bool(engine) and engine in (marker.get("requested_engine"), marker.get("engine"))
-        and bool(shard_map) and marker.get("map") == shard_map
+        and engine in (marker.get("requested_engine"), marker.get("engine"))
+        and marker.get("map") == shard_map
         and ("shard" not in marker or marker["shard"] == launch.get("shard"))
         and (
             version is None
@@ -1073,6 +1090,14 @@ def bound_terminal_attempt(
     ):
         return attempt
     return ""
+
+
+def terminal_read_error(shard: str, marker: str, seconds: float) -> str:
+    return (
+        f"ERROR: {shard}: ended without a terminal S3 marker it could accept. "
+        f"Listed {marker} could not be read or verified "
+        f"for {seconds:g}s (status unavailable)."
+    )
 
 
 class ViewerStream:
@@ -1104,6 +1129,9 @@ class ViewerStream:
         self.terminal_attempt = ""
         self.stamped_prefix: tuple[str, int] | None = None
         self._coverage_status = "unknown"
+        self._pending_terminal: tuple[str, Any] | None = None
+        self._pending_since = 0.0
+        self._pending_launch = ("", 0)
 
     @property
     def coverage_status(self) -> str:
@@ -1389,6 +1417,8 @@ class ViewerStream:
                 launch_attempt = body["attempt"]
             else:
                 message = shard_marker_message(raw.decode())
+                if not message.strip():
+                    return None
                 body = mapping(raw)
                 if "_LAUNCH" in objects:
                     launch_attempt = bound_terminal_attempt(
@@ -1418,7 +1448,33 @@ class ViewerStream:
         outcomes = " ".join(f"{row['name']}={row['outcome']}" for row in body["repos"])
         return f"{marker} {counts} repositories [{outcomes}]"
 
-    def terminal_exit(self, code: int, *, shard: str = "") -> int:
+    def expired_terminal_read(self, cache: ObjectCache, seconds: float) -> str:
+        """Time a refused terminal revision independently of live log activity."""
+        present = [name for name, _ in MARKERS if name in cache.objects]
+        if len(present) != 1:
+            return ""
+        name = present[0]
+        revision = (name, cache.objects[name])
+        launch = terminal_launch(cache.get("_LAUNCH"), getattr(cache, "prefix", ""))
+        previous_attempt, previous_base = self._pending_launch
+        attempt, base = launch.get("attempt", ""), launch.get("sequence_base", "")
+        sequence_base = int(base) if re.fullmatch(r"[1-9][0-9]{0,18}", base) else 0
+        new_launch = (
+            bool(attempt) and attempt != previous_attempt
+            and (not base or sequence_base > 0)
+            and (not previous_base or sequence_base > previous_base)
+        )
+        if new_launch:
+            self._pending_launch = (attempt, sequence_base)
+        now = time.monotonic()
+        # A listed launch whose read failed, a rewrite of that same launch,
+        # and a newer repository within it cannot renew the terminal grace.
+        if revision != self._pending_terminal or (new_launch and previous_attempt):
+            self._pending_terminal = revision
+            self._pending_since = now
+        return name if now - self._pending_since >= seconds else ""
+
+    def terminal_exit(self, code: int, *, scan_mode: bool = False, shard: str = "") -> int:
         if self.stamped_prefix is not None:
             repo, count = self.stamped_prefix
             print(f"Interrupted log prefix verified for {repo} through {count} bytes.", file=sys.stderr)
@@ -1426,7 +1482,9 @@ class ViewerStream:
             prefix = f"ERROR: {shard}: " if shard else ""
             print(f"{prefix}Terminal log coverage unavailable: session gap or unreconciled final receipt.",
                   file=sys.stderr)
-            if code == 0:
+            # Existing readers use 2 for an unreconciled transcript, with the
+            # mixed-outcome exception. Scan presents outcome and coverage separately.
+            if code == 0 or (not scan_mode and code != 5):
                 return 2
         if self.coverage_status == "unknown":
             print("Terminal log coverage unknown: legacy producer has no final receipt.", file=sys.stderr)
@@ -2384,11 +2442,6 @@ def main() -> int:
             repo = heartbeat.get("repo") or (
                 banners[-1][3] if banners else state.get("target", "unknown")
             )
-            marker, result = "", None
-            for name, code in MARKERS:
-                if name in cache.objects:
-                    marker, result = name, code
-                    break
             if direct is None and hasattr(cache, "scan_pair"):
                 log_data, log_meta = cache.scan_pair(scan_lines.stream.version)
             else:
@@ -2413,6 +2466,8 @@ def main() -> int:
             scan_text = scan_lines.feed_ordered(
                 cache, log_data, feed_meta, direct=direct, final=result is not None
             )
+            if result == 0 and scan_lines.stream.coverage_status == "unavailable":
+                marker = ""  # Coverage must be reconciled before displaying success.
             repo = scan_lines.stream.key[0] or repo
             if (
                 heartbeat.get("repo") != repo
@@ -2566,8 +2621,19 @@ def main() -> int:
                     live = None
                 if scan_text and not scan_text.endswith("\n"):
                     sys.stdout.write("\n")  # Status separator, outside the canonical transcript.
-                print(f"{args.shard}: {scan_lines.stream.terminal_description(marker)}")
+                if marker:
+                    print(f"{args.shard}: {scan_lines.stream.terminal_description(marker)}")
                 return scan_lines.stream.terminal_exit(result)
+            unreadable = scan_lines.stream.expired_terminal_read(cache, missing_seconds)
+            if unreadable:
+                stop_fallback_renderer()
+                if live is not None:
+                    live.stop()
+                    live = None
+                sys.stdout.write(scan_lines.finish())
+                sys.stdout.flush()
+                print(terminal_read_error(args.shard, unreadable, missing_seconds), file=sys.stderr)
+                return 2
             # Finalize may precede marker publication by minutes of bounded
             # retries. Only an unchanged source generation starts this grace.
             quiet = time.monotonic() - last_activity >= missing_seconds
