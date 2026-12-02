@@ -42,8 +42,9 @@ B7), and only `render` prints a launch.
              every rendered user data equal to the template with the plan's
              fields, the pins lines, the AWS CLI configuration; prints the
              launch, the read-only instances commands and the instances check.
-             --track-current-scan makes that launch update the local pointer
-             from accepted shards, including targeted launches and recoveries.
+             --track-current-scan, which every printed render check passes,
+             makes that launch update the local pointer from accepted
+             shards, including targeted launches and recoveries.
   instances  --step N: a saved describe-instances answer and each instance's
              saved user data and shutdown behaviour: one spot instance of the
              expected type per planned shard, tagged, launched with the
@@ -563,9 +564,9 @@ def render_block(values: dict[str, str], round_id: str, out: Path, step: str, di
         write_command(paths["log"].with_suffix(".check.sh"),
                       checker_command("render", out, "--step", step, *(["--shard", str(shard)] if shard else []),
                                       *(["--recover-from", *recovery] if recovery else []),
-                                      "--launch-code-sha256", digest,
-                                      note="check the render and issue the launch script; add --track-current-scan "
-                                           "before the comment to monitor the accepted shards")),
+                                      "--launch-code-sha256", digest, "--track-current-scan",
+                                      note="check the render and issue the launch script, which points the "
+                                           "monitoring pointer at the shards it starts")),
     ]
 
 
@@ -1740,7 +1741,10 @@ def seal_assignment(checks: Checks, path: Path, plan: dict[str, Any], step: str,
     try:
         if path.exists():
             if path.read_bytes() != data:
-                raise ValueError("accepted assignment differs; use a fresh round and output folder")
+                # Stage 2 seals per --round2 under this --out, before its preview.
+                raise ValueError("accepted assignment differs; " + (
+                    "use a fresh --round2 (this --out keeps the Stage 1 state)" if step == "2"
+                    else "use a fresh round and output folder"))
         else:
             with path.open("xb") as stream:
                 stream.write(data)
@@ -4624,7 +4628,8 @@ def main() -> int:
     five.add_argument("--recover-from", nargs=2, metavar=("ATTEMPT", "NEXT_SEQUENCE"),
                       help="previous attempt and next sequence from the printed recovery command")
     five.add_argument("--track-current-scan", action="store_true",
-                      help="have the generated launch publish the monitoring pointer using the shards it starts")
+                      help="have the generated launch publish the monitoring pointer using the shards it starts "
+                           "(every printed render check passes it)")
     six = sub.add_parser("instances", help="after a launch: read the saved read-only describe-instances answer")
     six.add_argument("--step", required=True, choices=("1", "2"))
     six.add_argument("--describe", type=Path, help="default: <out>/launch/<round>-instances.json")

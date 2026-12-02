@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO
 from scripts.ec2 import stall_guard
 
 if TYPE_CHECKING:
+    from metricguard.core.report_kinds import ReportProbe
     from metricguard.core.ssa_health_contract import RepositoryHealth
 
 MIXED_MARKER = "_FINISHED_WITH_EXCEPTIONS"
@@ -29,6 +31,174 @@ SHA = re.compile(r"[0-9a-f]{40}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 CLONE_STDERR_LIMIT = 64 * 1024
 DETAIL_LIMIT = 1024
+DECLARATION_ERRORS = frozenset({"unrecognised_kind", "conflicting_root_members"})
+# Refusals of a body that still decodes as JSON. Its provenance can name a
+# foreign attempt, so the publisher keeps that check for these inputs.
+DECODED_REFUSALS = DECLARATION_ERRORS | {"duplicate_key"}
+ATTEMPT_KEYS = ("round_id", "shard_id", "attempt_id")
+
+
+def _report_probe_detail(probe: ReportProbe) -> None:
+    if probe.error is not None:
+        print(_sanitize(str(probe.error))[:DETAIL_LIMIT], file=sys.stderr)
+
+
+def report_census(
+    directory: Path, on_developer: Callable[[Path, dict[str, Any]], None] | None = None,
+) -> tuple[int, int, int]:
+    """Count diagnostic public artifacts (including stubs) and typed siblings."""
+    from metricguard.core.report_kinds import probe_report_file
+    from scripts.audit.public_report_corpus import developer_report_name
+
+    kinds = {}
+    bad_declarations = 0
+    for path in sorted(directory.glob("mg_*.json")):
+        probe = probe_report_file(path, keep_document=on_developer is not None)
+        _report_probe_detail(probe)
+        if probe.error is not None:
+            bad_declarations += probe.error.code in DECLARATION_ERRORS
+            continue
+        kinds[path.name] = probe.kind
+        if on_developer is not None and probe.kind == "developer":
+            assert isinstance(probe.document, dict)
+            on_developer(path, probe.document)
+        del probe
+    public = [name for name, kind in kinds.items() if kind in {"public", "projection_failed"}]
+    developers = sum(
+        kinds.get(developer_report_name(name.removeprefix("mg_").removesuffix(".json"))) == "developer"
+        for name in public
+    )
+    return len(public), developers, bad_declarations
+
+
+def _same_scan_id(public: dict[str, Any], developer: dict[str, Any]) -> bool:
+    scan = public.get("scan")
+    return (
+        isinstance(scan, dict) and isinstance(scan.get("scan_id"), str)
+        and bool(scan["scan_id"]) and scan["scan_id"] == developer.get("scan_id")
+    )
+
+
+def _progress_pair_problem(public: dict[str, Any], developer: dict[str, Any]) -> str | None:
+    if not _same_scan_id(public, developer):
+        return "report_scan_mismatch"
+    sources = []
+    attempts = []
+    for document in (public, developer):
+        provenance = document.get("provenance")
+        if not isinstance(provenance, dict):
+            return "report_source_unavailable"
+        source = provenance.get("source")
+        commit = source.get("repository_commit") if isinstance(source, dict) else None
+        if not isinstance(commit, str) or not SHA.fullmatch(commit):
+            return "report_source_unavailable"
+        sources.append(commit)
+        artifact = provenance.get("artifact")
+        attempt = tuple(artifact.get(key) for key in ATTEMPT_KEYS) if isinstance(artifact, dict) else ()
+        if len(attempt) != len(ATTEMPT_KEYS) or not all(isinstance(part, str) and part for part in attempt):
+            return "report_attempt_unavailable"
+        attempts.append(attempt)
+    if sources[0] != sources[1] or public["scan"].get("repository_commit", sources[0]) != sources[0]:
+        return "report_source_mismatch"
+    if attempts[0] != attempts[1]:
+        return "report_attempt_mismatch"
+    return None
+
+
+def _regular_nonempty(path: Path) -> bool:
+    try:
+        info = path.stat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size > 0
+
+
+def _artifact_signature(paths: list[Path]) -> list[list[int]] | None:
+    """Identity of the exact files a progress decision read, or None."""
+    signature = []
+    for path in paths:
+        try:
+            info = path.stat()
+        except OSError:
+            return None
+        if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            return None
+        signature.append([info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns])
+    return signature
+
+
+def _progress_refusal(public: Path, developer: Path) -> str:
+    """Why a complete pair is not eligible for progress transfer, or ``ready``.
+
+    The public half is read first. A refused public half decides the reason
+    without decoding the larger developer report.
+    """
+    from metricguard.core.report_kinds import probe_report_file
+
+    customer = probe_report_file(public, keep_document=True, strict_duplicates=True)
+    _report_probe_detail(customer)
+    if customer.error is not None:
+        return "unrecognised_report_kind" if customer.error.code == "unrecognised_kind" else customer.error.code
+    if customer.kind != "public":
+        return "wrong_report_audience"
+    worker = probe_report_file(developer, keep_document=True, strict_duplicates=True)
+    _report_probe_detail(worker)
+    if worker.error is not None:
+        return "unrecognised_report_kind" if worker.error.code == "unrecognised_kind" else worker.error.code
+    if worker.kind != "developer":
+        return "wrong_report_audience"
+    assert isinstance(customer.document, dict) and isinstance(worker.document, dict)
+    return _progress_pair_problem(customer.document, worker.document) or "ready"
+
+
+def report_upload_candidates(directory: Path, uploaded: Path, refused: Path | None = None) -> None:
+    """Emit the new, complete pairs eligible for diagnostic progress transfer.
+
+    A refusal is recorded with the identity of the four files it read. The
+    incremental uploader polls every few seconds; unchanged refused files keep
+    their recorded reason instead of being decoded again on every poll.
+    """
+    from scripts.audit.public_report_corpus import scan_artifact_names
+
+    seen = set(uploaded.read_text(encoding="utf-8").splitlines())
+    cache: dict[str, Any] = {}
+    if refused is not None and refused.is_file():
+        try:
+            cache = _load_object(refused)
+        except (OSError, ValueError) as exc:
+            print(f"progress refusal cache ignored: {_failure_detail(refused.name, exc)}", file=sys.stderr)
+    updated = dict(cache)
+    for public in sorted(directory.glob("mg_*.json")):
+        repo = public.name.removeprefix("mg_").removesuffix(".json")
+        if repo in seen or not NAME.fullmatch(repo):
+            continue
+        paths = [directory / name for name in scan_artifact_names(repo)]
+        if public != paths[0] or not all(_regular_nonempty(path) for path in paths):
+            continue
+        signature = _artifact_signature(paths)
+        recorded = cache.get(repo)
+        if (
+            signature is not None and isinstance(recorded, dict)
+            and recorded.get("signature") == signature and isinstance(recorded.get("reason"), str)
+        ):
+            print(f"{repo}\t{recorded['reason']}")
+            continue
+        reason = _progress_refusal(paths[0], paths[1])
+        if signature is None or _artifact_signature(paths) != signature:
+            # A file changed while it was read: decide it again on the next poll.
+            updated.pop(repo, None)
+            if reason == "ready":
+                continue
+        elif reason == "ready":
+            updated.pop(repo, None)
+            # The transfer names come from the same scan_artifact_names decision.
+            print("\t".join([repo, reason, *(path.name for path in paths)]))
+            continue
+        else:
+            updated[repo] = {"signature": signature, "reason": reason}
+        print(f"{repo}\t{reason}")
+    if refused is not None and updated != cache:
+        stall_guard.write_json(refused, updated)
 
 
 def _load_object(path: Path, *, body: bytes | None = None) -> dict[str, Any]:
@@ -222,61 +392,71 @@ def assess_report(
     source_root: Path | None, report_inputs: list[Path | None], raw_problems: list[str],
 ) -> tuple[str | None, list[str], RepositoryHealth | None, int, set[str]]:
     """Check a named set once, preserving full typed diagnostics."""
-    from metricguard.core.report_kinds import is_developer_report, is_public_report
-    from scripts.audit.public_report_corpus import DEVELOPER_REPORT_KIND, PUBLIC_REPORT_KIND
+    from metricguard.core.report_kinds import DEVELOPER_REPORT_KIND, probe_report_bytes
     from scripts.ec2.validate_ts_ssa_shard_health import _validate_report_health
 
     public_path, dev_path, _, _ = paths
     local = []
-    payloads = []
+    payloads: list[dict[str, Any] | None] = []
+    audiences: list[bool] = []
     unstampable = set()
-    for path in report_inputs:
+    for index, path in enumerate(report_inputs):
+        payloads.append(None)
+        audiences.append(False)
         if path is None:
-            payloads.append(None)
             continue
         try:
             with _open_regular_artifact(path) as stream:
-                payload = json.loads(stream.read().decode("utf-8"))
+                raw = stream.read()
+            probe = probe_report_bytes(raw, path.name, keep_document=True, strict_duplicates=True)
+            payload = probe.document
+            if probe.error is not None:
+                raw_problems.append(_failure_detail(path.name, probe.error))
+                if probe.error.code not in DECODED_REFUSALS:
+                    continue
+                # A refused declaration or repeated key still decodes. Its
+                # provenance can establish a foreign attempt, as the plain
+                # decode did before the strict reader. This read only supplies
+                # the provenance check below; the set stays refused.
+                payload = json.loads(raw.decode("utf-8"))
         except Exception as exc:
             raw_problems.append(_failure_detail(path.name, exc))
-            payloads.append(None)
             continue
+        finally:
+            raw = b""
         if not isinstance(payload, dict):
             local.append(f"{path.name}:root_not_object")
             unstampable.add(path.name)
-            payloads.append(None)
             continue
         provenance = payload.get("provenance")
         if not isinstance(provenance, dict) or not isinstance(provenance.get("artifact"), dict):
             local.append(f"{path.name}:missing_artifact_provenance")
             unstampable.add(path.name)
-            payloads.append(None)
             continue
         _check_report_provenance(payload, path, name, entry, source_digest)
-        payloads.append(payload)
+        if probe.error is not None:
+            continue
+        payloads[-1] = payload
+        audiences[-1] = (
+            probe.kind == "public" if index == 0
+            else probe.kind == "developer" and probe.declared_kind == DEVELOPER_REPORT_KIND
+        )
     if raw_problems:
         return "report_set_invalid", raw_problems, None, 0, unstampable
     local[:0] = [f"{path.name}:missing_or_empty" for path in paths
                  if not path.is_file() or not path.stat().st_size]
     public, developer = payloads
-    if public is not None and (
-        public.get("report_kind") != PUBLIC_REPORT_KIND or not is_public_report(public, public_path)
-    ):
+    if public is not None and not audiences[0]:
         local.append(f"{public_path.name}:public_report_shape_invalid")
     if developer is None:
         return "report_set_invalid", local, None, 0, unstampable
-    if developer.get("report_kind") != DEVELOPER_REPORT_KIND or not is_developer_report(developer):
+    if not audiences[1]:
         local.append(f"{dev_path.name}:developer_report_shape_invalid")
         return "report_set_invalid", local, None, 0, unstampable
-    if public is not None:
-        scan = public.get("scan")
-        if (
-            not isinstance(scan, dict)
-            or not isinstance(scan.get("scan_id"), str) or not scan["scan_id"]
-            or scan["scan_id"] != developer.get("scan_id")
-            or scan.get("repository_commit") != entry["repository_commit"]
-        ):
-            local.append(f"{name}:public_developer_pair_invalid")
+    if public is not None and (
+        not _same_scan_id(public, developer) or public["scan"].get("repository_commit") != entry["repository_commit"]
+    ):
+        local.append(f"{name}:public_developer_pair_invalid")
     health, ssa_problems, blocks = _validate_report_health(developer, dev_path, source_root)
     reason = "report_set_invalid" if local else "ssa_receipt_invalid" if ssa_problems else None
     return reason, local + ssa_problems, health, blocks, unstampable
@@ -422,20 +602,34 @@ def _finalize_report_provenance(
 ) -> None:
     from metricguard.core.atomic_write import atomic_write_bytes
     from metricguard.core.provenance import stamp_report_directory
+    from metricguard.core.report_kinds import probe_report_file
 
     # The stamper reopens by name. Give it only regular files created in a
     # private directory from descriptors checked at open time.
     with tempfile.TemporaryDirectory(prefix="mg-report-provenance-") as location:
         draft = Path(location)
         for path in sorted(report_dir.glob("mg_*.json")):
+            copy = draft / path.name
             try:
-                _copy_regular_artifact(path, draft / path.name)
+                _copy_regular_artifact(path, copy)
             except OSError as exc:
                 raise OSError(f"cannot finalize report {path.name}: {exc}") from exc
-        stamped = stamp_report_directory(
-            draft, artifact_status=artifact_status, completion_status=completion_status,
-            source_manifest_path=source_path,
-        )
+            probe = probe_report_file(copy, strict_duplicates=True)
+            if probe.error is not None:
+                if artifact_status != "diagnostic-only" or probe.error.code not in DECODED_REFUSALS:
+                    raise probe.error
+                # The stamper would keep only the last of a repeated member and
+                # rewrite the body. Keep that refused input byte for byte in the
+                # failed attempt instead. A body that does not decode still
+                # refuses the directory, as the stamper did before.
+                _report_probe_detail(probe)
+                copy.unlink()
+        stamped = []
+        if any(draft.glob("mg_*.json")):
+            stamped = stamp_report_directory(
+                draft, artifact_status=artifact_status, completion_status=completion_status,
+                source_manifest_path=source_path,
+            )
         for path in stamped:
             with _open_regular_artifact(path) as stream:
                 atomic_write_bytes(report_dir / path.name, stream.read())
@@ -597,22 +791,38 @@ def prepare_report_set(stage: Path) -> None:
     for repo in selected:
         names = scan_artifact_names(repo)
         paths = [stage / "finished/reports" / name for name in names]
-        raw_public, raw_dev = (path.read_bytes() for path in paths[:2])
+        (public, public_digest), (developer, dev_digest) = (
+            _seal_report(path, audience) for path, audience in zip(paths[:2], ("public", "developer"), strict=True)
+        )
         validate_published_pair(
-            _load_object(paths[0], body=raw_public), _load_object(paths[1], body=raw_dev),
-            repo, shas[repo], identity, manifest, manifest_digest,
+            public, developer, repo, shas[repo], identity, manifest, manifest_digest,
         )
         digests = [
-            hashlib.sha256(raw_public).hexdigest(), hashlib.sha256(raw_dev).hexdigest(),
+            public_digest, dev_digest,
             *(_report_set_file_digest(path) for path in paths[2:]),
         ]
         objects.update((prefix + name, digest) for name, digest in zip(names, digests, strict=True))
+        del public, developer
 
     stall_guard.write_json(stage / "publication.json", {
         "schema_version": PUBLICATION_SCHEMA, **identity,
         "shard_provenance_sha256": _report_set_file_digest(stage / "provenance/shard_provenance.json"),
         "objects": objects,
     })
+
+
+def _seal_report(path: Path, audience: str) -> tuple[dict[str, Any], str]:
+    from metricguard.core.report_kinds import DEVELOPER_REPORT_KIND, probe_report_bytes
+
+    with _open_regular_artifact(path) as stream:
+        raw = stream.read()
+    probe = probe_report_bytes(raw, path, keep_document=True, strict_duplicates=True)
+    if probe.error is not None:
+        raise probe.error
+    if probe.kind != audience or (audience == "developer" and probe.declared_kind != DEVELOPER_REPORT_KIND):
+        raise ValueError(f"{path.name}: published pair has the wrong report audiences")
+    assert isinstance(probe.document, dict)
+    return probe.document, hashlib.sha256(raw).hexdigest()
 
 
 def _report_set_file_digest(path: Path) -> str:
@@ -660,6 +870,14 @@ def main() -> int:
     finalize.add_argument("artifact_status")
     finalize.add_argument("completion_status")
     finalize.add_argument("source", type=Path)
+    public = commands.add_parser("report-public-state")
+    public.add_argument("report", type=Path)
+    census = commands.add_parser("report-census")
+    census.add_argument("reports", type=Path)
+    upload = commands.add_parser("report-upload-candidates")
+    upload.add_argument("reports", type=Path)
+    upload.add_argument("uploaded", type=Path)
+    upload.add_argument("refused", type=Path, nargs="?")
     args = parser.parse_args()
     try:
         if args.command == "initialize-shas":
@@ -674,6 +892,18 @@ def main() -> int:
             attach_report_set(args.stage, args.terminal)
         elif args.command == "finalize-provenance":
             _finalize_report_provenance(args.reports, args.artifact_status, args.completion_status, args.source)
+        elif args.command == "report-public-state":
+            from metricguard.core.report_kinds import probe_report_file
+
+            probe = probe_report_file(args.report)
+            _report_probe_detail(probe)
+            if probe.error is not None and probe.error.code in DECLARATION_ERRORS:
+                return 2
+            return 0 if probe.kind in {"public", "projection_failed"} else 1
+        elif args.command == "report-census":
+            print(*report_census(args.reports))
+        elif args.command == "report-upload-candidates":
+            report_upload_candidates(args.reports, args.uploaded, args.refused)
         else:
             prepare_partition(args.reports, args.repos, args.shas, args.source, args.wrapper, args.stage)
     except (OSError, ValueError, TypeError, KeyError) as exc:

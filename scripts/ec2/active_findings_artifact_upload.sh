@@ -1,70 +1,20 @@
 #!/usr/bin/env bash
 # Durable artifact-upload helpers for the active-findings EC2 shard runner.
 
-# Report identity is decided by CONTENT, never by the ``.dev.json`` suffix:
-# trigger.dev's PUBLIC report is mg_trigger.dev.json and its developer report is
-# mg_trigger.dev.dev.json.  A public report declares schema_version + the
-# public report_kind (its FIRST report_kind: the developer report and the raw
-# envelope declare kinds of their own) in its first bytes; the CLI's
-# projection-failure stub ({schema_version, error, provenance}) stands in for
-# one.  A report_kind no writer emits is an error, never skipped and never
-# public (the rule of scripts/audit/public_report_corpus.py public_state).
-# Exit 0 public, 1 not public (or unreadable), 2 unrecognised report_kind.
+# The pinned checkout supplies the same full-document probe as the shard
+# publisher. Exit 0 for the public side (including projection failure),
+# 1 for other input, 2 for a refused root declaration.
 mg_is_public_report() {
-  python3 - "$1" <<'PY' >/dev/null
-import re
-import sys
-
-KNOWN_REPORT_KINDS = {
-    "metricguard_cardinality_public_report",
-    "metricguard_cardinality_developer_report",
-    "metricguard_cardinality_raw_envelope",
+  python3 -m scripts.ec2.shard_repository_outcome report-public-state "$1"
 }
 
-
-def classify(path):
-    """public / other / unrecognised: the rule of public_report_corpus.public_state."""
-    try:
-        with open(path, "rb") as handle:
-            prefix = handle.read(4096)
-    except OSError:
-        return "other"
-    kind = re.search(rb'"report_kind"\s*:\s*"([^"\\]*)"', prefix)
-    if kind is not None:
-        value = kind.group(1).decode("utf-8", "replace")
-        if value not in KNOWN_REPORT_KINDS:
-            print(f"unrecognised report_kind '{value}' in {path}", file=sys.stderr)
-            return "unrecognised"
-        public = b'"schema_version"' in prefix and value == "metricguard_cardinality_public_report"
-        return "public" if public else "other"
-    # The CLI's projection-failure stub stands in for the public report.
-    stub = (
-        re.match(rb'^\s*\{\s*"schema_version"\s*:\s*"metricguard\.public_report\.[^"\\]*"\s*,\s*"error"\s*:', prefix)
-        and b'"report_kind"' not in prefix
-        and b'"findings"' not in prefix
-    )
-    return "public" if stub else "other"
-
-
-sys.exit({"public": 0, "other": 1, "unrecognised": 2}[classify(sys.argv[1])])
-PY
-}
-
-# Number of public reports (one per scanned repository) in a report directory.
-# Prints nothing and returns 2 when a report carries an unrecognised report_kind
-# (each one is named on stderr): the count is not trustworthy then.
+# A diagnostic count of public artifacts for the upload-failure marker.
 mg_count_public_reports() {
-  local report_dir="$1" path count=0 unrecognised=0 rc
-  for path in "$report_dir"/mg_*.json; do
-    [ -f "$path" ] || continue
-    rc=0
-    mg_is_public_report "$path" || rc=$?
-    case "$rc" in
-      0) count=$((count + 1)) ;;
-      2) unrecognised=$((unrecognised + 1)) ;;
-    esac
-  done
-  [ "$unrecognised" -eq 0 ] || return 2
+  local counts count invalid
+  counts=$(python3 -m scripts.ec2.shard_repository_outcome report-census "$1") || return 1
+  read -r count _ invalid <<< "$counts"
+  [[ "$count" =~ ^[0-9]+$ && "$invalid" =~ ^[0-9]+$ ]] || return 1
+  [ "$invalid" = 0 ] || return 2
   printf '%s\n' "$count"
 }
 
@@ -326,42 +276,29 @@ mg_write_local_artifact_evidence() {
 
 mg_upload_completed_reports_once() {
   local report_dir="$1" destination="$2" state_file="$3" evidence_file="$4"
-  local failure_file="$5" public stem repo file uploaded rc side_rc failure_line
-  mkdir -p "$(dirname "$state_file")"
-  touch "$state_file" "$failure_file"
+  local failure_file="$5" candidates repo file uploaded reason failure_line names
+  local -a files
+  mkdir -p "$(dirname "$state_file")" || return 1
+  touch "$state_file" "$failure_file" || return 1
   [ -d "$report_dir" ] || return 0
-  for public in "$report_dir"/mg_*.json; do
-    [ -f "$public" ] || continue
-    # mg_<repo>.json is the public side of a pair when its developer sibling
-    # mg_<repo>.dev.json exists and is not itself a public report (by content).
-    # No suffix test: a developer report has no .dev.json sibling of its own,
-    # and trigger.dev's PUBLIC report mg_trigger.dev.json pairs with
-    # mg_trigger.dev.dev.json.
-    stem="${public%.json}"
-    repo="$(basename "$stem")"
-    repo="${repo#mg_}"
-    grep -Fxq "$repo" "$state_file" && continue
-    [ -s "${stem}.dev.json" ] && [ -s "${stem}_executive.md" ] && \
-      [ -s "${stem}.scan_log" ] || continue
-    mg_is_public_report "${stem}.dev.json" && continue
-    rc=$?
-    # rc 1 = not public; 2 = an unrecognised report_kind. An unrecognised kind
-    # on either side is recorded as a failure and the pair is not uploaded
-    # incrementally (never paired as if the kind were known).
-    side_rc=0
-    mg_is_public_report "$public" || side_rc=$?
-    if [ "$rc" -eq 2 ] || [ "$side_rc" -eq 2 ]; then
-      failure_line="$(printf '%s\tunrecognised_report_kind' "$repo")"
+  # Unchanged refused files keep their recorded reason between polls.
+  candidates=$(python3 -m scripts.ec2.shard_repository_outcome report-upload-candidates \
+    "$report_dir" "$state_file" "${state_file}.refused") || return 1
+  while IFS=$'\t' read -r repo reason names; do
+    [ -n "$repo" ] || continue
+    if [ "$reason" != ready ]; then
+      failure_line="$(printf '%s\t%s' "$repo" "$reason")"
       grep -Fxq "$failure_line" "$failure_file" || \
         printf '%s\n' "$failure_line" >> "$failure_file"
       continue
     fi
-    python3 -c 'import json,sys; json.load(open(sys.argv[1])); json.load(open(sys.argv[2]))' \
-      "$public" "${stem}.dev.json" >/dev/null 2>&1 || continue
+    # The four artifact names validated by the same decision, tab-separated.
+    IFS=$'\t' read -r -a files <<< "$names"
+    [ "${#files[@]}" -eq 4 ] || return 1
     uploaded=1
-    for file in "$public" "${stem}.dev.json" "${stem}_executive.md" "${stem}.scan_log"; do
-      if ! mg_s3_cp_retry "$file" "${destination}/$(basename "$file")"; then
-        printf '%s\t%s\tupload_failed\n' "$repo" "$(basename "$file")" >> "$failure_file"
+    for file in "${files[@]}"; do
+      if ! mg_s3_cp_retry "$report_dir/$file" "${destination}/$file"; then
+        printf '%s\t%s\tupload_failed\n' "$repo" "$file" >> "$failure_file"
         uploaded=0
       fi
     done
@@ -370,7 +307,7 @@ mg_upload_completed_reports_once() {
       printf '%s\t%s\tuploaded\n' "$repo" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         >> "$evidence_file"
     fi
-  done
+  done <<< "$candidates"
 }
 
 mg_start_incremental_report_uploader() {
@@ -379,7 +316,7 @@ mg_start_incremental_report_uploader() {
   MG_REPORT_UPLOAD_EVIDENCE=/tmp/mg_completed_report_uploads.tsv
   MG_REPORT_UPLOAD_FAILURES=/tmp/mg_report_upload_failures.tsv
   MG_REPORT_UPLOAD_STOP=/tmp/mg_report_upload_stop
-  rm -f "$MG_REPORT_UPLOAD_STATE" "$MG_REPORT_UPLOAD_EVIDENCE" \
+  rm -f "$MG_REPORT_UPLOAD_STATE" "${MG_REPORT_UPLOAD_STATE}.refused" "$MG_REPORT_UPLOAD_EVIDENCE" \
     "$MG_REPORT_UPLOAD_FAILURES" "$MG_REPORT_UPLOAD_STOP"
   printf 'repo\tuploaded_at\tstatus\n' > "$MG_REPORT_UPLOAD_EVIDENCE"
   (
@@ -416,10 +353,14 @@ mg_stop_incremental_report_uploader() {
 mg_publish_upload_failure() {
   local report_dir="$1" shard_prefix="$2" attempt_id="$3" stage="$4"
   local attempt_prefix="${shard_prefix}/attempt-${attempt_id}-upload-failed"
-  local report_count=0
+  local report_count=0 census_rc=0
   mg_failure_terminal_allowed || return 0
-  report_count=$(mg_count_public_reports "$report_dir") || \
-    report_count="unrecognised_report_kind"
+  report_count=$(mg_count_public_reports "$report_dir") || census_rc=$?
+  case "$census_rc" in
+    0) ;;
+    2) report_count="unrecognised_report_kind" ;;
+    *) report_count="unavailable" ;;
+  esac
   mg_write_local_artifact_evidence "$report_dir" /tmp/upload_evidence.tsv
   printf 'UPLOAD_FAILED shard=%s stage=%s reports=%s requested_engine=%s engine=%s map=%s attempt=%s evidence=%s/upload_evidence.tsv\n' \
     "${MG_SCAN_SHARD_ID:-unknown}" "$stage" "$report_count" \

@@ -271,6 +271,7 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" 
   exit 2
 fi
 # Opt in to monitoring a targeted or partial launch using its accepted shards.
+# Every launch the checked runbook prints opts in (round_two_step_check.py).
 TRACK_CURRENT_SCAN="${MG_TRACK_CURRENT_SCAN:-0}"
 if [ "$TRACK_CURRENT_SCAN" != "0" ] && [ "$TRACK_CURRENT_SCAN" != "1" ]; then
   echo "ERROR: MG_TRACK_CURRENT_SCAN must be 0 or 1." >&2
@@ -2491,6 +2492,33 @@ elif [ "${TRACK_CURRENT_SCAN:-0}" = "1" ] ||
    { [ -z "${FLEET_STEP:-}" ] && [ -z "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}" ]; } ||
    { [ "${FLEET_STEP:-}" = 2 ] && [ -z "$ONLY_SHARDS" ] && [ "$LAUNCHED_SHARD_COUNT" -eq "$NUM_SHARDS" ]; }; then
   _pointer="${HOME}/.metricguard/current_scan"
+  _pointer_shards="$LAUNCHED_SHARDS"
+  # A targeted launch (a recovery) of the fleet the pointer follows, read as
+  # exactly the five lines below with this round, region, key and shard count,
+  # adds its accepted shards to the listed ones: Tail All Shards opens a viewer
+  # only for a listed shard, and the others are still running. Any other
+  # pointer is replaced.
+  if [ -n "$ONLY_SHARDS" ] && [ -f "$_pointer" ] &&
+     _pointer_union=$(awk -v round="$ROUND" -v region="$REGION" -v key="$KEY_NAME" -v count="$NUM_SHARDS" \
+       -v launched="$LAUNCHED_SHARDS" '
+       NR == 1 && $0 != "ROUND=" round { bad = 1 }
+       NR == 2 && $0 != "REGION=" region { bad = 1 }
+       NR == 3 && $0 != "KEY_NAME=" key { bad = 1 }
+       NR == 4 && $0 != "NUM_SHARDS=" count { bad = 1 }
+       NR == 5 { if ($0 ~ /^LAUNCHED_SHARDS="[0-9 ]*"$/) listed = substr($0, 18, length($0) - 18); else bad = 1 }
+       END {
+         if (bad || NR != 5 || listed !~ /[0-9]/) exit 1
+         n = split(listed " " launched, ids, " ")
+         for (i = 1; i <= n; i++) {
+           if (ids[i] !~ /^[1-9][0-9]*$/ || ids[i] + 0 > count + 0) exit 1
+           keep[ids[i] + 0] = 1
+         }
+         for (k = 1; k <= count + 0; k++) if (k in keep) shards = shards (shards == "" ? "" : " ") k
+         print shards
+       }' "$_pointer"); then
+    _pointer_shards="$_pointer_union"
+    echo "current_scan lists ${ROUND} shards ${_pointer_shards} (this launch: ${LAUNCHED_SHARDS})"
+  fi
   if mkdir -p "${_pointer%/*}" && [ ! -d "$_pointer" ] &&
      _pointer_tmp=$(mktemp "${_pointer}.XXXXXX"); then
     if cat > "$_pointer_tmp" <<SIDECAR_EOF && mv -f "$_pointer_tmp" "$_pointer"; then
@@ -2498,7 +2526,7 @@ ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
-LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
+LAUNCHED_SHARDS="${_pointer_shards}"
 SIDECAR_EOF
       echo "Wrote $_pointer (used by .vscode/tasks.json — Tail All Shards)"
     else

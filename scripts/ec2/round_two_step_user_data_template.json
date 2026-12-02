@@ -2,7 +2,7 @@
  "schema_version": "metricguard.round_user_data_template.v1",
  "about": "Every rendered shard-S<k>.sh must equal one variant with its {{FIELD}}s filled from the plan, the state and the checker's literals; made by `round_two_step_check.py digest --write-template` from the launcher's own validate-only renders at the reviewed commit.",
  "generated_from": {
-  "launcher_sha256_hashed_part": "8b52df44d78c34da9a1e1fb28ef94174a1429c592666eb2a732288911401b7a9",
+  "launcher_sha256_hashed_part": "447139e73efb4b92c27711969a2ddd5065b3e9687e88208c00b8cf535f89a8b6",
   "stall_guard_sha256": "bc78c6f161eb9ecfceaa6927dc3db2ca6834f560ec3b5dec10602a7781189010",
   "shards_compared": 88
  },
