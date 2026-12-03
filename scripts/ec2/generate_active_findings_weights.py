@@ -24,10 +24,12 @@ import math
 import re
 import sys
 from collections import Counter
+from functools import cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from scripts.audit import public_report_corpus
 from scripts.audit.public_report_corpus import developer_reports
 
 
@@ -364,7 +366,9 @@ BOX_LOWER_BOUND = frozenset({"OVER", "OVER_OUTER", "DEADLINE"})
 BOX_FAILED = frozenset({"FAIL", "KILLED_EARLY", "NO_RESULT"})
 BOX_NOT_RUN = frozenset({"NOT_RUN_DEADLINE", "CLONE_FAILED"})
 # A shard is finished when it holds exactly one of these for its launch.
-TERMINAL_MARKERS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED")
+MIXED_MARKER = "_FINISHED_WITH_EXCEPTIONS"
+TERMINAL_MARKERS = ("_DONE", "_FAILED", "_UPLOAD_FAILED", "_SPOT_INTERRUPTED", MIXED_MARKER)
+USE_HELD_TIMING = False  # Owner acceptance is required for this timing input.
 TERMINAL_SCHEMA = "metricguard.shard_terminal.v1"
 # The guard's stop statuses (stall_guard.run_step: with elapsed_seconds and
 # exit 124; stall_guard.finalize copies a watchdog state onto RUNNING rows
@@ -384,7 +388,7 @@ GUARD_STEP_PHASES = frozenset({
     "shard-wrapper", "finalize", "boot", "cpu_observation_unavailable", "instance_deadline",
     "repo-pins", "boot-packages", "boot-go", "boot-dotnet", "engine-clone", "engine-checkout",
     "engine-install", "engine-build", "go-build-declaration", "source-dependencies",
-    "source-dependencies-optional", "source-manifest", "source-ownership", "csharp-pre-scan",
+    "source-dependencies-optional", "source-assignment", "source-manifest", "source-ownership", "csharp-pre-scan",
     "health-validation", "source-attribution",
 })
 # Per-repository steps of the shard helper: clone-<name>, pin-fetch-<name>, ...
@@ -571,6 +575,8 @@ def attempt_results(root: Path, files: dict[str, str] | None = None) -> dict[str
             # larger reading (the log line on a tie).
             guard = ([(_seconds(record["elapsed_seconds"], source), source, "guard_elapsed")]
                      if record.get("elapsed_seconds") is not None else [])
+            if raw == "CLONE_FAILED" and name in finals:
+                raise ValueError(f"{source}: a clone failure cannot own a SCAN_RESULT")
             if name in finals:
                 final, seconds, where = finals[name]
                 kind = {"OK": "completed", "TIMEOUT": "lower_bound"}.get(final, "failed")
@@ -598,7 +604,7 @@ def attempt_results(root: Path, files: dict[str, str] | None = None) -> dict[str
                     entry.update(kind="lower_bound", seconds=seconds, source=where, reading=reading)
                 else:
                     entry.update(kind="no_result", note=f"{raw}: started, no elapsed time recorded")
-            elif raw not in ("NOT_REACHED", "NOT_STARTED"):
+            elif raw not in ("NOT_REACHED", "NOT_STARTED", "CLONE_FAILED"):
                 raise ValueError(f"unknown attempt status {raw!r} for {name} in {status_path}")
             result[name] = entry
         if set(finals) - names:
@@ -639,6 +645,93 @@ def box_results(path: Path) -> dict[str, dict]:
     return result
 
 
+def json_object(data: bytes, path: Path) -> dict:
+    def unique(pairs: list[tuple[str, object]]) -> dict:
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate JSON member")
+        return obj
+
+    try:
+        value = json.loads(data, object_pairs_hook=unique)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not JSON: {exc}") from exc
+    if not isinstance(value, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return value
+
+
+def repository_shas(data: bytes, path: Path) -> dict[str, str]:
+    try:
+        value = json_object(data, path)
+    except ValueError as exc:
+        if "must contain a JSON object" in str(exc):
+            raise ValueError(f"{path} is not a repository SHA object") from exc
+        raise
+    if any(not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name in (".", "..")
+           or not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha)
+           for name, sha in value.items()):
+        raise ValueError(f"{path} is not a repository SHA object of names to 40-hex commits")
+    return value
+
+
+def report_path_conflicts(names: list[str]) -> list[str]:
+    """Report filenames that would be written by multiple repositories of one shard."""
+    paths = Counter(path for name in names for path in public_report_corpus.scan_artifact_names(name))
+    return sorted(path for path, count in paths.items() if count > 1)
+
+
+def read_mixed_shard(shard: Path, launch: dict[str, str], urls: list[str], names: list[str],
+                     files: dict[str, str] | None = None) -> tuple[dict, dict, dict[str, str]]:
+    """Use the shared custody decoder, then bind its result to the checked plan."""
+    marker_path = shard / MIXED_MARKER
+
+    @cache
+    def read(key: str) -> bytes | None:
+        path = shard / key
+        return _read(path, files) if path.is_file() else None
+
+    def has_content(key: str) -> bool:
+        path = shard / key
+        with path.open("rb") as stream:
+            present = bool(stream.read(1))
+            if files is not None:
+                stream.seek(0)
+                files[str(path)] = hashlib.file_digest(stream, "sha256").hexdigest()
+        return present
+
+    try:
+        bind = public_report_corpus.bind_mixed_terminal
+        source_shas = public_report_corpus.mixed_source_shas
+        publication_errors = public_report_corpus.mixed_publication_errors
+    except AttributeError as exc:
+        raise ValueError(f"{marker_path}: mixed terminal requires the shared round reader") from exc
+    try:
+        conflicts = report_path_conflicts(names)
+        if conflicts:
+            raise ValueError(f"checked plan has conflicting report paths: {conflicts}")
+        markers = [name for name in TERMINAL_MARKERS if (shard / name).is_file()]
+        mixed = bind(markers, read, round_name=launch["round"], shard_name=launch["shard"])
+        marker, status = mixed["marker"], mixed["status"]
+        if ([row["name"] for row in status["repos"]] != names or
+                [row["url"] for row in status["repos"]] != urls):
+            raise ValueError("terminal inventory differs from the checked plan")
+        roster = "".join(f"{url}\n" for url in urls).encode()
+        if read("repos.txt") != roster:
+            raise ValueError("repos.txt differs from the checked plan")
+        if read("repo_status.json") != read(f"{mixed['prefix']}/repo_status.json"):
+            raise ValueError("root and finished attempt repo_status.json differ")
+        shas = source_shas(mixed, read)
+        keys = {str(path.relative_to(shard)) for path in shard.rglob("*") if path.is_file()}
+        # The shared reader binds both provenance sidecars under this attempt.
+        errors = publication_errors(mixed, keys, read, has_content=has_content, source_shas=shas)
+        if errors:
+            raise ValueError("; ".join(f"{name}: {problem}" for name, problem in errors.items()))
+    except (OSError, TypeError, ValueError) as exc:
+        raise ValueError(f"{marker_path}: {exc}") from exc
+    return marker, status, shas
+
+
 def terminal_marker_message(text: str, path: Path) -> tuple[str, bool]:
     """A terminal marker's message and whether it was versioned.
 
@@ -648,6 +741,8 @@ def terminal_marker_message(text: str, path: Path) -> tuple[str, bool]:
     as the launcher's recovery preflight reads them: a body that starts with
     "{" must be a valid versioned marker, or it is refused.
     """
+    if path.name == MIXED_MARKER:
+        raise ValueError(f"{path}: mixed terminal requires launch and repository inventory validation")
     if not text.lstrip().startswith("{"):
         return text, False
     try:
@@ -735,6 +830,7 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
     launches: set[tuple[str, str]] = set()
     seen: dict[str, str] = {}
     markers: dict[str, str] = {}
+    mixed_outcomes: dict[str, str] = {}
     attempts: set[str] = set()
     formats: Counter[bool] = Counter()
     for shard in sorted(shards, key=lambda p: int(p.name[7:])):
@@ -753,25 +849,58 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
         if len(terminal) != 1:
             raise ValueError(f"{shard} holds terminal markers {terminal}, not exactly one of "
                              f"{list(TERMINAL_MARKERS)} (not a finished round)")
-        message, versioned = terminal_marker_message(_read(shard / terminal[0], files).decode(),
-                                                     shard / terminal[0])
-        formats[versioned] += 1
         if not ATTEMPT_TIME.fullmatch(launch["attempt"]):
             raise ValueError(f"{launch_path}: attempt {launch['attempt']!r} is not the launcher's "
                              "<UTC>-<pid> form, so the round cannot be ordered")
         attempts.add(launch["attempt"])
-        if not marker_names_launch(message, launch["attempt"], launch["engine"], launch["map"]):
-            raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path} "
-                             "(its attempt, engine or map)")
         status_path = shard / "repo_status.json"
-        if not status_path.is_file():
-            raise ValueError(f"{shard} has no repo_status.json")
-        status = json.loads(_read(status_path, files))
+        no_clones = False
+        if terminal[0] == MIXED_MARKER:
+            repo_list = _read(shard / "repos.txt", files).decode().splitlines()
+            try:
+                expected_names = [round_names[url] for url in repo_list]
+            except KeyError as exc:
+                raise ValueError(f"{shard / MIXED_MARKER}: URL outside {corpus_path}: {exc}") from exc
+            marker, status, shas = read_mixed_shard(shard, launch, repo_list, expected_names, files)
+            mixed_outcomes.update({row["name"]: row["outcome"] for row in marker["repos"]})
+            value = launch.get("repo_pins_sha256", "none")
+            if value != "none":
+                pin_path = root / "_repo_pins.txt"
+                try:
+                    raw_pins = _read(pin_path, files)
+                    pins = dict(line.split() for line in raw_pins.decode().splitlines())
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f"{pin_path}: missing or malformed repository pins: {exc}") from exc
+                if hashlib.sha256(raw_pins).hexdigest() != value or any(pins.get(name) != sha for name, sha in shas.items()):
+                    raise ValueError(f"{pin_path}: SHA or clone pins differ from the launch")
+            formats[True] += 1
+        else:
+            message, versioned = terminal_marker_message(_read(shard / terminal[0], files).decode(),
+                                                         shard / terminal[0])
+            formats[versioned] += 1
+            if not marker_names_launch(message, launch["attempt"], launch["engine"], launch["map"]):
+                raise ValueError(f"{shard / terminal[0]} belongs to another launch than {launch_path} "
+                                 "(its attempt, engine or map)")
+            if not status_path.is_file():
+                raise ValueError(f"{shard} has no repo_status.json")
+            status = json_object(_read(status_path, files), status_path)
+            no_clones = terminal[0] == "_FAILED" and dict(_key_values(message)).get("reason") == "no_repositories_cloned"
         records = status.get("repos")
         if (status.get("schema_version") != REPO_STATUS_SCHEMA or not isinstance(records, list)
                 or len(records) != int(launch["expected"])
                 or any(status.get(key) != launch[key] for key in ("round", "engine", "attempt"))):
             raise ValueError(f"{status_path} does not match {launch_path}")
+        if not all(isinstance(record, dict) for record in records):
+            raise ValueError(f"{status_path}: repository status must be an object")
+        if no_clones:
+            path = shard / f"attempt-{launch['attempt']}-failed" / "repo_shas.json"
+            try:
+                shas = repository_shas(_read(path, files), path)
+            except OSError as exc:
+                raise ValueError(f"{path}: missing empty clone-failure SHA object") from exc
+            if shas or any(row.get("status") != "CLONE_FAILED" or row.get("scanned") is not False
+                           for row in records):
+                raise ValueError(f"{path}: expected an empty SHA object and only CLONE_FAILED rows")
         shard_urls = []
         for record in records:
             url, name = record.get("url"), record.get("name")
@@ -782,6 +911,9 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
                 raise ValueError(f"{url} has a status in both {seen[url]} and {shard.name}")
             seen[url] = shard.name
             shard_urls.append(url)
+        conflicts = report_path_conflicts([round_names[url] for url in shard_urls])
+        if conflicts:
+            raise ValueError(f"{status_path}: conflicting report paths: {conflicts}")
         listing = shard / "repos.txt"
         if listing.is_file() and [line for line in _read(listing, files).decode().splitlines() if line] != shard_urls:
             raise ValueError(f"{listing} differs from {status_path}")
@@ -805,10 +937,18 @@ def partial_round_results(root: Path, source: str, expected_engine: str | None =
     launched_at = min(ATTEMPT_TIME.fullmatch(a)[1] for a in attempts)
     records_out = {}
     for url in listed:
-        entry = measured[round_names[url]]
+        name = round_names[url]
+        entry = measured[name]
+        outcome = mixed_outcomes.get(name)
+        use_timing = outcome != "unavailable" and (outcome != "held" or USE_HELD_TIMING)
+        if outcome in ("published", "held") and entry["kind"] != "completed":
+            raise ValueError(f"{entry['source']}: {outcome} repository lacks an owned completed scan duration")
+        if outcome == "unavailable" and entry["kind"] != "not_reached":
+            raise ValueError(f"{entry['source']}: unavailable repository has a scan receipt")
         records_out[corpus_names[url]] = {
-            "status": entry["raw_status"], "kind": PARTIAL_KINDS[entry["kind"]],
-            "seconds": entry["seconds"], "wrapper_seconds": None, "source": entry["source"],
+            "status": entry["raw_status"], "kind": PARTIAL_KINDS[entry["kind"]] if use_timing else "not_run",
+            "seconds": entry["seconds"] if use_timing else None, "wrapper_seconds": None, "source": entry["source"],
+            **({"outcome": outcome, "timing_used": use_timing} if outcome else {}),
             "reading": entry["reading"], "origin": "partial_round", "round": round_id,
             "launched_at": launched_at, "shard_marker": markers[entry["shard"]],
             **({"ignored_heartbeat": entry["ignored_heartbeat"]} if "ignored_heartbeat" in entry else {})}
@@ -886,15 +1026,21 @@ def _policy(policy: dict) -> dict:
     return policy
 
 
-def lpt_shards(weights: list[int], shards: int) -> list[list[int]]:
+def lpt_shards(weights: list[int], shards: int, names: list[str] | None = None) -> list[list[int]]:
     """The launcher's LPT pack (heaviest first, index tie-break, lightest
-    shard, lowest index)."""
+    eligible shard, with empty shards first on a tie and then lowest index)."""
     members: list[list[int]] = [[] for _ in range(shards)]
+    used: list[set[str]] = [set() for _ in range(shards)]
     loads = [0] * shards
     for index in sorted(range(len(weights)), key=lambda i: (-weights[i], i)):
-        k = min(range(shards), key=lambda j: (loads[j], j))
+        paths = set(public_report_corpus.scan_artifact_names(names[index])) if names is not None else set()
+        eligible = [j for j in range(shards) if used[j].isdisjoint(paths)]
+        if not eligible:
+            raise ValueError(f"cannot place {names[index]} without a report path collision")
+        k = min(eligible, key=lambda j: (loads[j], bool(members[j]), j))
         members[k].append(index)
         loads[k] += weights[index]
+        used[k].update(paths)
     return members
 
 
@@ -947,6 +1093,91 @@ def _step_costs(hours: float, cap_hours: float, prices: dict, volume_rate: float
     return by_price, {"usd_per_instance_hour": round(volume_rate, 5),
                       "expected": round(hours * volume_rate, 2),
                       "every_instance_to_its_limit": round(cap_hours * volume_rate, 2)}
+
+
+def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | None = None, *,
+                      stage1_health: dict[str, str] | None = None) -> dict:
+    """Plan one fleet from audited historical times and, after step 1, its owned receipts."""
+    from scripts.ec2 import fleet_assignment as fleet
+
+    policy = _policy(policy)
+    corpus, _, slots = launcher_inputs(source)
+    pinned = pinned_collision_names(source)
+    urls, names = fleet.audited_repos(audit, corpus, pinned, slots)
+    timeout, limit = policy["scan_timeout_seconds"], policy["plan_limit_seconds"]
+    old = [audit["repos"][url]["seconds"] for url in urls]
+    first = [min(seconds, timeout) for seconds in old]
+    step1_members = fleet.stage1_members(names, audit["singletons"], first, slots)
+    step1_urls = [urls[group[0]] for group in step1_members]
+    if fleet.report_names(step1_urls, pinned) != [names[group[0]] for group in step1_members]:
+        raise ValueError("step 1 would change canonical report names")
+    measurements = (partial or {}).get("records", {})
+    stage1_names = [names[group[0]] for group in step1_members]
+    if set(measurements) - set(stage1_names):
+        raise ValueError("step 1 measurements contain repositories outside the accepted step-1 assignment")
+    reserved = audit.get("stage2_reservations", audit["singletons"])
+    split = "stage2_reservations" in audit
+    if split and partial is not None:
+        if (stage1_health is None or set(stage1_health) != set(stage1_names)
+                or set(stage1_health.values()) - {"healthy", "unhealthy", "unresolved", "unconfirmed"}):
+            raise ValueError("Stage 1 health outcomes must cover the accepted assignment exactly")
+        if any(name not in measurements for name in stage1_names if stage1_health[name] != "unconfirmed"):
+            raise ValueError("confirmed Stage 1 health outcomes require checked records")
+        measured_holds = [name for name in stage1_names if stage1_health[name] != "healthy"]
+        reserved = list(dict.fromkeys([*(name for name in reserved if stage1_health.get(name) != "healthy"),
+                                       *measured_holds]))
+        fleet.validate_reservations(names, reserved, slots, "Stage 2 reservations", allow_empty=True)
+        measurements = {name: record for name, record in measurements.items()
+                        if stage1_health[name] != "unconfirmed"}
+    rows = []
+    for url, name, historical in zip(urls, names, old, strict=True):
+        record = measurements.get(name, {})
+        seconds = record.get("seconds")
+        kind = record.get("kind")
+        uncapped = historical
+        basis = "audited history"
+        if kind == "completed" and type(seconds) is int:
+            uncapped, basis = seconds, "checked step 1 completed scan"
+        elif kind == "lower_bound" and type(seconds) is int:
+            uncapped, basis = max(seconds, historical), "larger of audited history and step 1 lower bound"
+        rows.append({"repo": name, "url": url, "uncapped_seconds": uncapped, "weight_seconds": min(uncapped, timeout),
+                     "time_class": kind or "historical", "weight_basis": basis, "step1_reading": record or None,
+                     "flags": ["planned_over_limit"] if uncapped > limit else []})
+    weights = [row["weight_seconds"] for row in rows]
+    singles = fleet.singleton_indices(names, reserved)
+    full = [[index] for index in singles]
+    remaining = sorted(set(range(len(names))) - set(singles))
+    if remaining:
+        packed = lpt_shards([weights[i] for i in remaining], slots - len(singles), [names[i] for i in remaining])
+        full.extend([remaining[i] for i in group] for group in packed)
+    boot = int(launcher_constant(source, "BOOTSTRAP_RESERVE_MINUTES"))
+    upload = int(launcher_constant(source, "UPLOAD_RESERVE_MINUTES"))
+    volume = launcher_volume(source)
+    rate = volume_usd_per_hour(volume, policy["volume_price"])
+    prices = {"observed_spot": policy["observed_spot_usd_per_hour"],
+              "launcher_spot": launcher_constant(source, "SPOT_HOURLY_USD")}
+
+    def describe(members, seconds, step):
+        shards = [{"shard": slot, "planned_seconds": sum(seconds[index] for index in group),
+                   "repos": [{"name": names[i], "url": urls[i], "weight_seconds": seconds[i],
+                              "flags": rows[i]["flags"]} for i in group]}
+                  for slot, group in enumerate(members, 1)]
+        limits = (_one_repo_limits([seconds[group[0]] for group in members], policy, boot, upload) if step == "1"
+                  else _shard_limits(shards, policy, boot, upload))
+        hours = sum(shard["planned_seconds"] / 3600 + boot / 60 for shard in shards)
+        cap = len(shards) * limits["MG_INSTANCE_MAX_MINUTES"] / 60
+        cost, ebs = _step_costs(hours, cap, prices, rate)
+        return {"shards": shards, "repos": [row for shard in shards for row in shard["repos"]],
+                "limits": limits, "cost_usd": cost, "volume_cost_usd": ebs,
+                "expected_instance_hours": hours, "limit_instance_hours": cap}
+
+    return {"schema_version": "metricguard.round_two_step_plan.v1",
+            "weights_sha256": hashlib.sha256(" ".join(map(str, weights)).encode()).hexdigest(),
+            "total_weight_seconds": sum(weights), "repos": rows, "audit": audit,
+            "weights": {"1": first, "2": weights}, "members": {"1": step1_members, "2": full},
+            "step1": describe(step1_members, first, "1"), "step2": describe(full, weights, "2"),
+            "step1_measurements": len(measurements),
+            **({"stage2_reservations": reserved, "stage1_health": stage1_health} if split else {})}
 
 
 def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[dict],
@@ -1139,7 +1370,7 @@ def measured_generate(source: str, baseline: dict, attempt: dict, boxes: list[di
                 for k, group in enumerate(members)]
 
     # Step 2: one ordinary launch of the launcher's plain LPT plan.
-    launcher_plan = describe(lpt_shards(weights, shard_count))
+    launcher_plan = describe(lpt_shards(weights, shard_count, [r["repo"] for r in rows]))
     limits2 = _shard_limits(launcher_plan, policy, boot, upload)
     hours2 = sum(s["planned_seconds"] / 3600 + boot / 60 for s in launcher_plan)
     cap2 = len(launcher_plan) * limits2["MG_INSTANCE_MAX_MINUTES"] / 60

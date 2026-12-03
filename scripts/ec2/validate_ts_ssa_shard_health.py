@@ -3832,6 +3832,34 @@ def validate(
     return healthy, message
 
 
+def _validate_report_health(
+    payload: dict[str, Any],
+    dev_path: Path,
+    source_root: Path | None,
+) -> tuple[_contract.RepositoryHealth, list[str], int]:
+    """Apply the shard's source and SSA checks to a loaded developer report."""
+    health = _contract.repository_health(payload)
+    problems: list[str] = []
+    resolved_root, resolution_reason = (
+        _report_source_root(dev_path, source_root)
+        if source_root is not None
+        else (None, None)
+    )
+    if source_root is not None and resolved_root is None:
+        problems.append(f"{dev_path.name}:source_root_unresolvable:{resolution_reason}")
+        return health, problems, 0
+    census = resolved_root.census if resolved_root is not None else None
+    blocks = _validate_ssa_payload(
+        payload,
+        dev_path.name,
+        problems,
+        java_build_manifests=census.java_build_manifests if census is not None else None,
+        java_source_count=census.java_sources if census is not None else None,
+        go_applicability=census.go_sources > 0 if census is not None else None,
+    )
+    return health, problems, blocks
+
+
 def validate_with_health(
     report_dir: Path,
     expected: int,
@@ -3862,28 +3890,12 @@ def validate_with_health(
         payload = _load_json(dev_path, problems)
         if payload is None:
             continue
-        healths[dev_path.name] = _contract.repository_health(payload)
-        resolved_root, resolution_reason = (
-            _report_source_root(dev_path, source_root)
-            if source_root is not None
-            else (None, None)
+        health, report_problems, report_blocks = _validate_report_health(
+            payload, dev_path, source_root,
         )
-        if source_root is not None and resolved_root is None:
-            problems.append(
-                f"{dev_path.name}:source_root_unresolvable:{resolution_reason}"
-            )
-            continue
-        census = resolved_root.census if resolved_root is not None else None
-        ssa_blocks += _validate_ssa_payload(
-            payload,
-            dev_path.name,
-            problems,
-            java_build_manifests=(
-                census.java_build_manifests if census is not None else None
-            ),
-            java_source_count=census.java_sources if census is not None else None,
-            go_applicability=census.go_sources > 0 if census is not None else None,
-        )
+        healths[dev_path.name] = health
+        problems.extend(report_problems)
+        ssa_blocks += report_blocks
 
     extra_json = sorted(set(report_dir.glob("mg_*.json")) - expected_json_paths)
     if extra_json:

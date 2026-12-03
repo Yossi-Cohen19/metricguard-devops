@@ -56,8 +56,25 @@
 # ──────────────────────────────────────────────────────────────────
 set -uo pipefail
 
-if [ "$#" -gt 1 ]; then
-  echo "ERROR: launcher accepts exactly one optional round argument." >&2
+CHECKED_PRIOR_ATTEMPT=""
+CHECKED_SEQUENCE=""
+ORIGINAL_REPOS_FILE=""
+if [ "$#" -eq 4 ] && [ "$2" = "--recover-from" ]; then
+  CHECKED_PRIOR_ATTEMPT="$3"
+  CHECKED_SEQUENCE="$4"
+  if ! [[ "$CHECKED_PRIOR_ATTEMPT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ &&
+          "$CHECKED_SEQUENCE" =~ ^[1-9][0-9]{9,19}$ ]]; then
+    echo "ERROR: --recover-from needs a prior shard attempt and the next sequence base." >&2
+    exit 2
+  fi
+elif [ "$#" -eq 3 ] && [ "$2" = "--supplement-from" ]; then
+  ORIGINAL_REPOS_FILE="$3"
+  if [ -z "${MG_REPOS_FILE:-}" ] || [ -n "${MG_ONLY_SHARDS:-}" ] || [ ! -r "$ORIGINAL_REPOS_FILE" ]; then
+    echo "ERROR: --supplement-from needs the original corpus file and MG_REPOS_FILE and cannot recover shards." >&2
+    exit 2
+  fi
+elif [ "$#" -gt 1 ]; then
+  echo "ERROR: launcher accepts a round and either --recover-from attempt sequence or --supplement-from original-corpus." >&2
   exit 2
 fi
 
@@ -253,6 +270,13 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "0" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" 
   echo "ERROR: MG_VALIDATE_USER_DATA_ONLY must be 0 or 1." >&2
   exit 2
 fi
+# Opt in to monitoring a targeted or partial launch using its accepted shards.
+# Every launch the checked runbook prints opts in (round_two_step_check.py).
+TRACK_CURRENT_SCAN="${MG_TRACK_CURRENT_SCAN:-0}"
+if [ "$TRACK_CURRENT_SCAN" != "0" ] && [ "$TRACK_CURRENT_SCAN" != "1" ]; then
+  echo "ERROR: MG_TRACK_CURRENT_SCAN must be 0 or 1." >&2
+  exit 2
+fi
 PRINT_SPLIT_JSON="${MG_PRINT_SPLIT_JSON:-}"
 if [ -n "$PRINT_SPLIT_JSON" ] && [ -z "${MG_PRINT_SPLIT:-}" ]; then
   echo "ERROR: MG_PRINT_SPLIT_JSON requires MG_PRINT_SPLIT=1." >&2
@@ -262,7 +286,6 @@ USER_DATA_REPORT="${MG_USER_DATA_REPORT:-}"
 USER_DATA_DIR="${MG_USER_DATA_DIR:-}"
 if [ -n "$USER_DATA_DIR" ]; then
   [ "$VALIDATE_USER_DATA_ONLY" = "1" ] || { echo "ERROR: MG_USER_DATA_DIR requires validation-only." >&2; exit 2; }
-  mkdir -p "$USER_DATA_DIR" || exit 2
 fi
 if [ -n "$USER_DATA_REPORT" ] && [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo "ERROR: MG_USER_DATA_REPORT requires MG_VALIDATE_USER_DATA_ONLY=1." >&2
@@ -279,8 +302,21 @@ USER_DATA_WARNING_BYTES=$((
   (USER_DATA_LIMIT_BYTES * USER_DATA_WARNING_PERCENT + 99) / 100
 ))
 
+# The checker compares this interpreter receipt in both the render and its
+# guarded launch command. The paths here are local and never enter user data.
+LAUNCH_PYTHON=$(command -v python3) || { echo "ERROR: python3 is missing from PATH." >&2; exit 2; }
+PYTHON_ID=$("$LAUNCH_PYTHON" -I -B -c 'import hashlib,json,os,pathlib,sys; p=os.path.realpath(sys.executable); print(json.dumps([p,sys.version,hashlib.sha256(pathlib.Path(p).read_bytes()).hexdigest()]))') || {
+  echo "ERROR: cannot hash the launch interpreter ($LAUNCH_PYTHON)." >&2
+  exit 2
+}
+if ! [[ "$PYTHON_ID" =~ ,\ \"[0-9a-f]{64}\"\]$ ]]; then
+  echo "ERROR: invalid SHA-256 in the launch interpreter receipt ($LAUNCH_PYTHON)." >&2
+  exit 2
+fi
+printf 'Launcher Python: %s\n' "$PYTHON_ID"
+
 # Embed the actual guard, rather than a second bootstrap implementation.
-GUARD_PAYLOAD=$(python3 - "$(dirname "$0")/stall_guard.py" <<'PY'
+GUARD_PAYLOAD=$("$LAUNCH_PYTHON" -I -B - "$(dirname "$0")/stall_guard.py" <<'PY'
 import ast, base64, pathlib, sys, bz2
 
 # Type annotations are diagnostic-only here. Omit them from the embedded
@@ -989,46 +1025,122 @@ REPO_WEIGHTS_SEC=(
 # Auto-detection is unioned with PINNED_COLLISION_NAMES (below) so that removing
 # one side of a collision cannot silently rename the survivor's report.
 
-# The default corpus and its positional weights, kept for the on-demand market
-# decision on an MG_REPOS_FILE supplement (a rerun names corpus URLs).
+# Keep the default corpus so overrides can resolve positional weights by URL.
 CORPUS_REPOS=("${REPOS[@]}")
 
-# ── MG_REPOS_FILE override (targeted scans, e.g. a Java-only confirm run) ──
-# When MG_REPOS_FILE points at a newline-separated list of git URLs, REPLACE the
-# hard-coded REPOS corpus with that list, set NUM_SHARDS=${MG_NUM_SHARDS:-28},
-# and distribute the repos EVENLY across the shards (round-robin/snake, so any
-# big repos pre-sorted to the top land on different shards). Reuses ALL the
-# UserData / engine-build / spot / watchdog logic below. Empty => full corpus.
+# A targeted list uses the same balancer. One repository per shard preserves
+# list order, since the checked step-1 plan assigns each repository by line.
 if [ -n "${MG_REPOS_FILE:-}" ]; then
-  [ -r "${MG_REPOS_FILE}" ] || { echo "ERROR: MG_REPOS_FILE not readable: ${MG_REPOS_FILE}" >&2; exit 2; }
-  # bash-3.2-compatible read (macOS default bash has no `mapfile`).
+  _repo_list_contents=$(cat -- "$MG_REPOS_FILE") || {
+    echo "ERROR: MG_REPOS_FILE not readable: $MG_REPOS_FILE" >&2
+    exit 2
+  }
   REPOS=()
   while IFS= read -r _u || [ -n "$_u" ]; do
     case "$_u" in https://*) REPOS+=("$_u");; esac
-  done < "${MG_REPOS_FILE}"
-  [ "${#REPOS[@]}" -gt 0 ] || { echo "ERROR: MG_REPOS_FILE has no https:// URLs" >&2; exit 2; }
+  done <<< "$_repo_list_contents"
+  [ -n "${REPOS[0]:-}" ] || { echo "ERROR: MG_REPOS_FILE has no https:// URLs" >&2; exit 2; }
   NUM_SHARDS="${MG_NUM_SHARDS:-28}"
   [ "${NUM_SHARDS}" -gt "${#REPOS[@]}" ] && NUM_SHARDS="${#REPOS[@]}"
   echo ">>> MG_REPOS_FILE override: ${#REPOS[@]} repos across ${NUM_SHARDS} shards (targeted scan)"
-  # Even contiguous split: first (N mod S) shards get one extra.
-  _n=${#REPOS[@]}; _base=$(( _n / NUM_SHARDS )); _extra=$(( _n % NUM_SHARDS ))
-  SHARD_SIZES=(); SHARD_STARTS=(); _start=0
-  for ((_k=0; _k<NUM_SHARDS; _k++)); do
-    _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
-    SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
-  done
+fi
+
+# Both tools emit the same single record when hashing stdin. Always feed
+# stdin, including for files, so filenames never enter the digest record.
+if command -v sha256sum >/dev/null 2>&1; then
+  SHA256_COMMAND=(sha256sum)
+elif command -v shasum >/dev/null 2>&1; then
+  SHA256_COMMAND=(shasum -a 256)
+else
+  echo "ERROR: install sha256sum or shasum (SHA-256) and put it on the launcher PATH." >&2
+  exit 2
+fi
+
+hash_input() {
+  local output digest
+  # Read with NUL as delimiter to reject it before command substitution.
+  # Preserve the newline so extra records cannot be stripped away.
+  if ! output=$("${SHA256_COMMAND[@]}" | (
+    if IFS= read -r -d '' record; then
+      printf 'NUL in digest output'
+    else
+      printf '%s.' "$record"
+    fi
+  )); then
+    echo "ERROR: SHA-256 failed for $1 using ${SHA256_COMMAND[0]}." >&2
+    return 2
+  fi
+  digest=${output%$'  -\n.'}
+  if ! [[ "$output" == "$digest"$'  -\n.' && "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "ERROR: invalid SHA-256 output for $1 from ${SHA256_COMMAND[0]}." >&2
+    return 2
+  fi
+  printf '%s\n' "$digest"
+}
+
+# PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
+# stop colliding. Auto-detection alone is not enough once a corpus edit removes
+# one side of a collision: the surviving repo would silently start reporting
+# under its bare basename, renaming mg_<name>.json / the SCAN_RESULT repo key and
+# breaking TP-ledger keys plus every round-over-round join. R-1 (2026-07-29)
+# deduped armon/go-metrics out, so `go-metrics` no longer auto-collides —
+# hashicorp's surviving copy is pinned here to keep the canonical report name
+# `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
+# with no matching repo in REPOS is a harmless no-op.
+PINNED_COLLISION_NAMES="go-metrics"
+
+# Cross-org basename collisions, unioned with the pinned names (Bash 3.2).
+collision_names() {
+  local _u _bn _org _p
+  {
+    for _u in "$@"; do
+      _bn="$(basename "$_u" .git)"
+      _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
+      printf '%s %s\n' "$_bn" "$_org"
+    done | sort -u | awk '{print $1}' | uniq -d
+    for _p in ${PINNED_COLLISION_NAMES}; do printf '%s\n' "$_p"; done
+  } | grep -v '^$' | sort -u | tr '\n' ' ' | sed -E 's/ +$//'
+}
+
+# A reviewed assignment declares the complete round, including every selected
+# URL, its forecast seconds and its original shard number. A sparse recovery
+# still reads the whole assignment. Probe/supplement overrides keep their path.
+FLEET_ASSIGNMENT="${MG_FLEET_ASSIGNMENT:-}"
+FLEET_ASSIGNMENT_SHA256="${MG_FLEET_ASSIGNMENT_SHA256:-}"
+FLEET_STEP=""
+FLEET_SOURCE_SHA=""
+if [ -n "$FLEET_ASSIGNMENT$FLEET_ASSIGNMENT_SHA256" ]; then
+  if [ -z "$FLEET_ASSIGNMENT" ] || ! [[ "$FLEET_ASSIGNMENT_SHA256" =~ ^[0-9a-f]{64}$ ]] || \
+     [ -z "${MG_REPO_PINS_FILE:-}" ] || [ -n "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}$ORIGINAL_REPOS_FILE" ]; then
+    echo "ERROR: fleet assignment requires its reviewed SHA-256 and repository pins, with no probe overrides." >&2
+    exit 2
+  fi
+  if [ -n "$ONDEMAND_MIN_EST_MINUTES" ]; then
+    echo "ERROR: a reviewed fleet assignment uses Spot on all shards." >&2
+    exit 2
+  fi
+  _fleet_rows=$(printf '%s\n' "${CORPUS_REPOS[@]}" | "$LAUNCH_PYTHON" -I -B \
+    "$(dirname "$0")/fleet_assignment.py" "$FLEET_ASSIGNMENT" "$FLEET_ASSIGNMENT_SHA256" "$ROUND" "$BRANCH" \
+    "$PINNED_COLLISION_NAMES" "$NUM_SHARDS" "${MG_REPO_PINS_FILE}" "$SCAN_TIMEOUT") || exit 2
+  REPOS=()
+  FLEET_WEIGHTS=(); FLEET_MEMBERS=(); FLEET_MINUTES=()
+  while IFS='|' read -r _kind _one _two _three; do
+    case "$_kind" in
+      1|2) FLEET_STEP="$_kind"; _fleet_pins_sha="$_one" ;;
+      repo) REPOS+=("$_one"); FLEET_WEIGHTS+=("$_two") ;;
+      shard) FLEET_MEMBERS[_one]="$_two"; FLEET_MINUTES[_one]="$_three" ;;
+      transport) FLEET_SOURCE_SHA="$FLEET_ASSIGNMENT_SHA256" ;;
+    esac
+  done <<< "$_fleet_rows"
+  printf 'Fleet assignment: step=%s sha256=%s\n' "$FLEET_STEP" "$FLEET_ASSIGNMENT_SHA256"
 fi
 
 # ── Repository lists travel through S3, not user data (L118d) ──
-# Each shard's repos.txt is uploaded and read back before its launch; the
-# instance downloads it and checks its SHA-256 against M (the shard map hash)
-# before anything else, so the payload no longer grows with the repo count.
-# The round corpus object (the final REPOS, after any MG_REPOS_FILE override)
-# lets the sourced shard helper refuse a list naming a repository outside the
-# round before any clone (run_active_findings_shard.sh); keeping that check out
-# of user data keeps the payload under the 90% line with 40-character rounds.
+# Each shard downloads and checks its repos.txt against the map hash. The
+# round corpus lets the shard helper refuse any URL outside the round
+# before cloning, without growing the user-data payload.
 CORPUS_KEY="${ROUND}/_corpus.txt"
-CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | shasum -a 256 | awk '{print $1}')
+CORPUS_SHA256=$(printf '%s\n' "${REPOS[@]}" | hash_input 'repository corpus') || exit 2
 
 # ── MG_REPO_PINS_FILE — pin each clone to an exact commit (default: OFF) ──
 # A round that must reproduce an EARLIER round's exact source lines (a re-scan
@@ -1061,7 +1173,11 @@ for name, sha in sorted(raw.items()):
         sys.exit(f"MG_REPO_PINS_FILE: unsafe repo name {name!r}")
     print(f"{name} {sha}")
 ' "${MG_REPO_PINS_FILE}")" || exit 2
-  REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | shasum -a 256 | awk '{print $1}')
+  REPO_PINS_SHA256=$(printf '%s\n' "$REPO_PIN_LINES" | hash_input "MG_REPO_PINS_FILE ($MG_REPO_PINS_FILE)") || exit 2
+  if [ -n "$FLEET_STEP" ] && [ "$REPO_PINS_SHA256" != "$_fleet_pins_sha" ]; then
+    echo "ERROR: repository pins changed while reading the fleet assignment." >&2
+    exit 2
+  fi
   REPO_PINS_ENV=$'\n'"export MG_REPO_PINS_SHA256=$REPO_PINS_SHA256"
   REPO_PINS_PROVENANCE='"repo_pins_sha256":"%s",'
   REPO_PINS_PROVENANCE_ARG=" \"\$MG_REPO_PINS_SHA256\""
@@ -1074,149 +1190,147 @@ PINS_EOF
   echo ">>> MG_REPO_PINS_FILE: $(printf '%s\n' "${REPO_PIN_LINES}" | grep -c .) clone pins (exact-commit re-scan)"
 fi
 
-# PINNED_COLLISION_NAMES — basenames that MUST stay org-prefixed even after they
-# stop colliding. Auto-detection alone is not enough once a corpus edit removes
-# one side of a collision: the surviving repo would silently start reporting
-# under its bare basename, renaming mg_<name>.json / the SCAN_RESULT repo key and
-# breaking TP-ledger keys plus every round-over-round join. R-1 (2026-07-29)
-# deduped armon/go-metrics out, so `go-metrics` no longer auto-collides —
-# hashicorp's surviving copy is pinned here to keep the canonical report name
-# `hashicorp-go-metrics` stable across rounds. Space-separated; a pinned name
-# with no matching repo in REPOS is a harmless no-op.
-PINNED_COLLISION_NAMES="go-metrics"
-# Auto-detect cross-org basename collisions (bash 3.2 compatible — no assoc
-# arrays). Emits the basenames that appear under MORE THAN ONE distinct org,
-# UNIONED with PINNED_COLLISION_NAMES above; those get org-prefixed in the
-# per-shard clone loop so they never collide (and never silently rename).
-COLLISION_NAMES="$(
-  {
-    for _u in "${REPOS[@]}"; do
-      _bn="$(basename "$_u" .git)"
-      _org="$(printf '%s\n' "$_u" | sed -E 's|.*github\.com/([^/]+)/.*|\1|')"
-      printf '%s %s\n' "$_bn" "$_org"
-    done | sort -u | awk '{print $1}' | uniq -d
-    for _p in ${PINNED_COLLISION_NAMES}; do printf '%s\n' "$_p"; done
-  } | grep -v '^$' | sort -u | tr '\n' ' ' | sed -E 's/ +$//'
-)"
+IDENTITY_REPOS=("${REPOS[@]}")
+if [ -n "${ORIGINAL_REPOS_FILE:-}" ]; then
+  for _u in "${REPOS[@]}"; do
+    if ! grep -Fqx -- "$_u" "$ORIGINAL_REPOS_FILE"; then
+      echo "ERROR: supplement repository is missing from the original corpus: $_u" >&2
+      exit 2
+    fi
+  done
+  IDENTITY_REPOS=()
+  while IFS= read -r _u; do
+    case "$_u" in https://github.com/*/*) IDENTITY_REPOS+=("$_u");; esac
+  done < "$ORIGINAL_REPOS_FILE"
+fi
+COLLISION_NAMES="$(collision_names "${IDENTITY_REPOS[@]}")" || exit 2
 echo ">>> Auto-detected collision basenames (org-prefixed to avoid mg_<name>.json clobber): ${COLLISION_NAMES:-<none>}"
 
 TOTAL_REPOS=${#REPOS[@]}
-# LPT_WEIGHTED=1 only when the LPT pack actually ran against a weight table that
-# lines up 1:1 with REPOS. The even-by-count fallback and the MG_REPOS_FILE
-# override both leave it 0 — in those paths REPO_WEIGHTS_SEC either doesn't
-# match REPOS index-for-index or describes a different corpus entirely, so any
-# per-repo weight lookup (e.g. the "heaviest repo" floor stat in MG_PRINT_SPLIT)
-# would be misaligned fiction. Gate every weight-derived readout on this.
-LPT_WEIGHTED=0
-# ── Shard balancer (default corpus) ────────────────────────────────────────
-# LPT bin-pack by forecast per-repo scan time (REPO_WEIGHTS_SEC). Builds
-# SHARD_MEMBERS[k] = space-separated REPOS[] indices for shard k. The
-# MG_REPOS_FILE override keeps its contiguous even split (converted to
-# SHARD_MEMBERS in the unify block just below). Pure awk/sort — bash-3.2 safe.
-if [ -z "${MG_REPOS_FILE:-}" ]; then
-  if [ "${NUM_SHARDS}" -lt 1 ]; then
-    echo "ERROR: NUM_SHARDS must be >= 1." >&2
+if [ "$NUM_SHARDS" -lt 1 ]; then
+  echo "ERROR: NUM_SHARDS must be >= 1." >&2
+  exit 2
+fi
+
+PLAN_NAMES=()
+for _u in "${REPOS[@]}"; do
+  _name="${_u##*/}"
+  _name="${_name%.git}"
+  case " $COLLISION_NAMES " in
+    *" $_name "*) _org="${_u%/*}"; _name="${_org##*/}-${_name}" ;;
+  esac
+  if ! [[ "$_name" =~ ^[A-Za-z0-9._-]+$ ]] || [ "$_name" = "." ] || [ "$_name" = ".." ]; then
+    echo "ERROR: invalid report name for $_u." >&2
     exit 2
   fi
-  if [ "${#REPO_WEIGHTS_SEC[@]}" -ne "${TOTAL_REPOS}" ]; then
-    # Weight table drifted from REPOS — degrade safely to the old even split.
-    echo "WARN: REPO_WEIGHTS_SEC has ${#REPO_WEIGHTS_SEC[@]} entries but REPOS has ${TOTAL_REPOS};" >&2
-    echo "      regenerate the weight table. Falling back to even-by-count split." >&2
-    _base=$(( TOTAL_REPOS / NUM_SHARDS )); _extra=$(( TOTAL_REPOS % NUM_SHARDS ))
-    SHARD_SIZES=(); SHARD_STARTS=(); _start=0
-    for ((_k=0; _k<NUM_SHARDS; _k++)); do
-      _sz=$_base; [ "$_k" -lt "$_extra" ] && _sz=$(( _base + 1 ))
-      SHARD_SIZES+=("$_sz"); SHARD_STARTS+=("$_start"); _start=$(( _start + _sz ))
-    done
-    SHARD_MEMBERS=(); SHARD_EST_MIN=()
-    for ((_k=0; _k<NUM_SHARDS; _k++)); do
-      _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
-      for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
-      SHARD_MEMBERS[_k]="${_mem# }"; SHARD_EST_MIN[_k]=0
-    done
+  PLAN_NAMES+=("$_name")
+done
+
+# Build one index-aligned view. Blank denotes an unknown weight; a zero is a
+# measured value. Bash 3.2 lacks associative arrays, so use the existing
+# Python dependency to join the original URLs to their positional weights.
+PLAN_WEIGHTS=()
+LPT_WEIGHTED=0
+if [ -n "$FLEET_STEP" ]; then
+  PLAN_WEIGHTS=("${FLEET_WEIGHTS[@]}")
+  LPT_WEIGHTED=1
+elif [ "${#REPO_WEIGHTS_SEC[@]}" -eq "${#CORPUS_REPOS[@]}" ]; then
+  if [ -z "${MG_REPOS_FILE:-}" ]; then
+    PLAN_WEIGHTS=("${REPO_WEIGHTS_SEC[@]}")
   else
-    # Emit "weight idx" per repo, sort heaviest-first (tie: idx asc, so the
-    # assignment is stable/deterministic), then greedy-assign each repo to the
-    # currently-lightest shard. awk prints "k|count|est_min|idx idx ..." per shard.
-    _assign="$(
-      _i=0
-      while [ "${_i}" -lt "${TOTAL_REPOS}" ]; do
-        printf '%s %s\n' "${REPO_WEIGHTS_SEC[$_i]}" "${_i}"
-        _i=$(( _i + 1 ))
-      done | sort -k1,1rn -k2,2n | awk -v K="${NUM_SHARDS}" '
-        BEGIN { for (i=0;i<K;i++) load[i]=0 }
-        { idx=$2; wt=$1;
-          m=0; for (i=1;i<K;i++) if (load[i]<load[m]) m=i;
-          load[m]+=wt; members[m]=members[m] " " idx; cnt[m]++ }
-        END { for (i=0;i<K;i++) printf "%d|%d|%d|%s\n", i, cnt[i], int(load[i]/60), members[i] }
-      '
-    )"
-    SHARD_MEMBERS=(); SHARD_EST_MIN=(); _assigned=0
-    while IFS='|' read -r _k _cnt _emin _mem; do
-      [ -n "${_k}" ] || continue
-      SHARD_MEMBERS[_k]="${_mem# }"
-      SHARD_EST_MIN[_k]="${_emin}"
-      _assigned=$(( _assigned + _cnt ))
-    done <<EOF_ASSIGN
-${_assign}
-EOF_ASSIGN
-    LPT_WEIGHTED=1
-    if [ "${_assigned}" -ne "${TOTAL_REPOS}" ]; then
-      echo "ERROR: LPT placed ${_assigned} repos but corpus has ${TOTAL_REPOS}." >&2
-      exit 2
-    fi
+    _weights=$(
+      printf '%s\n' "${CORPUS_REPOS[@]}" "${REPO_WEIGHTS_SEC[@]}" "${REPOS[@]}" | python3 -c '
+import sys
+count = int(sys.argv[1])
+rows = sys.stdin.read().splitlines()
+weights = {url.removesuffix(".git").casefold(): weight
+           for url, weight in zip(rows[:count], rows[count:2*count])}
+for url in rows[2*count:]:
+    print(weights.get(url.removesuffix(".git").casefold(), "-"))
+' "${#CORPUS_REPOS[@]}"
+    ) || exit 2
+    while IFS= read -r _wt; do
+      PLAN_WEIGHTS+=("${_wt#-}")
+    done <<< "$_weights"
   fi
+  LPT_WEIGHTED=1
+else
+  echo "WARN: the corpus and REPO_WEIGHTS_SEC differ in length; regenerate the weight table." >&2
 fi
 
-# Unify: the MG_REPOS_FILE path still computes contiguous SHARD_STARTS/
-# SHARD_SIZES above — expand them to SHARD_MEMBERS so the launch loop below is
-# identical for both the default LPT path and the targeted-file path.
-if [ -n "${MG_REPOS_FILE:-}" ]; then
-  SHARD_MEMBERS=(); SHARD_EST_MIN=()
+SHARD_MEMBERS=(); SHARD_EST_MIN=()
+if [ -n "$FLEET_STEP" ]; then
+  SHARD_MEMBERS=("${FLEET_MEMBERS[@]}")
+  SHARD_EST_MIN=("${FLEET_MINUTES[@]}")
+elif [ "$LPT_WEIGHTED" = "1" ] && [ "$NUM_SHARDS" -ne "$TOTAL_REPOS" ]; then
+  _assign="$(
+    for ((_i=0; _i<TOTAL_REPOS; _i++)); do
+      _wt="${PLAN_WEIGHTS[$_i]:-}"
+      printf '%s %s %s %s\n' "${_wt:-0}" "$_i" "${PLAN_NAMES[$_i]}" "${_wt:+known}"
+    done | LC_ALL=C sort -k1,1rn -k2,2n | awk -v K="$NUM_SHARDS" '
+      { idx=$2; wt=$1; name=$3;
+        m=-1; for (i=0;i<K;i++) {
+          if (used[i,name] || used[i,name ".dev"]) {
+            conflict = used[i,name] ? name : name ".dev";
+            continue;
+          }
+          if (m<0 || load[i]+0<load[m]+0 || (load[i]==load[m] && !cnt[i] && cnt[m])) m=i;
+        }
+        if (m<0) {
+          print "ERROR: cannot place " name " without a report path collision (mg_" conflict ".json)." > "/dev/stderr";
+          invalid=1; exit 2;
+        }
+        used[m,name]=used[m,name ".dev"]=1;
+        load[m]+=wt; members[m]=members[m] " " idx; cnt[m]++;
+        if ($4!="known") unknown[m]=1 }
+      END { if (!invalid) for (i=0;i<K;i++) printf "%d|%s|%s\n", i,
+          unknown[i] ? "unknown" : int(load[i]/60), members[i] }
+    '
+  )" || exit 2
+  while IFS='|' read -r _k _emin _mem; do
+    SHARD_MEMBERS[_k]="${_mem# }"
+    SHARD_EST_MIN[_k]="${_emin}"
+  done <<< "$_assign"
+else
+  _base=$(( TOTAL_REPOS / NUM_SHARDS )); _extra=$(( TOTAL_REPOS % NUM_SHARDS )); _start=0
   for ((_k=0; _k<NUM_SHARDS; _k++)); do
-    _st=${SHARD_STARTS[$_k]}; _sz=${SHARD_SIZES[$_k]}; _mem=""
-    for ((_j=_st; _j<_st+_sz; _j++)); do _mem="$_mem $_j"; done
-    SHARD_MEMBERS[_k]="${_mem# }"; SHARD_EST_MIN[_k]=0
+    _size=$_base; [ "$_k" -lt "$_extra" ] && _size=$(( _size + 1 ))
+    _mem=""; _sum=0; _unknown=0
+    for ((_j=_start; _j<_start+_size; _j++)); do
+      _mem="$_mem $_j"
+      _wt="${PLAN_WEIGHTS[$_j]:-}"
+      [ -n "$_wt" ] || _unknown=1
+      _sum=$(( _sum + ${_wt:-0} ))
+    done
+    _start=$(( _start + _size ))
+    SHARD_MEMBERS[_k]="${_mem# }"
+    SHARD_EST_MIN[_k]="$(( _sum / 60 ))"
+    [ "$_unknown" = "0" ] || SHARD_EST_MIN[_k]=unknown
   done
 fi
 
-# Forecast seconds for one repo URL from the default-corpus weight table, or
-# empty when the URL is outside it (or the table is not index-aligned).
-repo_weight_seconds() {
-  local _url="$1" _w=0
-  [ "${#REPO_WEIGHTS_SEC[@]}" -eq "${#CORPUS_REPOS[@]}" ] || return 0
-  while [ "${_w}" -lt "${#CORPUS_REPOS[@]}" ]; do
-    if [ "${CORPUS_REPOS[$_w]}" = "${_url}" ]; then
-      printf '%s' "${REPO_WEIGHTS_SEC[$_w]}"; return 0
-    fi
-    _w=$(( _w + 1 ))
-  done
-}
-
-# Choose shard k's market (0-based index). Sets SHARD_MARKET (spot|on-demand)
-# and SHARD_PLANNED_MIN (planned minutes, or "unknown"). The default LPT path
-# uses SHARD_EST_MIN (floor of the summed weights / 60), so ">= m minutes" is
-# exactly "summed weights >= 60*m seconds". An MG_REPOS_FILE supplement sums the
-# same corpus weights by URL; a URL outside the corpus leaves the load unknown
-# and the shard stays spot (printed). Unset threshold: always spot.
-select_shard_market() {
-  local _k="$1" _sum=0 _x _wt
-  SHARD_MARKET="spot"
-  SHARD_PLANNED_MIN="${SHARD_EST_MIN[$_k]:-0}"
-  [ -n "$ONDEMAND_MIN_EST_MINUTES" ] || return 0
-  if [ -n "${MG_REPOS_FILE:-}" ]; then
-    for _x in ${SHARD_MEMBERS[$_k]}; do
-      _wt="$(repo_weight_seconds "${REPOS[$_x]}")"
-      if [ -z "${_wt}" ]; then
-        SHARD_PLANNED_MIN="unknown"
-        echo "WARN: S$(( _k + 1 )) planned load unknown (${REPOS[$_x]} has no corpus weight); market=spot" >&2
-        return 0
-      fi
-      _sum=$(( _sum + _wt ))
+# Verify artifact paths even when using the positional fallback.
+for ((_k=0; _k<NUM_SHARDS; _k++)); do
+  _used=" "
+  for _i in ${SHARD_MEMBERS[$_k]}; do
+    _name="${PLAN_NAMES[$_i]}"
+    for _stem in "$_name" "${_name}.dev"; do
+      case "$_used" in
+        *" $_stem "*) echo "ERROR: S$(( _k + 1 )) report path collision: mg_${_stem}.json." >&2; exit 2 ;;
+      esac
+      _used="${_used}${_stem} "
     done
-    SHARD_PLANNED_MIN=$(( _sum / 60 ))
-  fi
-  if [ "${SHARD_PLANNED_MIN}" -ge "${ONDEMAND_MIN_EST_MINUTES}" ]; then
+  done
+done
+
+select_shard_market() {
+  local _k="$1"
+  SHARD_MARKET="spot"
+  SHARD_PLANNED_MIN="${SHARD_EST_MIN[$_k]:-unknown}"
+  [ -n "$ONDEMAND_MIN_EST_MINUTES" ] || return 0
+  if [ "$SHARD_PLANNED_MIN" = unknown ]; then
+    echo "WARN: S$(( _k + 1 )) planned load unknown; market=spot" >&2
+  elif [ "$SHARD_PLANNED_MIN" -ge "$ONDEMAND_MIN_EST_MINUTES" ]; then
     SHARD_MARKET="on-demand"
   fi
 }
@@ -1230,9 +1344,11 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
   for ((_k=0; _k<NUM_SHARDS; _k++)); do
     _c=0; for _x in ${SHARD_MEMBERS[$_k]}; do _c=$(( _c + 1 )); done
     _m=${SHARD_EST_MIN[$_k]:-0}
-    [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
-    [ "${_m}" -lt "${_minm}" ] && _minm=${_m}
-    _summ=$(( _summ + _m ))
+    if [ "$_m" != unknown ]; then
+      [ "${_m}" -gt "${_maxm}" ] && _maxm=${_m}
+      [ "${_m}" -lt "${_minm}" ] && _minm=${_m}
+      _summ=$(( _summ + _m ))
+    fi
     if [ -n "$ONDEMAND_MIN_EST_MINUTES" ]; then
       select_shard_market "${_k}"
       printf '    S%-3d %3d repos  ~%3sm  market=%s\n' "$(( _k + 1 ))" "${_c}" "${_m}" "${SHARD_MARKET}"
@@ -1248,22 +1364,19 @@ if [ -n "${MG_PRINT_SPLIT:-}" ]; then
       for ((_k=0; _k<NUM_SHARDS; _k++)); do
         select_shard_market "${_k}" 2>/dev/null
         for _x in ${SHARD_MEMBERS[$_k]}; do
-          printf '%s\t%s\t%s\t%s\t%s\n' "$(( _k + 1 ))" "${SHARD_MARKET}" \
-            "${SHARD_PLANNED_MIN}" "${REPOS[$_x]}" "$(repo_weight_seconds "${REPOS[$_x]}")"
+          printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(( _k + 1 ))" "${SHARD_MARKET}" \
+            "${SHARD_PLANNED_MIN}" "${REPOS[$_x]}" "${PLAN_WEIGHTS[$_x]:-}" "${PLAN_NAMES[$_x]}"
         done
       done
     )"
     printf '%s\n' "${_plan_rows}" | python3 -c '
-import json, re, sys
-threshold, instance, od_rate, spot_rate, collisions, out, engine, round_id, reserve = sys.argv[1:10]
+import json, sys
+threshold, instance, od_rate, spot_rate, out, engine, round_id, reserve = sys.argv[1:9]
 shards = {}
 for line in sys.stdin.read().splitlines():
     if not line:
         continue
-    shard, market, planned, url, weight = line.split("\t")
-    org = re.sub(r".*github\.com/([^/]+)/.*", r"\1", url)
-    base = url.rsplit("/", 1)[-1].removesuffix(".git")
-    name = f"{org}-{base}" if base in collisions.split() else base
+    shard, market, planned, url, weight, name = line.split("\t")
     row = shards.setdefault(int(shard), {"shard": f"S{shard}", "market": market,
                                          "planned_minutes": None if planned == "unknown" else int(planned),
                                          "planned_seconds": 0, "repos": []})
@@ -1303,12 +1416,10 @@ if out:
         stream.write("\n")
     print(f">>> plan JSON: {out}")
 ' "$ONDEMAND_MIN_EST_MINUTES" "$INSTANCE_TYPE" "$ONDEMAND_HOURLY_USD" "$SPOT_HOURLY_USD" \
-      "$COLLISION_NAMES" "$PRINT_SPLIT_JSON" "$BRANCH" "$ROUND" "$BOOTSTRAP_RESERVE_MINUTES" || exit 2
+      "$PRINT_SPLIT_JSON" "$BRANCH" "$ROUND" "$BOOTSTRAP_RESERVE_MINUTES" || exit 2
   fi
-  # Floor stats require a weight table that is index-aligned with REPOS — see
-  # LPT_WEIGHTED above. Unweighted paths (MG_REPOS_FILE override, count-mismatch
-  # fallback) print the counts only rather than a misaligned "heaviest repo".
-  if [ "${LPT_WEIGHTED}" = "1" ]; then
+  # The full corpus supplies all estimates used in the makespan floor.
+  if [ "${LPT_WEIGHTED}" = "1" ] && [ -z "${MG_REPOS_FILE:-}" ]; then
     # A shard can never finish faster than its single heaviest repo (repos are
     # unsplittable and run sequentially), so the achievable makespan at ANY
     # shard count is max(heaviest_repo, total/NUM_SHARDS). Print both so an
@@ -1375,11 +1486,34 @@ if [ -n "${ONLY_SHARDS_RAW}" ]; then
   ONLY_SHARDS="${_validated_only_shards% }"
   echo ">>> MG_ONLY_SHARDS set — launching ONLY shards: ${ONLY_SHARDS}"
 fi
+if [ -n "$CHECKED_SEQUENCE" ] && ! [[ "$ONLY_SHARDS" =~ ^[0-9]+$ ]]; then
+  echo "ERROR: --recover-from requires exactly one selected shard." >&2
+  exit 2
+fi
+
+shard_repo_list() {
+  local member
+  for member in ${SHARD_MEMBERS[$(( $1 - 1 ))]}; do
+    printf '%s\n' "${REPOS[$member]}" || return 2
+  done
+}
+
+# Resolve every selected map before render outputs, preflight receipts or AWS.
+# Recovery and launch then use the same validated digest for each shard.
+declare -a SHARD_MAP_HASHES
+for ((_shard=1; _shard<=NUM_SHARDS; _shard++)); do
+  if [ -n "$ONLY_SHARDS" ]; then
+    case " $ONLY_SHARDS " in *" $_shard "*) ;; *) continue ;; esac
+  fi
+  SHARD_MAP_HASHES[_shard]=$(shard_repo_list "$_shard" | hash_input "shard S$_shard repository list") || exit 2
+done
+
 
 # The out-of-corpus repo-list check runs from the engine checkout's shard
 # helper; refuse an engine commit that predates it (L118e C1). No AWS call.
 SHARD_HELPER_CONTRACT_ARGS=()
-[ "$VALIDATE_USER_DATA_ONLY" != "1" ] || SHARD_HELPER_CONTRACT_ARGS=(--validation-only)
+[ "$VALIDATE_USER_DATA_ONLY" != "1" ] || SHARD_HELPER_CONTRACT_ARGS+=(--validation-only)
+[ -z "$FLEET_SOURCE_SHA" ] || SHARD_HELPER_CONTRACT_ARGS+=(--source-transports)
 python3 "$(dirname "$0")/preflight_shard_helper_contract.py" "$BRANCH" \
   ${SHARD_HELPER_CONTRACT_ARGS[@]+"${SHARD_HELPER_CONTRACT_ARGS[@]}"} || {
   echo "ERROR: shard helper contract preflight failed; no AWS state was changed." >&2
@@ -1404,7 +1538,7 @@ for ((_k=0; _k<NUM_SHARDS; _k++)); do
   fi
   _shard_load=0
   for _x in ${SHARD_MEMBERS[$_k]}; do
-    if [ "$LPT_WEIGHTED" = "1" ]; then _wt="${REPO_WEIGHTS_SEC[$_x]}"; else _wt="$(repo_weight_seconds "${REPOS[$_x]}")"; fi
+    _wt="${PLAN_WEIGHTS[$_x]:-}"
     if [ -z "$_wt" ]; then
       _unsized_repos=$(( _unsized_repos + 1 ))
       [ -n "$UNSIZED_REPO_SECONDS" ] || continue
@@ -1465,8 +1599,14 @@ echo ""
 # cannot recurse and no externally supplied sentinel can bypass the preflight.
 if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   echo ">>> Rendering all selected user-data payloads before AWS preflight..."
+  _render_args=("$ROUND")
+  if [ -n "$CHECKED_SEQUENCE" ]; then
+    _render_args+=(--recover-from "$CHECKED_PRIOR_ATTEMPT" "$CHECKED_SEQUENCE")
+  elif [ -n "$ORIGINAL_REPOS_FILE" ]; then
+    _render_args+=(--supplement-from "$ORIGINAL_REPOS_FILE")
+  fi
   MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
-    bash "$0" "$ROUND" || {
+    bash "$0" "${_render_args[@]}" || {
       echo "ERROR: user-data preflight failed; no AWS state was changed." >&2
       exit 2
     }
@@ -1476,7 +1616,7 @@ fi
 # AWS prerequisites
 # ──────────────────────────────────────────────────────────────────
 if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
-  python3 "$(dirname "$0")/preflight_helper_identity.py" "$BRANCH" || {
+  "$LAUNCH_PYTHON" "$(dirname "$0")/preflight_helper_identity.py" "$BRANCH" || {
     echo "ERROR: helper identity preflight failed; no AWS state was changed." >&2
     exit 2
   }
@@ -1489,7 +1629,7 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
   # anything else is refused. A passing or waived outcome is recorded in
   # Reports/scans/<round>/ROUND_MANIFEST.json.
   _round_record_dir="$(cd "$(dirname "$0")/../.." && pwd)/Reports/scans/${ROUND}"
-  python3 "$(dirname "$0")/preflight_integration_completeness.py" "$BRANCH" \
+  "$LAUNCH_PYTHON" "$(dirname "$0")/preflight_integration_completeness.py" "$BRANCH" \
     --round "$ROUND" \
     --json "${_round_record_dir}/integration_completeness.json" \
     --round-manifest "${_round_record_dir}/ROUND_MANIFEST.json" \
@@ -1498,6 +1638,263 @@ if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
     exit 2
   }
 fi
+# ──────────────────────────────────────────────────────────────────
+# Launch shards
+# ──────────────────────────────────────────────────────────────────
+declare -a INSTANCE_IDS
+declare -a INSTANCE_SHARDS
+declare -a INSTANCE_MARKETS
+declare -a INSTANCE_PLANNED_MIN
+declare -a FAILED_SHARDS
+declare -a RECOVERY_SEQUENCE_BASES
+declare -a RECOVERY_PRIOR_ATTEMPTS
+declare -a RECOVERY_PRIOR_MARKERS
+declare -a RECOVERY_PRIOR_ARCHIVES
+declare -a USER_DATA_WARNING_ROWS
+USER_DATA_WARNING_ROWS=()
+declare -a RENDERED_SHARDS RENDERED_PAYLOADS RENDERED_REPORT_ROWS
+
+write_render_artifacts() {
+  local shard
+  if [ -n "$USER_DATA_DIR" ]; then
+    mkdir -p "$USER_DATA_DIR/repo-lists" || return 2
+    printf '%s\n' "${REPOS[@]}" > "$USER_DATA_DIR/repo-lists/_corpus.txt" || return 2
+    for shard in "${RENDERED_SHARDS[@]}"; do
+      printf '%s\n' "${RENDERED_PAYLOADS[$shard]}" > "$USER_DATA_DIR/shard-S${shard}.sh" || return 2
+      shard_repo_list "$shard" > "$USER_DATA_DIR/repo-lists/shard-S${shard}.txt" || return 2
+    done
+  fi
+  if [ -n "$USER_DATA_REPORT" ]; then
+    printf '%s\n' \
+      $'round_id\tengine_sha\tattempt_id\tshard\trepo_count\tbytes\tlimit_bytes\twarning_threshold_bytes\tpercent\tstatus' \
+      "${RENDERED_REPORT_ROWS[@]}" > "$USER_DATA_REPORT" || {
+        echo "ERROR: cannot write user-data report: $USER_DATA_REPORT" >&2
+        return 2
+      }
+  fi
+}
+
+# Resolve every selected S3 target before launching the first instance. A
+# collision on a later shard must not be discovered after earlier shards have
+# already started. Recovery removes only terminal markers here; the old reports
+# remain available until a complete healthy replacement clears the prefix.
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
+  if [ -z "${ONLY_SHARDS}" ]; then
+    # `aws s3 ls` exits 1 for a valid, empty/non-existent prefix on current
+    # AWS CLI builds.  Use the low-level API so an empty fresh target is a
+    # successful zero while permission/network errors still fail closed.
+    _round_objects=$(aws s3api list-objects-v2 \
+      --bucket "$S3_BUCKET_NAME" \
+      --prefix "${ROUND}/" \
+      --max-keys 1 \
+      --region "$REGION" \
+      --query 'KeyCount' \
+      --output text 2>&1)
+    _round_s3_rc=$?
+    if [ "$_round_s3_rc" -ne 0 ] || ! [[ "$_round_objects" =~ ^[0-9]+$ ]]; then
+      echo "ERROR: unable to verify fresh S3 target ${S3_BUCKET}/${ROUND}/: ${_round_objects}" >&2
+      exit 2
+    fi
+    if [ "${_round_objects}" -ne 0 ]; then
+      echo "ERROR: fresh-run round root is not empty: ${S3_BUCKET}/${ROUND}/" >&2
+      echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
+      exit 2
+    fi
+  fi
+  for _preflight_shard in $(seq 1 "$NUM_SHARDS"); do
+    if [ -n "${ONLY_SHARDS}" ]; then
+      _preflight_want=0
+      for _selected_shard in ${ONLY_SHARDS}; do
+        [ "${_selected_shard}" = "${_preflight_shard}" ] && _preflight_want=1 && break
+      done
+      [ "${_preflight_want}" = "1" ] || continue
+    fi
+    _preflight_prefix="${S3_BUCKET}/${ROUND}/shard-S${_preflight_shard}"
+    _expected_map_sha="${SHARD_MAP_HASHES[$_preflight_shard]}"
+    _expected_count=0
+    for _preflight_member in ${SHARD_MEMBERS[$((_preflight_shard - 1))]}; do
+      _expected_count=$(( _expected_count + 1 ))
+    done
+    if [ -z "${ONLY_SHARDS}" ]; then
+      _existing_objects=$(aws s3api list-objects-v2 \
+        --bucket "$S3_BUCKET_NAME" \
+        --prefix "${ROUND}/shard-S${_preflight_shard}/" \
+        --max-keys 1 \
+        --region "$REGION" \
+        --query 'KeyCount' \
+        --output text 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ] || ! [[ "$_existing_objects" =~ ^[0-9]+$ ]]; then
+        echo "ERROR: unable to verify fresh S3 target ${_preflight_prefix}/: ${_existing_objects}" >&2
+        exit 2
+      fi
+      if [ "${_existing_objects}" -ne 0 ]; then
+        echo "ERROR: fresh-run target is not empty: ${_preflight_prefix}/" >&2
+        echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
+        exit 2
+      fi
+    else
+      _launch_listing=$(aws s3 ls "${_preflight_prefix}/_LAUNCH" --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ] || [ -z "$_launch_listing" ]; then
+        echo "ERROR: recovery requires an authoritative ${_preflight_prefix}/_LAUNCH manifest." >&2
+        [ -n "$_launch_listing" ] && echo "${_launch_listing}" >&2
+        exit 2
+      fi
+      _launch_body=$(aws s3 cp "${_preflight_prefix}/_LAUNCH" - --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to read ${_preflight_prefix}/_LAUNCH: ${_launch_body}" >&2
+        exit 2
+      fi
+      for _required_identity in \
+        "round=${ROUND}" \
+        "shard=S${_preflight_shard}" \
+        "expected=${_expected_count}" \
+        "engine=${BRANCH}" \
+        "map=${_expected_map_sha}" \
+        "source_namespace_memo=${SOURCE_NAMESPACE_MEMO}"; do
+        case " $_launch_body " in
+          *" ${_required_identity} "*) ;;
+          *) echo "ERROR: recovery _LAUNCH identity mismatch (${_required_identity}): $_launch_body" >&2; exit 2 ;;
+        esac
+      done
+      _prior_pins_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* repo_pins_sha256=\([^ ]*\).*/\1/p')
+      if [ "${_prior_pins_sha:-none}" != "${REPO_PINS_SHA256:-none}" ]; then
+        echo "ERROR: recovery _LAUNCH repository pins hash mismatch" >&2; exit 2
+      fi
+      _prior_assignment_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* fleet_assignment_sha256=\([^ ]*\).*/\1/p')
+      if [ "$_prior_assignment_sha" != "$FLEET_ASSIGNMENT_SHA256" ]; then
+        echo "ERROR: recovery _LAUNCH fleet assignment hash mismatch" >&2; exit 2
+      fi
+      _launch_attempt=$(printf '%s\n' "$_launch_body" | sed -n 's/.* attempt=\([^ ]*\).*/\1/p')
+      if [ -z "$_launch_attempt" ]; then
+        echo "ERROR: recovery _LAUNCH is missing its attempt identity: $_launch_body" >&2
+        exit 2
+      fi
+      if [ "$ATTEMPT_ID" = "$_launch_attempt" ]; then
+        echo "ERROR: recovery attempt ID must differ from prior attempt ${_launch_attempt}." >&2
+        exit 2
+      fi
+      # Reserve a disjoint sequence range from the verified prior launch.
+      # This orders attempts even when recovery replaces the whole instance.
+      _prior_base=$(printf '%s\n' "$_launch_body" | sed -n 's/.* sequence_base=\([^ ]*\).*/\1/p')
+      _prior_base="${_prior_base:-0}"
+      [[ "$_prior_base" =~ ^[0-9]+$ ]] || { echo "ERROR: invalid prior shard sequence base" >&2; exit 2; }
+      RECOVERY_SEQUENCE_BASES[_preflight_shard]=$(python3 -c 'import sys; print(int(sys.argv[1]) + 4294967296)' "$_prior_base")
+      RECOVERY_PRIOR_ATTEMPTS[_preflight_shard]="$_launch_attempt"
+      if [ -n "$CHECKED_SEQUENCE" ] &&
+         { [ "$_launch_attempt" != "$CHECKED_PRIOR_ATTEMPT" ] ||
+           [ "${RECOVERY_SEQUENCE_BASES[$_preflight_shard]}" != "$CHECKED_SEQUENCE" ]; }; then
+        echo "ERROR: checked recovery attempt or sequence differs from the current _LAUNCH." >&2
+        exit 2
+      fi
+      _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
+      _s3_rc=$?
+      # `aws s3 ls <missing key>` exits 1 with EMPTY output — that is the
+      # normal "shard did not complete" recovery precondition, not an
+      # inspection failure. Only a non-zero exit WITH diagnostic output
+      # (auth/network/API errors print to stderr) is fatal.
+      if [ "$_s3_rc" -ne 0 ] && [ -n "$_done_listing" ]; then
+        echo "ERROR: unable to inspect ${_preflight_prefix}/_DONE: ${_done_listing}" >&2
+        exit 2
+      fi
+      if [ -n "$_done_listing" ]; then
+        echo "ERROR: shard S${_preflight_shard} is already COMPLETE; choose a fresh round to rerun it." >&2
+        exit 2
+      fi
+      _terminal_marker=""
+      for _candidate_marker in _FAILED _UPLOAD_FAILED _SPOT_INTERRUPTED _FINISHED_WITH_EXCEPTIONS; do
+        _terminal_listing=$(aws s3 ls "${_preflight_prefix}/${_candidate_marker}" --region "$REGION" 2>&1)
+        _s3_rc=$?
+        if [ "$_s3_rc" -ne 0 ] && [ -n "$_terminal_listing" ]; then
+          echo "ERROR: unable to inspect ${_preflight_prefix}/${_candidate_marker}: ${_terminal_listing}" >&2
+          exit 2
+        fi
+        if [ -n "$_terminal_listing" ]; then
+          [ -z "$_terminal_marker" ] || {
+            echo "ERROR: recovery found multiple root terminal markers for S${_preflight_shard}." >&2
+            exit 2
+          }
+          _terminal_marker="$_candidate_marker"
+        fi
+      done
+      if [ -z "$_terminal_marker" ]; then
+        echo "ERROR: recovery requires _FAILED, _UPLOAD_FAILED, or _SPOT_INTERRUPTED at ${_preflight_prefix}." >&2
+        exit 2
+      fi
+      if [ "$_terminal_marker" = _FINISHED_WITH_EXCEPTIONS ]; then
+        echo "ERROR: S${_preflight_shard} is finished with exceptions; use a fresh, pinned supplement." >&2
+        exit 2
+      fi
+      _terminal_body=$(aws s3 cp "${_preflight_prefix}/${_terminal_marker}" - --region "$REGION" 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to read ${_preflight_prefix}/${_terminal_marker}: ${_terminal_body}" >&2
+        exit 2
+      fi
+      _terminal_body=$(printf '%s' "$_terminal_body" | python3 -c '
+import json, sys
+body = sys.stdin.read()
+if body.lstrip().startswith("{"):
+    value = json.loads(body)
+    identity = value["attempt_identity"]
+    if not (value.get("schema_version") == "metricguard.shard_terminal.v1"
+            and isinstance(identity, dict) and isinstance(identity.get("repo"), str) and identity["repo"]
+            and all(type(identity.get(k)) is int and identity[k] > 0 for k in ("attempt", "sequence"))
+            and isinstance(value.get("message"), str)):
+        raise ValueError("invalid versioned terminal marker")
+    body = value["message"]
+print(body, end="")
+') || { echo "ERROR: invalid recovery terminal marker" >&2; exit 2; }
+      case " $_terminal_body " in
+          *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
+          *) echo "ERROR: recovery engine does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      case " $_terminal_body " in
+          *" map=${_expected_map_sha} "*) ;;
+          *) echo "ERROR: recovery shard map does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      case " $_terminal_body " in
+          *" attempt=${_launch_attempt} "*) ;;
+          *) echo "ERROR: recovery attempt does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
+      esac
+      RECOVERY_PRIOR_MARKERS[_preflight_shard]="$_terminal_marker"
+      case "$_terminal_marker" in
+        _FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="failed" ;;
+        _UPLOAD_FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="upload-failed" ;;
+        _SPOT_INTERRUPTED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="spot-interrupted" ;;
+      esac
+      _live_prior=$(aws ec2 describe-instances --region "$REGION" \
+        --filters \
+          "Name=tag:Round,Values=${ROUND}" \
+          "Name=tag:Shard,Values=S${_preflight_shard}" \
+          "Name=tag:Attempt,Values=${_launch_attempt}" \
+          "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
+        --query 'Reservations[].Instances[].InstanceId' --output text 2>&1)
+      _s3_rc=$?
+      if [ "$_s3_rc" -ne 0 ]; then
+        echo "ERROR: unable to verify prior recovery attempt is terminal: ${_live_prior}" >&2
+        exit 2
+      fi
+      if [ -n "$_live_prior" ] && [ "$_live_prior" != "None" ]; then
+        echo "ERROR: prior attempt ${_launch_attempt} is still live (${_live_prior}); recovery refused." >&2
+        exit 2
+      fi
+    fi
+  done
+fi
+
+# Unchecked legacy recovery commands still need the actual size for every
+# selected shard before any security group, role or S3 mutation.
+if [ "$VALIDATE_USER_DATA_ONLY" != "1" ] && [ -n "$ONLY_SHARDS" ] && [ -z "$CHECKED_SEQUENCE" ]; then
+  for _shard in $ONLY_SHARDS; do
+    MG_ONLY_SHARDS="$_shard" MG_VALIDATE_USER_DATA_ONLY=1 MG_SCAN_ATTEMPT_ID="$ATTEMPT_ID" \
+      bash "$0" "$ROUND" --recover-from "${RECOVERY_PRIOR_ATTEMPTS[$_shard]}" \
+        "${RECOVERY_SEQUENCE_BASES[$_shard]}" || exit 2
+  done
+fi
+
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
   AMI_ID="validation-only"
   VPC_ID="validation-only"
@@ -1573,250 +1970,11 @@ echo "IAM Profile: $PROFILE_ARN"
 echo ""
 fi
 
-# ──────────────────────────────────────────────────────────────────
-# Launch shards
-# ──────────────────────────────────────────────────────────────────
-declare -a INSTANCE_IDS
-declare -a INSTANCE_SHARDS
-declare -a INSTANCE_MARKETS
-declare -a INSTANCE_PLANNED_MIN
-declare -a FAILED_SHARDS
-declare -a RECOVERY_SEQUENCE_BASES
-declare -a RECOVERY_PRIOR_ATTEMPTS
-declare -a RECOVERY_PRIOR_MARKERS
-declare -a RECOVERY_PRIOR_ARCHIVES
-declare -a USER_DATA_WARNING_ROWS
-USER_DATA_WARNING_ROWS=()
-
-if [ -n "$USER_DATA_REPORT" ]; then
-  printf 'round_id\tengine_sha\tattempt_id\tshard\trepo_count\tbytes\tlimit_bytes\twarning_threshold_bytes\tpercent\tstatus\n' \
-    > "$USER_DATA_REPORT" || {
-      echo "ERROR: cannot initialize user-data report: $USER_DATA_REPORT" >&2
-      exit 2
-    }
-fi
-
-# MG_ONLY_SHARDS was normalized and validated before AWS preflight above.
-
-shard_repo_list() {
-  for _list_member in ${SHARD_MEMBERS[$(( $1 - 1 ))]}; do
-    printf '%s\n' "${REPOS[$_list_member]}"
-  done
-}
-
-shard_map_sha() {
-  _map_shard="$1"
-  _map_idx=$(( _map_shard - 1 ))
-  for _map_member in ${SHARD_MEMBERS[$_map_idx]}; do
-    printf '%s\n' "${REPOS[$_map_member]}"
-  done | shasum -a 256 | awk '{print $1}'
-}
-
-# Resolve every selected S3 target before launching the first instance. A
-# collision on a later shard must not be discovered after earlier shards have
-# already started. Recovery removes only terminal markers here; the old reports
-# remain available until a complete healthy replacement clears the prefix.
-if [ "$VALIDATE_USER_DATA_ONLY" != "1" ]; then
-  if [ -z "${ONLY_SHARDS}" ]; then
-    # `aws s3 ls` exits 1 for a valid, empty/non-existent prefix on current
-    # AWS CLI builds.  Use the low-level API so an empty fresh target is a
-    # successful zero while permission/network errors still fail closed.
-    _round_objects=$(aws s3api list-objects-v2 \
-      --bucket "$S3_BUCKET_NAME" \
-      --prefix "${ROUND}/" \
-      --max-keys 1 \
-      --region "$REGION" \
-      --query 'KeyCount' \
-      --output text 2>&1)
-    _round_s3_rc=$?
-    if [ "$_round_s3_rc" -ne 0 ] || ! [[ "$_round_objects" =~ ^[0-9]+$ ]]; then
-      echo "ERROR: unable to verify fresh S3 target ${S3_BUCKET}/${ROUND}/: ${_round_objects}" >&2
-      exit 2
-    fi
-    if [ "${_round_objects}" -ne 0 ]; then
-      echo "ERROR: fresh-run round root is not empty: ${S3_BUCKET}/${ROUND}/" >&2
-      echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
-      exit 2
-    fi
-  fi
-  for _preflight_shard in $(seq 1 "$NUM_SHARDS"); do
-    if [ -n "${ONLY_SHARDS}" ]; then
-      _preflight_want=0
-      for _selected_shard in ${ONLY_SHARDS}; do
-        [ "${_selected_shard}" = "${_preflight_shard}" ] && _preflight_want=1 && break
-      done
-      [ "${_preflight_want}" = "1" ] || continue
-    fi
-    _preflight_prefix="${S3_BUCKET}/${ROUND}/shard-S${_preflight_shard}"
-    _expected_map_sha=$(shard_map_sha "$_preflight_shard")
-    _expected_count=0
-    for _preflight_member in ${SHARD_MEMBERS[$((_preflight_shard - 1))]}; do
-      _expected_count=$(( _expected_count + 1 ))
-    done
-    if [ -z "${ONLY_SHARDS}" ]; then
-      _existing_objects=$(aws s3api list-objects-v2 \
-        --bucket "$S3_BUCKET_NAME" \
-        --prefix "${ROUND}/shard-S${_preflight_shard}/" \
-        --max-keys 1 \
-        --region "$REGION" \
-        --query 'KeyCount' \
-        --output text 2>&1)
-      _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ] || ! [[ "$_existing_objects" =~ ^[0-9]+$ ]]; then
-        echo "ERROR: unable to verify fresh S3 target ${_preflight_prefix}/: ${_existing_objects}" >&2
-        exit 2
-      fi
-      if [ "${_existing_objects}" -ne 0 ]; then
-        echo "ERROR: fresh-run target is not empty: ${_preflight_prefix}/" >&2
-        echo "Choose a fresh round name; recovery must use explicit MG_ONLY_SHARDS." >&2
-        exit 2
-      fi
-    else
-      _launch_listing=$(aws s3 ls "${_preflight_prefix}/_LAUNCH" --region "$REGION" 2>&1)
-      _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ] || [ -z "$_launch_listing" ]; then
-        echo "ERROR: recovery requires an authoritative ${_preflight_prefix}/_LAUNCH manifest." >&2
-        [ -n "$_launch_listing" ] && echo "${_launch_listing}" >&2
-        exit 2
-      fi
-      _launch_body=$(aws s3 cp "${_preflight_prefix}/_LAUNCH" - --region "$REGION" 2>&1)
-      _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
-        echo "ERROR: unable to read ${_preflight_prefix}/_LAUNCH: ${_launch_body}" >&2
-        exit 2
-      fi
-      for _required_identity in \
-        "round=${ROUND}" \
-        "shard=S${_preflight_shard}" \
-        "expected=${_expected_count}" \
-        "engine=${BRANCH}" \
-        "map=${_expected_map_sha}" \
-        "source_namespace_memo=${SOURCE_NAMESPACE_MEMO}"; do
-        case " $_launch_body " in
-          *" ${_required_identity} "*) ;;
-          *) echo "ERROR: recovery _LAUNCH identity mismatch (${_required_identity}): $_launch_body" >&2; exit 2 ;;
-        esac
-      done
-      _prior_pins_sha=$(printf '%s\n' "$_launch_body" | sed -n 's/.* repo_pins_sha256=\([^ ]*\).*/\1/p')
-      if [ "${_prior_pins_sha:-none}" != "${REPO_PINS_SHA256:-none}" ]; then
-        echo "ERROR: recovery _LAUNCH repository pins hash mismatch" >&2; exit 2
-      fi
-      _launch_attempt=$(printf '%s\n' "$_launch_body" | sed -n 's/.* attempt=\([^ ]*\).*/\1/p')
-      if [ -z "$_launch_attempt" ]; then
-        echo "ERROR: recovery _LAUNCH is missing its attempt identity: $_launch_body" >&2
-        exit 2
-      fi
-      if [ "$ATTEMPT_ID" = "$_launch_attempt" ]; then
-        echo "ERROR: recovery attempt ID must differ from prior attempt ${_launch_attempt}." >&2
-        exit 2
-      fi
-      # Reserve a disjoint sequence range from the verified prior launch.
-      # This orders attempts even when recovery replaces the whole instance.
-      _prior_base=$(printf '%s\n' "$_launch_body" | sed -n 's/.* sequence_base=\([^ ]*\).*/\1/p')
-      _prior_base="${_prior_base:-0}"
-      [[ "$_prior_base" =~ ^[0-9]+$ ]] || { echo "ERROR: invalid prior shard sequence base" >&2; exit 2; }
-      RECOVERY_SEQUENCE_BASES[_preflight_shard]=$(python3 -c 'import sys; print(int(sys.argv[1]) + 4294967296)' "$_prior_base")
-      RECOVERY_PRIOR_ATTEMPTS[_preflight_shard]="$_launch_attempt"
-      _done_listing=$(aws s3 ls "${_preflight_prefix}/_DONE" --region "$REGION" 2>&1)
-      _s3_rc=$?
-      # `aws s3 ls <missing key>` exits 1 with EMPTY output — that is the
-      # normal "shard did not complete" recovery precondition, not an
-      # inspection failure. Only a non-zero exit WITH diagnostic output
-      # (auth/network/API errors print to stderr) is fatal.
-      if [ "$_s3_rc" -ne 0 ] && [ -n "$_done_listing" ]; then
-        echo "ERROR: unable to inspect ${_preflight_prefix}/_DONE: ${_done_listing}" >&2
-        exit 2
-      fi
-      if [ -n "$_done_listing" ]; then
-        echo "ERROR: shard S${_preflight_shard} is already COMPLETE; choose a fresh round to rerun it." >&2
-        exit 2
-      fi
-      _terminal_marker=""
-      for _candidate_marker in _FAILED _UPLOAD_FAILED _SPOT_INTERRUPTED; do
-        _terminal_listing=$(aws s3 ls "${_preflight_prefix}/${_candidate_marker}" --region "$REGION" 2>&1)
-        _s3_rc=$?
-        if [ "$_s3_rc" -ne 0 ] && [ -n "$_terminal_listing" ]; then
-          echo "ERROR: unable to inspect ${_preflight_prefix}/${_candidate_marker}: ${_terminal_listing}" >&2
-          exit 2
-        fi
-        if [ -n "$_terminal_listing" ]; then
-          [ -z "$_terminal_marker" ] || {
-            echo "ERROR: recovery found multiple root terminal markers for S${_preflight_shard}." >&2
-            exit 2
-          }
-          _terminal_marker="$_candidate_marker"
-        fi
-      done
-      if [ -z "$_terminal_marker" ]; then
-        echo "ERROR: recovery requires _FAILED, _UPLOAD_FAILED, or _SPOT_INTERRUPTED at ${_preflight_prefix}." >&2
-        exit 2
-      fi
-      _terminal_body=$(aws s3 cp "${_preflight_prefix}/${_terminal_marker}" - --region "$REGION" 2>&1)
-      _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
-        echo "ERROR: unable to read ${_preflight_prefix}/${_terminal_marker}: ${_terminal_body}" >&2
-        exit 2
-      fi
-      _terminal_body=$(printf '%s' "$_terminal_body" | python3 -c '
-import json, sys
-body = sys.stdin.read()
-if body.lstrip().startswith("{"):
-    value = json.loads(body)
-    identity = value["attempt_identity"]
-    if not (value.get("schema_version") == "metricguard.shard_terminal.v1"
-            and isinstance(identity, dict) and isinstance(identity.get("repo"), str) and identity["repo"]
-            and all(type(identity.get(k)) is int and identity[k] > 0 for k in ("attempt", "sequence"))
-            and isinstance(value.get("message"), str)):
-        raise ValueError("invalid versioned terminal marker")
-    body = value["message"]
-print(body, end="")
-') || { echo "ERROR: invalid recovery terminal marker" >&2; exit 2; }
-      case " $_terminal_body " in
-          *" requested_engine=${BRANCH} "*|*" engine=${BRANCH} "*) ;;
-          *) echo "ERROR: recovery engine does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
-      esac
-      case " $_terminal_body " in
-          *" map=${_expected_map_sha} "*) ;;
-          *) echo "ERROR: recovery shard map does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
-      esac
-      case " $_terminal_body " in
-          *" attempt=${_launch_attempt} "*) ;;
-          *) echo "ERROR: recovery attempt does not match existing ${_terminal_marker}: $_terminal_body" >&2; exit 2 ;;
-      esac
-      RECOVERY_PRIOR_MARKERS[_preflight_shard]="$_terminal_marker"
-      case "$_terminal_marker" in
-        _FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="failed" ;;
-        _UPLOAD_FAILED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="upload-failed" ;;
-        _SPOT_INTERRUPTED) RECOVERY_PRIOR_ARCHIVES[_preflight_shard]="spot-interrupted" ;;
-      esac
-      _live_prior=$(aws ec2 describe-instances --region "$REGION" \
-        --filters \
-          "Name=tag:Round,Values=${ROUND}" \
-          "Name=tag:Shard,Values=S${_preflight_shard}" \
-          "Name=tag:Attempt,Values=${_launch_attempt}" \
-          "Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down" \
-        --query 'Reservations[].Instances[].InstanceId' --output text 2>&1)
-      _s3_rc=$?
-      if [ "$_s3_rc" -ne 0 ]; then
-        echo "ERROR: unable to verify prior recovery attempt is terminal: ${_live_prior}" >&2
-        exit 2
-      fi
-      if [ -n "$_live_prior" ] && [ "$_live_prior" != "None" ]; then
-        echo "ERROR: prior attempt ${_launch_attempt} is still live (${_live_prior}); recovery refused." >&2
-        exit 2
-      fi
-    fi
-  done
-fi
-
 # Resolve the round corpus object before any launch. A fresh run publishes it;
 # recovery verifies the original, or publishes it when an earlier launcher left
 # none. Either way it is read back and hashed; any mismatch launches nothing.
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
   echo "Repository corpus: would write ${S3_BUCKET}/${CORPUS_KEY} sha256=${CORPUS_SHA256} (${#REPOS[@]} repos)"
-  if [ -n "$USER_DATA_DIR" ]; then
-    mkdir -p "$USER_DATA_DIR/repo-lists" && printf '%s\n' "${REPOS[@]}" > "$USER_DATA_DIR/repo-lists/_corpus.txt" || exit 2
-  fi
 else
   _corpus_present=0
   if [ -n "$ONLY_SHARDS" ]; then
@@ -1832,7 +1990,8 @@ else
       echo "ERROR: repo_corpus_publish_failed: ${CORPUS_KEY}; no shard launched" >&2; exit 2;
     }
   fi
-  _corpus_readback=$(aws s3 cp "${S3_BUCKET}/${CORPUS_KEY}" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+  _corpus_readback=$(aws s3 cp "${S3_BUCKET}/${CORPUS_KEY}" - --region "$REGION" |
+    hash_input "repository corpus readback ($CORPUS_KEY)") || _corpus_readback=""
   [ "$_corpus_readback" = "$CORPUS_SHA256" ] || {
     echo "ERROR: repo_corpus_unverified: ${CORPUS_KEY} read back as ${_corpus_readback}, expected ${CORPUS_SHA256}; no shard launched" >&2
     exit 2
@@ -1847,13 +2006,25 @@ if [ -n "$REPO_PINS_SHA256" ]; then
     echo "Repository pins: would write ${S3_BUCKET}/${REPO_PINS_KEY} sha256=${REPO_PINS_SHA256} (recovery: verify only)"
   elif [ -n "$ONLY_SHARDS" ]; then
     _pins_tmp=$(mktemp) || exit 2
-    _pins_rc=0
-    aws s3 cp "${S3_BUCKET}/${REPO_PINS_KEY}" "$_pins_tmp" --region "$REGION" --only-show-errors || _pins_rc=$?
-    _round_pins_sha=$(shasum -a 256 "$_pins_tmp" | awk '{print $1}')
-    rm -f "$_pins_tmp"
-    [ "$_pins_rc" -eq 0 ] || {
+    if ! aws s3 cp "${S3_BUCKET}/${REPO_PINS_KEY}" "$_pins_tmp" --region "$REGION" --only-show-errors; then
+      rm -f "$_pins_tmp"
       echo "ERROR: repository_pins_fetch_failed: ${REPO_PINS_KEY}" >&2; exit 2;
+    fi
+    _round_pins_sha=$(python3 -I -B -c '
+import hashlib
+import sys
+
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as pins:
+    for chunk in iter(lambda: pins.read(65536), b""):
+        digest.update(chunk)
+print(digest.hexdigest())
+' "$_pins_tmp") || {
+      rm -f "$_pins_tmp"
+      echo "ERROR: SHA-256 failed for repository pins readback ($REPO_PINS_KEY)." >&2
+      exit 2
     }
+    rm -f "$_pins_tmp"
     [ "$_round_pins_sha" = "$REPO_PINS_SHA256" ] || {
       echo "ERROR: repository_pins_hash_mismatch: ${REPO_PINS_KEY}" >&2; exit 2;
     }
@@ -1866,6 +2037,26 @@ if [ -n "$REPO_PINS_SHA256" ]; then
     rm -f "$_pins_tmp"
     [ "$_pins_rc" -eq 0 ] || {
       echo "ERROR: repository_pins_publish_failed: ${REPO_PINS_KEY}; no shard launched" >&2; exit 2;
+    }
+  fi
+fi
+
+# Publish the same accepted assignment that supplied the shard plan. Its
+# content-addressed key is shared by all shards, including sparse recoveries.
+if [ -n "${FLEET_SOURCE_SHA:-}" ]; then
+  _fleet_source_key="${ROUND}/_fleet_assignment-${FLEET_SOURCE_SHA}.json"
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    echo "Source transports: would use ${S3_BUCKET}/${_fleet_source_key} sha256=${FLEET_SOURCE_SHA}"
+  else
+    if [ -z "$ONLY_SHARDS" ]; then
+      aws s3api put-object --bucket "$S3_BUCKET_NAME" --key "$_fleet_source_key" \
+        --body "$FLEET_ASSIGNMENT" --if-none-match '*' --region "$REGION" >/dev/null || exit 2
+    fi
+    _fleet_source_hash=$(aws s3 cp "${S3_BUCKET}/${_fleet_source_key}" - --region "$REGION" |
+      hash_input "source transport assignment readback") || exit 2
+    [ "$_fleet_source_hash" = "$FLEET_SOURCE_SHA" ] || {
+      echo "ERROR: source transport assignment readback differs; no shard launched." >&2
+      exit 2
     }
   fi
 fi
@@ -1892,12 +2083,19 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   if [ -n "$REPO_PINS_SHA256" ]; then
     SHARD_PIN_ASSIGNMENT="REPO_PINS=\$(cat /tmp/mg_pins)"
   fi
+  if [ -n "$FLEET_SOURCE_SHA" ]; then
+    # The checked-out helper loads the verified pins and assignment. Source
+    # from the already-verified cwd to keep this variant under 15,000 bytes.
+    SHARD_PIN_ASSIGNMENT="MG_FLEET_SOURCE=$FLEET_SOURCE_SHA"
+  fi
 
   select_shard_subnet "$SHARD"
   select_shard_market "$idx"
-  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (~${SHARD_EST_MIN[$idx]:-?}m est scan) market=${SHARD_MARKET} subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
-  SHARD_MAP_SHA=$(shard_map_sha "$SHARD")
-  SHARD_SEQUENCE_BASE="${RECOVERY_SEQUENCE_BASES[$SHARD]:-1}"
+  _planned_display="unknown"
+  [ "$SHARD_PLANNED_MIN" = unknown ] || _planned_display="~${SHARD_PLANNED_MIN}m"
+  echo "Shard S${SHARD}: ${SHARD_COUNT} repos (${_planned_display} est scan) market=${SHARD_MARKET} subnet=${SHARD_SUBNET_ID} az=${SHARD_AZ}"
+  SHARD_MAP_SHA="${SHARD_MAP_HASHES[$SHARD]}"
+  SHARD_SEQUENCE_BASE="${RECOVERY_SEQUENCE_BASES[$SHARD]:-${CHECKED_SEQUENCE:-1}}"
 
   # UserData notes (kept OUT of the heredoc: every byte inside it counts
   # against EC2's 16384-byte UserData limit, and the shard runs at ~99% of it):
@@ -1911,15 +2109,20 @@ for SHARD in $(seq 1 "$NUM_SHARDS"); do
   #    SHA capture, and fail the shard rather than fall through to branch HEAD.
   #  * P/D/G/M/A/F/L/V/X are payload-local aliases for repeated paths and IDs;
   #    canonical names are restored before the pinned shard helper is sourced.
+  # The writer, Spot monitor, watchdog and EXIT arbitrate on one local link.
+  # The watchdog and bootstrap failure owners exclude the finished writer.
+  # On a refused put the same owner retries the same marker, since a lost
+  # acknowledgement could already have left those bytes at the root key.
+  # The independent hard shutdown never writes a marker or needs the claim.
   WATCHDOG_USER_DATA=$(cat << WATCHDOG_EOF
-( [ ! -e /tmp/mg_deadline_cancelled ] || exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!; echo "\$_timer" > /run/mg_ec2_watchdog_sleep.pid; wait "\$_timer" || true; [ ! -e /tmp/mg_deadline_cancelled ] || exit; touch /tmp/mg_watchdog_fired; sg finalize "\$L" INSTANCE_DEADLINE; printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A" >"\$X.watchdog"; sg stamp-marker "\$X.watchdog" "\$X"; cp3 "\$G"/repo_status.json "\$P/repo_status.json"; cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"; cp3 "\$X" "\$P/_FAILED"; timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors || true; cp3 "\$L" "\$P/shard-S${SHARD}.log" ) &
+( [ ! -e /tmp/mg_deadline_cancelled ]||exit; sleep $(( INSTANCE_MAX_MINUTES * 60 - 120 )) & _timer=\$!;echo "\$_timer">/run/mg_ec2_watchdog_sleep.pid;wait "\$_timer"||:;[ ! -e /tmp/mg_deadline_cancelled ]&&ln -sn watchdog "\$O" 2>/dev/null||exit;touch /tmp/mg_watchdog_fired;sg finalize "\$L" INSTANCE_DEADLINE;printf 'FAILED reason=watchdog_timeout exit=124 requested_engine=%s map=%s attempt=%s\\n' "\$ENGINE_REV" "\$M" "\$A">"\$X.watchdog";sg stamp-marker "\$X.watchdog" "\$X";snap;r=0;cp3 "\$X" "\$P/_FAILED"||cp3 "\$X" "\$P/_FAILED"||r=\$?;timeout 60 aws s3 sync "\$D/" "\$F/reports/" --region "\$REGION" --only-show-errors||true;cp3 "\$L" "\$P/shard-S${SHARD}.log"||:;exit "\$r" ) &
 WATCHDOG_PID=\$!
 WATCHDOG_EOF
 )
   USER_DATA=$(cat << USERDATA_EOF
 #!/bin/bash
 L=/var/log/metricguard-shard-S${SHARD}-active.log
-exec > "\$L" 2>&1
+exec >"\$L" 2>&1
 set -euo pipefail
 set -x
 
@@ -1935,6 +2138,7 @@ A="${ATTEMPT_ID}"
 G=/tmp/mg_guard
 V=/tmp/shard_provenance.json
 X=/tmp/shard_failed
+O=/tmp/mg_terminal_owner
 F="\$P/attempt-\$A-failed"
 FAILURE_REASON="bootstrap_or_upload_failure"
 ${SOURCE_NAMESPACE_MEMO_ENV}${REPO_PINS_ENV}
@@ -1942,41 +2146,49 @@ export REGION="${REGION}" MG_SCAN_ROUND="\$ROUND" MG_SCAN_SHARD_ID="S\$SHARD" \
 MG_SCAN_ATTEMPT_ID="\$A" MG_SCAN_SEQUENCE_BASE="${SHARD_SEQUENCE_BASE}" MG_SCAN_REQUESTED_ENGINE="\$ENGINE_REV" \
 MG_SCAN_SHARD_MAP_SHA256="\$M"
 printf '{"schema_version":"metricguard.shard_provenance.v1","engine":{"requested_revision":"%s","revision":null},"rules":{"content_root":null},"source_manifest":{"status":"not_created"},"artifact":{"status":"diagnostic-only","completion_status":"in_progress","shard_id":"%s","attempt_id":"%s","round_id":"%s","shard_map_sha256":"%s"}${REPO_PINS_PROVENANCE:+,}${REPO_PINS_PROVENANCE%,}}\n' \
-"\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG} > "\$V"
-cp3() { timeout 20 aws s3 cp "\$1" "\$2" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10 || true; }
+"\$ENGINE_REV" "S\$SHARD" "\$A" "\$ROUND" "\$M"${REPO_PINS_PROVENANCE_ARG}>"\$V"
+cp3(){ timeout 20 aws s3 cp "\$@" --region "\$REGION" --cli-connect-timeout 5 --cli-read-timeout 10; }
+snap(){ local f;for f in repo_status.json heartbeat.json;do cp3 "\$G/\$f" "\$P/\$f"||:;done; }
 ( sleep $(( INSTANCE_MAX_MINUTES * 60 )); timeout 15 /sbin/shutdown -h now || true; sleep 10; halt -f ) &
 HARD_DEADLINE_PID=\$!
 sg(){ python3 /tmp/mg_stall_guard.py "\$@"; }
 active_shard_exit() {
   _r=\$?
   trap - EXIT
-  [ "\$_r" -ne 0 ] || return
+  [ "\$_r" -ne 0 ]||return
   set +e
+  ln -sn failure "\$O" 2>/dev/null
+  case "\$(readlink "\$O")" in
+    (spot) wait "\${SPOT_WATCH_PID:-0}" 2>/dev/null;return;;
+    (watchdog) wait "\${WATCHDOG_PID:-0}" 2>/dev/null;return;;
+    (failure) ;;
+    (publication) [ -f /tmp/mg_finished_marker_absent ]||return;;
+    (*) echo "Terminal claim failed";return;;
+  esac
   kill "\${WATCHDOG_PID:-}" "\${LIVE_LOG_UPLOAD_PID:-}" \
-"\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null || true
-  wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null || true
-  [ ! -e /tmp/mg_spot_interrupted ] || return
+"\${REPORT_UPLOAD_PID:-}" "\${SPOT_WATCH_PID:-}" 2>/dev/null||true
+  wait "\${LIVE_LOG_UPLOAD_PID:-}" 2>/dev/null||true
+  [ ! -e /tmp/mg_spot_interrupted ]||return
   _e="\${HEAD_SHA:-unverified}"
   _m="\${EXPECTED_MAP_SHA:-\$M}"
   _p="\${PROVENANCE_EXIT_PREFIX:-\$F}"
   printf 'SHARD_S${SHARD}_FAILED reason=%s exit=%s expected=${SHARD_COUNT} requested_engine=%s engine=%s map=%s attempt=%s\n' \
-"\$FAILURE_REASON" "\$_r" "\$ENGINE_REV" "\$_e" "\$_m" "\$A" > "\$X.exit"
-  sg stamp-marker "\$X.exit" "\$X" || return
+"\$FAILURE_REASON" "\$_r" "\$ENGINE_REV" "\$_e" "\$_m" "\$A">"\$X.exit"
+  sg stamp-marker "\$X.exit" "\$X"||return
   if declare -F mg_publish_active_shard_failure >/dev/null 2>&1; then
     mg_publish_active_shard_failure "\$D" "\$_p" "\$P" "\$A"
   else
     cp3 "\$V" "\$_p/shard_provenance.json"
     cp3 "\$L" "\$P/shard-S${SHARD}.log"
     cp3 "\$X" "\$_p/_FAILED"
-    cp3 "\$X" "\$P/_FAILED"
+    cp3 "\$X" "\$P/_FAILED"||cp3 "\$X" "\$P/_FAILED"
   fi
-  sg finalize "\$L" FAILED || true
-  cp3 "\$G"/repo_status.json "\$P/repo_status.json"
-  cp3 "\$G"/heartbeat.json "\$P/heartbeat.json"
-  shutdown -h now || true
+  sg finalize "\$L" FAILED||true
+  snap
+  shutdown -h now||true
 }
 trap active_shard_exit EXIT
-export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR=/tmp/mg_guard
+export MG_INSTANCE_MAX_MINUTES="${INSTANCE_MAX_MINUTES}" MG_GUARD_DIR="\$G"
 export MG_REPO_IDLE_SECONDS="${MG_REPO_IDLE_SECONDS:-600}"
 python3 -c 'import base64,bz2;open("/tmp/mg_stall_guard.py","wb").write(bz2.decompress(base64.b85decode("${GUARD_PAYLOAD}")))'
 _rf(){ FAILURE_REASON=repo_list_\$1;exit 1;}
@@ -1988,12 +2200,12 @@ sg init --collisions "${COLLISION_NAMES}" "\${SHARD_REPOS[@]}"
 sg probe
 chmod -R a+rwX "\$G"
 mg_guard() {
-  _phase=\$1; _idle=\$2; _max=\$3; shift 3
-  _log="/tmp/mg_guard/\$_phase.log"
-  _rc=0
-  python3 /tmp/mg_stall_guard.py run --phase "\$_phase" --idle "\$_idle" --maximum "\$_max" --log "\$_log" -- "\$@" >"\$_log" 2>&1 || _rc=\$?
-  cat "\$_log"
-  return "\$_rc"
+  gp=\$1 gi=\$2 gm=\$3
+  shift 3
+  gl="/tmp/mg_guard/\$gp.log" gr=0
+  python3 /tmp/mg_stall_guard.py run --phase "\$gp" --idle "\$gi" --maximum "\$gm" --log "\$gl" -- "\$@">"\$gl" 2>&1||gr=\$?
+  cat "\$gl"
+  return "\$gr"
 }
 
 
@@ -2001,8 +2213,8 @@ mg_guard() {
   while true; do
     timeout 20 aws s3 cp "\$L" "\$P/shard-S${SHARD}.live.log" \
 --region ${REGION} --only-show-errors >/dev/null 2>&1 || true
-    for _sidecar in "\$G"/heartbeat.json "\$G"/repo_status.json "\$G"/*.stacks.json "\$G"/*.python-stacks.txt; do
-      [ -f "\$_sidecar" ] && cp3 "\$_sidecar" "\$P/\${_sidecar##*/}"
+    for s in "\$G"/heartbeat.json "\$G"/repo_status.json "\$G"/*.stacks.json "\$G"/*.python-stacks.txt;do
+      [ -f "\$s" ]&&cp3 "\$s" "\$P/\${s##*/}"||:
     done
     sleep 10
   done ) &
@@ -2010,7 +2222,7 @@ LIVE_LOG_UPLOAD_PID=\$!
 
 ${WATCHDOG_USER_DATA}${REPO_PIN_BOOTSTRAP}
 
-echo "=== MetricGuard \$ROUND — r953+r954+r955 Combined Shard S\$SHARD/${NUM_SHARDS} (\$SHARD_COUNT repos) ==="
+echo "\$ROUND Shard S\$SHARD/${NUM_SHARDS} (\$SHARD_COUNT repos)"
 
 PKGS="python3.14 python3.14-pip python3.14-devel git jq gcc gcc-c++ make nodejs npm java-21-amazon-corretto-devel maven icu libicu"
 mg_guard boot-packages ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'dnf install -y -q "\$@" || yum install -y -q "\$@"' bash \$PKGS
@@ -2019,7 +2231,7 @@ systemctl enable --now amazon-ssm-agent || true
 
 mg_guard boot-go ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -o pipefail -c 'curl -fsSL https://go.dev/dl/go1.27.0.linux-arm64.tar.gz | tar -C /usr/local -xz'
 ln -sf /usr/local/go/bin/go /usr/local/bin/go
-echo "Go: \$(go version)"
+go version || :
 
 mg_guard boot-dotnet ${MG_BOOT_IDLE_SECONDS:-300} ${MG_BOOT_MAX_SECONDS:-1800} bash -c 'curl -fsSL -m 60 --retry 2 -o /tmp/d https://dot.net/v1/dotnet-install.sh&&timeout 480 bash /tmp/d -c 10.0 -i /usr/share/dotnet'||:
 ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet || true
@@ -2031,26 +2243,25 @@ GH_TOKEN=\$(timeout 120 aws secretsmanager get-secret-value --secret-id metricgu
 export GONOSUMCHECK=* GONOSUMDB=* GOFLAGS=-mod=mod GOPRIVATE=github.com/*
 
 cd /opt
-GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 | tr -d '\n')
+GH_AUTH=\$(printf 'x-access-token:%s' "\$GH_TOKEN" | base64 -w0)
 echo "=== cloning pinned MetricGuard commit \$ENGINE_REV ==="
 mg_guard engine-clone ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git clone \\
--c http."https://github.com/".extraheader="AUTHORIZATION: basic \${GH_AUTH}" \\
+-c http."https://github.com/".extraheader="AUTHORIZATION: basic \$GH_AUTH" \\
 "https://github.com/Yossi-Cohen19/MetricGuard.git" || { echo "ERROR: MetricGuard clone failed"; exit 1; }
-cd MetricGuard || { echo "ERROR: cd MetricGuard failed after clone"; exit 1; }
+cd MetricGuard || { echo "ERROR: cd MetricGuard"; exit 1; }
 ${ENGINE_BUNDLE_BOOTSTRAP}
-mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV" || { echo "ERROR: git checkout \$ENGINE_REV failed"; exit 1; }
+mg_guard engine-checkout ${MG_CLONE_IDLE_SECONDS:-180} ${MG_CLONE_MAX_SECONDS:-900} git checkout --detach "\$ENGINE_REV"
 HEAD_SHA=\$(git rev-parse HEAD)
 HEAD_SHA_NORMALIZED=\$(printf '%s' "\$HEAD_SHA" | tr 'A-F' 'a-f')
 if [ "\$HEAD_SHA_NORMALIZED" != "\$ENGINE_REV" ]; then
   echo "ERROR: checked-out HEAD \$HEAD_SHA does not match pinned commit \$ENGINE_REV"
   exit 1
 fi
-echo "=== MetricGuard HEAD verified at \${HEAD_SHA} ==="
-export MG_ENGINE_COMMIT="\${HEAD_SHA}"
+echo "MetricGuard HEAD verified at \$HEAD_SHA"
+export MG_ENGINE_COMMIT="\$HEAD_SHA"
 ${PROCESS_HEARTBEAT_BOOTSTRAP}
-source "\$PWD/scripts/ec2/provenance_upload.sh"
-[ -r "\$PWD/scripts/ec2/active_findings_artifact_upload.sh" ] || exit 1
-source "\$PWD/scripts/ec2/active_findings_artifact_upload.sh"
+source scripts/ec2/provenance_upload.sh
+source scripts/ec2/active_findings_artifact_upload.sh
 EXPECTED_MAP_SHA="\$M"
 mg_start_spot_interruption_monitor "\$P" "\$A" "\$D" "\$L" "\${ENGINE_REV}" "\${EXPECTED_MAP_SHA}"
 unset GH_TOKEN GH_AUTH
@@ -2082,18 +2293,20 @@ WORKERS="${WORKERS}"
 COLLISION_NAMES="${COLLISION_NAMES}"
 ${SHARD_PIN_ASSIGNMENT}
 
+$(if [ -n "$FLEET_SOURCE_SHA" ]; then
+  printf '%s\n' 'source scripts/ec2/run_active_findings_shard.sh'
+else
+  cat <<'SHARD_HELPER_EOF'
 [ -r /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh ] || { echo "ERROR: shard helper missing or unreadable"; exit 1; }
 source /opt/MetricGuard/scripts/ec2/run_active_findings_shard.sh
+SHARD_HELPER_EOF
+fi)
 USERDATA_EOF
 )
 
   # Shell indentation and blank lines are cosmetic. The embedded Python is
   # compressed, so trimming all modes preserves its indentation and behavior.
-  USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d')
-  if [ -n "$USER_DATA_DIR" ]; then
-    printf '%s\n' "$USER_DATA" > "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
-    bash -n "$USER_DATA_DIR/shard-S${SHARD}.sh" || exit 2
-  fi
+  USER_DATA=$(printf '%s\n' "$USER_DATA" | sed 's/^[[:blank:]]*//; /^$/d') || exit 2
   USER_DATA_BYTES=$(printf '%s' "$USER_DATA" | LC_ALL=C wc -c | tr -d '[:space:]')
   echo "  User data: ${USER_DATA_BYTES}/${USER_DATA_LIMIT_BYTES} bytes"
   USER_DATA_PERCENT=$(awk -v bytes="$USER_DATA_BYTES" -v limit="$USER_DATA_LIMIT_BYTES" \
@@ -2108,31 +2321,39 @@ USERDATA_EOF
     USER_DATA_STATUS="WARN"
   fi
   if [ -n "$USER_DATA_REPORT" ]; then
-    printf '%s\t%s\t%s\tS%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    printf -v _render_row '%s\t%s\t%s\tS%s\t%s\t%s\t%s\t%s\t%s\t%s' \
       "$ROUND" "$BRANCH" "$ATTEMPT_ID" "$SHARD" "$SHARD_COUNT" \
       "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" "$USER_DATA_WARNING_BYTES" \
-      "$USER_DATA_PERCENT" "$USER_DATA_STATUS" >> "$USER_DATA_REPORT" || {
-        echo "ERROR: cannot append to user-data report: $USER_DATA_REPORT" >&2
-        exit 2
-      }
+      "$USER_DATA_PERCENT" "$USER_DATA_STATUS" || exit 2
+    RENDERED_REPORT_ROWS+=("$_render_row")
+  fi
+  if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+    _user_data_sha=$(printf '%s' "$USER_DATA" | hash_input "shard S$SHARD user data") || exit 2
+    if [ -n "$USER_DATA_DIR" ]; then
+      printf '%s\n' "$USER_DATA" | bash -n || exit 2
+      RENDERED_SHARDS+=("$SHARD")
+      RENDERED_PAYLOADS[SHARD]="$USER_DATA"
+    fi
   fi
   if [ "$USER_DATA_STATUS" = "OVER_INTERNAL_BUDGET" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds MetricGuard's ${USER_DATA_INTERNAL_BUDGET_BYTES}-byte internal budget" >&2
-    exit 2
   elif [ "$USER_DATA_STATUS" = "OVER_LIMIT" ]; then
     echo "ERROR: shard S${SHARD} user data exceeds EC2's ${USER_DATA_LIMIT_BYTES}-byte limit" >&2
-    exit 2
   elif [ "$USER_DATA_STATUS" = "WARN" ]; then
     printf 'WARNING: shard S%s user data uses %s/%s bytes (>= %s%% warning threshold at %s bytes)\n' \
       "$SHARD" "$USER_DATA_BYTES" "$USER_DATA_LIMIT_BYTES" \
       "$USER_DATA_WARNING_PERCENT" "$USER_DATA_WARNING_BYTES" >&2
     USER_DATA_WARNING_ROWS+=("S${SHARD}=${USER_DATA_BYTES}")
   fi
+  case "$USER_DATA_STATUS" in
+    OVER_*)
+      # The checker uses the measured bytes even when it rejects the budget.
+      [ "$VALIDATE_USER_DATA_ONLY" != "1" ] || write_render_artifacts
+      exit 2
+      ;;
+  esac
   if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
-    if [ -n "$USER_DATA_DIR" ]; then
-      mkdir -p "$USER_DATA_DIR/repo-lists" && shard_repo_list "$SHARD" > "$USER_DATA_DIR/repo-lists/shard-S${SHARD}.txt" || exit 2
-    fi
-    echo "  Repo list: repos.txt sha256=$(shard_repo_list "$SHARD" | shasum -a 256 | awk '{print $1}') (${SHARD_COUNT} repos) user data sha256=$(printf '%s' "$USER_DATA" | shasum -a 256 | awk '{print $1}')"
+    echo "  Repo list: repos.txt sha256=$SHARD_MAP_SHA (${SHARD_COUNT} repos) user data sha256=$_user_data_sha"
     continue
   fi
 
@@ -2151,8 +2372,9 @@ USERDATA_EOF
   # market/ondemand_min_est_minutes/subnet_spread are operational metadata
   # (like subnet/az): recovery identity does not bind them; the round monitor
   # carries the threshold and spread into its supplement command.
-  printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
-    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE" \
+  _launch_record=$(printf 'LAUNCH round=%s shard=S%s expected=%s engine=%s map=%s attempt=%s market=%s ondemand_min_est_minutes=%s subnet_spread=%s unsized_s=%s undersized_override=%s source_namespace_memo=%s repo_pins_sha256=%s subnet=%s az=%s sequence_base=%s\n' \
+    "$ROUND" "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" "${SHARD_MARKET:-spot}" "${ONDEMAND_MIN_EST_MINUTES:-none}" "${SUBNET_SPREAD:-0}" "${UNSIZED_REPO_SECONDS:-none}" "${UNDERSIZED_LIMITS_OVERRIDE:-0}" "$SOURCE_NAMESPACE_MEMO" "${REPO_PINS_SHA256:-none}" "$SHARD_SUBNET_ID" "$SHARD_AZ" "$SHARD_SEQUENCE_BASE") || exit 2
+  printf '%s report_set=1%s\n' "$_launch_record" "${FLEET_ASSIGNMENT_SHA256:+ fleet_assignment_sha256=$FLEET_ASSIGNMENT_SHA256}" \
     | aws s3 cp - "${SHARD_S3_PREFIX}/_LAUNCH" --region "$REGION" >/dev/null || {
       echo "ERROR: failed to publish ${SHARD_S3_PREFIX}/_LAUNCH; shard not launched." >&2
       exit 2
@@ -2162,8 +2384,13 @@ USERDATA_EOF
   # does not launch; it gets a terminal _FAILED for its own attempt, so
   # MG_ONLY_SHARDS can recover it (a prior marker is already archived above).
   _list_readback=""
+  _list_hash_failed=0
   if shard_repo_list "$SHARD" | aws s3 cp - "${SHARD_S3_PREFIX}/repos.txt" --region "$REGION" >/dev/null; then
-    _list_readback=$(aws s3 cp "${SHARD_S3_PREFIX}/repos.txt" - --region "$REGION" 2>/dev/null | shasum -a 256 | awk '{print $1}')
+    _list_readback=$(aws s3 cp "${SHARD_S3_PREFIX}/repos.txt" - --region "$REGION" |
+      hash_input "shard S$SHARD repository list readback") || {
+        _list_readback=""
+        _list_hash_failed=1
+      }
   fi
   if [ "$_list_readback" != "$SHARD_MAP_SHA" ]; then
     echo "  FAILED S${SHARD}: repo_list_upload_unverified (repos.txt read back as ${_list_readback:-unreadable}, map ${SHARD_MAP_SHA}); not launched"
@@ -2174,6 +2401,8 @@ USERDATA_EOF
       "$SHARD" "$SHARD_COUNT" "$BRANCH" "$SHARD_MAP_SHA" "$ATTEMPT_ID" \
       | stamp_bootstrap_terminal | aws s3 cp - "${SHARD_S3_PREFIX}/_FAILED" --region "$REGION" >/dev/null || \
         echo "ERROR: also failed to publish ${SHARD_S3_PREFIX}/_FAILED" >&2
+    # A failed hash pipeline invalidates this invocation after recording custody.
+    [ "$_list_hash_failed" -eq 0 ] || exit 2
     FAILED_SHARDS+=("$SHARD")
     continue
   fi
@@ -2196,7 +2425,10 @@ USERDATA_EOF
   # empty-array guard keeps bash 3.2 `set -u` from rejecting an empty expansion.
   MARKET_ARGS=(--instance-market-options '{"MarketType":"spot","SpotOptions":{"SpotInstanceType":"one-time"}}')
   [ "${SHARD_MARKET:-spot}" != "on-demand" ] || MARKET_ARGS=()
-  INSTANCE_ID=$(aws ec2 run-instances \
+  # Accept a single ID from stdout after a successful call. AWS diagnostics
+  # go directly to stderr, including warnings on a successful response.
+  if
+    INSTANCE_ID=$(aws ec2 run-instances \
     --region "$REGION" \
     --image-id "$AMI_ID" \
     --instance-type "$INSTANCE_TYPE" \
@@ -2212,9 +2444,9 @@ USERDATA_EOF
     --instance-initiated-shutdown-behavior terminate \
     --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=metricguard-${ROUND}-combined-S${SHARD}},{Key=Round,Value=${ROUND}},{Key=Shard,Value=S${SHARD}},{Key=Attempt,Value=${ATTEMPT_ID}},{Key=Wave,Value=combined-r953-r954-r955}]" \
     --query 'Instances[0].InstanceId' \
-    --output text 2>&1)
-
-  if echo "$INSTANCE_ID" | grep -q "^i-"; then
+    --output text) &&
+      [[ "$INSTANCE_ID" == i-?* && "$INSTANCE_ID" != *[[:space:]]* ]]
+  then
     INSTANCE_IDS+=("$INSTANCE_ID")
     INSTANCE_SHARDS+=("$SHARD")
     INSTANCE_MARKETS+=("${SHARD_MARKET:-spot}")
@@ -2233,6 +2465,8 @@ USERDATA_EOF
 done
 
 if [ "$VALIDATE_USER_DATA_ONLY" = "1" ]; then
+  # Publish render artifacts only after every selected hash has succeeded.
+  write_render_artifacts || exit 2
   if [ "${#USER_DATA_WARNING_ROWS[@]}" -gt 0 ]; then
     printf 'WARNING: USER-DATA HEADROOM SUMMARY: %s shard(s) at or above %s%% of %s bytes:\n' \
       "${#USER_DATA_WARNING_ROWS[@]}" "$USER_DATA_WARNING_PERCENT" \
@@ -2252,21 +2486,63 @@ LAUNCHED_SHARD_COUNT=${#INSTANCE_IDS[@]}
 LAUNCHED_SHARDS="${INSTANCE_SHARDS[*]:-}"
 
 echo "All ${LAUNCHED_SHARD_COUNT}/${NUM_SHARDS} r953+r954+r955 Combined instances launched. Waiting for IPs..."
-sleep 15
-
-if [ -z "${MG_REPOS_FILE:-}" ] && [ -z "${MG_NUM_SHARDS:-}" ]; then
-  mkdir -p "${HOME}/.metricguard"
-  cat > "${HOME}/.metricguard/current_scan" <<SIDECAR_EOF
+if [ "$LAUNCHED_SHARD_COUNT" -eq 0 ]; then
+  echo "Kept current_scan unchanged; no instances were accepted."
+elif [ "${TRACK_CURRENT_SCAN:-0}" = "1" ] ||
+   { [ -z "${FLEET_STEP:-}" ] && [ -z "${MG_REPOS_FILE:-}${MG_NUM_SHARDS:-}" ]; } ||
+   { [ "${FLEET_STEP:-}" = 2 ] && [ -z "$ONLY_SHARDS" ] && [ "$LAUNCHED_SHARD_COUNT" -eq "$NUM_SHARDS" ]; }; then
+  _pointer="${HOME}/.metricguard/current_scan"
+  _pointer_shards="$LAUNCHED_SHARDS"
+  # A targeted launch (a recovery) of the fleet the pointer follows, read as
+  # exactly the five lines below with this round, region, key and shard count,
+  # adds its accepted shards to the listed ones: Tail All Shards opens a viewer
+  # only for a listed shard, and the others are still running. Any other
+  # pointer is replaced.
+  if [ -n "$ONLY_SHARDS" ] && [ -f "$_pointer" ] &&
+     _pointer_union=$(awk -v round="$ROUND" -v region="$REGION" -v key="$KEY_NAME" -v count="$NUM_SHARDS" \
+       -v launched="$LAUNCHED_SHARDS" '
+       NR == 1 && $0 != "ROUND=" round { bad = 1 }
+       NR == 2 && $0 != "REGION=" region { bad = 1 }
+       NR == 3 && $0 != "KEY_NAME=" key { bad = 1 }
+       NR == 4 && $0 != "NUM_SHARDS=" count { bad = 1 }
+       NR == 5 { if ($0 ~ /^LAUNCHED_SHARDS="[0-9 ]*"$/) listed = substr($0, 18, length($0) - 18); else bad = 1 }
+       END {
+         if (bad || NR != 5 || listed !~ /[0-9]/) exit 1
+         n = split(listed " " launched, ids, " ")
+         for (i = 1; i <= n; i++) {
+           if (ids[i] !~ /^[1-9][0-9]*$/ || ids[i] + 0 > count + 0) exit 1
+           keep[ids[i] + 0] = 1
+         }
+         for (k = 1; k <= count + 0; k++) if (k in keep) shards = shards (shards == "" ? "" : " ") k
+         print shards
+       }' "$_pointer"); then
+    _pointer_shards="$_pointer_union"
+    echo "current_scan lists ${ROUND} shards ${_pointer_shards} (this launch: ${LAUNCHED_SHARDS})"
+  fi
+  if mkdir -p "${_pointer%/*}" && [ ! -d "$_pointer" ] &&
+     _pointer_tmp=$(mktemp "${_pointer}.XXXXXX"); then
+    if cat > "$_pointer_tmp" <<SIDECAR_EOF && mv -f "$_pointer_tmp" "$_pointer"; then
 ROUND=${ROUND}
 REGION=${REGION}
 KEY_NAME=${KEY_NAME}
 NUM_SHARDS=${NUM_SHARDS}
-LAUNCHED_SHARDS="${LAUNCHED_SHARDS}"
+LAUNCHED_SHARDS="${_pointer_shards}"
 SIDECAR_EOF
-  echo "Wrote ${HOME}/.metricguard/current_scan (used by .vscode/tasks.json — Tail All Shards)"
+      echo "Wrote $_pointer (used by .vscode/tasks.json — Tail All Shards)"
+    else
+      echo "WARNING: could not publish $_pointer" >&2
+      rm -f "$_pointer_tmp"
+    fi
+  else
+    echo "WARNING: could not prepare $_pointer" >&2
+  fi
+elif [ -n "${FLEET_STEP:-}" ]; then
+  echo "Kept current_scan unchanged; use MG_TRACK_CURRENT_SCAN=1 to track this launch."
 else
   echo "Skipped current_scan sidecar for probe/test corpus override."
 fi
+
+sleep 15
 
 # mg-ssm-registration begin
 # Bound both elapsed time and attempts (including when sleep is stubbed in QA).
@@ -2341,6 +2617,19 @@ if [ -n "$ONDEMAND_MIN_EST_MINUTES" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; th
       { m = ($2 ~ /^[0-9]+$/) ? $2 : 0; h = (m + b) / 60
         if ($1 == "on-demand") { n_od++; c_od += h * od; r_od += od } else { n_sp++; c_sp += h * sp; r_sp += sp } }
       END { printf "  Cost (MG_ONDEMAND_MIN_EST_MINUTES=%s): on-demand %d x $%s/h (c7g.8xlarge us-east-1 on-demand list, 2026-11-03) = $%.2f/hr ~$%.2f | spot %d x $%s/h = $%.2f/hr ~$%.2f | ~$%.2f total (planned minutes + %d min per shard)\n", t, n_od, od, r_od, c_od, n_sp, sp, r_sp, c_sp, c_od + c_sp, b }'
+elif [ -n "${FLEET_STEP:-}" ] && [ "${LAUNCHED_SHARD_COUNT}" -gt 0 ]; then
+  _launched_seconds=0
+  for _shard in ${LAUNCHED_SHARDS}; do
+    for _member in ${SHARD_MEMBERS[$((_shard - 1))]}; do
+      _launched_seconds=$(( _launched_seconds + PLAN_WEIGHTS[_member] ))
+    done
+  done
+  awk -v seconds="$_launched_seconds" -v count="$LAUNCHED_SHARD_COUNT" \
+    -v reserve="$BOOTSTRAP_RESERVE_MINUTES" -v rate="$SPOT_HOURLY_USD" \
+    'BEGIN {
+      hours = seconds / 3600 + count * reserve / 60
+      printf "  Spot compute forecast: %.2f instance-hours at USD %s/h, approximately USD %.2f before EBS\n", hours, rate, hours * rate
+    }'
 else
 echo "  Cost: ~\$0.60/hr × ${LAUNCHED_SHARD_COUNT} shards = ~\$${HOURLY}/hr | ~\$${TOTAL} total (5h est.)"
 fi
@@ -2383,11 +2672,17 @@ RECOVERY_KEEP=""
 [ -z "$ONDEMAND_MIN_EST_MINUTES" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_ONDEMAND_MIN_EST_MINUTES=${ONDEMAND_MIN_EST_MINUTES} "
 [ "$SUBNET_SPREAD" != "1" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_SCAN_SUBNET_SPREAD=1 "
 [ -z "${MG_TS_SSA_MAX_OLD_SPACE_MB:-}" ] || RECOVERY_KEEP="${RECOVERY_KEEP}MG_TS_SSA_MAX_OLD_SPACE_MB=${MG_TS_SSA_MAX_OLD_SPACE_MB} "
-echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
+if [ -n "${FLEET_STEP:-}" ]; then
+  echo "Recover terminal shards only with the checked runbook command and the original assignment."
+else
+  echo "Recover terminal shards only: ${RECOVERY_KEEP}MG_ONLY_SHARDS=\"<shards>\" MG_SCAN_BRANCH=${BRANCH} bash $0 ${ROUND}"
+fi
 echo "Pull reports (public JSON + dev JSON + executive .md + logs):"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --exclude '*_executive.md' --region ${REGION}   # public/dev JSON + logs only"
 echo "  aws s3 sync ${S3_BUCKET}/${ROUND}/ Reports/scans/${ROUND}/ --region ${REGION}                              # everything incl. executive reports"
-echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
+if [ "$LAUNCHED_SHARD_COUNT" -gt 0 ]; then
+  echo "Terminate:   aws ec2 terminate-instances --region ${REGION} --instance-ids ${INSTANCE_IDS[*]}"
+fi
 if [ ${#FAILED_SHARDS[@]} -gt 0 ]; then
   echo "ERROR: one or more shard instances failed to launch." >&2
   exit 2
