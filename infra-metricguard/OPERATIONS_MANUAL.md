@@ -1148,3 +1148,17 @@ kubectl apply -f deploy/argocd/app-of-apps.yaml     # apps/ = staging; apps-prod
    only deploy after hooks succeed. Worked historically because clusters had
    synced before. Wake step 5b is the bootstrap; the durable fix (hook-weight
    the SA/store/ExternalSecrets ahead of the preflight hooks) is open.
+10. **`rds_autostop.sh install` is not safely scopeable per-DB** (found at the
+    2026-08-19 staging re-park). `MG_HIBERNATE_DBS` scopes the schedules AND
+    the *shared* inline policy `metricguard-rds-autostop-policy` on role
+    `metricguard-rds-autostop-scheduler`. Installing for staging alone to
+    "avoid touching production" rewrites that policy down to staging's ARN,
+    leaving production's `metricguard-rds-autostop` schedule in place but
+    unable to call `rds:StopDBInstance` — the 7-day force-start then resumes
+    prod billing silently, surfacing only as a scheduler AccessDenied. Always
+    run `install` unscoped, then verify both ARNs are present:
+    ```bash
+    aws iam get-role-policy --role-name metricguard-rds-autostop-scheduler \
+      --policy-name metricguard-rds-autostop-policy \
+      --query 'PolicyDocument.Statement[0].Resource'
+    ```
