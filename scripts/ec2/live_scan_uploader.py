@@ -70,6 +70,10 @@ class LiveUploader:
         self.history: dict[tuple[int, int], int] = {}
         self.stopping = False
         self.child: subprocess.Popen[bytes] | None = None
+        # The last versioned pointer whose window this uploader published,
+        # and how many polls its final window has been retried.
+        self.published: dict[str, Any] | None = None
+        self.final_retries = 0
 
     def cancel(self, *_: Any) -> None:
         # Python signal handlers run on the main thread: never acquire a lock
@@ -132,6 +136,67 @@ class LiveUploader:
             return False
         return False
 
+    def publish_history(
+        self, identity: dict[str, Any], path: Path, offset: int, unchanged: Any = None,
+    ) -> bool | None:
+        """Publish immutable, attempt-bound blocks before the moving window.
+
+        Each historical byte is read/uploaded once, allowing arbitrary late
+        joins to begin at zero without quadratic sync. None: a block changed
+        under the reader (retry the whole poll). False: a copy failed.
+        """
+        history_id = (identity["sequence"], identity["attempt"])
+        for start in range(self.history.get(history_id, 0), offset, LOG_LIMIT):
+            key = f"attempt-{identity['sequence']}-{identity['attempt']}.{start}.scan_log"
+            with path.open("rb") as source:
+                source.seek(start)
+                chunk = source.read(LOG_LIMIT)
+            if len(chunk) != LOG_LIMIT or (unchanged is not None and not unchanged()):
+                return None
+            historical = json.dumps({
+                "schema_version": "metricguard.log_window.v1",
+                "metadata": {"repo": identity["repo"], "attempt_identity": identity,
+                             "offset": start, "log_key": key,
+                             "sha256": hashlib.sha256(chunk).hexdigest()},
+                "data_base64": base64.b64encode(chunk).decode("ascii"),
+            }, sort_keys=True).encode()
+            if not self.upload(key, historical):
+                return False  # Retry the missing block first on the next poll.
+            self.history[history_id] = start + LOG_LIMIT
+        return True
+
+    def publish_final_window(self, pointer: dict[str, Any]) -> bool:
+        """Publish a finished scan's own last window before its successor's pointer.
+
+        The shard wrapper reserves the next pointer only after the previous
+        scan has exited, so the previous log file is complete. Its final bytes
+        are often written after this uploader's last poll of that pointer.
+        """
+        identity = attempt_identity(pointer.get("attempt_identity"))
+        if identity is None:
+            return True
+        try:
+            path = Path(pointer["path"])
+            with path.open("rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                offset = max(0, size - LOG_LIMIT)
+                stream.seek(offset)
+                data = stream.read(LOG_LIMIT)
+            if not self.publish_history(identity, path, offset):
+                return False
+        except (OSError, KeyError, TypeError, ValueError):
+            return True  # Its log is gone; the successor is not held for it.
+        key = f"attempt-{identity['sequence']}-{identity['attempt']}.scan_log"
+        metadata = {
+            "repo": pointer["repo"], "started_at": pointer["started_at"], "offset": offset,
+            "total_bytes": offset + len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "limit_bytes": LOG_LIMIT, "attempt_identity": identity, "log_key": key,
+        }
+        return self.upload(key, json.dumps({
+            "schema_version": "metricguard.log_window.v1", "metadata": metadata,
+            "data_base64": base64.b64encode(data).decode("ascii"),
+        }, sort_keys=True).encode())
+
     def poll(self) -> None:
         for path, key in (
             (self.guard / "ui_state.json", "ui_state.json"),
@@ -160,28 +225,21 @@ class LiveUploader:
                 data = stream.read(LOG_LIMIT)
             if pointer_path.read_bytes() != pointer_bytes:
                 return  # retry; never pair bytes with a successor's identity
-            if identity is not None:
-                # Publish immutable, attempt-bound blocks before the moving
-                # window. Each historical byte is read/uploaded once, allowing
-                # arbitrary late joins to begin at zero without quadratic sync.
-                history_id = (identity["sequence"], identity["attempt"])
-                for start in range(self.history.get(history_id, 0), offset, LOG_LIMIT):
-                    key = f"attempt-{identity['sequence']}-{identity['attempt']}.{start}.scan_log"
-                    with path.open("rb") as source:
-                        source.seek(start)
-                        chunk = source.read(LOG_LIMIT)
-                    if len(chunk) != LOG_LIMIT or pointer_path.read_bytes() != pointer_bytes:
-                        return
-                    historical = json.dumps({
-                        "schema_version": "metricguard.log_window.v1",
-                        "metadata": {"repo": identity["repo"], "attempt_identity": identity,
-                                     "offset": start, "log_key": key,
-                                     "sha256": hashlib.sha256(chunk).hexdigest()},
-                        "data_base64": base64.b64encode(chunk).decode("ascii"),
-                    }, sort_keys=True).encode()
-                    if not self.upload(key, historical):
-                        break  # Retry the missing block first on the next poll.
-                    self.history[history_id] = start + LOG_LIMIT
+            previous = self.published
+            if (
+                identity is not None and previous is not None
+                and attempt_identity(previous.get("attempt_identity")) != identity
+            ):
+                # Its final window precedes the successor's pointer. A failing
+                # copy is retried for a few polls, never forever.
+                if not self.publish_final_window(previous) and self.final_retries < 3:
+                    self.final_retries += 1
+                    return
+                self.published, self.final_retries = None, 0
+            if identity is not None and self.publish_history(
+                identity, path, offset, lambda: pointer_path.read_bytes() == pointer_bytes,
+            ) is None:
+                return
             metadata = json.dumps(
                 {
                     "repo": pointer["repo"],
@@ -224,6 +282,7 @@ class LiveUploader:
                 ).encode()
                 if not self.upload(key, window):
                     return
+                self.published = pointer
             if self.upload("current.scan_log", data):
                 self.upload("current.scan_log.meta.json", metadata)
         except (OSError, ValueError, KeyError, TypeError):
