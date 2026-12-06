@@ -98,6 +98,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -338,13 +339,19 @@ class Checks:
         return [item for item in self.items if item["result"] == "fail"]
 
 
-def git(*args: str) -> subprocess.CompletedProcess[str]:
+def git(*args: str, nul: bool = False) -> subprocess.CompletedProcess[str]:
     """git on this checkout only: no GIT_* variable of the caller (GIT_DIR or
     GIT_WORK_TREE would make it read another repository), no fsmonitor hook;
     GIT_OPTIONAL_LOCKS=0, so `git status` does not refresh the index."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", "-C", str(ROOT), "-c", "core.fsmonitor=false", *args], capture_output=True,
-                          text=True, timeout=120, check=False, env={**env, "GIT_OPTIONAL_LOCKS": "0"})
+    result = subprocess.run(["git", "-C", str(ROOT), "-c", "core.fsmonitor=false", *args], capture_output=True,
+                            text=not nul, timeout=120, check=False,
+                            env={**env, "GIT_OPTIONAL_LOCKS": "0"})
+    if nul:
+        # Preserve raw paths, including carriage returns and non-UTF-8 names.
+        return subprocess.CompletedProcess(result.args, result.returncode, os.fsdecode(result.stdout),
+                                           os.fsdecode(result.stderr))
+    return result
 
 
 # ── the launcher's child: neutralized, with a refusing stand-in aws ─────────
@@ -646,7 +653,7 @@ def save_state(out: Path, state: dict[str, Any]) -> None:
 
 
 def same_values(checks: Checks, state: dict[str, Any] | None, problem: str, out: Path, given: dict[str, object],
-                need: tuple[str, ...]) -> bool:
+                need: tuple[str, ...], *, checker: dict | None = None) -> bool:
     """The state file decides; a value given again must equal it."""
     if problem:
         return checks.add("state", False, problem, "the state file")
@@ -655,8 +662,11 @@ def same_values(checks: Checks, state: dict[str, Any] | None, problem: str, out:
                           "the state file")
     missing = [section for section in need if section not in state]
     # The checkout is a value too: the checker runs from the one it checks.
-    differ = [f"{key} {value!r} (state: {state.get(key)!r})" for key, value in {**given, "checkout": str(ROOT)}.items()
-              if value is not None and state.get(key) != value]
+    expected = state
+    if checker:
+        expected = {**state, "checkout": checker["checkout"], "checker_code_sha256": checker["checker_code_sha256"]}
+    differ = [f"{key} {value!r} (state: {expected.get(key)!r})" for key, value in
+              {**given, "checkout": str(ROOT)}.items() if value is not None and expected.get(key) != value]
     if missing or differ:
         return checks.add("state", False, "; ".join(
             [*(f"the state has no {s} section: run {s} first" for s in missing),
@@ -746,6 +756,89 @@ def preflight_inputs() -> list[str]:
     return [node.value.value for node in tree.body if isinstance(node, ast.Assign) and len(node.targets) == 1
             and isinstance(node.targets[0], ast.Name) and node.targets[0].id.endswith("_RELATIVE")
             and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)]
+
+
+def protected_checkout_problems(commit: str, protected: set[str]) -> list[str]:
+    """Read the checkout against C's full Git blobs, including symlink targets."""
+    tree = git("--no-replace-objects", "--literal-pathspecs", "ls-tree", "-r", "-z", commit,
+               "--", "metricguard", *sorted(protected), nul=True)
+    if tree.returncode:
+        return [f"cannot list protected blobs at {commit}: {tree.stderr.strip()}"]
+    problems = []
+    seen = set()
+    for record in tree.stdout.split("\0")[:-1]:
+        header, path = record.split("\t", 1)
+        mode, kind, blob = header.split()
+        seen.add(path)
+        target = ROOT / path
+        try:
+            disk_mode = target.lstat().st_mode
+            if target.parent.resolve() != target.parent or kind != "blob":
+                raise ValueError("unexpected path or Git object type")
+            if mode == "120000" and stat.S_ISLNK(disk_mode):
+                data = os.fsencode(os.readlink(target))
+            elif stat.S_ISREG(disk_mode) and mode == ("100755" if disk_mode & stat.S_IXUSR else "100644"):
+                data = target.read_bytes()
+            else:
+                raise ValueError(f"expected Git mode {mode}")
+            header = f"blob {len(data)}\0".encode()
+            if hashlib.sha1(header + data, usedforsecurity=False).hexdigest() != blob:
+                raise ValueError(f"bytes differ from {commit}'s blob")
+        except (OSError, ValueError) as exc:
+            problems.append(f"{path!r}: {exc}")
+    problems.extend(f"{path!r}: missing from {commit}" for path in sorted(protected - seen))
+    if not any(path.startswith("metricguard/") for path in seen):
+        problems.append(f"metricguard/: missing from {commit}")
+    # check_clean rejects ordinary untracked paths. Cover ignored engine paths
+    # outside its usual launch and checker directories as well.
+    ignored = git("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", "metricguard/", nul=True)
+    if ignored.returncode:
+        problems.append(f"cannot inventory ignored engine paths: {ignored.stderr.strip()}")
+    problems.extend(f"{path!r}: ignored engine path" for path in ignored.stdout.split("\0")[:-1])
+    return problems
+
+
+def follow_on_state(checks: Checks, state: dict | None, problem: str, out: Path, given: dict[str, object],
+                    need: tuple[str, ...]) -> tuple[bool, dict]:
+    """Admit H for the sealed fleet route. The historical table route uses R."""
+    checker = {}
+    if state and state.get("fleet_audit"):
+        commit = state["commit"]
+        head = git("rev-parse", "HEAD").stdout.strip()
+        if head != commit:
+            reads = "git merge-base, git diff -z, git ls-tree -z, protected files on disk"
+            if (not SHA.fullmatch(commit) or not SHA.fullmatch(head)
+                    or git("--no-replace-objects", "merge-base", "--is-ancestor", commit, head).returncode):
+                return checks.add("checker_descendant", False, f"HEAD {head or '?'} does not descend from {commit}",
+                                  reads), {}
+            diff = git("--no-replace-objects", "diff", "--no-ext-diff", "--no-textconv", "--no-renames",
+                       "--no-relative", "--ignore-submodules=none", "--name-only", "-z", commit, head, nul=True)
+            if diff.returncode:
+                return checks.add("checker_descendant", False, f"could not read C-to-HEAD diff: {diff.stderr.strip()}",
+                                  reads), {}
+            paths = diff.stdout.split("\0")[:-1]
+            inputs = preflight_inputs()
+            protected = set(dict(LAUNCH_CODE)) | set(inputs)
+            checker_only = set(CHECKER_CODE) - protected
+            refused = [path for path in paths if path.startswith("metricguard/")
+                       or (path not in checker_only and not path.startswith("tests/"))]
+            if refused or len(set(inputs)) != 3:
+                detail = f"forbidden C-to-HEAD paths: {refused}" if refused else f"invalid integration inputs: {inputs}"
+                return checks.add("checker_descendant", False, detail, reads), {}
+            problems = protected_checkout_problems(commit, protected)
+            if problems:
+                return checks.add("checker_descendant", False, "\n".join(problems), reads), {}
+            digest = GIVEN["checker_code_sha256"]
+            if not check_checker_code(Checks(), digest):
+                return checks.add("checker_descendant", False, "the supplied checker digest does not match HEAD's "
+                                  "checkout; use the reviewed --checker-code-sha256", reads), {}
+            checker = {"checkout": str(ROOT), "commit": head, "checker_code_sha256": digest, "paths": paths}
+            checks.add("checker_descendant", True, f"HEAD {head} descends from {commit}; checked paths: {paths}", reads)
+    if not same_values(checks, state, problem, out, given, need, checker=checker):
+        return False, {}
+    if checker and state is not None:
+        state["checker_descendant"] = checker
+    return True, checker
 
 
 def launch_code_pathspecs() -> list[str]:
@@ -2420,7 +2513,7 @@ def stage1_terminal_values(message: str, *, diagnostic: bool = False) -> dict[st
 
 
 def stage1_publication(shard: dict, name: str, marker: dict, values: dict,
-                       files: dict[str, str], timing_files: dict[str, str]) -> None:
+                       files: dict[str, str], timing_files: dict[str, str]) -> int:
     """Verify the current ordinary layout. Historical selection stays with the corpus reader."""
     generator = weight_generator()
     reader = generator.public_report_corpus
@@ -2530,8 +2623,12 @@ def stage1_publication(shard: dict, name: str, marker: dict, values: dict,
                 or not started.timestamp() <= dates[0].timestamp() <= updated):
             raise ValueError("the report timestamps do not match the same current scan")
     summary = public.get("summary", {})
-    if ("scan_health_status" in summary and summary["scan_health_status"] != "healthy"
-            or summary.get("coverage_gap_attribution") is not None):
+    attribution = summary.get("coverage_gap_attribution")
+    attributed = (values["public_degraded"] == "1" and values["coverage_gaps_unattributed"] == "0"
+                  and re.fullmatch(r"[1-9][0-9]*", values["coverage_gaps_attributed"])
+                  and summary.get("scan_health_status") == "degraded" and attribution == "all_attributed")
+    if not attributed and (values["public_degraded"] != "0" or attribution is not None
+                           or summary.get("scan_health_status", "healthy") != "healthy"):
         raise ValueError("public scan health contradicts the healthy terminal coverage")
 
     hash_artifact(executive)
@@ -2549,7 +2646,8 @@ def stage1_publication(shard: dict, name: str, marker: dict, values: dict,
     wrapper = read(wrapper_key).decode(errors="replace")
     result, = (line for line in wrapper.splitlines() if line.startswith(f"SCAN_RESULT repo={name} "))
     timing = dict(generator._key_values(result))
-    if timing.get("scan_log_bytes", str(log_size)) != str(log_size) or timing.get("degraded", "0") != "0":
+    if (timing.get("scan_log_bytes", str(log_size)) != str(log_size)
+            or timing.get("degraded", "0") not in (("0", "1") if attributed else ("0",))):
         raise ValueError("the saved wrapper timing contradicts the current scan log or coverage")
     for key in ("_LAUNCH", "_DONE", "repos.txt", "repo_status.json", "heartbeat.json", wrapper_key):
         if files[key] != timing_files.get(f"{folder.name}/{key}"):
@@ -2567,6 +2665,18 @@ def stage1_publication(shard: dict, name: str, marker: dict, values: dict,
     for key, digest in committed.items():
         if files.get(key) != digest:
             raise ValueError(f"{key}: evidence differs from the verified terminal commitment")
+    # The developer report counts C# compilation summaries, including ad hoc units.
+    engines = developer.get("ssa_engines")
+    if engines is None:
+        return 0
+    if not isinstance(engines, dict):
+        raise ValueError("invalid developer ssa_engines")
+    if "csharp" not in engines:
+        return 0
+    projects = engines["csharp"]["projects_analyzed"]
+    if type(projects) is not int or projects < 0:
+        raise ValueError("invalid developer ssa_engines.csharp.projects_analyzed")
+    return projects
 
 
 def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], partial: dict,
@@ -2576,8 +2686,7 @@ def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], par
         state, "1", state["round1"], state["step1"]["plan_sha256"]).values()}
     collisions = collision_names(corpus_urls())
     outcomes = {helper_name(url, collisions): "unconfirmed" for url in urls}
-    complete = {"reports": "1", "expected": "1", "ssa_receipts": "valid", "coverage_complete": "1",
-                "coverage_gaps_attributed": "0", "coverage_gaps_unattributed": "0", "public_degraded": "0",
+    complete = {"reports": "1", "expected": "1", "ssa_receipts": "valid", "coverage_gaps_unattributed": "0",
                 "ssa_health": "healthy"}
     generator = weight_generator()
     reader = generator.public_report_corpus
@@ -2626,12 +2735,21 @@ def stage1_health_outcomes(state: dict, urls: list[str], shards: list[dict], par
                 wanted = {**complete, "engine": launch["engine"]}
                 completed = (scanned and reading["kind"] == "completed" and reading.get("status") == "SCANNED/OK"
                              and type(reading.get("seconds")) is int and reading["seconds"] >= 0)
+                coverage = (values.get("coverage_complete"), values.get("public_degraded"))
+                gaps = values.get("coverage_gaps_attributed", "")
+                covered = ((coverage == ("1", "0") and gaps == "0")
+                           or (coverage == ("0", "1") and re.fullmatch(r"[1-9][0-9]*", gaps)))
                 if (not completed or row["exit_code"] == 4 or values.get("coverage") is not None
-                        or not message.startswith(f"SHARD_{shard['shard']}_COMPLETE ")
+                        or not covered or not message.startswith(f"SHARD_{shard['shard']}_COMPLETE ")
                         or any(values.get(key) != value for key, value in wanted.items())):
                     raise ValueError("the terminal does not corroborate complete singleton coverage and timing")
-                stage1_publication(shard, name, marker, values, files, partial["files_read"]["files"])
-                outcomes[name], item["admitted_timing"] = "healthy", reading
+                projects = stage1_publication(shard, name, marker, values, files, partial["files_read"]["files"])
+                item["admitted_timing"] = reading
+                item["csharp_projects_analyzed"] = projects
+                outcomes[name] = "reserved" if projects else "healthy"
+                item["reason"] = ("reserved: csharp_provisioning_shared" if projects else
+                                  "verified singleton publication with attributed coverage gaps" if gaps != "0" else
+                                  "verified singleton publication with complete coverage")
                 continue
             if (terminal == "_FAILED" and scanned and values.get("engine") == launch["engine"]
                     and values.get("reason") == "scan_or_ssa_health_failed"
@@ -2689,15 +2807,17 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     state, problem = load_state(out)
     if state is not None:
         state["out"] = str(out)
-    if not same_values(checks, state, problem, out, {"round1": args.round1, "commit": args.commit,
-                                                     "checker_code_sha256": GIVEN["checker_code_sha256"]}, ("step1",)):
+    admitted, checker = follow_on_state(checks, state, problem, out, {
+        "round1": args.round1, "commit": args.commit, "checker_code_sha256": GIVEN["checker_code_sha256"]}, ("step1",))
+    if not admitted:
         return checks, report
     assert state is not None
     commit, round1 = state["commit"], state["round1"]
     check_no_launch(checks, state, ("2",), args.launch_not_started, "between",
                     f"{out / 'between'} (step 2's plan and launcher) and drop the state's step2 section")
-    check_head(checks, commit, f"between runs at the commit both steps scan, not at R: git -C {shlex.quote(str(ROOT))} "
-                               f"switch --detach {commit} first")
+    at = checker.get("commit", commit)
+    check_head(checks, at, f"between runs at the commit both steps scan, not at R: git -C {shlex.quote(str(ROOT))} "
+                           f"switch --detach {commit} first")
     check_clean(checks)
     pins = check_pins_copy(checks, state)
     listed = Path(state["step1"]["list"])
@@ -2870,7 +2990,7 @@ def between(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if fleet_audit:
         report["commands"] = [checker_command(
             "step2", out, "--launch-code-sha256", state["launch_code_sha256"],
-            note=f"run at {commit} with --round2 <id> containing {commit[:9]}; Stage 2 uses the checked assignment")]
+            note=f"run at {at} with --round2 <id> containing {commit[:9]}; Stage 2 uses the checked assignment")]
     report["excluded"] = [f"{e['shard']} {e['repo']}: {e['reason']}" for e in excluded]
     state["between"] = {
         "checked_at": now(), "round1_folder": str(folder), "record_number": record_number,
@@ -3050,9 +3170,10 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     state, problem = load_state(out)
     if state is not None:
         state["out"] = str(out)
-    if not same_values(checks, state, problem, out, {"round1": args.round1, "commit": args.commit,
-                                                     "checker_code_sha256": GIVEN["checker_code_sha256"]},
-                       ("step1", "between")):
+    admitted, checker = follow_on_state(checks, state, problem, out, {
+        "round1": args.round1, "commit": args.commit, "checker_code_sha256": GIVEN["checker_code_sha256"]},
+        ("step1", "between"))
+    if not admitted:
         return checks, report
     assert state is not None
     commit = state["commit"]
@@ -3077,28 +3198,33 @@ def step2(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     launch_code = check_launch_code(checks, args.launch_code_sha256, state.get("launch_code_sha256"))
     check_owner_values(checks, json.loads(POLICY.read_text()))
     head = git("rev-parse", "HEAD").stdout.strip()
-    based = git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
-    checks.add("based_on_commit", based, f"HEAD {head} {'contains' if based else 'does NOT contain'} {commit}",
-               "git merge-base --is-ancestor <commit> HEAD")
-    # --no-ext-diff --no-textconv: no external diff or text conversion (a
-    # configured diff.external could print nothing for a changed file).
-    names = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", commit, "HEAD").stdout.split()
-    diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", commit, "HEAD", "--",
-               LAUNCHER_PATH).stdout
-    try:
-        other, counts = diff_classes(diff, git("show", f"{commit}:{LAUNCHER_PATH}").stdout,
-                                     git("show", f"HEAD:{LAUNCHER_PATH}").stdout)
-    except (ValueError, StopIteration):
-        other, counts = ["the weight table was not found in one of the two launchers"], {"comment": 0, "table_row": 0}
-    checks.add("diff_classes", names in ([], [LAUNCHER_PATH]) and not other,
-               (f"paths {names}; " if names not in ([], [LAUNCHER_PATH]) else "") +
-               (f"{len(other)} other lines, first: {other[0]}" if other else
-                f"{counts['comment']} comment lines and {counts['table_row']} table rows inside the generated table of "
-                f"{LAUNCHER_PATH} only"), f"git diff {commit[:9]} HEAD")
+    if checker:
+        checks.add("based_on_commit", True, f"HEAD {checker['commit']} contains {commit}", "checker_descendant")
+        checks.add("diff_classes", True, f"checker and test paths only: {checker['paths']}", "checker_descendant")
+    else:
+        based = git("merge-base", "--is-ancestor", commit, "HEAD").returncode == 0
+        checks.add("based_on_commit", based, f"HEAD {head} {'contains' if based else 'does NOT contain'} {commit}",
+                   "git merge-base --is-ancestor <commit> HEAD")
+        # --no-ext-diff --no-textconv: no external diff or text conversion (a
+        # configured diff.external could print nothing for a changed file).
+        names = git("diff", "--no-ext-diff", "--no-textconv", "--name-only", commit, "HEAD").stdout.split()
+        diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "-U0", commit, "HEAD", "--",
+                   LAUNCHER_PATH).stdout
+        try:
+            other, counts = diff_classes(diff, git("show", f"{commit}:{LAUNCHER_PATH}").stdout,
+                                         git("show", f"HEAD:{LAUNCHER_PATH}").stdout)
+        except (ValueError, StopIteration):
+            other, counts = ["the weight table was not found in one of the two launchers"], {"comment": 0, "table_row": 0}
+        checks.add("diff_classes", names in ([], [LAUNCHER_PATH]) and not other,
+                   (f"paths {names}; " if names not in ([], [LAUNCHER_PATH]) else "") +
+                   (f"{len(other)} other lines, first: {other[0]}" if other else
+                    f"{counts['comment']} comment lines and {counts['table_row']} table rows inside the generated table of "
+                    f"{LAUNCHER_PATH} only"), f"git diff {commit[:9]} HEAD")
     fleet_audit = state.get("fleet_audit")
     if fleet_audit:
-        checks.add("fleet_checkout", head == commit, f"Stage 2 assignment runs from the Stage 1 checkout {commit}",
-                   "git rev-parse HEAD")
+        at = checker.get("commit", commit)
+        checks.add("fleet_checkout", head == at, f"Stage 2 assignment runs from the checked checkout {at}"
+                   if checker else f"Stage 2 assignment runs from the Stage 1 checkout {commit}", "git rev-parse HEAD")
     between_state = state["between"]
     regenerated = file_sha(LAUNCHER) == between_state["launcher_sha256"]
     checks.add("table_is_regenerated", regenerated,
@@ -3235,12 +3361,14 @@ def after(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     if state is not None:
         state["out"] = str(out)
     need = ("step1",) if args.step == "1" else ("step1", "between", "step2")
-    if not same_values(checks, state, problem, out, {"checker_code_sha256": GIVEN["checker_code_sha256"]}, need):
+    admitted, checker = follow_on_state(checks, state, problem, out,
+                                        {"checker_code_sha256": GIVEN["checker_code_sha256"]}, need)
+    if not admitted:
         return checks, report
     assert state is not None
     commit = state["commit"]
     if args.step == "1":  # the step's round id, the commit its checkout must be at, what lists its shards
-        round_id, at = state["round1"], commit
+        round_id, at = state["round1"], checker.get("commit", commit)
         source, recorded = Path(state["step1"]["list"]), state["step1"]["list_sha256"]
     else:
         round_id, at = state["step2"]["round2"], state["step2"]["record_commit"]
@@ -4036,13 +4164,16 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
     state, problem = load_state(out)
     if state is not None:
         state["out"] = str(out)
-    if not same_values(checks, state, problem, out, {"checker_code_sha256": GIVEN["checker_code_sha256"]},
-                       ("step1",) if args.step == "1" else ("step1", "between", "step2")):
+    need = ("step1",) if args.step == "1" else ("step1", "between", "step2")
+    admitted, checker = follow_on_state(checks, state, problem, out,
+                                        {"checker_code_sha256": GIVEN["checker_code_sha256"]}, need)
+    if not admitted:
         return checks, report
     assert state is not None
     plan = step_plan(state, args.step)
-    round_id, engine = plan["round"], state["commit"]  # both steps scan the commit; step 2's checkout is R
-    check_head(checks, plan["at"])
+    round_id, engine = plan["round"], state["commit"]
+    at = checker.get("commit", plan["at"]) if args.step == "1" else plan["at"]
+    check_head(checks, at)
     check_clean(checks)
     check_launch_code(checks, args.launch_code_sha256, state.get("launch_code_sha256"))
     pins_value, pins = check_pins_copy(checks, state)
@@ -4237,7 +4368,7 @@ def render(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         write_command(
             verified / "launch.sh",
             command_text(launch, round_id, f"{what}, launch only on the owner's word",
-                         published["launch_log"], head=plan["at"], manifest=(manifest, sha256(manifest_data)),
+                         published["launch_log"], head=at, manifest=(manifest, sha256(manifest_data)),
                          recovery=recovery, python_id=python_id),
         ),
         f"aws ec2 describe-instances --region us-east-1 --filters Name=tag:Round,Values={shlex.quote(round_id)} "
@@ -4371,12 +4502,17 @@ def instances(args: argparse.Namespace) -> tuple[Checks, dict[str, Any]]:
         return checks, report
     out = out.resolve()
     state, problem = load_state(out)
-    if not same_values(checks, state, problem, out, {"checker_code_sha256": GIVEN["checker_code_sha256"]},
-                       ("step1",) if args.step == "1" else ("step1", "between", "step2")):
+    need = ("step1",) if args.step == "1" else ("step1", "between", "step2")
+    admitted, checker = follow_on_state(checks, state, problem, out,
+                                        {"checker_code_sha256": GIVEN["checker_code_sha256"]}, need)
+    if not admitted:
         return checks, report
     assert state is not None
     plan = step_plan(state, args.step)
     round_id = plan["round"]
+    if checker:
+        check_head(checks, checker["commit"] if args.step == "1" else plan["at"])
+        check_clean(checks)
     check_pins_copy(checks, state)
     checks.add("step_list_unchanged", not plan["problem"], plan["problem"] or
                "the step's list or plan hashes as recorded", "the step's list or plan")

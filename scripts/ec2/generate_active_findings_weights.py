@@ -1119,7 +1119,7 @@ def scoped_fleet_plan(source: str, policy: dict, audit: dict, partial: dict | No
     split = "stage2_reservations" in audit
     if split and partial is not None:
         if (stage1_health is None or set(stage1_health) != set(stage1_names)
-                or set(stage1_health.values()) - {"healthy", "unhealthy", "unresolved", "unconfirmed"}):
+                or set(stage1_health.values()) - {"healthy", "reserved", "unhealthy", "unresolved", "unconfirmed"}):
             raise ValueError("Stage 1 health outcomes must cover the accepted assignment exactly")
         if any(name not in measurements for name in stage1_names if stage1_health[name] != "unconfirmed"):
             raise ValueError("confirmed Stage 1 health outcomes require checked records")
