@@ -259,6 +259,7 @@ CHECKER_CODE = (
     "metricguard/models/data/nr_v1/proof_transport_matrix.tsv",
     "metricguard/models/data/nr_v2/matrix.py",
     "metricguard/models/finding.py",
+    "metricguard/models/fp_proof.py",
     "metricguard/models/go_boundedness_origin.py",
     "metricguard/models/go_source_own_argument.py",
     "metricguard/models/java_fp_proof.py",
